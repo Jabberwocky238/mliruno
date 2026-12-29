@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvgpu.mma.sp.sync",
     format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` `metadata` `(` $sparseMetadata `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)",
@@ -16,10 +18,10 @@ pub struct MmaSparseSyncOp {
     #[dtype(is = "vector<2xi16>")]
     pub sparse_metadata: ValueId,
     #[name = "mmaShape"]
-    pub mma_shape: Attribute<'static>,
+    pub mma_shape: Attr,
     #[name = "sparsitySelector"]
     #[attr(int = "i32", default = "0")]
-    pub sparsity_selector: Option<Attribute<'static>>,
+    pub sparsity_selector: Option<Attr>,
     #[name = "tf32Enabled"]
     pub tf32_enabled: bool,
     pub res: Ty,

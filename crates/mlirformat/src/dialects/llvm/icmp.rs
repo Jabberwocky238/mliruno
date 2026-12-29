@@ -17,15 +17,15 @@ pub struct ICmpOp {
 }
 
 impl<'a> IRParse<'a> for ICmpOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (pred, lhs, rhs, attrs, res) = parse_cmp(ssa, p)?;
-        let Some(predicate) = ICmpPredicate::from_word(pred) else { return p.err(alloc::format!("unknown icmp predicate \"{pred}\"")) };
+        let Some(predicate) = ICmpPredicate::from_word(&pred) else { return p.err(alloc::format!("unknown icmp predicate \"{pred}\"")) };
         Ok(ICmpOp { lhs, rhs, predicate, res, attrs })
     }
 }
 
 impl IRPrint for ICmpOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         print_cmp(ssa, p, self.predicate.word(), self.lhs, self.rhs, &self.attrs)
     }
 }

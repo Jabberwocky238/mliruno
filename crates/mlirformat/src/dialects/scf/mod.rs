@@ -2,10 +2,10 @@
 //! `ScfDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Ty, Type, ValueId};
+use mlircontext::{AttrData, Context, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[mlir::dialect("scf")]
 pub struct ScfDialect;
@@ -60,8 +60,7 @@ pub use reduce_return::ReduceReturnOp;
 pub use yield_::YieldOp;
 
 /// `(%inner = %outer, ..)`：region 参数的名字与初值（`scf.for` 的 `iter_args`、`scf.while` 等）
-#[allow(clippy::type_complexity)]
-pub(crate) fn assignments<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Vec<(mlircontext::Str<'a>, ValueId)>, ParseError> {
+pub(crate) fn assignments(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>) -> Result<Vec<(Sym, ValueId)>, ParseError> {
     p.expect("(")?;
     p.list(")", |p| {
         let name = p.value_name()?;

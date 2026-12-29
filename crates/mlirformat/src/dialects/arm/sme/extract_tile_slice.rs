@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// `arm.sme.extract_tile_slice`（上游 `arm_sme.extract_tile_slice`）：取出瓦片的一行（水平）或一列（垂直）
 #[mlir::op(
     "arm.sme.extract_tile_slice",
@@ -11,6 +13,6 @@ pub struct SmeExtractTileSliceOp {
     #[dtype(is = index)]
     pub tile_slice_index: ValueId,
     #[attr(dialect = "arm.sme.layout", default = "<horizontal>")]
-    pub layout: Option<Attribute<'static>>,
+    pub layout: Option<Attr>,
     pub result: Ty,
 }

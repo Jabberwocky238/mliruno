@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// AMDGPU permlane swap op
 #[mlir::op(
     "amdgpu.permlane_swap",
@@ -9,10 +11,10 @@ use super::*;
 pub struct PermlaneSwapOp {
     pub src: ValueId,
     #[attr(int = "i32")]
-    pub row_length: Attribute<'static>,
+    pub row_length: Attr,
     #[attr(default = "false")]
-    pub fetch_inactive: Option<Attribute<'static>>,
+    pub fetch_inactive: Option<Attr>,
     #[attr(default = "false")]
-    pub bound_ctrl: Option<Attribute<'static>>,
+    pub bound_ctrl: Option<Attr>,
     pub result: Ty,
 }

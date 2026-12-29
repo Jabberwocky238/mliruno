@@ -12,11 +12,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{OperationState, ValueId};
+use mlircontext::{Interners, Operation, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy)]
@@ -50,12 +50,12 @@ impl Form {
         self.opc == 1
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let s = OperationState::default().operand(f.rn);
-        if self.links() { s.result_ty(itn.legacy_ty(&mlircontext::Type::from(LR))) } else { s }
+    pub(super) fn state(&self, f: &Fields, itn: &Interners) -> Operation {
+        let s = Operation::new(itn.sym(self.op)).with_operand(f.rn);
+        if self.links() { s.with_result(LR.ty(itn)) } else { s }
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         if p.word()? != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
         }
@@ -65,14 +65,15 @@ impl Form {
             return p.err("跳转地址必须是 x 寄存器");
         }
         p.end_line()?;
-        let rn = p.read_reg(ssa, rn.unit(R31::Zr), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        let rn = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         if self.links() {
             p.def_reg(Some(30));
         }
         Ok(Fields { rn })
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let rn = gpr_read(ssa, f.rn, true, self.op)?;
         if self.opc == 2 && rn.num == Some(30) {
             return Ok(String::from("ret"));
@@ -80,21 +81,22 @@ impl Form {
         Ok(format!("{} {}", self.mnemonic, name(rn, R31::Zr, self.op)?))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if word & MASK != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
         }
         p.advance(4);
         let rn = Gpr { wide: true, num: Some((word >> 5 & 31) as u8) };
-        let rn = p.read_reg(ssa, rn.unit(R31::Zr), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        let rn = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         if self.links() {
             p.def_reg(Some(30));
         }
         Ok(Fields { rn })
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Vec<u8>, PrintError> {
         let rn = gpr_read(ssa, f.rn, true, self.op)?;
         Ok((self.bits() | phys(rn, self.op)? << 5).to_le_bytes().to_vec())
     }

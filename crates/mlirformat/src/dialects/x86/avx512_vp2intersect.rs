@@ -1,14 +1,14 @@
 //! 上游 MLIR x86 方言的 `x86.avx512.vp2intersect`：AVX512-VP2INTERSECT `vp2intersectd` / `vp2intersectq`：两组掩码，标出在对方里出现过的元素。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use alloc::format;
 use alloc::string::String;
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, PrintError, Reg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, PrintError, Reg};
 use mlircontext::Context;
 
 use super::enc::Rm;
@@ -44,15 +44,15 @@ const FORMS: [(Elem, &str, bool); 2] = [(Elem::I32, "vp2intersectd", false), (El
 const WIDTHS: [VecWidth; 3] = [VecWidth::X, VecWidth::Y, VecWidth::Z];
 
 impl Vp2IntersectOp {
-    fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str, VecWidth), PrintError> {
+    fn raw(&self, ssa: &StaticSingleAssignment<'_>) -> Result<(Raw, &'static str, VecWidth), PrintError> {
         let ((a, an), (b, bn)) = (vreg_of(ssa, self.a, OP)?, vreg_of(ssa, self.b, OP)?);
         let Some(&(_, m, w)) = FORMS.iter().find(|f| Some(f.0) == a.elem) else {
-            return Err(PrintError::new(format!("{OP}: 源 {} 没带 i32 / i64 元素类型", ssa.value(self.a).ty())));
+            return Err(PrintError::new(format!("{OP}: 源 {} 没带 i32 / i64 元素类型", Printer::type_text(ssa.cfg().interners(), ssa.value(self.a).ty()))));
         };
         if a.width != b.width {
             return Err(PrintError::new(format!("{OP}: 两个源宽度不同")));
         }
-        let (k1, k2) = (Kreg::from_type(ssa.interners().legacy_type(self.k1)).ok().and_then(|k| k.num), Kreg::from_type(ssa.interners().legacy_type(self.k2)).ok().and_then(|k| k.num));
+        let (k1, k2) = (Kreg::from_type(ssa.cfg().interners(), self.k1).ok().and_then(|k| k.num), Kreg::from_type(ssa.cfg().interners(), self.k2).ok().and_then(|k| k.num));
         let k = match (k1, k2) {
             (Some(k), Some(k2)) if k % 2 == 0 && k2 == k + 1 => k,
             _ => return Err(PrintError::new(format!("{OP}: 结果须是一对已分配的掩码寄存器 k(2n)、k(2n+1)"))),
@@ -61,20 +61,22 @@ impl Vp2IntersectOp {
     }
 
     /// 读到的物理编号建成 op：两个源读寄存器，结果写 k(2n)、k(2n+1)
-    fn build<'a>(ssa: &mut SsaCfg<'a>, read: &mut impl FnMut(&mut SsaCfg<'a>, u32, mlircontext::Type<'a>) -> ValueId, def: &mut impl FnMut(Option<u32>), a: Vreg, b: Vreg, k: u8) -> Self {
-        let a = read(ssa, a.unit(), a.to_type());
-        let b = read(ssa, b.unit(), b.to_type());
+    fn build(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, def: &mut impl FnMut(Option<u32>), a: Vreg, b: Vreg, k: u8) -> Self {
+        let ty = a.ty(ssa.cfg().interners());
+        let a = read(ssa, a.unit(), ty);
+        let ty = b.ty(ssa.cfg().interners());
+        let b = read(ssa, b.unit(), ty);
         let (k1, k2) = (Kreg { num: Some(k) }, Kreg { num: Some(k + 1) });
         def(Some(k1.unit()));
         def(Some(k2.unit()));
-        Self { a, b, k1: ssa.interners().legacy_ty(&k1.to_type()), k2: ssa.interners().legacy_ty(&k2.to_type()), ..Self::default() }
+        Self { a, b, k1: k1.ty(ssa.cfg().interners()), k2: k2.ty(ssa.cfg().interners()), ..Self::default() }
     }
 }
 
 impl<'a> AsmParse<'a> for Vp2IntersectOp {
     const MNEMONICS: &'static [&'static str] = &["vp2intersectd", "vp2intersectq"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let m = p.word()?;
         let Some(&(elem, ..)) = FORMS.iter().find(|f| f.1 == m) else { return p.err("不是 vp2intersectd / vp2intersectq") };
         let w = p.word()?;
@@ -98,7 +100,7 @@ impl<'a> AsmParse<'a> for Vp2IntersectOp {
 }
 
 impl AsmPrint for Vp2IntersectOp {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (r, m, width) = self.raw(ssa)?;
         let Rm::Reg(bn) = r.rm else { unreachable!() };
         let name = |n: u8| Vreg::new(width, n).asm_name().unwrap_or_default();
@@ -109,7 +111,7 @@ impl AsmPrint for Vp2IntersectOp {
 impl<'a> MCParse<'a> for Vp2IntersectOp {
     const MATCH: &'static [(u64, u64)] = &[evex_pattern(M0F38, PF2, None, 0x68, true)];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let (r, n) = decode_exact(p, false, OP)?;
         let elem = if r.w { Elem::I64 } else { Elem::I32 };
         let (true, M0F38, PF2, 0x68, false, false, 0, Some(width), Rm::Reg(bn)) = (r.evex, r.map, r.pp, r.opcode, r.z, r.b, r.aaa, WIDTHS.get(usize::from(r.l)).copied(), r.rm.clone()) else {
@@ -132,7 +134,7 @@ impl<'a> MCParse<'a> for Vp2IntersectOp {
 }
 
 impl MCPrint for Vp2IntersectOp {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         self.raw(ssa)?.0.emit(out, OP)
     }
 }

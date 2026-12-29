@@ -4,13 +4,13 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::c_xor::CXor;
 use super::rvc::Rvc;
 use super::reg::Gpr;
 use super::rtype::Form;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// XOR：按位异或
 #[mlir::op(
@@ -36,13 +36,13 @@ const FORM: Form = Form { op: "riscv.xor", mnemonic: "xor", aliases: &[], funct7
 impl<'a> AsmParse<'a> for Xor {
     const MNEMONICS: &'static [&'static str] = &["xor"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
     }
 }
 
 impl AsmPrint for Xor {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(self.rs1, self.rs2, self.rd, ssa)
     }
 }
@@ -50,13 +50,13 @@ impl AsmPrint for Xor {
 impl<'a> MCParse<'a> for Xor {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
     }
 }
 
 impl MCPrint for Xor {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let mut c = Rvc::new(ctx, ssa, out);
         let (rs1, rs2, rd) = (self.rs1, self.rs2, self.rd.into());
         if c.put(CXor { rs1, rs2, rd, ..Default::default() })

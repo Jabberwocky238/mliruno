@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.loop.unroll_and_jam",
     format = "$target attr-dict `:` type($target)",
@@ -8,5 +10,5 @@ use super::*;
 pub struct LoopUnrollAndJamOp {
     pub target: ValueId,
     #[attr(int = "i64")]
-    pub factor: Attribute<'static>,
+    pub factor: Attr,
 }

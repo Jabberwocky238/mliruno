@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Round float stochiastically into a packed vector of 8-bit floats
 #[mlir::op(
     "amdgpu.packed_stoch_round_fp8",
@@ -13,7 +15,7 @@ pub struct PackedStochRoundFp8Op {
     pub stochiastic_param: ValueId,
     #[name = "storeIndex"]
     #[attr(int = "i32")]
-    pub store_index: Attribute<'static>,
+    pub store_index: Attr,
     pub existing: Option<ValueId>,
     pub res: Ty,
 }

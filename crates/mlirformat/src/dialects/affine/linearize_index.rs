@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// `affine.linearize_index [disjoint] [%a, %b] by (%n, 4) : index`：各 `multi_index` 的类型同结果
 #[mlir::op(
     "affine.linearize_index",
@@ -11,7 +13,7 @@ pub struct LinearizeIndexOp {
     #[dtype(is = index)]
     pub dynamic_basis: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_basis: Attribute<'static>,
+    pub static_basis: Attr,
     /// MLIR 的 `UnitProp`：通用格式里为假时写 `disjoint = false`
     #[attr(default = "false")]
     pub disjoint: bool,

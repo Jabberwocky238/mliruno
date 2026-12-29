@@ -6,12 +6,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
 use super::sysop::{parse_generic, parse_tlbip, print_generic, tlbip_name};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg};
 
 /// SYSP
 #[mlir::op(
@@ -52,7 +52,7 @@ impl Sysp {
         self.rt2 = read(b);
     }
 
-    fn regs(&self, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
+    fn regs(&self, ssa: &StaticSingleAssignment<'_>) -> Result<(Gpr, Gpr), PrintError> {
         let (a, b) = (gpr_read(ssa, self.rt, true, OP)?, gpr_read(ssa, self.rt2, true, OP)?);
         if !pair_ok(a.num, b.num) {
             return Err(PrintError::new(format!("{OP}: 寄存器须为相邻的一对（偶数起）或 xzr, xzr")));
@@ -64,7 +64,7 @@ impl Sysp {
 impl<'a> AsmParse<'a> for Sysp {
     const MNEMONICS: &'static [&'static str] = &["sysp", "tlbip"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let m = p.word()?;
         let tlbip = match m {
             "sysp" => false,
@@ -87,13 +87,16 @@ impl<'a> AsmParse<'a> for Sysp {
         };
         p.end_line()?;
         let mut s = Self { sysop, ..Self::default() };
-        s.read_pair(t, &mut |g| p.read_reg(ssa, g.unit(R31::Zr), g.into()));
+        s.read_pair(t, &mut |g| {
+            let ty = g.ty(ssa.cfg().interners());
+            p.read_reg(ssa, g.unit(R31::Zr), ty)
+        });
         Ok(s)
     }
 }
 
 impl AsmPrint for Sysp {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (a, b) = self.regs(ssa)?;
         let pair = format!("{}, {}", name(a, R31::Zr, OP)?, name(b, R31::Zr, OP)?);
         Ok(match tlbip_name(self.sysop) {
@@ -107,7 +110,7 @@ impl AsmPrint for Sysp {
 impl<'a> MCParse<'a> for Sysp {
     const MATCH: &'static [(u64, u64)] = &[(MASK as u64, BITS as u64)];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         let t = (word & 31) as u8;
         if word & MASK != BITS || (t != 31 && (t % 2 != 0 || t >= 30)) {
@@ -115,13 +118,16 @@ impl<'a> MCParse<'a> for Sysp {
         }
         p.advance(4);
         let mut s = Self { sysop: (word >> 5 & 0x3FFF) as u16, ..Self::default() };
-        s.read_pair(t, &mut |g| p.read_reg(ssa, g.unit(R31::Zr), g.into()));
+        s.read_pair(t, &mut |g| {
+            let ty = g.ty(ssa.cfg().interners());
+            p.read_reg(ssa, g.unit(R31::Zr), ty)
+        });
         Ok(s)
     }
 }
 
 impl MCPrint for Sysp {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (a, _) = self.regs(ssa)?;
         out.bytes(&(BITS | u32::from(self.sysop) << 5 | phys(a, OP)?).to_le_bytes());
         Ok(())

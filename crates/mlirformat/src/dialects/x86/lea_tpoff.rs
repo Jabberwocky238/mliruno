@@ -6,12 +6,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, Size};
 use super::symbol::{PcRel, Symbol};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, Target, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg, Target};
 
 /// `lea dst, [base + sym@TPOFF]`
 #[mlir::op(
@@ -51,7 +51,7 @@ impl LeaTpoff {
 impl<'a> AsmParse<'a> for LeaTpoff {
     const MNEMONICS: &'static [&'static str] = &["lea"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         if p.word()? != "lea" {
             return p.err("不是 lea");
         }
@@ -70,14 +70,15 @@ impl<'a> AsmParse<'a> for LeaTpoff {
         if dst.size != Size::Q || base.size != Size::Q {
             return p.err("只能是 64 位寄存器");
         }
-        let b = p.read_reg(ssa, base.unit(), base.into());
+        let ty = base.ty(ssa.cfg().interners());
+        let b = p.read_reg(ssa, base.unit(), ty);
         p.def_reg(Some(dst.unit()));
         Ok(Self { base: b, target: PcRel::Symbol(sym), dst, ..Self::default() })
     }
 }
 
 impl AsmPrint for LeaTpoff {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let base = gpr_read(ssa, self.base, Size::Q, OP)?;
         Ok(format!("lea {}, [{} + {}@TPOFF]", name(self.dst.with(Size::Q), OP)?, name(base, OP)?, self.sym()?.asm()))
     }
@@ -87,13 +88,13 @@ impl AsmPrint for LeaTpoff {
 impl<'a> MCParse<'a> for LeaTpoff {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("x86.lea_tpoff 不从机器码读入")
     }
 }
 
 impl MCPrint for LeaTpoff {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let sym = self.sym()?;
         let (d, b) = (phys(self.dst, OP)?, phys(gpr_read(ssa, self.base, Size::Q, OP)?, OP)?);
         if d >= 16 || b >= 16 {

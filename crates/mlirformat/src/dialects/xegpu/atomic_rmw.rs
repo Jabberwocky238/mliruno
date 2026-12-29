@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Atomic read-modify-write operation on the TensorDesc.
 #[mlir::op(
     "xegpu.atomic_rmw",
@@ -7,11 +9,11 @@ use super::*;
     traits(Pure, AtomicRmw(tensor_desc, value, result))
 )]
 pub struct AtomicRMWOp {
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[name = "tensorDesc"]
     pub tensor_desc: ValueId,
     pub mask: ValueId,
     pub value: ValueId,
-    pub layout: Option<Attribute<'static>>,
+    pub layout: Option<Attr>,
     pub result: Ty,
 }

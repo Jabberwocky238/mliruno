@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Get the shape of the grid.
 #[mlir::op(
     "shard.grid_shape",
@@ -8,13 +10,13 @@ use super::*;
     traits(Pure, FlatSymbolRefAttr(grid), Index(result))
 )]
 pub struct GridShapeOp {
-    pub grid: Attribute<'static>,
+    pub grid: Attr,
     #[attr(dense = "i16", default = "array<i16>")]
-    pub axes: Option<Attribute<'static>>,
+    pub axes: Option<Attr>,
     pub result: Vec<Ty>,
 }
 
 /// MLIR 的 `GridShapeOp::getAsmResultNames`
-fn names(_: &GridShapeOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &GridShapeOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("grid_shape"))]
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.cp.async.bulk.tensor.reduce",
     format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)",
@@ -14,9 +16,9 @@ pub struct CpAsyncBulkTensorReduceOp {
     pub src_mem: ValueId,
     #[name = "redKind"]
     #[attr(dialect = "nvvm.tma_redux_kind")]
-    pub red_kind: Attribute<'static>,
+    pub red_kind: Attr,
     #[attr(dialect = "nvvm.tma_store_mode", default = "<TILE>")]
-    pub mode: Option<Attribute<'static>>,
+    pub mode: Option<Attr>,
     #[dtype(is = i32)]
     pub coordinates: Vec<ValueId>,
     #[name = "l2CacheHint"]

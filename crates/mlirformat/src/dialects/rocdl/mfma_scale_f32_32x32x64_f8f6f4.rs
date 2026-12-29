@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.mfma.scale.f32.32x32x64.f8f6f4",
     format = "$a `,` $b `,` $c `,` $cbsz `,` $blgp `,` $opselA `,` $scaleA `,` $opselB `,` $scaleB attr-dict `:` functional-type(operands, $res)",
@@ -10,17 +12,17 @@ pub struct MfmaScaleF3232x32x64F8f6f4Op {
     pub b: ValueId,
     pub c: ValueId,
     #[attr(dialect = "rocdl<matrix_format")]
-    pub cbsz: Attribute<'static>,
+    pub cbsz: Attr,
     #[attr(dialect = "rocdl<matrix_format")]
-    pub blgp: Attribute<'static>,
+    pub blgp: Attr,
     #[name = "opselA"]
     #[attr(int = "i32")]
-    pub opsel_a: Attribute<'static>,
+    pub opsel_a: Attr,
     #[name = "scaleA"]
     pub scale_a: ValueId,
     #[name = "opselB"]
     #[attr(int = "i32")]
-    pub opsel_b: Attribute<'static>,
+    pub opsel_b: Attr,
     #[name = "scaleB"]
     pub scale_b: ValueId,
     pub res: Ty,

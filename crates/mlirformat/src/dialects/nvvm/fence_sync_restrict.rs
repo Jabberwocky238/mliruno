@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Uni-directional thread fence operation
 #[mlir::op(
     "nvvm.fence.sync_restrict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct FenceSyncRestrictOp {
     #[attr(dialect = "nvvm.mem_order")]
-    pub order: Attribute<'static>,
+    pub order: Attr,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.fence.proxy",
     format = "attr-dict",
@@ -7,7 +9,7 @@ use super::*;
 )]
 pub struct FenceProxyOp {
     #[attr(dialect = "nvvm.proxy_kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[attr(dialect = "nvvm.shared_space")]
-    pub space: Option<Attribute<'static>>,
+    pub space: Option<Attr>,
 }

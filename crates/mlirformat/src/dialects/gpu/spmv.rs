@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.spmv",
     format = "async($asyncToken, $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnX `,` $dnY `,` $buffer attr-dict `:` type($buffer) `into` $computeType",
@@ -21,9 +23,9 @@ pub struct SpMVOp {
     pub buffer: ValueId,
     #[name = "modeA"]
     #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_a: Option<Attribute<'static>>,
+    pub mode_a: Option<Attr>,
     #[name = "computeType"]
-    pub compute_type: Attribute<'static>,
+    pub compute_type: Attr,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
     pub async_token: Option<Ty>,

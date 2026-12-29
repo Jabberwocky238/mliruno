@@ -1,0 +1,414 @@
+add vector<16xi8>: add_imm add_imm add_imm ldr ldr add_v str ret
+sub vector<16xi8>: add_imm add_imm add_imm ldr ldr sub_v str ret
+mul vector<16xi8>: add_imm add_imm add_imm ldr ldr mul_v str ret
+and vector<16xi8>: add_imm add_imm add_imm ldr ldr and_v str ret
+or vector<16xi8>: add_imm add_imm add_imm ldr ldr orr_v str ret
+xor vector<16xi8>: add_imm add_imm add_imm ldr ldr eor_v str ret
+shl vector<16xi8>: add_imm add_imm add_imm ldr ldr ushl_v str ret
+lshr vector<16xi8>: add_imm add_imm add_imm ldr ldr neg_v ushl_v str ret
+ashr vector<16xi8>: add_imm add_imm add_imm ldr ldr neg_v sshl_v str ret
+shl 常量 vector<16xi8>: add_imm add_imm ldr shl_16b str ret
+lshr 常量 vector<16xi8>: add_imm add_imm ldr ushr_16b str ret
+ashr 常量 vector<16xi8>: add_imm add_imm ldr sshr_16b str ret
+smax vector<16xi8>: add_imm add_imm add_imm ldr ldr smax_v str ret
+smin vector<16xi8>: add_imm add_imm add_imm ldr ldr smin_v str ret
+umax vector<16xi8>: add_imm add_imm add_imm ldr ldr umax_v str ret
+umin vector<16xi8>: add_imm add_imm add_imm ldr ldr umin_v str ret
+reduce.add vector<16xi8>: add_imm add_imm ldr ext_v add_v ext_v add_v ext_v add_v ext_v add_v fmov_to_gp strb ret
+reduce.mul vector<16xi8>: add_imm add_imm ldr ext_v mul_v ext_v mul_v ext_v mul_v ext_v mul_v fmov_to_gp strb ret
+reduce.and vector<16xi8>: add_imm add_imm ldr ext_v and_v ext_v and_v ext_v and_v ext_v and_v fmov_to_gp strb ret
+reduce.or vector<16xi8>: add_imm add_imm ldr ext_v orr_v ext_v orr_v ext_v orr_v ext_v orr_v fmov_to_gp strb ret
+reduce.xor vector<16xi8>: add_imm add_imm ldr ext_v eor_v ext_v eor_v ext_v eor_v ext_v eor_v fmov_to_gp strb ret
+reduce.smax vector<16xi8>: add_imm add_imm ldr ext_v smax_v ext_v smax_v ext_v smax_v ext_v smax_v fmov_to_gp strb ret
+reduce.smin vector<16xi8>: add_imm add_imm ldr ext_v smin_v ext_v smin_v ext_v smin_v ext_v smin_v fmov_to_gp strb ret
+reduce.umax vector<16xi8>: add_imm add_imm ldr ext_v umax_v ext_v umax_v ext_v umax_v ext_v umax_v fmov_to_gp strb ret
+reduce.umin vector<16xi8>: add_imm add_imm ldr ext_v umin_v ext_v umin_v ext_v umin_v ext_v umin_v fmov_to_gp strb ret
+reduce.and vector<16xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v and_v ext_v and_v ext_v and_v ext_v and_v fmov_to_gp and_imm str ret
+reduce.or vector<16xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v orr_v ext_v orr_v ext_v orr_v ext_v orr_v fmov_to_gp and_imm str ret
+reduce.xor vector<16xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v eor_v ext_v eor_v ext_v eor_v ext_v eor_v fmov_to_gp and_imm str ret
+reduce.add vector<16xi1>: 不支持
+reduce.umax vector<16xi1>: 不支持
+add vector<8xi16>: add_imm add_imm add_imm ldr ldr add_v str ret
+sub vector<8xi16>: add_imm add_imm add_imm ldr ldr sub_v str ret
+mul vector<8xi16>: add_imm add_imm add_imm ldr ldr mul_v str ret
+and vector<8xi16>: add_imm add_imm add_imm ldr ldr and_v str ret
+or vector<8xi16>: add_imm add_imm add_imm ldr ldr orr_v str ret
+xor vector<8xi16>: add_imm add_imm add_imm ldr ldr eor_v str ret
+shl vector<8xi16>: add_imm add_imm add_imm ldr ldr ushl_v str ret
+lshr vector<8xi16>: add_imm add_imm add_imm ldr ldr neg_v ushl_v str ret
+ashr vector<8xi16>: add_imm add_imm add_imm ldr ldr neg_v sshl_v str ret
+shl 常量 vector<8xi16>: add_imm add_imm ldr shl_8h str ret
+lshr 常量 vector<8xi16>: add_imm add_imm ldr ushr_8h str ret
+ashr 常量 vector<8xi16>: add_imm add_imm ldr sshr_8h str ret
+smax vector<8xi16>: add_imm add_imm add_imm ldr ldr smax_v str ret
+smin vector<8xi16>: add_imm add_imm add_imm ldr ldr smin_v str ret
+umax vector<8xi16>: add_imm add_imm add_imm ldr ldr umax_v str ret
+umin vector<8xi16>: add_imm add_imm add_imm ldr ldr umin_v str ret
+reduce.add vector<8xi16>: add_imm add_imm ldr ext_v add_v ext_v add_v ext_v add_v fmov_to_gp strh ret
+reduce.mul vector<8xi16>: add_imm add_imm ldr ext_v mul_v ext_v mul_v ext_v mul_v fmov_to_gp strh ret
+reduce.and vector<8xi16>: add_imm add_imm ldr ext_v and_v ext_v and_v ext_v and_v fmov_to_gp strh ret
+reduce.or vector<8xi16>: add_imm add_imm ldr ext_v orr_v ext_v orr_v ext_v orr_v fmov_to_gp strh ret
+reduce.xor vector<8xi16>: add_imm add_imm ldr ext_v eor_v ext_v eor_v ext_v eor_v fmov_to_gp strh ret
+reduce.smax vector<8xi16>: add_imm add_imm ldr ext_v smax_v ext_v smax_v ext_v smax_v fmov_to_gp strh ret
+reduce.smin vector<8xi16>: add_imm add_imm ldr ext_v smin_v ext_v smin_v ext_v smin_v fmov_to_gp strh ret
+reduce.umax vector<8xi16>: add_imm add_imm ldr ext_v umax_v ext_v umax_v ext_v umax_v fmov_to_gp strh ret
+reduce.umin vector<8xi16>: add_imm add_imm ldr ext_v umin_v ext_v umin_v ext_v umin_v fmov_to_gp strh ret
+reduce.and vector<8xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v and_v ext_v and_v ext_v and_v fmov_to_gp and_imm str ret
+reduce.or vector<8xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v orr_v ext_v orr_v ext_v orr_v fmov_to_gp and_imm str ret
+reduce.xor vector<8xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v eor_v ext_v eor_v ext_v eor_v fmov_to_gp and_imm str ret
+reduce.add vector<8xi1>: 不支持
+reduce.umax vector<8xi1>: 不支持
+add vector<4xi32>: add_imm add_imm add_imm ldr ldr add_v str ret
+sub vector<4xi32>: add_imm add_imm add_imm ldr ldr sub_v str ret
+mul vector<4xi32>: add_imm add_imm add_imm ldr ldr mul_v str ret
+and vector<4xi32>: add_imm add_imm add_imm ldr ldr and_v str ret
+or vector<4xi32>: add_imm add_imm add_imm ldr ldr orr_v str ret
+xor vector<4xi32>: add_imm add_imm add_imm ldr ldr eor_v str ret
+shl vector<4xi32>: add_imm add_imm add_imm ldr ldr ushl_v str ret
+lshr vector<4xi32>: add_imm add_imm add_imm ldr ldr neg_v ushl_v str ret
+ashr vector<4xi32>: add_imm add_imm add_imm ldr ldr neg_v sshl_v str ret
+shl 常量 vector<4xi32>: add_imm add_imm ldr shl_4s str ret
+lshr 常量 vector<4xi32>: add_imm add_imm ldr ushr_4s str ret
+ashr 常量 vector<4xi32>: add_imm add_imm ldr sshr_4s str ret
+smax vector<4xi32>: add_imm add_imm add_imm ldr ldr smax_v str ret
+smin vector<4xi32>: add_imm add_imm add_imm ldr ldr smin_v str ret
+umax vector<4xi32>: add_imm add_imm add_imm ldr ldr umax_v str ret
+umin vector<4xi32>: add_imm add_imm add_imm ldr ldr umin_v str ret
+reduce.add vector<4xi32>: add_imm add_imm ldr ext_v add_v ext_v add_v fmov_to_gp str ret
+reduce.mul vector<4xi32>: add_imm add_imm ldr ext_v mul_v ext_v mul_v fmov_to_gp str ret
+reduce.and vector<4xi32>: add_imm add_imm ldr ext_v and_v ext_v and_v fmov_to_gp str ret
+reduce.or vector<4xi32>: add_imm add_imm ldr ext_v orr_v ext_v orr_v fmov_to_gp str ret
+reduce.xor vector<4xi32>: add_imm add_imm ldr ext_v eor_v ext_v eor_v fmov_to_gp str ret
+reduce.smax vector<4xi32>: add_imm add_imm ldr ext_v smax_v ext_v smax_v fmov_to_gp str ret
+reduce.smin vector<4xi32>: add_imm add_imm ldr ext_v smin_v ext_v smin_v fmov_to_gp str ret
+reduce.umax vector<4xi32>: add_imm add_imm ldr ext_v umax_v ext_v umax_v fmov_to_gp str ret
+reduce.umin vector<4xi32>: add_imm add_imm ldr ext_v umin_v ext_v umin_v fmov_to_gp str ret
+reduce.and vector<4xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v and_v ext_v and_v fmov_to_gp and_imm str ret
+reduce.or vector<4xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v orr_v ext_v orr_v fmov_to_gp and_imm str ret
+reduce.xor vector<4xi1>: add_imm add_imm add_imm ldr ldr cmgt_v ext_v eor_v ext_v eor_v fmov_to_gp and_imm str ret
+reduce.add vector<4xi1>: 不支持
+reduce.umax vector<4xi1>: 不支持
+add vector<2xi64>: add_imm add_imm add_imm ldr ldr add_v str ret
+sub vector<2xi64>: add_imm add_imm add_imm ldr ldr sub_v str ret
+mul vector<2xi64>: add_imm add_imm add_imm ldr ldr fmov_to_gp fmov_to_gp madd fmov_to_fp ext_v fmov_to_gp ext_v fmov_to_gp madd fmov_to_fp zip1_v str ret
+and vector<2xi64>: add_imm add_imm add_imm ldr ldr and_v str ret
+or vector<2xi64>: add_imm add_imm add_imm ldr ldr orr_v str ret
+xor vector<2xi64>: add_imm add_imm add_imm ldr ldr eor_v str ret
+shl vector<2xi64>: add_imm add_imm add_imm ldr ldr ushl_v str ret
+lshr vector<2xi64>: add_imm add_imm add_imm ldr ldr neg_v ushl_v str ret
+ashr vector<2xi64>: add_imm add_imm add_imm ldr ldr neg_v sshl_v str ret
+shl 常量 vector<2xi64>: add_imm add_imm ldr shl_2d str ret
+lshr 常量 vector<2xi64>: add_imm add_imm ldr ushr_2d str ret
+ashr 常量 vector<2xi64>: add_imm add_imm ldr sshr_2d str ret
+smax vector<2xi64>: add_imm add_imm add_imm ldr ldr cmgt_v and_v bic_v orr_v str ret
+smin vector<2xi64>: add_imm add_imm add_imm ldr ldr cmgt_v and_v bic_v orr_v str ret
+umax vector<2xi64>: add_imm add_imm add_imm ldr ldr cmhi_v and_v bic_v orr_v str ret
+umin vector<2xi64>: add_imm add_imm add_imm ldr ldr cmhi_v and_v bic_v orr_v str ret
+reduce.add vector<2xi64>: add_imm add_imm ldr ext_v add_v fmov_to_gp str ret
+reduce.mul vector<2xi64>: add_imm add_imm ldr ext_v fmov_to_gp fmov_to_gp madd fmov_to_fp ext_v fmov_to_gp ext_v fmov_to_gp madd fmov_to_fp zip1_v fmov_to_gp str ret
+reduce.and vector<2xi64>: add_imm add_imm ldr ext_v and_v fmov_to_gp str ret
+reduce.or vector<2xi64>: add_imm add_imm ldr ext_v orr_v fmov_to_gp str ret
+reduce.xor vector<2xi64>: add_imm add_imm ldr ext_v eor_v fmov_to_gp str ret
+reduce.smax vector<2xi64>: add_imm add_imm ldr ext_v cmgt_v and_v bic_v orr_v fmov_to_gp str ret
+reduce.smin vector<2xi64>: add_imm add_imm ldr ext_v cmgt_v and_v bic_v orr_v fmov_to_gp str ret
+reduce.umax vector<2xi64>: add_imm add_imm ldr ext_v cmhi_v and_v bic_v orr_v fmov_to_gp str ret
+reduce.umin vector<2xi64>: add_imm add_imm ldr ext_v cmhi_v and_v bic_v orr_v fmov_to_gp str ret
+reduce.and vector<2xi1>: add_imm add_imm add_imm ldr ldr cmeq_v ext_v and_v fmov_to_gp and_imm str ret
+reduce.or vector<2xi1>: add_imm add_imm add_imm ldr ldr cmeq_v ext_v orr_v fmov_to_gp and_imm str ret
+reduce.xor vector<2xi1>: add_imm add_imm add_imm ldr ldr cmeq_v ext_v eor_v fmov_to_gp and_imm str ret
+reduce.add vector<2xi1>: 不支持
+reduce.umax vector<2xi1>: 不支持
+fadd vector<4xf32>: add_imm add_imm add_imm ldr ldr fadd_v str ret
+fsub vector<4xf32>: add_imm add_imm add_imm ldr ldr fsub_v str ret
+fmul vector<4xf32>: add_imm add_imm add_imm ldr ldr fmul_v str ret
+fdiv vector<4xf32>: add_imm add_imm add_imm ldr ldr fdiv_v str ret
+fneg vector<4xf32>: add_imm add_imm ldr fneg_v str ret
+fadd vector<2xf64>: add_imm add_imm add_imm ldr ldr fadd_v str ret
+fsub vector<2xf64>: add_imm add_imm add_imm ldr ldr fsub_v str ret
+fmul vector<2xf64>: add_imm add_imm add_imm ldr ldr fmul_v str ret
+fdiv vector<2xf64>: add_imm add_imm add_imm ldr ldr fdiv_v str ret
+fneg vector<2xf64>: add_imm add_imm ldr fneg_v str ret
+fmuladd f32: add_imm add_imm add_imm ldr ldr ldr fmul fadd str ret
+fmuladd f64: add_imm add_imm add_imm ldr ldr ldr fmul fadd str ret
+fmuladd vector<4xf32>: add_imm add_imm add_imm ldr ldr ldr fmul_v fadd_v str ret
+fmuladd vector<2xf64>: add_imm add_imm add_imm ldr ldr ldr fmul_v fadd_v str ret
+add + lshr 常量 vector<16xi8>: add_imm add_imm add_imm ldr ldr usra_16b str ret
+add + ashr 常量 vector<16xi8>: add_imm add_imm add_imm ldr ldr ssra_16b str ret
+add 乘积在左 vector<16xi8>: add_imm add_imm add_imm ldr ldr ldr mla_v str ret
+add 乘积在右 vector<16xi8>: add_imm add_imm add_imm ldr ldr ldr mla_v str ret
+sub 减乘积 vector<16xi8>: add_imm add_imm add_imm ldr ldr ldr mls_v str ret
+sub 乘积作被减数 vector<16xi8>: add_imm add_imm add_imm ldr ldr ldr mul_v sub_v str ret
+add + lshr 常量 vector<8xi16>: add_imm add_imm add_imm ldr ldr usra_8h str ret
+add + ashr 常量 vector<8xi16>: add_imm add_imm add_imm ldr ldr ssra_8h str ret
+add 乘积在左 vector<8xi16>: add_imm add_imm add_imm ldr ldr ldr mla_v str ret
+add 乘积在右 vector<8xi16>: add_imm add_imm add_imm ldr ldr ldr mla_v str ret
+sub 减乘积 vector<8xi16>: add_imm add_imm add_imm ldr ldr ldr mls_v str ret
+sub 乘积作被减数 vector<8xi16>: add_imm add_imm add_imm ldr ldr ldr mul_v sub_v str ret
+add + lshr 常量 vector<4xi32>: add_imm add_imm add_imm ldr ldr usra_4s str ret
+add + ashr 常量 vector<4xi32>: add_imm add_imm add_imm ldr ldr ssra_4s str ret
+add 乘积在左 vector<4xi32>: add_imm add_imm add_imm ldr ldr ldr mla_v str ret
+add 乘积在右 vector<4xi32>: add_imm add_imm add_imm ldr ldr ldr mla_v str ret
+sub 减乘积 vector<4xi32>: add_imm add_imm add_imm ldr ldr ldr mls_v str ret
+sub 乘积作被减数 vector<4xi32>: add_imm add_imm add_imm ldr ldr ldr mul_v sub_v str ret
+add + lshr 常量 vector<2xi64>: add_imm add_imm add_imm ldr ldr usra_2d str ret
+add + ashr 常量 vector<2xi64>: add_imm add_imm add_imm ldr ldr ssra_2d str ret
+add 乘积在左 vector<2xi64>: add_imm add_imm add_imm ldr ldr ldr fmov_to_gp fmov_to_gp madd fmov_to_fp ext_v fmov_to_gp ext_v fmov_to_gp madd fmov_to_fp zip1_v add_v str ret
+add 乘积在右 vector<2xi64>: add_imm add_imm add_imm ldr ldr ldr fmov_to_gp fmov_to_gp madd fmov_to_fp ext_v fmov_to_gp ext_v fmov_to_gp madd fmov_to_fp zip1_v add_v str ret
+sub 减乘积 vector<2xi64>: add_imm add_imm add_imm ldr ldr ldr fmov_to_gp fmov_to_gp madd fmov_to_fp ext_v fmov_to_gp ext_v fmov_to_gp madd fmov_to_fp zip1_v sub_v str ret
+sub 乘积作被减数 vector<2xi64>: add_imm add_imm add_imm ldr ldr ldr fmov_to_gp fmov_to_gp madd fmov_to_fp ext_v fmov_to_gp ext_v fmov_to_gp madd fmov_to_fp zip1_v sub_v str ret
+fmul 铺满的一道在右 vector<4xf32>: add_imm add_imm add_imm ldr ldr fmul_elem_4s str ret
+fmul 铺满的一道在左 vector<4xf32>: add_imm add_imm add_imm ldr ldr fmul_elem_4s str ret
+fmul 两边都是铺满的一道 vector<4xf32>: add_imm add_imm ldr dup_4s_lane fmul_v str ret
+fmul 铺满的一道在右 vector<2xf64>: add_imm add_imm add_imm ldr ldr fmul_elem_2d str ret
+fmul 铺满的一道在左 vector<2xf64>: add_imm add_imm add_imm ldr ldr fmul_elem_2d str ret
+fmul 两边都是铺满的一道 vector<2xf64>: add_imm add_imm ldr dup_2d_lane fmul_v str ret
+select 饱和转换: add_imm add_imm ldr fcvtzs_v str ret
+sext vector<16xi1>: add_imm add_imm add_imm ldr ldr cmgt_v str ret
+zext vector<16xi1>: add_imm add_imm add_imm ldr ldr cmgt_v movi_b and_v str ret
+select vector<16xi8>: add_imm add_imm add_imm ldr ldr cmgt_v and_v bic_v orr_v str ret
+select 标量条件 vector<16xi8>: add_imm add_imm add_imm and_imm ldr ldr sub_shift dup_4s_gpr and_v bic_v orr_v str ret
+bitcast vector<16xi1>: 不支持
+constant vector<16xi1>: add_imm add_imm add_imm ldr ldr movz movk movk fmov_to_fp movz movk movk fmov_to_fp zip1_v and_v bic_v orr_v str ret
+sext vector<8xi1>: add_imm add_imm add_imm ldr ldr cmgt_v str ret
+zext vector<8xi1>: add_imm add_imm add_imm ldr ldr cmgt_v orr_imm fmov_to_fp zip1_v and_v str ret
+select vector<8xi16>: add_imm add_imm add_imm ldr ldr cmgt_v and_v bic_v orr_v str ret
+select 标量条件 vector<8xi16>: add_imm add_imm add_imm and_imm ldr ldr sub_shift dup_4s_gpr and_v bic_v orr_v str ret
+bitcast vector<8xi1>: 不支持
+constant vector<8xi1>: add_imm add_imm add_imm ldr ldr orr_imm fmov_to_fp movz fmov_to_fp zip1_v and_v bic_v orr_v str ret
+sext vector<4xi1>: add_imm add_imm add_imm ldr ldr cmgt_v str ret
+zext vector<4xi1>: add_imm add_imm add_imm ldr ldr cmgt_v movi_s and_v str ret
+select vector<4xi32>: add_imm add_imm add_imm ldr ldr cmgt_v and_v bic_v orr_v str ret
+select 标量条件 vector<4xi32>: add_imm add_imm add_imm and_imm ldr ldr sub_shift dup_4s_gpr and_v bic_v orr_v str ret
+bitcast vector<4xi1>: 不支持
+constant vector<4xi1>: add_imm add_imm add_imm ldr ldr orr_imm fmov_to_fp orr_imm fmov_to_fp zip1_v and_v bic_v orr_v str ret
+sext vector<2xi1>: add_imm add_imm add_imm ldr ldr cmeq_v str ret
+zext vector<2xi1>: add_imm add_imm add_imm ldr ldr cmeq_v movz fmov_to_fp zip1_v and_v str ret
+select vector<2xi64>: add_imm add_imm add_imm ldr ldr cmeq_v and_v bic_v orr_v str ret
+select 标量条件 vector<2xi64>: add_imm add_imm add_imm and_imm ldr ldr sub_shift dup_4s_gpr and_v bic_v orr_v str ret
+bitcast vector<2xi1>: 不支持
+constant vector<2xi1>: add_imm add_imm add_imm ldr ldr movn fmov_to_fp and_v bic_v orr_v str ret
+constant 各道不同 vector<16xi8>: add_imm movz movk movk movk fmov_to_fp movz movk movk movk fmov_to_fp zip1_v str ret
+constant 各道相同 vector<16xi8>: add_imm movi_b str ret
+zero vector<16xi8>: add_imm movi_b str ret
+undef vector<16xi8>: add_imm movi_b str ret
+poison vector<16xi8>: add_imm movi_b str ret
+constant 各道不同 vector<8xi16>: add_imm movz movk movk movk fmov_to_fp movz movk movk movk fmov_to_fp zip1_v str ret
+constant 各道相同 vector<8xi16>: add_imm orr_imm fmov_to_fp zip1_v str ret
+zero vector<8xi16>: add_imm movi_b str ret
+undef vector<8xi16>: add_imm movi_b str ret
+poison vector<8xi16>: add_imm movi_b str ret
+constant 各道不同 vector<4xi32>: add_imm movz movk fmov_to_fp movz movk fmov_to_fp zip1_v str ret
+constant 各道相同 vector<4xi32>: add_imm movi_s str ret
+zero vector<4xi32>: add_imm movi_b str ret
+undef vector<4xi32>: add_imm movi_b str ret
+poison vector<4xi32>: add_imm movi_b str ret
+constant 各道不同 vector<2xi64>: add_imm movz fmov_to_fp movz fmov_to_fp zip1_v str ret
+constant 各道相同 vector<2xi64>: add_imm movz fmov_to_fp zip1_v str ret
+zero vector<2xi64>: add_imm movi_b str ret
+undef vector<2xi64>: add_imm movi_b str ret
+poison vector<2xi64>: add_imm movi_b str ret
+constant vector<4xf32>: add_imm orr_imm fmov_to_fp zip1_v str ret
+constant vector<2xf64>: add_imm movz fmov_to_fp zip1_v str ret
+extractelement 0 vector<16xi8>: add_imm add_imm ldr fmov_to_gp strb ret
+insertelement 0 vector<16xi8>: add_imm add_imm add_imm ldr ldrb ins_b_gpr str ret
+extractelement 15 vector<16xi8>: add_imm add_imm ldr ext_v fmov_to_gp strb ret
+insertelement 15 vector<16xi8>: add_imm add_imm add_imm ldr ldrb ins_b_gpr str ret
+extractelement 16 vector<16xi8>: 不支持
+insertelement 16 vector<16xi8>: 不支持
+铺满 vector<16xi8>: add_imm add_imm ldrb dup_16b_gpr str ret
+extractelement 0 vector<8xi16>: add_imm add_imm ldr fmov_to_gp strh ret
+insertelement 0 vector<8xi16>: add_imm add_imm add_imm ldr ldrh ins_h_gpr str ret
+extractelement 7 vector<8xi16>: add_imm add_imm ldr ext_v fmov_to_gp strh ret
+insertelement 7 vector<8xi16>: add_imm add_imm add_imm ldr ldrh ins_h_gpr str ret
+extractelement 8 vector<8xi16>: 不支持
+insertelement 8 vector<8xi16>: 不支持
+铺满 vector<8xi16>: add_imm add_imm ldrh dup_8h_gpr str ret
+extractelement 0 vector<4xi32>: add_imm add_imm ldr fmov_to_gp str ret
+insertelement 0 vector<4xi32>: add_imm add_imm add_imm ldr ldr ins_s_gpr str ret
+extractelement 3 vector<4xi32>: add_imm add_imm ldr ext_v fmov_to_gp str ret
+insertelement 3 vector<4xi32>: add_imm add_imm add_imm ldr ldr ins_s_gpr str ret
+extractelement 4 vector<4xi32>: 不支持
+insertelement 4 vector<4xi32>: 不支持
+铺满 vector<4xi32>: add_imm add_imm ldr dup_4s_gpr str ret
+extractelement 0 vector<2xi64>: add_imm add_imm ldr fmov_to_gp str ret
+insertelement 0 vector<2xi64>: add_imm add_imm add_imm ldr ldr ins_d_gpr str ret
+extractelement 1 vector<2xi64>: add_imm add_imm ldr ext_v fmov_to_gp str ret
+insertelement 1 vector<2xi64>: add_imm add_imm add_imm ldr ldr ins_d_gpr str ret
+extractelement 2 vector<2xi64>: 不支持
+insertelement 2 vector<2xi64>: 不支持
+铺满 vector<2xi64>: add_imm add_imm ldr dup_2d_gpr str ret
+extractelement 0 vector<4xf32>: add_imm add_imm ldr str ret
+insertelement 0 vector<4xf32>: add_imm add_imm add_imm ldr ldr ins_s_lane str ret
+extractelement 3 vector<4xf32>: add_imm add_imm ldr ext_v str ret
+insertelement 3 vector<4xf32>: add_imm add_imm add_imm ldr ldr ins_s_lane str ret
+extractelement 4 vector<4xf32>: 不支持
+insertelement 4 vector<4xf32>: 不支持
+铺满 vector<4xf32>: add_imm add_imm ldr dup_4s_lane str ret
+extractelement 0 vector<2xf64>: add_imm add_imm ldr str ret
+insertelement 0 vector<2xf64>: add_imm add_imm add_imm ldr ldr ins_d_lane str ret
+extractelement 1 vector<2xf64>: add_imm add_imm ldr ext_v str ret
+insertelement 1 vector<2xf64>: add_imm add_imm add_imm ldr ldr ins_d_lane str ret
+extractelement 2 vector<2xf64>: 不支持
+insertelement 2 vector<2xf64>: 不支持
+铺满 vector<2xf64>: add_imm add_imm ldr dup_2d_lane str ret
+shufflevector 恒等 vector<16xi8>: add_imm add_imm ldr str ret
+shufflevector 全取一道 vector<16xi8>: add_imm add_imm ldr dup_16b_lane str ret
+shufflevector 全取一道、有不定 vector<16xi8>: add_imm add_imm ldr dup_16b_lane str ret
+shufflevector 偶数道 vector<16xi8>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 奇数道 vector<16xi8>: add_imm add_imm add_imm ldr ldr uzp2_v str ret
+shufflevector 低半交错 vector<16xi8>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 低半拼接 vector<16xi8>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 高半挪低 vector<16xi8>: add_imm add_imm ldr ext_v str ret
+shufflevector 错开一道 vector<16xi8>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 倒序 vector<16xi8>: add_imm add_imm ldr movz movk movk movk fmov_to_fp movz movk movk movk fmov_to_fp zip1_v tbl1_v str ret
+shufflevector 换一道 vector<16xi8>: add_imm add_imm add_imm ldr ldr ins_b_lane str ret
+shufflevector 取低半 vector<16xi8>: add_imm add_imm ldr str ret
+shufflevector 取高半 vector<16xi8>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 取第二个源的低半 vector<16xi8>: add_imm add_imm ldr str ret
+shufflevector 取中间 vector<16xi8>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 两半拼成 vector<16xi8>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 恒等 vector<8xi16>: add_imm add_imm ldr str ret
+shufflevector 全取一道 vector<8xi16>: add_imm add_imm ldr dup_8h_lane str ret
+shufflevector 全取一道、有不定 vector<8xi16>: add_imm add_imm ldr dup_8h_lane str ret
+shufflevector 偶数道 vector<8xi16>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 奇数道 vector<8xi16>: add_imm add_imm add_imm ldr ldr uzp2_v str ret
+shufflevector 低半交错 vector<8xi16>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 低半拼接 vector<8xi16>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 高半挪低 vector<8xi16>: add_imm add_imm ldr ext_v str ret
+shufflevector 错开一道 vector<8xi16>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 倒序 vector<8xi16>: add_imm add_imm ldr movz movk movk movk fmov_to_fp movz movk movk movk fmov_to_fp zip1_v tbl1_v str ret
+shufflevector 换一道 vector<8xi16>: add_imm add_imm add_imm ldr ldr ins_h_lane str ret
+shufflevector 取低半 vector<8xi16>: add_imm add_imm ldr str ret
+shufflevector 取高半 vector<8xi16>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 取第二个源的低半 vector<8xi16>: add_imm add_imm ldr str ret
+shufflevector 取中间 vector<8xi16>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 两半拼成 vector<8xi16>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 恒等 vector<4xi32>: add_imm add_imm ldr str ret
+shufflevector 全取一道 vector<4xi32>: add_imm add_imm ldr dup_4s_lane str ret
+shufflevector 全取一道、有不定 vector<4xi32>: add_imm add_imm ldr dup_4s_lane str ret
+shufflevector 偶数道 vector<4xi32>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 奇数道 vector<4xi32>: add_imm add_imm add_imm ldr ldr uzp2_v str ret
+shufflevector 低半交错 vector<4xi32>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 低半拼接 vector<4xi32>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 高半挪低 vector<4xi32>: add_imm add_imm ldr ext_v str ret
+shufflevector 错开一道 vector<4xi32>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 倒序 vector<4xi32>: add_imm add_imm ldr movz movk movk movk fmov_to_fp movz movk movk movk fmov_to_fp zip1_v tbl1_v str ret
+shufflevector 换一道 vector<4xi32>: add_imm add_imm add_imm ldr ldr ins_s_lane str ret
+shufflevector 取低半 vector<4xi32>: add_imm add_imm ldr str ret
+shufflevector 取高半 vector<4xi32>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 取第二个源的低半 vector<4xi32>: add_imm add_imm ldr str ret
+shufflevector 取中间 vector<4xi32>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 两半拼成 vector<4xi32>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 恒等 vector<2xi64>: add_imm add_imm ldr str ret
+shufflevector 全取一道 vector<2xi64>: add_imm add_imm ldr dup_2d_lane str ret
+shufflevector 全取一道、有不定 vector<2xi64>: add_imm add_imm ldr dup_2d_lane str ret
+shufflevector 偶数道 vector<2xi64>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 奇数道 vector<2xi64>: add_imm add_imm add_imm ldr ldr uzp2_v str ret
+shufflevector 低半交错 vector<2xi64>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 低半拼接 vector<2xi64>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 高半挪低 vector<2xi64>: add_imm add_imm ldr dup_2d_lane str ret
+shufflevector 错开一道 vector<2xi64>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 倒序 vector<2xi64>: add_imm add_imm add_imm ldr ldr uzp2_v ins_d_lane str ret
+shufflevector 换一道 vector<2xi64>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 取低半 vector<2xi64>: add_imm add_imm ldr str ret
+shufflevector 取高半 vector<2xi64>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 取第二个源的低半 vector<2xi64>: add_imm add_imm ldr str ret
+shufflevector 取中间 vector<2xi64>: add_imm add_imm ldr str ret
+shufflevector 两半拼成 vector<2xi64>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 恒等 vector<4xf32>: add_imm add_imm ldr movz movk movk movk fmov_to_fp movz movk movk movk fmov_to_fp zip1_v tbl1_v str ret
+shufflevector 全取一道 vector<4xf32>: add_imm add_imm ldr dup_4s_lane str ret
+shufflevector 全取一道、有不定 vector<4xf32>: add_imm add_imm ldr dup_4s_lane str ret
+shufflevector 偶数道 vector<4xf32>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 奇数道 vector<4xf32>: add_imm add_imm add_imm ldr ldr uzp2_v str ret
+shufflevector 低半交错 vector<4xf32>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 低半拼接 vector<4xf32>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 高半挪低 vector<4xf32>: add_imm add_imm add_imm ldr ldr uzp2_v str ret
+shufflevector 错开一道 vector<4xf32>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 倒序 vector<4xf32>: add_imm add_imm ldr movz movk movk movk fmov_to_fp movz movk movk movk fmov_to_fp zip1_v tbl1_v str ret
+shufflevector 换一道 vector<4xf32>: add_imm add_imm add_imm ldr ldr ins_s_lane str ret
+shufflevector 取低半 vector<4xf32>: add_imm add_imm ldr str ret
+shufflevector 取高半 vector<4xf32>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 取第二个源的低半 vector<4xf32>: add_imm add_imm ldr str ret
+shufflevector 取中间 vector<4xf32>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 两半拼成 vector<4xf32>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+shufflevector 恒等 vector<2xf64>: add_imm add_imm ldr movz movk movk movk fmov_to_fp movz movk movk movk fmov_to_fp zip1_v tbl1_v str ret
+shufflevector 全取一道 vector<2xf64>: add_imm add_imm ldr dup_2d_lane str ret
+shufflevector 全取一道、有不定 vector<2xf64>: add_imm add_imm ldr dup_2d_lane str ret
+shufflevector 偶数道 vector<2xf64>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 奇数道 vector<2xf64>: add_imm add_imm add_imm ldr ldr uzp2_v str ret
+shufflevector 低半交错 vector<2xf64>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 低半拼接 vector<2xf64>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 高半挪低 vector<2xf64>: add_imm add_imm ldr dup_2d_lane str ret
+shufflevector 错开一道 vector<2xf64>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 倒序 vector<2xf64>: add_imm add_imm add_imm ldr ldr uzp2_v ins_d_lane str ret
+shufflevector 换一道 vector<2xf64>: add_imm add_imm add_imm ldr ldr uzp1_v str ret
+shufflevector 取低半 vector<2xf64>: add_imm add_imm ldr str ret
+shufflevector 取高半 vector<2xf64>: add_imm add_imm add_imm ldr ldr ext_v str ret
+shufflevector 取第二个源的低半 vector<2xf64>: add_imm add_imm ldr str ret
+shufflevector 取中间 vector<2xf64>: add_imm add_imm ldr str ret
+shufflevector 两半拼成 vector<2xf64>: add_imm add_imm add_imm ldr ldr zip1_v str ret
+bitcast vector<16xi8> → vector<4xi32>: add_imm add_imm ldr str ret
+bitcast vector<2xi64> → vector<4xf32>: add_imm add_imm ldr str ret
+bitcast vector<2xf64> → vector<8xi16>: add_imm add_imm ldr str ret
+bitcast vector<8xi8> → i64: add_imm add_imm ldr fmov_to_gp str ret
+bitcast i64 → vector<2xi32>: add_imm add_imm ldr fmov_to_fp str ret
+bitcast vector<4xi16> → f64: add_imm add_imm ldr str ret
+bitcast vector<2xi32> → vector<8xi8>: add_imm add_imm ldr str ret
+bitcast i128 → vector<4xi32>: add_imm add_imm ldr ldr fmov_to_fp ins_d_gpr str ret
+bitcast vector<16xi8> → i128: add_imm add_imm ldr fmov_to_gp ext_v fmov_to_gp str str ret
+zext vector<8xi8> → vector<8xi16>: add_imm add_imm ldr ushll_8b str ret
+zext 高半 vector<16xi8> → vector<8xi16>: add_imm add_imm ldr ushll2_16b str ret
+sext vector<8xi8> → vector<8xi16>: add_imm add_imm ldr sshll_8b str ret
+sext 高半 vector<16xi8> → vector<8xi16>: add_imm add_imm ldr sshll2_16b str ret
+trunc vector<8xi16> → vector<8xi8>: add_imm add_imm ldr xtn_8b str ret
+zext vector<4xi8> → vector<4xi32>: add_imm add_imm ldr ushll_8b ushll_4h str ret
+sext vector<4xi8> → vector<4xi32>: add_imm add_imm ldr sshll_8b sshll_4h str ret
+trunc vector<4xi32> → vector<4xi8>: add_imm add_imm ldr xtn_4h xtn_8b str ret
+zext vector<2xi8> → vector<2xi64>: add_imm add_imm ldr ushll_8b ushll_4h ushll_2s str ret
+sext vector<2xi8> → vector<2xi64>: add_imm add_imm ldr sshll_8b sshll_4h sshll_2s str ret
+trunc vector<2xi64> → vector<2xi8>: add_imm add_imm ldr xtn_2s xtn_4h xtn_8b str ret
+zext vector<4xi16> → vector<4xi32>: add_imm add_imm ldr ushll_4h str ret
+zext 高半 vector<8xi16> → vector<4xi32>: add_imm add_imm ldr ushll2_8h str ret
+sext vector<4xi16> → vector<4xi32>: add_imm add_imm ldr sshll_4h str ret
+sext 高半 vector<8xi16> → vector<4xi32>: add_imm add_imm ldr sshll2_8h str ret
+trunc vector<4xi32> → vector<4xi16>: add_imm add_imm ldr xtn_4h str ret
+zext vector<2xi16> → vector<2xi64>: add_imm add_imm ldr ushll_4h ushll_2s str ret
+sext vector<2xi16> → vector<2xi64>: add_imm add_imm ldr sshll_4h sshll_2s str ret
+trunc vector<2xi64> → vector<2xi16>: add_imm add_imm ldr xtn_2s xtn_4h str ret
+zext vector<2xi32> → vector<2xi64>: add_imm add_imm ldr ushll_2s str ret
+zext 高半 vector<4xi32> → vector<2xi64>: add_imm add_imm ldr ushll2_4s str ret
+sext vector<2xi32> → vector<2xi64>: add_imm add_imm ldr sshll_2s str ret
+sext 高半 vector<4xi32> → vector<2xi64>: add_imm add_imm ldr sshll2_4s str ret
+trunc vector<2xi64> → vector<2xi32>: add_imm add_imm ldr xtn_2s str ret
+sitofp vector<4xi8> → vector<4xf32>: add_imm add_imm ldr sshll_8b sshll_4h scvtf_v str ret
+uitofp vector<4xi8> → vector<4xf32>: add_imm add_imm ldr ushll_8b ushll_4h ucvtf_v str ret
+fptosi vector<4xf32> → vector<4xi8>: add_imm add_imm ldr fcvtzs_v xtn_4h xtn_8b str ret
+fptoui vector<4xf32> → vector<4xi8>: add_imm add_imm ldr fcvtzu_v xtn_4h xtn_8b str ret
+sitofp vector<4xi16> → vector<4xf32>: add_imm add_imm ldr sshll_4h scvtf_v str ret
+uitofp vector<4xi16> → vector<4xf32>: add_imm add_imm ldr ushll_4h ucvtf_v str ret
+fptosi vector<4xf32> → vector<4xi16>: add_imm add_imm ldr fcvtzs_v xtn_4h str ret
+fptoui vector<4xf32> → vector<4xi16>: add_imm add_imm ldr fcvtzu_v xtn_4h str ret
+sitofp vector<4xi32> → vector<4xf32>: add_imm add_imm ldr scvtf_v str ret
+uitofp vector<4xi32> → vector<4xf32>: add_imm add_imm ldr ucvtf_v str ret
+fptosi vector<4xf32> → vector<4xi32>: add_imm add_imm ldr fcvtzs_v str ret
+fptoui vector<4xf32> → vector<4xi32>: add_imm add_imm ldr fcvtzu_v str ret
+sitofp vector<4xi64> → vector<4xf32>: 不支持
+uitofp vector<4xi64> → vector<4xf32>: 不支持
+fptosi vector<4xf32> → vector<4xi64>: 不支持
+fptoui vector<4xf32> → vector<4xi64>: 不支持
+sitofp vector<2xi8> → vector<2xf64>: add_imm add_imm ldr sshll_8b sshll_4h sshll_2s scvtf_v str ret
+uitofp vector<2xi8> → vector<2xf64>: add_imm add_imm ldr ushll_8b ushll_4h ushll_2s ucvtf_v str ret
+fptosi vector<2xf64> → vector<2xi8>: add_imm add_imm ldr fcvtzs_v xtn_2s xtn_4h xtn_8b str ret
+fptoui vector<2xf64> → vector<2xi8>: add_imm add_imm ldr fcvtzu_v xtn_2s xtn_4h xtn_8b str ret
+sitofp vector<2xi16> → vector<2xf64>: add_imm add_imm ldr sshll_4h sshll_2s scvtf_v str ret
+uitofp vector<2xi16> → vector<2xf64>: add_imm add_imm ldr ushll_4h ushll_2s ucvtf_v str ret
+fptosi vector<2xf64> → vector<2xi16>: add_imm add_imm ldr fcvtzs_v xtn_2s xtn_4h str ret
+fptoui vector<2xf64> → vector<2xi16>: add_imm add_imm ldr fcvtzu_v xtn_2s xtn_4h str ret
+sitofp vector<2xi32> → vector<2xf64>: add_imm add_imm ldr sshll_2s scvtf_v str ret
+uitofp vector<2xi32> → vector<2xf64>: add_imm add_imm ldr ushll_2s ucvtf_v str ret
+fptosi vector<2xf64> → vector<2xi32>: add_imm add_imm ldr fcvtzs_v xtn_2s str ret
+fptoui vector<2xf64> → vector<2xi32>: add_imm add_imm ldr fcvtzu_v xtn_2s str ret
+sitofp vector<2xi64> → vector<2xf64>: add_imm add_imm ldr scvtf_v str ret
+uitofp vector<2xi64> → vector<2xf64>: add_imm add_imm ldr ucvtf_v str ret
+fptosi vector<2xf64> → vector<2xi64>: add_imm add_imm ldr fcvtzs_v str ret
+fptoui vector<2xf64> → vector<2xi64>: add_imm add_imm ldr fcvtzu_v str ret

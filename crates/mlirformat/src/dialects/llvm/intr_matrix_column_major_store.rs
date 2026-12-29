@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.matrix.column.major.store",
     format = "$matrix `,` $data `,` `<` `stride` `=` $stride `>` attr-dict`:` type($matrix) `to` qualified(type($data)) `stride` type($stride)",
@@ -11,9 +13,9 @@ pub struct MatrixColumnMajorStoreOp {
     pub stride: ValueId,
     #[name = "isVolatile"]
     #[attr(int = "i1")]
-    pub is_volatile: Attribute<'static>,
+    pub is_volatile: Attr,
     #[attr(int = "i32")]
-    pub rows: Attribute<'static>,
+    pub rows: Attr,
     #[attr(int = "i32")]
-    pub columns: Attribute<'static>,
+    pub columns: Attr,
 }

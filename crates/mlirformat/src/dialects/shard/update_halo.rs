@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Update halo data.
 #[mlir::op(
     "shard.update_halo",
@@ -8,11 +10,11 @@ use super::*;
 )]
 pub struct UpdateHaloOp {
     pub destination: ValueId,
-    pub grid: Attribute<'static>,
-    pub split_axes: Attribute<'static>,
+    pub grid: Attr,
+    pub split_axes: Attr,
     #[dtype(is = i64)]
     pub halo_sizes: Vec<ValueId>,
     #[attr(dense = "i64", default = "{}")]
-    pub static_halo_sizes: Option<Attribute<'static>>,
+    pub static_halo_sizes: Option<Attr>,
     pub result: Ty,
 }

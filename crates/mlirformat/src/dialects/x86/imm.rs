@@ -6,11 +6,11 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Ty, ValueId};
+use mlircontext::{At, Context, Op, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, Printer};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, At, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// 立即数伪 op
 #[mlir::op(
@@ -28,13 +28,13 @@ pub struct ImmOp {
 impl<'a> AsmParse<'a> for ImmOp {
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("x86.imm 没有汇编写法")
     }
 }
 
 impl AsmPrint for ImmOp {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(String::new())
     }
 }
@@ -42,35 +42,37 @@ impl AsmPrint for ImmOp {
 impl<'a> MCParse<'a> for ImmOp {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("x86.imm 没有编码")
     }
 }
 
 impl MCPrint for ImmOp {
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _out: &mut McOut) -> Result<(), PrintError> {
         Ok(())
     }
 }
 
 /// 在块 `block` 末尾建一个值为 `value` 的 `i32` 立即数伪 op，给出它的结果（指令随后插在它后面）
-pub(super) fn make_i32(ssa: &mut SsaCfg<'_>, block: mlircontext::BlockId, value: i64) -> ValueId {
+pub(super) fn make_i32(ssa: &mut StaticSingleAssignment<'_>, block: mlircontext::BlockId, value: i64) -> ValueId {
     let op = ImmOp { value, res: Ty::I32, ..ImmOp::default() };
-    let id = ssa.create("x86.imm", op.state(ssa.interners()));
+    let id = ssa.create(op.to_op(ssa.cfg().interners()));
     ssa.op_mut(id).insert(At::End(block));
-    ssa.op(id).result(0)
+    ssa.op(id).results()[0]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mlircontext::ControlFlowGraph;
 
     #[test]
     fn value() {
-        let mut ssa = SsaCfg::new(&mlircontext::Context::new());
-        let top = ssa.top();
+        let mut cfg = ControlFlowGraph::new(&mlircontext::Context::new());
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        let top = ssa.cfg().top();
         let v = make_i32(&mut ssa, top, 9);
-        assert_eq!(crate::ConstQuery::const_int(&ssa, v).and_then(mlircontext::ApInt::as_i64), Some(9));
+        assert_eq!(crate::ConstQuery::const_int(&ssa, v).and_then(crate::ApInt::as_i64), Some(9));
         let op = ssa.value(v).defining_op().unwrap();
         assert_eq!(ssa.op(op).get::<ImmOp>().map(|o| o.value), Some(9));
     }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.variable_write",
     format = "$name attr-dict `,` $input1 `:` type($input1)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct VariableWriteOp {
     #[attr(symbol)]
-    pub name: Attribute<'static>,
+    pub name: Attr,
     pub input1: ValueId,
 }

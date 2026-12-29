@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.structured.lower_pack",
     format = "$target attr-dict `:` functional-type(operands, results)",
@@ -9,7 +11,7 @@ pub struct LowerPackOp {
     pub target: ValueId,
     #[name = "lowerPadLikeWithInsertSlice"]
     #[attr(default = "true")]
-    pub lower_pad_like_with_insert_slice: Option<Attribute<'static>>,
+    pub lower_pad_like_with_insert_slice: Option<Attr>,
     pub pad_op: Ty,
     pub expand_shape_op: Ty,
     pub transpose_op: Ty,

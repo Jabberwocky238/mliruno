@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "sparse_tensor.storage_specifier.set",
     format = "$specifier $specifierKind (`at` $level^)? `with` $value attr-dict `:` qualified(type($result))",
@@ -10,7 +12,7 @@ pub struct SetStorageSpecifierOp {
     #[name = "specifierKind"]
     pub specifier_kind: StorageSpecifierKind,
     #[attr(int = "index")]
-    pub level: Option<Attribute<'static>>,
+    pub level: Option<Attr>,
     #[dtype(is = index)]
     pub value: ValueId,
     pub result: Ty,

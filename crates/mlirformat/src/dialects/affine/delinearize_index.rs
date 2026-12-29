@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Interners;
+use mlircontext::{Attr, Interners};
 
 /// `affine.delinearize_index %i into (%b, 4) : index, index`：`linear_index` 的类型同第一个结果
 #[mlir::op(
@@ -14,7 +14,7 @@ pub struct DelinearizeIndexOp {
     #[dtype(is = index)]
     pub dynamic_basis: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_basis: Attribute<'static>,
+    pub static_basis: Attr,
     pub multi_index: Vec<Ty>,
 }
 

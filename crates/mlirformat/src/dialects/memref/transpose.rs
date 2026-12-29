@@ -1,6 +1,8 @@
 use super::*;
 
-use mlircontext::Str;
+use mlircontext::{Attr, AttrData, AttrTrait};
+
+use crate::{AffineMap, Body};
 
 /// `memref.transpose %in (d0, d1) -> (d1, d0) {attrs} : memref<..> to memref<..>`
 ///
@@ -13,12 +15,12 @@ use mlircontext::Str;
 pub struct TransposeOp {
     #[name = "in"]
     pub in_: ValueId,
-    pub permutation: Attribute<'static>,
+    pub permutation: Attr,
     pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for TransposeOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = TransposeOp { in_: p.value(ssa)?, ..Default::default() };
         let mut map = String::from(p.group_text()?);
         p.ws();
@@ -28,10 +30,11 @@ impl<'a> IRParse<'a> for TransposeOp {
         p.expect("->")?;
         map.push_str(" -> ");
         map.push_str(p.group_text()?);
-        let raw = Attribute::Builtin { name: Str::from("affine_map"), body: Str::from(format!("<{map}>")), ty: None };
+        let itn = ssa.cfg().interners();
+        let raw = Body::builtin_attr(itn, "affine_map", &format!("<{map}>"), None);
         // 同 MLIR：读成 affine map，维度改名 d0..（`(i, j) -> (j, i)` 打印为 `(d0, d1) -> (d1, d0)`）
-        op.permutation = mlircontext::AffineMap::try_from(&raw).map_or(raw, |m| (&m).into());
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.permutation = AffineMap::of(raw, itn).map_or(raw, |m| m.attr(itn));
+        op.attrs = p.opt_dict()?;
         p.expect(":")?;
         let in_ty = p.ty()?;
         p.expect_lit("to")?;
@@ -44,20 +47,21 @@ impl<'a> IRParse<'a> for TransposeOp {
 impl IRPrint for TransposeOp {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let map = match &self.permutation {
-            Attribute::Builtin { body, .. } => body.trim_start_matches('<').trim_end_matches('>').to_string(),
-            a => format!("{a}"),
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let map = match itn.attr_data(self.permutation) {
+            AttrData::Builtin { body, .. } => itn.sym_str(*body).trim_start_matches('<').trim_end_matches('>').to_string(),
+            _ => Printer::attr_text(itn, self.permutation),
         };
         let mut out = format!(" {} {map}", p.value(self.in_));
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
-        out.push_str(&format!(" : {} to {}", ssa.value(self.in_).ty(), ssa.interners().legacy_type(self.result)));
+        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
+        out.push_str(&format!(" : {} to {}", Printer::type_text(itn, ssa.value(self.in_).ty()), Printer::type_text(itn, self.result)));
         out
     }
 }
 
 impl TransposeOp {
-    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.gpu.map_nested_forall_to_threads",
     format = "$target `block_dims` `=` $block_dims (`sync_after_distribute` `=` $sync_after_distribute^)? (`warp_size` `=` $warp_size^)? attr-dict `:` functional-type($target, $result)",
@@ -8,10 +10,10 @@ use super::*;
 pub struct MapNestedForallToThreads {
     pub target: ValueId,
     #[attr(dense = "i64", default = "array<i64>")]
-    pub block_dims: Option<Attribute<'static>>,
+    pub block_dims: Option<Attr>,
     #[attr(default = "true")]
-    pub sync_after_distribute: Option<Attribute<'static>>,
+    pub sync_after_distribute: Option<Attr>,
     #[attr(int = "i64", default = "32")]
-    pub warp_size: Option<Attribute<'static>>,
+    pub warp_size: Option<Attr>,
     pub result: Ty,
 }

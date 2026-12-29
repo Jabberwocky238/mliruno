@@ -3,9 +3,11 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Interners, Ty};
+use mlircontext::{Attr, Interners, Ty};
 
-use crate::text::{parse_attr, parse_type, split_top};
+use crate::Body;
+use crate::cursor::split_top;
+use crate::{parse_attr, parse_type};
 
 /// `#dlti.dl_spec<键 = 值, ..>`：键是字符串（`"dlti.stack_alignment"`）或类型（`!llvm.ptr<3>`、`i64`）；
 /// 旧写法 `#dlti.dl_entry<键, 值>` 也认
@@ -15,13 +17,9 @@ pub struct DlSpec<'s> {
 
 impl<'s> DlSpec<'s> {
     /// 属性是 `#dlti.dl_spec<..>` 时读出各项（键、值的写法）
-    pub fn of(a: &'s Attribute<'_>) -> Option<Self> {
-        let Attribute::Extended { ext, .. } = a else { return None };
-        if &*ext.name != "dlti.dl_spec" {
-            return None;
-        }
+    pub fn of(a: Attr, itn: &'s Interners) -> Option<Self> {
+        let mut rest = Body::of(itn, a, "dlti.dl_spec")?.strip_prefix('<')?.strip_suffix('>')?.trim();
         let mut entries = Vec::new();
-        let mut rest = ext.inner()?.trim();
         while !rest.is_empty() {
             let (item, after) = split_top(rest).unwrap_or((rest, ""));
             let item = item.trim();
@@ -38,13 +36,13 @@ impl<'s> DlSpec<'s> {
     }
 
     /// 字符串键 `"key"` 的值
-    pub fn string_entry(&self, itn: &Interners, key: &str) -> Option<Attribute<'static>> {
+    pub fn string_entry(&self, itn: &Interners, key: &str) -> Option<Attr> {
         let (_, v) = self.entries.iter().find(|(k, _)| k.strip_prefix('"').and_then(|k| k.strip_suffix('"')) == Some(key))?;
         parse_attr(itn, v).ok()
     }
 
     /// 类型键 `ty` 的值（键按类型比，不比写法）
-    pub fn type_entry(&self, itn: &Interners, ty: Ty) -> Option<Attribute<'static>> {
+    pub fn type_entry(&self, itn: &Interners, ty: Ty) -> Option<Attr> {
         let (_, v) = self.entries.iter().find(|(k, _)| !k.starts_with('"') && parse_type(itn, k).is_ok_and(|t| t == ty))?;
         parse_attr(itn, v).ok()
     }

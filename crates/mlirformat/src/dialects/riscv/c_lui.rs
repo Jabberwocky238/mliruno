@@ -3,12 +3,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
-use super::cimm::CImm;
 use super::common::asm_int;
 use super::regin::GprNzSp;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McBits, ParseError, PrintError, Reg, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ImmIn, McBits, mlir, ParseError, PrintError, Reg};
 
 /// C.LUI：装入高位立即数，`lui rd, imm`
 #[mlir::op(
@@ -23,14 +22,14 @@ pub struct CLui {
     #[dtype]
     pub rd: GprNzSp,
     /// 立即数
-    pub imm: CImm<-32, 31, 1, true>,
+    pub imm: ImmIn<-32, 31, 1, true>,
 }
 
 impl<'a> AsmParse<'a> for CLui {
     const MNEMONICS: &'static [&'static str] = &["c.lui"];
 
     /// 立即数按 20 位无符号写（同 `lui`）：`0xFFFE0..=0xFFFFF` 即负数
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.expect_lit("c.lui")?;
         let rd: GprNzSp = p.reg()?;
         p.expect(",")?;
@@ -44,7 +43,7 @@ impl<'a> AsmParse<'a> for CLui {
 }
 
 impl AsmPrint for CLui {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(format!("c.lui {}, {}", self.rd.name_in("riscv.c_lui")?, self.imm.0 & 0xF_FFFF))
     }
 }

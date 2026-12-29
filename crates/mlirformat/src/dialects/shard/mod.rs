@@ -7,10 +7,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, RegionId, Ty, Type, ValueId};
+use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod constraints;
 use constraints::{Grid, SameAsDestination, Shard_Sharding, Sharding};

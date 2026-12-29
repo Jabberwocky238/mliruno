@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// `arm.sme.load_tile_slice`（上游 `arm_sme.load_tile_slice`）：从内存读一行 / 一列进瓦片（按掩码）
 #[mlir::op(
     "arm.sme.load_tile_slice",
@@ -15,6 +17,6 @@ pub struct SmeLoadTileSliceOp {
     #[dtype(is = index)]
     pub tile_slice_index: ValueId,
     #[attr(dialect = "arm.sme.layout", default = "<horizontal>")]
-    pub layout: Option<Attribute<'static>>,
+    pub layout: Option<Attr>,
     pub result: Ty,
 }

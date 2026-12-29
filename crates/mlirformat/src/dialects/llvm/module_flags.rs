@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.module_flags",
     format = "$flags attr-dict",
@@ -7,5 +9,5 @@ use super::*;
     verify(ModuleFlags(flags))
 )]
 pub struct ModuleFlagsOp {
-    pub flags: Attribute<'static>,
+    pub flags: Attr,
 }

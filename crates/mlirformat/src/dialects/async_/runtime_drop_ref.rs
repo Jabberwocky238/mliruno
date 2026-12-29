@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// drops a reference to async value
 #[mlir::op(
     "async.runtime.drop_ref",
@@ -9,5 +11,5 @@ use super::*;
 pub struct RuntimeDropRefOp {
     pub operand: ValueId,
     #[attr(int = "i64")]
-    pub count: Attribute<'static>,
+    pub count: Attr,
 }

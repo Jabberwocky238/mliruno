@@ -7,7 +7,7 @@ Depend on the aggregate crate only:
 mliruno = { version = "=0.3.26", features = ["dialect-riscv"] }   # name the targets you need; none by default
 ```
 
-Everything is reachable through the short names `mliruno::{context, format, pass, target, moremath}`.
+Everything is reachable through the short names `mliruno::{context, format, pass, target}`.
 
 ## 1. Register dialects
 

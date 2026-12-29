@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::reg::Gpr;
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// RORI：循环右移立即数
 #[mlir::op(

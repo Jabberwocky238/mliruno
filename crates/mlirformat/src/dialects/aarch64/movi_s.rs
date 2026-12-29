@@ -1,7 +1,7 @@
 //! `aarch64.movi_s`：MOVI（向量，32 位），`movi <Vd>.4s, #imm8`：每个 32 位元素都装 `imm8`（不移位）。
 
 use super::vreg::V4s;
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// MOVI（32 位、lsl #0）：各 32 位元素装同一个 8 位立即数（op = 0、cmode = 0000）。`splat(1)` 一类小常量一条装出（同 LLVM），
 /// 寄存器分配可在用处重装，不必从一个共用的常量寄存器逐个拷（kern::ops::mul32 四个累加器的初值）。移位形式（lsl #8/16/24）、

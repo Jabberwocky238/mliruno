@@ -4,10 +4,10 @@
 
 use alloc::string::String;
 
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use super::system::{Fields, Form};
-use crate::{UImm, AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, UImm};
 
 /// FENCE：访存屏障
 #[mlir::op(
@@ -39,13 +39,13 @@ impl Fence {
 impl<'a> AsmParse<'a> for Fence {
     const MNEMONICS: &'static [&'static str] = &["fence"];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(p).map(Self::from)
     }
 }
 
 impl AsmPrint for Fence {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields())
     }
 }
@@ -53,13 +53,13 @@ impl AsmPrint for Fence {
 impl<'a> MCParse<'a> for Fence {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(p).map(Self::from)
     }
 }
 
 impl MCPrint for Fence {
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         FORM.mc_print(&self.fields(), out)
     }
 }

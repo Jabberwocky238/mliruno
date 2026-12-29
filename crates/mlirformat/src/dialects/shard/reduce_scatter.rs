@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Reduce-scatter over a device grid.
 #[mlir::op(
     "shard.reduce_scatter",
@@ -8,18 +10,18 @@ use super::*;
     traits(Pure, AnyTypeOf<(AnyMemRef, AnyRankedTensor)>(input, result), FlatSymbolRefAttr(grid), IndexAttr(scatter_dim))
 )]
 pub struct ReduceScatterOp {
-    pub grid: Attribute<'static>,
+    pub grid: Attr,
     #[attr(dense = "i16", default = "array<i16>")]
-    pub grid_axes: Option<Attribute<'static>>,
+    pub grid_axes: Option<Attr>,
     pub input: ValueId,
     #[attr(dialect = "shard<partial", default = "sum")]
-    pub reduction: Option<Attribute<'static>>,
+    pub reduction: Option<Attr>,
     #[attr(int = "index")]
-    pub scatter_dim: Attribute<'static>,
+    pub scatter_dim: Attr,
     pub result: Ty,
 }
 
 /// MLIR 的 `ReduceScatterOp::getAsmResultNames`
-fn names(_: &ReduceScatterOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &ReduceScatterOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("reduce_scatter"))]
 }

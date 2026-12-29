@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target oilist( `matmul_packed_sizes` `=` custom<DynamicIndexList>($matmul_packed_sizes, $static_matmul_packed_sizes) (`matmul_padded_sizes_next_multiple_of` `=` $matmul_padded_sizes_next_multiple_of^)? `matmul_inner_dims_order` `=` $matmul_inner_dims_order ) attr-dict `:` functional-type(operands, results)`
@@ -11,18 +13,18 @@ pub struct PackGreedilyOp {
     pub target: ValueId,
     pub matmul_packed_sizes: Vec<ValueId>,
     #[attr(dense = "i64", default = "array<i64>")]
-    pub static_matmul_packed_sizes: Attribute<'static>,
+    pub static_matmul_packed_sizes: Attr,
     #[attr(dense = "i64", default = "array<i64>")]
-    pub matmul_padded_sizes_next_multiple_of: Attribute<'static>,
+    pub matmul_padded_sizes_next_multiple_of: Attr,
     #[attr(dense = "i64", default = "array<i64>")]
-    pub matmul_inner_dims_order: Attribute<'static>,
+    pub matmul_inner_dims_order: Attr,
     pub packed_op: Ty,
 }
 
 impl<'a> IRParse<'a> for PackGreedilyOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.structured.pack_greedily", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.structured.pack_greedily", false);
         let target = p.value(ssa)?;
         let mut sizes = Vec::new();
         if p.eat_kw("matmul_packed_sizes") {
@@ -50,20 +52,21 @@ impl<'a> IRParse<'a> for PackGreedilyOp {
 
 impl IRPrint for PackGreedilyOp {
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
         let mut out = format!(" {}", p.value(self.target));
-        let packed = syntax::ints(Some(&self.static_matmul_packed_sizes));
-        let order = syntax::ints(Some(&self.matmul_inner_dims_order));
-        let padded = syntax::ints(Some(&self.matmul_padded_sizes_next_multiple_of));
+        let packed = syntax::ints(itn, Some(self.static_matmul_packed_sizes));
+        let order = syntax::ints(itn, Some(self.matmul_inner_dims_order));
+        let padded = syntax::ints(itn, Some(self.matmul_padded_sizes_next_multiple_of));
         if !packed.is_empty() || !order.is_empty() || !padded.is_empty() {
-            out.push_str(&format!(" matmul_packed_sizes = {}", syntax::show_index_list(p, &self.matmul_packed_sizes, &packed, &[])));
+            out.push_str(&format!(" matmul_packed_sizes = {}", syntax::show_index_list(p, &self.matmul_packed_sizes, packed, &[])));
             if !padded.is_empty() {
-                out.push_str(&format!(" matmul_padded_sizes_next_multiple_of = {}", syntax::show_ints(&self.matmul_padded_sizes_next_multiple_of)));
+                out.push_str(&format!(" matmul_padded_sizes_next_multiple_of = {}", syntax::show_ints(itn, self.matmul_padded_sizes_next_multiple_of)));
             }
-            out.push_str(&format!(" matmul_inner_dims_order = {}", syntax::show_ints(&self.matmul_inner_dims_order)));
+            out.push_str(&format!(" matmul_inner_dims_order = {}", syntax::show_ints(itn, self.matmul_inner_dims_order)));
         }
-        let d = syntax::dict(p, ssa.interners(), &s, &["static_matmul_packed_sizes", "matmul_padded_sizes_next_multiple_of", "matmul_inner_dims_order"], &[], false);
+        let d = syntax::dict::<Self>(p, itn, &s, &["static_matmul_packed_sizes", "matmul_padded_sizes_next_multiple_of", "matmul_inner_dims_order"], &[], false);
         out.push_str(&d);
         out.push_str(&syntax::show_fn(ssa, &s));
         out

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert f32 to fp8, stochiastic rounding
 #[mlir::op(
     "rocdl.cvt.sr.fp8.f32",
@@ -17,6 +19,6 @@ pub struct CvtSrFp8F32Op {
     pub old: ValueId,
     #[name = "byteSel"]
     #[attr(int = "i32")]
-    pub byte_sel: Attribute<'static>,
+    pub byte_sel: Attr,
     pub res: Ty,
 }

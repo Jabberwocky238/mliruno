@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MLIR wrapper for CDNA scaled mfma instructions
 #[mlir::op(
     "amdgpu.scaled_mfma",
@@ -8,11 +10,11 @@ use super::*;
 )]
 pub struct ScaledMFMAOp {
     #[attr(int = "i32")]
-    pub m: Attribute<'static>,
+    pub m: Attr,
     #[attr(int = "i32")]
-    pub n: Attribute<'static>,
+    pub n: Attr,
     #[attr(int = "i32")]
-    pub k: Attribute<'static>,
+    pub k: Attr,
     #[name = "sourceA"]
     pub source_a: ValueId,
     #[name = "sourceB"]
@@ -25,10 +27,10 @@ pub struct ScaledMFMAOp {
     pub scales_b: ValueId,
     #[name = "scalesIdxA"]
     #[attr(int = "i32")]
-    pub scales_idx_a: Attribute<'static>,
+    pub scales_idx_a: Attr,
     #[name = "scalesIdxB"]
     #[attr(int = "i32")]
-    pub scales_idx_b: Attribute<'static>,
+    pub scales_idx_b: Attr,
     #[name = "destD"]
     pub dest_d: Ty,
 }

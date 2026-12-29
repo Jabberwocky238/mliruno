@@ -130,7 +130,7 @@ pub fn body(s: &Schema, items: &[Item], context: &[Item], segs: [bool; 2]) -> sy
         let ty = constraint_ty(c, *g);
         for id in *fields {
             let name = s.by_ident(id).map_or_else(|| id.to_string(), |f| f.name.clone());
-            stmts.push(quote!(<#ty as #root::AttrConstraint>::check(ssa.interners(), #name, &self.#id)?;));
+            stmts.push(quote!(<#ty as #root::AttrConstraint>::check(ssa.cfg().interners(), #name, &self.#id)?;));
         }
     }
     // 再按次序查全部操作数、再查全部结果的类型，下标按平铺的位置数
@@ -141,18 +141,18 @@ pub fn body(s: &Schema, items: &[Item], context: &[Item], segs: [bool; 2]) -> sy
             let cs: Vec<TokenStream> = type_items.iter().filter(|(_, _, fs)| fs.contains(id)).map(|(c, g, _)| constraint_ty(c, *g)).collect();
             let variadic = f.arity == Arity::Variadic;
             let operand = what == "operand";
-            let checks = |t: TokenStream| quote!(#(<#cs as #root::TypeConstraint>::check(ssa.interners(), #what, __i, #variadic, #t)?;)*);
+            let checks = |t: TokenStream| quote!(#(<#cs as #root::TypeConstraint>::check(ssa.cfg().interners(), #what, __i, #variadic, #t)?;)*);
             each.push(match f.arity {
                 Arity::One => {
-                    let c = checks(if operand { quote!(ssa.value(self.#id).ty_id()) } else { quote!(self.#id) });
+                    let c = checks(if operand { quote!(ssa.value(self.#id).ty()) } else { quote!(self.#id) });
                     quote!({ #c __i += 1; })
                 }
                 Arity::Optional => {
-                    let c = checks(if operand { quote!(ssa.value(*__x).ty_id()) } else { quote!(*__x) });
+                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else { quote!(*__x) });
                     quote!(if let ::core::option::Option::Some(__x) = &self.#id { #c __i += 1; })
                 }
                 Arity::Variadic => {
-                    let c = checks(if operand { quote!(ssa.value(*__x).ty_id()) } else { quote!(*__x) });
+                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else { quote!(*__x) });
                     quote!(for __x in &self.#id { #c __i += 1; })
                 }
             });
@@ -171,7 +171,7 @@ pub fn body(s: &Schema, items: &[Item], context: &[Item], segs: [bool; 2]) -> sy
     let one_ty = |id: &Ident| -> Option<TokenStream> {
         if let Some(f) = operands.iter().find(|f| f.ident == *id).filter(|f| f.arity == Arity::One) {
             let i = &f.ident;
-            return Some(quote!(ssa.value(self.#i).ty_id()));
+            return Some(quote!(ssa.value(self.#i).ty()));
         }
         let f = results.iter().find(|f| f.ident == *id).filter(|f| f.arity == Arity::One)?;
         let i = &f.ident;
@@ -186,14 +186,14 @@ pub fn body(s: &Schema, items: &[Item], context: &[Item], segs: [bool; 2]) -> sy
                 let variant = format_ident!("{}", TYPE_MATCHES.iter().find(|(t, _)| c == t).map_or("Type", |(_, v)| *v));
                 let names = m.iter().map(|x| s.by_ident(x).map_or_else(|| x.to_string(), |f| f.name.clone())).collect::<Vec<_>>().join(", ");
                 let Some(tys) = m.iter().map(one_ty).collect::<Option<Vec<_>>>() else { continue };
-                stmts.push(quote!(#root::TypeMatch::#variant.check(ssa.interners(), #names, &[#(#tys),*])?;));
+                stmts.push(quote!(#root::TypeMatch::#variant.check(ssa.cfg().interners(), #names, &[#(#tys),*])?;));
             }
             Some(m) if c == "TypesMatchWith" => {
                 let Some(g) = g else { return Err(Error::new(c.span(), "TypesMatchWith<X>(from, to)：X 实现 mlirformat::TypesMatchWith")) };
                 let x = &g.args;
                 let [from, to] = &m[..] else { return Err(Error::new(c.span(), "TypesMatchWith<X>(from, to) 要两个字段")) };
                 let (Some(from), Some(to)) = (one_ty(from), one_ty(to)) else { continue };
-                stmts.push(quote!(<#x as #root::TypesMatchWith>::check(ssa.interners(), #from, #to)?;));
+                stmts.push(quote!(<#x as #root::TypesMatchWith>::check(ssa.cfg().interners(), #from, #to)?;));
             }
             Some(_) if PARENTS.iter().any(|t| c == t) => return Err(Error::new(c.span(), format!("{c} 要看父 op，写在 `verify(..)` 里"))),
             // 访存事实（见 `mem_access.rs`），不是约束
@@ -203,7 +203,7 @@ pub fn body(s: &Schema, items: &[Item], context: &[Item], segs: [bool; 2]) -> sy
                 let args = fields.iter().map(|id| static_arg(s, c, id)).collect::<syn::Result<Vec<_>>>()?;
                 // 没列字段：检查整个结构体
                 let args = if args.is_empty() { quote!(self) } else { quote!((#(#args,)*)) };
-                stmts.push(quote!(<#c as #root::Constraint<_>>::check(ssa.interners(), #args).map_err(::core::convert::Into::<#root::VerifyMsg>::into)?;));
+                stmts.push(quote!(<#c as #root::Constraint<_>>::check(ssa.cfg().interners(), #args).map_err(::core::convert::Into::<#root::VerifyMsg>::into)?;));
             }
             None if c == "SingleBlock" || c == "NoRegionArguments" => {
                 let no_terminator = items.iter().any(|(t, _, a)| a.is_none() && t == "NoTerminator");
@@ -262,7 +262,7 @@ fn is_type_prop(f: &Field) -> bool {
 fn static_arg(s: &Schema, c: &Ident, id: &Ident) -> syn::Result<TokenStream> {
     let f = field_of(s, c, id)?;
     let ty = |x: TokenStream| match f.role {
-        Role::Operand { .. } => quote!(ssa.value(#x).ty_id()),
+        Role::Operand { .. } => quote!(ssa.value(#x).ty()),
         _ => x,
     };
     if !matches!(f.role, Role::Operand { .. }) && !f.handle {
@@ -304,13 +304,13 @@ pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
     }
     let uses = if vocab.is_empty() { quote!() } else { quote!(#[allow(unused_imports)] use #root::{#(#vocab),*};) };
     // 各 property 先转成字段的类型（上游 setPropertiesFromAttr）：只看 `<{..}>` 里写了的
-    let convs: Vec<TokenStream> = s.props().map(|f| {
+    let convs: Vec<TokenStream> = s.props().enumerate().map(|(k, f)| {
         let (ty, sp) = (&f.ty, super::spec(root, f));
         let Role::Prop { name, .. } = &f.role else { unreachable!() };
         quote! {
-            if let ::core::option::Option::Some(__a) = op.prop(itn, #name).filter(|a| !::core::matches!(a, #root::Attribute::Unit)) {
+            if let ::core::option::Option::Some(__a) = op.prop_at(#k).filter(|a| *a != #root::Attr::UNIT) {
                 if <#ty as #root::PropValue>::from_attr(itn, ::core::option::Option::Some(__a), &#sp).is_err() {
-                    return ::core::result::Result::Err(::std::format!("Invalid attribute `{}` in property conversion: {}", #name, __a));
+                    return ::core::result::Result::Err(::std::format!("Invalid attribute `{}` in property conversion: {}", #name, #root::Printer::attr_text(itn, __a)));
                 }
             }
         }
@@ -322,7 +322,7 @@ pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
         quote!()
     } else {
         quote! {
-            let ::core::result::Result::Ok(__t) = <Self as #root::Op<'_>>::from_op(op, itn) else {
+            let ::core::option::Option::Some(__t) = <Self as #root::Op>::from_op(op, itn) else {
                 return ::core::result::Result::Ok(());
             };
             #(#stmts)*
@@ -338,7 +338,7 @@ pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
 
 /// `HasParent(A, B, ..)`：父 op 是这几种 op 之一（参数是 op 类型，不是字段）；报错同上游
 fn has_parent(root: &TokenStream, ops: &[Ident]) -> TokenStream {
-    let name = |t: &Ident| quote!(::std::format!("{}.{}", <#t as #root::Op<'_>>::DIALECT, <#t as #root::Op<'_>>::NAME));
+    let name = |t: &Ident| quote!(::std::format!("{}.{}", <#t as #root::Op>::DIALECT, <#t as #root::Op>::NAME));
     let msg = if let [one] = ops {
         let n = name(one);
         quote!(::std::format!("expects parent op '{}'", #n))
@@ -404,9 +404,9 @@ fn op_types(root: &TokenStream, operands: &[&Field], results: &[&Field]) -> Toke
     let push_operand = operands.iter().map(|f| {
         let i = &f.ident;
         match f.arity {
-            Arity::One => quote!(__types.operands.push(ssa.value(self.#i).ty_id());),
-            Arity::Optional => quote!(if let ::core::option::Option::Some(__v) = &self.#i { __types.operands.push(ssa.value(*__v).ty_id()); }),
-            Arity::Variadic => quote!(for __v in &self.#i { __types.operands.push(ssa.value(*__v).ty_id()); }),
+            Arity::One => quote!(__types.operands.push(ssa.value(self.#i).ty());),
+            Arity::Optional => quote!(if let ::core::option::Option::Some(__v) = &self.#i { __types.operands.push(ssa.value(*__v).ty()); }),
+            Arity::Variadic => quote!(for __v in &self.#i { __types.operands.push(ssa.value(*__v).ty()); }),
         }
     });
     let push_result = results.iter().map(|f| {
@@ -420,7 +420,7 @@ fn op_types(root: &TokenStream, operands: &[&Field], results: &[&Field]) -> Toke
         }
     });
     quote! {
-        let mut __types = #root::OpTypes { itn: ssa.interners(), operands: ::std::vec::Vec::new(), results: ::std::vec::Vec::new() };
+        let mut __types = #root::OpTypes { itn: ssa.cfg().interners(), operands: ::std::vec::Vec::new(), results: ::std::vec::Vec::new() };
         #(#push_operand)*
         #(#push_result)*
     }

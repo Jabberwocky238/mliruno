@@ -13,7 +13,7 @@ pub struct CastToBlockScaledOp {
 }
 
 impl<'a> IRParse<'a> for CastToBlockScaledOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         enum_form::parse(ssa, p, "tosa.cast_to_block_scaled", "block_size")
     }
 }
@@ -21,13 +21,13 @@ impl<'a> IRParse<'a> for CastToBlockScaledOp {
 impl IRPrint for CastToBlockScaledOp {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        enum_form::print(p, ssa, &self.state(ssa.interners()), false)
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        enum_form::print(p, ssa, self, false)
     }
 }
 
 impl CastToBlockScaledOp {
-    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }
 }

@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::reg::Gpr;
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// BEXTI（RV32）：取立即数指定的位
 #[mlir::op(

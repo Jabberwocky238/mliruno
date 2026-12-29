@@ -5,48 +5,44 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, Interners, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Context, Interners, OpId, ShapedKind, StaticSingleAssignment, Ty, TypeData, ValueId};
 
 use super::{Generic, WinogradConv2DFmr};
-use crate::shaped::Shaped;
-use crate::{Constraint, ContextConstraint, Printer, SsaCfg, VerifyMsg};
+use crate::{Const, Constraint, ContextConstraint, Printer, Shaped, VerifyMsg};
 
 /// 不实现 LinalgOp 接口的 linalg op（其余 linalg op——generic、map / reduce 等、具名 op——都是）
 const NOT_LINALG_OPS: [&str; 8] = ["index", "yield", "softmax", "pack", "unpack", "winograd_filter_transform", "winograd_input_transform", "winograd_output_transform"];
 
 /// `op` 是实现 LinalgOp 接口的 linalg op
-fn is_linalg_op(ssa: &SsaCfg<'_>, op: OpId) -> bool {
+fn is_linalg_op(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
     ssa.op(op).name().strip_prefix("linalg.").is_some_and(|n| !NOT_LINALG_OPS.contains(&n))
 }
 
-/// 静态的各维（动态为 [`Dim::DYNAMIC`]）
+/// 静态的各维（动态为 [`Shaped::DYNAMIC`]）
 fn shape(itn: &Interners, ty: Ty) -> Option<Vec<i64>> {
     Shaped::dims_of(ty, itn)
 }
 
 /// 上游 `verifyCompatibleShape`（两组维）：秩相同、静态的维相同
 fn compatible(a: &[i64], b: &[i64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| *x == Dim::DYNAMIC || *y == Dim::DYNAMIC || x == y)
-}
-
-fn int(a: &Attribute<'_>) -> Option<i64> {
-    a.as_i64()
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| *x == Shaped::DYNAMIC || *y == Shaped::DYNAMIC || x == y)
 }
 
 /// `linalg.index`：父 op 实现 LinalgOp，维号小于它的循环数（`IndexOp::verify`）。循环数只对 `linalg.generic` 查（取 `iterator_types` 的个数）
 pub struct LinalgIndex;
 
-impl ContextConstraint<(&Attribute<'static>,)> for LinalgIndex {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (dim,): (&Attribute<'static>,)) -> Result<(), String> {
+impl ContextConstraint<(&Attr,)> for LinalgIndex {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (dim,): (&Attr,)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
         let Some(parent) = ssa.op(op).parent_op().filter(|&p| is_linalg_op(ssa, p)) else {
             return Err(String::from("expected parent op with LinalgOp interface"));
         };
         let Some(g) = ssa.op(parent).get::<Generic>() else { return Ok(()) };
-        let loops = match &g.iterator_types {
-            Attribute::Array(xs) => xs.len() as i64,
+        let loops = match itn.attr_data(g.iterator_types) {
+            AttrData::Array(xs) => xs.len() as i64,
             _ => return Ok(()),
         };
-        match int(dim) {
+        match itn.attr_data(*dim).as_i64() {
             Some(d) if d >= loops => Err(format!("expected dim ({d}) to be lower than the number of loops ({loops}) of the enclosing LinalgOp")),
             _ => Ok(()),
         }
@@ -57,8 +53,8 @@ impl ContextConstraint<(&Attribute<'static>,)> for LinalgIndex {
 pub struct LinalgYield;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (values,): (&Vec<ValueId>,)) -> Result<(), String> {
-        let itn = ssa.interners();
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (values,): (&Vec<ValueId>,)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
         let Some(parent) = ssa.op(op).parent_op() else { return Ok(()) };
         let p = ssa.op(parent);
         if p.regions().len() != 1 || ssa.region(p.regions()[0]).blocks().is_empty() {
@@ -76,12 +72,12 @@ impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
             return Err(format!("expected number of yield values ({}) to match the number of inits / outs operands of the enclosing LinalgOp ({})", values.len(), outs.len()));
         }
         for (i, (v, o)) in values.iter().zip(outs).enumerate() {
-            let ot = ssa.value(*o).ty_id();
+            let ot = ssa.value(*o).ty();
             let elem = match Shaped::of(ot, itn) {
                 Some(s) if s.kind == ShapedKind::MemRef || (s.kind == ShapedKind::Tensor && s.shape.is_some()) => Shaped::elem_of(ot, itn),
                 _ => ot,
             };
-            let vt = ssa.value(*v).ty_id();
+            let vt = ssa.value(*v).ty();
             if vt != elem {
                 return Err(format!("type of yield operand {} ('{vt}') doesn't match the element type of the enclosing linalg.generic op ('{elem}')", i + 1, vt = Printer::type_text(itn, vt), elem = Printer::type_text(itn, elem)));
             }
@@ -93,13 +89,13 @@ impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
 /// `linalg.softmax`：输出形状同输入，维号在秩内（`SoftmaxOp::verify`）
 pub struct Softmax;
 
-impl Constraint<(Ty, Ty, &Attribute<'static>)> for Softmax {
-    fn check(itn: &Interners, (input, output, dimension): (Ty, Ty, &Attribute<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, Ty, &Attr)> for Softmax {
+    fn check(itn: &Interners, (input, output, dimension): (Ty, Ty, &Attr)) -> Result<(), String> {
         let (Some(a), Some(b)) = (shape(itn, input), shape(itn, output)) else { return Ok(()) };
         if !compatible(&a, &b) {
             return Err(String::from("incompatible output shape"));
         }
-        match int(dimension) {
+        match itn.attr_data(*dimension).as_i64() {
             Some(d) if d < 0 || d >= a.len() as i64 => Err(String::from("incorrect dimension specified")),
             _ => Ok(()),
         }
@@ -108,10 +104,10 @@ impl Constraint<(Ty, Ty, &Attribute<'static>)> for Softmax {
 
 /// `linalg.pack` / `linalg.unpack` 的通用检查（`commonVerifierPackAndUnPackOp`，上游是 emitError）：`unpacked` 是未打包的一边
 /// （pack 的源、unpack 的目标），`packed` 是另一边
-fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_tiles: usize, outer_dims_perm: Option<&Attribute<'static>>, inner_dims_pos: &Attribute<'static>, static_tiles: &Attribute<'static>) -> Result<(), VerifyMsg> {
+fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_tiles: usize, outer_dims_perm: Option<Attr>, inner_dims_pos: Attr, static_tiles: Attr) -> Result<(), VerifyMsg> {
     let (ut, pt) = (unpacked, packed);
     let (Some(us), Some(ps)) = (Shaped::of(ut, itn), Shaped::of(pt, itn)) else { return Ok(()) };
-    let (Some(ushape), Some(pshape)) = (us.shape.as_ref(), ps.shape.as_ref()) else {
+    let (Some(ushape), Some(pshape)) = (us.dims(), ps.dims()) else {
         return Err(VerifyMsg::plain("expected both source and destination to have rank"));
     };
     let tensor = us.kind == ShapedKind::Tensor && ps.kind == ShapedKind::Tensor;
@@ -125,14 +121,14 @@ fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_
     if buffer && results != 0 {
         return Err(VerifyMsg::plain(format!("expected 0 results, got {results}")));
     }
-    let tiles = static_tiles.ints().unwrap_or_default();
+    let tiles = Const::ints_of(itn, static_tiles).unwrap_or_default();
     let _ = inner_tiles;
     if tiles.contains(&0) {
         return Err(VerifyMsg::plain("invalid zero tile factor"));
     }
     let rank = ushape.len();
-    let pos = inner_dims_pos.ints().unwrap_or_default();
-    let perm = outer_dims_perm.and_then(Attribute::ints).unwrap_or_default();
+    let pos = Const::ints_of(itn, inner_dims_pos).unwrap_or_default();
+    let perm = outer_dims_perm.and_then(|a| Const::ints_of(itn, a)).unwrap_or_default();
     let invalid = |v: &[i64]| {
         let mut seen = v.to_vec();
         seen.sort_unstable();
@@ -158,25 +154,24 @@ fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_
     if expected_rank != pshape.len() {
         return Err(VerifyMsg::plain(format!("packed rank != (unpacked rank + num tiling factors), got {} != {expected_rank}", pshape.len())));
     }
-    let packed_dims: Vec<i64> = pshape.iter().map(|d| i64::from(d)).collect();
-    for (i, (&dim, &tile)) in packed_dims[packed_dims.len() - tiles.len()..].iter().zip(&tiles).enumerate() {
-        if tile != Dim::DYNAMIC {
+    for (i, (&dim, &tile)) in pshape[pshape.len() - tiles.len()..].iter().zip(&tiles).enumerate() {
+        if tile != Shaped::DYNAMIC {
             if dim != tile {
                 return Err(VerifyMsg::plain(format!("mismatch in inner tile sizes specified and shaped of tiled dimension in the packed type at index {i}: got {dim} != {tile}")));
             }
-        } else if dim != Dim::DYNAMIC {
+        } else if dim != Shaped::DYNAMIC {
             return Err(VerifyMsg::plain(format!("mismatch in inner tile sizes specified at index {i}: got static shape {dim} but dynamic tile size")));
         }
     }
     // 上游 PackOp::inferPackedShape
-    let mut expected: Vec<i64> = ushape.iter().map(|d| i64::from(d)).collect();
+    let mut expected = ushape;
     for (k, &p) in pos.iter().enumerate() {
         let p = p as usize;
-        if expected[p] == Dim::DYNAMIC {
+        if expected[p] == Shaped::DYNAMIC {
             continue;
         }
-        if tiles[k] == Dim::DYNAMIC {
-            expected[p] = Dim::DYNAMIC;
+        if tiles[k] == Shaped::DYNAMIC {
+            expected[p] = Shaped::DYNAMIC;
             continue;
         }
         expected[p] = (expected[p] + tiles[k] - 1).div_euclid(tiles[k]);
@@ -185,10 +180,10 @@ fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_
         expected = perm.iter().map(|&i| expected[i as usize]).collect();
     }
     expected.extend(&tiles);
-    if !compatible(&expected, &packed_dims) {
+    if !compatible(&expected, &pshape) {
         let kind = if tensor { ShapedKind::Tensor } else { ShapedKind::MemRef };
-        let make = |dims: &[i64]| Printer::type_text(itn, itn.ty(TypeData::Shaped { kind, shape: Some(dims.iter().map(|&d| Dim::from(d)).collect()), elem: us.elem, extras: Default::default() }));
-        return Err(VerifyMsg::plain(format!("expected '{}' for the packed domain value, got '{}'", make(&expected), make(&packed_dims))));
+        let make = |dims: &[i64]| Printer::type_text(itn, itn.ty(TypeData::Shaped { kind, shape: Some(dims.iter().map(|&d| Shaped::dim(d)).collect()), elem: us.elem, extras: Default::default() }));
+        return Err(VerifyMsg::plain(format!("expected '{}' for the packed domain value, got '{}'", make(&expected), make(&pshape))));
     }
     Ok(())
 }
@@ -196,11 +191,11 @@ fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_
 /// `linalg.unpack`：`UnPackOp::verify`
 pub struct UnPack;
 
-type UnPackArgs<'f> = (Ty, Ty, &'f [Ty], &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f [Ty]);
+type UnPackArgs<'f> = (Ty, Ty, &'f [Ty], &'f Option<Attr>, &'f Attr, &'f Attr, &'f [Ty]);
 
 impl Constraint<UnPackArgs<'_>> for UnPack {
     fn check(itn: &Interners, (source, dest, inner_tiles, perm, pos, tiles, result): UnPackArgs<'_>) -> Result<(), VerifyMsg> {
-        pack_unpack(itn, dest, source, result.len(), inner_tiles.len(), perm.as_ref(), pos, tiles)
+        pack_unpack(itn, dest, source, result.len(), inner_tiles.len(), *perm, *pos, *tiles)
     }
 }
 
@@ -255,9 +250,9 @@ impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradInput {
         let (left, right) = (os[0] != 1, os[1] != 1);
         let mut expected = [is[1]; 6];
         let mut side = |v: i64, transform: bool, alpha: usize, t: usize| {
-            if v == Dim::DYNAMIC {
+            if v == Shaped::DYNAMIC {
                 expected[alpha] = tile;
-                expected[t] = Dim::DYNAMIC;
+                expected[t] = Shaped::DYNAMIC;
             } else {
                 expected[alpha] = if transform { tile } else { 1 };
                 expected[t] = if transform { (v - (r - 1)) / m } else { v };
@@ -287,16 +282,16 @@ impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradOutput {
         let (vh, vw, th, tw) = (vs[0], vs[1], vs[2], vs[3]);
         let (left, right) = (vh != 1, vw != 1);
         let mut expected = [vh; 4];
-        if vh == Dim::DYNAMIC || th == Dim::DYNAMIC {
-            expected[1] = Dim::DYNAMIC;
+        if vh == Shaped::DYNAMIC || th == Shaped::DYNAMIC {
+            expected[1] = Shaped::DYNAMIC;
         } else {
             if vh != if left { m + r - 1 } else { 1 } {
                 return Err(String::from("expect input height equals to input tile size"));
             }
             expected[1] = if left { m } else { 1 } * th;
         }
-        if vw == Dim::DYNAMIC || tw == Dim::DYNAMIC {
-            expected[2] = Dim::DYNAMIC;
+        if vw == Shaped::DYNAMIC || tw == Shaped::DYNAMIC {
+            expected[2] = Shaped::DYNAMIC;
         } else {
             if vw != if right { m + r - 1 } else { 1 } {
                 return Err(String::from("expect input width equals to input tile size"));

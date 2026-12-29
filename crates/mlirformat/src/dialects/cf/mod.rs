@@ -2,10 +2,10 @@
 //! `CfDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, IntoStatic, Type, ValueId};
+use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 #[allow(unused_imports)]
 use crate::{BranchWeights, SuccessorOperands};
 

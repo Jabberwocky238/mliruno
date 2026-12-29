@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::{FprC, GprC};
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.FSD：存双精度，`fsd rs2', imm(rs1')`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CFsd {
     #[dtype(reg = GprC)]
     pub rs1: ValueId,
     /// 偏移
-    pub imm: CImm<0, 248, 8>,
+    pub imm: ImmIn<0, 248, 8>,
 }
 
 #[cfg(test)]
@@ -41,7 +40,7 @@ mod tests {
 impl crate::MemAccess for CFsd {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &crate::SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &mlircontext::StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: self.imm.0, ..crate::Access::write(self.rs1, crate::AccessSize::Fixed(Some(8))) }])
     }
 }

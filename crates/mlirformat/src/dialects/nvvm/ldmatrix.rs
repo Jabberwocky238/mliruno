@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// cooperative matrix load
 #[mlir::op(
     "nvvm.ldmatrix",
@@ -9,13 +11,13 @@ use super::*;
 pub struct LdMatrixOp {
     pub ptr: ValueId,
     #[attr(int = "i32")]
-    pub num: Attribute<'static>,
+    pub num: Attr,
     #[attr(dialect = "nvvm.mma_layout")]
-    pub layout: Attribute<'static>,
+    pub layout: Attr,
     #[attr(dialect = "nvvm.ld_st_matrix_shape")]
-    pub shape: Attribute<'static>,
+    pub shape: Attr,
     #[name = "eltType"]
     #[attr(dialect = "nvvm.ld_st_matrix_elt_type")]
-    pub elt_type: Attribute<'static>,
+    pub elt_type: Attr,
     pub res: Ty,
 }

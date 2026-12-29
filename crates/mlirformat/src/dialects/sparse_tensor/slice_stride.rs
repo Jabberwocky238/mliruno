@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "sparse_tensor.slice.stride",
     format = "$slice `at` $dim attr-dict `:` type($slice)",
@@ -8,7 +10,7 @@ use super::*;
 pub struct ToSliceStrideOp {
     pub slice: ValueId,
     #[attr(int = "index")]
-    pub dim: Attribute<'static>,
+    pub dim: Attr,
     #[dtype(is = index)]
     pub stride: Ty,
 }

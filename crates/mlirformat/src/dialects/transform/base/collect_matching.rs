@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.collect_matching",
     format = "$matcher `in` $root attr-dict `:` functional-type($root, $results)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct CollectMatchingOp {
     pub root: ValueId,
-    pub matcher: Attribute<'static>,
+    pub matcher: Attr,
     pub results: Vec<Ty>,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.structured.bufferize_to_allocation",
     format = "$target attr-dict `:` type($target)",
@@ -7,11 +9,11 @@ use super::*;
 )]
 pub struct BufferizeToAllocationOp {
     pub target: ValueId,
-    pub memory_space: Option<Attribute<'static>>,
+    pub memory_space: Option<Attr>,
     #[attr(default = r#""bufferization.materialize_in_destination""#)]
-    pub memcpy_op: Option<Attribute<'static>>,
+    pub memcpy_op: Option<Attr>,
     #[attr(default = r#""memref.alloc""#)]
-    pub alloc_op: Option<Attribute<'static>>,
+    pub alloc_op: Option<Attr>,
     pub bufferize_destination_only: bool,
     pub emit_dealloc: bool,
     #[dtype(is = "!transform.any_value")]

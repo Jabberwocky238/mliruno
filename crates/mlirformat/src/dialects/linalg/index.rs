@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "linalg.index",
     format = "$dim attr-dict `:` type($result)",
@@ -8,7 +10,7 @@ use super::*;
 )]
 pub struct IndexOp {
     #[attr(int = "i64")]
-    pub dim: Attribute<'static>,
+    pub dim: Attr,
     #[dtype(is = index)]
     pub result: Ty,
 }

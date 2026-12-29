@@ -10,13 +10,14 @@
 //! - IR 文字：` @foo+16 : -> !aarch64.x<0>` / ` +4096 : -> !aarch64.x<0>`
 
 use alloc::format;
+use mlircontext::StaticSingleAssignment;
 use alloc::string::String;
 
 use super::branch::{ADR_LO21, ADRP_PAGE21};
 use super::common::{asm_gpr, name, phys};
 use super::reg::{Gpr, R31};
 use super::symbol::PcRel;
-use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, Target};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy)]
@@ -76,7 +77,7 @@ impl Form {
         self.check(f).map(drop).map_err(String::from)
     }
 
-    pub(super) fn asm_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         if p.word()? != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
         }
@@ -94,7 +95,7 @@ impl Form {
         Ok(format!("{} {}, {}", self.mnemonic, name(f.rd, R31::Zr, self.op)?, f.target.asm()))
     }
 
-    pub(super) fn mc_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if word & MASK != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));

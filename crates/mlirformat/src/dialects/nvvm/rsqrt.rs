@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Reciprocal square root (fast approximation)
 #[mlir::op(
     "nvvm.rsqrt",
@@ -9,6 +11,6 @@ use super::*;
 pub struct RsqrtOp {
     pub src: ValueId,
     #[attr(default = "false")]
-    pub ftz: Option<Attribute<'static>>,
+    pub ftz: Option<Attr>,
     pub res: Ty,
 }

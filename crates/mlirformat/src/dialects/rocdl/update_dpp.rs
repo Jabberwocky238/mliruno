@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.update.dpp",
     format = "attr-dict $old `,` $src `with` $dppCtrl `,` $rowMask `,` $bankMask `,` $boundCtrl `:` type($src)",
@@ -10,15 +12,15 @@ pub struct DPPUpdateOp {
     pub src: ValueId,
     #[name = "dppCtrl"]
     #[attr(int = "i32")]
-    pub dpp_ctrl: Attribute<'static>,
+    pub dpp_ctrl: Attr,
     #[name = "rowMask"]
     #[attr(int = "i32")]
-    pub row_mask: Attribute<'static>,
+    pub row_mask: Attr,
     #[name = "bankMask"]
     #[attr(int = "i32")]
-    pub bank_mask: Attribute<'static>,
+    pub bank_mask: Attr,
     #[name = "boundCtrl"]
     #[attr(int = "i1")]
-    pub bound_ctrl: Attribute<'static>,
+    pub bound_ctrl: Attr,
     pub res: Ty,
 }

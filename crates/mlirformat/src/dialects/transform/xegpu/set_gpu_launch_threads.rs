@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target `threads` `=` custom<DynamicIndexList>($threads, $static_threads) attr-dict `:` qualified(type(operands))`
@@ -11,13 +13,13 @@ pub struct SetGPULaunchThreadsOp {
     pub target: ValueId,
     pub threads: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_threads: Option<Attribute<'static>>,
+    pub static_threads: Option<Attr>,
 }
 
 impl<'a> IRParse<'a> for SetGPULaunchThreadsOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.xegpu.set_gpu_launch_threads", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.xegpu.set_gpu_launch_threads", false);
         let target = p.value(ssa)?;
         if !p.eat_kw("threads") {
             return p.err("expected `threads`");
@@ -34,9 +36,10 @@ impl<'a> IRParse<'a> for SetGPULaunchThreadsOp {
 
 impl IRPrint for SetGPULaunchThreadsOp {
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
-        let d = syntax::dict(p, ssa.interners(), &s, &["static_threads"], &[], false);
-        format!(" {} threads = {}{d}{}", p.value(self.target), syntax::show_list(p, &self.threads, self.static_threads.as_ref()), syntax::show_operand_types(ssa, &s))
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
+        let d = syntax::dict::<Self>(p, itn, &s, &["static_threads"], &[], false);
+        format!(" {} threads = {}{d}{}", p.value(self.target), syntax::show_list(p, itn, &self.threads, self.static_threads), syntax::show_operand_types(ssa, &s))
     }
 }

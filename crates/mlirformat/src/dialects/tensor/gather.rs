@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tensor.gather",
     asm_name = "gather",
@@ -10,7 +12,7 @@ pub struct GatherOp {
     pub source: ValueId,
     pub indices: ValueId,
     #[attr(dense = "i64")]
-    pub gather_dims: Attribute<'static>,
+    pub gather_dims: Attr,
     pub unique: bool,
     pub result: Ty,
 }

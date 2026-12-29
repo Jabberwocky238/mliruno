@@ -8,58 +8,36 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::cursor::{string_len, top_level};
+
 /// 一个位置
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
     /// `unknown`
     Unknown,
     /// `"file":行:列..`：`rest` 是文件名之后的整段（`:9:8`、`:2904:19 to :56`）
-    File { file: String, line: i64, rest: String },
+    File {
+        file: String,
+        line: i64,
+        rest: String,
+    },
     /// `"name"` / `"name"(子位置)`
-    Name { name: String, child: Option<Box<Location>> },
+    Name {
+        name: String,
+        child: Option<Box<Location>>,
+    },
     /// `callsite(被调 at 调用处)`
-    CallSite { callee: Box<Location>, caller: Box<Location> },
+    CallSite {
+        callee: Box<Location>,
+        caller: Box<Location>,
+    },
     /// `fused<元数据>[..]`：元数据是属性文字
-    Fused { metadata: Option<String>, locs: Vec<Location> },
+    Fused {
+        metadata: Option<String>,
+        locs: Vec<Location>,
+    },
     /// 其它写法，原样
     Other(String),
-}
-
-/// `s` 开头的字符串字面量（含引号）的长度
-fn string_len(s: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    if b.first() != Some(&b'"') {
-        return None;
-    }
-    let mut i = 1;
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 2,
-            b'"' => return Some(i + 1),
-            _ => i += 1,
-        }
-    }
-    None
-}
-
-/// `s` 中第一个不在括号、引号里的 `sep` 的位置
-fn top_level(s: &str, sep: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    let (mut depth, mut i) = (0i32, 0);
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                i += string_len(&s[i..]).unwrap_or(b.len() - i);
-                continue;
-            }
-            b'(' | b'[' | b'{' | b'<' => depth += 1,
-            b')' | b']' | b'}' | b'>' => depth -= 1,
-            _ if depth == 0 && s[i..].starts_with(sep) => return Some(i),
-            _ => {}
-        }
-        i += 1;
-    }
-    None
 }
 
 /// `s` 开头的括号组（`open` 起、配对的 `close` 止）的长度
@@ -126,19 +104,38 @@ impl Location {
         if let Some(n) = string_len(t) {
             let (head, rest) = t.split_at(n);
             if let Some(r) = rest.strip_prefix(':') {
-                let line = r.split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok());
+                let line = r
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .and_then(|d| d.parse().ok());
                 if let Some(line) = line {
-                    return Location::File { file: unquote(head), line, rest: String::from(rest) };
+                    return Location::File {
+                        file: unquote(head),
+                        line,
+                        rest: String::from(rest),
+                    };
                 }
             } else if rest.is_empty() {
-                return Location::Name { name: unquote(head), child: None };
+                return Location::Name {
+                    name: unquote(head),
+                    child: None,
+                };
             } else if group_len(rest, b'(', b')') == Some(rest.len()) {
-                return Location::Name { name: unquote(head), child: Some(Box::new(Location::parse(&rest[1..rest.len() - 1]))) };
+                return Location::Name {
+                    name: unquote(head),
+                    child: Some(Box::new(Location::parse(&rest[1..rest.len() - 1]))),
+                };
             }
         }
-        if let Some(body) = t.strip_prefix("callsite(").and_then(|b| b.strip_suffix(')')) {
+        if let Some(body) = t
+            .strip_prefix("callsite(")
+            .and_then(|b| b.strip_suffix(')'))
+        {
             if let Some(at) = top_level(body, " at ") {
-                return Location::CallSite { callee: Box::new(Location::parse(&body[..at])), caller: Box::new(Location::parse(&body[at + 4..])) };
+                return Location::CallSite {
+                    callee: Box::new(Location::parse(&body[..at])),
+                    caller: Box::new(Location::parse(&body[at + 4..])),
+                };
             }
         }
         if let Some(rest) = t.strip_prefix("fused") {
@@ -175,16 +172,18 @@ impl Location {
     /// （MLIR `findInstanceOf<FusedLocWith<..>>`）
     pub fn fused_with(&self, prefix: &str) -> Option<&str> {
         match self {
-            Location::Fused { metadata: Some(m), .. } if m.starts_with(prefix) => Some(m),
+            Location::Fused {
+                metadata: Some(m), ..
+            } if m.starts_with(prefix) => Some(m),
             Location::Fused { locs, .. } => locs.iter().find_map(|l| l.fused_with(prefix)),
             Location::Name { child: Some(c), .. } => c.fused_with(prefix),
-            Location::CallSite { callee, caller } => callee.fused_with(prefix).or_else(|| caller.fused_with(prefix)),
+            Location::CallSite { callee, caller } => callee
+                .fused_with(prefix)
+                .or_else(|| caller.fused_with(prefix)),
             _ => None,
         }
     }
-}
 
-impl Location {
     /// 直接嵌套的位置：名字的子位置、调用处的被调与调用者、融合的各位置
     pub fn children(&self) -> Vec<&Location> {
         match self {
@@ -198,9 +197,21 @@ impl Location {
     /// 直接嵌套的位置各自换成 `f` 给的（打印别名时换成 `#locN`）
     pub fn with_children(&self, f: &dyn Fn(&Location) -> Location) -> Location {
         match self {
-            Location::Name { name, child: Some(c) } => Location::Name { name: name.clone(), child: Some(Box::new(f(c))) },
-            Location::CallSite { callee, caller } => Location::CallSite { callee: Box::new(f(callee)), caller: Box::new(f(caller)) },
-            Location::Fused { metadata, locs } => Location::Fused { metadata: metadata.clone(), locs: locs.iter().map(f).collect() },
+            Location::Name {
+                name,
+                child: Some(c),
+            } => Location::Name {
+                name: name.clone(),
+                child: Some(Box::new(f(c))),
+            },
+            Location::CallSite { callee, caller } => Location::CallSite {
+                callee: Box::new(f(callee)),
+                caller: Box::new(f(caller)),
+            },
+            Location::Fused { metadata, locs } => Location::Fused {
+                metadata: metadata.clone(),
+                locs: locs.iter().map(f).collect(),
+            },
             other => other.clone(),
         }
     }

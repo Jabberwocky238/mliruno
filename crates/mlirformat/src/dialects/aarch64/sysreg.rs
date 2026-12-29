@@ -18,11 +18,11 @@ use alloc::vec::Vec;
 
 use super::sysreg_table::{BY_NAME, FEATURE, READ, SYSREGS, WRITE};
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys, read_nzcv};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy)]
@@ -122,7 +122,7 @@ impl Form {
         self.check(f).map(drop).map_err(String::from)
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         if p.word()? != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
         }
@@ -149,7 +149,8 @@ impl Form {
                 return p.err("必须是 x 寄存器");
             }
             p.end_line()?;
-            f.rt = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
+            let ty = rt.ty(ssa.cfg().interners());
+            f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
             if Self::nzcv(&f) {
                 f.nzcv = Some(Nzcv);
                 p.def_reg(Some(NZCV_UNIT));
@@ -158,7 +159,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let r = sysreg_name(f.sysreg, self.read);
         Ok(if self.read {
@@ -168,7 +169,7 @@ impl Form {
         })
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if word & MASK != self.bits() | OP0_HI {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
@@ -183,7 +184,8 @@ impl Form {
             }
             p.def_reg(rt.def_unit(R31::Zr));
         } else {
-            f.rt = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
+            let ty = rt.ty(ssa.cfg().interners());
+            f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
             if Self::nzcv(&f) {
                 f.nzcv = Some(Nzcv);
                 p.def_reg(Some(NZCV_UNIT));
@@ -192,7 +194,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Vec<u8>, PrintError> {
         self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let rt = if self.read { f.rd } else { gpr_read(ssa, f.rt, true, self.op)? };
         Ok((self.bits() | u32::from(f.sysreg) << 5 | phys(rt, self.op)?).to_le_bytes().to_vec())

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// All-gather over a device grid.
 #[mlir::op(
     "shard.all_gather",
@@ -8,16 +10,16 @@ use super::*;
     traits(Pure, AnyTypeOf<(AnyMemRef, AnyRankedTensor)>(input, result), SameOperandsAndResultElementType)
 )]
 pub struct AllGatherOp {
-    pub grid: Attribute<'static>,
+    pub grid: Attr,
     #[attr(dense = "i16", default = "array<i16>")]
-    pub grid_axes: Option<Attribute<'static>>,
+    pub grid_axes: Option<Attr>,
     pub input: ValueId,
     #[attr(int = "index")]
-    pub gather_axis: Attribute<'static>,
+    pub gather_axis: Attr,
     pub result: Ty,
 }
 
 /// MLIR 的 `AllGatherOp::getAsmResultNames`
-fn names(_: &AllGatherOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &AllGatherOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("all_gather"))]
 }

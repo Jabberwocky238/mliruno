@@ -4,14 +4,12 @@
 //! 寄存器放在值的类型上（SPEC 6.7）：寄存器分配只改值的类型，op 本身不变。
 //! 编号 31 的含义由 op 决定：有的 op 里是 SP，有的 op 里是零寄存器（[`R31`]）。
 
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 
-use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
+use mlircontext::{Attr, Interners, Ty, TypeData};
 
-use crate::{Cursor, McBits, ParseError, PropValue, Reg, Cases};
+use crate::{Body, Cases, Cursor, McBits, ParseError, PropValue, Reg};
 use mlircontext::Slot;
 
 /// 零寄存器的单元（读到时作为常量 0 的 live-in）
@@ -25,6 +23,33 @@ const NZCV: &str = "aarch64.nzcv";
 const X: &str = "aarch64.x";
 /// 32 位通用寄存器类型名
 const W: &str = "aarch64.w";
+
+/// 类型正文里的编号，下标即编号
+const NUMS: [&str; 32] = [
+    "<0>", "<1>", "<2>", "<3>", "<4>", "<5>", "<6>", "<7>", "<8>", "<9>", "<10>", "<11>", "<12>", "<13>", "<14>", "<15>", "<16>", "<17>",
+    "<18>", "<19>", "<20>", "<21>", "<22>", "<23>", "<24>", "<25>", "<26>", "<27>", "<28>", "<29>", "<30>", "<31>",
+];
+
+/// 编号为 `num` 的 `!<name>` 类型
+pub(super) fn reg_ty(itn: &Interners, name: &str, num: Option<u8>) -> Ty {
+    match num {
+        None => Body::ty(itn, name, ""),
+        Some(n) => match NUMS.get(usize::from(n)) {
+            Some(b) => Body::ty(itn, name, b),
+            None => Body::ty(itn, name, &format!("<{n}>")),
+        },
+    }
+}
+
+/// 方言类型的名字与编号（正文 `<5>`，没有正文为虚拟寄存器）；不是方言类型、编号不合法为 `Err`
+pub(super) fn reg_parts(itn: &Interners, t: Ty) -> Result<(&str, Option<u8>), ()> {
+    let TypeData::Extended { name, .. } = itn.ty_data(t) else { return Err(()) };
+    let num = match Body::text_ty(itn, t) {
+        None | Some("") => None,
+        Some(b) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim().parse::<u8>().ok().filter(|&n| n <= 31).ok_or(())?),
+    };
+    Ok((itn.sym_str(*name), num))
+}
 
 /// 通用寄存器：位宽 + 编号（`None` 为尚未分配的虚拟寄存器）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -43,8 +68,6 @@ pub(super) enum R31 {
     /// 零寄存器 `xzr` / `wzr`
     Zr,
 }
-
-impl TypeTrait for Gpr {}
 
 impl Gpr {
     /// 64 位物理寄存器 `x<n>`
@@ -106,50 +129,6 @@ impl Gpr {
         }
         let n: u8 = digits.parse().ok()?;
         (n <= 30).then_some(Self { wide, num: Some(n) })
-    }
-}
-
-impl TryFrom<&Type<'_>> for Gpr {
-    type Error = ();
-
-    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
-        let Type::Extended(e) = t else { return Err(()) };
-        let wide = match &*e.name {
-            X => true,
-            W => false,
-            _ => return Err(()),
-        };
-        // 编号或在 params 里（API 构造），或按原文在 body 里（IR 文字读入：`<5>`）
-        let n = match (e.params.as_slice(), e.body.as_deref()) {
-            ([], None) => None,
-            ([a @ Attribute::Int { .. }], None) => Some(a.as_i64().and_then(|v| u8::try_from(v).ok()).ok_or(())?),
-            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim().parse::<u8>().map_err(|_| ())?),
-            _ => return Err(()),
-        };
-        let num = match n {
-            None => None,
-            Some(n) => {
-                if n > 31 {
-                    return Err(());
-                }
-                Some(n)
-            }
-        };
-        Ok(Self { wide, num })
-    }
-}
-
-impl From<Gpr> for Type<'_> {
-    fn from(r: Gpr) -> Self {
-        let params = match r.num {
-            Some(n) => vec![Attribute::bare_int(i64::from(n))],
-            None => vec![],
-        };
-        Type::Extended(Box::new(Extended {
-            name: Str::from(if r.wide { X } else { W }),
-            body: None,
-            params,
-        }))
     }
 }
 
@@ -227,8 +206,6 @@ pub struct Fpr {
     pub num: Option<u8>,
 }
 
-impl TypeTrait for Fpr {}
-
 impl Fpr {
     /// 物理寄存器
     pub const fn new(size: FpSize, n: u8) -> Self {
@@ -255,46 +232,6 @@ impl Fpr {
         }
         let n: u8 = digits.parse().ok()?;
         (n <= 31).then_some(Self { size, num: Some(n) })
-    }
-}
-
-impl TryFrom<&Type<'_>> for Fpr {
-    type Error = ();
-
-    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
-        let Type::Extended(e) = t else { return Err(()) };
-        // 向量寄存器 `!aarch64.v<排列>` 按 128 位的 `q` 算（访存、溢出、寄存器分配）
-        let size = FP_SIZES.iter().find(|s| s.1 == &*e.name).map(|s| s.0).or_else(|| super::vreg::is_vtype_name(&e.name).then_some(FpSize::Q)).ok_or(())?;
-        let n = match (e.params.as_slice(), e.body.as_deref()) {
-            ([], None) => None,
-            ([a @ Attribute::Int { .. }], None) => Some(a.as_i64().and_then(|v| u8::try_from(v).ok()).ok_or(())?),
-            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim().parse::<u8>().map_err(|_| ())?),
-            _ => return Err(()),
-        };
-        let num = match n {
-            None => None,
-            Some(n) => {
-                if n > 31 {
-                    return Err(());
-                }
-                Some(n)
-            }
-        };
-        Ok(Self { size, num })
-    }
-}
-
-impl From<Fpr> for Type<'_> {
-    fn from(r: Fpr) -> Self {
-        let params = match r.num {
-            Some(n) => vec![Attribute::bare_int(i64::from(n))],
-            None => vec![],
-        };
-        Type::Extended(Box::new(Extended {
-            name: Str::from(r.size.entry().1),
-            body: None,
-            params,
-        }))
     }
 }
 
@@ -384,49 +321,9 @@ impl DataReg {
     }
 }
 
-impl TryFrom<&Type<'_>> for DataReg {
-    type Error = ();
-
-    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
-        Gpr::try_from(t).map(Self::Gpr).or_else(|()| Fpr::try_from(t).map(Self::Fpr))
-    }
-}
-
-impl From<DataReg> for Type<'_> {
-    fn from(r: DataReg) -> Self {
-        match r {
-            DataReg::Gpr(g) => g.into(),
-            DataReg::Fpr(f) => f.into(),
-        }
-    }
-}
-
 /// 条件标志 NZCV：`adds`/`subs` 等产出，`b.cond`/`csel` 等读入；在 SSA 里是一个类型为 `!aarch64.nzcv` 的值。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Nzcv;
-
-impl TypeTrait for Nzcv {}
-
-impl TryFrom<&Type<'_>> for Nzcv {
-    type Error = ();
-
-    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
-        match t {
-            Type::Extended(e) if &*e.name == NZCV && e.params.is_empty() => Ok(Nzcv),
-            _ => Err(()),
-        }
-    }
-}
-
-impl From<Nzcv> for Type<'_> {
-    fn from(_: Nzcv) -> Self {
-        Type::Extended(Box::new(Extended {
-            name: Str::from(NZCV),
-            body: None,
-            params: vec![],
-        }))
-    }
-}
 
 /// 通用寄存器，编号 31 为栈指针 `sp` / `wsp`（SPEC 6.8.1：编号 31 的含义放在类型上）。
 /// 值的类型与 [`Gpr`] 相同（`!aarch64.x<31>`），区别只在汇编名与寄存器单元。
@@ -451,12 +348,17 @@ impl From<Gpr> for GprSp {
 }
 
 impl Reg for Gpr {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Self::try_from(t)
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        let (name, num) = reg_parts(itn, t)?;
+        match name {
+            X => Ok(Self { wide: true, num }),
+            W => Ok(Self { wide: false, num }),
+            _ => Err(()),
+        }
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        reg_ty(itn, if self.wide { X } else { W }, self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -485,12 +387,12 @@ impl Reg for Gpr {
 }
 
 impl Reg for GprSp {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Gpr::try_from(t).map(Self::from)
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Gpr::from_type(itn, t).map(Self::from)
     }
 
-    fn to_type(self) -> Type<'static> {
-        Gpr::from(self).into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Gpr::from(self).ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -545,13 +447,19 @@ impl From<Gpr> for GprX {
     }
 }
 
+impl From<Gpr> for GprW {
+    fn from(r: Gpr) -> Self {
+        Self { num: r.num }
+    }
+}
+
 impl Reg for GprW {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Gpr::try_from(t).map(|g| Self { num: g.num })
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Gpr::from_type(itn, t).map(|g| Self { num: g.num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        Gpr { wide: false, num: self.num }.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Gpr { wide: false, num: self.num }.ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -580,12 +488,12 @@ impl Reg for GprW {
 }
 
 impl Reg for GprX {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Gpr::try_from(t).map(|g| Self { num: g.num })
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Gpr::from_type(itn, t).map(|g| Self { num: g.num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        Gpr { wide: true, num: self.num }.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Gpr { wide: true, num: self.num }.ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -614,12 +522,15 @@ impl Reg for GprX {
 }
 
 impl Reg for Fpr {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Self::try_from(t)
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        let (name, num) = reg_parts(itn, t)?;
+        // 向量寄存器 `!aarch64.v<排列>` 按 128 位的 `q` 算（访存、溢出、寄存器分配）
+        let size = FP_SIZES.iter().find(|s| s.1 == name).map(|s| s.0).or_else(|| super::vreg::is_vtype_name(name).then_some(FpSize::Q)).ok_or(())?;
+        Ok(Self { size, num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        reg_ty(itn, self.size.entry().1, self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -667,12 +578,12 @@ impl From<Gpr> for GprXSp {
 }
 
 impl Reg for GprXSp {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Gpr::try_from(t).map(Self::from)
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Gpr::from_type(itn, t).map(Self::from)
     }
 
-    fn to_type(self) -> Type<'static> {
-        Gpr::from(self).into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Gpr::from(self).ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -749,12 +660,12 @@ impl<const S: u8> From<Fpr> for FprN<S> {
 }
 
 impl<const S: u8> Reg for FprN<S> {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Fpr::try_from(t).map(Self::from)
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Fpr::from_type(itn, t).map(Self::from)
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.fpr().into()
+    fn ty(self, itn: &Interners) -> Ty {
+        self.fpr().ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -803,13 +714,13 @@ impl FloatReg {
 impl Reg for FloatReg {
     /// 任一浮点 / SIMD 寄存器类型都行（向量的第 0 道当标量读）：`b` / `q` / 向量给个占位宽度 `s`，
     /// 读宽由读它的 op 的绑定组（`{rd.size, rn.size, ..}`）定
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        let f = Fpr::try_from(t)?;
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        let f = Fpr::from_type(itn, t)?;
         Ok(Self::of(f).unwrap_or(Self { size: FpSize::S, num: f.num }))
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.fpr().into()
+    fn ty(self, itn: &Interners) -> Ty {
+        self.fpr().ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -852,11 +763,11 @@ impl McBits for FpSize {
 
 /// IR 里写位数（`[size = 64]`）
 impl PropValue for FpSize {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &Interners, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
         u32::from_attr(itn, a, spec).and_then(|b| Self::from_bits(b).ok_or(()))
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
         self.bits().to_attr(itn, spec)
     }
 
@@ -865,15 +776,15 @@ impl PropValue for FpSize {
         Self::from_bits(b).map_or_else(|| p.err(format!("{b} 不是浮点宽度")), Ok)
     }
 
-    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
+    fn print(&self, itn: &Interners, spec: &Slot) -> String {
         self.bits().print(itn, spec)
     }
 
-    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         Self::S
     }
 
@@ -883,12 +794,12 @@ impl PropValue for FpSize {
 }
 
 impl Reg for Nzcv {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Self::try_from(t)
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Body::of_ty(itn, t, NZCV).map(|_| Self).ok_or(())
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Body::ty(itn, NZCV, "")
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -922,9 +833,9 @@ mod tests {
 
     #[test]
     fn type_round_trip() {
+        let itn = Interners::default();
         for r in [Gpr::x(5), Gpr::w(31), Gpr { wide: true, num: None }] {
-            let t: Type<'_> = r.into();
-            assert_eq!(Gpr::try_from(&t), Ok(r));
+            assert_eq!(Gpr::from_type(&itn, r.ty(&itn)), Ok(r));
         }
     }
 
@@ -943,9 +854,9 @@ mod tests {
 
     #[test]
     fn fpr() {
+        let itn = Interners::default();
         for r in [Fpr::new(FpSize::D, 31), Fpr::new(FpSize::H, 0), Fpr { size: FpSize::Q, num: None }] {
-            let t: Type<'_> = r.into();
-            assert_eq!(Fpr::try_from(&t), Ok(r));
+            assert_eq!(Fpr::from_type(&itn, r.ty(&itn)), Ok(r));
         }
         assert_eq!(Fpr::from_asm("s7"), Some(Fpr::new(FpSize::S, 7)));
         assert_eq!(Fpr::from_asm("q31").and_then(|r| r.asm_name()).as_deref(), Some("q31"));
@@ -977,12 +888,15 @@ impl Cases for DataKind {
 }
 
 impl Reg for DataReg {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Self::try_from(t)
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Gpr::from_type(itn, t).map(Self::Gpr).or_else(|()| Fpr::from_type(itn, t).map(Self::Fpr))
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        match self {
+            Self::Gpr(g) => g.ty(itn),
+            Self::Fpr(f) => f.ty(itn),
+        }
     }
 
     fn asm_name(&self) -> Option<String> {

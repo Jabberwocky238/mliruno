@@ -1,10 +1,10 @@
 //! `aarch64.stp_d`：STP（SIMD 与浮点，偏移，64 位），`stp <Dt>, <Dt2>, ...`：
 //! 连着存两个 d 寄存器（序言 / 尾声保存恢复 v8–v15 的低 64 位、相邻两条 `str d` 配对）。
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::reg::{FprD, GprXSp};
-use crate::{PairOff, SsaCfg, mlir};
+use crate::{mlir, PairOff};
 
 /// STP（d，偏移）：往 rn + offset 存 16 字节（同 LLVM 序言 / 尾声的 `stp d8, d9`）
 #[mlir::op(
@@ -33,7 +33,7 @@ pub struct StpD {
 impl crate::MemAccess for StpD {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: self.offset.0, ..crate::Access::write(self.rn, crate::AccessSize::Fixed(Some(16))) }])
     }
 }

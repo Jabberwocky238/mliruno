@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "memref.reinterpret_cast",
     asm_name = "reinterpret_cast",
@@ -15,10 +17,10 @@ pub struct ReinterpretCastOp {
     #[dtype(is = index)]
     pub strides: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_offsets: Attribute<'static>,
+    pub static_offsets: Attr,
     #[attr(dense = "i64")]
-    pub static_sizes: Attribute<'static>,
+    pub static_sizes: Attr,
     #[attr(dense = "i64")]
-    pub static_strides: Attribute<'static>,
+    pub static_strides: Attr,
     pub result: Ty,
 }

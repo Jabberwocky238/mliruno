@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// `affine.dma_start %src[..], %dst[..], %tag[..], %num[, %stride, %per_stride] : src, dst, tag`
 ///
 /// 操作数平铺成一组：源及其下标、目标及其下标、标记及其下标、元素数、可选的两个步长参数；
@@ -10,13 +12,13 @@ use super::*;
 )]
 pub struct DmaStartOp {
     pub operands: Vec<ValueId>,
-    pub src_map: Attribute<'static>,
-    pub dst_map: Attribute<'static>,
-    pub tag_map: Attribute<'static>,
+    pub src_map: Attr,
+    pub dst_map: Attr,
+    pub tag_map: Attr,
 }
 
 impl<'a> IRParse<'a> for DmaStartOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = DmaStartOp::default();
         let mut memrefs = Vec::new();
         let mut maps = Vec::new();
@@ -50,7 +52,7 @@ impl<'a> IRParse<'a> for DmaStartOp {
             p.typed(ssa, v, Ty::INDEX);
             op.operands.push(v);
         }
-        let [src_map, dst_map, tag_map]: [Attribute<'static>; 3] = maps.try_into().unwrap_or_default();
+        let [src_map, dst_map, tag_map]: [Attr; 3] = maps.try_into().unwrap_or_default();
         op.src_map = src_map;
         op.dst_map = dst_map;
         op.tag_map = tag_map;
@@ -59,16 +61,17 @@ impl<'a> IRParse<'a> for DmaStartOp {
 }
 
 impl IRPrint for DmaStartOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
         let vs = &self.operands;
         let mut at = 0;
         let mut parts = Vec::new();
         let mut types = Vec::new();
-        for map in [&self.src_map, &self.dst_map, &self.tag_map] {
-            let n = inputs(map);
+        for map in [self.src_map, self.dst_map, self.tag_map] {
+            let n = inputs(itn, map);
             let (Some(m), Some(idx)) = (vs.get(at), vs.get(at + 1..at + 1 + n)) else { return String::from(" <<invalid affine.dma_start>>") };
-            parts.push(format!("{}{}", p.value(*m), show_access(p, map, idx)));
-            types.push(ssa.value(*m).ty().to_string());
+            parts.push(format!("{}{}", p.value(*m), show_access(p, itn, map, idx)));
+            types.push(Printer::type_text(itn, ssa.value(*m).ty()));
             at += 1 + n;
         }
         let rest = vs.get(at..).unwrap_or(&[]);
@@ -80,10 +83,10 @@ impl IRPrint for DmaStartOp {
 impl crate::MemAccess for DmaStartOp {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
-        let inputs = |m: &Attribute<'_>| mlircontext::AffineMap::try_from(m).map_or(0, |m| (m.dims + m.syms) as usize);
-        let dst = 1 + inputs(&self.src_map);
-        let tag = dst + 1 + inputs(&self.dst_map);
+    fn mem_access(&self, ssa: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
+        let itn = ssa.cfg().interners();
+        let dst = 1 + inputs(itn, self.src_map);
+        let tag = dst + 1 + inputs(itn, self.dst_map);
         let (Some(&s), Some(&d), Some(&t)) = (self.operands.first(), self.operands.get(dst), self.operands.get(tag)) else { return None };
         let whole = || crate::AccessSize::Whole;
         Some(alloc::vec![crate::Access::read(s, whole()), crate::Access::write(d, whole()), crate::Access::read(t, whole())])

@@ -1,9 +1,9 @@
 //! transform 方言的 op 约束（`traits(..)` 里的约束项，宏生成 `IRVerify`）：用例与报错文字取自上游 Dialect/Transform/ops-invalid.mlir, Dialect/Linalg/transform-ops-invalid.mlir, Dialect/Linalg/match-ops-invalid.mlir, Dialect/Transform/test-tune-extension-invalid.mlir, Dialect/Linalg/transform-op-tile.mlir, Dialect/Linalg/transform-op-pad.mlir, Dialect/Linalg/transform-op-pack.mlir, Dialect/Linalg/transform-op-multitile-sizes.mlir, Dialect/Linalg/transform-op-split.mlir, Dialect/Linalg/transform-op-hoist-pad.mlir, Dialect/Linalg/transform-op-interchange.mlir, Dialect/Linalg/transform-op-vectorize.mlir, Dialect/Linalg/transform-op-bufferize-to-allocation.mlir, Dialect/Bufferization/Transforms/transform-ops.mlir, Dialect/GPU/transform-gpu-failing.mlir
 //!（报错去掉 `'op' op ` 前缀，按包含比对）
-use mlircontext::{Context, Op};
+use mlircontext::{Context, Op, StaticSingleAssignment};
 
 use crate::dialects::{arith, builtin, func, linalg, memref, scf, tensor, transform, vector};
-use crate::{Dialects, IRVerify, SsaCfg};
+use crate::{Dialects, IRVerify};
 
 fn dialects() -> Dialects {
     let mut d = Dialects::new();
@@ -20,16 +20,17 @@ fn dialects() -> Dialects {
 }
 
 /// 读入 `src`，校验全部 `T`、报第一个错（同 mlir-opt；顶层可能有多个 op，合法的同类 op 可能在前）
-fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
+fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare_traits(&mut ctx);
-    let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
-    let ids: alloc::vec::Vec<_> = ssa.block(ssa.top()).ops().flat_map(|t| ssa.op(t).preorder()).filter(|o| ssa.op(*o).is::<T>()).collect();
+    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let ids: alloc::vec::Vec<_> = ssa.block(ssa.cfg().top()).ops().flat_map(|t| ssa.op(t).preorder()).filter(|o| ssa.op(*o).is::<T>()).collect();
     assert!(!ids.is_empty(), "找到 op");
-    ids.into_iter().try_for_each(|id| ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op<'_>>::NAME)))
+    ids.into_iter().try_for_each(|id| ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op>::NAME)))
 }
 
-fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {
+fn err<T: Op + IRVerify>(src: &str, want: &str) {
     match verify::<T>(src) {
         Err(m) => assert!(m.contains(want), "报错 {m:?} 不含 {want:?}"),
         Ok(()) => panic!("应报错：{want}"),

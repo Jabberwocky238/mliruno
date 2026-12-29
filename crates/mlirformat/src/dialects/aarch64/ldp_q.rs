@@ -1,9 +1,9 @@
 //! `aarch64.ldp_q`：LDP（SIMD 与浮点，偏移，128 位），`ldp <Qt>, <Qt2>, [<Xn|SP>, #imm]`：连着取两个 q 寄存器。
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::reg::{FprQ, GprXSp};
-use crate::{PairOff, SsaCfg, mlir};
+use crate::{mlir, PairOff};
 
 /// LDP（q）：从 `rn + offset` 起取 32 字节到两个 q 寄存器（同 LLVM 把相邻的两条 `ldr q` 配成一条）
 #[mlir::op(
@@ -32,7 +32,7 @@ pub struct LdpQ {
 impl crate::MemAccess for LdpQ {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: self.offset.0, ..crate::Access::read(self.rn, crate::AccessSize::Fixed(Some(32))) }])
     }
 }

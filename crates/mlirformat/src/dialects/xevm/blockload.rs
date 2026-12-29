@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// subgroup block load
 #[mlir::op(
     "xevm.blockload",
@@ -9,6 +11,6 @@ use super::*;
 pub struct BlockLoadOp {
     pub ptr: ValueId,
     #[attr(dialect = "xevm.load_cache_control")]
-    pub cache_control: Option<Attribute<'static>>,
+    pub cache_control: Option<Attr>,
     pub res: Ty,
 }

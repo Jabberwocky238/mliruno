@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.gpu.map_forall_to_blocks",
     format = "$target (`generate_gpu_launch` $generate_gpu_launch^)? (`grid_dims` `=` $grid_dims^)? attr-dict `:` functional-type($target, $result)",
@@ -8,7 +10,7 @@ use super::*;
 pub struct MapForallToBlocks {
     pub target: ValueId,
     #[attr(dense = "i64")]
-    pub grid_dims: Option<Attribute<'static>>,
+    pub grid_dims: Option<Attr>,
     pub generate_gpu_launch: bool,
     pub result: Ty,
 }

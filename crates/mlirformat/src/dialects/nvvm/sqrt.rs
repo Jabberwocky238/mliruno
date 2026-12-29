@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Take the square root of a value
 #[mlir::op(
     "nvvm.sqrt",
@@ -9,8 +11,8 @@ use super::*;
 pub struct SqrtOp {
     pub src: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode")]
-    pub rnd: Attribute<'static>,
+    pub rnd: Attr,
     #[attr(default = "false")]
-    pub ftz: Option<Attribute<'static>>,
+    pub ftz: Option<Attr>,
     pub res: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.annotate",
     format = "$target $name attr-dict (`=` $param^)?`:` type($target) (`,` type($param)^)?",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct AnnotateOp {
     pub target: ValueId,
-    pub name: Attribute<'static>,
+    pub name: Attr,
     pub param: Option<ValueId>,
 }

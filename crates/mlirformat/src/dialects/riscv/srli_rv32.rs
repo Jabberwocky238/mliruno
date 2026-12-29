@@ -4,14 +4,13 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::c_srli_rv32::CSrliRv32;
-use super::cimm::CImm;
 use super::rvc::Rvc;
 use super::reg::Gpr;
 use super::shift::Form;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, UImm, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ImmIn, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, UImm};
 
 /// SRLI：逻辑右移立即数
 #[mlir::op(
@@ -36,13 +35,13 @@ const FORM: Form = Form { op: "riscv.srli_rv32", mnemonic: "srli", funct3: 5, ar
 impl<'a> AsmParse<'a> for SrliRv32 {
     const MNEMONICS: &'static [&'static str] = &["srli"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(|(rs1, rd, shamt)| Self { rs1, rd, shamt: UImm(shamt.into()), ..Self::default() })
     }
 }
 
 impl AsmPrint for SrliRv32 {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(self.rs1, self.rd, self.shamt.0, ssa)
     }
 }
@@ -50,15 +49,15 @@ impl AsmPrint for SrliRv32 {
 impl<'a> MCParse<'a> for SrliRv32 {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(|(rs1, rd, shamt)| Self { rs1, rd, shamt: UImm(shamt.into()), ..Self::default() })
     }
 }
 
 impl MCPrint for SrliRv32 {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let mut c = Rvc::new(ctx, ssa, out);
-        if c.put(CSrliRv32 { rs1: self.rs1, rd: self.rd.into(), imm: CImm(i64::from(self.shamt.0)), ..Default::default() }) {
+        if c.put(CSrliRv32 { rs1: self.rs1, rd: self.rd.into(), imm: ImmIn(i64::from(self.shamt.0)), ..Default::default() }) {
             return Ok(());
         }
         FORM.mc_print(self.rs1, self.rd, self.shamt.0, ssa, out)

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Cosine (fast approximation)
 #[mlir::op(
     "nvvm.cos",
@@ -9,7 +11,7 @@ use super::*;
 pub struct CosOp {
     pub src: ValueId,
     #[attr(default = "false")]
-    pub ftz: Option<Attribute<'static>>,
+    pub ftz: Option<Attr>,
     #[dtype(is = f32)]
     pub res: Ty,
 }

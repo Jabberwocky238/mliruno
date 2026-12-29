@@ -29,13 +29,13 @@ pub struct VTuple {
 impl<'a> crate::AsmParse<'a> for VTuple {
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &mlircontext::Context, _ssa: &mut crate::SsaCfg<'a>, p: &mut crate::AsmCursor<'_>) -> Result<Self, crate::ParseError> {
+    fn asm_parse(_ctx: &mlircontext::Context, _ssa: &mut mlircontext::StaticSingleAssignment<'_>, p: &mut crate::AsmCursor<'_>) -> Result<Self, crate::ParseError> {
         p.err("aarch64.vtuple 不出现在汇编里")
     }
 }
 
 impl crate::AsmPrint for VTuple {
-    fn asm_print(&self, _ctx: &mlircontext::Context, _ssa: &crate::SsaCfg<'_>, _p: &crate::AsmPrinter) -> Result<alloc::string::String, crate::PrintError> {
+    fn asm_print(&self, _ctx: &mlircontext::Context, _ssa: &mlircontext::StaticSingleAssignment<'_>, _p: &crate::AsmPrinter) -> Result<alloc::string::String, crate::PrintError> {
         Ok(alloc::string::String::new())
     }
 }
@@ -43,13 +43,13 @@ impl crate::AsmPrint for VTuple {
 impl<'a> crate::MCParse<'a> for VTuple {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &mlircontext::Context, _ssa: &mut crate::SsaCfg<'a>, p: &mut crate::McCursor<'_>) -> Result<Self, crate::ParseError> {
+    fn mc_parse(_ctx: &mlircontext::Context, _ssa: &mut mlircontext::StaticSingleAssignment<'_>, p: &mut crate::McCursor<'_>) -> Result<Self, crate::ParseError> {
         p.err("aarch64.vtuple 不出现在机器码里")
     }
 }
 
 impl crate::MCPrint for VTuple {
-    fn mc_print(&self, _ctx: &mlircontext::Context, _ssa: &crate::SsaCfg<'_>, _out: &mut crate::McOut) -> Result<(), crate::PrintError> {
+    fn mc_print(&self, _ctx: &mlircontext::Context, _ssa: &mlircontext::StaticSingleAssignment<'_>, _out: &mut crate::McOut) -> Result<(), crate::PrintError> {
         Ok(())
     }
 }

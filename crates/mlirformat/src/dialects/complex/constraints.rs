@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attribute, Interners, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Interners, Ty, TypeData};
 
 use crate::shaped::Shaped;
 use crate::{Constraint, Printer};
@@ -11,19 +11,19 @@ use crate::{Constraint, Printer};
 /// `complex.constant`：值是两个整数 / 浮点属性的数组，类型都是结果的元素类型（`ConstantOp::verify`）
 pub struct ComplexConstant;
 
-impl Constraint<(&Attribute<'static>, Ty)> for ComplexConstant {
-    fn check(itn: &Interners, (value, complex): (&Attribute<'static>, Ty)) -> Result<(), String> {
-        let Attribute::Array(xs) = value else { return Ok(()) };
+impl Constraint<(&Attr, Ty)> for ComplexConstant {
+    fn check(itn: &Interners, (value, complex): (&Attr, Ty)) -> Result<(), String> {
+        let AttrData::Array(xs) = itn.attr_data(*value) else { return Ok(()) };
         if xs.len() != 2 {
             return Err(String::from("requires 'value' to be a complex constant, represented as array of two values"));
         }
         // 元素属性的类型；没写类型的整数是 i64、浮点是 f64
-        let ty_of = |a: &Attribute<'static>| match a {
-            Attribute::Int { ty, .. } => Some(ty.as_ref().map_or(Ty::I64, |t| itn.legacy_ty(t))),
-            Attribute::Float { ty, .. } => Some(ty.as_ref().map_or(Ty::F64, |t| itn.legacy_ty(t))),
+        let ty_of = |a: Attr| match itn.attr_data(a) {
+            AttrData::Int { ty, .. } | AttrData::WideInt { ty, .. } => Some(ty.unwrap_or(Ty::I64)),
+            AttrData::Float { ty, .. } => Some(ty.unwrap_or(Ty::F64)),
             _ => None,
         };
-        let (Some(re), Some(im)) = (ty_of(&xs[0]), ty_of(&xs[1])) else {
+        let (Some(re), Some(im)) = (ty_of(xs[0]), ty_of(xs[1])) else {
             return Err(String::from("requires attribute's elements to be float or integer attributes"));
         };
         let TypeData::Complex(elem) = itn.ty_data(complex) else { return Ok(()) };

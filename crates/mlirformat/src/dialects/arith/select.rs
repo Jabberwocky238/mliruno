@@ -15,13 +15,13 @@ pub struct Select {
 
 /// custom 形式：`%c, %t, %f {attrs} : t`（条件为 `i1`）或 `: ct, t`
 impl<'a> IRParse<'a> for Select {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let condition = p.value(ssa)?;
         p.expect(",")?;
         let true_value = p.value(ssa)?;
         p.expect(",")?;
         let false_value = p.value(ssa)?;
-        let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        let attrs = p.opt_dict()?;
         p.expect(":")?;
         let first = p.ty()?;
         let (condition_ty, result) = if p.eat(",") { (first, p.ty()?) } else { (Ty::I1, first) };
@@ -33,13 +33,14 @@ impl<'a> IRParse<'a> for Select {
 }
 
 impl IRPrint for Select {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}, {}, {}", p.value(self.condition), p.value(self.true_value), p.value(self.false_value));
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
-        let result = ssa.interners().legacy_type(self.result);
+        let itn = ssa.cfg().interners();
+        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
+        let result = Printer::type_text(itn, self.result);
         match ssa.value(self.condition).ty() {
-            c if *c == Type::int(1) => out.push_str(&format!(" : {result}")),
-            c => out.push_str(&format!(" : {c}, {result}")),
+            Ty::I1 => out.push_str(&format!(" : {result}")),
+            c => out.push_str(&format!(" : {}, {result}", Printer::type_text(itn, c))),
         }
         out
     }

@@ -5,11 +5,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError, Reg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -29,12 +29,12 @@ pub(super) struct Fields {
 }
 
 impl Form {
-    fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
+    fn sources(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<(Gpr, Gpr), PrintError> {
         let (rn, rm) = (gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, f.rd.wide, self.op)?);
         Ok((rn, rm))
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         if m != self.mnemonic && Some(m) != self.alias {
             return p.err(format!("不是 {}", self.mnemonic));
@@ -48,13 +48,15 @@ impl Form {
             return p.err("寄存器位宽不一致");
         }
         p.end_line()?;
-        let n = p.read_reg(ssa, rn.unit(R31::Zr), rn.into());
-        let mv = p.read_reg(ssa, rm.unit(R31::Zr), rm.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
+        let ty = rm.ty(ssa.cfg().interners());
+        let mv = p.read_reg(ssa, rm.unit(R31::Zr), ty);
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Fields { rn: n, rm: mv, rd })
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let (rn, rm) = self.sources(f, ssa)?;
         let m = self.alias.unwrap_or(self.mnemonic);
         Ok(format!("{m} {}, {}, {}", name(f.rd, R31::Zr, self.op)?, name(rn, R31::Zr, self.op)?, name(rm, R31::Zr, self.op)?))

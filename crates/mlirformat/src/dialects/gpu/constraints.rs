@@ -1,10 +1,10 @@
 //! gpu 方言自己的类型约束（`GPUBase.td` / `GPUOps.td`），写在各 op 的 `traits(..)` 里（SPEC 6.4）。summary 照上游。
 
 use crate::shaped::{Shaped, dialect_type};
-use crate::constraint::type_constraint;
+use crate::traits::type_constraint;
 use alloc::string::String;
 
-use mlircontext::{Interners, Ty, TypeData};
+use mlircontext::{Attr, AttrData, AttrTrait, Interners, StaticSingleAssignment, Ty, TypeData};
 
 /// 类型是 `!gpu.<name>`（`gpu.mma_matrix` 带参数，只看名字）
 fn is_gpu(itn: &Interners, ty: Ty, name: &str) -> bool {
@@ -46,9 +46,9 @@ type_constraint!(
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, OpId, Traits, ValueId};
+use mlircontext::{Context, OpId, Traits, ValueId};
 
-use crate::{Constraint, ContextConstraint, Printer, SsaCfg};
+use crate::{AffineMap, Body, Constraint, ContextConstraint, Printer};
 
 /// `GpuAllocSymbols(symbol_operands, memref)`：符号操作数个数等于布局的符号数（`AllocOp::verify`；报错同上游，不带个数）
 pub struct GpuAllocSymbols;
@@ -56,7 +56,7 @@ pub struct GpuAllocSymbols;
 impl Constraint<(&[Ty], Ty)> for GpuAllocSymbols {
     fn check(itn: &Interners, (symbols, ty): (&[Ty], Ty)) -> Result<(), crate::VerifyMsg> {
         let Some(m) = Shaped::memref(ty, itn) else { return Ok(()) };
-        let want = m.layout(itn).filter(|l| !l.is_identity_map()).and_then(|l| mlircontext::AffineMap::try_from(l).ok()).map_or(0, |map| map.syms as usize);
+        let want = m.layout(itn).filter(|&l| !Body::is_identity_map(itn, l)).and_then(|l| AffineMap::of(l, itn)).map_or(0, |map| map.syms as usize);
         if symbols.len() != want {
             return Err(String::from("symbol operand count does not equal memref symbol count").into());
         }
@@ -67,9 +67,9 @@ impl Constraint<(&[Ty], Ty)> for GpuAllocSymbols {
 /// `NamedBarrierScope(named_barrier, scope)`：带命名屏障时作用域须是 workgroup（缺省即 workgroup；`BarrierOp::verify`）
 pub struct NamedBarrierScope;
 
-impl Constraint<(&[Ty], &Option<Attribute<'static>>)> for NamedBarrierScope {
-    fn check(_: &Interners, (named, scope): (&[Ty], &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        if !named.is_empty() && scope.as_ref().is_some_and(|s| !format!("{s}").contains("workgroup")) {
+impl Constraint<(&[Ty], &Option<Attr>)> for NamedBarrierScope {
+    fn check(itn: &Interners, (named, &scope): (&[Ty], &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        if !named.is_empty() && scope.is_some_and(|s| !Printer::attr_text(itn, s).contains("workgroup")) {
             return Err(String::from("named barriers require workgroup scope").into());
         }
         Ok(())
@@ -80,8 +80,8 @@ impl Constraint<(&[Ty], &Option<Attribute<'static>>)> for NamedBarrierScope {
 pub struct DynamicSharedMemory;
 
 impl ContextConstraint<(Ty,)> for DynamicSharedMemory {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (ty,): (Ty,)) -> Result<(), crate::VerifyMsg> {
-        let itn = ssa.interners();
+    fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (ty,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        let itn = ssa.cfg().interners();
         let mut at = ssa.op(op).parent_op();
         let mut in_table = false;
         while let Some(p) = at {
@@ -95,7 +95,7 @@ impl ContextConstraint<(Ty,)> for DynamicSharedMemory {
             return Err(String::from("must be inside an op with symbol table").into());
         }
         let Some(m) = Shaped::memref(ty, itn) else { return Ok(()) };
-        if !m.memory_space(itn).is_some_and(|s| format!("{s}").contains("workgroup")) {
+        if !m.memory_space(itn).is_some_and(|s| Printer::attr_text(itn, s).contains("workgroup")) {
             return Err(String::from("address space must be address_space<workgroup>").into());
         }
         if m.shape.is_some_and(|d| d.iter().all(|x| !matches!(x, mlircontext::Dim::Dynamic))) {
@@ -127,16 +127,16 @@ impl Constraint<(Ty, Ty)> for MemcpyCompatible {
 pub struct GpuReturn;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for GpuReturn {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<super::Func>()) else { return Ok(()) };
-        let itn = ssa.interners();
+        let itn = ssa.cfg().interners();
         let TypeData::Function { results, .. } = itn.ty_data(f.function_type) else { return Ok(()) };
         if results.len() != operands.len() {
             return Err(format!("expected {} result operands", results.len()).into());
         }
         for (i, (&t, &v)) in results.iter().zip(operands).enumerate() {
-            if ssa.value(v).ty_id() != t {
-                return Err(format!("unexpected type `{}' for operand #{i}", Printer::type_text(itn, ssa.value(v).ty_id())).into());
+            if ssa.value(v).ty() != t {
+                return Err(format!("unexpected type `{}' for operand #{i}", Printer::type_text(itn, ssa.value(v).ty())).into());
             }
         }
         Ok(())
@@ -187,9 +187,9 @@ impl Constraint<(Ty, Ty)> for MmaStore {
 pub struct GPUObjectArrayAttr;
 
 impl crate::AttrConstraint for GPUObjectArrayAttr {
-    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
-        let Attribute::Array(xs) = a else { return false };
-        xs.iter().all(|x| matches!(x, Attribute::Extended { ext, .. } if &*ext.name == "gpu.object"))
+    fn holds(itn: &Interners, a: Attr) -> bool {
+        let AttrData::Array(xs) = itn.attr_data(a) else { return false };
+        xs.iter().all(|&x| Body::name(itn, x) == Some("gpu.object"))
     }
 
     fn summary() -> String {

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.s.barrier.signal.isfirst",
     format = "`id` `=` $id attr-dict `->` type($res)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct BarrierSignalIsfirstOp {
     #[attr(int = "i32")]
-    pub id: Attribute<'static>,
+    pub id: Attr,
     pub res: Ty,
 }

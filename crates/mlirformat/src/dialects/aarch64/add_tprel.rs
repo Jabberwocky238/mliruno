@@ -8,13 +8,13 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::common::{Checked, Encodable, asm_gpr, asm_lsl12, gpr_read, name, phys};
 use super::branch::{TPREL_HI12, TPREL_LO12_NC};
 use super::reg::{Gpr, R31};
 use super::symbol::Symbol;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCPrint, McOut, ParseError, PrintError, SsaCfg, Target, MCParse, McCursor, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg, Target};
 
 /// ADD 立即数带 tprel 重定位
 #[mlir::op(
@@ -57,7 +57,7 @@ impl Checked for AddTprel {
 impl<'a> AsmParse<'a> for AddTprel {
     const MNEMONICS: &'static [&'static str] = &["add"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         if p.word()? != "add" {
             return p.err("不是 add");
         }
@@ -81,14 +81,15 @@ impl<'a> AsmParse<'a> for AddTprel {
         if !rd.wide || !rn.wide {
             return p.err("只能是 x 寄存器");
         }
-        let rnv = p.read_reg(ssa, rn.unit(R31::Sp), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        let rnv = p.read_reg(ssa, rn.unit(R31::Sp), ty);
         p.def_reg(rd.def_unit(R31::Sp));
         Ok(Self { rn: rnv, rd, sym, hi, ..Self::default() })
     }
 }
 
 impl AsmPrint for AddTprel {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         self.check().map_err(|e| PrintError::new(format!("{OP}: {e}")))?;
         let rn = gpr_read(ssa, self.rn, true, OP)?;
         let shift = if self.hi { ", lsl #12" } else { "" };
@@ -100,13 +101,13 @@ impl AsmPrint for AddTprel {
 impl<'a> MCParse<'a> for AddTprel {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("add_tprel 不从机器码读入")
     }
 }
 
 impl MCPrint for AddTprel {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         self.check().map_err(|e| PrintError::new(format!("{OP}: {e}")))?;
         let rn = phys(gpr_read(ssa, self.rn, true, OP)?, OP)?;
         let rd = phys(self.rd, OP)?;

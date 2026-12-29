@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.scatter",
     format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($valueToStore) (`->` type($result)^)?",
@@ -14,6 +16,6 @@ pub struct ScatterOp {
     #[name = "valueToStore"]
     pub value_to_store: ValueId,
     #[attr(int = "i64")]
-    pub alignment: Option<Attribute<'static>>,
+    pub alignment: Option<Attr>,
     pub result: Vec<Ty>,
 }

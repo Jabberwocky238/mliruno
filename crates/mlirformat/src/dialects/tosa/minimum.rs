@@ -14,13 +14,13 @@ pub struct MinimumOp {
 }
 
 impl<'a> IRParse<'a> for MinimumOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         enum_form::parse(ssa, p, "tosa.minimum", "nan_mode")
     }
 }
 
 impl IRPrint for MinimumOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        enum_form::print(p, ssa, &self.state(ssa.interners()), true)
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        enum_form::print(p, ssa, self, true)
     }
 }

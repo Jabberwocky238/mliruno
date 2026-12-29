@@ -15,7 +15,7 @@ pub struct WhileOp {
 }
 
 impl<'a> IRParse<'a> for WhileOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = WhileOp::default();
         p.ws();
         let assigns = if p.peek() == Some(b'(') { crate::dialects::scf::assignments(p, ssa)? } else { Vec::new() };
@@ -28,28 +28,28 @@ impl<'a> IRParse<'a> for WhileOp {
         for ((name, v), t) in assigns.into_iter().zip(fty.0.iter()) {
             p.typed(ssa, v, *t);
             op.input_list.push(v);
-            args.push((name, t.clone(), None));
+            args.push((name, *t, None));
         }
         op.output_list = fty.1;
         op.cond_graph = p.region_with_entry(ctx, ssa, args)?;
         p.expect_lit("do")?;
         op.body_graph = p.region(ctx, ssa)?;
-        op.attrs = p.opt_attributes()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_attributes()?;
         Ok(op)
     }
 }
 
 impl IRPrint for WhileOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let entry = ssa.region(self.cond_graph).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list);
-        out.push_str(&format!(" : ({}) -> ", crate::Printer::types_text(ssa.interners(), self.input_list.iter().map(|v| ssa.value(*v).ty_id()))));
-        out.push_str(&format!("{}", crate::Printer::results_text(ssa.interners(), &self.output_list)));
+        out.push_str(&format!(" : ({}) -> ", crate::Printer::types_text(ssa.cfg().interners(), self.input_list.iter().map(|v| ssa.value(*v).ty()))));
+        out.push_str(&format!("{}", crate::Printer::results_text(ssa.cfg().interners(), &self.output_list)));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.cond_graph, false));
         out.push_str(" do ");
         out.push_str(&p.region(ctx, ssa, self.body_graph, true));
-        out.push_str(&p.attributes(&self.attrs, &[]));
+        out.push_str(&p.attributes(ssa.cfg().interners(), &self.attrs, &[]));
         out
     }
 }

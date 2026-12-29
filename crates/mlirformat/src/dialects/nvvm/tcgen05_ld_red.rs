@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Tcgen05 tensor memory load and reduce instructions
 #[mlir::op(
     "nvvm.tcgen05.ld.red",
@@ -8,9 +10,9 @@ use super::*;
 )]
 pub struct Tcgen05LdRedOp {
     #[attr(dialect = "nvvm.tcgen05_ldst_shape")]
-    pub shape: Attribute<'static>,
+    pub shape: Attr,
     #[attr(dialect = "nvvm<reduction_kind")]
-    pub op: Attribute<'static>,
+    pub op: Attr,
     pub abs: bool,
     pub nan: bool,
     pub addr: ValueId,

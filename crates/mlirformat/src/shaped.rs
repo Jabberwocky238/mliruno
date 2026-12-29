@@ -4,7 +4,9 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin, AffineExpr, AffineMap, Attr, Attribute, Dim, Interners, ShapedKind, Signedness, StridedLayout, Ty, TypeData};
+use mlircontext::{Attr, AttrTrait, Dim, Interners, ShapedKind, Signedness, Ty, TypeData};
+
+use crate::{AffineBin, AffineExpr, AffineMap, Body, StridedLayout};
 
 /// 方言类型 `!方言.名字<..>` 的名字（带方言前缀）；不是方言类型为 `None`
 pub(crate) fn dialect_type(itn: &Interners, t: Ty) -> Option<&str> {
@@ -26,6 +28,22 @@ pub struct Shaped<'t> {
 }
 
 impl<'t> Shaped<'t> {
+    /// 各维、步长、偏移用整数表示时，动态的那个值（MLIR `ShapedType::kDynamic`）
+    pub const DYNAMIC: i64 = i64::MIN;
+
+    /// 一维的整数表示：可伸缩的取最小长度，动态的为 [`Self::DYNAMIC`]
+    pub fn dim_len(d: &Dim) -> i64 {
+        match d {
+            Dim::Static(n) | Dim::Scalable(n) => *n,
+            Dim::Dynamic => Self::DYNAMIC,
+        }
+    }
+
+    /// 整数表示成的一维，与 [`Self::dim_len`] 相对（不会得到可伸缩的）
+    pub fn dim(n: i64) -> Dim {
+        if n == Self::DYNAMIC { Dim::Dynamic } else { Dim::Static(n) }
+    }
+
     /// 从句柄取出；没有形状的为 `None`
     pub fn of(t: Ty, itn: &'t Interners) -> Option<Self> {
         match itn.ty_data(t) {
@@ -54,7 +72,7 @@ impl<'t> Shaped<'t> {
 
     /// 元素类型（没有形状的就是它自己）
     pub fn elem_of(t: Ty, itn: &Interners) -> Ty {
-        Shaped::of(t, itn).map_or(t, |s| s.elem)
+        itn.elem(t)
     }
 
     /// 同形状的 `i1`：附加项照留；没有形状的就是 `i1`
@@ -81,14 +99,9 @@ impl<'t> Shaped<'t> {
         itn.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem, extras })
     }
 
-    /// 元素的位宽（`index` 按 64）；元素不是整数、浮点为 `None`。切到新 context 后用 `Interners::bit_width`
+    /// 元素的位宽（`index` 按 64）；元素不是整数、浮点为 `None`
     pub fn bit_width_of(t: Ty, itn: &Interners) -> Option<u32> {
-        match itn.ty_data(Shaped::elem_of(t, itn)) {
-            TypeData::Integer { width, .. } => Some(*width),
-            TypeData::Index => Some(64),
-            TypeData::Float(k) => Some(k.bits()),
-            _ => None,
-        }
+        itn.bit_width(t)
     }
 
     /// `t` 有秩时的各维
@@ -98,16 +111,12 @@ impl<'t> Shaped<'t> {
 
     /// 元素个数：没有形状的为 1，可伸缩维按最小长度；有动态维、无秩、放不下为 `None`
     pub fn count_of(t: Ty, itn: &Interners) -> Option<usize> {
-        let Some(s) = Shaped::of(t, itn) else { return Some(1) };
-        s.shape?.iter().try_fold(1usize, |n, d| match d {
-            Dim::Static(k) | Dim::Scalable(k) => n.checked_mul(usize::try_from(*k).ok()?),
-            Dim::Dynamic => None,
-        })
+        itn.element_count(t)
     }
 
     /// 有秩时的各维
     pub fn dims(&self) -> Option<Vec<i64>> {
-        Some(self.shape?.iter().map(i64::from).collect())
+        Some(self.shape?.iter().map(Self::dim_len).collect())
     }
 
     pub fn rank(&self) -> Option<usize> {
@@ -115,30 +124,30 @@ impl<'t> Shaped<'t> {
     }
 
     /// 布局（`strided<..>` / `affine_map<..>`）；没写为 `None`，即恒等布局
-    pub fn layout(&self, itn: &'t Interners) -> Option<&'t Attribute<'static>> {
-        self.extras.iter().map(|&a| itn.legacy_attr(a)).find(|a| a.is_layout())
+    pub fn layout(&self, itn: &Interners) -> Option<Attr> {
+        self.extras.iter().copied().find(|&a| Body::is_layout(itn, a))
     }
 
     /// 内存空间；没写为 `None`
-    pub fn memory_space(&self, itn: &'t Interners) -> Option<&'t Attribute<'static>> {
-        self.extras.iter().map(|&a| itn.legacy_attr(a)).find(|a| !a.is_layout())
+    pub fn memory_space(&self, itn: &Interners) -> Option<Attr> {
+        self.extras.iter().copied().find(|&a| !Body::is_layout(itn, a))
     }
 
     /// `strided<..>` 布局
     pub fn strided(&self, itn: &Interners) -> Option<StridedLayout> {
-        StridedLayout::try_from(self.layout(itn)?).ok()
+        StridedLayout::of(self.layout(itn)?, itn)
     }
 
-    /// 有秩 memref 的步长与偏移（MLIR `getStridesAndOffset`；动态的为 [`Dim::DYNAMIC`]）。`strided<..>` 照写；没有布局或
+    /// 有秩 memref 的步长与偏移（MLIR `getStridesAndOffset`；动态的为 [`Self::DYNAMIC`]）。`strided<..>` 照写；没有布局或
     /// 恒等布局按行主序推（某维之后有动态大小则更外层步长动态）；单结果的线性 `affine_map` 按系数（乘符号的项为动态）；
     /// 其它布局与无秩为 `None`
     pub fn strides_and_offset(&self, itn: &Interners) -> Option<(Vec<i64>, i64)> {
         let shape = self.shape?;
-        if let Some(l) = self.layout(itn).filter(|l| !l.is_identity_map()) {
+        if let Some(l) = self.layout(itn).filter(|&l| !Body::is_identity_map(itn, l)) {
             if let Some(s) = self.strided(itn) {
                 return Some((s.strides, s.offset));
             }
-            let map = AffineMap::try_from(l).ok()?;
+            let map = AffineMap::of(l, itn)?;
             let [e] = &map.results[..] else { return None };
             if map.dims as usize != shape.len() {
                 return None;
@@ -151,9 +160,9 @@ impl<'t> Shaped<'t> {
         let mut acc = 1i64;
         for (stride, d) in strides.iter_mut().zip(shape).rev() {
             *stride = acc;
-            acc = match (acc, d) {
-                (Dim::DYNAMIC, _) | (_, Dim::Dynamic | Dim::Scalable(_)) => Dim::DYNAMIC,
-                (a, Dim::Static(n)) => a.checked_mul(*n).unwrap_or(Dim::DYNAMIC),
+            acc = match d {
+                Dim::Static(n) if acc != Shaped::DYNAMIC => acc.checked_mul(*n).unwrap_or(Shaped::DYNAMIC),
+                _ => Shaped::DYNAMIC,
             };
         }
         Some((strides, 0))
@@ -167,10 +176,10 @@ impl<'t> Shaped<'t> {
 
 /// 线性布局表达式的各项累加进步长与偏移：`d_i`、`d_i * c`、`d_i * s_j`（动态）、常量、符号（动态偏移）；其它形式为 `None`
 fn linear_terms(e: &AffineExpr, strides: &mut [i64], offset: &mut i64) -> Option<()> {
-    let add = |acc: &mut i64, v: i64| *acc = if *acc == Dim::DYNAMIC || v == Dim::DYNAMIC { Dim::DYNAMIC } else { *acc + v };
+    let add = |acc: &mut i64, v: i64| *acc = if *acc == Shaped::DYNAMIC || v == Shaped::DYNAMIC { Shaped::DYNAMIC } else { *acc + v };
     let factor = |x: &AffineExpr| match x {
         AffineExpr::Const(c) => Some(*c),
-        AffineExpr::Sym(_) => Some(Dim::DYNAMIC),
+        AffineExpr::Sym(_) => Some(Shaped::DYNAMIC),
         _ => None,
     };
     match e {
@@ -180,13 +189,13 @@ fn linear_terms(e: &AffineExpr, strides: &mut [i64], offset: &mut i64) -> Option
         }
         AffineExpr::Dim(d) => Some(add(strides.get_mut(*d as usize)?, 1)),
         AffineExpr::Const(c) => Some(add(offset, *c)),
-        AffineExpr::Sym(_) => Some(add(offset, Dim::DYNAMIC)),
+        AffineExpr::Sym(_) => Some(add(offset, Shaped::DYNAMIC)),
         AffineExpr::Bin(AffineBin::Mul, l, r) => match (&**l, &**r) {
             (AffineExpr::Dim(d), f) | (f, AffineExpr::Dim(d)) => Some(add(strides.get_mut(*d as usize)?, factor(f)?)),
             (a, b) => {
                 factor(a)?;
                 factor(b)?;
-                Some(add(offset, Dim::DYNAMIC))
+                Some(add(offset, Shaped::DYNAMIC))
             }
         },
         _ => None,

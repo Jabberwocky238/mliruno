@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Round two floats into a packed vector of 8-bit floats
 #[mlir::op(
     "amdgpu.packed_trunc_2xfp8",
@@ -14,7 +16,7 @@ pub struct PackedTrunc2xFp8Op {
     pub source_b: Option<ValueId>,
     #[name = "wordIndex"]
     #[attr(int = "i32")]
-    pub word_index: Attribute<'static>,
+    pub word_index: Attr,
     pub existing: Option<ValueId>,
     pub res: Ty,
 }

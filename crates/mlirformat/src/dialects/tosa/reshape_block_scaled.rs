@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.reshape_block_scaled",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct ReshapeBlockScaledOp {
     pub input: Vec<ValueId>,
     pub new_value_shape: ValueId,
-    pub block_size: Attribute<'static>,
+    pub block_size: Attr,
     pub output: Vec<Ty>,
 }

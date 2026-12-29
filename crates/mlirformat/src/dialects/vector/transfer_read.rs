@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// `vector.transfer_read %base[%i, ..], %padding[, %mask] {attrs} : memref<..>, vector<..>`
 ///
 /// 次恒等的 `permutation_map` 与全 `false` 的 `in_bounds` 不写；padding 的类型是源的元素类型，mask 的类型由映射推出。
@@ -13,13 +15,13 @@ pub struct TransferReadOp {
     pub indices: Vec<ValueId>,
     pub padding: ValueId,
     pub mask: Vec<ValueId>,
-    pub permutation_map: Attribute<'static>,
-    pub in_bounds: Attribute<'static>,
+    pub permutation_map: Attr,
+    pub in_bounds: Attr,
     pub vector: Ty,
 }
 
 impl<'a> IRParse<'a> for TransferReadOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = TransferReadOp { base: p.value(ssa)?, ..Default::default() };
         p.expect("[")?;
         op.indices = p.list("]", |p| p.value(ssa))?;
@@ -28,15 +30,15 @@ impl<'a> IRParse<'a> for TransferReadOp {
         if p.eat(",") {
             op.mask.push(p.value(ssa)?);
         }
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         p.expect(":")?;
         let base_ty = p.ty()?;
         p.expect(",")?;
         let vector = p.ty()?;
         op.vector = vector;
         let mask_ty;
-        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, ssa.interners(), &mut op.attrs, base_ty, vector)?;
-        let padding_ty = crate::Shaped::elem_of(base_ty, ssa.interners());
+        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, ssa.cfg().interners(), &mut op.attrs, base_ty, vector)?;
+        let padding_ty = crate::Shaped::elem_of(base_ty, ssa.cfg().interners());
         p.typed(ssa, op.base, base_ty);
         for v in &op.indices {
             p.typed(ssa, *v, Ty::INDEX);
@@ -50,14 +52,14 @@ impl<'a> IRParse<'a> for TransferReadOp {
 }
 
 impl IRPrint for TransferReadOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (base_ty, vector) = (ssa.value(self.base).ty_id(), self.vector);
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let (base_ty, vector) = (ssa.value(self.base).ty(), self.vector);
         let mut out = format!(" {}[{}], {}", p.value(self.base), p.values(&self.indices), p.value(self.padding));
         for v in &self.mask {
             out.push_str(&format!(", {}", p.value(*v)));
         }
-        out.push_str(&p.attr_dict(&super::transfer::shown(&self.attrs, &self.permutation_map, &self.in_bounds, ssa.interners(), base_ty, vector), &["operandSegmentSizes"]));
-        out.push_str(&format!(" : {}", Printer::types_text(ssa.interners(), [base_ty, vector])));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &super::transfer::shown(&self.attrs, self.permutation_map, self.in_bounds, ssa.cfg().interners(), base_ty, vector), &["operandSegmentSizes"]));
+        out.push_str(&format!(" : {}", Printer::types_text(ssa.cfg().interners(), [base_ty, vector])));
         out
     }
 }

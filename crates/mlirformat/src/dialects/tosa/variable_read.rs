@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.variable_read",
     format = "$name attr-dict `:` type($output1)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct VariableReadOp {
     #[attr(symbol)]
-    pub name: Attribute<'static>,
+    pub name: Attr,
     pub output1: Ty,
 }

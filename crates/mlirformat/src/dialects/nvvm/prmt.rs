@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Permute bytes from two 32-bit registers
 #[mlir::op(
     "nvvm.prmt",
@@ -14,6 +16,6 @@ pub struct PermuteOp {
     #[dtype(is = i32)]
     pub selector: ValueId,
     #[attr(dialect = "nvvm.permute_mode")]
-    pub mode: Attribute<'static>,
+    pub mode: Attr,
     pub res: Ty,
 }

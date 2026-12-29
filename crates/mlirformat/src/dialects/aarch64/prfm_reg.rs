@@ -4,11 +4,11 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::common::{Checked, Encodable};
 use super::prefetch::{Fields, Form, Mode};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// PRFM (register)
 #[mlir::op(
@@ -58,13 +58,13 @@ impl Checked for PrfmReg {
 impl<'a> AsmParse<'a> for PrfmReg {
     const MNEMONICS: &'static [&'static str] = &["prfm"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
     }
 }
 
 impl AsmPrint for PrfmReg {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -72,13 +72,13 @@ impl AsmPrint for PrfmReg {
 impl<'a> MCParse<'a> for PrfmReg {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0)];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
     }
 }
 
 impl MCPrint for PrfmReg {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }
@@ -108,7 +108,7 @@ mod tests {
 impl crate::MemAccess for PrfmReg {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(super::effects::prefetch())
     }
 }

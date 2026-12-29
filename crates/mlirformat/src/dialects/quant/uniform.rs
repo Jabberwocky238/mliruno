@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Interners, Signedness, Ty, TypeData};
 
-use crate::text::split_top;
+use crate::Body;
+use crate::cursor::split_top;
 
 /// 量化参数的排布
 pub enum QuantParams {
@@ -31,11 +32,7 @@ pub struct UniformQuantized {
 impl UniformQuantized {
     /// 读 `!quant.uniform<..>`；不是这种类型、或写法不认识时为 `None`
     pub fn of(t: Ty, itn: &Interners) -> Option<Self> {
-        let TypeData::Extended { name, body, .. } = itn.ty_data(t) else { return None };
-        if itn.sym_str(*name) != "quant.uniform" {
-            return None;
-        }
-        let inner = itn.sym_str((*body)?).strip_prefix('<')?.strip_suffix('>')?.trim();
+        let inner = Body::of_ty(itn, t, "quant.uniform")?.strip_prefix('<')?.strip_suffix('>')?.trim();
         let (head, params) = split_top(inner)?;
         let end = head.find([':', '<'])?;
         let (storage, mut rest) = head.split_at(end);
@@ -74,7 +71,7 @@ impl UniformQuantized {
             (rest, QuantParams::Layer(s, z))
         };
         // 表达类型是浮点（上游 `UniformQuantizedType::verifyInvariants`：expressed type must be floating point）
-        let expressed = crate::text::parse_type(itn, expressed.trim()).ok().filter(|t| matches!(itn.ty_data(*t), TypeData::Float(_)))?;
+        let expressed = crate::parse_type(itn, expressed.trim()).ok().filter(|t| matches!(itn.ty_data(*t), TypeData::Float(_)))?;
         Some(Self { signed, width, bounds, expressed, params })
     }
 

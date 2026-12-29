@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Create a raw buffer fat pointer that matches `memref`
 #[mlir::op(
     "amdgpu.fat_raw_buffer_cast",
@@ -16,7 +18,7 @@ pub struct FatRawBufferCastOp {
     pub cache_swizzle_stride: Option<ValueId>,
     #[name = "boundsCheck"]
     #[attr(default = "true")]
-    pub bounds_check: Option<Attribute<'static>>,
+    pub bounds_check: Option<Attr>,
     #[name = "resetOffset"]
     pub reset_offset: bool,
     pub result: Ty,

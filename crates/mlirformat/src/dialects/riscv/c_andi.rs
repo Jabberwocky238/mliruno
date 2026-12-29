@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::GprC;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.ANDI：与立即数，`andi rd', rd', imm`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CAndi {
     #[dtype]
     pub rd: GprC,
     /// 立即数
-    pub imm: CImm<-32, 31>,
+    pub imm: ImmIn<-32, 31>,
 }
 
 #[cfg(test)]

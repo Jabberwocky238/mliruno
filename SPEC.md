@@ -7,10 +7,10 @@
   使用方只依赖 `mliruno` 一个包。
 - 聚合导出的写法：每个成员 crate 整体以**短名**导出，例如 `pub use mlirformat as format;`，
   使用方写 `mliruno::format::X`。不用 `pub mod` 包装，也不用 `pub use xxx::*` 摊平到根下。
-  短名：`context`、`format`、`pass`、`target`；`moremath` 不取短名，原名导出（`pub use moremath;`）。
+  短名：`context`、`format`、`pass`、`target`。
 - 所有 crate 之间（包括 `mliruno` 对成员 crate、成员 crate 彼此之间）的依赖一律用**发布版本号**，
   不使用 `path = ...`，也不使用 `workspace = true`。
-  这条同样适用于主包与它自己的宏子 crate，例如 `moremath` 依赖 `moremath-macros = "=x.y.z"`。
+  这条同样适用于主包与它自己的宏子 crate，例如 `mlirformat` 依赖 `mlirformat-macros = "=x.y.z"`。
 - 版本号一律**精确锁定**：`foo = "=x.y.z"`。
 - 目录：成员 crate 放在 `crates/<name>/`，根目录是 `mliruno` 聚合包。
 - 这些 crate 名在 crates.io 上已有旧 mliruno 的发布版本，所以本地开发时由根 `Cargo.toml` 的
@@ -20,7 +20,6 @@
   - `mlirformat`
   - `mlirpass`
   - `mlirtarget`
-  - `moremath`
   - `unoalloc`（寄存器分配器，fork 自 regalloc2 0.15.2；只给 mlirpass 用，不经 `mliruno` 导出）
 - `exts/` 放**不算 mliruno 成员 crate** 的外部扩展，各自独立 workspace：`exts/rustc_codegen_mliruno`（rustc 后端，见第 10 节）。
 
@@ -39,7 +38,7 @@
 - 只有入口（如命令行工具的 `main`）才建执行器，一路传下去；只要一个线程就 `MultiThreadExecutor::from(NonZeroUsize::MIN)`，它不起池线程。
 - 池线程的栈是 4 MiB：会随输入长度加深的递归改用堆上的待办表。
 - 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收执行器（见 6.2）。
-- 全仓库使用 **std**（moremath、unoalloc 自身可以不带 std 编译，别处不要求）。
+- 全仓库使用 **std**（unoalloc 自身可以不带 std 编译，别处不要求）。
 - **禁止使用锁**（`Mutex`、`RwLock`、`Condvar`）；并发共享只用原子量，且尽可能少用。现有的：`SsaCfg` 的 id 段计数器、驻留表（12.24.4）、rustc 后端的任务分派。
 - **库不读环境变量来决定行为**。例外只有诊断，在建 pass 时读一次（计时、逐 pass 写 IR，见 12.18.1）。
 - 允许 `unsafe`；目标是**极致速度**。
@@ -48,15 +47,14 @@
 
 | crate | 依赖 |
 |---|---|
-| `moremath` | 无（通用库；`unoalloc` 以外的 crate 都依赖它） |
 | `unoalloc` | 无 |
-| `mlircontext` | `moremath` |
-| `mlirformat` | `mlircontext`、`moremath`、functable |
-| `mlirpass` | `mlirformat`、`mlircontext`、`moremath`、`unoalloc`、functable |
-| `mlirtarget` | `mlirformat`、`mlircontext`、`moremath`、functable（与 `mlirpass` 同层，**不依赖** `mlirpass`） |
+| `mlircontext` | 无 |
+| `mlirformat` | `mlircontext`、functable |
+| `mlirpass` | `mlirformat`、`mlircontext`、`unoalloc`、functable、moremath |
+| `mlirtarget` | `mlirformat`、`mlircontext`、functable（与 `mlirpass` 同层，**不依赖** `mlirpass`） |
 | `mliruno` | 除 `unoalloc` 外的以上各 crate（聚合导出）；命令行工具另用 functable |
 
-functable 是仓库外的库（crates.io）：执行器与函数指针表。这里只列架构上要紧的依赖，不列其他第三方库。
+functable 与 moremath 是仓库外的库（crates.io）：前者提供执行器与函数指针表，后者只有 mlirpass 用它的支配树 `DomTree`。这里只列架构上要紧的依赖，不列其他第三方库。
 
 ## 5. mlircontext
 
@@ -240,15 +238,20 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
 ### 6.4 校验：op 自己的约束进 op 定义，全局约束单独做
 
-- **op 局部的约束全部写在 op 定义里**：`#[mlir::op(.., traits(..))]` 的 traits 是唯一的写法，由宏生成检查；不另开字段标记、
-  不另写一份行为表、不开手写的 `impl Check` 旁路。traits 里三类项：
+- **op 局部的约束全部写在 op 定义里**：`#[mlir::op(.., traits(..), verify(..))]`，由宏生成检查；不另开字段标记、
+  不另写一份行为表、不开手写的 `impl Check` 旁路。
+- **分界（用户 2026-12-28 定）**：`traits(..)` 放静态约束，只凭结构体就能判断，类型约束一律在这里（操作数由宏换成它的类型，约束拿不到
+  `ssa`）；`verify(..)` 放动态约束，要上下文才能判断（父 op、region、操作数由谁定义）。放错地方编译不过。
+- `traits(..)` 里的约束有三类项：
   - 无参 trait 位（`SameOperandsAndResultType`、`SameOperandsAndResultShape`、`Elementwise` 等）：生成对 `mlirformat::OpTypes` 上
     同名检查的调用；
   - 类型 / 属性约束项 `约束名(字段, ..)`：名字与报错文字同 ODS，词汇与写法见 12.17.3；
   - 带参数的结构约束（已有 `AllTypesMatch(a, b)`；`scf.if` 有结果须有 else、region 终结 op 的类型、subview 的偏移个数 = 秩、
-    shuffle 下标、cast 位宽等写成带参数的 trait 项，通用的放 mlirformat 公共层，只一个方言用的放该方言）。放不进 traits 的先报统筹问用户。
-- 校验是 mlirformat `ir.rs` 里与 `IRParse` / `IRPrint` 同层的 **`IRVerify`**，`#[mlir::op]` 按 traits 生成实现；没有约束的 op 不生成、不占代码。
-  带参数的结构约束经 `mlirformat::Constraint<A>`（零大小的标记结构体，`A` 是字段引用的元组）。检查按 `traits(..)` 里写的次序做，先属性、后类型、再结构。
+    shuffle 下标、cast 位宽等写成带参数的 trait 项，通用的放 mlirformat 公共层，只一个方言用的放该方言）。
+- 分段属性（`AttrSizedOperandSegments` / `AttrSizedResultSegments`）由宏按可变组的个数自动加，不写。
+- 校验是 mlirformat `ir.rs` 里与 `IRParse` / `IRPrint` 同层的 **`IRVerify`**，`#[mlir::op]` 按这两处生成实现；没有约束的 op 不生成、不占代码。
+  带参数的结构约束是零大小的标记结构体：`traits(..)` 里的实现 `mlirformat::Constraint<A>`（`A` 是类型与字段引用的元组），`verify(..)` 里的实现
+  `mlirformat::ContextConstraint<A>`（另给 `ctx`、`ssa`、`op`）。次序：先属性、后类型、再 `traits(..)` 其余的、最后 `verify(..)`，各按写的次序。
 - **按需调用，不自动跑**：不在解析末尾、也不在每个 pass 后写死调用；uno-opt 的 `--verify` / `--verify-diagnostics`、测试、调试某个 pass 时调用。
 - **全局约束**（跨 op、跨 region）不在 op 上：mlirpass 的 `Verifier`（`passes/transforms/verifier.rs`）做支配（值先定义后使用）与符号引用
   （`func.call` / `memref.get_global` / `llvm.call` 的符号存在、类型一致），同样按需调用。
@@ -302,7 +305,7 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 - **一个方言一个文件夹**，**一个 op 一个文件**。
 - **上游 MLIR 方言**（builtin、func、arith、linalg、gpu 等，自旧 mliruno 搬入）用 `#[mlir::op]` / `#[mlir::dialect]` 宏定义：
   按格式字符串生成解析 / 打印逻辑的 op 宏是本库的核心；每个 op 仍一个文件，宏调用逐个手写（不套 `macro_rules!`）。
-- aarch64、riscv 的机器指令 op 每个文件手写一个 `#[mlir::op]`：IR 文字由 `format` 生成；汇编、机器码能写成 `asmfmt` / `mcfmt` 的也生成，其余（别名、RVC 压缩、符号偏移等）按 trait 手写。x86 的机器指令由 `scripts/x86/gen_simd.py` 生成，按类分目录（simd / apx / scalar / system / x87）；带块后继的跳转与调用、
+- aarch64、riscv 的机器指令 op 每个文件手写一个 `#[mlir::op]`：IR 文字由 `format` 生成；汇编、机器码能写成 `asmfmt` / `mcfmt` 的也生成，其余（别名、RVC 压缩、符号偏移等）按 trait 手写。x86 的机器指令同样每个文件一个 `#[mlir::op]`，`asmfmt` / `mcfmt` 用 Intel SDM 的写法、操作数位置上写字段名（宏的 `varlen.rs`），按类分目录（simd / apx / scalar / system / x87）；带块后继的跳转与调用、
   栈和传送一族手写，公共读写放在方言内的接口上，不设来回拷贝字段的中间结构体。
 - 只涉及一个文件的单元测试写在该文件末尾（`#[cfg(test)] mod tests`）；涉及多个 op / 整个方言的测试放同目录 `test_` 前缀文件
   （如 `test_dialect.rs`；测试共用工具 `test_util.rs`），`mod.rs` 里以 `#[cfg(test)] mod test_xxx;` 引用，不在 `mod.rs` 里塞测试。
@@ -368,7 +371,7 @@ pub struct AddI {
   `#[dtype(is = "..")]` 固定的值类型；`#[dtype(reg = R)]` operand 的寄存器类型；`#[dtype] pub rd: R` 寄存器结果，也可以是 `Option<R>` / `Vec<R>`（隐式写的寄存器；见 6.8.1）。
 - 只写类型的可选组（`` (`,` type($x)^)? ``，`$x` 是前面已读过的可选 / 变长 operand）读的时候按 `$x` 有没有值决定，不看后面的文字：几个这样的组可以相邻。
 - 类型约束写进 `traits(..)`，如 `AllTypesMatch(lower_bound, upper_bound, step)`。
-- 宏的其他参数：`asm_name` / `asm_names`、`default_dialect`、`generic_only` / `generic_when`、`terminator`、`op_en`（x86 SDM 写法）等。
+- 宏的其他参数：`asm_name` / `asm_names`、`default_dialect`、`terminator` 等。机器指令（有 `asmfmt` / `mcfmt`）不写 `format` 就没有 custom 形式；别的 op 没有 custom 形式时手写 `IRPrint::PRINT = None`。
 - 宏还生成：`Op` 的 `NAME` / `DIALECT` / `state()`、`from_op`（按字段的个数把平铺的 operand / result 分组，
   必要时读 `operandSegmentSizes` / `resultSegmentSizes`）、`ISOLATED_FROM_ABOVE` / `DEFAULT_DIALECT`。
 - 宏只管 format、verify、asmfmt、mcfmt 与访存数据（12.17.1）四块加 op 的构造 / 取出，不再往里加东西：x86 的 SDM 编码串原样作常量，由 x86 方言注册时自己解析；
@@ -844,8 +847,8 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 
 ## 9. moremath
 
-moremath（`crates/moremath`）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库之外的数值类型、位模式、IEEE 舍入与转换，
-以及全仓库共用的支配树 `DomTree`。执行器 `MultiThreadExecutor`（用法见 7.1）与函数指针表（6.3）在 functable。
+moremath 是独立仓库（<https://github.com/Jabberwocky238/moremath>），不属于本 workspace，`mliruno` 也不导出它。
+只有 mlirpass 依赖它，用支配树 `DomTree`。执行器 `MultiThreadExecutor`（用法见 7.1）与函数指针表（6.3）在 functable。
 
 ## 10. 命令行工具与 rustc 后端
 
@@ -1039,12 +1042,13 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 #### 12.17.3 约束词汇
 
-写在 `#[mlir::op(.., traits(..))]` 里，定义在 `mlirformat/src/constraint/`，只一个方言用的放该方言的 `constraints.rs`。名字同 ODS，报错文字逐字照上游。
+写在 `#[mlir::op(.., traits(..))]` 里（要上下文的写在 `verify(..)` 里，分界见 6.4），定义在 `mlirformat/src/constraint/`，只一个方言用的放该方言的 `constraints.rs`。名字同 ODS，报错文字逐字照上游。
 
 - 类型约束（`TypeConstraint`）：`I32(x)`、`I<32>`、`AnyMemRef(m)`、`VectorOfLengthAndType<3, I32>`、`LLVM_PointerInAddressSpace<3>`；ODS 的类型列表写成元组：`AnyTypeOf<(I32, F32)>(x)`。
   报错 "operand #k must be [variadic of ]…, but got '…'"，k 是全部 operand 平铺后的位置。
 - 属性约束（`AttrConstraint`）：`I32Attr(m)`、`ConfinedAttr<I64Attr, (IntMinValue<0>, IntMaxValue<15>)>(x)`（元组 = 全都满足）、`AnyAttrOf<(I32Attr, I64Attr)>(y)`。先于类型查。
-- 多字段：`AllTypesMatch` / `AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch(a, b)`、`TypesMatchWith<X>(from, to)`；无参：`AttrSizedOperandSegments` / `AttrSizedResultSegments`；`HasParent` / `ParentOneOf(A, B)`。
+- 多字段：`AllTypesMatch` / `AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch(a, b)`、`TypesMatchWith<X>(from, to)`。
+- `verify(..)`：`HasParent` / `ParentOneOf(A, B)`、`SuccessorOperands(dest, args)` 等。
 - 方言专有的写标记类型实现对应 trait；单独用时写 `AnyTypeOf<X>(..)` / `AnyAttrOf<(X,)>(..)`（带 `<..>` 的项宏才认作约束）。
 - hasVerifier 的逻辑照上游 `verify()` 逐条写成 `Constraint`；每个方言一个 `test_verify.rs`。
 

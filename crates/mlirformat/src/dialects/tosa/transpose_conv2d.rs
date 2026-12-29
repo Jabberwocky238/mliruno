@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.transpose_conv2d",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -11,9 +13,9 @@ pub struct TransposeConv2dOp {
     pub bias: ValueId,
     pub input_zp: ValueId,
     pub weight_zp: ValueId,
-    pub out_pad: Attribute<'static>,
-    pub stride: Attribute<'static>,
-    pub acc_type: Attribute<'static>,
-    pub local_bound: Option<Attribute<'static>>,
+    pub out_pad: Attr,
+    pub stride: Attr,
+    pub acc_type: Attr,
+    pub local_bound: Option<Attr>,
     pub output: Ty,
 }

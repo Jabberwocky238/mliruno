@@ -14,13 +14,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Interners, Op, Operation, OperationState, Part, Traits, Type, ValueId};
+use mlircontext::{BlockId, Context, Interners, Op, Operation, Part, StaticSingleAssignment, Traits, ValueId};
 
 use super::branch::CALL26;
 use super::common::phys;
+use super::implicit::phys_reg;
 use super::reg::{DataReg, Gpr};
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError, Reg, Target};
 
 /// 可能展开的调用
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,42 +48,41 @@ const BLR: u32 = 0xD63F_0000;
 /// 返回地址寄存器
 const LR: Gpr = Gpr::x(30);
 
-impl<'a> Op<'a> for Invoke {
+impl Op for Invoke {
     const NAME: &str = "invoke";
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let attrs = if self.rn.is_some() { Vec::new() } else { self.callee.attrs() };
-        OperationState::default().with_attrs(itn, attrs)
-            .operands(self.rn)
-            .operands(self.implicit_uses.iter().copied())
-            .operands(self.dest_args.iter().copied())
-            .operands(self.unwind_args.iter().copied())
-            .result_ty(itn.legacy_ty(&Type::from(LR)))
-            .results_ty((self.implicit_defs.iter().map(|&r| Type::from(r))).into_iter().map(|t| itn.legacy_ty(&t)))
-            .successor(self.dest)
-            .successor(self.unwind)
+    fn to_op(&self, itn: &Interners) -> Operation {
+        let mut s = Operation::new(itn.sym(OP));
+        if self.rn.is_none() {
+            s.set_attrs(self.callee.attrs(itn));
+        }
+        s.with_operands(self.rn)
+            .with_operands(self.implicit_uses.iter().copied())
+            .with_operands(self.dest_args.iter().copied())
+            .with_operands(self.unwind_args.iter().copied())
+            .with_result(LR.ty(itn))
+            .with_results(self.implicit_defs.iter().map(|&r| r.ty(itn)))
+            .with_successor(self.dest)
+            .with_successor(self.unwind)
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 4 || op.group_sizes(Part::Results).len() != 2 {
-            return Err(());
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+        if itn.sym_str(op.name()) != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 4 || op.group_sizes(Part::Results).len() != 2 {
+            return None;
         }
         let rn = match op.operand_group(0) {
             [] => None,
             &[f] => Some(f),
-            _ => return Err(()),
+            _ => return None,
         };
-        if Gpr::try_from(itn.legacy_type(op.result_types()[0])) != Ok(LR) {
-            return Err(());
+        if op.result_types().first().map(|&t| Gpr::from_type(itn, t)) != Some(Ok(LR)) {
+            return None;
         }
-        let defs = op.result_types()[op.group_range(Part::Results, 1)]
-            .iter()
-            .map(|&t| DataReg::try_from(itn.legacy_type(t)).ok().filter(|r| r.num().is_some()).ok_or(()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let callee = if rn.is_some() { PcRel::default() } else { PcRel::from_attrs(op, itn)? };
-        Ok(Self {
+        let defs = op.result_type_group(1).iter().map(|&t| phys_reg(itn, t)).collect::<Option<Vec<_>>>()?;
+        let callee = if rn.is_some() { PcRel::default() } else { PcRel::from_attrs(op, itn).ok()? };
+        Some(Self {
             callee,
             rn,
             implicit_uses: op.operand_group(1).to_vec(),
@@ -96,7 +96,7 @@ impl<'a> Op<'a> for Invoke {
 }
 
 impl<'a> IRParse<'a> for Invoke {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (callee, rn) = if p.at(b'%') { (PcRel::default(), Some(p.value(ssa)?)) } else { (PcRel::ir_parse(p)?, None) };
         let mut uses = Vec::new();
         if p.eat("implicit") {
@@ -131,10 +131,10 @@ impl<'a> IRParse<'a> for Invoke {
         p.expect("->")?;
         let results = p.types()?;
         let Some((lr, rest)) = results.split_first() else { return p.err("第一个结果必须是 !aarch64.x<30>") };
-        if Gpr::try_from(ssa.interners().legacy_type(*lr)) != Ok(LR) {
+        if Gpr::from_type(ssa.cfg().interners(), *lr) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
-        let Ok(defs) = rest.iter().map(|&t| DataReg::try_from(ssa.interners().legacy_type(t)).ok().filter(|r| r.num().is_some()).ok_or(())).collect::<Result<Vec<_>, _>>() else {
+        let Some(defs) = rest.iter().map(|&t| phys_reg(ssa.cfg().interners(), t)).collect::<Option<Vec<_>>>() else {
             return p.err("隐式写的结果须为物理寄存器");
         };
         Ok(Self { callee, rn, implicit_uses: uses, implicit_defs: defs, dest, dest_args, unwind, unwind_args })
@@ -142,7 +142,7 @@ impl<'a> IRParse<'a> for Invoke {
 }
 
 impl IRPrint for Invoke {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = match self.rn {
             Some(f) => format!(" {}", p.value(f)),
             None => format!(" {}", self.callee.ir()),
@@ -151,9 +151,10 @@ impl IRPrint for Invoke {
             out.push_str(&format!(" implicit({})", p.values(&self.implicit_uses)));
         }
         out.push_str(&format!(" to {} unwind {}", p.successor_args(self.dest, &self.dest_args), p.successor_args(self.unwind, &self.unwind_args)));
-        let ts: Vec<String> = self.rn.iter().chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| format!("{}", ssa.value(v).ty())).collect();
-        let mut rs = alloc::vec![format!("{}", Type::from(LR))];
-        rs.extend(self.implicit_defs.iter().map(|&r| format!("{}", Type::from(r))));
+        let itn = ssa.cfg().interners();
+        let ts: Vec<String> = self.rn.iter().chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| Printer::type_text(itn, ssa.value(v).ty())).collect();
+        let mut rs = alloc::vec![Printer::type_text(itn, LR.ty(itn))];
+        rs.extend(self.implicit_defs.iter().map(|&r| Printer::type_text(itn, r.ty(itn))));
         if ts.is_empty() {
             out.push_str(&format!(" : -> {}", rs.join(", ")));
         } else {
@@ -164,21 +165,21 @@ impl IRPrint for Invoke {
 }
 
 /// 函数指针的寄存器
-fn target_reg(ssa: &SsaCfg<'_>, f: ValueId) -> Result<Gpr, PrintError> {
-    Gpr::try_from(ssa.value(f).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{OP}: 函数指针不是通用寄存器")))
+fn target_reg(ssa: &StaticSingleAssignment<'_>, f: ValueId) -> Result<Gpr, PrintError> {
+    Gpr::from_type(ssa.cfg().interners(), ssa.value(f).ty()).map_err(|()| PrintError::new(format!("{OP}: 函数指针不是通用寄存器")))
 }
 
 impl<'a> AsmParse<'a> for Invoke {
     /// 汇编里读成 `bl` / `blr`
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("aarch64.invoke 不从汇编读")
     }
 }
 
 impl AsmPrint for Invoke {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(match self.rn {
             Some(f) => format!("blr x{}", phys(target_reg(ssa, f)?, OP)?),
             None => format!("bl {}", self.callee.asm()),
@@ -190,13 +191,13 @@ impl<'a> MCParse<'a> for Invoke {
     /// 机器码读成 `bl` / `blr`
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("aarch64.invoke 不从机器码读")
     }
 }
 
 impl MCPrint for Invoke {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         match (self.rn, &self.callee) {
             (Some(f), _) => out.u32_le(BLR | phys(target_reg(ssa, f)?, OP)? << 5),
             (None, PcRel::Symbol(s)) => {
@@ -216,7 +217,7 @@ impl crate::IRVerify for Invoke {}
 impl crate::MemAccess for Invoke {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(super::effects::call())
     }
 }

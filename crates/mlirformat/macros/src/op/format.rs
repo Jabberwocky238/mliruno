@@ -376,7 +376,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .props()
         .map(|f| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
-            quote!(__op.#id = <#ty as #root::PropValue>::absent(ssa.interners(), &#sp);)
+            quote!(__op.#id = <#ty as #root::PropValue>::absent(ssa.cfg().interners(), &#sp);)
         })
         .collect();
     let typed = g.typed();
@@ -401,7 +401,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
     Ok(quote! {
         impl<'a> #root::IRParse<'a> for #ident {
             #[allow(unused_variables, unused_mut)]
-            fn ir_parse(ctx: &#root::Context, ssa: &mut #root::SsaCfg<'a>, p: &mut #root::Cursor<'_, 'a>) -> ::core::result::Result<Self, #root::ParseError> {
+            fn ir_parse(ctx: &#root::Context, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::Cursor<'_, 'a>) -> ::core::result::Result<Self, #root::ParseError> {
                 let mut __op = <Self as ::core::default::Default>::default();
                 #(#virt_init)*
                 #(#prop_init)*
@@ -414,7 +414,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
 
         impl #root::IRPrint for #ident {
             #[allow(unused_variables, unused_mut)]
-            fn ir_print(&self, ctx: &#root::Context, ssa: &#root::SsaCfg<'_>, p: &#root::Printer<'_>) -> ::std::string::String {
+            fn ir_print(&self, ctx: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, p: &#root::Printer<'_>) -> ::std::string::String {
                 let mut out = ::std::string::String::new();
                 #print_body
                 out
@@ -493,8 +493,7 @@ impl Gen<'_> {
                 let Role::Prop { name, .. } = &f.role else { unreachable!() };
                 quote! {
                     #name => {
-                        let v = __a.value.clone().unwrap_or(#root::Attribute::Unit);
-                        __op.#id = <#ty as #root::PropValue>::from_attr(ssa.interners(), ::core::option::Option::Some(&v), &#sp)
+                        __op.#id = <#ty as #root::PropValue>::from_attr(ssa.cfg().interners(), ::core::option::Option::Some(__v), &#sp)
                             .map_err(|()| #root::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
                     }
                 }
@@ -511,10 +510,10 @@ impl Gen<'_> {
             .map(|f| {
                 let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
                 quote! {
-                    if <#ty as #root::PropValue>::present(&self.#id, ssa.interners(), &#sp)
-                        && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, ssa.interners(), &#sp)
+                    if <#ty as #root::PropValue>::present(&self.#id, ssa.cfg().interners(), &#sp)
+                        && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, ssa.cfg().interners(), &#sp)
                     {
-                        __all.push(#root::NamedAttr::of(#sp.name, a));
+                        __all.push((ssa.cfg().interners().sym(#sp.name), a));
                     }
                 }
             })
@@ -656,10 +655,10 @@ impl Gen<'_> {
                 let read = if *kw { quote!(p.opt_attributes()?) } else { quote!(p.opt_dict()?) };
                 let arms = self.prop_arms();
                 quote! {
-                    for __a in #read {
-                        match &*__a.name {
+                    for (__n, __v) in #read {
+                        match ssa.cfg().interners().sym_str(__n) {
                             #(#arms)*
-                            _ => __op.attrs.push(#root::IntoStatic::into_static(__a)),
+                            _ => __op.attrs.push((__n, __v)),
                         }
                     }
                 }
@@ -714,10 +713,10 @@ impl Gen<'_> {
                 quote! {
                     if p.at_lit("<") {
                         p.expect("<")?;
-                        for __a in p.opt_dict()? {
-                            match &*__a.name {
+                        for (__n, __v) in p.opt_dict()? {
+                            match ssa.cfg().interners().sym_str(__n) {
                                 #(#arms)*
-                                _ => return p.err(::std::format!("unknown property `{}`", __a.name)),
+                                __n => return p.err(::std::format!("unknown property `{__n}`")),
                             }
                         }
                         p.expect(">")?;
@@ -862,7 +861,7 @@ impl Gen<'_> {
         if f.reg {
             let (id, ty, msg) = (&f.ident, super::arity_of(&f.ty).1, format!("`${}` 的类型不是寄存器", f.name));
             let one = quote! {
-                match <#ty as #root::Reg>::from_type(ssa.interners().legacy_type(p.ty()?)) {
+                match <#ty as #root::Reg>::from_type(ssa.cfg().interners(), p.ty()?) {
                     ::core::result::Result::Ok(r) => r,
                     ::core::result::Result::Err(()) => return p.err(#msg),
                 }
@@ -1200,7 +1199,7 @@ impl Gen<'_> {
                 }
             }
         };
-        let itn = quote!(ssa.interners());
+        let itn = quote!(ssa.cfg().interners());
         let variadic = |x: &syn::Ident| self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic);
         match rule {
             Infer::I1(x) => {
@@ -1215,7 +1214,7 @@ impl Gen<'_> {
             Infer::Eq(x) => one(self.at(x)),
             Infer::Of(x) => {
                 let x = self.at(x);
-                one(quote!((#x).own_type().map(|t| #itn.legacy_ty(&t)).unwrap_or_default()))
+                one(quote!(#itn.attr_data(#x).own_type().unwrap_or_default()))
             }
             Infer::Is(t) => one(quote!(#root::Cursor::fixed_type(#itn, #t))),
             Infer::El(x) => {
@@ -1307,8 +1306,8 @@ impl Gen<'_> {
                     let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
                     return Ok(quote! {
                         #lead
-                        if let ::core::option::Option::Some(__a) = <#ty as #root::PropValue>::to_attr(&self.#id, ssa.interners(), &#sp) {
-                            out.push_str(&::std::format!("{__a}"));
+                        if let ::core::option::Option::Some(__a) = <#ty as #root::PropValue>::to_attr(&self.#id, ssa.cfg().interners(), &#sp) {
+                            out.push_str(&#root::Printer::attr_text(ssa.cfg().interners(), __a));
                         }
                     });
                 }
@@ -1360,11 +1359,11 @@ impl Gen<'_> {
                 match &f.stripped {
                     Some(prefix) => quote! {
                         #lead
-                        out.push_str(&#ts.iter().map(|&t| #root::Printer::type_stripped(ssa.interners(), t, #prefix)).collect::<::std::vec::Vec<_>>().join(", "));
+                        out.push_str(&#ts.iter().map(|&t| #root::Printer::type_stripped(ssa.cfg().interners(), t, #prefix)).collect::<::std::vec::Vec<_>>().join(", "));
                     },
                     None => quote! {
                         #lead
-                        out.push_str(&#root::Printer::types_text(ssa.interners(), #ts));
+                        out.push_str(&#root::Printer::types_text(ssa.cfg().interners(), #ts));
                     },
                 }
             }
@@ -1378,7 +1377,7 @@ impl Gen<'_> {
                     #lead
                     let mut __ts = ::std::vec::Vec::new();
                     #(__ts.extend(#parts);)*
-                    out.push_str(&#root::Printer::types_text(ssa.interners(), __ts));
+                    out.push_str(&#root::Printer::types_text(ssa.cfg().interners(), __ts));
                 }
             }
             Elem::FnType(ins, outs) => {
@@ -1391,7 +1390,7 @@ impl Gen<'_> {
                     #(__ins.extend(#a);)*
                     let mut __outs = ::std::vec::Vec::new();
                     #(__outs.extend(#b);)*
-                    out.push_str(&#root::Printer::signature_text(ssa.interners(), &__ins, &__outs));
+                    out.push_str(&#root::Printer::signature_text(ssa.cfg().interners(), &__ins, &__outs));
                 }
             }
             Elem::AttrDict(kw) => {
@@ -1399,11 +1398,11 @@ impl Gen<'_> {
                 // 有 prop-dict 时属性字段写在那里，attr-dict 只写其余的
                 let extra = if self.elems.contains(&Elem::PropDict) { Vec::new() } else { self.extra_props() };
                 // 分组大小永远不在 attr-dict 里打印（MLIR 同）
-                let call = if *kw { quote!(p.attributes(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) } else { quote!(p.attr_dict(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) };
+                let call = if *kw { quote!(p.attributes(ssa.cfg().interners(), &__all, &["operandSegmentSizes", "resultSegmentSizes"])) } else { quote!(p.attr_dict(ssa.cfg().interners(), &__all, &["operandSegmentSizes", "resultSegmentSizes"])) };
                 quote! {
-                    let mut __all: ::std::vec::Vec<#root::NamedAttr<'static>> = self.attrs.clone();
+                    let mut __all = self.attrs.clone();
                     #(#extra)*
-                    #root::NamedAttr::sort_by_name(&mut __all);
+                    #root::Printer::sort_by_name(ssa.cfg().interners(), &mut __all);
                     out.push_str(&#call);
                 }
             }
@@ -1432,15 +1431,15 @@ impl Gen<'_> {
                 let (open, shut) = if *paren { ("(", ")") } else { ("[", "]") };
                 if optional {
                     quote! {
-                        if let ::core::option::Option::Some(__s) = &self.#s_ {
+                        if let ::core::option::Option::Some(__s) = self.#s_ {
                             #lead
-                            out.push_str(&p.index_list(&self.#d, __s, #open, #shut));
+                            out.push_str(&p.index_list(ssa.cfg().interners(), &self.#d, __s, #open, #shut));
                         }
                     }
                 } else {
                     quote! {
                         #lead
-                        out.push_str(&p.index_list(&self.#d, &self.#s_, #open, #shut));
+                        out.push_str(&p.index_list(ssa.cfg().interners(), &self.#d, self.#s_, #open, #shut));
                     }
                 }
             }
@@ -1469,12 +1468,12 @@ impl Gen<'_> {
                 st.punct = false;
                 let extra = self.extra_props();
                 quote! {
-                    let mut __all: ::std::vec::Vec<#root::NamedAttr<'static>> = ::std::vec::Vec::new();
+                    let mut __all: ::std::vec::Vec<(#root::Sym, #root::Attr)> = ::std::vec::Vec::new();
                     #(#extra)*
-                    #root::NamedAttr::sort_by_name(&mut __all);
+                    #root::Printer::sort_by_name(ssa.cfg().interners(), &mut __all);
                     // MLIR 总是先写一个空格，再在非空时写 `<{..}>`（空时留下两个空格）
                     out.push(' ');
-                    let __d = p.attr_dict(&__all, &[]);
+                    let __d = p.attr_dict(ssa.cfg().interners(), &__all, &[]);
                     if let ::core::option::Option::Some(rest) = __d.strip_prefix(' ') {
                         out.push('<');
                         out.push_str(rest);
@@ -1507,7 +1506,7 @@ impl Gen<'_> {
             (Role::Operand { .. }, Arity::Variadic) => quote!(out.push_str(&p.values(&self.#id));),
             (Role::Prop { .. }, _) => {
                 let (ty, sp) = (&f.ty, spec(root, f));
-                quote!(out.push_str(&<#ty as #root::PropValue>::print(&self.#id, ssa.interners(), &#sp));)
+                quote!(out.push_str(&<#ty as #root::PropValue>::print(&self.#id, ssa.cfg().interners(), &#sp));)
             }
             (Role::Region, Arity::One) => {
                 let show = self.show_region(quote!(self.#id));
@@ -1533,15 +1532,15 @@ impl Gen<'_> {
         })
     }
 
-    /// `type($x)` 打印的类型列表（`Vec<Ty>` 表达式）：operand 取自 SsaCfg，结果 / 类型变量取自字段
+    /// `type($x)` 打印的类型列表（`Vec<Ty>` 表达式）：operand 取自 StaticSingleAssignment，结果 / 类型变量取自字段
     fn types_of(&self, f: &Field) -> syn::Result<TokenStream> {
         let root = &self.s.root;
         let id = &f.ident;
         Ok(match (&f.role, f.arity) {
-            (Role::Operand { .. }, Arity::One) => quote!(::std::vec![ssa.value(self.#id).ty_id()]),
-            (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ssa.value(*v).ty_id()).collect::<::std::vec::Vec<_>>()),
-            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![#root::Reg::ty(self.#id, ssa.interners())]),
-            (Role::Result { .. }, _) if f.reg => quote!(self.#id.iter().map(|&r| #root::Reg::ty(r, ssa.interners())).collect::<::std::vec::Vec<_>>()),
+            (Role::Operand { .. }, Arity::One) => quote!(::std::vec![ssa.value(self.#id).ty()]),
+            (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ssa.value(*v).ty()).collect::<::std::vec::Vec<_>>()),
+            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![#root::Reg::ty(self.#id, ssa.cfg().interners())]),
+            (Role::Result { .. }, _) if f.reg => quote!(self.#id.iter().map(|&r| #root::Reg::ty(r, ssa.cfg().interners())).collect::<::std::vec::Vec<_>>()),
             (Role::Result { .. }, Arity::One) => quote!(::std::vec![self.#id]),
             (Role::Result { .. }, _) => quote!(self.#id.iter().copied().collect::<::std::vec::Vec<_>>()),
             // 只在 custom 形式里出现的类型变量：取用它的第一个 operand 的类型
@@ -1561,7 +1560,7 @@ impl Gen<'_> {
         Ok(match (&f.role, f.arity) {
             (Role::Prop { .. }, _) => {
                 let (ty, sp) = (&f.ty, spec(root, f));
-                quote!(<#ty as #root::PropValue>::present(&self.#id, ssa.interners(), &#sp))
+                quote!(<#ty as #root::PropValue>::present(&self.#id, ssa.cfg().interners(), &#sp))
             }
             (_, Arity::Optional) => quote!(self.#id.is_some()),
             (_, Arity::Variadic) => quote!(!self.#id.is_empty()),

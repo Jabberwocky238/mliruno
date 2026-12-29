@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::GprC;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.LD：取双字，`ld rd', imm(rs1')`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CLd {
     #[dtype]
     pub rd: GprC,
     /// 立即数
-    pub imm: CImm<0, 248, 8>,
+    pub imm: ImmIn<0, 248, 8>,
 }
 
 #[cfg(test)]
@@ -41,7 +40,7 @@ mod tests {
 impl crate::MemAccess for CLd {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &crate::SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &mlircontext::StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: self.imm.0, ..crate::Access::read(self.rs1, crate::AccessSize::Fixed(Some(8))) }])
     }
 }

@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::Sp;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.ADDI16SP：sp 加非零立即数（×16），`addi sp, sp, imm`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CAddi16sp {
     #[dtype]
     pub rd: Sp,
     /// 立即数
-    pub imm: CImm<-512, 496, 16, true>,
+    pub imm: ImmIn<-512, 496, 16, true>,
 }
 
 #[cfg(test)]

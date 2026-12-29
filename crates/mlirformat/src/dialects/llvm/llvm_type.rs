@@ -1,12 +1,12 @@
-//! llvm 方言类型的结构化查询（`!llvm.ptr<n>` 的地址空间、`!llvm.array<n x T>` 的长度与元素、`!llvm.func` 是否变参）：llvm 类型在 [`Type`] 里存成
-//! 名字 + 尖括号正文（[`Type::Extended`]），读正文的逻辑只在这里
+//! llvm 方言类型的结构化查询（`!llvm.ptr<n>` 的地址空间、`!llvm.array<n x T>` 的长度与元素、`!llvm.func` 是否变参）：llvm 类型存成
+//! 名字 + 尖括号正文（见 [`crate::Body`]），读正文的逻辑只在这里
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Ty, TypeData};
+use mlircontext::{Interners, Ty};
 
-use crate::Printer;
+use crate::{Body, Printer};
 
 /// `!llvm.ptr` / `!llvm.ptr<N>`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,10 +17,7 @@ pub struct LlvmPtr {
 
 /// 名为 `want` 的方言类型的尖括号正文（没写为空串）；不是这种类型为 `None`
 fn body<'t>(t: Ty, want: &str, itn: &'t Interners) -> Option<&'t str> {
-    match itn.ty_data(t) {
-        TypeData::Extended { name, body, .. } if itn.sym_str(*name) == want => Some(body.map_or("", |b| itn.sym_str(b)).trim()),
-        _ => None,
-    }
+    Body::of_ty(itn, t, want).map(str::trim)
 }
 
 impl LlvmPtr {
@@ -53,7 +50,7 @@ impl LlvmArray {
     pub fn ty(&self, itn: &Interners) -> Ty {
         let e = Printer::type_text(itn, self.elem);
         let e = e.strip_prefix("!llvm.").unwrap_or(&e);
-        crate::text::parse_type(itn, &alloc::format!("!llvm.array<{} x {e}>", self.len)).unwrap_or(Ty::NONE)
+        crate::parse_type(itn, &alloc::format!("!llvm.array<{} x {e}>", self.len)).unwrap_or(Ty::NONE)
     }
 }
 
@@ -102,7 +99,7 @@ impl LlvmStruct {
             None if self.opaque => body.push_str(", opaque"),
             None => {}
         }
-        crate::text::parse_type(itn, &alloc::format!("!llvm.struct<{body}>")).unwrap_or(Ty::NONE)
+        crate::parse_type(itn, &alloc::format!("!llvm.struct<{body}>")).unwrap_or(Ty::NONE)
     }
 }
 

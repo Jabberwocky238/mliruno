@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Extend a wave-wide matrix of packed floating point values
 #[mlir::op(
     "amdgpu.scaled_ext_packed_matrix",
@@ -11,12 +13,12 @@ pub struct ScaledExtPackedMatrixOp {
     pub scale: ValueId,
     #[name = "blockSize"]
     #[attr(int = "i32")]
-    pub block_size: Attribute<'static>,
+    pub block_size: Attr,
     #[name = "firstScaleLane"]
     #[attr(int = "i32")]
-    pub first_scale_lane: Attribute<'static>,
+    pub first_scale_lane: Attr,
     #[name = "firstScaleByte"]
     #[attr(int = "i32")]
-    pub first_scale_byte: Attribute<'static>,
+    pub first_scale_byte: Attr,
     pub res: Ty,
 }

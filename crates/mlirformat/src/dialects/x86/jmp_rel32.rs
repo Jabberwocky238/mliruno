@@ -5,11 +5,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, ValueId};
+use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
 use super::jump::{Form, JumpInsn, Kind};
 use super::sdm;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc};
 
 /// JMP：无条件跳到块（rel32）
 #[mlir::op(
@@ -44,7 +44,7 @@ impl JumpInsn for JmpRel32 {
 }
 
 impl MCPrint for JmpRel32 {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         sdm::write_mc(&self.jump_args(ssa)?, out)
     }
 }
@@ -53,7 +53,7 @@ impl<'a> MCParse<'a> for JmpRel32 {
     const MATCH: &'static [(u64, u64)] = &[];
     const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.jmp_rel32", "E9 cd (D)", None));
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let d = sdm::read_mc(p)?;
         Self::jump_from_sdm(d, ssa, p)
     }
@@ -62,13 +62,13 @@ impl<'a> MCParse<'a> for JmpRel32 {
 impl<'a> AsmParse<'a> for JmpRel32 {
     const MNEMONICS: &'static [&'static str] = &["jmp"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         Self::jump_asm_parse(ssa, p)
     }
 }
 
 impl AsmPrint for JmpRel32 {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         self.jump_asm_print(ssa, pr)
     }
 }

@@ -4,12 +4,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, Interners, OpId, RegionId, ShapedKind, Traits, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Dim, Interners, OpId, RegionId, ShapedKind, StaticSingleAssignment, Traits, Ty, TypeData, ValueId};
 
 use super::AtomicRMWKind;
 use crate::shaped::Shaped;
-use crate::constraint::{in_bounds_slice, rank_reduction_mask, reassociation};
-use crate::{Constraint, ContextConstraint, Printer, SsaCfg};
+use crate::traits::{in_bounds_slice, rank_reduction_mask, reassociation};
+use crate::{AffineExpr, AffineMap, Body, Const, Constraint, ContextConstraint, Printer, StridedLayout};
 
 fn memref(itn: &Interners, ty: Ty) -> Option<Shaped<'_>> {
     Shaped::memref(ty, itn)
@@ -17,7 +17,7 @@ fn memref(itn: &Interners, ty: Ty) -> Option<Shaped<'_>> {
 
 /// 没有布局或恒等布局（上游 `getLayout().isIdentity()`）
 fn identity(itn: &Interners, m: &Shaped<'_>) -> bool {
-    m.layout(itn).is_none_or(|l| l.is_identity_map())
+    m.layout(itn).is_none_or(|l| Body::is_identity_map(itn, l))
 }
 
 /// `AllocSymbols(symbol_operands, memref)`：符号操作数个数等于布局 `affine_map` 的符号数（`verifyAllocLikeOp`）
@@ -28,8 +28,8 @@ impl Constraint<(&[Ty], Ty)> for AllocSymbols {
         let Some(m) = memref(itn, ty) else { return Err(String::from("result must be a memref")) };
         // 布局的符号数（上游 `getLayout().getAffineMap().getNumSymbols()`）：affine_map 取其符号数，strided 是动态的步长与偏移的个数
         let want = match m.layout(itn) {
-            Some(Attribute::Builtin { name, .. }) if name == "strided" => m.strided(itn).map_or(0, |l| l.strides.iter().chain([&l.offset]).filter(|x| **x == Dim::DYNAMIC).count()),
-            Some(l) if !l.is_identity_map() => mlircontext::AffineMap::try_from(l).map_or(0, |map| map.syms as usize),
+            Some(l) if Body::builtin(itn, l, "strided").is_some() => m.strided(itn).map_or(0, |l| l.strides.iter().chain([&l.offset]).filter(|x| **x == Shaped::DYNAMIC).count()),
+            Some(l) if !Body::is_identity_map(itn, l) => AffineMap::of(l, itn).map_or(0, |map| map.syms as usize),
             _ => 0,
         };
         if symbols.len() != want {
@@ -43,7 +43,7 @@ impl Constraint<(&[Ty], Ty)> for AllocSymbols {
 pub struct AllocaScope;
 
 impl ContextConstraint<()> for AllocaScope {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (): ()) -> Result<(), String> {
+    fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (): ()) -> Result<(), String> {
         let mut at = ssa.op(op).parent_op();
         while let Some(p) = at {
             if ctx.has_trait(ssa.op(p).data(), Traits::AUTOMATIC_ALLOCATION_SCOPE) {
@@ -104,7 +104,7 @@ impl Constraint<(Ty, Ty, Ty)> for Reshape {
                 return Err(String::from("result memref type should have identity affine map"));
             }
             match len {
-                Some(n) if n == Dim::DYNAMIC => return Err(String::from("cannot use shape operand with dynamic length to reshape to statically-ranked memref type")),
+                Some(n) if n == Shaped::DYNAMIC => return Err(String::from("cannot use shape operand with dynamic length to reshape to statically-ranked memref type")),
                 Some(n) if Some(n as usize) != res.rank() => return Err(String::from("length of shape operand differs from the result's memref rank")),
                 _ => {}
             }
@@ -144,7 +144,7 @@ fn cast_compatible(itn: &Interners, a: Ty, b: Ty) -> bool {
     };
     if x.layout(itn) != y.layout(itn) {
         let (Some((sa, oa)), Some((sb, ob))) = (x.strides_and_offset(itn), y.strides_and_offset(itn)) else { return false };
-        let differ = |p: i64, q: i64| p != q && p != Dim::DYNAMIC && q != Dim::DYNAMIC;
+        let differ = |p: i64, q: i64| p != q && p != Shaped::DYNAMIC && q != Shaped::DYNAMIC;
         if sa.len() != sb.len() || differ(oa, ob) || sa.iter().zip(&sb).any(|(&p, &q)| differ(p, q)) {
             return false;
         }
@@ -168,20 +168,20 @@ impl Constraint<(Ty, Ty)> for CastCompatible {
 /// `memref.global`：`GlobalOp::verify`
 pub struct Global;
 
-impl Constraint<(Ty, &Option<Attribute<'static>>)> for Global {
-    fn check(itn: &Interners, (ty, init): (Ty, &Option<Attribute<'static>>)) -> Result<(), String> {
+impl Constraint<(Ty, &Option<Attr>)> for Global {
+    fn check(itn: &Interners, (ty, init): (Ty, &Option<Attr>)) -> Result<(), String> {
         let Some(m) = memref(itn, ty).filter(|m| m.is_static()) else {
             return Err(format!("type should be static shaped memref, but got '{ty}'", ty = Printer::type_text(itn, ty)));
         };
-        let Some(init) = init else { return Ok(()) };
-        if matches!(init, Attribute::Unit) {
+        let Some(init) = *init else { return Ok(()) };
+        if init == Attr::UNIT {
             return Ok(());
         }
-        let elements = matches!(init, Attribute::Builtin { name, .. } if name == "dense" || name == "dense_resource" || name == "sparse");
+        let elements = matches!(itn.attr_data(init), AttrData::Builtin { name, .. } if matches!(itn.sym_str(*name), "dense" | "dense_resource" | "sparse"));
         if !elements {
-            return Err(format!("initial value should be a unit or elements attribute, but got {init}"));
+            return Err(format!("initial value should be a unit or elements attribute, but got {}", Printer::attr_text(itn, init)));
         }
-        let Some(init_ty) = init.own_type().map(|t| itn.legacy_ty(&t)) else { return Ok(()) };
+        let Some(init_ty) = itn.attr_data(init).own_type() else { return Ok(()) };
         let (want, got) = (Shaped::elem_of(ty, itn), Shaped::elem_of(init_ty, itn));
         if want != got {
             return Err(format!("initial value element expected to be of type '{want}', but was of type '{got}'", want = Printer::type_text(itn, want), got = Printer::type_text(itn, got)));
@@ -199,13 +199,13 @@ impl Constraint<(Ty, &Option<Attribute<'static>>)> for Global {
 pub struct GenericAtomicBody;
 
 impl ContextConstraint<(&RegionId, Ty)> for GenericAtomicBody {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (body, result): (&RegionId, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (body, result): (&RegionId, Ty)) -> Result<(), String> {
         let Some(b) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let args = ssa.block(*b).args();
         if args.len() != 1 {
             return Err(String::from("expected single number of entry block arguments"));
         }
-        if ssa.value(args[0]).ty_id() != result {
+        if ssa.value(args[0]).ty() != result {
             return Err(String::from("expected block argument of the same type result type"));
         }
         let pure = |o: OpId| {
@@ -223,12 +223,12 @@ impl ContextConstraint<(&RegionId, Ty)> for GenericAtomicBody {
 pub struct AtomicYieldType;
 
 impl ContextConstraint<(&ValueId,)> for AtomicYieldType {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (&ValueId,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (result,): (&ValueId,)) -> Result<(), String> {
         let Some(parent) = ssa.op(op).parent_op() else { return Ok(()) };
         let Some(want) = ssa.op(parent).results().first() else { return Ok(()) };
-        let (want, got) = (ssa.value(*want).ty_id(), ssa.value(*result).ty_id());
+        let (want, got) = (ssa.value(*want).ty(), ssa.value(*result).ty());
         if want != got {
-            return Err(format!("types mismatch between yield op: '{got}' and its parent: '{want}'", got = Printer::type_text(ssa.interners(), got), want = Printer::type_text(ssa.interners(), want)));
+            return Err(format!("types mismatch between yield op: '{got}' and its parent: '{want}'", got = Printer::type_text(ssa.cfg().interners(), got), want = Printer::type_text(ssa.cfg().interners(), want)));
         }
         Ok(())
     }
@@ -269,9 +269,9 @@ impl Constraint<(&[Ty], &[Ty])> for DistinctObjects {
 /// `memref.assume_alignment`：对齐是 2 的幂
 pub struct PowerOfTwoAlignment;
 
-impl Constraint<(&Attribute<'static>,)> for PowerOfTwoAlignment {
-    fn check(_: &Interners, (alignment,): (&Attribute<'static>,)) -> Result<(), String> {
-        match alignment.as_i64().and_then(|v| u32::try_from(v).ok()) {
+impl Constraint<(&Attr,)> for PowerOfTwoAlignment {
+    fn check(itn: &Interners, (alignment,): (&Attr,)) -> Result<(), String> {
+        match itn.attr_data(*alignment).as_i64().and_then(|v| u32::try_from(v).ok()) {
             Some(v) if !v.is_power_of_two() => Err(String::from("alignment must be power of 2")),
             _ => Ok(()),
         }
@@ -290,24 +290,20 @@ impl Constraint<(Ty, &[Ty])> for DmaWaitIndices {
     }
 }
 
-/// 动态（`Dim::DYNAMIC`）参与即动态的加、乘（上游 `SaturatedInteger`）
+/// 动态（`Shaped::DYNAMIC`）参与即动态的加、乘（上游 `SaturatedInteger`）
 fn sat_add(a: i64, b: i64) -> i64 {
-    if a == Dim::DYNAMIC || b == Dim::DYNAMIC { Dim::DYNAMIC } else { a.saturating_add(b) }
+    if a == Shaped::DYNAMIC || b == Shaped::DYNAMIC { Shaped::DYNAMIC } else { a.saturating_add(b) }
 }
 
 /// 同上游 `SaturatedInteger::operator*`：乘 0 总得 0（动态也一样），否则有动态就是动态
 fn sat_mul(a: i64, b: i64) -> i64 {
     if a == 0 || b == 0 {
         0
-    } else if a == Dim::DYNAMIC || b == Dim::DYNAMIC {
-        Dim::DYNAMIC
+    } else if a == Shaped::DYNAMIC || b == Shaped::DYNAMIC {
+        Shaped::DYNAMIC
     } else {
         a.saturating_mul(b)
     }
-}
-
-fn dim(n: i64) -> Dim {
-    if n == Dim::DYNAMIC { Dim::Dynamic } else { Dim::Static(n) }
 }
 
 /// 上游 `computeMemRefRankReductionMask`：静态大小为 1 的维先记为去掉；多了再按步长出现次数、否则按位置消歧
@@ -323,7 +319,7 @@ fn memref_rank_reduction_mask(itn: &Interners, original: &Shaped<'_>, reduced: &
         return Some(unused);
     }
     let ((os, _), (cs, _)) = (original.strides_and_offset(itn)?, reduced.strides_and_offset(itn)?);
-    let nontrivial = |s: &[i64]| s.len() > 1 && s[..s.len() - 1].iter().any(|n| *n != Dim::DYNAMIC);
+    let nontrivial = |s: &[i64]| s.len() > 1 && s[..s.len() - 1].iter().any(|n| *n != Shaped::DYNAMIC);
     if nontrivial(&os) || nontrivial(&cs) {
         let occurrences = |s: &[i64], v: i64| s.iter().filter(|n| **n == v).count();
         let mut left: Vec<(i64, usize)> = Vec::new();
@@ -360,7 +356,7 @@ fn memref_rank_reduction_mask(itn: &Interners, original: &Shaped<'_>, reduced: &
     let mut used = alloc::vec![false; orank];
     let mut start = 0;
     for r in res {
-        let j = (start..orank).find(|&j| sizes.get(j).copied().unwrap_or(Dim::DYNAMIC) == r)?;
+        let j = (start..orank).find(|&j| sizes.get(j).copied().unwrap_or(Shaped::DYNAMIC) == r)?;
         used[j] = true;
         start = j + 1;
     }
@@ -370,8 +366,8 @@ fn memref_rank_reduction_mask(itn: &Interners, original: &Shaped<'_>, reduced: &
 /// `memref.subview`：`SubViewOp::verify`
 pub struct SubView;
 
-impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)> for SubView {
-    fn check(itn: &Interners, (source, so, ss, st, result): (Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, &Attr, &Attr, &Attr, Ty)> for SubView {
+    fn check(itn: &Interners, (source, so, ss, st, result): (Ty, &Attr, &Attr, &Attr, Ty)) -> Result<(), String> {
         let base_ty = source;
         let (Some(base), Some(sub)) = (memref(itn, base_ty), memref(itn, result)) else { return Ok(()) };
         if base.memory_space(itn) != sub.memory_space(itn) {
@@ -380,11 +376,11 @@ impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'stati
         let Some((src_strides, src_offset)) = base.strides_and_offset(itn) else {
             return Err(format!("base type '{base_ty}' is not strided", base_ty = Printer::type_text(itn, base_ty)));
         };
-        let (offsets, sizes, strides) = (so.ints().unwrap_or_default(), ss.ints().unwrap_or_default(), st.ints().unwrap_or_default());
+        let (offsets, sizes, strides) = (Const::ints_of(itn, *so).unwrap_or_default(), Const::ints_of(itn, *ss).unwrap_or_default(), Const::ints_of(itn, *st).unwrap_or_default());
         // 期望的结果类型（不降秩）
         let offset = offsets.iter().zip(&src_strides).fold(src_offset, |acc, (o, s)| sat_add(acc, sat_mul(*o, *s)));
         let target_strides: Vec<i64> = src_strides.iter().zip(&strides).map(|(a, b)| sat_mul(*a, *b)).collect();
-        let layout = Attribute::from(mlircontext::StridedLayout { strides: target_strides.clone(), offset });
+        let layout = StridedLayout { strides: target_strides.clone(), offset }.attr(itn);
         let expected = memref_type(itn, &sizes, Shaped::elem_of(base_ty, itn), Some(layout), base.memory_space(itn));
         let layout_mismatch = || format!("expected result type to be '{expected}' or a rank-reduced version. (mismatch of result layout), but got '{result}'", result = Printer::type_text(itn, result), expected = Printer::type_text(itn, expected));
         if expected != result {
@@ -417,8 +413,8 @@ impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'stati
 /// `memref.reinterpret_cast`：`ReinterpretCastOp::verify`
 pub struct ReinterpretCast;
 
-impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)> for ReinterpretCast {
-    fn check(itn: &Interners, (source, so, ss, st, result): (Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, &Attr, &Attr, &Attr, Ty)> for ReinterpretCast {
+    fn check(itn: &Interners, (source, so, ss, st, result): (Ty, &Attr, &Attr, &Attr, Ty)) -> Result<(), String> {
         let src_ty = source;
         let (Some(src), Some(res)) = (memref(itn, src_ty), memref(itn, result)) else { return Ok(()) };
         if src.memory_space(itn) != res.memory_space(itn) {
@@ -428,10 +424,10 @@ impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'stati
         if se != re {
             return Err(format!("source element type ('{se}') does not match result element type ('{re}')", se = Printer::type_text(itn, se), re = Printer::type_text(itn, re)));
         }
-        let show = |n: i64| if n == Dim::DYNAMIC { String::from("dynamic") } else { format!("{n}") };
-        let (offsets, sizes, strides) = (so.ints().unwrap_or_default(), ss.ints().unwrap_or_default(), st.ints().unwrap_or_default());
+        let show = |n: i64| if n == Shaped::DYNAMIC { String::from("dynamic") } else { format!("{n}") };
+        let (offsets, sizes, strides) = (Const::ints_of(itn, *so).unwrap_or_default(), Const::ints_of(itn, *ss).unwrap_or_default(), Const::ints_of(itn, *st).unwrap_or_default());
         for (i, (&r, &e)) in res.dims().unwrap_or_default().iter().zip(&sizes).enumerate() {
-            if r != Dim::DYNAMIC && r != e {
+            if r != Shaped::DYNAMIC && r != e {
                 return Err(format!("expected result type with size = {} instead of {r} in dim = {i}", show(e)));
             }
         }
@@ -439,11 +435,11 @@ impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'stati
             return Err(format!("expected result type to have strided layout but found '{result}'", result = Printer::type_text(itn, result)));
         };
         let e = offsets.first().copied().unwrap_or(0);
-        if ro != Dim::DYNAMIC && ro != e {
+        if ro != Shaped::DYNAMIC && ro != e {
             return Err(format!("expected result type with offset = {} instead of {ro}", show(e)));
         }
         for (i, (&r, &e)) in rs.iter().zip(&strides).enumerate() {
-            if r != Dim::DYNAMIC && r != e {
+            if r != Shaped::DYNAMIC && r != e {
                 return Err(format!("expected result type with stride = {} instead of {r} in dim = {i}", show(e)));
             }
         }
@@ -452,9 +448,9 @@ impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'stati
 }
 
 /// 建 memref 类型：各维、元素、布局（`None` 为恒等）、内存空间
-fn memref_type(itn: &Interners, dims: &[i64], elem: Ty, layout: Option<Attribute<'static>>, space: Option<&Attribute<'static>>) -> Ty {
-    let extras = layout.iter().chain(space).map(|a| itn.legacy_attr_id(a)).collect();
-    itn.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(dims.iter().map(|n| dim(*n)).collect()), elem, extras })
+fn memref_type(itn: &Interners, dims: &[i64], elem: Ty, layout: Option<Attr>, space: Option<Attr>) -> Ty {
+    let extras = layout.into_iter().chain(space).collect();
+    itn.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(dims.iter().map(|n| Shaped::dim(*n)).collect()), elem, extras })
 }
 
 /// 上游 `verifyCollapsedShape`（允许一组里有多个动态维）
@@ -473,9 +469,9 @@ fn collapsed_shape(collapsed: &[i64], expanded: &[i64], groups: &[Vec<i64>]) -> 
             let Some(&size) = usize::try_from(e).ok().and_then(|e| expanded.get(e)) else {
                 return Err(format!("reassociation index {e} is out of bounds"));
             };
-            dynamic |= size == Dim::DYNAMIC;
+            dynamic |= size == Shaped::DYNAMIC;
         }
-        if (collapsed[c] == Dim::DYNAMIC) != dynamic {
+        if (collapsed[c] == Shaped::DYNAMIC) != dynamic {
             return Err(format!("collapsed dim ({c}) must be dynamic if and only if reassociation group is dynamic"));
         }
         if !dynamic {
@@ -498,15 +494,15 @@ fn collapsed_shape(collapsed: &[i64], expanded: &[i64], groups: &[Vec<i64>]) -> 
 /// `memref.expand_shape`：`ExpandShapeOp::verify`
 pub struct ExpandShape;
 
-impl Constraint<(Ty, &[Ty], &Attribute<'static>, &Attribute<'static>, Ty)> for ExpandShape {
-    fn check(itn: &Interners, (src, output_shape, reassoc, static_shape, result): (Ty, &[Ty], &Attribute<'static>, &Attribute<'static>, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, &[Ty], &Attr, &Attr, Ty)> for ExpandShape {
+    fn check(itn: &Interners, (src, output_shape, reassoc, static_shape, result): (Ty, &[Ty], &Attr, &Attr, Ty)) -> Result<(), String> {
         let src_ty = src;
         let (Some(s), Some(r)) = (memref(itn, src_ty), memref(itn, result)) else { return Ok(()) };
         let (Some(sd), Some(rd)) = (s.dims(), r.dims()) else { return Ok(()) };
         if sd.len() > rd.len() {
             return Err(format!("has source rank {} and result rank {}. This is not an expansion ({} > {}).", sd.len(), rd.len(), sd.len(), rd.len()));
         }
-        let groups = reassociation(reassoc);
+        let groups = reassociation(itn, *reassoc);
         collapsed_shape(&sd, &rd, &groups)?;
         let layout = if identity(itn, &s) {
             None
@@ -524,25 +520,25 @@ impl Constraint<(Ty, &[Ty], &Attribute<'static>, &Attribute<'static>, Ty)> for E
             }
             let mut strides: Vec<i64> = rev.into_iter().rev().collect();
             strides.resize(rd.len(), 1);
-            Some(Attribute::from(mlircontext::StridedLayout { strides, offset }))
+            Some(StridedLayout { strides, offset }.attr(itn))
         };
         let expected = memref_type(itn, &rd, Shaped::elem_of(src_ty, itn), layout, s.memory_space(itn));
         if expected != result {
             return Err(format!("expected expanded type to be '{expected}' but found '{result}'", result = Printer::type_text(itn, result), expected = Printer::type_text(itn, expected)));
         }
-        let statics = static_shape.ints().unwrap_or_default();
+        let statics = Const::ints_of(itn, *static_shape).unwrap_or_default();
         if statics.len() != rd.len() {
             return Err(format!("expected number of static shape bounds to be equal to the output rank ({}) but found {} inputs instead", rd.len(), statics.len()));
         }
-        let dynamic = statics.iter().filter(|n| **n == Dim::DYNAMIC).count();
+        let dynamic = statics.iter().filter(|n| **n == Shaped::DYNAMIC).count();
         if output_shape.len() != dynamic {
             return Err(format!("mismatch in dynamic dims in output_shape and static_output_shape: static_output_shape has {dynamic} dynamic dims while output_shape has {} values", output_shape.len()));
         }
-        let want = rd.iter().filter(|n| **n == Dim::DYNAMIC).count();
+        let want = rd.iter().filter(|n| **n == Shaped::DYNAMIC).count();
         if output_shape.len() != want {
             return Err(format!("incorrect number of dynamic sizes, has {}, expected {want}", output_shape.len()));
         }
-        if let Some(pos) = rd.iter().zip(&statics).position(|(r, s)| *r != Dim::DYNAMIC && r != s) {
+        if let Some(pos) = rd.iter().zip(&statics).position(|(r, s)| *r != Shaped::DYNAMIC && r != s) {
             return Err(format!("invalid output shape provided at pos {pos}"));
         }
         Ok(())
@@ -552,15 +548,15 @@ impl Constraint<(Ty, &[Ty], &Attribute<'static>, &Attribute<'static>, Ty)> for E
 /// `memref.collapse_shape`：`CollapseShapeOp::verify`
 pub struct CollapseShape;
 
-impl Constraint<(Ty, &Attribute<'static>, Ty)> for CollapseShape {
-    fn check(itn: &Interners, (src, reassoc, result): (Ty, &Attribute<'static>, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, &Attr, Ty)> for CollapseShape {
+    fn check(itn: &Interners, (src, reassoc, result): (Ty, &Attr, Ty)) -> Result<(), String> {
         let src_ty = src;
         let (Some(s), Some(r)) = (memref(itn, src_ty), memref(itn, result)) else { return Ok(()) };
         let (Some(sd), Some(rd)) = (s.dims(), r.dims()) else { return Ok(()) };
         if sd.len() < rd.len() {
             return Err(format!("has source rank {} and result rank {}. This is not a collapse ({} < {}).", sd.len(), rd.len(), sd.len(), rd.len()));
         }
-        let groups = reassociation(reassoc);
+        let groups = reassociation(itn, *reassoc);
         collapsed_shape(&rd, &sd, &groups)?;
         let layout = if identity(itn, &s) {
             None
@@ -574,7 +570,7 @@ impl Constraint<(Ty, &Attribute<'static>, Ty)> for CollapseShape {
                     end -= 1;
                 }
                 let last = group[end - 1] as usize;
-                strides.push(if sd[last] != Dim::DYNAMIC || end == 1 { src_strides[last] } else { Dim::DYNAMIC });
+                strides.push(if sd[last] != Shaped::DYNAMIC || end == 1 { src_strides[last] } else { Shaped::DYNAMIC });
             }
             for (group, stride) in groups.iter().zip(&strides).rev() {
                 let mut cur = *stride;
@@ -585,12 +581,12 @@ impl Constraint<(Ty, &Attribute<'static>, Ty)> for CollapseShape {
                         continue;
                     }
                     let src = src_strides[idx - 1];
-                    if cur != Dim::DYNAMIC && src != Dim::DYNAMIC && cur != src {
+                    if cur != Shaped::DYNAMIC && src != Shaped::DYNAMIC && cur != src {
                         return Err(bad());
                     }
                 }
             }
-            Some(Attribute::from(mlircontext::StridedLayout { strides, offset }))
+            Some(StridedLayout { strides, offset }.attr(itn))
         };
         let expected = memref_type(itn, &rd, Shaped::elem_of(src_ty, itn), layout, s.memory_space(itn));
         if expected != result {
@@ -603,14 +599,14 @@ impl Constraint<(Ty, &Attribute<'static>, Ty)> for CollapseShape {
 /// `memref.transpose`：`TransposeOp::verify` 的置换检查（结果类型与规范化布局的比较还没做）
 pub struct TransposePermutation;
 
-impl Constraint<(Ty, &Attribute<'static>)> for TransposePermutation {
-    fn check(itn: &Interners, (input, permutation): (Ty, &Attribute<'static>)) -> Result<(), String> {
-        let map = mlircontext::AffineMap::try_from(permutation).ok();
+impl Constraint<(Ty, &Attr)> for TransposePermutation {
+    fn check(itn: &Interners, (input, permutation): (Ty, &Attr)) -> Result<(), String> {
+        let map = AffineMap::of(*permutation, itn);
         let permutes = map.as_ref().is_some_and(|m| {
             let mut seen = alloc::vec![false; m.dims as usize];
             m.results.len() == m.dims as usize
                 && m.results.iter().all(|e| match e {
-                    mlircontext::AffineExpr::Dim(d) => seen.get_mut(*d as usize).is_some_and(|s| !core::mem::replace(s, true)),
+                    AffineExpr::Dim(d) => seen.get_mut(*d as usize).is_some_and(|s| !core::mem::replace(s, true)),
                     _ => false,
                 })
         });

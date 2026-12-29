@@ -6,11 +6,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, FunctionType, Interners, IntoStatic, NamedAttr, RegionId, Ty, Type, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Context, Interners, RegionId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
-use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
+use crate::ir::{parse_args, parse_results, per_value, print_args, print_results};
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Body, Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[mlir::dialect("emitc")]
 pub struct EmitcDialect;
@@ -200,10 +200,8 @@ pub enum ClassType {
 
 /// `!emitc.lvalue<T>` 的 `T`（`emitc.load` 的结果类型，上游 `LValueType::getValueType`）；不是左值类型时为它本身
 fn lvalue_value_type(itn: &Interners, t: Ty) -> Ty {
-    if let TypeData::Extended { name, body: Some(body), .. } = itn.ty_data(t)
-        && itn.sym_str(*name) == "emitc.lvalue"
-        && let Some(inner) = itn.sym_str(*body).strip_prefix('<').and_then(|b| b.strip_suffix('>'))
-        && let Ok(t) = crate::text::parse_type(itn, inner)
+    if let Some(inner) = Body::of_ty(itn, t, "emitc.lvalue").and_then(|b| b.strip_prefix('<')?.strip_suffix('>'))
+        && let Ok(t) = crate::parse_type(itn, inner)
     {
         return t;
     }
@@ -212,9 +210,8 @@ fn lvalue_value_type(itn: &Interners, t: Ty) -> Ty {
 
 /// 初值按什么类型读（上游 `getInitializerTypeForGlobal`）：`!emitc.array<..>` 按同形状的 tensor，其余按它本身
 fn initializer_type(itn: &Interners, t: Ty) -> Ty {
-    if let TypeData::Extended { name, body: Some(body), .. } = itn.ty_data(t)
-        && itn.sym_str(*name) == "emitc.array"
-        && let Ok(t) = crate::text::parse_type(itn, &format!("tensor{}", itn.sym_str(*body)))
+    if let Some(body) = Body::of_ty(itn, t, "emitc.array")
+        && let Ok(t) = crate::parse_type(itn, &format!("tensor{body}"))
     {
         return t;
     }
@@ -222,31 +219,29 @@ fn initializer_type(itn: &Interners, t: Ty) -> Ty {
 }
 
 /// `type [= value]`（`emitc.global` / `emitc.field` 的 custom 片段）：初值不写类型，按 [`initializer_type`] 补上
-fn parse_type_and_initial_value(itn: &Interners, p: &mut Cursor<'_, '_>) -> Result<(Ty, Option<Attribute<'static>>), ParseError> {
+fn parse_type_and_initial_value(itn: &Interners, p: &mut Cursor<'_, '_>) -> Result<(Ty, Option<Attr>), ParseError> {
     let ty = p.ty()?;
     if !p.eat("=") {
         return Ok((ty, None));
     }
-    let want = itn.legacy_type(initializer_type(itn, ty)).clone();
-    let a = match p.attr_bare()?.into_static() {
-        a @ (Attribute::Int { ty: None, .. } | Attribute::Float { ty: None, .. }) => a.retyped(Some(want)),
-        Attribute::Builtin { name, body, ty: None } => {
-            let a = Attribute::Builtin { name, body, ty: Some(want) };
-            match mlircontext::Const::try_from(&a) {
-                Ok(c) => c.into(),
-                Err(()) => a,
-            }
+    let want = Some(initializer_type(itn, ty));
+    let a = p.attr_bare()?;
+    let a = match itn.attr_data(a) {
+        AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. } | AttrData::Float { ty: None, .. } => Body::retyped(itn, a, want),
+        AttrData::Builtin { ty: None, .. } => {
+            let a = Body::retyped(itn, a, want);
+            Const::of(itn, a).map_or(a, |c| c.into_attr(itn))
         }
-        a => a,
+        _ => a,
     };
     Ok((ty, Some(a)))
 }
 
 /// 写 `type [= value]`（初值不写类型，上游 `printAttributeWithoutType`）
-fn print_type_and_initial_value(itn: &Interners, ty: Ty, init: &Option<Attribute<'static>>) -> String {
+fn print_type_and_initial_value(itn: &Interners, ty: Ty, init: Option<Attr>) -> String {
     let ty = Printer::type_text(itn, ty);
     match init {
-        Some(a) => format!("{ty} = {}", a.clone().untyped()),
+        Some(a) => format!("{ty} = {}", Printer::attr_untyped(itn, a)),
         None => ty,
     }
 }

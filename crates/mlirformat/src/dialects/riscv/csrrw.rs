@@ -4,12 +4,12 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::csr::Csr;
 use super::reg::{Frm, Gpr};
 use super::zicsr::{Alias, Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// CSRRW：读出旧值写入 rs1
 #[mlir::op(
@@ -63,13 +63,13 @@ impl Csrrw {
 impl<'a> AsmParse<'a> for Csrrw {
     const MNEMONICS: &'static [&'static str] = &["csrrw", "fscsr", "fsrm", "fsflags", "csrw"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
     }
 }
 
 impl AsmPrint for Csrrw {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -77,13 +77,13 @@ impl AsmPrint for Csrrw {
 impl<'a> MCParse<'a> for Csrrw {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
     }
 }
 
 impl MCPrint for Csrrw {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }

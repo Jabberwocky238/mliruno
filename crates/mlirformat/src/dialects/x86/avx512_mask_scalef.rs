@@ -1,20 +1,19 @@
 //! 上游 MLIR x86 方言的 `x86.avx512.mask.scalef`：AVX-512 `vscalefps` / `vscalefpd`（带写掩码）。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use alloc::format;
 use alloc::string::String;
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, PrintError, Reg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, PrintError, Reg};
 use mlircontext::Context;
 
 use super::enc::Rm;
 use super::imm::make_i32;
-use crate::ConstQuery;
-use mlircontext::ApInt;
+use crate::{ApInt, ConstQuery};
 use super::vex::{M0F38, P66, Raw, asm_mask, asm_vreg, decode_exact, evex_pattern, kreg_of, mask_text, vreg_of, vreg_ty};
 use super::vreg::{Elem, Kreg, VecWidth, Vreg};
 
@@ -56,10 +55,10 @@ const CUR_DIRECTION: i64 = 4;
 const WIDTHS: [VecWidth; 3] = [VecWidth::X, VecWidth::Y, VecWidth::Z];
 
 impl MaskScaleFOp {
-    fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str), PrintError> {
-        let (d, dn) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
+    fn raw(&self, ssa: &StaticSingleAssignment<'_>) -> Result<(Raw, &'static str), PrintError> {
+        let (d, dn) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
         let Some(&(_, m, w)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {
-            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 元素类型", ssa.interners().legacy_type(self.dst))));
+            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 元素类型", Printer::type_text(ssa.cfg().interners(), self.dst))));
         };
         if vreg_of(ssa, self.src, OP)?.1 != dn {
             return Err(PrintError::new(format!("{OP}: src 须与结果同一寄存器（合并）")));
@@ -79,21 +78,25 @@ impl MaskScaleFOp {
     }
 
     /// 读到的物理编号建成 op：`src`、`a`、`b`、`k` 读寄存器，`rounding` 建立即数伪 op
-    fn build<'a>(ssa: &mut SsaCfg<'a>, read: &mut impl FnMut(&mut SsaCfg<'a>, u32, mlircontext::Type<'a>) -> ValueId, block: mlircontext::BlockId, d: Vreg, a: Vreg, b: Vreg, k: u8, rc: Option<u8>) -> Self {
-        let src = read(ssa, d.unit(), d.to_type());
-        let a = read(ssa, a.unit(), a.to_type());
-        let b = read(ssa, b.unit(), b.to_type());
+    fn build(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, block: mlircontext::BlockId, d: Vreg, a: Vreg, b: Vreg, k: u8, rc: Option<u8>) -> Self {
+        let ty = d.ty(ssa.cfg().interners());
+        let src = read(ssa, d.unit(), ty);
+        let ty = a.ty(ssa.cfg().interners());
+        let a = read(ssa, a.unit(), ty);
+        let ty = b.ty(ssa.cfg().interners());
+        let b = read(ssa, b.unit(), ty);
         let kr = Kreg { num: Some(k) };
-        let k = read(ssa, kr.unit(), kr.to_type());
+        let ty = kr.ty(ssa.cfg().interners());
+        let k = read(ssa, kr.unit(), ty);
         let rounding = make_i32(ssa, block, rc.map_or(CUR_DIRECTION, |r| 8 + i64::from(r)));
-        Self { src, a, b, k, rounding, dst: ssa.interners().legacy_ty(&d.to_type()), ..Self::default() }
+        Self { src, a, b, k, rounding, dst: d.ty(ssa.cfg().interners()), ..Self::default() }
     }
 }
 
 impl<'a> AsmParse<'a> for MaskScaleFOp {
     const MNEMONICS: &'static [&'static str] = &["vscalefps", "vscalefpd"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let m = p.word()?;
         let Some(&(elem, ..)) = FORMS.iter().find(|f| f.1 == m) else { return p.err("不是 vscalefps / vscalefpd") };
         let d = asm_vreg(p, None)?.of(Some(elem));
@@ -126,9 +129,9 @@ impl<'a> AsmParse<'a> for MaskScaleFOp {
 }
 
 impl AsmPrint for MaskScaleFOp {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (r, m) = self.raw(ssa)?;
-        let (d, dn) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
+        let (d, dn) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
         let Rm::Reg(bn) = r.rm else { unreachable!() };
         let name = |n: u8| Vreg::new(d.width, n).asm_name().unwrap_or_default();
         let rc = if r.b { format!(", {{{}}}", ROUNDING[usize::from(r.l & 3)]) } else { String::new() };
@@ -139,7 +142,7 @@ impl AsmPrint for MaskScaleFOp {
 impl<'a> MCParse<'a> for MaskScaleFOp {
     const MATCH: &'static [(u64, u64)] = &[evex_pattern(M0F38, P66, None, 0x2C, true)];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let (r, n) = decode_exact(p, false, OP)?;
         let elem = if r.w { Elem::F64 } else { Elem::F32 };
         let (width, rc) = if r.b { (Some(VecWidth::Z), Some(r.l)) } else { (WIDTHS.get(usize::from(r.l)).copied(), None) };
@@ -154,7 +157,7 @@ impl<'a> MCParse<'a> for MaskScaleFOp {
 }
 
 impl MCPrint for MaskScaleFOp {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         self.raw(ssa)?.0.emit(out, OP)
     }
 }

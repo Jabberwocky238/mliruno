@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 
-use mlircontext::Type;
+use mlircontext::{Interners, Ty};
 
 use super::reg::{Fpr, Gpr};
 use crate::Reg;
@@ -43,12 +43,12 @@ impl<R: Reg, const OK: u32, const BASE: u32> Default for RegIn<R, OK, BASE> {
 }
 
 impl<R: Reg, const OK: u32, const BASE: u32> Reg for RegIn<R, OK, BASE> {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Self::new(R::from_type(t)?).ok_or(())
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Self::new(R::from_type(itn, t)?).ok_or(())
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.0.to_type()
+    fn ty(self, itn: &Interners) -> Ty {
+        self.0.ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {

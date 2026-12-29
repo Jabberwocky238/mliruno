@@ -17,14 +17,14 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
 
 use super::enc::MemPhys;
 use super::mem::{Disp, Mem};
 use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size, X87};
 use super::sdm::{Arg, Args, Decoded, EncVariant, Ext, Opnd, Rc, Row, Track, choose};
 use super::vreg::{Kreg, Mmx, Tmm, VecWidth, Vreg};
-use crate::{ParseError, PrintError, Reg, SsaCfg};
+use crate::{ParseError, PrintError, Printer, Reg};
 
 /// Op/En 一个位置上的操作数的角色
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +105,11 @@ impl OpWidth {
 }
 
 impl crate::PropValue for OpWidth {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         u8::from_attr(itn, a, spec).ok().and_then(Self::of_bits).ok_or(())
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attr> {
         self.bits().to_attr(itn, spec)
     }
 
@@ -136,45 +136,11 @@ impl crate::PropValue for OpWidth {
     }
 }
 
-/// `Option<OpWidth>` 作属性（比较 / 测试的 `width`）：有值时同 [`OpWidth`]（位数），没有这个属性为 `None`
-impl crate::PropValue for Option<OpWidth> {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
-        match a {
-            None => Ok(None),
-            Some(_) => OpWidth::from_attr(itn, a, spec).map(Some),
-        }
-    }
-
-    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
-        self.and_then(|w| w.to_attr(itn, spec))
-    }
-
-    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
-        OpWidth::parse(p, spec).map(Some)
-    }
-
-    fn print(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> alloc::string::String {
-        self.map_or_else(alloc::string::String::new, |w| w.print(itn, spec))
-    }
-
-    fn present(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> bool {
-        self.is_some()
-    }
-
-    fn absent(_: &mlircontext::Interners, _: &mlircontext::Slot) -> Self {
-        None
-    }
-
-    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> bool {
-        OpWidth::ahead(p, spec)
-    }
-}
-
 /// op 字段收拢后的样子（不用的为缺省）
 #[derive(Debug, Clone, Default)]
 pub(super) struct Vals {
     /// 结果寄存器（`Def` 与 `Tied` 的位置，按顺序）
-    pub(super) defs: Vec<Type<'static>>,
+    pub(super) defs: Vec<Ty>,
     /// 读的寄存器（`Use` 与 `Tied` 的位置，按顺序）
     pub(super) uses: Vec<ValueId>,
     pub(super) mem: Mem,
@@ -206,9 +172,9 @@ pub(super) struct Vals {
 }
 
 /// 寄存器类型的种类与物理编号
-fn class_of(t: &Type<'_>, op: &str) -> Result<(Opnd, u8), PrintError> {
+fn class_of(itn: &Interners, t: Ty, op: &str) -> Result<(Opnd, u8), PrintError> {
     let phys = |n: Option<u8>| n.ok_or_else(|| PrintError::new(format!("{op}: 还是虚拟寄存器")));
-    if let Ok(v) = Vreg::from_type(t) {
+    if let Ok(v) = Vreg::from_type(itn, t) {
         let l = match v.width {
             VecWidth::X => 0,
             VecWidth::Y => 1,
@@ -216,26 +182,26 @@ fn class_of(t: &Type<'_>, op: &str) -> Result<(Opnd, u8), PrintError> {
         };
         return Ok((Opnd::V(l), phys(v.num)?));
     }
-    if let Ok(k) = Kreg::from_type(t) {
+    if let Ok(k) = Kreg::from_type(itn, t) {
         return Ok((Opnd::K, phys(k.num)?));
     }
-    if let Ok(m) = Mmx::from_type(t) {
+    if let Ok(m) = Mmx::from_type(itn, t) {
         return Ok((Opnd::MM, phys(m.num)?));
     }
-    if let Ok(m) = Tmm::from_type(t) {
+    if let Ok(m) = Tmm::from_type(itn, t) {
         return Ok((Opnd::T, phys(m.num)?));
     }
-    if X87::from_type(t).is_ok() {
+    if X87::from_type(itn, t).is_ok() {
         return Ok((Opnd::X87, 0));
     }
-    if let Ok(g) = Gpr::from_type(t) {
+    if let Ok(g) = Gpr::from_type(itn, t) {
         return Ok((Opnd::R(g.size.bits() as u8), phys(g.num)?));
     }
-    Err(PrintError::new(format!("{op}: 类型 {t} 不是寄存器")))
+    Err(PrintError::new(format!("{op}: 类型 {} 不是寄存器", Printer::type_text(itn, t))))
 }
 
 /// 种类、编号对应的寄存器类型与单元
-fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
+fn reg_of(itn: &Interners, c: Opnd, n: u8) -> Option<(Ty, u32)> {
     match c {
         Opnd::V(l) => {
             let w = match l {
@@ -245,24 +211,24 @@ fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
                 _ => return None,
             };
             let v = Vreg::new(w, n);
-            Some((v.to_type(), v.unit()))
+            Some((v.ty(itn), v.unit()))
         }
         Opnd::K => {
             let k = Kreg { num: Some(n) };
-            Some((k.to_type(), k.unit()))
+            Some((k.ty(itn), k.unit()))
         }
         Opnd::MM => {
             let m = Mmx { num: Some(n) };
-            Some((m.to_type(), m.unit()))
+            Some((m.ty(itn), m.unit()))
         }
         Opnd::T => {
             let m = Tmm::new(n, None);
-            Some((m.to_type(), m.unit()))
+            Some((m.ty(itn), m.unit()))
         }
-        Opnd::X87 => Some((X87.to_type(), X87.unit())),
+        Opnd::X87 => Some((X87.ty(itn), X87.unit())),
         Opnd::R(b) => {
             let g = Gpr::new(Size::from_bits(i64::from(b))?, n);
-            Some((g.to_type(), g.unit()))
+            Some((g.ty(itn), g.unit()))
         }
         _ => None,
     }
@@ -277,10 +243,11 @@ fn same_reg(a: (Opnd, u8), b: (Opnd, u8)) -> bool {
 }
 
 /// 字段换成按 Op/En 排的物理操作数
-pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op: &str) -> Result<Args, PrintError> {
+pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &StaticSingleAssignment<'_>, op: &str) -> Result<Args, PrintError> {
+    let itn = ssa.cfg().interners();
     if flags.read {
         match v.uses.last() {
-            Some(f) if Eflags::from_type(ssa.value(*f).ty()).is_ok() => {}
+            Some(f) if Eflags::from_type(itn, ssa.value(*f).ty()).is_ok() => {}
             _ => return Err(PrintError::new(format!("{op}: 最后一个读的寄存器应为 !x86.eflags"))),
         }
     }
@@ -296,11 +263,11 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
         }
         let (c, x) = match role {
             Role::Def => {
-                let (c, n) = class_of(defs.next().ok_or_else(missing)?, op)?;
+                let (c, n) = class_of(itn, *defs.next().ok_or_else(missing)?, op)?;
                 (c, Arg::Reg(n))
             }
             Role::Use => {
-                let (c, n) = class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?;
+                let (c, n) = class_of(itn, ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?;
                 // 指定了宽度：通用寄存器按这个宽度读（读 Q 型值的低位）
                 let c = match (c, v.width) {
                     (Opnd::R(_), Some(w)) => Opnd::R(w.bits()),
@@ -309,15 +276,15 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
                 (c, Arg::Reg(n))
             }
             Role::KPair => {
-                let (a, b) = (class_of(defs.next().ok_or_else(missing)?, op)?, class_of(defs.next().ok_or_else(missing)?, op)?);
+                let (a, b) = (class_of(itn, *defs.next().ok_or_else(missing)?, op)?, class_of(itn, *defs.next().ok_or_else(missing)?, op)?);
                 match (a, b) {
                     ((Opnd::K, n), (Opnd::K, m)) if n % 2 == 0 && m == n + 1 => (Opnd::K, Arg::Reg(n)),
                     _ => return Err(PrintError::new(format!("{op}: 结果须是一对掩码寄存器 k2n、k2n+1"))),
                 }
             }
             Role::Tied => {
-                let (c, n) = class_of(defs.next().ok_or_else(missing)?, op)?;
-                if !same_reg(class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?, (c, n)) {
+                let (c, n) = class_of(itn, *defs.next().ok_or_else(missing)?, op)?;
+                if !same_reg(class_of(itn, ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?, (c, n)) {
                     return Err(PrintError::new(format!("{op}: 又读又写的操作数，读写须是同一寄存器")));
                 }
                 (c, Arg::Reg(n))
@@ -339,28 +306,28 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
         ops.push(x);
     }
     for f in flags.uses {
-        if !same_reg(class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?, *f) {
+        if !same_reg(class_of(itn, ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?, *f) {
             return Err(PrintError::new(format!("{op}: 隐式读的寄存器不对")));
         }
     }
     for f in flags.defs {
-        if class_of(defs.next().ok_or_else(missing)?, op)? != *f {
+        if class_of(itn, *defs.next().ok_or_else(missing)?, op)? != *f {
             return Err(PrintError::new(format!("{op}: 隐式写的寄存器不对")));
         }
     }
     let mask = match v.mask {
-        Some(k) => match class_of(ssa.value(k).ty(), op)? {
+        Some(k) => match class_of(itn, ssa.value(k).ty(), op)? {
             (Opnd::K, n) if n != 0 => n,
             _ => return Err(PrintError::new(format!("{op}: 写掩码须是 k1..k7"))),
         },
         None => 0,
     };
-    if flags.kwb && (mask == 0 || v.defs.last().map(|t| class_of(t, op)).transpose()? != Some((Opnd::K, mask))) {
+    if flags.kwb && (mask == 0 || v.defs.last().map(|&t| class_of(itn, t, op)).transpose()? != Some((Opnd::K, mask))) {
         return Err(PrintError::new(format!("{op}: 须带写掩码，改写后的掩码（最后一个结果）须是同一寄存器")));
     }
     if let Some(m) = v.merge {
         // 旧值可能是同一寄存器另一位宽的
-        let same = roles.first() == Some(&Role::Def) && v.defs.first().is_some_and(|d| matches!((class_of(d, op), class_of(ssa.value(m).ty(), op)), (Ok(a), Ok(b)) if same_reg(a, b)));
+        let same = roles.first() == Some(&Role::Def) && v.defs.first().is_some_and(|&d| matches!((class_of(itn, d, op), class_of(itn, ssa.value(m).ty(), op)), (Ok(a), Ok(b)) if same_reg(a, b)));
         if !same || mask == 0 || v.zero {
             return Err(PrintError::new(format!("{op}: merge 只用于合并掩码，且须是目的寄存器")));
         }
@@ -369,7 +336,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
 }
 
 /// 读到的操作数建成字段：读寄存器（合并掩码时另读目的寄存器的旧值）、登记写入
-pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track, op: &str) -> Result<Vals, ParseError> {
+pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, ssa: &mut StaticSingleAssignment<'_>, p: &mut impl Track, op: &str) -> Result<Vals, ParseError> {
     // 内存没写宽度：隐式读的栈指针须是模式的栈宽
     if d.stack != 0 && flags.uses.iter().any(|(c, n)| *n == 4 && matches!(c, Opnd::R(w) if *w != d.stack)) {
         return p.fail(format!("{op}: 内存没写宽度，按模式取 {} 位的", d.stack));
@@ -380,9 +347,9 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
         let (c, x) = (d.ext.cls.get(i).copied(), d.ops.get(i));
         match (role, x, c) {
             (Role::Def | Role::Use | Role::Tied, Some(Arg::Reg(n)), Some(c)) => {
-                let Some((ty, unit)) = reg_of(c, *n) else { return p.fail(format!("{op}: 第 {} 个操作数不是寄存器", i + 1)) };
+                let Some((ty, unit)) = reg_of(ssa.cfg().interners(), c, *n) else { return p.fail(format!("{op}: 第 {} 个操作数不是寄存器", i + 1)) };
                 if *role != Role::Def {
-                    v.uses.push(p.read_reg(ssa, unit, ty.clone()));
+                    v.uses.push(p.read_reg(ssa, unit, ty));
                 }
                 if *role != Role::Use {
                     v.defs.push(ty);
@@ -395,7 +362,7 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
                 }
                 for k in [*n, n + 1] {
                     let k = Kreg { num: Some(k) };
-                    v.defs.push(k.to_type());
+                    v.defs.push(k.ty(ssa.cfg().interners()));
                     written.push(k.unit());
                 }
             }
@@ -422,28 +389,30 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
     }
     if d.ext.mask != 0 {
         let k = Kreg { num: Some(d.ext.mask) };
-        v.mask = Some(p.read_reg(ssa, k.unit(), k.to_type()));
+        let ty = k.ty(ssa.cfg().interners());
+        v.mask = Some(p.read_reg(ssa, k.unit(), ty));
         if !d.ext.zero && roles.first() == Some(&Role::Def)
             && let (Some(Arg::Reg(n)), Some(c)) = (d.ops.first(), d.ext.cls.first())
-            && let Some((ty, unit)) = reg_of(*c, *n)
+            && let Some((ty, unit)) = reg_of(ssa.cfg().interners(), *c, *n)
         {
             v.merge = Some(p.read_reg(ssa, unit, ty));
         }
     }
     for (c, n) in flags.uses {
-        let Some((ty, unit)) = reg_of(*c, *n) else { return p.fail(format!("{op}: 隐式读的寄存器不对")) };
+        let Some((ty, unit)) = reg_of(ssa.cfg().interners(), *c, *n) else { return p.fail(format!("{op}: 隐式读的寄存器不对")) };
         v.uses.push(p.read_reg(ssa, unit, ty));
     }
     for (c, n) in flags.defs {
-        let Some((ty, unit)) = reg_of(*c, *n) else { return p.fail(format!("{op}: 隐式写的寄存器不对")) };
+        let Some((ty, unit)) = reg_of(ssa.cfg().interners(), *c, *n) else { return p.fail(format!("{op}: 隐式写的寄存器不对")) };
         v.defs.push(ty);
         written.push(unit);
     }
     if flags.read {
-        v.uses.push(p.read_reg(ssa, EFLAGS_UNIT, Eflags.to_type()));
+        let ty = Eflags.ty(ssa.cfg().interners());
+        v.uses.push(p.read_reg(ssa, EFLAGS_UNIT, ty));
     }
     if flags.write {
-        v.defs.push(Eflags.to_type());
+        v.defs.push(Eflags.ty(ssa.cfg().interners()));
         written.push(EFLAGS_UNIT);
     }
     if flags.kwb {
@@ -451,7 +420,7 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
             return p.fail(format!("{op}: 须带写掩码"));
         }
         let k = Kreg { num: Some(d.ext.mask) };
-        v.defs.push(k.to_type());
+        v.defs.push(k.ty(ssa.cfg().interners()));
         written.push(k.unit());
     }
     // 内存宽度能由寄存器定（不写宽度时编码取同一行）就不记。比照编码时 [`args`] 给的类：立即数一律是 `Ib`

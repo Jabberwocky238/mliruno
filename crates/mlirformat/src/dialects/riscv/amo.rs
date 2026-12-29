@@ -13,11 +13,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_of, name};
-use super::reg::Gpr;
-use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
+use super::reg::{Gpr, Reg};
+use crate::{AsmCursor, ParseError, PrintError};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -52,7 +52,7 @@ const SUFFIX: [&str; 4] = ["", ".rl", ".aq", ".aqrl"];
 
 impl Form {
     /// 读一条，给出（rs2，rs1，rd，aq，rl）；`lr` 的 rs2 为默认值
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, Gpr, bool, bool), ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, Gpr, bool, bool), ParseError> {
         let m = p.word()?;
         let Some(order) = m.strip_prefix(self.mnemonic).and_then(|s| SUFFIX.iter().position(|x| *x == s)) else {
             return p.err(format!("不是 {}", self.mnemonic));
@@ -70,14 +70,18 @@ impl Form {
         let base = asm_gpr(p)?;
         p.expect(")")?;
         p.end_line()?;
-        let rs2 = data.map_or_else(ValueId::default, |r| p.read_reg(ssa, r.unit(), r.into()));
-        let rs1 = p.read_reg(ssa, base.unit(), base.into());
+        let rs2 = data.map_or_else(ValueId::default, |r| {
+            let ty = r.ty(ssa.cfg().interners());
+            p.read_reg(ssa, r.unit(), ty)
+        });
+        let ty = base.ty(ssa.cfg().interners());
+        let rs1 = p.read_reg(ssa, base.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((rs2, rs1, rd, order & 2 != 0, order & 1 != 0))
     }
 
     /// `rs2`：数据，`lr` 为 `None`
-    pub(super) fn asm_print(&self, rs2: Option<ValueId>, rs1: ValueId, rd: Gpr, aq: bool, rl: bool, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, rs2: Option<ValueId>, rs1: ValueId, rd: Gpr, aq: bool, rl: bool, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let suffix = SUFFIX[usize::from(aq) << 1 | usize::from(rl)];
         let base = name(gpr_of(ssa, rs1, self.op)?, self.op)?;
         let rd = name(rd, self.op)?;

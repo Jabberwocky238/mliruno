@@ -2,10 +2,9 @@
 //! `TensorDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Ty, Type, ValueId};
+use mlircontext::{RegionId, Ty, ValueId};
 
-#[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::mlir;
 
 #[mlir::dialect("tensor")]
 pub struct TensorDialect;

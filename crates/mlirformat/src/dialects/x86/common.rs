@@ -2,37 +2,34 @@
 
 use alloc::format;
 
-use mlircontext::{Attribute, NamedAttr, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, Interners, StaticSingleAssignment, Sym, Ty, ValueId};
 
 use super::reg::{Eflags, Gpr, Size};
-use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError, Reg};
 
 /// 整数属性
-pub(super) fn int<'a>(name: &'static str, v: i64) -> NamedAttr<'a> {
-    NamedAttr {
-        name: Str::from(name),
-        value: Some(Attribute::i64(v)),
-    }
+pub(super) fn int(itn: &Interners, name: &str, v: i64) -> (Sym, Attr) {
+    (itn.sym(name), itn.attr(AttrData::int(v.into(), Some(Ty::I64))))
 }
 
 /// 开关属性（只在为真时写）
-pub(super) fn flag<'a>(name: &'static str) -> NamedAttr<'a> {
-    NamedAttr { name: Str::from(name), value: None }
+pub(super) fn flag(itn: &Interners, name: &str) -> (Sym, Attr) {
+    (itn.sym(name), Attr::UNIT)
 }
 
 /// 值 `v` 的通用寄存器（取自它的类型）
-pub(super) fn gpr_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
+pub(super) fn gpr_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
+    Gpr::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
 }
 
 /// 按 `size` 读值 `v` 的通用寄存器：编号取自值的类型，读的位宽由 op 决定
-pub(super) fn gpr_read(ssa: &SsaCfg<'_>, v: ValueId, size: Size, op: &str) -> Result<Gpr, PrintError> {
+pub(super) fn gpr_read(ssa: &StaticSingleAssignment<'_>, v: ValueId, size: Size, op: &str) -> Result<Gpr, PrintError> {
     gpr_of(ssa, v, op).map(|g| g.with(size))
 }
 
 /// 值 `v` 须是条件标志
-pub(super) fn check_flags(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<(), PrintError> {
-    Eflags::try_from(ssa.value(v).ty() as &Type<'_>).map(|_| ()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !x86.eflags")))
+pub(super) fn check_flags(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<(), PrintError> {
+    Eflags::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map(|_| ()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !x86.eflags")))
 }
 
 /// 物理编号；虚拟寄存器报错

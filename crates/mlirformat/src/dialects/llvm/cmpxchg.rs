@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Interners;
+use mlircontext::{Attr, Interners};
 
 #[mlir::op(
     "llvm.cmpxchg",
@@ -13,15 +13,15 @@ pub struct AtomicCmpXchgOp {
     pub val: ValueId,
     pub success_ordering: AtomicOrdering,
     pub failure_ordering: AtomicOrdering,
-    pub syncscope: Option<Attribute<'static>>,
+    pub syncscope: Option<Attr>,
     #[attr(int = "i64")]
-    pub alignment: Option<Attribute<'static>>,
+    pub alignment: Option<Attr>,
     pub weak: bool,
     pub volatile_: bool,
-    pub access_groups: Option<Attribute<'static>>,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub access_groups: Option<Attr>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
     #[dtype(map(val, cmpxchg_result))]
     pub res: Ty,
 }
@@ -57,7 +57,8 @@ fn result_type_inferred() {
     d.add(LlvmDialect::all());
     let ctx = Context::new();
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let ssa = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         assert_eq!(d.print(&ctx, &ssa, true, &crate::test_exec()), generic, "{what} -> generic");
         assert_eq!(d.print(&ctx, &ssa, false, &crate::test_exec()), custom, "{what} -> custom");
     }

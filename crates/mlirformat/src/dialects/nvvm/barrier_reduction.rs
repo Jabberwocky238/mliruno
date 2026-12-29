@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// CTA Barrier Reduction Op
 #[mlir::op(
     "nvvm.barrier.reduction",
@@ -12,11 +14,11 @@ pub struct BarrierReductionOp {
     pub barrier_id: Option<ValueId>,
     #[name = "reductionOp"]
     #[attr(dialect = "nvvm.reduction")]
-    pub reduction_op: Attribute<'static>,
+    pub reduction_op: Attr,
     #[name = "reductionPredicate"]
     #[dtype(is = i32)]
     pub reduction_predicate: ValueId,
     #[attr(default = "true")]
-    pub aligned: Option<Attribute<'static>>,
+    pub aligned: Option<Attr>,
     pub res: Ty,
 }

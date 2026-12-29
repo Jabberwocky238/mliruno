@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.wgmma.mma_async",
     format = "$descriptorA `,` $descriptorB `,` $inouts `,` $shape `,` `D` `[` $typeD `,` $scaleD (`,` $satfinite^)? `]` `,` `A` `[` $typeA `,` $scaleA `,` $layoutA `]` `,` `B` `[` $typeB `,` $scaleB `,` $layoutB `]` attr-dict `:` type($inouts) `->` type($results)",
@@ -14,32 +16,32 @@ pub struct WgmmaMmaAsyncOp {
     #[dtype(is = i64)]
     pub descriptor_b: ValueId,
     #[attr(dialect = "nvvm.shape")]
-    pub shape: Attribute<'static>,
+    pub shape: Attr,
     #[name = "typeA"]
     #[attr(dialect = "nvvm.wgmma_type")]
-    pub type_a: Attribute<'static>,
+    pub type_a: Attr,
     #[name = "typeB"]
     #[attr(dialect = "nvvm.wgmma_type")]
-    pub type_b: Attribute<'static>,
+    pub type_b: Attr,
     #[name = "typeD"]
     #[attr(dialect = "nvvm.wgmma_type")]
-    pub type_d: Attribute<'static>,
+    pub type_d: Attr,
     #[name = "scaleD"]
     #[attr(dialect = "nvvm.wgmma_scale_out")]
-    pub scale_d: Attribute<'static>,
+    pub scale_d: Attr,
     #[name = "scaleA"]
     #[attr(dialect = "nvvm.wgmma_scale_in")]
-    pub scale_a: Attribute<'static>,
+    pub scale_a: Attr,
     #[name = "scaleB"]
     #[attr(dialect = "nvvm.wgmma_scale_in")]
-    pub scale_b: Attribute<'static>,
+    pub scale_b: Attr,
     #[name = "layoutA"]
     #[attr(dialect = "nvvm.mma_layout")]
-    pub layout_a: Attribute<'static>,
+    pub layout_a: Attr,
     #[name = "layoutB"]
     #[attr(dialect = "nvvm.mma_layout")]
-    pub layout_b: Attribute<'static>,
+    pub layout_b: Attr,
     #[attr(dialect = "nvvm.mma_int_overflow")]
-    pub satfinite: Option<Attribute<'static>>,
+    pub satfinite: Option<Attr>,
     pub results: Ty,
 }

@@ -13,14 +13,15 @@ pub struct ModuleOp {
 }
 
 impl<'a> IRParse<'a> for ModuleOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.ws();
         let sym_name = if p.peek() == Some(b'@') { Some(String::from(p.symbol_name()?)) } else { None };
         let (mut attrs, mut sym_visibility) = (Vec::new(), None);
-        for a in p.opt_attributes()? {
-            match (&*a.name, &a.value) {
-                ("sym_visibility", Some(Attribute::Str { lit, .. })) => sym_visibility = Some(String::from(&**lit)),
-                _ => attrs.push(a.into_static()),
+        for (n, a) in p.opt_attributes()? {
+            let itn = p.interners();
+            match (itn.sym_str(n), itn.attr_data(a)) {
+                ("sym_visibility", AttrData::Str { text, .. }) => sym_visibility = Some(String::from(itn.sym_str(*text))),
+                _ => attrs.push((n, a)),
             }
         }
         let body = p.region(ctx, ssa)?;
@@ -32,18 +33,19 @@ impl<'a> IRParse<'a> for ModuleOp {
 }
 
 impl IRPrint for ModuleOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::new();
         if let Some(n) = &self.sym_name {
             out.push(' ');
             out.push_str(&crate::Printer::symbol_text(n));
         }
+        let itn = ssa.cfg().interners();
         let mut attrs = self.attrs.clone();
         if let Some(v) = &self.sym_visibility {
-            attrs.push(mlircontext::NamedAttr::of("sym_visibility", Attribute::Str { lit: v.clone().into(), ty: None }));
-            attrs.sort_by(|a, b| a.name.cmp(&b.name));
+            attrs.push((itn.sym("sym_visibility"), crate::Body::str_attr(itn, v)));
+            attrs.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
         }
-        out.push_str(&p.attributes(&attrs, &[]));
+        out.push_str(&p.attributes(itn, &attrs, &[]));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.body, false));
         out
@@ -53,17 +55,17 @@ impl IRPrint for ModuleOp {
 /// 符号：模块名（可以没有）；没有链接属性，按 `external`
 impl crate::Symbol for ModuleOp {
     #[inline]
-    fn name(&self) -> &str {
+    fn name<'s>(&'s self, _: &'s mlircontext::Interners) -> &'s str {
         self.sym_name.as_deref().unwrap_or("")
     }
 
     #[inline]
-    fn visibility(&self) -> crate::SymbolVisibility {
+    fn visibility(&self, _: &mlircontext::Interners) -> crate::SymbolVisibility {
         crate::SymbolVisibility::from_word(self.sym_visibility.as_deref())
     }
 
     #[inline]
-    fn linkage(&self) -> crate::Linkage {
+    fn linkage(&self, _: &mlircontext::Interners) -> crate::Linkage {
         crate::Linkage::External
     }
 }

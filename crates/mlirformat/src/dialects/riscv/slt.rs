@@ -4,11 +4,11 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::reg::Gpr;
 use super::rtype::{Alias, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, mlir, ParseError, PrintError};
 
 /// SLT：有符号小于则置 1
 #[mlir::op(
@@ -35,13 +35,13 @@ const FORM: Form = Form { op: "riscv.slt", mnemonic: "slt", aliases: &[Alias { r
 impl<'a> AsmParse<'a> for Slt {
     const MNEMONICS: &'static [&'static str] = &["slt", "sltz", "sgtz"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
     }
 }
 
 impl AsmPrint for Slt {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(self.rs1, self.rs2, self.rd, ssa)
     }
 }

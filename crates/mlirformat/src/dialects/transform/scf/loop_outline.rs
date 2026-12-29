@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.loop.outline",
     format = "$target attr-dict `:` functional-type(operands, results)",
@@ -7,7 +9,7 @@ use super::*;
 )]
 pub struct LoopOutlineOp {
     pub target: ValueId,
-    pub func_name: Attribute<'static>,
+    pub func_name: Attr,
     pub function: Ty,
     pub call: Ty,
 }

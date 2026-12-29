@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/moremath",
-    "crates/moremath/macros",
     "crates/mlircontext",
     "crates/mlirformat",
     "crates/mlirformat/macros",
@@ -37,7 +35,6 @@ path = "src/main/uno-ld.rs"
 
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]
-moremath = { version = "=0.2.16", features = ["alloc"] }
 mlircontext = "=0.4.13"
 mlirformat = "=0.16.20"
 mlirpass = "=0.20.26"
@@ -62,8 +59,6 @@ mimalloc = ["dep:mimalloc"]
 # 这些名字在 crates.io 上已有旧版；本地开发时把它们解析到 crates/ 下的新代码。
 # 依赖声明本身仍是版本号，这里只是工作区级别的替换。
 [patch.crates-io]
-moremath = { path = "crates/moremath" }
-moremath-macros = { path = "crates/moremath/macros" }
 mlircontext = { path = "crates/mlircontext" }
 mlirformat = { path = "crates/mlirformat" }
 mlirformat-macros = { path = "crates/mlirformat/macros" }

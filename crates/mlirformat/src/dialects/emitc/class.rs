@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Represents a C++ class definition, encapsulating fields and methods.
 #[mlir::op(
     "emitc.class",
@@ -8,7 +10,7 @@ use super::*;
 )]
 pub struct ClassOp {
     #[attr(symbol)]
-    pub sym_name: Attribute<'static>,
+    pub sym_name: Attr,
     pub final_specifier: bool,
     #[attr(default = "0")]
     pub class_type: Option<ClassType>,

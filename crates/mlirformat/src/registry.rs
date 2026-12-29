@@ -6,57 +6,78 @@
 //!
 //! 查找不分配、不拼字符串：
 //! - 键是 `(方言, op 名)`，完整名字在第一个 `.` 处切开、按哈希查；op 的编号（kind）就是表里的位置编号，建 op 时写进
-//!   `Operation::kind`，打印 / 读写时按下标直接取。
+//!   `Operation` 里，打印 / 读写时按下标直接取。
 //! - 汇编：每个方言一张"助记符 → 候选 op"哈希表。
 //! - 机器码：每个方言一张按固定位分桶的判定表，一个字只比较桶内的几项。
+//!
+//! 行为注册表：键（完整 op 名，或方言名）→ 实现。每种行为一个实例，如 `EffectsTable = Table<dyn effects::Handler>`。
+//!
+//! 用到时才算、只算一次的值，不加锁：并发时各算各的，先挂上的算数，输家释放自己那份（同驻留表建块的做法）。
+//! 注册表随 [`Dialects`](crate::Dialects) 走、可以跨线程共用，所以不能用 `core::cell::OnceCell`。
+//!
+//! 便利宏 `dialect!(Scf)`：给出注册了该方言全部 op 的方言值。
+//!
+//! 各方言在自己的 `mod.rs` 里实现 `XxxDialect::all()`（逐个 `register_op`），本宏只做聚合转调；
+//! `Dialect::default()` 仍是空表（注册哪些 op 由使用者决定）。
+//!
+//! ```ignore
+//! let mut ds = Dialects::new();
+//! ds.add(dialect!(Builtin));
+//! ds.add(dialect!(Scf));
+//! ```
+//!
+//! 分支名是方言结构体去掉 `Dialect` 后缀（`ScfDialect` → `Scf`）。目标方言（`Aarch64` / `Riscv` / `X86`）的
+//! `default()` 本来就带全部 op（含汇编 / 机器码），这里直接给出它；
+//! 要开对应的特性（`dialect-aarch64` / `dialect-riscv` / `dialect-x86`，缺省不开）。
 
 use alloc::boxed::Box;
-use alloc::sync::Arc;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::ptr;
+use core::marker::PhantomData;
+use core::sync::atomic::AtomicPtr;
+use core::sync::atomic::Ordering::{AcqRel, Acquire};
 use std::collections::HashMap;
 
-use mlircontext::{Context, Interners, Op, OpId, Operation, OperationState, Slot, Traits, Type, ValueId};
 use functable::{FnSet, FnSetOf, FnTable, Local};
-use mlircontext::IdMap;
+use mlircontext::{At, Context, IdMap, Interners, Op, OpId, Operation, Slot, StaticSingleAssignment, TraitNameType, Traits, Ty, TypeData, ValueId};
 use smallvec::SmallVec;
 
-use crate::lazy::Lazy;
-use crate::sdm_table::{SdmSrc, SdmTable};
-
-use crate::mem_access::DeadClass;
-use crate::{Access, AsmCursor, AsmParse, MemAccess, MemItem, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, PropsFn, SsaCfg, VerifyMsg};
+use crate::{Access, AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, MemAccess, MemItem, ParseError, PrintError, Printer, PropsFn, VerifyMsg};
+use crate::traits::DeadClass;
+use crate::machine::{SdmSrc, SdmTable};
 
 /// 能注册进方言的 op（IR 文字模式）：`Op + IRParse + IRPrint + IRVerify` 的组合，自动实现，没有方法。
 /// 注册表里存的是它的 [`OpRecord`]。
-pub trait OpUNO<'a>: Op<'a> + IRParse<'a> + IRPrint + IRVerify + MemAccess {}
+pub trait OpUNO<'a>: Op + IRParse<'a> + IRPrint + IRVerify + MemAccess {}
 
-impl<'a, T: Op<'a> + IRParse<'a> + IRPrint + IRVerify + MemAccess> OpUNO<'a> for T {}
+impl<'a, T: Op + IRParse<'a> + IRPrint + IRVerify + MemAccess> OpUNO<'a> for T {}
 
 /// IR 文字读写的函数指针组（为每个 [`OpUNO`] 类型编译期填好）
 #[derive(Clone, Copy)]
 pub struct IrFns {
     /// 经结构体的 [`IRParse`] 读 custom 形式，写回成建 op 所需的状态
-    pub parse: for<'a> fn(&Context, &mut SsaCfg<'a>, &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError>,
+    pub parse: for<'a> fn(&Context, &mut StaticSingleAssignment<'_>, &mut Cursor<'_, 'a>) -> Result<Operation, ParseError>,
     /// 经结构体的 [`IRPrint`] 打印 custom 形式（[`IRPrint::PRINT`]）；`op` 不是此结构体、或不能写成 custom 形式时给 `None`。
     /// 下面四个钩子为 `None` 的 op 不实例化包装，经 [`OpRecord`] 的同名方法调用（`None` 即缺省行为）
-    print: Option<fn(&Operation<'_>, &Context, &SsaCfg<'_>, &Printer<'_>) -> Option<String>>,
+    print: Option<fn(&Operation, &Context, &StaticSingleAssignment<'_>, &Printer<'_>) -> Option<String>>,
     /// 结构体给出的结果名字（[`IRPrint::RESULT_NAMES`]）
-    result_names: Option<fn(&Operation<'_>, &SsaCfg<'_>) -> Vec<Option<String>>>,
+    result_names: Option<fn(&Operation, &StaticSingleAssignment<'_>) -> Vec<Option<String>>>,
     /// 结构体给出的第 `region` 个 region 入口块参数的名字（[`IRPrint::ARG_NAMES`]）
-    arg_names: Option<fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<Option<String>>>,
+    arg_names: Option<fn(&Operation, &StaticSingleAssignment<'_>, usize) -> Vec<Option<String>>>,
     /// 结构体给出的、第 `region` 个 region 入口块参数遮蔽的值（[`IRPrint::SHADOW_ARGS`]）
-    shadow_args: Option<fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<ValueId>>,
+    shadow_args: Option<fn(&Operation, &StaticSingleAssignment<'_>, usize) -> Vec<ValueId>>,
     /// `op` 能否转成结构体（只检查，不重建状态）
-    accepts: fn(&Operation<'_>, &Interners) -> bool,
+    accepts: fn(&Operation, &Interners) -> bool,
     /// 把（临时拼出的）`op` 经结构体读一遍再写回：补齐缺省属性、整理分组；转不成结构体时为 `None`
     /// （能否转成结构体即 `restate(..).is_some()`）
-    pub restate: for<'a> fn(&Operation<'a>, &Interners) -> Option<OperationState<'a>>,
+    pub restate: fn(&Operation, &Interners) -> Option<Operation>,
     /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等），按需构造
-    pub default_state: fn(&Interners) -> OperationState<'static>,
+    pub default_state: fn(&Interners) -> Operation,
     /// op 自己的约束（[`IRVerify::VERIFY`]）；转不成结构体时报属性或类型不合法。没有约束的 op 为 `None`（不实例化包装，
     /// 经 [`OpRecord::verify`] 只查能否转成结构体）
-    verify: Option<fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>>,
+    verify: Option<fn(&Context, &StaticSingleAssignment<'_>, OpId) -> Result<(), VerifyMsg>>,
     /// 读入通用格式时的 property 转换（[`IRVerify::PROPS`]，直接存 op 的函数，不经包装）；不用查的为 `None`
     pub props: Option<PropsFn>,
     /// `traits(..)` 里声明的访存项（[`MemAccess::ITEMS`]，数据，照它直接从 op 读，不经包装）
@@ -64,63 +85,63 @@ pub struct IrFns {
     /// 结果都没人用时能不能删（按 `mem_items` 在编译期归类，见 [`MemItem::dead_class`]）
     mem_dead: DeadClass,
     /// 手写的访存（[`MemAccess::ACCESS`]）；没手写的 op 为 `None`（不实例化包装）
-    mem_access: Option<fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>>,
+    mem_access: Option<fn(&StaticSingleAssignment<'_>, OpId) -> Option<Vec<Access>>>,
 }
 
 impl FnSet for IrFns {
     type Threads = Local;
 }
 
-fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError> {
+fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Operation, ParseError> {
     let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
-    Ok(<T as Op<'a>>::state(&t, ssa.interners()))
+    Ok(t.to_op(ssa.cfg().interners()))
 }
 
-fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
+fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> Option<String> {
     let f = <T as IRPrint>::PRINT?;
-    T::from_op(op, ssa.interners()).ok().map(|t| f(&t, ctx, ssa, p))
+    T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ctx, ssa, p))
 }
 
-fn ir_result_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn ir_result_names<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     let Some(f) = <T as IRPrint>::RESULT_NAMES else { return Vec::new() };
-    T::from_op(op, ssa.interners()).map(|t| f(&t, ssa)).unwrap_or_default()
+    T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa)).unwrap_or_default()
 }
 
-fn ir_arg_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
+fn ir_arg_names<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<Option<String>> {
     let Some(f) = <T as IRPrint>::ARG_NAMES else { return Vec::new() };
-    T::from_op(op, ssa.interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
+    T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
 }
 
-fn ir_shadow_args<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
+fn ir_shadow_args<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<ValueId> {
     let Some(f) = <T as IRPrint>::SHADOW_ARGS else { return Vec::new() };
-    T::from_op(op, ssa.interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
+    T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
 }
 
-fn ir_accepts<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, itn: &Interners) -> bool {
-    T::from_op(op, itn).is_ok()
+fn ir_accepts<T: for<'b> OpUNO<'b>>(op: &Operation, itn: &Interners) -> bool {
+    T::from_op(op, itn).is_some()
 }
 
-fn ir_restate<'a, T: for<'b> OpUNO<'b>>(op: &Operation<'a>, itn: &Interners) -> Option<OperationState<'a>> {
-    <T as Op<'a>>::from_op(op, itn).ok().map(|t| <T as Op<'a>>::state(&t, itn))
+fn ir_restate<T: for<'b> OpUNO<'b>>(op: &Operation, itn: &Interners) -> Option<Operation> {
+    T::from_op(op, itn).map(|t| t.to_op(itn))
 }
 
-fn ir_default_state<T: for<'b> OpUNO<'b>>(itn: &Interners) -> OperationState<'static> {
-    <T as Op<'static>>::state(&T::default(), itn)
+fn ir_default_state<T: for<'b> OpUNO<'b>>(itn: &Interners) -> Operation {
+    T::default().to_op(itn)
 }
 
-fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
-    let o = ssa.op(op);
-    let t = T::from_op(o.data(), ssa.interners()).map_err(|_| invalid_op(o.data()))?;
-    t.ir_verify(ctx, ssa, op)
+fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), VerifyMsg> {
+    let itn = ssa.cfg().interners();
+    let o = ssa.op(op).data();
+    T::from_op(o, itn).ok_or_else(|| invalid_op(itn, o))?.ir_verify(ctx, ssa, op)
 }
 
 /// 转不成结构体时 `verify` 的报错
-fn invalid_op(op: &Operation<'_>) -> VerifyMsg {
-    VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", op.name()))
+fn invalid_op(itn: &Interners, op: &Operation) -> VerifyMsg {
+    VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", itn.sym_str(op.name())))
 }
 
-fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
-    T::from_op(ssa.op(op).data(), ssa.interners()).ok()?.mem_access(ssa, op)
+fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Access>> {
+    T::from_op(ssa.op(op).data(), ssa.cfg().interners())?.mem_access(ssa, op)
 }
 
 impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
@@ -148,9 +169,9 @@ pub struct AsmFns {
     /// 本 op 可能的助记符（含别名）
     pub mnemonics: &'static [&'static str],
     /// 读一条指令，写回成建 op 所需的状态
-    pub parse: for<'a> fn(&Context, &mut SsaCfg<'a>, &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError>,
+    pub parse: fn(&Context, &mut StaticSingleAssignment<'_>, &mut AsmCursor<'_>) -> Result<Operation, ParseError>,
     /// 打印一条指令
-    pub print: fn(&Operation<'_>, &Context, &SsaCfg<'_>, &AsmPrinter) -> Result<String, PrintError>,
+    pub print: fn(&Operation, &Context, &StaticSingleAssignment<'_>, &AsmPrinter) -> Result<String, PrintError>,
 }
 
 impl FnSet for AsmFns {
@@ -158,20 +179,21 @@ impl FnSet for AsmFns {
 }
 
 /// `op` 转不成结构体：IR 不合法
-fn invalid(op: &Operation<'_>) -> PrintError {
-    PrintError::new(alloc::format!("`{}` 的属性或类型不合法", &**op.name()))
+fn invalid(itn: &Interners, op: &Operation) -> PrintError {
+    PrintError::new(alloc::format!("`{}` 的属性或类型不合法", itn.sym_str(op.name())))
 }
 
-fn asm_parse<'a, T: for<'b> Op<'b> + for<'b> AsmParse<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError> {
+fn asm_parse<'a, T: Op + for<'b> AsmParse<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Operation, ParseError> {
     let t = <T as AsmParse<'a>>::asm_parse(ctx, ssa, p)?;
-    Ok(<T as Op<'a>>::state(&t, ssa.interners()))
+    Ok(t.to_op(ssa.cfg().interners()))
 }
 
-fn asm_print<T: for<'b> Op<'b> + AsmPrint>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-    T::from_op(op, ssa.interners()).map_err(|_| invalid(op))?.asm_print(ctx, ssa, p)
+fn asm_print<T: Op + AsmPrint>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+    let itn = ssa.cfg().interners();
+    T::from_op(op, itn).ok_or_else(|| invalid(itn, op))?.asm_print(ctx, ssa, p)
 }
 
-impl<T: for<'b> Op<'b> + for<'b> AsmParse<'b> + AsmPrint> FnSetOf<T> for AsmFns {
+impl<T: Op + for<'b> AsmParse<'b> + AsmPrint> FnSetOf<T> for AsmFns {
     const VTABLE: &'static Self = &Self { mnemonics: <T as AsmParse<'static>>::MNEMONICS, parse: asm_parse::<T>, print: asm_print::<T> };
 }
 
@@ -181,25 +203,26 @@ pub struct McFns {
     /// 匹配模式：`(掩码, 固定位)`，对开头至多 8 字节按小端读成的 `u64`
     pub patterns: &'static [(u64, u64)],
     /// 读一条指令，写回成建 op 所需的状态
-    pub parse: for<'a> fn(&Context, &mut SsaCfg<'a>, &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError>,
+    pub parse: fn(&Context, &mut StaticSingleAssignment<'_>, &mut McCursor<'_>) -> Result<Operation, ParseError>,
     /// 一条指令的字节写进 `out`
-    pub print: fn(&Operation<'_>, &Context, &SsaCfg<'_>, &mut McOut) -> Result<(), PrintError>,
+    pub print: fn(&Operation, &Context, &StaticSingleAssignment<'_>, &mut McOut) -> Result<(), PrintError>,
 }
 
 impl FnSet for McFns {
     type Threads = Local;
 }
 
-fn mc_parse<'a, T: for<'b> Op<'b> + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError> {
+fn mc_parse<'a, T: Op + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Operation, ParseError> {
     let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
-    Ok(<T as Op<'a>>::state(&t, ssa.interners()))
+    Ok(t.to_op(ssa.cfg().interners()))
 }
 
-fn mc_print<T: for<'b> Op<'b> + MCPrint>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-    T::from_op(op, ssa.interners()).map_err(|_| invalid(op))?.mc_print(ctx, ssa, out)
+fn mc_print<T: Op + MCPrint>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    let itn = ssa.cfg().interners();
+    T::from_op(op, itn).ok_or_else(|| invalid(itn, op))?.mc_print(ctx, ssa, out)
 }
 
-impl<T: for<'b> Op<'b> + for<'b> MCParse<'b> + MCPrint> FnSetOf<T> for McFns {
+impl<T: Op + for<'b> MCParse<'b> + MCPrint> FnSetOf<T> for McFns {
     const VTABLE: &'static Self = &Self { patterns: <T as MCParse<'static>>::MATCH, parse: mc_parse::<T>, print: mc_print::<T> };
 }
 
@@ -215,7 +238,7 @@ pub struct OpRecord {
     /// region 内 op 的默认方言（`Op::DEFAULT_DIALECT`）
     pub default_dialect: &'static str,
     /// op 的 trait 名（`Op::TRAITS`）
-    pub traits: &'static [&'static str],
+    pub traits: &'static [&'static TraitNameType],
     /// 槽位表（`Op::SLOTS`）
     pub slots: &'static [Slot],
     /// 有没有 operand / 结果分段属性（`Op::SEGMENTS`）
@@ -231,14 +254,14 @@ impl OpRecord {
     /// 类型 `T` 的记录（编译期算好；注册时取 `const { &OpRecord::of::<T>() }`，在只读数据里，同一类型同一地址）
     pub const fn of<T: for<'b> OpUNO<'b>>() -> Self {
         Self {
-            dialect: <T as Op<'static>>::DIALECT,
-            name: <T as Op<'static>>::NAME,
-            isolated: <T as Op<'static>>::ISOLATED_FROM_ABOVE,
-            default_dialect: <T as Op<'static>>::DEFAULT_DIALECT,
-            traits: <T as Op<'static>>::TRAITS,
-            slots: <T as Op<'static>>::SLOTS,
-            segs: <T as Op<'static>>::SEGMENTS,
-            opcode: <T as Op<'static>>::OPCODE,
+            dialect: <T as Op>::DIALECT,
+            name: <T as Op>::NAME,
+            isolated: <T as Op>::ISOLATED_FROM_ABOVE,
+            default_dialect: <T as Op>::DEFAULT_DIALECT,
+            traits: <T as Op>::TRAITS,
+            slots: <T as Op>::SLOTS,
+            segs: <T as Op>::SEGMENTS,
+            opcode: <T as Op>::OPCODE,
             ir: <IrFns as FnSetOf<T>>::OF,
             type_name: core::any::type_name::<T>,
         }
@@ -254,22 +277,22 @@ impl OpRecord {
     }
 
     /// 原始 `op` 能否转成此 op 结构体
-    pub fn accepts(&self, op: &Operation<'_>, itn: &Interners) -> bool {
+    pub fn accepts(&self, op: &Operation, itn: &Interners) -> bool {
         (self.ir.accepts)(op, itn)
     }
 
     /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
-    pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
-        match self.ir.verify {
-            Some(f) => f(ctx, ssa, op),
-            None if self.accepts(ssa.op(op).data(), ssa.interners()) => Ok(()),
-            None => Err(invalid_op(ssa.op(op).data())),
+    pub fn verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), VerifyMsg> {
+        if let Some(f) = self.ir.verify {
+            return f(ctx, ssa, op);
         }
+        let (itn, o) = (ssa.cfg().interners(), ssa.op(op).data());
+        if self.accepts(o, itn) { Ok(()) } else { Err(invalid_op(itn, o)) }
     }
 
     /// op 声明的访存事实（[`MemAccess`]）：`traits(..)` 里声明的照数据直接从 op 读（不必建结构体），手写的经结构体，
     /// 都没有或转不成结构体时为 `None`
-    pub fn mem_access(&self, ssa: &SsaCfg<'_>, op: OpId, buffer: &dyn Fn(&Type<'_>) -> bool) -> Option<Vec<Access>> {
+    pub fn mem_access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, buffer: &dyn Fn(Ty) -> bool) -> Option<Vec<Access>> {
         if !self.ir.mem_items.is_empty() {
             return MemItem::accesses(self.ir.mem_items, self.slots, ssa, op, buffer);
         }
@@ -278,7 +301,7 @@ impl OpRecord {
 
     /// 声明了访存项的 op 结果都没人用时能不能删（[`MemItem::dead_class`] 定了的直接答，取决于字段的逐个看）；
     /// 没声明（手写或未知）时为 `None`
-    pub fn dead_if_unused(&self, ssa: &SsaCfg<'_>, op: OpId, buffer: &dyn Fn(&Type<'_>) -> bool) -> Option<bool> {
+    pub fn dead_if_unused(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, buffer: &dyn Fn(Ty) -> bool) -> Option<bool> {
         match self.ir.mem_dead {
             _ if self.ir.mem_items.is_empty() => None,
             DeadClass::Yes => Some(true),
@@ -288,27 +311,27 @@ impl OpRecord {
     }
 
     /// 读入通用格式时的 property 转换检查（[`IRVerify::PROPS`]；不用查的为 `Ok`）
-    pub fn props(&self, op: &Operation<'_>, itn: &Interners) -> Result<(), String> {
+    pub fn props(&self, op: &Operation, itn: &Interners) -> Result<(), String> {
         self.ir.props.map_or(Ok(()), |f| f(op, itn))
     }
 
     /// custom 形式的打印（[`IRPrint::PRINT`]）；没有钩子或 `op` 转不成结构体时为 `None`（写通用格式）
-    pub fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
+    pub fn print(&self, op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> Option<String> {
         self.ir.print.and_then(|f| f(op, ctx, ssa, p))
     }
 
     /// custom 形式下结果的名字（[`IRPrint::RESULT_NAMES`]）；没有钩子为空表（用编号）
-    pub fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+    pub fn result_names(&self, op: &Operation, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
         self.ir.result_names.map_or_else(Vec::new, |f| f(op, ssa))
     }
 
     /// 第 `region` 个 region 入口块参数的名字（[`IRPrint::ARG_NAMES`]）；没有钩子为空表（用 `%argN`）
-    pub fn arg_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
+    pub fn arg_names(&self, op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<Option<String>> {
         self.ir.arg_names.map_or_else(Vec::new, |f| f(op, ssa, region))
     }
 
     /// 第 `region` 个 region 入口块参数遮蔽的值（[`IRPrint::SHADOW_ARGS`]）；没有钩子为空表（不遮蔽）
-    pub fn shadow_args(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
+    pub fn shadow_args(&self, op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<ValueId> {
         self.ir.shadow_args.map_or_else(Vec::new, |f| f(op, ssa, region))
     }
 }
@@ -321,7 +344,7 @@ impl core::fmt::Debug for OpRecord {
 
 /// 表里的一项：op 的记录，可选的汇编 / 机器码读写（都是编译期生成的 `&'static` 数据）
 #[derive(Clone, Copy)]
-struct Entry {
+struct OpEntry {
     ir: &'static OpRecord,
     asm: Option<&'static AsmFns>,
     mc: Option<&'static McFns>,
@@ -330,7 +353,7 @@ struct Entry {
 /// 方言已注册的 op：按 op 名（不含方言前缀）索引，保持注册次序。
 #[derive(Default)]
 pub struct OpTable {
-    table: FnTable<&'static str, Entry>,
+    table: FnTable<&'static str, OpEntry>,
     /// 不定长编码的 op 的编码串（[`MCParse::VARLEN`]），按 op 名
     sdm: HashMap<&'static str, SdmSrc>,
 }
@@ -365,7 +388,7 @@ impl OpTable {
     }
 
     /// 改已注册的 `name` 的记录（位置不变）
-    fn update(&mut self, name: &'static str, f: impl FnOnce(&mut Entry)) {
+    fn update(&mut self, name: &'static str, f: impl FnOnce(&mut OpEntry)) {
         assert!(self.table.update(name, f), "op `{name}` 须先 register_op 再登记汇编 / 机器码");
     }
 }
@@ -377,7 +400,7 @@ impl core::fmt::Debug for OpTable {
 }
 
 /// [`Dialect::GENERIC`] 钩子
-pub type GenericFn = fn(&Operation<'_>, &SsaCfg<'_>) -> bool;
+pub type GenericFn = fn(&Operation, &StaticSingleAssignment<'_>) -> bool;
 
 /// 方言：命名空间与它的 op 注册表。op 只能注册到方言里：`dialect.register_op::<AddOp>()`；
 /// 注册后按完整 op 名（`dialect.op`）匹配前缀查找。
@@ -462,7 +485,7 @@ pub trait Dialect {
             let (old, new) = ((old.type_name)(), (r.type_name)());
             assert_eq!(old, new, "op {}.{} 已由另一个类型注册", r.dialect, r.name);
         }
-        self.ops_mut().table.insert(r.name, Entry { ir: r, asm: None, mc: None });
+        self.ops_mut().table.insert(r.name, OpEntry { ir: r, asm: None, mc: None });
         self.ops_mut().sdm.remove(r.name);
     }
 
@@ -473,9 +496,9 @@ pub trait Dialect {
     /// `T` 尚未 [`register_op`](Self::register_op) 时。
     fn register_asm<T>(&mut self)
     where
-        T: for<'a> Op<'a> + for<'a> AsmParse<'a> + AsmPrint,
+        T: Op + for<'a> AsmParse<'a> + AsmPrint,
     {
-        self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.asm = Some(<AsmFns as FnSetOf<T>>::VTABLE));
+        self.ops_mut().update(<T as Op>::NAME, |e| e.asm = Some(<AsmFns as FnSetOf<T>>::VTABLE));
     }
 
     /// 给已注册的 op `T` 加上机器码读写。
@@ -485,11 +508,11 @@ pub trait Dialect {
     /// `T` 尚未 [`register_op`](Self::register_op) 时。
     fn register_mc<T>(&mut self)
     where
-        T: for<'a> Op<'a> + for<'a> MCParse<'a> + MCPrint,
+        T: Op + for<'a> MCParse<'a> + MCPrint,
     {
-        self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.mc = Some(<McFns as FnSetOf<T>>::VTABLE));
+        self.ops_mut().update(<T as Op>::NAME, |e| e.mc = Some(<McFns as FnSetOf<T>>::VTABLE));
         if let Some(src) = <T as MCParse<'_>>::VARLEN {
-            self.ops_mut().sdm.insert(<T as Op<'_>>::NAME, src);
+            self.ops_mut().sdm.insert(<T as Op>::NAME, src);
         }
     }
 
@@ -659,7 +682,7 @@ impl core::fmt::Debug for dyn Fixups {
 #[derive(Default)]
 pub struct Dialects {
     /// 记录，按编号（kind）：下标即编号
-    ops: Vec<Entry>,
+    ops: Vec<OpEntry>,
     /// `(方言, op 名)` → 编号：解析时每个 op 按名字查一次，用哈希（有序表逐层比较字符串，曾占读入的 5%）
     index: IdMap<(&'static str, &'static str), u32>,
     /// 各方言给出的别名规则（属性文字的开头，基础名）
@@ -763,9 +786,8 @@ impl Dialects {
         }))
     }
 
-    /// 各方言给出的别名规则（打印时照此取别名）
     /// 登记一条记录，返回它的编号；同名的已有记录原地替换、编号不变
-    fn insert(ops: &mut Vec<Entry>, index: &mut IdMap<(&'static str, &'static str), u32>, e: Entry) -> u32 {
+    fn insert(ops: &mut Vec<OpEntry>, index: &mut IdMap<(&'static str, &'static str), u32>, e: OpEntry) -> u32 {
         let k = *index.entry((e.ir.dialect, e.ir.name)).or_insert(ops.len() as u32);
         match ops.get_mut(k as usize) {
             Some(old) => *old = e,
@@ -774,13 +796,14 @@ impl Dialects {
         k
     }
 
+    /// 各方言给出的别名规则（打印时照此取别名）
     pub fn aliases(&self) -> &[(&'static str, &'static str)] {
         &self.aliases
     }
 
     /// 值的类型是缓冲区：内建的（[`Access::is_buffer`]），或某个方言登记的（[`Dialect::buffer_types`]）
-    pub fn is_buffer(&self, t: &Type<'_>) -> bool {
-        Access::is_buffer(t) || matches!(t, Type::Extended(e) if self.buffers.contains(&&*e.name))
+    pub fn is_buffer(&self, itn: &Interners, t: Ty) -> bool {
+        Access::is_buffer(itn, t) || matches!(itn.ty_data(t), TypeData::Extended { name, .. } if self.buffers.contains(&itn.sym_str(*name)))
     }
 
     /// 把已登记的每个 op 的 trait 记进 `ctx` 的位图表（按 op 编号）：之后 `ctx.has_trait(op, Traits::X)` 可查
@@ -792,20 +815,21 @@ impl Dialects {
         }
     }
 
-    /// 完整 op 名（`dialect.op`）的编号
     /// 在 `at` 处新建 op `t`（登记的 op 编号按名字查好），返回它。不经 `Rewriter` 改 IR 的 pass（分配后的机器方言 pass 等）建 op 用
-    pub fn create_op<'a, T: Op<'a>>(&self, ssa: &mut SsaCfg<'a>, t: &T, at: crate::At) -> OpId {
-        self.create_state(ssa, alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(ssa.interners()), at)
+    pub fn create_op<T: Op>(&self, ssa: &mut StaticSingleAssignment<'_>, t: &T, at: At) -> OpId {
+        let op = t.to_op(ssa.cfg().interners());
+        self.create_state(ssa, op, at)
     }
 
-    /// 同 [`Dialects::create_op`]，op 由完整名字与状态给出（常量物化等只拿到名字与状态时）
-    pub fn create_state<'a>(&self, ssa: &mut SsaCfg<'a>, name: String, mut st: OperationState<'a>, at: crate::At) -> OpId {
-        st.kind = self.kind_of(&name);
-        let op = ssa.create(name, st);
+    /// 同 [`Dialects::create_op`]，op 由状态给出（带着完整名字；常量物化等只拿到状态时）
+    pub fn create_state(&self, ssa: &mut StaticSingleAssignment<'_>, mut st: Operation, at: At) -> OpId {
+        self.stamp(ssa.cfg().interners(), &mut st);
+        let op = ssa.create(st);
         ssa.op_mut(op).insert(at);
         op
     }
 
+    /// 完整 op 名（`dialect.op`）的编号
     pub fn kind_of(&self, name: &str) -> Option<u32> {
         let (d, n) = split(name)?;
         // 键的 `'static` 借用缩短成查询名字的生命周期（协变），查找时不分配
@@ -828,43 +852,57 @@ impl Dialects {
         self.op(self.kind_of(name)?)
     }
 
+    /// 按名字给 `op` 填上编号（没注册的为 `None`），并登记这个编号的 property 名：`op` 只存 property 的值，名字按编号取，
+    /// 不登记就打印不出、按名字查不到。建 op 之前都要经这里（登记过的只是查一次表）
+    pub(crate) fn stamp(&self, itn: &Interners, op: &mut Operation) {
+        let kind = self.kind_of(itn.sym_str(op.name()));
+        self.stamp_as(itn, op, kind);
+    }
+
+    /// 同 [`stamp`](Self::stamp)，编号已知
+    pub(crate) fn stamp_as(&self, itn: &Interners, op: &mut Operation, kind: Option<u32>) {
+        if let Some((k, r)) = kind.and_then(|k| Some((k, self.op(k)?))) {
+            itn.declare_slots(k, r.slots, r.segs);
+        }
+        op.set_kind(kind);
+    }
+
     /// `op` 的编号：优先用它记下的编号（名字核对一致才用），否则按名字查
-    pub fn kind_of_op(&self, op: &Operation<'_>) -> Option<u32> {
-        let name: &str = op.name();
+    pub fn kind_of_op(&self, itn: &Interners, op: &Operation) -> Option<u32> {
+        let name = itn.sym_str(op.name());
         match op.kind() {
             Some(k) if self.op(k).is_some_and(|r| split(name) == Some((r.dialect, r.name))) => Some(k),
             _ => self.kind_of(name),
         }
     }
 
-    /// `root` 之下没记编号（或记的与名字不符）的 op 补上编号：宿主自己 `ssa.create` 出来、`state.kind` 没填的 op，
+    /// `root` 之下没记编号（或记的与名字不符）的 op 补上编号：宿主自己 `ssa.create` 出来、没填编号的 op，
     /// 不补就查不到 trait（`ctx.has_trait` 按编号查），CSE、trivially dead 之类都会当它是未知 op 跳过
-    pub fn stamp_kinds(&self, ssa: &mut SsaCfg<'_>, root: OpId) {
+    pub fn stamp_kinds(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         for o in ops {
             let data = ssa.op(o).data();
-            let k = self.kind_of_op(data);
-            if k != data.kind() {
-                ssa.op_mut(o).set_kind(k);
+            if self.kind_of_op(ssa.cfg().interners(), data) != data.kind() {
+                ssa.op_mut(o).edit(|d, itn| self.stamp(itn, d));
             }
         }
     }
 
     /// `op` 此刻是否写不成 custom 形式（[`Dialect::GENERIC`]）
-    pub(crate) fn writes_generic(&self, r: &OpRecord, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> bool {
+    pub(crate) fn writes_generic(&self, r: &OpRecord, op: &Operation, ssa: &StaticSingleAssignment<'_>) -> bool {
         !self.generic.is_empty() && self.generic.get(r.dialect).is_some_and(|f| f(op, ssa))
     }
 
     /// `op` 的记录
-    pub fn entry(&self, op: &Operation<'_>) -> Option<&'static OpRecord> {
-        self.op(self.kind_of_op(op)?)
+    pub fn entry(&self, itn: &Interners, op: &Operation) -> Option<&'static OpRecord> {
+        self.op(self.kind_of_op(itn, op)?)
     }
 
     /// 校验 `root` 及其内部各 op 自己的约束（[`IRVerify`]，经记录按名字调到），报第一个不满足的 op 与消息；
     /// 跨 op 的全局约束（支配、符号引用）不在这里
-    pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Result<(), (OpId, VerifyMsg)> {
+    pub fn verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Result<(), (OpId, VerifyMsg)> {
         for op in ssa.op(root).preorder() {
-            if let Some(r) = self.entry(ssa.op(op).data()) {
+            if let Some(r) = self.entry(ssa.cfg().interners(), ssa.op(op).data()) {
                 r.verify(ctx, ssa, op).map_err(|m| (op, m))?;
             }
         }
@@ -873,12 +911,13 @@ impl Dialects {
 
     /// `op` 的访存（SPEC 12.17.1）：`NoMemoryEffect` 为空；声明了访存事实的取声明的；`HasRecursiveMemoryEffects` 再并上
     /// region 里各 op 的（其中有未知的则整体未知）；都不是为 `None`（未知，调用方按什么都可能读写处理）
-    pub fn mem_access(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
+    pub fn mem_access(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Access>> {
         let data = ssa.op(op).data();
         if ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
             return Some(Vec::new());
         }
-        let own = self.entry(data).and_then(|r| r.mem_access(ssa, op, &|t| self.is_buffer(t)));
+        let itn = ssa.cfg().interners();
+        let own = self.entry(itn, data).and_then(|r| r.mem_access(ssa, op, &|t| self.is_buffer(itn, t)));
         if !ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return own;
         }
@@ -895,7 +934,7 @@ impl Dialects {
 
     /// 结果都没人用时 `op` 能不能删（只看访存：`NoMemoryEffect` 能删；声明了访存项的按 [`OpRecord::dead_if_unused`]）；
     /// 要看 region 里的 op（`HasRecursiveMemoryEffects`）、手写或未知的为 `None`，调用方照 [`Self::mem_access`] 判
-    pub fn dead_if_unused(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<bool> {
+    pub fn dead_if_unused(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<bool> {
         let data = ssa.op(op).data();
         if ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
             return Some(true);
@@ -903,7 +942,8 @@ impl Dialects {
         if ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return None;
         }
-        self.entry(data)?.dead_if_unused(ssa, op, &|t| self.is_buffer(t))
+        let itn = ssa.cfg().interners();
+        self.entry(itn, data)?.dead_if_unused(ssa, op, &|t| self.is_buffer(itn, t))
     }
 
     /// 编号 `kind` 的汇编读写
@@ -942,8 +982,8 @@ impl Dialects {
     }
 
     /// op 类型 `T` 已注册
-    pub fn has<T: for<'a> Op<'a>>(&self) -> bool {
-        self.index.contains_key(&(<T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME))
+    pub fn has<T: Op>(&self) -> bool {
+        self.index.contains_key(&(<T as Op>::DIALECT, <T as Op>::NAME))
     }
 
     /// 方言 `ns` 的机器模式（[`Dialect::mode`]；没有这个方言为 0）
@@ -956,12 +996,12 @@ impl Dialects {
         self.machines.iter().filter(|(_, m)| m.mode != 0).map(|(ns, m)| (*ns, m.mode))
     }
 
-    /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）
     /// 方言 `ns` 的 op 所属的机器（插件方言为宿主，见 [`Dialect::machine`]）
     pub fn machine_of<'s>(&'s self, ns: &'s str) -> &'s str {
         self.homes.get(ns).copied().unwrap_or(ns)
     }
 
+    /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）
     pub fn by_mnemonic(&self, ns: &str, m: &str) -> &[u32] {
         self.mnemonics(ns).and_then(|t| t.get(m)).map_or(&[], |v| v.as_slice())
     }
@@ -975,6 +1015,306 @@ impl Dialects {
     pub fn by_word(&self, ns: &str, word: u64) -> impl Iterator<Item = u32> + '_ {
         self.decoder(ns).into_iter().flat_map(move |t| t.candidates(word))
     }
+}
+
+// ---- 行为注册表 ----
+
+/// 一种行为的注册表：每个键可登记多项（按登记顺序）；按 op 查时取第一项
+pub struct Table<H: ?Sized> {
+    by_name: IdMap<String, Entries<H>>,
+}
+
+/// 表项类型 `H` 能为具体 op 类型 `T` 做出一项（`H` 是行为的表项 trait，`T` 实现了该行为）
+pub trait Entry<T> {
+    fn entry() -> Box<Self>;
+}
+
+impl<H: ?Sized> Default for Table<H> {
+    fn default() -> Self {
+        Self { by_name: IdMap::default() }
+    }
+}
+
+impl<H: ?Sized> Table<H> {
+    /// 空表
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记 op `T`（同名的旧登记被替换）
+    pub fn add<T: Op>(&mut self) -> &mut Self
+    where
+        H: Entry<T>,
+    {
+        self.by_name.insert(Typed::<T>::name(), Entries::One(H::entry()));
+        self
+    }
+
+    /// 在键 `key` 下追加一项
+    pub fn push(&mut self, key: String, h: Box<H>) -> &mut Self {
+        self.list_mut(key).push(h);
+        self
+    }
+
+    /// 键 `key` 下的项（要按自己的顺序插入时用）
+    pub fn list_mut(&mut self, key: String) -> &mut Vec<Box<H>> {
+        self.by_name.entry(key).or_insert(Entries::Many(Vec::new())).list_mut()
+    }
+
+    /// 键 `key` 下登记过
+    #[inline]
+    pub fn contains(&self, key: &str) -> bool {
+        self.by_name.contains_key(key)
+    }
+
+    /// 键 `key` 的第一项
+    #[inline]
+    pub fn get(&self, key: &str) -> Option<&H> {
+        self.by_name.get(key).and_then(Entries::first)
+    }
+
+    /// 键 `key` 的全部项
+    #[inline]
+    pub fn all(&self, key: &str) -> &[Box<H>] {
+        self.by_name.get(key).map_or(&[], Entries::all)
+    }
+
+    /// `op` 的第一项（按完整 op 名）
+    #[inline]
+    pub fn handler(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<&H> {
+        self.get(ssa.op(op).name())
+    }
+}
+
+// [`Table`] 一个键下的项：常见的只有一项时不多一层 `Vec` 间接。
+
+/// 一个键下登记的项
+enum Entries<H: ?Sized> {
+    One(Box<H>),
+    Many(Vec<Box<H>>),
+}
+
+impl<H: ?Sized> Entries<H> {
+    /// 第一项
+    #[inline]
+    pub(crate) fn first(&self) -> Option<&H> {
+        match self {
+            Self::One(h) => Some(h),
+            Self::Many(v) => v.first().map(|h| &**h),
+        }
+    }
+
+    /// 全部项
+    #[inline]
+    pub(crate) fn all(&self) -> &[Box<H>] {
+        match self {
+            Self::One(h) => core::slice::from_ref(h),
+            Self::Many(v) => v,
+        }
+    }
+
+    /// 转成可追加的列表
+    pub(crate) fn list_mut(&mut self) -> &mut Vec<Box<H>> {
+        if let Self::One(_) = self {
+            let Self::One(h) = core::mem::replace(self, Self::Many(Vec::new())) else { unreachable!() };
+            *self = Self::Many(alloc::vec![h]);
+        }
+        match self {
+            Self::Many(v) => v,
+            Self::One(_) => unreachable!(),
+        }
+    }
+}
+
+// 表项适配：只记住具体 op 类型 `T`，各行为的表项 trait 为它实现。
+
+/// 注册表里的一项：只记住具体 op 类型 `T`（不占空间）。各行为的表项 trait（`Handler` 等）分别为它实现：
+/// 从 `StaticSingleAssignment` 取出 `T`，再调该行为的方法
+pub struct Typed<T>(core::marker::PhantomData<fn() -> T>);
+
+impl<T: mlircontext::Op> Typed<T> {
+    /// 表项
+    pub fn new() -> Self {
+        Self(core::marker::PhantomData)
+    }
+
+    /// `T` 的完整 op 名（表的键），如 `arith.addi`
+    pub fn name() -> alloc::string::String {
+        [T::DIALECT, ".", T::NAME].concat()
+    }
+}
+
+// ---- 用到时才算的值 ----
+
+/// 用到时才算的值
+pub(crate) struct Lazy<T> {
+    at: AtomicPtr<T>,
+    own: PhantomData<Box<T>>,
+}
+
+impl<T> Default for Lazy<T> {
+    fn default() -> Self {
+        Self { at: AtomicPtr::new(ptr::null_mut()), own: PhantomData }
+    }
+}
+
+impl<T: Send + Sync> Lazy<T> {
+    /// 已经算好的值
+    pub(crate) fn get(&self) -> Option<&T> {
+        // SAFETY: 不为空时是 [`Lazy::get_or`] 由 `Box` 转来、写好才发布的，只在 `drop`（独占）时释放
+        unsafe { self.at.load(Acquire).as_ref() }
+    }
+
+    /// 取值，还没有就用 `f` 算
+    pub(crate) fn get_or(&self, f: impl FnOnce() -> T) -> &T {
+        if let Some(v) = self.get() {
+            return v;
+        }
+        let fresh = Box::into_raw(Box::new(f()));
+        match self.at.compare_exchange(ptr::null_mut(), fresh, AcqRel, Acquire) {
+            // SAFETY: 刚发布，同 [`Lazy::get`]
+            Ok(_) => unsafe { &*fresh },
+            Err(won) => {
+                // SAFETY: `fresh` 刚由上面的 `Box` 转来，没有发布出去
+                drop(unsafe { Box::from_raw(fresh) });
+                // SAFETY: `won` 是别的线程发布的，同 [`Lazy::get`]
+                unsafe { &*won }
+            }
+        }
+    }
+}
+
+impl<T> Drop for Lazy<T> {
+    fn drop(&mut self) {
+        let p = *self.at.get_mut();
+        if !p.is_null() {
+            // SAFETY: 由 `Box` 转来，这里独占，只释放一次
+            drop(unsafe { Box::from_raw(p) });
+        }
+    }
+}
+
+impl<T> core::fmt::Debug for Lazy<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Lazy")
+    }
+}
+
+// ---- 便利宏 `dialect!` ----
+
+#[macro_export]
+macro_rules! dialect {
+    (Affine) => {
+        $crate::dialects::affine::AffineDialect::all()
+    };
+    (Amdgpu) => {
+        $crate::dialects::amdgpu::AmdgpuDialect::all()
+    };
+    (Arm) => {
+        $crate::dialects::arm::ArmDialect::all()
+    };
+    (Arith) => {
+        $crate::dialects::arith::ArithDialect::all()
+    };
+    (Bufferization) => {
+        $crate::dialects::bufferization::BufferizationDialect::all()
+    };
+    (Builtin) => {
+        $crate::dialects::builtin::BuiltinDialect::all()
+    };
+    (Cf) => {
+        $crate::dialects::cf::CfDialect::all()
+    };
+    (Complex) => {
+        $crate::dialects::complex::ComplexDialect::all()
+    };
+    (Emitc) => {
+        $crate::dialects::emitc::EmitcDialect::all()
+    };
+    (Quant) => {
+        $crate::dialects::quant::QuantDialect::all()
+    };
+    (Mpi) => {
+        $crate::dialects::mpi::MpiDialect::all()
+    };
+    (Shard) => {
+        $crate::dialects::shard::ShardDialect::all()
+    };
+    (Shape) => {
+        $crate::dialects::shape::ShapeDialect::all()
+    };
+    (Async) => {
+        $crate::dialects::async_::AsyncDialect::all()
+    };
+    (Func) => {
+        $crate::dialects::func::FuncDialect::all()
+    };
+    (Gpu) => {
+        $crate::dialects::gpu::GpuDialect::all()
+    };
+    (Index) => {
+        $crate::dialects::index::IndexDialect::all()
+    };
+    (Linalg) => {
+        $crate::dialects::linalg::LinalgDialect::all()
+    };
+    (Llvm) => {
+        $crate::dialects::llvm::LlvmDialect::all()
+    };
+    (MlProgram) => {
+        $crate::dialects::ml_program::MlProgramDialect::all()
+    };
+    (Math) => {
+        $crate::dialects::math::MathDialect::all()
+    };
+    (Memref) => {
+        $crate::dialects::memref::MemrefDialect::all()
+    };
+    (Rocdl) => {
+        $crate::dialects::rocdl::RocdlDialect::all()
+    };
+    (Nvgpu) => {
+        $crate::dialects::nvgpu::NvgpuDialect::all()
+    };
+    (Nvvm) => {
+        $crate::dialects::nvvm::NvvmDialect::all()
+    };
+    (Xevm) => {
+        $crate::dialects::xevm::XevmDialect::all()
+    };
+    (Xegpu) => {
+        $crate::dialects::xegpu::XegpuDialect::all()
+    };
+    (Scf) => {
+        $crate::dialects::scf::ScfDialect::all()
+    };
+    (SparseTensor) => {
+        $crate::dialects::sparse_tensor::SparseTensorDialect::all()
+    };
+    (Tensor) => {
+        $crate::dialects::tensor::TensorDialect::all()
+    };
+    (Tosa) => {
+        $crate::dialects::tosa::TosaDialect::all()
+    };
+    (Transform) => {
+        $crate::dialects::transform::TransformDialect::all()
+    };
+    (Ub) => {
+        $crate::dialects::ub::UbDialect::all()
+    };
+    (Vector) => {
+        $crate::dialects::vector::VectorDialect::all()
+    };
+    (Aarch64) => {
+        <$crate::dialects::aarch64::Aarch64 as ::core::default::Default>::default()
+    };
+    (Riscv) => {
+        <$crate::dialects::riscv::Riscv as ::core::default::Default>::default()
+    };
+    (X86) => {
+        <$crate::dialects::x86::X86 as ::core::default::Default>::default()
+    };
 }
 
 #[cfg(test)]
@@ -1004,5 +1344,57 @@ mod tests {
         let kept: usize = d.nodes.iter().map(|n| if let Node::Leaf(v) = n { v.len() } else { 0 }).sum();
         assert_eq!(kept, pats.len());
         assert_eq!(Decoder::default().candidates(0).count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod lazy_tests {
+    use super::*;
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    /// 释放时记一次
+    struct Counted<'a>(&'a AtomicUsize, usize);
+
+    impl Drop for Counted<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Relaxed);
+        }
+    }
+
+    #[test]
+    fn computed_once_when_asked() {
+        let drops = AtomicUsize::new(0);
+        let v = Lazy::default();
+        assert!(v.get().is_none());
+        assert_eq!(v.get_or(|| Counted(&drops, 7)).1, 7);
+        assert_eq!(v.get_or(|| unreachable!("已经有了，不再算")).1, 7);
+        assert_eq!(drops.load(Relaxed), 0);
+        drop(v);
+        assert_eq!(drops.load(Relaxed), 1);
+        drop(Lazy::<Counted<'_>>::default());
+        assert_eq!(drops.load(Relaxed), 1);
+    }
+
+    /// 几个线程同时要：都拿到同一份，算了几份就释放几份
+    #[test]
+    fn raced() {
+        for _ in 0..200 {
+            let (made, drops) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let v = Lazy::default();
+            let seen: alloc::vec::Vec<(usize, usize)> = std::thread::scope(|s| {
+                let hs: alloc::vec::Vec<_> = (0..4)
+                    .map(|_| {
+                        s.spawn(|| {
+                            let x: &Counted<'_> = v.get_or(|| Counted(&drops, made.fetch_add(1, Relaxed)));
+                            (ptr::from_ref(x) as usize, x.1)
+                        })
+                    })
+                    .collect();
+                hs.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert!(seen.iter().all(|x| *x == seen[0]), "{seen:?}");
+            drop(v);
+            assert_eq!(made.load(Relaxed), drops.load(Relaxed));
+        }
     }
 }

@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::c_nop::CNop;
 use super::c_addi::CAddi;
@@ -12,12 +12,11 @@ use super::c_li::CLi;
 use super::c_addi16sp::CAddi16sp;
 use super::c_addi4spn::CAddi4spn;
 use super::c_mv::CMv;
-use super::cimm::CImm;
 use super::rvc::Rvc;
 use super::itype::{Fields, Form, Alias};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ImmIn, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// ADDI：加立即数
 #[mlir::op(
@@ -57,13 +56,13 @@ impl Addi {
 impl<'a> AsmParse<'a> for Addi {
     const MNEMONICS: &'static [&'static str] = &["addi", "nop", "li", "mv"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
     }
 }
 
 impl AsmPrint for Addi {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa, p)
     }
 }
@@ -71,22 +70,22 @@ impl AsmPrint for Addi {
 impl<'a> MCParse<'a> for Addi {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
     }
 }
 
 impl MCPrint for Addi {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let mut c = Rvc::new(ctx, ssa, out);
         if let Lo12::Imm(v) = self.imm {
             let (rs1, rd) = (self.rs1, self.rd);
             let (zero, sp) = (c.is(rs1, Gpr::ZERO), c.is(rs1, Gpr::SP));
             if (zero && rd == Gpr::ZERO && v == 0 && c.put(CNop::default()))
-                || c.put(CAddi { rs1, rd: rd.into(), imm: CImm(v), ..Default::default() })
-                || (zero && c.put(CLi { rd: rd.into(), imm: CImm(v), ..Default::default() }))
-                || (sp && rd == Gpr::SP && c.put(CAddi16sp { rs1, rd: rd.into(), imm: CImm(v), ..Default::default() }))
-                || (sp && c.put(CAddi4spn { rs1, rd: rd.into(), imm: CImm(v), ..Default::default() }))
+                || c.put(CAddi { rs1, rd: rd.into(), imm: ImmIn(v), ..Default::default() })
+                || (zero && c.put(CLi { rd: rd.into(), imm: ImmIn(v), ..Default::default() }))
+                || (sp && rd == Gpr::SP && c.put(CAddi16sp { rs1, rd: rd.into(), imm: ImmIn(v), ..Default::default() }))
+                || (sp && c.put(CAddi4spn { rs1, rd: rd.into(), imm: ImmIn(v), ..Default::default() }))
                 || (v == 0 && c.put(CMv { rs2: rs1, rd: rd.into(), ..Default::default() }))
             {
                 return Ok(());
@@ -100,6 +99,7 @@ impl MCPrint for Addi {
 mod tests {
     use crate::dialects::riscv::test_util::{check_asm_mc, check_rvc, rejects_asm};
     use super::*;
+    use mlircontext::ControlFlowGraph;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m -show-encoding
     #[test]
@@ -124,8 +124,9 @@ mod tests {
     #[test]
     fn compressed_mv() {
         let ctx = Context::new();
-        let mut ssa = SsaCfg::new(&ctx);
-        let top = ssa.top();
+        let mut cfg = ControlFlowGraph::new(&ctx);
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        let top = ssa.cfg().top();
         let t = Addi::asm_parse(&ctx, &mut ssa, &mut AsmCursor::new("addi a0, a1, 0", top)).unwrap();
         assert_eq!(crate::dialects::riscv::test_util::mc_c(&t, &ctx, &ssa).unwrap(), [0x2E, 0x85]);
     }

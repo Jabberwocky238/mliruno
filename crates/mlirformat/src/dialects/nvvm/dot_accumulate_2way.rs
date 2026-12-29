@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Two-way 16-bit to 8-bit dot product-accumulate instruction
 #[mlir::op(
     "nvvm.dot.accumulate.2way",
@@ -9,13 +11,13 @@ use super::*;
 pub struct DotAccumulate2WayOp {
     pub a: ValueId,
     #[attr(dialect = "nvvm.dot_accumulate_type")]
-    pub a_type: Attribute<'static>,
+    pub a_type: Attr,
     pub b: ValueId,
     #[attr(dialect = "nvvm.dot_accumulate_type")]
-    pub b_type: Attribute<'static>,
+    pub b_type: Attr,
     #[dtype(is = i32)]
     pub c: ValueId,
-    pub b_hi: Attribute<'static>,
+    pub b_hi: Attr,
     #[dtype(is = i32)]
     pub res: Ty,
 }

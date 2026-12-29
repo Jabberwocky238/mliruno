@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// All-slice over a device grid.
 #[mlir::op(
     "shard.all_slice",
@@ -8,16 +10,16 @@ use super::*;
     traits(Pure, AnyTypeOf<AnyNon0RankedTensor>(input, result), SameOperandsAndResultElementType)
 )]
 pub struct AllSliceOp {
-    pub grid: Attribute<'static>,
+    pub grid: Attr,
     #[attr(dense = "i16", default = "array<i16>")]
-    pub grid_axes: Option<Attribute<'static>>,
+    pub grid_axes: Option<Attr>,
     pub input: ValueId,
     #[attr(int = "index")]
-    pub slice_axis: Attribute<'static>,
+    pub slice_axis: Attr,
     pub result: Ty,
 }
 
 /// MLIR 的 `AllSliceOp::getAsmResultNames`
-fn names(_: &AllSliceOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &AllSliceOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("all_slice"))]
 }

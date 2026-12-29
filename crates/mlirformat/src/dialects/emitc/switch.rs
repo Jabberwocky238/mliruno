@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Switch operation
 ///
 /// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
@@ -10,7 +12,7 @@ use super::*;
 pub struct SwitchOp {
     pub arg: ValueId,
     #[attr(dense = "i64")]
-    pub cases: Attribute<'static>,
+    pub cases: Attr,
     #[name = "defaultRegion"]
     pub default_region: RegionId,
     #[name = "caseRegions"]

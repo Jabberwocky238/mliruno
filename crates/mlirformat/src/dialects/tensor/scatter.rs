@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tensor.scatter",
     asm_name = "scatter",
@@ -11,7 +13,7 @@ pub struct ScatterOp {
     pub dest: ValueId,
     pub indices: ValueId,
     #[attr(dense = "i64")]
-    pub scatter_dims: Attribute<'static>,
+    pub scatter_dims: Attr,
     pub unique: bool,
     pub result: Ty,
 }

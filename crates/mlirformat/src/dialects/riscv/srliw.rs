@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::reg::Gpr;
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// SRLIW：低 32 位逻辑右移立即数
 #[mlir::op(

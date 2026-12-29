@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert vector<4xf32> to packed f8x4 with stochastic rounding (.rs) and satfinite
 #[mlir::op(
     "nvvm.convert.f32x4.to.f8x4",
@@ -11,7 +13,7 @@ pub struct ConvertF32x4ToF8x4Op {
     #[dtype(is = i32)]
     pub rbits: ValueId,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     #[name = "dstTy"]
     #[attr]
     pub dst_ty: Ty,

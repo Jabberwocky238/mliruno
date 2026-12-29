@@ -11,12 +11,12 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, ValueId};
+use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
 use super::reg::{AnyReg, Gpr, Ra};
 use super::symbol::Symbol;
 use super::{Call, Jalr};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// 可能展开的调用
 #[mlir::op(
@@ -59,13 +59,13 @@ impl<'a> AsmParse<'a> for Invoke {
     /// 汇编里读成 `call` / `jalr`
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("riscv.invoke 不从汇编读")
     }
 }
 
 impl AsmPrint for Invoke {
-    fn asm_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
         match as_call(self) {
             Ok(c) => c.asm_print(ctx, ssa, p),
             Err(j) => j.asm_print(ctx, ssa, p),
@@ -77,13 +77,13 @@ impl<'a> MCParse<'a> for Invoke {
     /// 机器码读成 `call` / `jalr`
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("riscv.invoke 不从机器码读")
     }
 }
 
 impl MCPrint for Invoke {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         match as_call(self) {
             Ok(c) => c.mc_print(ctx, ssa, out)?,
             Err(j) => j.mc_print(ctx, ssa, out)?,

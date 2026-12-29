@@ -26,13 +26,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::branch::ldst_lo12;
 use super::common::{asm_data, asm_gpr, data_read, dname, dphys, gpr_read, name, phys};
 use super::reg::{DataKind, DataReg, Gpr, R31};
 use super::symbol::Lo12;
-use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, Reg, Target};
 
 /// 寻址形式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,9 +253,15 @@ impl Form {
     }
 
     /// 读入后登记寄存器：读数据（存数）与 Rn，写 Rt（取数）与回写的 Rn
-    fn regs<'a>(&self, ssa: &mut SsaCfg<'a>, rt: DataReg, rn: Gpr, mut read: impl FnMut(&mut SsaCfg<'a>, u32, Type<'a>) -> ValueId, mut def: impl FnMut(Option<u32>)) -> Fields {
-        let data = if self.store { read(ssa, rt.unit(), rt.into()) } else { ValueId::default() };
-        let n = read(ssa, rn.unit(R31::Sp), rn.into());
+    fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rt: DataReg, rn: Gpr, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, mut def: impl FnMut(Option<u32>)) -> Fields {
+        let data = if self.store {
+            let ty = rt.ty(ssa.cfg().interners());
+            read(ssa, rt.unit(), ty)
+        } else {
+            ValueId::default()
+        };
+        let ty = rn.ty(ssa.cfg().interners());
+        let n = read(ssa, rn.unit(R31::Sp), ty);
         if !self.store {
             def(rt.def_unit());
         }
@@ -272,7 +278,7 @@ impl Form {
         }
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let ur = match self.mode {
             Mode::Offset if m == self.unscaled => true,
@@ -310,13 +316,13 @@ impl Form {
     }
 
     /// （数据寄存器，基址寄存器，变体，编码形式）
-    fn regs_of(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(DataReg, Gpr, Access, Enc), PrintError> {
+    fn regs_of(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<(DataReg, Gpr, Access, Enc), PrintError> {
         let (v, enc) = self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let rt = if self.store { data_read(ssa, f.data, f.kind, self.op)? } else { f.rt };
         Ok((rt, gpr_read(ssa, f.rn, true, self.op)?, v, enc))
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let (rt, rn, _, enc) = self.regs_of(f, ssa)?;
         let t = dname(rt, self.op)?;
         let n = name(rn, R31::Sp, self.op)?;
@@ -331,7 +337,7 @@ impl Form {
         })
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         let Some((v, enc)) = (0..self.patterns()).find_map(|i| {
             let (mask, bits) = self.pattern(i);
@@ -357,7 +363,7 @@ impl Form {
         Ok(Fields { offset: Lo12::Imm(offset), unscaled, ..f })
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (rt, rn, v, enc) = self.regs_of(f, ssa)?;
         let off = f.offset.imm().unwrap_or(0);
         let word = match enc {

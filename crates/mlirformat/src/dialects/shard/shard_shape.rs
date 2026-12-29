@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Get the shard shape for a given process/device.
 #[mlir::op(
     "shard.shard_shape",
@@ -9,16 +11,16 @@ use super::*;
 )]
 pub struct ShardShapeOp {
     #[attr(dense = "i64")]
-    pub dims: Attribute<'static>,
+    pub dims: Attr,
     pub dims_dynamic: Vec<ValueId>,
     pub sharding: ValueId,
     #[attr(dense = "i64")]
-    pub device: Attribute<'static>,
+    pub device: Attr,
     pub device_dynamic: Vec<ValueId>,
     pub result: Vec<Ty>,
 }
 
 /// MLIR 的 `ShardShapeOp::getAsmResultNames`
-fn names(_: &ShardShapeOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &ShardShapeOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("shard_shape"))]
 }

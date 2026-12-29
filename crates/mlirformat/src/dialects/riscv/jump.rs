@@ -22,13 +22,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Interners, ValueId};
+use mlircontext::{BlockId, Interners, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_of, name, phys, rs1_of, rs2_of};
 use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
-use super::reg::Gpr;
+use super::reg::{Gpr, Reg};
 use super::rvc::{self, L_B, L_J};
-use crate::{Constraint, VerifyMsg, AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, Constraint, McCursor, McOut, ParseError, PrintError, Target, VerifyMsg};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +131,7 @@ impl Form {
         matches!(self.kind, Kind::Bcond | Kind::CBcond)
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let mut f = Fields::default();
         match self.kind {
@@ -142,7 +142,8 @@ impl Form {
                 let a = asm_gpr(p)?;
                 p.expect(",")?;
                 f.cond = u8::from(m == "c.bnez");
-                f.rs1 = p.read_reg(ssa, a.unit(), a.into());
+                let ty = a.ty(ssa.cfg().interners());
+                f.rs1 = p.read_reg(ssa, a.unit(), ty);
             }
             Kind::Bcond => {
                 let Some((cond, swap, single)) = parse_mnemonic(m) else { return p.err(format!("不是 {}", self.op)) };
@@ -158,8 +159,10 @@ impl Form {
                     }
                 };
                 f.cond = cond;
-                f.rs1 = p.read_reg(ssa, rs1.unit(), rs1.into());
-                f.rs2 = p.read_reg(ssa, rs2.unit(), rs2.into());
+                let ty = rs1.ty(ssa.cfg().interners());
+                f.rs1 = p.read_reg(ssa, rs1.unit(), ty);
+                let ty = rs2.ty(ssa.cfg().interners());
+                f.rs2 = p.read_reg(ssa, rs2.unit(), ty);
             }
             _ => return p.err(format!("不是 {}", self.op)),
         }
@@ -171,7 +174,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         Ok(match self.kind {
             Kind::Fallthrough => String::new(),
             Kind::J => format!("j {}", pr.label(f.dest)?),
@@ -194,7 +197,7 @@ impl Form {
         })
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let (mask, bits) = self.mask_bits();
         if self.kind == Kind::Fallthrough {
             return p.err("fallthrough 没有编码");
@@ -211,7 +214,8 @@ impl Form {
             } else {
                 f.cond = ((w >> 13) & 1) as u8;
                 let rs1 = Gpr::x(((w >> 7) & 7) as u8 + 8);
-                f.rs1 = p.read_reg(ssa, rs1.unit(), rs1.into());
+                let ty = rs1.ty(ssa.cfg().interners());
+                f.rs1 = p.read_reg(ssa, rs1.unit(), ty);
                 rvc::gather(L_B, w, true)
             };
             f.dest = p.target(ssa, off)?;
@@ -235,8 +239,10 @@ impl Form {
         p.advance(4);
         if self.conditional() {
             let (rs1, rs2) = (rs1_of(w), rs2_of(w));
-            f.rs1 = p.read_reg(ssa, rs1.unit(), rs1.into());
-            f.rs2 = p.read_reg(ssa, rs2.unit(), rs2.into());
+            let ty = rs1.ty(ssa.cfg().interners());
+            f.rs1 = p.read_reg(ssa, rs1.unit(), ty);
+            let ty = rs2.ty(ssa.cfg().interners());
+            f.rs2 = p.read_reg(ssa, rs2.unit(), ty);
         }
         f.dest = p.target(ssa, off)?;
         if self.conditional() {
@@ -245,7 +251,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (_, bits) = self.mask_bits();
         let (word, kind) = match self.kind {
             Kind::Fallthrough => {

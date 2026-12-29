@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Modifies a field of the tensor-map object
 #[mlir::op(
     "nvvm.tensormap.replace",
@@ -8,10 +10,10 @@ use super::*;
 )]
 pub struct TensormapReplaceOp {
     #[attr(dialect = "nvvm<tensormap_field")]
-    pub field: Attribute<'static>,
+    pub field: Attr,
     pub addr: ValueId,
     pub new_value: Option<ValueId>,
     #[attr(int = "i32")]
-    pub ord: Option<Attribute<'static>>,
-    pub new_value_attr: Option<Attribute<'static>>,
+    pub ord: Option<Attr>,
+    pub new_value_attr: Option<Attr>,
 }

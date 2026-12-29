@@ -6,14 +6,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Type, ValueId};
+use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
 
 use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
-use crate::{Cases, AsmCursor, ParseError, PrintError, SsaCfg, Constraint, VerifyMsg};
+use crate::{AsmCursor, Cases, Constraint, ParseError, PrintError, Reg, VerifyMsg};
 
 /// 值 `v` 的通用寄存器（取自它的类型）
-pub(super) fn gpr_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
+pub(super) fn gpr_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
+    Gpr::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
 }
 
 /// 物理编号；虚拟寄存器报错
@@ -27,7 +27,7 @@ pub(super) fn name(g: Gpr, r31: R31, op: &str) -> Result<String, PrintError> {
 }
 
 /// 按 `wide` 读值 `v` 的通用寄存器：编号取自值的类型，读的位宽由 op 决定（SPEC 6.7；同 LLVM 操作数上的子寄存器）
-pub(super) fn gpr_read(ssa: &SsaCfg<'_>, v: ValueId, wide: bool, op: &str) -> Result<Gpr, PrintError> {
+pub(super) fn gpr_read(ssa: &StaticSingleAssignment<'_>, v: ValueId, wide: bool, op: &str) -> Result<Gpr, PrintError> {
     gpr_of(ssa, v, op).map(|g| Gpr { wide, num: g.num })
 }
 
@@ -38,8 +38,8 @@ pub(super) fn asm_gpr(p: &mut AsmCursor<'_>, r31: R31) -> Result<Gpr, ParseError
 }
 
 /// 值 `v` 的浮点 / SIMD 寄存器，按 `size` 读（编号取自值的类型，宽度由 op 决定）
-pub(super) fn fpr_read(ssa: &SsaCfg<'_>, v: ValueId, size: FpSize, op: &str) -> Result<Fpr, PrintError> {
-    Fpr::try_from(ssa.value(v).ty() as &Type<'_>)
+pub(super) fn fpr_read(ssa: &StaticSingleAssignment<'_>, v: ValueId, size: FpSize, op: &str) -> Result<Fpr, PrintError> {
+    Fpr::from_type(ssa.cfg().interners(), ssa.value(v).ty())
         .map(|r| Fpr { size, num: r.num })
         .map_err(|()| PrintError::new(format!("{op}: 操作数不是浮点 / SIMD 寄存器")))
 }
@@ -115,8 +115,8 @@ pub(super) fn asm_imm_width(p: &mut AsmCursor<'_>, wide: bool) -> Result<u64, Pa
 }
 
 /// 值 `v` 的访存数据寄存器，按 `kind` 读（编号取自值的类型，种类须一致，宽度由 op 决定）
-pub(super) fn data_read(ssa: &SsaCfg<'_>, v: ValueId, kind: DataKind, op: &str) -> Result<DataReg, PrintError> {
-    let r = DataReg::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
+pub(super) fn data_read(ssa: &StaticSingleAssignment<'_>, v: ValueId, kind: DataKind, op: &str) -> Result<DataReg, PrintError> {
+    let r = DataReg::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
     if r.kind().is_fp() != kind.is_fp() {
         return Err(PrintError::new(format!("{op}: 数据寄存器的种类（通用 / 浮点）与 op 不符")));
     }
@@ -254,11 +254,11 @@ impl crate::McBits for Cond {
 }
 
 impl crate::PropValue for Cond {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         <u8 as crate::PropValue>::from_attr(itn, a, spec).and_then(|c| if c < 16 { Ok(Self(c)) } else { Err(()) })
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attr> {
         <u8 as crate::PropValue>::to_attr(&self.0, itn, spec)
     }
 
@@ -290,12 +290,13 @@ pub(super) fn cond_name(c: u8) -> &'static str {
 }
 
 /// 读条件标志的当前值（作为 operand）
-pub(super) fn read_nzcv<'a>(ssa: &mut SsaCfg<'a>, read: &mut impl FnMut(&mut SsaCfg<'a>, u32, Type<'a>) -> ValueId) -> ValueId {
-    read(ssa, super::reg::NZCV_UNIT, super::reg::Nzcv.into())
+pub(super) fn read_nzcv(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> ValueId {
+    let ty = super::reg::Nzcv.ty(ssa.cfg().interners());
+    read(ssa, super::reg::NZCV_UNIT, ty)
 }
 
 /// 有几个结果的机器指令打印时不给结果起名（op 宏 `asm_names`），写成 `%1:2 = ..`
-pub(super) fn unnamed<T>(_: &T, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+pub(super) fn unnamed<T>(_: &T, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     Vec::new()
 }
 

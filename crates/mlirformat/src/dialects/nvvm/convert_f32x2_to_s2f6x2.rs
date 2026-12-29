@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert a pair of f32 inputs to S2F6x2
 #[mlir::op(
     "nvvm.convert.f32x2.to.s2f6x2",
@@ -15,6 +17,6 @@ pub struct ConvertF32x2ToS2F6x2Op {
     #[dtype(is = i16)]
     pub scale_factor: Option<ValueId>,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     pub dst: Ty,
 }

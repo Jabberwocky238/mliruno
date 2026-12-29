@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// `affine.dma_wait %tag[%i], %num : memref<..>`：MLIR 的打印不写属性字典
 #[mlir::op(
     "affine.dma_wait",
@@ -7,11 +9,11 @@ use super::*;
 )]
 pub struct DmaWaitOp {
     pub operands: Vec<ValueId>,
-    pub tag_map: Attribute<'static>,
+    pub tag_map: Attr,
 }
 
 impl<'a> IRParse<'a> for DmaWaitOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let tag = p.value(ssa)?;
         let (tag_map, idx) = read_access(p, ssa)?;
         p.expect(",")?;
@@ -29,11 +31,12 @@ impl<'a> IRParse<'a> for DmaWaitOp {
 }
 
 impl IRPrint for DmaWaitOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let n = inputs(&self.tag_map);
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let n = inputs(itn, self.tag_map);
         let vs = &self.operands;
         let (Some(tag), Some(idx), Some(num)) = (vs.first(), vs.get(1..1 + n), vs.get(1 + n)) else { return String::from(" <<invalid affine.dma_wait>>") };
-        format!(" {}{}, {} : {}", p.value(*tag), show_access(p, &self.tag_map, idx), p.value(*num), ssa.value(*tag).ty())
+        format!(" {}{}, {} : {}", p.value(*tag), show_access(p, itn, self.tag_map, idx), p.value(*num), Printer::type_text(itn, ssa.value(*tag).ty()))
     }
 }
 
@@ -41,7 +44,7 @@ impl IRPrint for DmaWaitOp {
 impl crate::MemAccess for DmaWaitOp {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
         Some(self.operands.first().map(|&t| crate::Access::read(t, crate::AccessSize::Whole)).into_iter().collect())
     }
 }

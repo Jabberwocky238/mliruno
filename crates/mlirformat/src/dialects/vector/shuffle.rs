@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Dim, Interners, ShapedKind, TypeData};
+use mlircontext::{Attr, Dim, Interners, ShapedKind, TypeData};
 
 /// `vector.shuffle %v1, %v2 [i, ..] {attrs} : vector<..>, vector<..>`
 ///
@@ -13,7 +13,7 @@ pub struct Shuffle {
     pub v1: ValueId,
     pub v2: ValueId,
     #[attr(dense = "i64")]
-    pub mask: Attribute<'static>,
+    pub mask: Attr,
     pub vector: Ty,
 }
 
@@ -25,7 +25,7 @@ fn result_type(itn: &Interners, v1: Ty, n: usize) -> Option<Ty> {
 }
 
 impl<'a> IRParse<'a> for Shuffle {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = Shuffle { v1: p.value(ssa)?, ..Default::default() };
         p.expect(",")?;
         op.v2 = p.value(ssa)?;
@@ -36,13 +36,13 @@ impl<'a> IRParse<'a> for Shuffle {
             Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
         })?;
         let n = values.len();
-        op.mask = Attribute::DenseArray { ty: Type::int(64), values: values.into_boxed_slice() };
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.mask = ssa.cfg().interners().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() });
+        op.attrs = p.opt_dict()?;
         p.expect(":")?;
         let v1_ty = p.ty()?;
         p.expect(",")?;
         let v2_ty = p.ty()?;
-        let Some(t) = result_type(ssa.interners(), v1_ty, n) else { return p.err("expected vector type") };
+        let Some(t) = result_type(ssa.cfg().interners(), v1_ty, n) else { return p.err("expected vector type") };
         op.vector = t;
         p.typed(ssa, op.v1, v1_ty);
         p.typed(ssa, op.v2, v2_ty);
@@ -51,14 +51,15 @@ impl<'a> IRParse<'a> for Shuffle {
 }
 
 impl IRPrint for Shuffle {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mask: Vec<String> = match &self.mask {
-            Attribute::DenseArray { values, .. } => values.iter().map(|v| format!("{v}")).collect(),
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let mask: Vec<String> = match itn.attr_data(self.mask) {
+            AttrData::DenseArray { values, .. } => values.iter().map(|v| format!("{v}")).collect(),
             _ => Vec::new(),
         };
         let mut out = format!(" {}, {} [{}]", p.value(self.v1), p.value(self.v2), mask.join(", "));
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
-        out.push_str(&format!(" : {}, {}", ssa.value(self.v1).ty(), ssa.value(self.v2).ty()));
+        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
+        out.push_str(&format!(" : {}", Printer::types_text(itn, [ssa.value(self.v1).ty(), ssa.value(self.v2).ty()])));
         out
     }
 }

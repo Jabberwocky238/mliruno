@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.spgemm_work_estimation_or_compute",
     format = "async($asyncToken, $asyncDependencies) `{` $kind `}` $spmatA (`{` $modeA^ `}`)? `,` $spmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $desc `,` $bufferSz `,` $buffer attr-dict `:` $computeType `into` type($buffer)",
@@ -26,14 +28,14 @@ pub struct SpGEMMWorkEstimationOrComputeOp {
     pub buffer: ValueId,
     #[name = "modeA"]
     #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_a: Option<Attribute<'static>>,
+    pub mode_a: Option<Attr>,
     #[name = "modeB"]
     #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_b: Option<Attribute<'static>>,
+    pub mode_b: Option<Attr>,
     #[name = "computeType"]
-    pub compute_type: Attribute<'static>,
+    pub compute_type: Attr,
     #[attr(dialect = "gpu<spgemm_work_estimation_or_compute_kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[name = "bufferSzNew"]
     #[dtype(is = index)]
     pub buffer_sz_new: Ty,

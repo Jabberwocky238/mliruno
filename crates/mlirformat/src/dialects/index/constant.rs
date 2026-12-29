@@ -1,5 +1,9 @@
 use super::*;
 
+use mlircontext::Attr;
+
+use crate::ApInt;
+
 #[mlir::op(
     "index.constant",
     asm_names = names,
@@ -8,22 +12,23 @@ use super::*;
 )]
 pub struct ConstantOp {
     #[attr(int = "index")]
-    pub value: Attribute<'static>,
+    pub value: Attr,
     #[dtype(is = index)]
     pub result: Ty,
 }
 
 /// MLIR 的 `index::ConstantOp::getAsmResultNames`：`%idx<值>`
-fn names(op: &ConstantOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
-    let v = match &op.value {
-        a @ Attribute::Int { .. } => a.int_at(&mlircontext::Type::Index).map_or_else(String::new, |v| v.signed().to_string()),
+fn names(op: &ConstantOp, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+    let itn = ssa.cfg().interners();
+    let v = match itn.attr_data(op.value) {
+        AttrData::Int { .. } | AttrData::WideInt { .. } => ApInt::of_attr(itn, op.value, Ty::INDEX).map_or_else(String::new, |v| v.signed().to_string()),
         _ => String::new(),
     };
     vec![Some(format!("idx{v}"))]
 }
 
-impl crate::ConstantLike<'_> for ConstantOp {
-    fn value(&self) -> &Attribute<'static> {
-        &self.value
+impl crate::ConstantLike for ConstantOp {
+    fn value(&self) -> Attr {
+        self.value
     }
 }

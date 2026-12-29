@@ -21,12 +21,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use mlircontext::{BlockId, Op, ValueId};
+use mlircontext::{BlockId, Op, StaticSingleAssignment, ValueId};
 
 use super::common::{CONDS, check_flags, cond_from, gpr_read};
 use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size};
 use super::sdm::{Arg, Args, Decoded, Rel};
-use crate::{AsmCursor, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, AsmPrinter, McCursor, ParseError, PrintError, Reg};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,7 @@ pub(super) struct Form {
 }
 
 /// 块跳转一族的 op：公共读写（[`JumpInsn::jump_asm_parse`] 等）用到的字段访问器与构造。各 op 自己实现，读的就是它的字段
-pub(super) trait JumpInsn: for<'a> Op<'a> + Default {
+pub(super) trait JumpInsn: Op + Default {
     /// 这个成员的编码形式
     const FORM: Form;
 
@@ -72,7 +72,7 @@ pub(super) trait JumpInsn: for<'a> Op<'a> + Default {
     /// 读到的条件标志 / 计数寄存器、条件码、目标、落空目标建成 op（块参数由建 op 处另填）
     fn build(flags: ValueId, cond: u8, dest: BlockId, fall: BlockId) -> Self;
 
-    fn jump_asm_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn jump_asm_parse<'a>(ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let form = Self::FORM;
         let m = p.word()?;
         let (mut flags, mut cond, mut fall) = (ValueId::default(), 0, BlockId::default());
@@ -81,13 +81,15 @@ pub(super) trait JumpInsn: for<'a> Op<'a> + Default {
             Kind::Jmp if m == "jmp" => {}
             Kind::Jcxz(z) if m == jcxz_name(z) => {
                 let g = Gpr::new(z, 1);
-                flags = p.read_reg(ssa, g.unit(), g.into());
+                let ty = g.ty(ssa.cfg().interners());
+                flags = p.read_reg(ssa, g.unit(), ty);
             }
             Kind::Xbegin if m == "xbegin" => {}
             Kind::Jcc => {
                 let Some(c) = m.strip_prefix('j').and_then(cond_from) else { return p.err(format!("不是 {}", form.op)) };
                 cond = c;
-                flags = p.read_reg(ssa, EFLAGS_UNIT, Eflags.into());
+                let ty = Eflags.ty(ssa.cfg().interners());
+                flags = p.read_reg(ssa, EFLAGS_UNIT, ty);
             }
             _ => return p.err(format!("不是 {}", form.op)),
         }
@@ -112,7 +114,7 @@ pub(super) trait JumpInsn: for<'a> Op<'a> + Default {
         Ok(Self::build(flags, cond, dest, fall))
     }
 
-    fn jump_asm_print(&self, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+    fn jump_asm_print(&self, ssa: &StaticSingleAssignment<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         let form = Self::FORM;
         let short = if form.short { "short " } else { "" };
         Ok(match form.kind {
@@ -131,7 +133,7 @@ pub(super) trait JumpInsn: for<'a> Op<'a> + Default {
     }
 
     /// 字段换成按 Op/En 排的操作数
-    fn jump_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+    fn jump_args(&self, ssa: &StaticSingleAssignment<'_>) -> Result<Args, PrintError> {
         let form = Self::FORM;
         if let Kind::Jcxz(z) = form.kind {
             gpr_read(ssa, self.flags(), z, form.op)?;
@@ -147,18 +149,20 @@ pub(super) trait JumpInsn: for<'a> Op<'a> + Default {
     }
 
     /// 由解码结果建：目标块（位移相对指令末尾）、条件标志
-    fn jump_from_sdm<'a>(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn jump_from_sdm<'a>(d: Decoded, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let form = Self::FORM;
         let [Arg::Rel(Rel::Offset(rel))] = d.ops.as_slice() else { return p.err(format!("不是 {} 的编码", form.op)) };
         let (mut flags, mut cond, mut fall) = (ValueId::default(), 0, BlockId::default());
         match form.kind {
             Kind::Jcc => {
                 cond = d.cc;
-                flags = p.read_reg(ssa, EFLAGS_UNIT, Eflags.into());
+                let ty = Eflags.ty(ssa.cfg().interners());
+                flags = p.read_reg(ssa, EFLAGS_UNIT, ty);
             }
             Kind::Jcxz(z) => {
                 let g = Gpr::new(z, 1);
-                flags = p.read_reg(ssa, g.unit(), g.into());
+                let ty = g.ty(ssa.cfg().interners());
+                flags = p.read_reg(ssa, g.unit(), ty);
             }
             _ => {}
         }

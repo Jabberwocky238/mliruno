@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.global.load.lds",
     format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` $aux attr-dict",
@@ -11,11 +13,11 @@ pub struct GlobalLoadLDSOp {
     #[name = "ldsPtr"]
     pub lds_ptr: ValueId,
     #[attr(int = "i32")]
-    pub size: Attribute<'static>,
+    pub size: Attr,
     #[attr(int = "i32")]
-    pub offset: Attribute<'static>,
+    pub offset: Attr,
     pub aux: CachePolicy,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
 }

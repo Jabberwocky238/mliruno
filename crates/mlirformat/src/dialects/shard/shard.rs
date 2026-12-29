@@ -15,6 +15,6 @@ pub struct ShardOp {
 }
 
 /// MLIR 的 `ShardOp::getAsmResultNames`
-fn names(_: &ShardOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &ShardOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("sharding_annotated"))]
 }

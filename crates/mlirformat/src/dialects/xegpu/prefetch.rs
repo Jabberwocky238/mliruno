@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// prefetches a set of scattered data points to cache
 #[mlir::op(
     "xegpu.prefetch",
@@ -10,12 +12,12 @@ pub struct PrefetchOp {
     pub source: ValueId,
     pub offsets: ValueId,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l1_hint: Option<Attribute<'static>>,
+    pub l1_hint: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l2_hint: Option<Attribute<'static>>,
+    pub l2_hint: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l3_hint: Option<Attribute<'static>>,
+    pub l3_hint: Option<Attr>,
     #[attr(int = "i64")]
-    pub offset_align_byte: Option<Attribute<'static>>,
-    pub layout: Option<Attribute<'static>>,
+    pub offset_align_byte: Option<Attr>,
+    pub layout: Option<Attr>,
 }

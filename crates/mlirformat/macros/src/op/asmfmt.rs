@@ -49,7 +49,10 @@ pub fn track(s: &Schema) -> TokenStream {
         match &f.role {
             Role::Operand { var: Some(r) } if f.arity == Arity::One && s.by_ident(r).is_none() => {
                 let l = reg_local(f);
-                out.extend(quote!(__op.#id = p.read_reg(ssa, #root::Reg::unit(&#l), #root::Reg::to_type(#l));));
+                out.extend(quote! {
+                    let __t = #root::Reg::ty(#l, ssa.cfg().interners());
+                    __op.#id = p.read_reg(ssa, #root::Reg::unit(&#l), __t);
+                });
             }
             // 条件隐式 operand：条件成立才接上寄存器的当前值
             Role::Operand { var: Some(r) } if f.when.is_some() => {
@@ -57,7 +60,8 @@ pub fn track(s: &Schema) -> TokenStream {
                 out.extend(quote! {
                     if #root::ImpliesReg::implies_reg(&__op.#w) {
                         let __d = <#r as ::core::default::Default>::default();
-                        __op.#id = ::core::option::Option::Some(p.read_reg(ssa, #root::Reg::unit(&__d), #root::Reg::to_type(__d)));
+                        let __t = #root::Reg::ty(__d, ssa.cfg().interners());
+                        __op.#id = ::core::option::Option::Some(p.read_reg(ssa, #root::Reg::unit(&__d), __t));
                     }
                 });
             }
@@ -204,7 +208,7 @@ impl Gen<'_> {
                     } else {
                         // 非 bool 锚点同 format：属性不取缺省值时才写出这一组
                         let sp = super::spec(root, f);
-                        quote!(if <#ty as #root::PropValue>::present(&self.#id, ssa.interners(), &#sp) { #body })
+                        quote!(if <#ty as #root::PropValue>::present(&self.#id, ssa.cfg().interners(), &#sp) { #body })
                     }
                 }
                 _ => return Err((self.err)("asmfmt 只能有字面量、`$f` 与可选组".into())),
@@ -309,7 +313,7 @@ pub fn expand(s: &Schema, lit: &LitStr, ties: &[Vec<Item>]) -> syn::Result<Token
             const MNEMONICS: &'static [&'static str] = &[#mnemonic];
 
             #[allow(unused_variables, unused_mut)]
-            fn asm_parse(ctx: &#root::Context, ssa: &mut #root::SsaCfg<'a>, p: &mut #root::AsmCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
+            fn asm_parse(ctx: &#root::Context, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::AsmCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
                 let mut __op = <Self as ::core::default::Default>::default();
                 #locals
                 if p.word()? != #mnemonic {
@@ -326,7 +330,7 @@ pub fn expand(s: &Schema, lit: &LitStr, ties: &[Vec<Item>]) -> syn::Result<Token
 
         impl #root::AsmPrint for #ident {
             #[allow(unused_variables)]
-            fn asm_print(&self, ctx: &#root::Context, ssa: &#root::SsaCfg<'_>, pr: &#root::AsmPrinter) -> ::core::result::Result<::std::string::String, #root::PrintError> {
+            fn asm_print(&self, ctx: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, pr: &#root::AsmPrinter) -> ::core::result::Result<::std::string::String, #root::PrintError> {
                 #locals_print
                 let mut out = ::std::string::String::from(#mnemonic);
                 #print

@@ -41,6 +41,6 @@ pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
         impl #root::MemAccess for #ident {
             const ITEMS: &'static [#root::MemItem] = &[#(#out),*];
         }
-        const _: () = #root::MemItem::check(<#ident as #root::MemAccess>::ITEMS, <#ident as #root::Op<'static>>::SLOTS);
+        const _: () = #root::MemItem::check(<#ident as #root::MemAccess>::ITEMS, <#ident as #root::Op>::SLOTS);
     })
 }

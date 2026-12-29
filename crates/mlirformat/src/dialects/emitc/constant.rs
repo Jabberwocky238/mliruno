@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Constant operation
 ///
 /// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
@@ -8,7 +10,7 @@ use super::*;
     traits(ConstantLike)
 )]
 pub struct ConstantOp {
-    pub value: Attribute<'static>,
+    pub value: Attr,
     pub result: Ty,
 }
 

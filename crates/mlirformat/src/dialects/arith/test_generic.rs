@@ -1,8 +1,8 @@
 //! arith op 的通用语法：inherent 属性写在 `{..}` 里时收进 properties（同 MLIR）
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use crate::dialects::{arith, builtin, func};
-use crate::{Dialects, SsaCfg};
+use crate::Dialects;
 
 fn dialects() -> Dialects {
     let mut d = Dialects::new();
@@ -14,7 +14,8 @@ fn dialects() -> Dialects {
 
 fn print(src: &str, generic: bool) -> String {
     let (ctx, d) = (Context::new(), dialects());
-    let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let ssa = StaticSingleAssignment::new(&mut cfg);
     d.print(&ctx, &ssa, generic, &crate::test_exec())
 }
 

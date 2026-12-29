@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Tcgen05 commit operations
 #[mlir::op(
     "nvvm.tcgen05.commit",
@@ -11,5 +13,5 @@ pub struct Tcgen05CommitOp {
     #[name = "multicastMask"]
     pub multicast_mask: Option<ValueId>,
     #[attr(dialect = "nvvm.cta_group", default = "<CTA_1>")]
-    pub group: Option<Attribute<'static>>,
+    pub group: Option<Attr>,
 }

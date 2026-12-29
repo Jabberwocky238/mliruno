@@ -17,28 +17,28 @@ pub struct GenericAtomicRMWOp {
 }
 
 impl<'a> IRParse<'a> for GenericAtomicRMWOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = GenericAtomicRMWOp { memref: p.value(ssa)?, ..Default::default() };
         p.expect("[")?;
         op.indices = p.list("]", |p| p.value(ssa))?;
         p.expect(":")?;
         let memref_ty = p.ty()?;
-        op.result = crate::Shaped::elem_of(memref_ty, ssa.interners());
+        op.result = crate::Shaped::elem_of(memref_ty, ssa.cfg().interners());
         p.typed(ssa, op.memref, memref_ty);
         for v in &op.indices {
             p.typed(ssa, *v, Ty::INDEX);
         }
         op.atomic_body = p.region(ctx, ssa)?;
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         Ok(op)
     }
 }
 
 impl IRPrint for GenericAtomicRMWOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = format!(" {}[{}] : {} ", p.value(self.memref), p.values(&self.indices), ssa.value(self.memref).ty());
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let mut out = format!(" {}[{}] : {} ", p.value(self.memref), p.values(&self.indices), Printer::type_text(ssa.cfg().interners(), ssa.value(self.memref).ty()));
         out.push_str(&p.region(ctx, ssa, self.atomic_body, true));
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
         out
     }
 }

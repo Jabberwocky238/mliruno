@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Uni-directional proxy fence operation with release semantics
 #[mlir::op(
     "nvvm.fence.proxy.release",
@@ -8,11 +10,11 @@ use super::*;
 )]
 pub struct FenceProxyReleaseOp {
     #[attr(dialect = "nvvm.mem_scope")]
-    pub scope: Attribute<'static>,
+    pub scope: Attr,
     #[name = "fromProxy"]
     #[attr(dialect = "nvvm.proxy_kind", default = "<GENERIC>")]
-    pub from_proxy: Option<Attribute<'static>>,
+    pub from_proxy: Option<Attr>,
     #[name = "toProxy"]
     #[attr(dialect = "nvvm.proxy_kind", default = "<TENSORMAP>")]
-    pub to_proxy: Option<Attribute<'static>>,
+    pub to_proxy: Option<Attr>,
 }

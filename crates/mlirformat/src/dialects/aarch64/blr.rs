@@ -6,12 +6,12 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, Part, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, StaticSingleAssignment, ValueId};
 
 use super::branch_reg::{Fields, Form};
 use super::implicit::Implicit;
 use super::reg::{DataReg, Gpr};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError, Reg};
 
 /// BLR
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,34 +41,34 @@ impl Blr {
     }
 }
 
-impl<'a> Op<'a> for Blr {
+impl Op for Blr {
     const NAME: &str = "blr";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
+    fn to_op(&self, itn: &Interners) -> Operation {
         Implicit::state(FORM.state(&self.fields(), itn), &self.implicit_uses, &self.implicit_defs, itn)
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != FORM.op || !op.successors().is_empty() {
-            return Err(());
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+        if itn.sym_str(op.name()) != FORM.op || !op.successors().is_empty() {
+            return None;
         }
         let Implicit { uses, defs } = Implicit::from_op(op, itn, 1, 1)?;
-        let (&[rn], &[ref lr]) = (op.operand_group(0), &op.result_types()[op.group_range(Part::Results, 0)]) else { return Err(()) };
-        if Gpr::try_from(itn.legacy_type(*lr)) != Ok(LR) {
-            return Err(());
+        let (&[rn], &[lr]) = (op.operand_group(0), op.result_type_group(0)) else { return None };
+        if Gpr::from_type(itn, lr) != Ok(LR) {
+            return None;
         }
-        Ok(Self { rn, implicit_uses: uses, implicit_defs: defs })
+        Some(Self { rn, implicit_uses: uses, implicit_defs: defs })
     }
 }
 
 impl<'a> IRParse<'a> for Blr {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let rn = p.value(ssa)?;
         let uses = Implicit::ir_parse_uses(ssa, p)?;
         let all: Vec<ValueId> = core::iter::once(rn).chain(uses.iter().copied()).collect();
         let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &all, 1)?;
-        if Gpr::try_from(ssa.interners().legacy_type(fixed[0])) != Ok(LR) {
+        if Gpr::from_type(ssa.cfg().interners(), fixed[0]) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
         Ok(Self { rn, implicit_uses: uses, implicit_defs: defs })
@@ -76,9 +76,9 @@ impl<'a> IRParse<'a> for Blr {
 }
 
 impl IRPrint for Blr {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let uses = Implicit::ir_print_uses(&self.implicit_uses, p);
-        let types = Implicit::ir_print_types(ssa, &[self.rn], &self.implicit_uses, &[LR.into()], &self.implicit_defs);
+        let types = Implicit::ir_print_types(ssa, &[self.rn], &self.implicit_uses, &[LR], &self.implicit_defs);
         alloc::format!(" {}{uses}{types}", p.value(self.rn))
     }
 }
@@ -86,13 +86,13 @@ impl IRPrint for Blr {
 impl<'a> AsmParse<'a> for Blr {
     const MNEMONICS: &'static [&'static str] = &["blr"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
     }
 }
 
 impl AsmPrint for Blr {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -100,13 +100,13 @@ impl AsmPrint for Blr {
 impl<'a> MCParse<'a> for Blr {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
     }
 }
 
 impl MCPrint for Blr {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
         Ok(())
     }
@@ -134,7 +134,7 @@ impl crate::IRVerify for Blr {}
 impl crate::MemAccess for Blr {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(super::effects::call())
     }
 }

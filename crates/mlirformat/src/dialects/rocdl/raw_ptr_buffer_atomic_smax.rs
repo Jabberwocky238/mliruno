@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.raw.ptr.buffer.atomic.smax",
     format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($vdata)",
@@ -13,8 +15,8 @@ pub struct RawPtrBufferAtomicSmaxOp {
     #[dtype(is = i32)]
     pub soffset: ValueId,
     pub aux: CachePolicy,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
     pub res: Ty,
 }

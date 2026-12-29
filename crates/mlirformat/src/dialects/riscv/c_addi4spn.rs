@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::{GprC, Sp};
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.ADDI4SPN：sp 加非零立即数（×4）放进 x8–x15，`addi rd', sp, imm`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CAddi4spn {
     #[dtype]
     pub rd: GprC,
     /// 立即数
-    pub imm: CImm<0, 1020, 4, true>,
+    pub imm: ImmIn<0, 1020, 4, true>,
 }
 
 #[cfg(test)]

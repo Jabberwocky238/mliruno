@@ -15,12 +15,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, asm_int, enc_i, gpr_of, imm_i, name, phys, rd_of, rs1_of};
-use super::reg::Gpr;
+use super::reg::{Gpr, Reg};
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError};
 
 /// 别名
 #[derive(Debug, Clone, Copy)]
@@ -65,7 +65,7 @@ impl Form {
         (MASK as u64, self.bits() as u64)
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let (rd, rs1, (imm, pair)) = if m == self.mnemonic {
             let rd = asm_gpr(p)?;
@@ -99,12 +99,13 @@ impl Form {
             }
         };
         p.end_line()?;
-        let v = p.read_reg(ssa, rs1.unit(), rs1.into());
+        let ty = rs1.ty(ssa.cfg().interners());
+        let v = p.read_reg(ssa, rs1.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok(Fields { rs1: v, rd, imm, pair })
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         let rs1 = gpr_of(ssa, f.rs1, self.op)?;
         let rd = name(f.rd, self.op)?;
         if let Some(v) = f.imm.imm() {
@@ -120,19 +121,20 @@ impl Form {
         Ok(format!("{} {rd}, {}, {}", self.mnemonic, name(rs1, self.op)?, f.imm.asm(ssa, pr, f.pair)?))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & MASK != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
         }
         p.advance(4);
         let (rd, rs1, imm) = (rd_of(w), rs1_of(w), Lo12::Imm(imm_i(w)));
-        let v = p.read_reg(ssa, rs1.unit(), rs1.into());
+        let ty = rs1.ty(ssa.cfg().interners());
+        let v = p.read_reg(ssa, rs1.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok(Fields { rs1: v, rd, imm, pair: None })
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let rs1 = gpr_of(ssa, f.rs1, self.op)?;
         let imm = f.imm.field(self.op)?;
         let (rd, rs1) = (phys(f.rd, self.op)?, phys(rs1, self.op)?);

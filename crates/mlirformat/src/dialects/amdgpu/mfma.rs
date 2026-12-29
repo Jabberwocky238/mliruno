@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MLIR wrapper for CDNA mfma instructions
 #[mlir::op(
     "amdgpu.mfma",
@@ -8,13 +10,13 @@ use super::*;
 )]
 pub struct MFMAOp {
     #[attr(int = "i32")]
-    pub m: Attribute<'static>,
+    pub m: Attr,
     #[attr(int = "i32")]
-    pub n: Attribute<'static>,
+    pub n: Attr,
     #[attr(int = "i32")]
-    pub k: Attribute<'static>,
+    pub k: Attr,
     #[attr(int = "i32", default = "1")]
-    pub blocks: Option<Attribute<'static>>,
+    pub blocks: Option<Attr>,
     #[name = "sourceA"]
     pub source_a: ValueId,
     #[name = "sourceB"]
@@ -22,11 +24,11 @@ pub struct MFMAOp {
     #[name = "destC"]
     pub dest_c: ValueId,
     #[attr(int = "i32", default = "0")]
-    pub cbsz: Option<Attribute<'static>>,
+    pub cbsz: Option<Attr>,
     #[attr(int = "i32", default = "0")]
-    pub abid: Option<Attribute<'static>>,
+    pub abid: Option<Attr>,
     #[attr(dialect = "rocdl<mfma_perm_b", default = "none")]
-    pub blgp: Option<Attribute<'static>>,
+    pub blgp: Option<Attr>,
     #[name = "reducePrecision"]
     pub reduce_precision: bool,
     #[name = "negateA"]

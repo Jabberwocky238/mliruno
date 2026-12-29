@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.func.replace_func_signature",
     format = "$function_name `args_interchange` `=` $args_interchange `results_interchange` `=` $results_interchange `at` $module attr-dict `:` functional-type(operands, results)",
@@ -7,11 +9,11 @@ use super::*;
 )]
 pub struct ReplaceFuncSignatureOp {
     pub module: ValueId,
-    pub function_name: Attribute<'static>,
+    pub function_name: Attr,
     #[attr(dense = "i32")]
-    pub args_interchange: Attribute<'static>,
+    pub args_interchange: Attr,
     #[attr(dense = "i32")]
-    pub results_interchange: Attribute<'static>,
+    pub results_interchange: Attr,
     pub adjust_func_calls: bool,
     pub transformed_module: Ty,
     pub transformed_function: Ty,

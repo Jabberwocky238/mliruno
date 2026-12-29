@@ -206,6 +206,8 @@ dependencies = [
 [[package]]
 name = "mlircontext"
 version = "0.4.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b925d726d827de3fcafe47b1bdc6e396228248abbfa0080c37d0627a220b8d3"
 dependencies = [
  "fixedbitset",
  "moremath",
@@ -215,13 +217,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mlircontext"
+version = "0.6.0-stage.3"
+dependencies = [
+ "fixedbitset",
+ "smallvec",
+]
+
+[[package]]
 name = "mlirformat"
 version = "0.16.20"
 dependencies = [
  "functable",
- "mlircontext",
+ "mlircontext 0.6.0-stage.3",
  "mlirformat-macros",
- "moremath",
  "smallvec",
 ]
 
@@ -229,7 +238,6 @@ dependencies = [
 name = "mlirformat-macros"
 version = "0.16.13"
 dependencies = [
- "mlircontext",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -241,7 +249,7 @@ version = "0.20.26"
 dependencies = [
  "functable",
  "libm",
- "mlircontext",
+ "mlircontext 0.4.13",
  "mlirformat",
  "moremath",
  "smallvec",
@@ -253,9 +261,8 @@ name = "mlirtarget"
 version = "0.4.21"
 dependencies = [
  "functable",
- "mlircontext",
+ "mlircontext 0.4.13",
  "mlirformat",
- "moremath",
 ]
 
 [[package]]
@@ -265,16 +272,17 @@ dependencies = [
  "clap",
  "functable",
  "mimalloc",
- "mlircontext",
+ "mlircontext 0.4.13",
  "mlirformat",
  "mlirpass",
  "mlirtarget",
- "moremath",
 ]
 
 [[package]]
 name = "moremath"
 version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b98ab71e919c39efb26f13ef27029a6afccec4822cf2c74cf8792ed75fad8de"
 dependencies = [
  "moremath-macros",
 ]
@@ -282,6 +290,8 @@ dependencies = [
 [[package]]
 name = "moremath-macros"
 version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ad3900286b16fe6c80f688d493158a4aa7e57043ba8284f89d9afa7c1af5cc0"
 dependencies = [
  "proc-macro2",
  "quote",

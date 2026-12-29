@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.fft2d",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -8,8 +10,8 @@ use super::*;
 pub struct Fft2dOp {
     pub input_real: ValueId,
     pub input_imag: ValueId,
-    pub inverse: Attribute<'static>,
-    pub local_bound: Option<Attribute<'static>>,
+    pub inverse: Attr,
+    pub local_bound: Option<Attr>,
     pub output_real: Ty,
     pub output_imag: Ty,
 }

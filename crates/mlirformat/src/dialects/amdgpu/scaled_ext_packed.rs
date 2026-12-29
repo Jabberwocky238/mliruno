@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Extend a vector of packed floating point values
 #[mlir::op(
     "amdgpu.scaled_ext_packed",
@@ -11,6 +13,6 @@ pub struct ScaledExtPackedOp {
     #[dtype(is = f32)]
     pub scale: ValueId,
     #[attr(int = "i32")]
-    pub index: Attribute<'static>,
+    pub index: Attr,
     pub res: Ty,
 }

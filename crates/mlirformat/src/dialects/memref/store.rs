@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "memref.store",
     format = "$value `,` $memref `[` $indices `]` attr-dict `:` type($memref)",
@@ -12,7 +14,7 @@ pub struct StoreOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[attr(default = "false")]
-    pub nontemporal: Option<Attribute<'static>>,
+    pub nontemporal: Option<Attr>,
     #[attr(int = "i64")]
-    pub alignment: Option<Attribute<'static>>,
+    pub alignment: Option<Attr>,
 }

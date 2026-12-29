@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use super::ArmDialect;
 use crate::dialects::builtin::{BuiltinDialect, ModuleOp};
@@ -26,11 +26,13 @@ fn dialects() -> Dialects {
 fn round_trip(text: &str) -> String {
     let ds = dialects();
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, text, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse(&ctx, text, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), text);
     let generic = ds.print(&ctx, &ssa, true, &crate::test_exec());
     {
-        let back = ds.parse(&ctx, &generic, &crate::test_exec()).unwrap();
+        let mut back = ds.parse(&ctx, &generic, &crate::test_exec()).unwrap();
+        let back = StaticSingleAssignment::new(&mut back);
         assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), text);
     }
     generic

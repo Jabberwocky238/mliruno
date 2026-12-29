@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.s.barrier.leave",
     format = "`id` `=` $id attr-dict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct BarrierLeaveOp {
     #[attr(int = "i16")]
-    pub id: Attribute<'static>,
+    pub id: Attr,
 }

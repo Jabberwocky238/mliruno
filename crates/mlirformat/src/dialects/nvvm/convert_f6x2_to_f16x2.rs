@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert a pair of f6 inputs to f16x2
 #[mlir::op(
     "nvvm.convert.f6x2.to.f16x2",
@@ -12,6 +14,6 @@ pub struct ConvertF6x2ToF16x2Op {
     #[attr]
     pub src_type: Ty,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     pub dst: Ty,
 }

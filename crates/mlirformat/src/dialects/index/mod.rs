@@ -1,9 +1,9 @@
 //! index 方言：`index` 类型上的整数运算（位宽由目标决定）。注册哪些 op 由使用者负责：
 //! `IndexDialect::default()` 后逐个 `register_op`。
 
-use mlircontext::{Attribute, Ty, ValueId};
+use mlircontext::{AttrData, StaticSingleAssignment, Ty, ValueId};
 
-use crate::{mlir, SsaCfg};
+use crate::mlir;
 #[allow(unused_imports)]
 use constraints::IndexCastPair;
 

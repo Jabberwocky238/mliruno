@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.insert",
     format = "$valueToStore `,` $dest index_list($dynamic_position, $static_position) attr-dict `:` type($valueToStore) `into` type($dest)",
@@ -12,6 +14,6 @@ pub struct InsertOp {
     #[dtype(is = index)]
     pub dynamic_position: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_position: Attribute<'static>,
+    pub static_position: Attr,
     pub result: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Divide one value by another
 #[mlir::op(
     "nvvm.divf",
@@ -10,12 +12,12 @@ pub struct DivFOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rnd: Option<Attribute<'static>>,
+    pub rnd: Option<Attr>,
     #[attr(default = "false")]
-    pub ftz: Option<Attribute<'static>>,
+    pub ftz: Option<Attr>,
     #[attr(default = "false")]
-    pub approx: Option<Attribute<'static>>,
+    pub approx: Option<Attr>,
     #[attr(default = "false")]
-    pub full: Option<Attribute<'static>>,
+    pub full: Option<Attr>,
     pub res: Ty,
 }

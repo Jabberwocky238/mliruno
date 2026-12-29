@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.reduce_all",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct ReduceAllOp {
     pub input: ValueId,
-    pub axis: Attribute<'static>,
+    pub axis: Attr,
     pub output: Ty,
 }

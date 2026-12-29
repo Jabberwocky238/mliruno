@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target `to` (`padding_sizes` custom<DynamicIndexList>($padding_sizes, $static_padding_sizes)^)? (`pad_to_multiple_of` $pad_to_multiple_of^)? attr-dict `:` functional-type(operands, results)`
@@ -10,10 +12,10 @@ use crate::dialects::transform::syntax;
 pub struct PadTilingInterfaceOp {
     pub target: ValueId,
     #[attr(default = "[]")]
-    pub padding_values: Option<Attribute<'static>>,
+    pub padding_values: Option<Attr>,
     pub padding_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_padding_sizes: Option<Attribute<'static>>,
+    pub static_padding_sizes: Option<Attr>,
     pub pad_to_multiple_of: bool,
     pub padded: Ty,
     pub pad: Ty,
@@ -21,8 +23,8 @@ pub struct PadTilingInterfaceOp {
 
 impl<'a> IRParse<'a> for PadTilingInterfaceOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.structured.pad_tiling_interface", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.structured.pad_tiling_interface", false);
         let target = p.value(ssa)?;
         if !p.eat_kw("to") {
             return p.err("expected `to`");
@@ -32,7 +34,7 @@ impl<'a> IRParse<'a> for PadTilingInterfaceOp {
             sizes = f.index_list(p, ssa, "static_padding_sizes")?;
         }
         if p.eat_kw("pad_to_multiple_of") {
-            f.attr("pad_to_multiple_of", Attribute::Unit);
+            f.attr("pad_to_multiple_of", Attr::UNIT);
         }
         f.operand(target);
         f.operands(&sizes);
@@ -46,23 +48,24 @@ impl IRPrint for PadTilingInterfaceOp {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
         let mut out = format!(" {} to", p.value(self.target));
         if self.static_padding_sizes.is_some() {
-            out.push_str(&format!(" padding_sizes {}", syntax::show_list(p, &self.padding_sizes, self.static_padding_sizes.as_ref())));
+            out.push_str(&format!(" padding_sizes {}", syntax::show_list(p, itn, &self.padding_sizes, self.static_padding_sizes)));
         }
         if self.pad_to_multiple_of {
             out.push_str(" pad_to_multiple_of");
         }
-        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_padding_sizes", "pad_to_multiple_of"], &[("padding_values", "[]")], false));
+        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_padding_sizes", "pad_to_multiple_of"], &[("padding_values", "[]")], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }
 }
 
 impl PadTilingInterfaceOp {
-    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }
 }

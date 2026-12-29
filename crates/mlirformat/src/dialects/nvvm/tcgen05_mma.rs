@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Performs MMA operation on 5th-gen tensor cores
 #[mlir::op(
     "nvvm.tcgen05.mma",
@@ -8,13 +10,13 @@ use super::*;
 )]
 pub struct Tcgen05MMAOp {
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[name = "ctaGroup"]
     #[attr(dialect = "nvvm.cta_group")]
-    pub cta_group: Attribute<'static>,
+    pub cta_group: Attr,
     #[name = "collectorOp"]
     #[attr(dialect = "nvvm.tcgen05_mma_collectorop", default = "<DISCARD>")]
-    pub collector_op: Option<Attribute<'static>>,
+    pub collector_op: Option<Attr>,
     #[name = "aShift"]
     pub a_shift: bool,
     #[name = "matrixD"]

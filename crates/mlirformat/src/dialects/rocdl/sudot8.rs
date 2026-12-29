@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.sudot8",
     format = "$a `,` $b `,` $c attr-dict `:` functional-type(operands, $res)",
@@ -8,14 +10,14 @@ use super::*;
 pub struct Sudot8Op {
     #[name = "signA"]
     #[attr(default = "false")]
-    pub sign_a: Option<Attribute<'static>>,
+    pub sign_a: Option<Attr>,
     pub a: ValueId,
     #[name = "signB"]
     #[attr(default = "false")]
-    pub sign_b: Option<Attribute<'static>>,
+    pub sign_b: Option<Attr>,
     pub b: ValueId,
     pub c: ValueId,
     #[attr(default = "false")]
-    pub clamp: Option<Attribute<'static>>,
+    pub clamp: Option<Attr>,
     pub res: Ty,
 }

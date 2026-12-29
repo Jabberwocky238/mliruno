@@ -14,11 +14,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -60,7 +60,7 @@ impl Form {
         self.opcode(rd.wide).ok_or("没有该位宽的形式")
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         if m != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
@@ -75,18 +75,19 @@ impl Form {
             return p.err(e);
         }
         p.end_line()?;
-        let n = p.read_reg(ssa, rn.unit(R31::Zr), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Fields { rn: n, rd })
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
         self.check(f.rd).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         Ok(format!("{} {}, {}", self.mnemonic, name(f.rd, R31::Zr, self.op)?, name(rn, R31::Zr, self.op)?))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         let wide = word >> 31 != 0;
         match self.opcode(wide) {
@@ -96,12 +97,13 @@ impl Form {
         p.advance(4);
         let reg = |n: u32| Gpr { wide, num: Some((n & 0x1F) as u8) };
         let (rd, rn) = (reg(word), reg(word >> 5));
-        let n = p.read_reg(ssa, rn.unit(R31::Zr), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Fields { rn: n, rd })
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Vec<u8>, PrintError> {
         let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
         let o = self.check(f.rd).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let word = Self::bits(f.rd.wide, o) | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;

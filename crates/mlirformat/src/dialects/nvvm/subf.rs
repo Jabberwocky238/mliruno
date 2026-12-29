@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Performs floating point subtraction of the given arguments `lhs` and `rhs`
 #[mlir::op(
     "nvvm.subf",
@@ -10,10 +12,10 @@ pub struct SubFOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rnd: Option<Attribute<'static>>,
+    pub rnd: Option<Attr>,
     #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attribute<'static>>,
+    pub sat: Option<Attr>,
     #[attr(default = "false")]
-    pub ftz: Option<Attribute<'static>>,
+    pub ftz: Option<Attr>,
     pub res: Ty,
 }

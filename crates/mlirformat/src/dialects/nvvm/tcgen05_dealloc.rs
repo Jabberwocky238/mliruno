@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Tcgen05 dealloc operation
 #[mlir::op(
     "nvvm.tcgen05.dealloc",
@@ -11,5 +13,5 @@ pub struct Tcgen05DeallocOp {
     #[name = "nCols"]
     pub n_cols: ValueId,
     #[attr(dialect = "nvvm.cta_group", default = "<CTA_1>")]
-    pub group: Option<Attribute<'static>>,
+    pub group: Option<Attr>,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Represents shape functions and corresponding ops
 ///
 /// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
@@ -10,7 +12,7 @@ use super::*;
 pub struct FunctionLibraryOp {
     pub sym_name: String,
     pub sym_visibility: Option<String>,
-    pub mapping: Attribute<'static>,
+    pub mapping: Attr,
     pub body: RegionId,
 }
 

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scaled convert bf8 from packed vector to f16, updating tied result
 #[mlir::op(
     "rocdl.cvt.scalef32.f16.bf8",
@@ -16,9 +18,9 @@ pub struct CvtScaleF32F16Bf8Op {
     pub scale: ValueId,
     #[name = "srcSelIndex"]
     #[attr(int = "i32")]
-    pub src_sel_index: Attribute<'static>,
+    pub src_sel_index: Attr,
     #[name = "dstLoHiSel"]
     #[attr(int = "i1")]
-    pub dst_lo_hi_sel: Attribute<'static>,
+    pub dst_lo_hi_sel: Attr,
     pub res: Ty,
 }

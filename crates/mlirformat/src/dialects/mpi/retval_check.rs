@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Check an MPI return value against an error class
 #[mlir::op(
     "mpi.retval_check",
@@ -9,6 +11,6 @@ use super::*;
 pub struct RetvalCheckOp {
     pub val: ValueId,
     #[attr(dialect = "mpi.errclass")]
-    pub errclass: Attribute<'static>,
+    pub errclass: Attr,
     pub res: Ty,
 }

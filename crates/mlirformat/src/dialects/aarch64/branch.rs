@@ -18,11 +18,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Interners, Operation, OperationState, Part, Type, ValueId, NamedAttr};
+use mlircontext::{AttrData, BlockId, Interners, Operation, Part, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_cond, asm_gpr, cond_name, gpr_read, name, phys, read_nzcv};
 use super::reg::{Gpr, Nzcv, R31};
-use crate::{AsmCursor, AsmPrinter, Cursor, Fixup, FixupKind, Fixups, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, Cursor, Fixup, FixupKind, Fixups, McCursor, McOut, ParseError, Printer, PrintError, Reg, Target};
 
 /// `b` / `bl`：imm26，位 0
 pub(super) const BRANCH26: FixupKind = FixupKind(1);
@@ -237,30 +237,33 @@ impl Form {
         }
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut s = OperationState::default().with_attrs(itn, self.attr(f).map(|(k, v)| NamedAttr::int(k, v as i64)));
-        if self.has_source() {
-            s = s.operand(self.source(f));
+    pub(super) fn state(&self, f: &Fields, itn: &Interners) -> Operation {
+        let mut s = Operation::new(itn.sym(self.op));
+        if let Some((k, v)) = self.attr(f) {
+            s.push_attr(itn.sym(k), itn.attr(AttrData::int(v, None)));
         }
-        s = s.operands(f.dest_args.iter().copied()).successor(f.dest);
+        if self.has_source() {
+            s = s.with_operand(self.source(f));
+        }
+        s = s.with_operands(f.dest_args.iter().copied()).with_successor(f.dest);
         if self.conditional() {
-            s = s.operands(f.fall_args.iter().copied()).successor(f.fall);
+            s = s.with_operands(f.fall_args.iter().copied()).with_successor(f.fall);
         }
         s
     }
 
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.results().is_empty() {
-            return Err(());
+    pub(super) fn from_op(&self, op: &Operation, itn: &Interners) -> Option<Fields> {
+        if itn.sym_str(op.name()) != self.op || !op.result_types().is_empty() {
+            return None;
         }
         let n = if self.conditional() { 2 } else { 1 };
         let src = usize::from(self.has_source());
         if op.group_sizes(Part::Operands).len() != src + n || op.successors().len() != n {
-            return Err(());
+            return None;
         }
         let mut f = Fields::default();
         if self.has_source() {
-            let &[v] = op.operand_group(0) else { return Err(()) };
+            let &[v] = op.operand_group(0) else { return None };
             self.set_source(&mut f, v);
         }
         f.dest = op.successors()[0];
@@ -270,12 +273,12 @@ impl Form {
             f.fall_args = op.operand_group(src + 1).to_vec();
         }
         if let Some((k, _)) = self.attr(&f) {
-            self.set_attr(&mut f, op.int_attr(itn, k).ok_or(())?.into()).map_err(|_| ())?;
+            self.set_attr(&mut f, op.int_attr(itn, k)?.into()).ok()?;
         }
-        Ok(f)
+        Some(f)
     }
 
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
+    pub(super) fn ir_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let mut f = Fields::default();
         let mut values = Vec::new();
         if self.has_source() {
@@ -322,7 +325,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    pub(super) fn ir_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::new();
         let mut values = Vec::new();
         if self.has_source() {
@@ -345,14 +348,14 @@ impl Form {
         out.push_str(" :");
         for (i, v) in values.iter().enumerate() {
             out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&format!("{}", ssa.value(*v).ty()));
+            out.push_str(&Printer::type_text(ssa.cfg().interners(), ssa.value(*v).ty()));
         }
         out.push_str(" -> ()");
         out
     }
 
     /// 测试的寄存器（`cbz` 按 `sf`，`tbz` 按测试位定位宽）
-    fn tested(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Gpr, PrintError> {
+    fn tested(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Gpr, PrintError> {
         let wide = match self.kind {
             Kind::Tbz(_) => f.bit >= 32,
             _ => f.wide,
@@ -360,7 +363,7 @@ impl Form {
         gpr_read(ssa, f.rt, wide, self.op)
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let mut f = Fields::default();
         match self.kind {
@@ -380,7 +383,8 @@ impl Form {
                     return p.err("测试位超出寄存器宽度");
                 }
                 f.bit = bit as u8;
-                f.rt = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
+                let ty = rt.ty(ssa.cfg().interners());
+                f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
             }
             _ => return p.err(format!("不是 {}", self.op)),
         }
@@ -392,19 +396,19 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         let to = || pr.label(f.dest);
         Ok(match self.kind {
             Kind::Fallthrough => String::new(),
             Kind::BCond => {
-                Nzcv::try_from(ssa.value(f.flags).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
+                Nzcv::from_type(ssa.cfg().interners(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 format!("b.{} {}", cond_name(f.cond), to()?)
             }
             Kind::Tbz(nz) => format!("{} {}, #{}, {}", if nz { "tbnz" } else { "tbz" }, name(self.tested(f, ssa)?, R31::Zr, self.op)?, f.bit, to()?),
         })
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let (mask, bits) = self.mask_bits();
         if self.kind == Kind::Fallthrough {
             return p.err("fallthrough 没有编码");
@@ -424,7 +428,8 @@ impl Form {
             Kind::Tbz(_) => {
                 f.bit = ((word >> 31) << 5 | (word >> 19 & 31)) as u8;
                 let rt = Gpr { wide: f.bit >= 32, num: Some((word & 31) as u8) };
-                f.rt = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
+                let ty = rt.ty(ssa.cfg().interners());
+                f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
                 decode_offset(word >> 5 & 0x3FFF, 14)
             }
             Kind::Fallthrough => unreachable!(),
@@ -436,7 +441,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (_, bits) = self.mask_bits();
         let (word, kind) = match self.kind {
             Kind::Fallthrough => {
@@ -444,7 +449,7 @@ impl Form {
                 return Ok(());
             }
             Kind::BCond => {
-                Nzcv::try_from(ssa.value(f.flags).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
+                Nzcv::from_type(ssa.cfg().interners(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 (bits | u32::from(f.cond), COND_BR19)
             }
             Kind::Tbz(_) => {

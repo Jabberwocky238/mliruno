@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.loop.peel",
     format = "$target attr-dict `:` functional-type(operands, results)",
@@ -8,9 +10,9 @@ use super::*;
 pub struct LoopPeelOp {
     pub target: ValueId,
     #[attr(default = "false")]
-    pub peel_front: Option<Attribute<'static>>,
+    pub peel_front: Option<Attr>,
     #[attr(default = "false")]
-    pub fail_if_already_divisible: Option<Attribute<'static>>,
+    pub fail_if_already_divisible: Option<Attr>,
     pub peeled_loop: Ty,
     pub remainder_loop: Ty,
 }

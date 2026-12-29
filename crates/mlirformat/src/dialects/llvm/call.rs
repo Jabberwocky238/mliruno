@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::{Attr, Interners};
+
 use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_vararg};
 
 /// `llvm.call cconv? tailcallkind? (@f | %fnptr)(args) vararg(type)? [bundles]? attr-dict : (fnptr-type,)? (arg-types) -> results`。
@@ -11,19 +13,19 @@ use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_ca
 pub struct CallOp {
     pub callee_operands: Vec<ValueId>,
     pub op_bundle_operands: Vec<ValueId>,
-    pub var_callee_type: Option<Attribute<'static>>,
-    pub callee: Option<Attribute<'static>>,
+    pub var_callee_type: Option<Attr>,
+    pub callee: Option<Attr>,
     #[name = "fastmathFlags"]
     #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attribute<'static>>,
+    pub fastmath_flags: Option<Attr>,
     #[name = "CConv"]
     #[attr(dialect = "llvm.cconv", default = "<ccc>")]
-    pub c_conv: Option<Attribute<'static>>,
+    pub c_conv: Option<Attr>,
     #[name = "TailCallKind"]
     #[attr(dialect = "llvm.tailcallkind", default = "<none>")]
-    pub tail_call_kind: Option<Attribute<'static>>,
+    pub tail_call_kind: Option<Attr>,
     #[attr(dialect = "llvm.memory_effects")]
-    pub memory_effects: Option<Attribute<'static>>,
+    pub memory_effects: Option<Attr>,
     pub convergent: bool,
     pub no_unwind: bool,
     pub will_return: bool,
@@ -34,42 +36,42 @@ pub struct CallOp {
     pub noduplicate: bool,
     pub no_caller_saved_registers: bool,
     pub nocallback: bool,
-    pub modular_format: Option<Attribute<'static>>,
-    pub nobuiltins: Option<Attribute<'static>>,
+    pub modular_format: Option<Attr>,
+    pub nobuiltins: Option<Attr>,
     #[attr(dense = "i32")]
-    pub allocsize: Option<Attribute<'static>>,
+    pub allocsize: Option<Attr>,
     pub optsize: bool,
     pub minsize: bool,
     pub builtin: bool,
     pub nobuiltin: bool,
     pub save_reg_params: bool,
-    pub zero_call_used_regs: Option<Attribute<'static>>,
-    pub trap_func_name: Option<Attribute<'static>>,
-    pub default_func_attrs: Option<Attribute<'static>>,
+    pub zero_call_used_regs: Option<Attr>,
+    pub trap_func_name: Option<Attr>,
+    pub default_func_attrs: Option<Attr>,
     #[attr(dense = "i32")]
-    pub op_bundle_sizes: Attribute<'static>,
-    pub op_bundle_tags: Option<Attribute<'static>>,
-    pub arg_attrs: Option<Attribute<'static>>,
-    pub res_attrs: Option<Attribute<'static>>,
+    pub op_bundle_sizes: Attr,
+    pub op_bundle_tags: Option<Attr>,
+    pub arg_attrs: Option<Attr>,
+    pub res_attrs: Option<Attr>,
     pub no_inline: bool,
     pub always_inline: bool,
     pub inline_hint: bool,
-    pub access_groups: Option<Attribute<'static>>,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub access_groups: Option<Attr>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
     pub result: Vec<Ty>,
 }
 
 impl CallOp {
     /// `musttail` 的 `tail_call_kind`
-    pub fn musttail() -> Attribute<'static> {
-        super::common::dialect_attr("llvm.tailcallkind", "musttail")
+    pub fn musttail(itn: &Interners) -> Attr {
+        super::common::dialect_attr(itn, "llvm.tailcallkind", "musttail")
     }
 
     /// 保证的尾调用（`musttail`）：后面紧跟返回，返回的就是它的结果；不能退成普通调用
-    pub fn is_musttail(&self) -> bool {
-        self.tail_call_kind.as_ref().and_then(|a| super::common::dialect_word(a, "llvm.tailcallkind")) == Some("musttail")
+    pub fn is_musttail(&self, itn: &Interners) -> bool {
+        self.tail_call_kind.and_then(|a| super::common::dialect_word(itn, a, "llvm.tailcallkind")) == Some("musttail")
     }
 }
 
@@ -77,13 +79,13 @@ impl CallOp {
 const CALL_ELIDED: [&str; 8] = ["callee", "TailCallKind", "var_callee_type", "CConv", "op_bundle_sizes", "op_bundle_tags", "arg_attrs", "res_attrs"];
 
 impl<'a> IRParse<'a> for CallOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (c_conv, tail_call_kind) = parse_call_keywords(p, true)?;
         let (fnptr, callee) = parse_callee(p, ssa)?;
         p.expect("(")?;
         let args = p.values(ssa)?;
         p.expect(")")?;
-        let var_callee_type = parse_vararg(ssa.interners(), p)?;
+        let var_callee_type = parse_vararg(ssa.cfg().interners(), p)?;
         let bundles = parse_bundles(p, ssa)?;
         let dict = p.opt_dict()?;
         let (result, arg_attrs, res_attrs) = parse_call_sig(p, ssa, fnptr, &args)?;
@@ -101,7 +103,7 @@ impl<'a> IRParse<'a> for CallOp {
             result,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -109,22 +111,22 @@ impl<'a> IRParse<'a> for CallOp {
 }
 
 impl IRPrint for CallOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let fnptr = if self.callee.is_none() { self.callee_operands.first().copied() } else { None };
         let args = &self.callee_operands[usize::from(fnptr.is_some())..];
         let callee = match (&self.callee, fnptr) {
-            (Some(c), _) => alloc::format!("{c}"),
+            (Some(c), _) => Printer::attr_text(ssa.cfg().interners(), *c),
             (None, Some(f)) => p.value(f),
             (None, None) => String::new(),
         };
         alloc::format!(
             " {}{callee}({}){}{}{}{}",
-            print_call_keywords(&self.c_conv, Some(&self.tail_call_kind)),
+            print_call_keywords(ssa.cfg().interners(), self.c_conv, self.tail_call_kind),
             p.values(args),
-            print_vararg(&self.var_callee_type),
-            print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
-            p.attr_dict(&self.__attrs_with_props(ssa.interners(), &CALL_ELIDED), &[]),
-            print_call_sig(ssa, fnptr, args, &self.result, &self.arg_attrs, &self.res_attrs),
+            print_vararg(ssa.cfg().interners(), self.var_callee_type),
+            print_bundles(p, ssa, &self.op_bundle_operands, self.op_bundle_sizes, self.op_bundle_tags),
+            p.attr_dict(ssa.cfg().interners(), &self.__attrs_with_props(ssa.cfg().interners(), &CALL_ELIDED), &[]),
+            print_call_sig(ssa, fnptr, args, &self.result, self.arg_attrs, self.res_attrs),
         )
     }
 }

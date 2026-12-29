@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.fneg",
     format = "$operand attr-dict `:` type($res)",
@@ -9,6 +11,6 @@ pub struct FNegOp {
     pub operand: ValueId,
     #[name = "fastmathFlags"]
     #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attribute<'static>>,
+    pub fastmath_flags: Option<Attr>,
     pub res: Ty,
 }

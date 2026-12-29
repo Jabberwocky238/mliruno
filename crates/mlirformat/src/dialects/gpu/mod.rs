@@ -1,15 +1,12 @@
 //! gpu 方言（自旧 mliruno 搬入，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Signature, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Context, Interners, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
 #[allow(unused_imports)]
-use mlircontext::Str;
-
+use crate::ir::{EntryArg, dict_at, dict_text, parse_args, parse_results, per_value, print_args, print_results};
 #[allow(unused_imports)]
-use crate::function::{EntryArg, dict_at, dict_text, parse_args, parse_results, per_value, print_args, print_results};
-#[allow(unused_imports)]
-use crate::{mlir, Cursor, DynamicSizes, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Body, Cursor, DynamicSizes, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod constraints;
 mod mma_matrix;
@@ -97,8 +94,9 @@ impl GpuDialect {
 }
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`，加 `_` 与维度（`%thread_id_x`）
-fn index_names(name: &str, dimension: &Attribute<'_>) -> Vec<Option<String>> {
-    let dim = dimension.enum_word().unwrap_or("");
+fn index_names(name: &str, itn: &Interners, dimension: Attr) -> Vec<Option<String>> {
+    let inner = Body::text(itn, dimension).and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>'));
+    let dim = inner.and_then(|b| b.split_whitespace().last()).unwrap_or("");
     vec![Some(format!("{}_{dim}", name.strip_prefix("gpu.").unwrap_or(name)))]
 }
 

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Opaque member call operation
 #[mlir::op(
     "emitc.member_call_opaque",
@@ -8,8 +10,8 @@ use super::*;
 pub struct MemberCallOpaqueOp {
     pub receiver: ValueId,
     pub callee: String,
-    pub args: Option<Attribute<'static>>,
-    pub template_args: Option<Attribute<'static>>,
+    pub args: Option<Attr>,
+    pub template_args: Option<Attr>,
     pub arg_operands: Vec<ValueId>,
     pub result: Vec<Ty>,
 }

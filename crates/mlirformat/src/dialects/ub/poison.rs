@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// `ub.poison [<#attr>] : type`：`value` 缺省为整个结果都是 poison（`#ub.poison`），
 /// 其它 `PoisonAttrInterface` 属性可表示部分 poison
 #[mlir::op(
@@ -9,6 +11,6 @@ use super::*;
 )]
 pub struct PoisonOp {
     #[attr(default = "#ub.poison")]
-    pub value: Option<Attribute<'static>>,
+    pub value: Option<Attr>,
     pub result: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Shape function
 ///
 /// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
@@ -11,8 +13,8 @@ pub struct FuncOp {
     pub sym_name: String,
     #[attr]
     pub function_type: Ty,
-    pub arg_attrs: Option<Attribute<'static>>,
-    pub res_attrs: Option<Attribute<'static>>,
+    pub arg_attrs: Option<Attr>,
+    pub res_attrs: Option<Attr>,
     pub sym_visibility: Option<String>,
     pub body: RegionId,
 }

@@ -1,10 +1,10 @@
 //! tosa 方言自己的类型 / 属性约束（`TosaTypesBase.td`），写在各 op 的 `traits(..)` 里（SPEC 6.4）。summary 逐字照上游。
 
 use crate::shaped::{Shaped, dialect_type};
-use crate::constraint::type_constraint;
+use crate::traits::type_constraint;
 use alloc::string::String;
 
-use mlircontext::{Attribute, Dim, FloatKind, Interners, ShapedKind, Signedness, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, Interners, ShapedKind, Signedness, StaticSingleAssignment, Ty, TypeData};
 
 /// `Tosa_Int`：无符号或无符号性整数（不含有符号）
 fn int(itn: &Interners, t: Ty) -> bool {
@@ -64,11 +64,7 @@ fn one_d(itn: &Interners, t: Ty, elem: fn(&Interners, Ty) -> bool) -> bool {
 
 /// `!tosa.shape<N>` 的秩
 fn shape_rank(itn: &Interners, t: Ty) -> Option<usize> {
-    let TypeData::Extended { name, body, .. } = itn.ty_data(t) else { return None };
-    if itn.sym_str(*name) != "tosa.shape" {
-        return None;
-    }
-    itn.sym_str((*body)?).strip_prefix('<')?.strip_suffix('>')?.trim().parse().ok()
+    Body::of_ty(itn, t, "tosa.shape")?.strip_prefix('<')?.strip_suffix('>')?.trim().parse().ok()
 }
 
 /// 整数 / 向量 / 张量（`Tosa_TypeLike`）里的元素
@@ -154,8 +150,8 @@ type_constraint!(
 pub struct Tosa_IntOrFloatAttr;
 
 impl crate::AttrConstraint for Tosa_IntOrFloatAttr {
-    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
-        matches!(a, Attribute::Int { .. } | Attribute::Float { .. })
+    fn holds(itn: &Interners, a: Attr) -> bool {
+        matches!(itn.attr_data(a), AttrData::Int { .. } | AttrData::WideInt { .. } | AttrData::Float { .. })
     }
 
     fn summary() -> String {
@@ -170,7 +166,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId, ValueId};
 
-use crate::{Constraint, ContextConstraint, Printer, SsaCfg};
+use crate::{Body, Const, Constraint, ContextConstraint, Printer};
 
 /// 张量类型的（秩，各维；无秩为 `None`）
 fn tensor_dims(itn: &Interners, t: Ty) -> Option<Option<Vec<Dim>>> {
@@ -225,9 +221,9 @@ fn same_elem(itn: &Interners, a: Ty, b: Ty, an: &str, bn: &str) -> Result<(), St
 /// `ReduceAxis(input, axis, output)`：上游 `verifyReduceOp`（reduce_all / any / max / min / product / sum）
 pub struct ReduceAxis;
 
-impl Constraint<(Ty, &Attribute<'static>, Ty)> for ReduceAxis {
-    fn check(itn: &Interners, (input, axis, output): (Ty, &Attribute<'static>, Ty)) -> Result<(), String> {
-        let Some(axis) = axis.as_i64() else { return Ok(()) };
+impl Constraint<(Ty, &Attr, Ty)> for ReduceAxis {
+    fn check(itn: &Interners, (input, &axis, output): (Ty, &Attr, Ty)) -> Result<(), String> {
+        let Some(axis) = itn.attr_data(axis).as_i64() else { return Ok(()) };
         if axis < 0 {
             return Err(String::from("reduce axis must not be negative"));
         }
@@ -260,10 +256,10 @@ impl Constraint<(Ty, &Attribute<'static>, Ty)> for ReduceAxis {
 /// `ConstShape(values, output)`（`ConstShapeOp::verify`）
 pub struct ConstShape;
 
-impl Constraint<(&Attribute<'static>, Ty)> for ConstShape {
-    fn check(itn: &Interners, (values, output): (&Attribute<'static>, Ty)) -> Result<(), String> {
-        let Attribute::Builtin { ty: Some(t), .. } = values else { return Ok(()) };
-        let Some(Some(dims)) = tensor_dims(itn, itn.legacy_ty(t)) else { return Ok(()) };
+impl Constraint<(&Attr, Ty)> for ConstShape {
+    fn check(itn: &Interners, (&values, output): (&Attr, Ty)) -> Result<(), String> {
+        let AttrData::Builtin { ty: Some(t), .. } = itn.attr_data(values) else { return Ok(()) };
+        let Some(Some(dims)) = tensor_dims(itn, *t) else { return Ok(()) };
         if dims.len() != 1 {
             return Err(String::from("expect elements in attribute values with rank 1"));
         }
@@ -279,13 +275,13 @@ impl Constraint<(&Attribute<'static>, Ty)> for ConstShape {
 /// `DimAxis(input1, axis, output)`（`DimOp::verify`）
 pub struct DimAxis;
 
-impl Constraint<(Ty, &Attribute<'static>, Ty)> for DimAxis {
-    fn check(itn: &Interners, (input, axis, output): (Ty, &Attribute<'static>, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, &Attr, Ty)> for DimAxis {
+    fn check(itn: &Interners, (input, &axis, output): (Ty, &Attr, Ty)) -> Result<(), String> {
         if shape_rank(itn, output) != Some(1) {
             return Err(format!("expect output shape type to contain one element, got {output}", output = Printer::type_text(itn, output)));
         }
         if let Some(Some(d)) = tensor_dims(itn, input)
-            && let Some(a) = axis.as_i64()
+            && let Some(a) = itn.attr_data(axis).as_i64()
             && (a < 0 || a >= d.len() as i64)
         {
             return Err(format!("expect axis to be in the range [0, {}), got {a}", d.len()));
@@ -297,9 +293,9 @@ impl Constraint<(Ty, &Attribute<'static>, Ty)> for DimAxis {
 /// `ReverseAxis(input1, axis)`（`ReverseOp::verify`）
 pub struct ReverseAxis;
 
-impl Constraint<(Ty, &Attribute<'static>)> for ReverseAxis {
-    fn check(itn: &Interners, (input, axis): (Ty, &Attribute<'static>)) -> Result<(), String> {
-        let Some(a) = axis.as_i64() else { return Ok(()) };
+impl Constraint<(Ty, &Attr)> for ReverseAxis {
+    fn check(itn: &Interners, (input, &axis): (Ty, &Attr)) -> Result<(), String> {
+        let Some(a) = itn.attr_data(axis).as_i64() else { return Ok(()) };
         if a < 0 {
             return Err(String::from("expected non-negative reverse axis"));
         }
@@ -373,13 +369,13 @@ impl Constraint<(&[Ty], Ty)> for ConcatShapeRanks {
 /// `ArgMaxAxis(input, axis, output)`（`ArgMaxOp::verify`）
 pub struct ArgMaxAxis;
 
-impl Constraint<(Ty, &Attribute<'static>, Ty)> for ArgMaxAxis {
-    fn check(itn: &Interners, (input, axis, output): (Ty, &Attribute<'static>, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, &Attr, Ty)> for ArgMaxAxis {
+    fn check(itn: &Interners, (input, &axis, output): (Ty, &Attr, Ty)) -> Result<(), String> {
         if !elem_of(itn, output).is_some_and(|e| matches!(itn.ty_data(e), TypeData::Integer { .. } | TypeData::Index)) {
             return Err(String::from("result tensor is not of integer type"));
         }
         let Some(Some(i)) = tensor_dims(itn, input) else { return Ok(()) };
-        let Some(a) = axis.as_i64() else { return Ok(()) };
+        let Some(a) = itn.attr_data(axis).as_i64() else { return Ok(()) };
         if a < 0 || a >= i.len() as i64 {
             return Err(String::from("specified axis is outside the rank of the tensor"));
         }
@@ -396,10 +392,11 @@ impl Constraint<(Ty, &Attribute<'static>, Ty)> for ArgMaxAxis {
 }
 
 /// `tosa.const_shape` 定义的值：它的各个整数
-fn const_shape_values(ssa: &SsaCfg<'_>, v: ValueId) -> Option<Vec<i64>> {
+fn const_shape_values(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Vec<i64>> {
     let c = ssa.value(v).defining::<super::ConstShapeOp>()?;
-    let k = mlircontext::Const::try_from(&c.values).ok()?;
-    let n = Shaped::tensor(ssa.interners().legacy_ty(&k.ty), ssa.interners())?.shape?.iter().map(dim_i64).product::<i64>();
+    let itn = ssa.cfg().interners();
+    let k = Const::of(itn, c.values)?;
+    let n = Shaped::tensor(k.ty, itn)?.shape?.iter().map(dim_i64).product::<i64>();
     (0..n as usize).map(|i| k.at(i).int().and_then(|x| x.as_i64())).collect()
 }
 
@@ -407,11 +404,11 @@ fn const_shape_values(ssa: &SsaCfg<'_>, v: ValueId) -> Option<Vec<i64>> {
 pub struct TileMultiples;
 
 impl ContextConstraint<(&ValueId, &ValueId, Ty)> for TileMultiples {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, multiples, output): (&ValueId, &ValueId, Ty)) -> Result<(), String> {
-        let itn = ssa.interners();
-        let it = ssa.value(*input).ty_id();
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (input, multiples, output): (&ValueId, &ValueId, Ty)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
+        let it = ssa.value(*input).ty();
         same_elem(itn, it, output, "input", "output")?;
-        let Some(m) = shape_rank(itn, ssa.value(*multiples).ty_id()) else { return Ok(()) };
+        let Some(m) = shape_rank(itn, ssa.value(*multiples).ty()) else { return Ok(()) };
         match (tensor_dims(itn, it), tensor_dims(itn, output)) {
             (Some(Some(i)), o) => {
                 if i.len() != m {
@@ -432,17 +429,18 @@ impl ContextConstraint<(&ValueId, &ValueId, Ty)> for TileMultiples {
 }
 
 /// 值由 `tosa.const` 定义时的全部整数元素
-fn const_ints(ssa: &SsaCfg<'_>, v: ValueId) -> Option<Vec<i64>> {
+fn const_ints(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Vec<i64>> {
     let c = ssa.value(v).defining::<super::ConstOp>()?;
-    let k = mlircontext::Const::try_from(&c.values).ok()?;
-    let n = Shaped::tensor(ssa.interners().legacy_ty(&k.ty), ssa.interners())?.shape?.iter().map(dim_i64).product::<i64>();
+    let itn = ssa.cfg().interners();
+    let k = Const::of(itn, c.values)?;
+    let n = Shaped::tensor(k.ty, itn)?.shape?.iter().map(dim_i64).product::<i64>();
     (0..n as usize).map(|i| k.at(i).int().and_then(|x| x.as_i64())).collect()
 }
 
 /// 上游 `getZeroPoint`：值由 `tosa.const` 定义时它的第 0 个元素；浮点为 0 时得 0，其余浮点得 -1（让检查报错）
-fn zero_point_value(ssa: &SsaCfg<'_>, zp: ValueId) -> Option<i64> {
+fn zero_point_value(ssa: &StaticSingleAssignment<'_>, zp: ValueId) -> Option<i64> {
     let c = ssa.value(zp).defining::<super::ConstOp>()?;
-    let k = mlircontext::Const::try_from(&c.values).ok()?;
+    let k = Const::of(ssa.cfg().interners(), c.values)?;
     let x = k.at(0);
     match x.float() {
         Some(f) => Some(if f.is_zero() { 0 } else { -1 }),
@@ -451,10 +449,10 @@ fn zero_point_value(ssa: &SsaCfg<'_>, zp: ValueId) -> Option<i64> {
 }
 
 /// 上游 `verifyZeroPoint`（一般的 op）：零点不是 i8 时必须是 0
-fn zero_point(ssa: &SsaCfg<'_>, zp: ValueId, operand: &str) -> Result<(), String> {
-    let itn = ssa.interners();
+fn zero_point(ssa: &StaticSingleAssignment<'_>, zp: ValueId, operand: &str) -> Result<(), String> {
+    let itn = ssa.cfg().interners();
     let Some(z) = zero_point_value(ssa, zp) else { return Ok(()) };
-    let et = Shaped::elem_of(ssa.value(zp).ty_id(), itn);
+    let et = Shaped::elem_of(ssa.value(zp).ty(), itn);
     if !int_w(itn, et, 8) && z != 0 {
         return Err(format!("{} zero point must be zero for non-int8 integer types", operand.to_ascii_lowercase()));
     }
@@ -473,19 +471,19 @@ fn compatible_shapes(itn: &Interners, a: Ty, b: Ty) -> bool {
 pub struct NegateOperands;
 
 impl ContextConstraint<(&ValueId, &ValueId, &ValueId, Ty)> for NegateOperands {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, izp, ozp, output): (&ValueId, &ValueId, &ValueId, Ty)) -> Result<(), String> {
-        let itn = ssa.interners();
-        let it = ssa.value(*input).ty_id();
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (input, izp, ozp, output): (&ValueId, &ValueId, &ValueId, Ty)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
+        let it = ssa.value(*input).ty();
         same_elem(itn, it, output, "input", "output")?;
         if !compatible_shapes(itn, it, output) {
             return Err(String::from("requires the same shape for input1 and output"));
         }
         let e = |t: Ty| Shaped::elem_of(t, itn);
-        let (ie, ize) = (e(it), e(ssa.value(*izp).ty_id()));
+        let (ie, ize) = (e(it), e(ssa.value(*izp).ty()));
         if ie != ize {
             return Err(format!("expect both input1 and its zero point are the same element type, got {ie} and {ize}", ie = Printer::type_text(itn, ie), ize = Printer::type_text(itn, ize)));
         }
-        let (oe, oze) = (e(output), e(ssa.value(*ozp).ty_id()));
+        let (oe, oze) = (e(output), e(ssa.value(*ozp).ty()));
         if oe != oze {
             return Err(format!("expect both output and its zero point are the same element type, got {oe} and {oze}", oe = Printer::type_text(itn, oe), oze = Printer::type_text(itn, oze)));
         }
@@ -497,11 +495,11 @@ impl ContextConstraint<(&ValueId, &ValueId, &ValueId, Ty)> for NegateOperands {
 /// `TransposePerms(input1, perms, output)`（`TransposeOp::verify`）
 pub struct TransposePerms;
 
-impl Constraint<(Ty, &Attribute<'static>, Ty)> for TransposePerms {
-    fn check(itn: &Interners, (input, perms, output): (Ty, &Attribute<'static>, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, &Attr, Ty)> for TransposePerms {
+    fn check(itn: &Interners, (input, &perms, output): (Ty, &Attr, Ty)) -> Result<(), String> {
         let it = input;
         same_elem(itn, it, output, "input", "output")?;
-        let Some(p) = perms.ints() else { return Ok(()) };
+        let Some(p) = Const::ints_of(itn, perms) else { return Ok(()) };
         let (i, o) = (tensor_dims(itn, it).flatten(), tensor_dims(itn, output).flatten());
         if let Some(i) = &i
             && p.len() != i.len()
@@ -546,11 +544,11 @@ impl Constraint<(Ty, &Attribute<'static>, Ty)> for TransposePerms {
 pub struct PadShape;
 
 impl ContextConstraint<(&ValueId, &ValueId, &ValueId, Ty)> for PadShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, padding, pad_const, output): (&ValueId, &ValueId, &ValueId, Ty)) -> Result<(), String> {
-        let itn = ssa.interners();
-        let it = ssa.value(*input).ty_id();
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (input, padding, pad_const, output): (&ValueId, &ValueId, &ValueId, Ty)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
+        let it = ssa.value(*input).ty();
         same_elem(itn, it, output, "input", "output")?;
-        same_elem(itn, ssa.value(*pad_const).ty_id(), output, "input", "output")?;
+        same_elem(itn, ssa.value(*pad_const).ty(), output, "input", "output")?;
         let (Some(Some(i)), Some(Some(o))) = (tensor_dims(itn, it), tensor_dims(itn, output)) else { return Ok(()) };
         ranks_match(itn, it, output, "input", "output")?;
         let Some(pads) = const_shape_values(ssa, *padding).or_else(|| const_ints(ssa, *padding)) else { return Ok(()) };

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "memref.alloca",
     asm_name = "alloca",
@@ -15,6 +17,6 @@ pub struct AllocaOp {
     #[dtype(is = index)]
     pub symbol_operands: Vec<ValueId>,
     #[attr(int = "i64")]
-    pub alignment: Option<Attribute<'static>>,
+    pub alignment: Option<Attr>,
     pub memref: Ty,
 }

@@ -17,16 +17,13 @@ pub struct MulI {
 
 /// MLIR 的 `MulIOp::getAsmResultNames`：`index` 上常量乘 `vector.vscale`（按名字认，不依赖 vector 方言）
 /// 时结果叫 `%c<常量>_vscale`
-fn names(op: &MulI, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(op: &MulI, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     if op.result != Ty::INDEX {
         return vec![None];
     }
     let constant = |v: ValueId| {
         let c = ssa.op(ssa.value(v).defining_op()?).get::<Constant>()?;
-        match &c.value {
-            a @ Attribute::Int { .. } => a.as_i64(),
-            _ => None,
-        }
+        c.as_i64(ssa.cfg().interners())
     };
     let vscale = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<crate::dialects::vector::VectorScaleOp>());
     let base = match (constant(op.lhs), constant(op.rhs)) {

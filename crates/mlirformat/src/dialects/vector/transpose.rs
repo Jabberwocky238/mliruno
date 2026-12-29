@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.transpose",
     format = "$vector `,` $permutation attr-dict `:` type($vector) `to` type($result)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct TransposeOp {
     pub vector: ValueId,
     #[attr(dense = "i64")]
-    pub permutation: Attribute<'static>,
+    pub permutation: Attr,
     pub result: Ty,
 }

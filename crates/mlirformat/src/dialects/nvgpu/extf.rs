@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Extend floating-point to wider floating-point
 #[mlir::op(
     "nvgpu.extf",
@@ -10,8 +12,8 @@ pub struct ExtfOp {
     #[name = "in"]
     pub in_: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<rn>")]
-    pub rnd: Option<Attribute<'static>>,
+    pub rnd: Option<Attr>,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     pub out: Ty,
 }

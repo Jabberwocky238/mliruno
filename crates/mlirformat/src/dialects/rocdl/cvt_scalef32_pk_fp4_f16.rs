@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scale and convert two f16 to packed fp4, updating tied vector
 #[mlir::op(
     "rocdl.cvt.scalef32.pk.fp4.f16",
@@ -16,6 +18,6 @@ pub struct CvtScaleF32PkFp4F16Op {
     pub scale: ValueId,
     #[name = "dstSelIndex"]
     #[attr(int = "i32")]
-    pub dst_sel_index: Attribute<'static>,
+    pub dst_sel_index: Attr,
     pub res: Ty,
 }

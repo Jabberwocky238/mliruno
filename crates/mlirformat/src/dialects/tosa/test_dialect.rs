@@ -2,7 +2,7 @@
 //! （用例由本地 mlir-opt 生成）。覆盖 fixtures 里少见的写法：custom 形式里写完整的枚举属性
 //! （打印成裸关键字）、省略 `nan_mode`（通用格式里补上 `PROPAGATE`）、带可丢弃属性与初值的
 //! `tosa.variable`、带初始化列表与属性的 `cond_if` / `while_loop`、custom 输出里的 `tosa.const`。
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use crate::dialects::{builtin, func, tosa};
 use crate::{Dialect, Dialects};
@@ -35,7 +35,8 @@ fn dialects() -> Dialects {
 fn round_trip(generic: &str, custom: &str) {
     let (ctx, d) = (Context::new(), dialects());
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let ssa = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         assert_eq!(d.print(&ctx, &ssa, true, &crate::test_exec()), generic, "{what} -> generic");
         assert_eq!(d.print(&ctx, &ssa, false, &crate::test_exec()), custom, "{what} -> custom");
     }
@@ -111,7 +112,8 @@ fn enum_full_form() {
   %0 = tosa.clamp %arg0 {max_val = 1.000000e+00 : f32, min_val = 0.000000e+00 : f32, nan_mode = #tosa.nan_mode<PROPAGATE>} : (tensor<4xf32>) -> tensor<4xf32>
   return %0 : tensor<4xf32>
 }"#;
-    let ssa = d.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
     let out = d.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(out.contains("tosa.clamp %arg0 {max_val = 1.000000e+00 : f32, min_val = 0.000000e+00 : f32} :"), "{out}");
 }

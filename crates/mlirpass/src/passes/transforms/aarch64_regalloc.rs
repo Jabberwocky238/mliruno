@@ -167,7 +167,7 @@ impl Aarch64 {
         roles.add::<aarch64::Fcvtn2V4s>();
         roles.add::<aarch64::UsraV16b>().add::<aarch64::UsraV8h>().add::<aarch64::UsraV4s>().add::<aarch64::UsraV2d>().add::<aarch64::SsraV16b>().add::<aarch64::SsraV8h>().add::<aarch64::SsraV4s>().add::<aarch64::SsraV2d>();
         // 后变址：回写的基址与基址同一个寄存器
-        roles.add::<aarch64::LdrPost>().add::<aarch64::LdrbPost>().add::<aarch64::LdrhPost>().add::<aarch64::LdrsbPost>().add::<aarch64::LdrshPost>().add::<aarch64::LdrswPost>().add::<aarch64::StrPost>();
+        roles.add::<aarch64::LdrPost>().add::<aarch64::LdrbPost>().add::<aarch64::LdrhPost>().add::<aarch64::LdrsbWPost>().add::<aarch64::LdrsbXPost>().add::<aarch64::LdrshWPost>().add::<aarch64::LdrshXPost>().add::<aarch64::LdrswPost>().add::<aarch64::StrPost>();
         roles.add::<aarch64::InsGprB>().add::<aarch64::InsLaneB>().add::<aarch64::InsGprH>().add::<aarch64::InsLaneH>().add::<aarch64::InsGprS>().add::<aarch64::InsLaneS>().add::<aarch64::InsGprD>().add::<aarch64::InsLaneD>();
         roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>().add::<aarch64::TailB>().add::<aarch64::TailBr>().add::<aarch64::Invoke>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
@@ -682,14 +682,28 @@ impl<'a> MachineOp<'a> for aarch64::LdrhPost {
 }
 
 /// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
-impl<'a> MachineOp<'a> for aarch64::LdrsbPost {
+impl<'a> MachineOp<'a> for aarch64::LdrsbWPost {
     fn tied_def() -> Option<(usize, usize)> {
         Some((1, 0))
     }
 }
 
 /// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
-impl<'a> MachineOp<'a> for aarch64::LdrshPost {
+impl<'a> MachineOp<'a> for aarch64::LdrsbXPost {
+    fn tied_def() -> Option<(usize, usize)> {
+        Some((1, 0))
+    }
+}
+
+/// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::LdrshWPost {
+    fn tied_def() -> Option<(usize, usize)> {
+        Some((1, 0))
+    }
+}
+
+/// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::LdrshXPost {
     fn tied_def() -> Option<(usize, usize)> {
         Some((1, 0))
     }
@@ -1570,7 +1584,7 @@ impl Isa for Aarch64 {
         // d 寄存器（被调用者保存的 v8–v15 只保存低 64 位）：SIMD 与浮点的 `stp d`（同 LLVM 序言 `stp d8, d9`）
         let d = |v: ValueId| Fpr::try_from(cx.ssa.value(v).ty()).is_ok_and(|f| f.size == FpSize::D);
         if x(a) && x(b) && off % 8 == 0 && (-512..=504).contains(&off) {
-            cx.put(c, &aarch64::Stp { rt: a, rt2: b, wide: true, rn: base, offset: off, ..Default::default() });
+            cx.put(c, &aarch64::StpX { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff(off), ..Default::default() });
         } else if d(a) && d(b) && off % 8 == 0 && (-512..=504).contains(&off) {
             cx.put(c, &aarch64::StpD { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff::<8>(off), ..Default::default() });
         } else {
@@ -1581,7 +1595,7 @@ impl Isa for Aarch64 {
 
     fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, ra: u8, rb: u8) {
         if Gpr::try_from(ty).is_ok_and(|g| g.wide) && off % 8 == 0 && (-512..=504).contains(&off) {
-            cx.put(c, &aarch64::Ldp { rn: base, rt: Gpr::x(ra), rt2: Gpr::x(rb), offset: off, ..Default::default() });
+            cx.put(c, &aarch64::LdpX { rn: base, rt: Gpr::x(ra).into(), rt2: Gpr::x(rb).into(), offset: mlirformat::PairOff(off), ..Default::default() });
         } else if Fpr::try_from(ty).is_ok_and(|f| f.size == FpSize::D) && off % 8 == 0 && (-512..=504).contains(&off) {
             let r = |n: u8| aarch64::FprD { num: Some(n), ..Default::default() };
             cx.put(c, &aarch64::LdpD { rn: base, rt: r(ra), rt2: r(rb), offset: mlirformat::PairOff::<8>(off), ..Default::default() });

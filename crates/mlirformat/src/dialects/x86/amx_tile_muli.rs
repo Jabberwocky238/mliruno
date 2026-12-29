@@ -1,13 +1,13 @@
 //! 上游 MLIR x86 方言的 `x86.amx.tile_muli`：AMX `tdpbssd` / `tdpbsud` / `tdpbusd` / `tdpbuud`（`zext` 标出无符号一侧）。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use alloc::string::String;
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, PrintError};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, PrintError};
 use mlircontext::Context;
 
 use super::vex::{Class, M0F38, NP, P66, PF2, PF3, VForm, VOps, Variant};
@@ -71,7 +71,7 @@ impl TileMulIOp {
 impl<'a> AsmParse<'a> for TileMulIOp {
     const MNEMONICS: &'static [&'static str] = &["tdpbssd", "tdpbsud", "tdpbusd", "tdpbuud"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let at = p.pos();
         let m = p.word()?;
         let Some(i) = FORMS.iter().position(|f| f.mnemonic == m) else { return p.err("不是 tdpb*d") };
@@ -81,7 +81,7 @@ impl<'a> AsmParse<'a> for TileMulIOp {
 }
 
 impl AsmPrint for TileMulIOp {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         self.form().asm_print(&self.vops(), ssa)
     }
 }
@@ -89,7 +89,7 @@ impl AsmPrint for TileMulIOp {
 impl<'a> MCParse<'a> for TileMulIOp {
     const MATCH: &'static [(u64, u64)] = &[FORMS[0].patterns()[0], FORMS[1].patterns()[0], FORMS[2].patterns()[0], FORMS[3].patterns()[0]];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         // pp 在 VEX 第三字节的低 2 位
         let pp = p.peek_bytes().get(2).map_or(0, |b| b & 3);
         let i = FORMS.iter().position(|f| f.pp == pp).unwrap_or(0);
@@ -98,7 +98,7 @@ impl<'a> MCParse<'a> for TileMulIOp {
 }
 
 impl MCPrint for TileMulIOp {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         self.form().mc_print(&self.vops(), ssa, out)
     }
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Round two floats into a packed vector of floats
 #[mlir::op(
     "amdgpu.packed_scaled_trunc",
@@ -11,7 +13,7 @@ pub struct PackedScaledTruncOp {
     #[dtype(is = f32)]
     pub scale: ValueId,
     #[attr(int = "i32")]
-    pub index: Attribute<'static>,
+    pub index: Attr,
     pub existing: Option<ValueId>,
     pub res: Ty,
 }

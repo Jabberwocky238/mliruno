@@ -4,15 +4,14 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::c_andi::CAndi;
-use super::cimm::CImm;
 use super::rvc::Rvc;
 use super::itype::{Fields, Form, Alias};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ImmIn, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// ANDI：与立即数
 #[mlir::op(
@@ -52,13 +51,13 @@ impl Andi {
 impl<'a> AsmParse<'a> for Andi {
     const MNEMONICS: &'static [&'static str] = &["andi", "zext.b"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
     }
 }
 
 impl AsmPrint for Andi {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa, p)
     }
 }
@@ -66,16 +65,16 @@ impl AsmPrint for Andi {
 impl<'a> MCParse<'a> for Andi {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
     }
 }
 
 impl MCPrint for Andi {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let mut c = Rvc::new(ctx, ssa, out);
         if let Lo12::Imm(v) = self.imm
-            && c.put(CAndi { rs1: self.rs1, rd: self.rd.into(), imm: CImm(v), ..Default::default() })
+            && c.put(CAndi { rs1: self.rs1, rd: self.rd.into(), imm: ImmIn(v), ..Default::default() })
         {
             return Ok(());
         }

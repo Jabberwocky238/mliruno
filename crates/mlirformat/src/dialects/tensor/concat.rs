@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tensor.concat",
     asm_name = "concat",
@@ -9,6 +11,6 @@ use super::*;
 pub struct ConcatOp {
     pub inputs: Vec<ValueId>,
     #[attr(int = "i64")]
-    pub dim: Attribute<'static>,
+    pub dim: Attr,
     pub result: Ty,
 }

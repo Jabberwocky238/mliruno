@@ -11,12 +11,13 @@
 //! - IR 里存编码 imm8：` [imm8 = 112] : -> !aarch64.d<0>`
 
 use alloc::format;
+use mlircontext::StaticSingleAssignment;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::common::{asm_fpr, fname, fphys};
 use super::reg::Fpr;
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -62,7 +63,7 @@ impl Form {
         check(f).map(drop).map_err(String::from)
     }
 
-    pub(super) fn asm_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         if p.word()? != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
         }
@@ -83,11 +84,11 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, _ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, _ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         Ok(format!("{} {}, #{:.8}", self.mnemonic, fname(f.rd, self.op)?, expand(f.imm8)))
     }
 
-    pub(super) fn mc_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         let (true, Some(size)) = (word & MASK == BITS, super::reg::FpSize::from_ftype(word >> 22)) else {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
@@ -98,7 +99,7 @@ impl Form {
         Ok(Fields { rd, imm8: (word >> 13) as u8 })
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, _ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, _ssa: &StaticSingleAssignment<'_>) -> Result<Vec<u8>, PrintError> {
         let t = check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let word = BITS | t << 22 | u32::from(f.imm8) << 13 | fphys(f.rd, self.op)?;
         Ok(word.to_le_bytes().to_vec())

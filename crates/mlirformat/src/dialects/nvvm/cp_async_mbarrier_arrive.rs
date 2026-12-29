@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// NVVM Dialect Op for cp.async.mbarrier.arrive
 #[mlir::op(
     "nvvm.cp.async.mbarrier.arrive",
@@ -9,5 +11,5 @@ use super::*;
 pub struct CpAsyncMBarrierArriveOp {
     pub addr: ValueId,
     #[attr(default = "false")]
-    pub noinc: Option<Attribute<'static>>,
+    pub noinc: Option<Attr>,
 }

@@ -1,6 +1,6 @@
 //! cf 方言级往返测试：custom / generic 两种写法互相读写都要逐字节等于 mlir-opt 的输出
 //! （用例由本地 mlir-opt 生成，同 tests/fixtures 的规则）。
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use crate::dialects::{arith, builtin, cf, func, scf};
 use crate::{Dialect, Dialects};
@@ -50,7 +50,8 @@ fn dialects() -> Dialects {
 fn round_trip(generic: &str, custom: &str) {
     let (ctx, d) = (Context::new(), dialects());
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let ssa = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         assert_eq!(d.print(&ctx, &ssa, true, &crate::test_exec()), generic, "{what} -> generic");
         assert_eq!(d.print(&ctx, &ssa, false, &crate::test_exec()), custom, "{what} -> custom");
     }
@@ -200,18 +201,19 @@ fn successor_operands_and_attrs() {
 fn field_readers_follow_the_segments() {
     let (ctx, d) = (Context::new(), dialects());
     let src = "module {\n  func.func @f(%arg0: i1, %arg1: i32, %arg2: i64) {\n    cf.cond_br %arg0, ^bb1(%arg1, %arg2 : i32, i64), ^bb2(%arg2 : i64)\n  ^bb1(%0: i32, %1: i64):\n    return\n  ^bb2(%2: i64):\n    return\n  }\n}\n";
-    let mut ssa = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
-    let module = ssa.block(ssa.top()).ops().next().expect("module");
+    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
+    let module = ssa.block(ssa.cfg().top()).ops().next().expect("module");
     let br = ssa.op(module).preorder().find(|&o| ssa.op(o).name() == "cf.cond_br").expect("cf.cond_br");
     let v = ssa.op(br).operands().to_vec();
-    let read = |ssa: &crate::SsaCfg<'_>| (cf::CondBr::condition_of(ssa, br), cf::CondBr::true_dest_operands_of(ssa, br).map(<[_]>::to_vec), cf::CondBr::false_dest_operands_of(ssa, br).map(<[_]>::to_vec));
+    let read = |ssa: &StaticSingleAssignment<'_>| (cf::CondBr::condition_of(ssa, br), cf::CondBr::true_dest_operands_of(ssa, br).map(<[_]>::to_vec), cf::CondBr::false_dest_operands_of(ssa, br).map(<[_]>::to_vec));
     let expected = (Some(v[0]), Some(v[1..3].to_vec()), Some(v[3..].to_vec()));
     assert_eq!(read(&ssa), expected);
-    ssa.op_mut(br).edit_attrs(|o, _| o.set_group_sizes(mlircontext::Part::Operands, [4]));
+    ssa.op_mut(br).edit(|o, _| o.set_group_sizes(mlircontext::Part::Operands, [4]));
     assert_eq!(read(&ssa), expected);
     let whole: cf::CondBr = ssa.op(br).get().expect("cf.cond_br");
     assert_eq!((Some(whole.condition), Some(whole.true_dest_operands), Some(whole.false_dest_operands)), expected);
-    ssa.op_mut(br).edit_attrs(|o, _| o.props_mut().fill(None));
+    ssa.op_mut(br).edit(|o, _| o.props_mut().fill(None));
     assert_eq!(read(&ssa), (None, None, None));
     assert!(ssa.op(br).get::<cf::CondBr>().is_none());
 }

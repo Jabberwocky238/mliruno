@@ -5,15 +5,12 @@
 //! 读的位宽由 op 决定（SPEC 6.9 x86 预定）。写 8 / 16 位只改低位：op 把旧值作为 operand 读入，结果即新旧合并；
 //! 写 32 位清零高 32 位。`ah`/`ch`/`dh`/`bh` 暂不支持（以后在操作数上另带高字节标记）。
 
-use alloc::boxed::Box;
 use alloc::format;
-use alloc::vec;
-
 use alloc::string::String;
 
-use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
+use mlircontext::{Attr, Interners, Ty};
 
-use crate::{Cursor, ParseError, PropValue, Reg};
+use crate::{Body, Cursor, ParseError, PropValue, Reg};
 use mlircontext::Slot;
 
 /// 条件标志 EFLAGS 的单元
@@ -137,8 +134,6 @@ pub struct Gpr {
     pub num: Option<u8>,
 }
 
-impl TypeTrait for Gpr {}
-
 impl Gpr {
     /// 物理寄存器
     pub const fn new(size: Size, n: u8) -> Self {
@@ -177,35 +172,14 @@ impl Gpr {
     }
 }
 
-impl TryFrom<&Type<'_>> for Gpr {
-    type Error = ();
-
-    /// `!x86.r64`、`!x86.r64<3>`；作地址时可带被指向元素的类型（`!x86.r64<3, bf16>`，见 `vreg::ptr_elem`），这里不管它
-    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
-        let Type::Extended(e) = t else { return Err(()) };
-        let size = [Size::B, Size::W, Size::D, Size::Q].into_iter().find(|s| s.type_name() == &*e.name).ok_or(())?;
-        let (num, _) = super::vreg::reg_params(t, size.type_name(), 32)?;
-        Ok(Self { size, num })
-    }
-}
-
-impl From<Gpr> for Type<'_> {
-    fn from(r: Gpr) -> Self {
-        let params = match r.num {
-            Some(n) => vec![Attribute::bare_int(i64::from(n))],
-            None => vec![],
-        };
-        Type::Extended(Box::new(Extended { name: Str::from(r.size.type_name()), body: None, params }))
-    }
-}
-
 impl Reg for Gpr {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Self::try_from(t)
+    /// `!x86.r64`、`!x86.r64<3>`；作地址时可带被指向元素的类型（`!x86.r64<3, bf16>`，见 `vreg::ptr_elem`），这里不管它
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        [Size::B, Size::W, Size::D, Size::Q].into_iter().find_map(|size| super::vreg::reg_params(itn, t, size.type_name(), 32).ok().map(|(num, _)| Self { size, num })).ok_or(())
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        super::vreg::reg_type(itn, self.size.type_name(), self.num, None)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -235,11 +209,11 @@ impl Reg for Gpr {
 
 /// 操作位宽作属性（没有结果寄存器的 op，如 `cmp`、写内存）：通用格式里是位数 `size = 64`
 impl PropValue for Size {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &Interners, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
         Self::from_bits(<i64 as PropValue>::from_attr(itn, a, spec)?).ok_or(())
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
         i64::from(self.bits()).to_attr(itn, spec)
     }
 
@@ -248,15 +222,15 @@ impl PropValue for Size {
         Self::from_bits(v).map_or_else(|| p.err(format!("位宽 {v} 应为 8 / 16 / 32 / 64")), Ok)
     }
 
-    fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
+    fn print(&self, _: &Interners, _: &Slot) -> String {
         format!("{}", self.bits())
     }
 
-    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         Self::Q
     }
 
@@ -269,32 +243,13 @@ impl PropValue for Size {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Eflags;
 
-impl TypeTrait for Eflags {}
-
-impl TryFrom<&Type<'_>> for Eflags {
-    type Error = ();
-
-    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
-        match t {
-            Type::Extended(e) if &*e.name == EFLAGS && e.params.is_empty() && e.body.is_none() => Ok(Self),
-            _ => Err(()),
-        }
-    }
-}
-
-impl From<Eflags> for Type<'_> {
-    fn from(_: Eflags) -> Self {
-        Type::Extended(Box::new(Extended { name: Str::from(EFLAGS), body: None, params: vec![] }))
-    }
-}
-
 impl Reg for Eflags {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Self::try_from(t)
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Body::of_ty(itn, t, EFLAGS).filter(|b| b.is_empty()).map(|_| Self).ok_or(())
     }
 
-    fn to_type(self) -> Type<'static> {
-        self.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Body::ty(itn, EFLAGS, "")
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -326,18 +281,13 @@ impl Reg for Eflags {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct X87;
 
-impl TypeTrait for X87 {}
-
 impl Reg for X87 {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        match t {
-            Type::Extended(e) if &*e.name == X87_STATE && e.params.is_empty() && e.body.is_none() => Ok(Self),
-            _ => Err(()),
-        }
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Body::of_ty(itn, t, X87_STATE).filter(|b| b.is_empty()).map(|_| Self).ok_or(())
     }
 
-    fn to_type(self) -> Type<'static> {
-        Type::Extended(Box::new(Extended { name: Str::from(X87_STATE), body: None, params: vec![] }))
+    fn ty(self, itn: &Interners) -> Ty {
+        Body::ty(itn, X87_STATE, "")
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -379,12 +329,13 @@ mod tests {
 
     #[test]
     fn types() {
-        let t: Type<'_> = Gpr::new(Size::D, 5).into();
-        assert_eq!(format!("{t}"), "!x86.r32<5>");
-        assert_eq!(Gpr::try_from(&t), Ok(Gpr::new(Size::D, 5)));
-        let f: Type<'_> = Eflags.into();
-        assert_eq!(format!("{f}"), "!x86.eflags");
-        assert_eq!(Eflags::try_from(&f), Ok(Eflags));
+        let itn = Interners::default();
+        let t = Gpr::new(Size::D, 5).ty(&itn);
+        assert_eq!(crate::Printer::type_text(&itn, t), "!x86.r32<5>");
+        assert_eq!(Gpr::from_type(&itn, t), Ok(Gpr::new(Size::D, 5)));
+        let f = Eflags.ty(&itn);
+        assert_eq!(crate::Printer::type_text(&itn, f), "!x86.eflags");
+        assert_eq!(Eflags::from_type(&itn, f), Ok(Eflags));
         assert_eq!(Size::D.signed(0xFFFF_FFFF), -1);
         assert_eq!(Size::W.unsigned(-1), 0xFFFF);
     }

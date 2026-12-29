@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.scalable.extract",
     format = "$source `[` $pos `]` attr-dict `:` type($result) `from` type($source)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct ScalableExtractOp {
     pub source: ValueId,
     #[attr(int = "i64")]
-    pub pos: Attribute<'static>,
+    pub pos: Attr,
     pub result: Ty,
 }

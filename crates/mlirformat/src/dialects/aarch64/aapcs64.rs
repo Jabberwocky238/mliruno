@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
+use crate::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
 
 /// AAPCS64（Linux 等）：整数 / 指针实参依次放 `x0`–`x7`，浮点与向量放 `v0`–`v7`，用完的依次放栈上（每个 8 字节，向量 16
 /// 字节、按 16 字节对齐）。两倍宽的整数占一对从偶数编号起的 `x`，放不下时整个上栈、按 16 字节对齐。`sret` 的地址在 `x8`，

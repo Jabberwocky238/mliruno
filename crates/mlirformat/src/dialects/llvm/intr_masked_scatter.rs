@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.masked.scatter",
     format = "$value `,` $ptrs `,` $mask attr-dict `:` type($value) `,` type($mask) `into` type($ptrs)",
@@ -10,5 +12,5 @@ pub struct MaskedScatterOp {
     pub ptrs: ValueId,
     pub mask: ValueId,
     #[attr(int = "i32")]
-    pub alignment: Attribute<'static>,
+    pub alignment: Attr,
 }

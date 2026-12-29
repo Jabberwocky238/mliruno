@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Floating point extension from f8/bf8/f4 to f16/bf16
 #[mlir::op(
     "xevm.extf",
@@ -9,8 +11,8 @@ use super::*;
 pub struct ExtfOp {
     pub src: ValueId,
     #[attr(dialect = "xevm<ext_src_etype")]
-    pub src_etype: Attribute<'static>,
+    pub src_etype: Attr,
     #[attr(dialect = "xevm<ext_dst_etype")]
-    pub dst_etype: Attribute<'static>,
+    pub dst_etype: Attr,
     pub dst: Ty,
 }

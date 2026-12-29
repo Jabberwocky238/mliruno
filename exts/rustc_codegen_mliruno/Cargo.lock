@@ -174,8 +174,6 @@ name = "mlircontext"
 version = "0.4.13"
 dependencies = [
  "fixedbitset",
- "moremath",
- "serde",
  "smallvec",
  "thiserror",
 ]
@@ -187,7 +185,6 @@ dependencies = [
  "functable",
  "mlircontext",
  "mlirformat-macros",
- "moremath",
  "smallvec",
 ]
 
@@ -195,7 +192,6 @@ dependencies = [
 name = "mlirformat-macros"
 version = "0.16.13"
 dependencies = [
- "mlircontext",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -221,7 +217,6 @@ dependencies = [
  "functable",
  "mlircontext",
  "mlirformat",
- "moremath",
 ]
 
 [[package]]
@@ -234,12 +229,13 @@ dependencies = [
  "mlirformat",
  "mlirpass",
  "mlirtarget",
- "moremath",
 ]
 
 [[package]]
 name = "moremath"
 version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b98ab71e919c39efb26f13ef27029a6afccec4822cf2c74cf8792ed75fad8de"
 dependencies = [
  "moremath-macros",
 ]
@@ -247,6 +243,8 @@ dependencies = [
 [[package]]
 name = "moremath-macros"
 version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ad3900286b16fe6c80f688d493158a4aa7e57043ba8284f89d9afa7c1af5cc0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -289,36 +287,6 @@ version = "0.1.0"
 dependencies = [
  "functable",
  "mliruno",
-]
-
-[[package]]
-name = "serde"
-version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
-dependencies = [
- "serde_core",
- "serde_derive",
-]
-
-[[package]]
-name = "serde_core"
-version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
-dependencies = [
- "serde_derive",
-]
-
-[[package]]
-name = "serde_derive"
-version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]

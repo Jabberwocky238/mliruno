@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.cp.async.bulk.tensor.prefetch",
     format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($tmaDescriptor)",
@@ -15,7 +17,7 @@ pub struct CpAsyncBulkTensorPrefetchOp {
     #[dtype(is = i16)]
     pub im2col_offsets: Vec<ValueId>,
     #[attr(dialect = "nvvm.tma_load_mode", default = "<TILE>")]
-    pub mode: Option<Attribute<'static>>,
+    pub mode: Option<Attr>,
     #[name = "l2CacheHint"]
     #[dtype(is = i64)]
     pub l2_cache_hint: Option<ValueId>,

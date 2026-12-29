@@ -3,11 +3,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, RegionId};
+use mlircontext::{At, Context, ControlFlowGraph, Op, RegionId, StaticSingleAssignment};
 
 use super::*;
 use crate::dialects::func::{FuncDialect, FuncOp};
-use crate::{At, Dialects, SsaCfg, Target};
+use crate::{Dialects, Target};
 
 /// x86 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
@@ -20,34 +20,35 @@ fn dialects() -> Dialects {
 }
 
 /// 整段编码的字节（不许剩 fixup）
-fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<u8> {
+fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &StaticSingleAssignment<'_>, r: RegionId) -> Vec<u8> {
     let out = ds.print_mc(ctx, ssa, r, 0, 0).unwrap();
     assert!(out.fixups().is_empty(), "{:?}", out.fixups());
     out.into_parts().0
 }
 
 /// 用 `fill` 填一个 `func.func @f` 的函数体：先在草稿里填一遍，得到入口块的 live-in 类型作为函数签名
-fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, RegionId)) -> RegionId {
-    let mut draft = ssa.fork();
+fn in_func(ssa: &mut StaticSingleAssignment<'_>, fill: impl Fn(&mut StaticSingleAssignment<'_>, RegionId)) -> RegionId {
+    let mut cfg = ssa.cfg().fork();
+    let mut draft = StaticSingleAssignment::new(&mut cfg);
     let dr = draft.create_region();
     fill(&mut draft, dr);
-    let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty_id()).collect();
+    let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty()).collect();
     let func = FuncOp {
         sym_name: "f".into(),
-        function_type: ssa.interners().ty(TypeData::Function { inputs, results: Box::default() }),
+        function_type: ssa.cfg().interners().ty(TypeData::Function { inputs, results: Box::default() }),
         ..FuncOp::default()
     };
-    let top = ssa.top();
-    let op = ssa.create("func.func", func.state(ssa.interners()));
+    let top = ssa.cfg().top();
+    let op = ssa.create(func.to_op(ssa.cfg().interners()));
     ssa.op_mut(op).insert(At::End(top));
-    let r = ssa.op(op).region(0);
+    let r = ssa.op(op).regions()[0];
     fill(ssa, r);
     r
 }
 
 /// IR 文字里第一个 func.func 的函数体
-fn func_body(ssa: &SsaCfg<'_>) -> RegionId {
-    ssa.op(ssa.block(ssa.top()).first_op().unwrap()).region(0)
+fn func_body(ssa: &StaticSingleAssignment<'_>) -> RegionId {
+    ssa.op(ssa.block(ssa.cfg().top()).first_op().unwrap()).regions()[0]
 }
 
 #[test]
@@ -97,7 +98,8 @@ fn first_use_from_threads() {
             for _ in 0..8 {
                 s.spawn(|| {
                     let ctx = Context::new();
-                    let mut ssa = SsaCfg::new(&ctx);
+                    let mut cfg = ControlFlowGraph::new(&ctx);
+                    let mut ssa = StaticSingleAssignment::new(&mut cfg);
                     let (r, back) = (ssa.create_region(), ssa.create_region());
                     ds.parse_asm("x86", &ctx, &mut ssa, r, "add rax, rcx\nmov r12d, 5").unwrap();
                     let bytes = mc_bytes(&ds, &ctx, &ssa, r);
@@ -147,7 +149,7 @@ fn added_after_lookup() {
     assert!(ds.by_word("x86", u64::from_le_bytes([0x48, 0x83, 0xC0, 0x01, 0, 0, 0, 0])).any(|k| k == ri));
 }
 
-/// 汇编 → SsaCfg → 机器码（与 llvm-mc 逐字节一致）/ 汇编 / IR 文字 → 读回
+/// 汇编 → StaticSingleAssignment → 机器码（与 llvm-mc 逐字节一致）/ 汇编 / IR 文字 → 读回
 #[test]
 fn round_trip() {
     let src = "add rax, rcx\nsub ecx, edx\nand dx, si\nxor sil, dil\ncmp r8, r9\ntest r10d, r11d\nadd rax, 1\nadc rcx, 1000\n\
@@ -185,28 +187,31 @@ fn round_trip() {
     .concat();
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
     let entry = ssa.region(r).blocks()[0];
     let ops: Vec<_> = ssa.block(entry).ops().collect();
     // 数据流：sub ecx 读的 ecx 是 add 之前的入口值，adc 读的条件标志是 add rax, 1 的
-    assert_eq!(ssa.op(ops[7]).get::<AdcRi>().unwrap().flags, ssa.op(ops[6]).result(1));
+    assert_eq!(ssa.op(ops[7]).get::<AdcRi>().unwrap().flags, ssa.op(ops[6]).results()[1]);
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     // 机器 op 只有通用格式：寄存器在值的类型上，内存操作数的其余部分在属性 `addr` 里
     assert!(ir.contains("\"x86.add_ri\"(%") && ir.contains("!x86.eflags") && ir.contains("addr = {scale = 4 : i64, disp = 8 : i64}"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let back = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 
     // 机器码读回：同样的汇编与字节
-    let mut m = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut m = StaticSingleAssignment::new(&mut cfg);
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
     });
@@ -236,7 +241,8 @@ fn branches() {
     .concat();
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
@@ -260,12 +266,14 @@ fn branches() {
     );
 
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
-    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let back = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0, 0).unwrap().into_parts().0, expect);
 
     // 机器码读回：call foo 只剩位移 0
-    let mut m = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut m = StaticSingleAssignment::new(&mut cfg);
     let mr = m.create_region();
     ds.parse_mc("x86", &ctx, &mut m, mr, &expect).unwrap();
     assert_eq!(m.region(mr).blocks().len(), 6);
@@ -283,7 +291,8 @@ fn branch_errors() {
         src.push_str("nop\n");
     }
     src.push_str(".Lfar:\nret\n");
-    let mut ssa = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = ssa.create_region();
     ds.parse_asm("x86", &ctx, &mut ssa, r, &src).unwrap();
     assert!(ds.print_mc(&ctx, &ssa, r, 0, 0).is_err());
@@ -304,7 +313,8 @@ fn symbols() {
     let want = [(0, 1, X86Fixups::PLT32, "foo", 0), (5, 2, X86Fixups::REL32, "bar", 0), (11, 3, X86Fixups::REL32, "bar", 8), (18, 2, X86Fixups::ABS32S, "baz", 0), (24, 3, X86Fixups::REL32, "bar", 0)];
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
@@ -319,7 +329,8 @@ fn symbols() {
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
-    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let back = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), src);
 }
@@ -345,27 +356,30 @@ fn vector_dual_identity() {
     .concat();
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
     let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
     // 数据流：vdpps 读的 ymm0 是 vrsqrtps 的结果，vcvtneps2bf16 读的 ymm7 是 vdpbf16ps 的结果，tdpbsud 累加 tilezero 的结果
-    assert_eq!(ssa.op(ops[1]).get::<DotOp>().unwrap().a, ssa.op(ops[0]).result(0));
-    assert_eq!(ssa.op(ops[5]).get::<CvtPackedF32ToBF16Op>().unwrap().a, ssa.op(ops[4]).result(0));
-    assert_eq!(ssa.op(ops[7]).get::<TileMulIOp>().unwrap().acc, ssa.op(ops[6]).result(0));
+    assert_eq!(ssa.op(ops[1]).get::<DotOp>().unwrap().a, ssa.op(ops[0]).results()[0]);
+    assert_eq!(ssa.op(ops[5]).get::<CvtPackedF32ToBF16Op>().unwrap().a, ssa.op(ops[4]).results()[0]);
+    assert_eq!(ssa.op(ops[7]).get::<TileMulIOp>().unwrap().acc, ssa.op(ops[6]).results()[0]);
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("\"x86.avx.rsqrt\"(%arg0) : (!x86.ymm<1, f32>) -> !x86.ymm<0, f32>") && ir.contains("!x86.tmm<4, bf16>"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let back = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 
-    let mut m = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut m = StaticSingleAssignment::new(&mut cfg);
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
     });
@@ -373,7 +387,8 @@ fn vector_dual_identity() {
 
     // 寄存器分配之前：operand 还是向量类型
     let ir = "func.func @f(%arg0: vector<8xf32>) {\n  %0 = x86.avx.rsqrt %arg0 : vector<8xf32>\n}\n";
-    let pre = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let pre = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(ds.print(&ctx, &pre, false, &crate::test_exec()), ir);
     let err = ds.print_asm(&ctx, &pre, func_body(&pre)).unwrap_err();
     assert!(alloc::format!("{err}").contains("尚未分配"), "{err}");
@@ -397,20 +412,23 @@ fn amx_sibmem() {
     .concat();
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let mut m = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut m = StaticSingleAssignment::new(&mut cfg);
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
     });
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), src);
     // 没有 SIB 的同一 opcode 不是 tileloadd（`[rax]` 的 ModRM 直接寻址）
-    let mut n = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut n = StaticSingleAssignment::new(&mut cfg);
     let nr = n.create_region();
     assert!(ds.parse_mc("x86", &ctx, &mut n, nr, &[0xC4, 0xE2, 0x7B, 0x4B, 0x08]).is_err());
 }
@@ -418,18 +436,21 @@ fn amx_sibmem() {
 /// 整段汇编编码，再把编码读回、重新编码与打印再读入，字节都不变（`ds` 已按模式建好）
 fn check_long_tail(ds: &Dialects, src: &str, expect: &[u8]) {
     let ctx = Context::new();
-    let mut ssa = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap_or_else(|e| panic!("{e}"));
     });
     assert_eq!(mc_bytes(ds, &ctx, &ssa, r), expect);
     let text = ds.print_asm(&ctx, &ssa, r).unwrap();
-    let mut again = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut again = StaticSingleAssignment::new(&mut cfg);
     let ar = in_func(&mut again, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, &text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     });
     assert_eq!(mc_bytes(ds, &ctx, &again, ar), expect, "{text}");
-    let mut m = SsaCfg::new(&ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut m = StaticSingleAssignment::new(&mut cfg);
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, expect).unwrap_or_else(|e| panic!("{e}"));
     });

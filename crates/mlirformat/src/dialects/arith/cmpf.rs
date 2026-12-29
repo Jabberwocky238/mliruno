@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "arith.cmpf",
     format = "$predicate `,` $lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($lhs)",
@@ -10,7 +12,7 @@ pub struct CmpF {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attribute<'static>>,
+    pub fastmath: Option<Attr>,
     #[dtype(i1 = lhs)]
     pub result: Ty,
 }

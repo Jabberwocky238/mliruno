@@ -11,18 +11,18 @@ pub struct InParallelOp {
 }
 
 impl<'a> IRParse<'a> for InParallelOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = InParallelOp { region: p.region(ctx, ssa)?, ..Default::default() };
         if ssa.region(op.region).blocks().is_empty() {
             ssa.region_mut(op.region).add_block();
         }
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         Ok(op)
     }
 }
 
 impl IRPrint for InParallelOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        format!(" {}{}", p.region(ctx, ssa, self.region, false), p.attr_dict(&self.attrs, &[]))
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        format!(" {}{}", p.region(ctx, ssa, self.region, false), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]))
     }
 }

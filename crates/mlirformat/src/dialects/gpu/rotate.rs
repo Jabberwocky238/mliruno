@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.rotate",
     format = "$value `,` $offset `,` $width attr-dict `:` type($value)",
@@ -8,9 +10,9 @@ use super::*;
 pub struct RotateOp {
     pub value: ValueId,
     #[attr(int = "i32")]
-    pub offset: Attribute<'static>,
+    pub offset: Attr,
     #[attr(int = "i32")]
-    pub width: Attribute<'static>,
+    pub width: Attr,
     #[name = "rotateResult"]
     pub rotate_result: Ty,
     #[dtype(is = i1)]

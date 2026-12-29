@@ -5,13 +5,13 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name};
 use super::reg::{Gpr, GprX, R31};
 use super::sysop::{SYS_ALIASES, parse_generic, parse_sys_alias, print_generic, reg_ok, sys_alias};
 use super::sysop_table::REG_REQUIRED;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, mlir, ParseError, PrintError, Reg};
 
 /// SYS
 #[mlir::op(
@@ -34,7 +34,7 @@ const OP: &str = "aarch64.sys";
 impl<'a> AsmParse<'a> for Sys {
     const MNEMONICS: &'static [&'static str] = &["sys", "at", "dc", "ic", "tlbi", "plbi", "gic", "gsb", "cfp", "dvp", "cosp", "cpp"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let m = p.word()?.to_ascii_lowercase();
         let (sysop, reg_use) = if m == "sys" {
             (parse_generic(p)?, None)
@@ -60,13 +60,14 @@ impl<'a> AsmParse<'a> for Sys {
         }
         p.end_line()?;
         let rt = rt.unwrap_or(Gpr::x(31));
-        let v = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
+        let ty = rt.ty(ssa.cfg().interners());
+        let v = p.read_reg(ssa, rt.unit(R31::Zr), ty);
         Ok(Self { sysop, rt: v, ..Self::default() })
     }
 }
 
 impl AsmPrint for Sys {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let rt = gpr_read(ssa, self.rt, true, OP)?;
         let zr = rt.num == Some(31);
         let reg = name(rt, R31::Zr, OP)?;

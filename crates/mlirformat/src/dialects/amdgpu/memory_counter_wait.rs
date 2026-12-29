@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Wait for specified hardware counters
 #[mlir::op(
     "amdgpu.memory_counter_wait",
@@ -8,13 +10,13 @@ use super::*;
 )]
 pub struct MemoryCounterWaitOp {
     #[attr(int = "i32")]
-    pub load: Option<Attribute<'static>>,
+    pub load: Option<Attr>,
     #[attr(int = "i32")]
-    pub store: Option<Attribute<'static>>,
+    pub store: Option<Attr>,
     #[attr(int = "i32")]
-    pub ds: Option<Attribute<'static>>,
+    pub ds: Option<Attr>,
     #[attr(int = "i32")]
-    pub exp: Option<Attribute<'static>>,
+    pub exp: Option<Attr>,
     #[attr(int = "i32")]
-    pub tensor: Option<Attribute<'static>>,
+    pub tensor: Option<Attr>,
 }

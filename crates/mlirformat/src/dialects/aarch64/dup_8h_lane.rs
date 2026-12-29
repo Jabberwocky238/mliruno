@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V8h, VLaneH};
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// DUP（element）：源的第 `index` 道（h）铺满 `8h`
 #[mlir::op(

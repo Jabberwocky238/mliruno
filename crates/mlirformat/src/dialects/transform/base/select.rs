@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.select",
     format = "$op_name `in` $target attr-dict `:` functional-type(operands, results)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct SelectOp {
     pub target: ValueId,
-    pub op_name: Attribute<'static>,
+    pub op_name: Attr,
     pub result: Ty,
 }

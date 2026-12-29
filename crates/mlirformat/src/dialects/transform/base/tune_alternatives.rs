@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// `transform.tune.alternatives<"name"> [selected_region = (N | %param)] [attributes {..}] [: param 类型] [-> 结果类型] { .. }, { .. }`
@@ -11,16 +13,16 @@ use crate::dialects::transform::syntax;
     traits(TransformOpInterface, SingleBlock)
 )]
 pub struct TuneAlternativesOp {
-    pub name: Attribute<'static>,
-    pub selected_region_attr: Option<Attribute<'static>>,
+    pub name: Attr,
+    pub selected_region_attr: Option<Attr>,
     pub selected_region_param: Option<ValueId>,
     pub alternatives: Vec<RegionId>,
     pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for TuneAlternativesOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.tune.alternatives", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.tune.alternatives", false);
         p.expect("<")?;
         let name = p.attr()?;
         f.attr("name", name);
@@ -32,7 +34,7 @@ impl<'a> IRParse<'a> for TuneAlternativesOp {
                 param = Some(p.value(ssa)?);
             } else {
                 let n = syntax::signed(p)?;
-                f.attr("selected_region_attr", mlircontext::Attribute::of_int(n as i128, Type::Index));
+                f.attr("selected_region_attr", Body::int_attr(p.interners(), n, Ty::INDEX));
             }
         }
         let a = p.opt_attributes()?;
@@ -65,20 +67,21 @@ impl<'a> IRParse<'a> for TuneAlternativesOp {
 }
 
 impl IRPrint for TuneAlternativesOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
-        let mut out = format!("<{}>", self.name);
-        match (self.selected_region_param, self.selected_region_attr.as_ref().and_then(Attribute::as_i64)) {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
+        let mut out = format!("<{}>", Printer::attr_text(itn, self.name));
+        match (self.selected_region_param, self.selected_region_attr.and_then(|a| itn.attr_data(a).as_i64())) {
             (Some(v), _) => out.push_str(&format!(" selected_region = {}", p.value(v))),
             (None, Some(n)) => out.push_str(&format!(" selected_region = {n}")),
             (None, None) => {}
         }
-        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["name", "selected_region_attr"], &[], true));
+        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["name", "selected_region_attr"], &[], true));
         if let Some(v) = self.selected_region_param {
-            out.push_str(&format!(" : {}", ssa.value(v).ty()));
+            out.push_str(&format!(" : {}", Printer::type_text(itn, ssa.value(v).ty())));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
+            out.push_str(&format!(" -> {}", Printer::types_text(itn, self.results.iter().copied())));
         }
         let regions: Vec<String> = self.alternatives.iter().map(|r| p.region_eliding(ctx, ssa, *r, true, "transform.yield")).collect();
         if !regions.is_empty() {

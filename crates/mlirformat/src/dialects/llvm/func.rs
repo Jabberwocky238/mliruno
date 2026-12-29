@@ -1,8 +1,10 @@
 use super::*;
 
+use mlircontext::{Attr, AttrData, Interners};
+
 use super::common::{dialect_attr, dialect_word, llvm_func_parts, llvm_func_type, parse_func_keywords};
-use crate::function::parse_args_variadic;
-use crate::Cases;
+use crate::ir::parse_args_variadic;
+use crate::{Body, Cases};
 
 /// `llvm.func linkage? visibility? unnamed_addr? cconv? @name(args, ...?) -> res? vscale_range(a, b)? comdat(@c)? attributes {..}? body?`。
 /// 手写，照 MLIR `LLVMFuncOp::parse` / `print`：函数类型存成 `!llvm.func<ret (args)>`，没有结果时为 `void`。
@@ -12,27 +14,27 @@ use crate::Cases;
     verify(Func(linkage, no_inline, always_inline, optimize_none))
 )]
 pub struct LLVMFuncOp {
-    pub sym_name: Attribute<'static>,
-    pub sym_visibility: Option<Attribute<'static>>,
-    pub function_type: Attribute<'static>,
+    pub sym_name: Attr,
+    pub sym_visibility: Option<Attr>,
+    pub function_type: Attr,
     #[attr(dialect = "llvm.linkage", default = "<external>")]
-    pub linkage: Option<Attribute<'static>>,
+    pub linkage: Option<Attr>,
     pub dso_local: bool,
     #[name = "CConv"]
     #[attr(dialect = "llvm.cconv", default = "<ccc>")]
-    pub c_conv: Option<Attribute<'static>>,
-    pub comdat: Option<Attribute<'static>>,
+    pub c_conv: Option<Attr>,
+    pub comdat: Option<Attr>,
     pub convergent: bool,
-    pub personality: Option<Attribute<'static>>,
+    pub personality: Option<Attr>,
     #[name = "garbageCollector"]
-    pub garbage_collector: Option<Attribute<'static>>,
-    pub passthrough: Option<Attribute<'static>>,
-    pub arg_attrs: Option<Attribute<'static>>,
-    pub res_attrs: Option<Attribute<'static>>,
+    pub garbage_collector: Option<Attr>,
+    pub passthrough: Option<Attr>,
+    pub arg_attrs: Option<Attr>,
+    pub res_attrs: Option<Attr>,
     #[attr(dialect = "llvm.function_entry_count")]
-    pub function_entry_count: Option<Attribute<'static>>,
+    pub function_entry_count: Option<Attr>,
     #[attr(dialect = "llvm.memory_effects")]
-    pub memory_effects: Option<Attribute<'static>>,
+    pub memory_effects: Option<Attr>,
     #[attr(default = "0")]
     pub visibility_: Option<Visibility>,
     pub arm_streaming: bool,
@@ -43,26 +45,26 @@ pub struct LLVMFuncOp {
     pub arm_out_za: bool,
     pub arm_inout_za: bool,
     pub arm_preserves_za: bool,
-    pub section: Option<Attribute<'static>>,
+    pub section: Option<Attr>,
     pub unnamed_addr: Option<UnnamedAddr>,
     #[attr(int = "i64")]
-    pub alignment: Option<Attribute<'static>>,
+    pub alignment: Option<Attr>,
     #[attr(dialect = "llvm.vscale_range")]
-    pub vscale_range: Option<Attribute<'static>>,
+    pub vscale_range: Option<Attr>,
     #[attr(dialect = "llvm.framePointerKind")]
-    pub frame_pointer: Option<Attribute<'static>>,
-    pub target_cpu: Option<Attribute<'static>>,
-    pub tune_cpu: Option<Attribute<'static>>,
-    pub reciprocal_estimates: Option<Attribute<'static>>,
-    pub prefer_vector_width: Option<Attribute<'static>>,
+    pub frame_pointer: Option<Attr>,
+    pub target_cpu: Option<Attr>,
+    pub tune_cpu: Option<Attr>,
+    pub reciprocal_estimates: Option<Attr>,
+    pub prefer_vector_width: Option<Attr>,
     #[attr(dialect = "llvm.target_features")]
-    pub target_features: Option<Attribute<'static>>,
-    pub no_signed_zeros_fp_math: Option<Attribute<'static>>,
+    pub target_features: Option<Attr>,
+    pub no_signed_zeros_fp_math: Option<Attr>,
     #[attr(dialect = "llvm.denormal_fpenv")]
-    pub denormal_fpenv: Option<Attribute<'static>>,
-    pub fp_contract: Option<Attribute<'static>>,
-    pub instrument_function_entry: Option<Attribute<'static>>,
-    pub instrument_function_exit: Option<Attribute<'static>>,
+    pub denormal_fpenv: Option<Attr>,
+    pub fp_contract: Option<Attr>,
+    pub instrument_function_entry: Option<Attr>,
+    pub instrument_function_exit: Option<Attr>,
     pub no_inline: bool,
     pub always_inline: bool,
     pub inline_hint: bool,
@@ -76,26 +78,26 @@ pub struct LLVMFuncOp {
     pub noduplicate: bool,
     pub no_caller_saved_registers: bool,
     pub nocallback: bool,
-    pub modular_format: Option<Attribute<'static>>,
-    pub nobuiltins: Option<Attribute<'static>>,
+    pub modular_format: Option<Attr>,
+    pub nobuiltins: Option<Attr>,
     #[attr(dense = "i32")]
-    pub allocsize: Option<Attribute<'static>>,
+    pub allocsize: Option<Attr>,
     pub optsize: bool,
     pub minsize: bool,
     pub save_reg_params: bool,
-    pub zero_call_used_regs: Option<Attribute<'static>>,
-    pub default_func_attrs: Option<Attribute<'static>>,
+    pub zero_call_used_regs: Option<Attr>,
+    pub default_func_attrs: Option<Attr>,
     #[attr(dialect = "llvm.vec_type_hint")]
-    pub vec_type_hint: Option<Attribute<'static>>,
+    pub vec_type_hint: Option<Attr>,
     #[attr(dense = "i32")]
-    pub work_group_size_hint: Option<Attribute<'static>>,
+    pub work_group_size_hint: Option<Attr>,
     #[attr(dense = "i32")]
-    pub reqd_work_group_size: Option<Attribute<'static>>,
+    pub reqd_work_group_size: Option<Attr>,
     #[attr(int = "i32")]
-    pub intel_reqd_sub_group_size: Option<Attribute<'static>>,
+    pub intel_reqd_sub_group_size: Option<Attr>,
     #[attr(dialect = "llvm.uwtableKind")]
-    pub uwtable_kind: Option<Attribute<'static>>,
-    pub use_sample_profile: Option<Attribute<'static>>,
+    pub uwtable_kind: Option<Attr>,
+    pub use_sample_profile: Option<Attr>,
     pub body: RegionId,
 }
 
@@ -103,32 +105,30 @@ pub struct LLVMFuncOp {
 const FUNC_ELIDED: [&str; 10] = ["sym_name", "function_type", "arg_attrs", "res_attrs", "linkage", "CConv", "visibility_", "comdat", "unnamed_addr", "vscale_range"];
 
 impl<'a> IRParse<'a> for LLVMFuncOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let k = parse_func_keywords(p)?;
         p.ws();
-        let name = String::from(p.symbol_name()?);
+        let name = p.symbol_name()?;
         let (args, variadic) = parse_args_variadic(p, true)?;
         let (results, res_attrs) = parse_results(p)?;
         if results.len() > 1 {
             return p.err("failed to construct function type: expected zero or one function result");
         }
-        let function_type = {
-            let itn = ssa.interners();
-            Attribute::Type(itn.legacy_type(llvm_func_type(itn, &args.types, results.first().copied(), variadic)).clone())
-        };
+        let itn = ssa.cfg().interners();
+        let function_type = itn.attr(AttrData::Type(llvm_func_type(itn, &args.types, results.first().copied(), variadic)));
         let vscale_range = if p.eat_kw("vscale_range") {
             p.expect("(")?;
             let lo: i64 = p.number()?;
             p.expect(",")?;
             let hi: i64 = p.number()?;
             p.expect(")")?;
-            Some(dialect_attr("llvm.vscale_range", &alloc::format!("minRange = {lo} : i32, maxRange = {hi} : i32")))
+            Some(dialect_attr(p.interners(), "llvm.vscale_range", &alloc::format!("minRange = {lo} : i32, maxRange = {hi} : i32")))
         } else {
             None
         };
         let comdat = if p.eat_kw("comdat") {
             p.expect("(")?;
-            let c = p.attr()?.into_static();
+            let c = p.attr()?;
             p.expect(")")?;
             Some(c)
         } else {
@@ -137,21 +137,22 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
         let dict = p.opt_attributes()?;
         p.ws();
         let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
+        let itn = ssa.cfg().interners();
         let mut op = LLVMFuncOp {
-            sym_name: Attribute::Str { lit: Str::Owned(name), ty: None },
+            sym_name: Body::str_attr(itn, &name),
             function_type,
             linkage: Some(k.linkage),
             c_conv: Some(k.cconv),
             comdat,
-            arg_attrs: per_value(args.attrs),
-            res_attrs: per_value(res_attrs),
+            arg_attrs: per_value(itn, args.attrs),
+            res_attrs: per_value(itn, res_attrs),
             visibility_: Some(k.visibility),
             unnamed_addr: Some(k.unnamed_addr),
             vscale_range,
             body,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
+        if let Err(e) = op.__absorb_attrs(itn, dict) {
             return p.err(e);
         }
         Ok(op)
@@ -159,9 +160,10 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
 }
 
 impl IRPrint for LLVMFuncOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
         let mut out = String::from(" ");
-        if let Some(w) = self.linkage.as_ref().and_then(|a| dialect_word(a, "llvm.linkage")).filter(|w| *w != "external") {
+        if let Some(w) = self.linkage.and_then(|a| dialect_word(itn, a, "llvm.linkage")).filter(|w| *w != "external") {
             out.push_str(w);
             out.push(' ');
         }
@@ -171,17 +173,14 @@ impl IRPrint for LLVMFuncOp {
                 out.push(' ');
             }
         }
-        if let Some(w) = self.c_conv.as_ref().and_then(|a| dialect_word(a, "llvm.cconv")).filter(|w| *w != "ccc") {
+        if let Some(w) = self.c_conv.and_then(|a| dialect_word(itn, a, "llvm.cconv")).filter(|w| *w != "ccc") {
             out.push_str(w);
             out.push(' ');
         }
-        let name = match &self.sym_name {
-            Attribute::Str { lit, .. } => lit.to_string(),
-            a => alloc::format!("{a}"),
-        };
-        out.push_str(&crate::Printer::symbol_text(&name));
-        let ty = match &self.function_type {
-            Attribute::Type(t) => llvm_func_parts(ssa.interners(), ssa.interners().legacy_ty(t)),
+        let name = Body::str(itn, self.sym_name).map_or_else(|| Printer::attr_text(itn, self.sym_name), String::from);
+        out.push_str(&Printer::symbol_text(&name));
+        let ty = match itn.attr_data(self.function_type) {
+            AttrData::Type(t) => llvm_func_parts(itn, *t),
             _ => None,
         };
         let (inputs, result, variadic) = ty.unwrap_or_default();
@@ -192,14 +191,14 @@ impl IRPrint for LLVMFuncOp {
             args.push_str(if inputs.is_empty() { "...)" } else { ", ...)" });
         }
         out.push_str(&args);
-        out.push_str(&print_results(ssa.interners(), result.as_slice(), &self.res_attrs));
-        if let Some(r) = self.vscale_range.as_ref().and_then(vscale_bounds) {
+        out.push_str(&print_results(itn, result.as_slice(), &self.res_attrs));
+        if let Some(r) = self.vscale_range.and_then(|a| vscale_bounds(itn, a)) {
             out.push_str(&alloc::format!(" vscale_range({}, {})", r.0, r.1));
         }
         if let Some(c) = &self.comdat {
-            out.push_str(&alloc::format!(" comdat({c})"));
+            out.push_str(&alloc::format!(" comdat({})", Printer::attr_text(itn, *c)));
         }
-        out.push_str(&p.attributes(&self.__attrs_with_props(ssa.interners(), &FUNC_ELIDED), &[]));
+        out.push_str(&p.attributes(itn, &self.__attrs_with_props(itn, &FUNC_ELIDED), &[]));
         if entry.is_some() {
             out.push(' ');
             out.push_str(&p.region(ctx, ssa, self.body, false));
@@ -209,8 +208,8 @@ impl IRPrint for LLVMFuncOp {
 }
 
 /// `#llvm.vscale_range<minRange = a : i32, maxRange = b : i32>` 的 `(a, b)`
-fn vscale_bounds(a: &Attribute<'_>) -> Option<(i64, i64)> {
-    let body = dialect_word(a, "llvm.vscale_range")?;
+fn vscale_bounds(itn: &Interners, a: Attr) -> Option<(i64, i64)> {
+    let body = dialect_word(itn, a, "llvm.vscale_range")?;
     let num = |key: &str| -> Option<i64> {
         let rest = &body[body.find(key)? + key.len()..];
         let rest = rest.trim_start().strip_prefix('=')?.trim_start();
@@ -220,41 +219,32 @@ fn vscale_bounds(a: &Attribute<'_>) -> Option<(i64, i64)> {
     Some((num("minRange")?, num("maxRange")?))
 }
 
-fn linkage_word(a: Option<&mlircontext::Attribute<'_>>) -> crate::Linkage {
-    a.and_then(|a| super::common::dialect_word(a, "llvm.linkage")).and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+fn linkage_word(itn: &Interners, a: Option<Attr>) -> crate::Linkage {
+    a.and_then(|a| dialect_word(itn, a, "llvm.linkage")).and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
 }
 
 /// 符号：链接属性取 `linkage` 字段（缺省 `external`）
 impl crate::Symbol for LLVMFuncOp {
     #[inline]
-    fn name(&self) -> &str {
-        match &self.sym_name {
-            mlircontext::Attribute::Str { lit, .. } => lit,
-            _ => "",
-        }
+    fn name<'s>(&'s self, itn: &'s mlircontext::Interners) -> &'s str {
+        Body::str(itn, self.sym_name).unwrap_or("")
     }
 
     #[inline]
-    fn visibility(&self) -> crate::SymbolVisibility {
-        crate::SymbolVisibility::from_word(match &self.sym_visibility {
-            Some(mlircontext::Attribute::Str { lit, .. }) => Some(&**lit),
-            _ => None,
-        })
+    fn visibility(&self, itn: &mlircontext::Interners) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::from_word(self.sym_visibility.and_then(|a| Body::str(itn, a)))
     }
 
     #[inline]
-    fn linkage(&self) -> crate::Linkage {
-        linkage_word(self.linkage.as_ref())
+    fn linkage(&self, itn: &mlircontext::Interners) -> crate::Linkage {
+        linkage_word(itn, self.linkage)
     }
 
-    fn name_at(ssa: &crate::SsaCfg<'_>, op: mlircontext::OpId) -> Option<String> {
-        Self::sym_name_of(ssa, op).map(|a| match a {
-            mlircontext::Attribute::Str { lit, .. } => String::from(&**lit),
-            _ => String::new(),
-        })
+    fn name_at(ssa: &mlircontext::StaticSingleAssignment<'_>, op: mlircontext::OpId) -> Option<String> {
+        Self::sym_name_of(ssa, op).map(|a| String::from(Body::str(ssa.cfg().interners(), a).unwrap_or("")))
     }
 
-    fn linkage_at(ssa: &crate::SsaCfg<'_>, op: mlircontext::OpId) -> Option<crate::Linkage> {
-        ssa.op(op).is::<Self>().then(|| linkage_word(Self::linkage_of(ssa, op)))
+    fn linkage_at(ssa: &mlircontext::StaticSingleAssignment<'_>, op: mlircontext::OpId) -> Option<crate::Linkage> {
+        ssa.op(op).is::<Self>().then(|| linkage_word(ssa.cfg().interners(), Self::linkage_of(ssa, op)))
     }
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.structured.hoist_pad",
     format = "$target `by` $num_loops `loops` (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type(operands, results)",
@@ -8,8 +10,8 @@ use super::*;
 pub struct HoistPadOp {
     pub target: ValueId,
     #[attr(int = "i64")]
-    pub num_loops: Attribute<'static>,
+    pub num_loops: Attr,
     #[attr(dense = "i64", default = "array<i64>")]
-    pub transpose: Option<Attribute<'static>>,
+    pub transpose: Option<Attr>,
     pub transformed: Ty,
 }

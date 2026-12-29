@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.masked.store",
     format = "$value `,` $data `,` $mask attr-dict `:` type($value) `,` type($mask) `into` qualified(type($data))",
@@ -10,6 +12,6 @@ pub struct MaskedStoreOp {
     pub data: ValueId,
     pub mask: ValueId,
     #[attr(int = "i32")]
-    pub alignment: Attribute<'static>,
+    pub alignment: Attr,
     pub nontemporal: bool,
 }

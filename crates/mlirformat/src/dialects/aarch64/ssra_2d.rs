@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V2d};
-use crate::{RShift, mlir};
+use crate::{mlir, RShift};
 
 /// SSRA：各道算术右移常量位后累加（acc + (rn >> sh)，同 LLVM 把 `add(acc, sshr(x))` 选成它）
 #[mlir::op(

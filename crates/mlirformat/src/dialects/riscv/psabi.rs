@@ -3,7 +3,9 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc, BitWide};
+use mlircontext::BitWide;
+
+use crate::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
 
 /// 浮点调用约定：浮点实参 / 返回值放浮点寄存器的最大宽度（FLEN）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

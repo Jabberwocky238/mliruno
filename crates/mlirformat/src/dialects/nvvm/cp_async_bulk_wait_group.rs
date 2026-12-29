@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.cp.async.bulk.wait_group",
     format = "$group attr-dict",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct CpAsyncBulkWaitGroupOp {
     #[attr(int = "i32")]
-    pub group: Attribute<'static>,
+    pub group: Attr,
     pub read: bool,
 }

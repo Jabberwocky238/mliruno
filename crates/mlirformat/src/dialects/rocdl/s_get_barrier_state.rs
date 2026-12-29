@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.s.get.barrier.state",
     format = "`id` `=` $id attr-dict `->` type($res)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct GetBarrierStateOp {
     #[attr(int = "i32")]
-    pub id: Attribute<'static>,
+    pub id: Attr,
     pub res: Ty,
 }

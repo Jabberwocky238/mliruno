@@ -7,10 +7,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, RegionId, Ty, Type, ValueId};
+use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod constraints;
 use constraints::{MPI_Comm, MPI_ErrorClassAttr, MPI_Request, MPI_Retval, SameBufferElementType};
@@ -111,13 +111,13 @@ fn parse_results(p: &mut Cursor<'_, '_>) -> Result<(Vec<Ty>, Ty), ParseError> {
     Ok((Vec::new(), first))
 }
 
-fn print_results(ssa: &SsaCfg<'_>, retval: &[Ty], last: Ty) -> String {
-    let itn = ssa.interners();
+fn print_results(ssa: &StaticSingleAssignment<'_>, retval: &[Ty], last: Ty) -> String {
+    let itn = ssa.cfg().interners();
     Printer::types_text(itn, retval.iter().copied().take(1).chain([last]))
 }
 
 /// `(%a, %b, ..)` 里的操作数
-fn parse_operands<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, n: usize) -> Result<Vec<ValueId>, ParseError> {
+fn parse_operands<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, n: usize) -> Result<Vec<ValueId>, ParseError> {
     p.expect("(")?;
     let mut vs = Vec::new();
     for i in 0..n {

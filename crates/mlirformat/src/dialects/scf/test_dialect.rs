@@ -1,6 +1,6 @@
 //! scf 方言级往返测试：custom / generic 两种写法互相读写都要逐字节等于 mlir-opt 的输出
 //! （用例由本地 mlir-opt 生成，同 tests/fixtures 的规则）。
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use crate::dialects::{arith, builtin, cf, func, scf};
 use crate::{Dialect, Dialects};
@@ -50,7 +50,8 @@ fn dialects() -> Dialects {
 fn round_trip(generic: &str, custom: &str) {
     let (ctx, d) = (Context::new(), dialects());
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let ssa = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         assert_eq!(d.print(&ctx, &ssa, true, &crate::test_exec()), generic, "{what} -> generic");
         assert_eq!(d.print(&ctx, &ssa, false, &crate::test_exec()), custom, "{what} -> custom");
     }

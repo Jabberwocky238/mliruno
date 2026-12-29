@@ -14,11 +14,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_of, name, phys, rd_of, rs1_of, rs2_of};
-use super::reg::Gpr;
-use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg};
+use super::reg::{Gpr, Reg};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError};
 
 /// 别名：某个源寄存器是 x0 时省掉它
 #[derive(Debug, Clone, Copy)]
@@ -52,12 +52,12 @@ impl Form {
     }
 
     /// 物理编号（rd，rs1，rs2）
-    fn nums(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &SsaCfg<'_>) -> Result<(u32, u32, u32), PrintError> {
+    fn nums(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &StaticSingleAssignment<'_>) -> Result<(u32, u32, u32), PrintError> {
         let n = |g: Gpr| phys(g, self.op);
         Ok((n(rd)?, n(gpr_of(ssa, rs1, self.op)?)?, n(gpr_of(ssa, rs2, self.op)?)?))
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, Gpr), ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, Gpr), ParseError> {
         let m = p.word()?;
         let alias = self.aliases.iter().find(|a| a.mnemonic == m);
         if m != self.mnemonic && alias.is_none() {
@@ -75,13 +75,15 @@ impl Form {
             }
         };
         p.end_line()?;
-        let v1 = p.read_reg(ssa, rs1.unit(), rs1.into());
-        let v2 = p.read_reg(ssa, rs2.unit(), rs2.into());
+        let ty = rs1.ty(ssa.cfg().interners());
+        let v1 = p.read_reg(ssa, rs1.unit(), ty);
+        let ty = rs2.ty(ssa.cfg().interners());
+        let v2 = p.read_reg(ssa, rs2.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v1, v2, rd))
     }
 
-    pub(super) fn asm_print(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let (rs1, rs2) = (gpr_of(ssa, rs1, self.op)?, gpr_of(ssa, rs2, self.op)?);
         let rd = name(rd, self.op)?;
         for a in self.aliases {
@@ -93,20 +95,22 @@ impl Form {
         Ok(format!("{} {rd}, {}, {}", self.mnemonic, name(rs1, self.op)?, name(rs2, self.op)?))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<(ValueId, ValueId, Gpr), ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<(ValueId, ValueId, Gpr), ParseError> {
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & MASK != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
         }
         p.advance(4);
         let (rd, rs1, rs2) = (rd_of(w), rs1_of(w), rs2_of(w));
-        let v1 = p.read_reg(ssa, rs1.unit(), rs1.into());
-        let v2 = p.read_reg(ssa, rs2.unit(), rs2.into());
+        let ty = rs1.ty(ssa.cfg().interners());
+        let v1 = p.read_reg(ssa, rs1.unit(), ty);
+        let ty = rs2.ty(ssa.cfg().interners());
+        let v2 = p.read_reg(ssa, rs2.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v1, v2, rd))
     }
 
-    pub(super) fn mc_print(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (rd, rs1, rs2) = self.nums(rs1, rs2, rd, ssa)?;
         out.u32_le(self.bits() | rs2 << 20 | rs1 << 15 | rd << 7);
         Ok(())

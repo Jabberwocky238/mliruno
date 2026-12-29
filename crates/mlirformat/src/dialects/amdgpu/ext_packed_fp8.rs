@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Extend a fp8 value to a float or a vector of packed fp8 values to two floats
 #[mlir::op(
     "amdgpu.ext_packed_fp8",
@@ -9,6 +11,6 @@ use super::*;
 pub struct ExtPackedFp8Op {
     pub source: ValueId,
     #[attr(int = "i32")]
-    pub index: Attribute<'static>,
+    pub index: Attr,
     pub res: Ty,
 }

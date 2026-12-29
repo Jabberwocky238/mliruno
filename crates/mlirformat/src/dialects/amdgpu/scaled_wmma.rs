@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MLIR wrapper for scaled wmma instructions
 #[mlir::op(
     "amdgpu.scaled_wmma",
@@ -8,11 +10,11 @@ use super::*;
 )]
 pub struct ScaledWMMAOp {
     #[attr(int = "i32")]
-    pub m: Attribute<'static>,
+    pub m: Attr,
     #[attr(int = "i32")]
-    pub n: Attribute<'static>,
+    pub n: Attr,
     #[attr(int = "i32")]
-    pub k: Attribute<'static>,
+    pub k: Attr,
     #[name = "sourceA"]
     pub source_a: ValueId,
     #[name = "sourceB"]
@@ -22,11 +24,11 @@ pub struct ScaledWMMAOp {
     #[name = "scaleA"]
     pub scale_a: ValueId,
     #[attr(int = "i32")]
-    pub a_first_scale_lane: Attribute<'static>,
+    pub a_first_scale_lane: Attr,
     #[name = "scaleB"]
     pub scale_b: ValueId,
     #[attr(int = "i32")]
-    pub b_first_scale_lane: Attribute<'static>,
+    pub b_first_scale_lane: Attr,
     #[name = "destD"]
     pub dest_d: Ty,
 }

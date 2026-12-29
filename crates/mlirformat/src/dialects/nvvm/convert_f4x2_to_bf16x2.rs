@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert a pair of f4 inputs to bf16x2
 #[mlir::op(
     "nvvm.convert.f4x2.to.bf16x2",
@@ -15,8 +17,8 @@ pub struct ConvertF4x2ToBF16x2Op {
     #[attr]
     pub src_type: Ty,
     #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attribute<'static>>,
+    pub sat: Option<Attr>,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     pub dst: Ty,
 }

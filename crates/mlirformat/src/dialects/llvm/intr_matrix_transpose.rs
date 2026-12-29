@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.matrix.transpose",
     format = "$matrix attr-dict `:` type($matrix) `into` type($res)",
@@ -8,8 +10,8 @@ use super::*;
 pub struct MatrixTransposeOp {
     pub matrix: ValueId,
     #[attr(int = "i32")]
-    pub rows: Attribute<'static>,
+    pub rows: Attr,
     #[attr(int = "i32")]
-    pub columns: Attribute<'static>,
+    pub columns: Attr,
     pub res: Ty,
 }

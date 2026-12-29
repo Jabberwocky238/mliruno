@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.extract",
     format = "$source `` index_list($dynamic_position, $static_position) attr-dict `:` type($result) `from` type($source)",
@@ -10,6 +12,6 @@ pub struct ExtractOp {
     #[dtype(is = index)]
     pub dynamic_position: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_position: Attribute<'static>,
+    pub static_position: Attr,
     pub result: Ty,
 }

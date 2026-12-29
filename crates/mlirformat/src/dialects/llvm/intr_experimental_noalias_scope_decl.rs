@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.experimental.noalias.scope.decl",
     format = "$scope attr-dict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct NoAliasScopeDeclOp {
     #[attr(dialect = "llvm.alias_scope")]
-    pub scope: Attribute<'static>,
+    pub scope: Attr,
 }

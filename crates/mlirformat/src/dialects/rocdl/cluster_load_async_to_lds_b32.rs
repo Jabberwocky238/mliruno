@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.cluster.load.async.to.lds.b32",
     format = "$globalPtr `,` $ldsPtr `,` $offset `,` $cpol `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))",
@@ -11,11 +13,11 @@ pub struct ClusterLoadAsyncToLDSB32Op {
     #[name = "ldsPtr"]
     pub lds_ptr: ValueId,
     #[attr(int = "i32")]
-    pub offset: Attribute<'static>,
+    pub offset: Attr,
     pub cpol: CachePolicy,
     #[dtype(is = i32)]
     pub mask: ValueId,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
 }

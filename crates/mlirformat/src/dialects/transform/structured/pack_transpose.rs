@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.structured.pack_transpose",
     format = "$target_pack_or_un_pack_op `with_compute_op` `(` $target_linalg_op `)` (`outer_perm` `=` $outer_perm^ )? (`inner_perm` `=` $inner_perm^ )? attr-dict `:` functional-type(operands, results)",
@@ -9,9 +11,9 @@ pub struct PackTransposeOp {
     pub target_pack_or_un_pack_op: ValueId,
     pub target_linalg_op: ValueId,
     #[attr(dense = "i64")]
-    pub outer_perm: Option<Attribute<'static>>,
+    pub outer_perm: Option<Attr>,
     #[attr(dense = "i64")]
-    pub inner_perm: Option<Attribute<'static>>,
+    pub inner_perm: Option<Attr>,
     pub packed_op: Ty,
     pub pack_op: Ty,
     pub un_pack_op: Ty,

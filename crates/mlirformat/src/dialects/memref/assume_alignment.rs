@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "memref.assume_alignment",
     asm_name = "assume_align",
@@ -9,6 +11,6 @@ use super::*;
 pub struct AssumeAlignmentOp {
     pub memref: ValueId,
     #[attr(int = "i32")]
-    pub alignment: Attribute<'static>,
+    pub alignment: Attr,
     pub result: Ty,
 }

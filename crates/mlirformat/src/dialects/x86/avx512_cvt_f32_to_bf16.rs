@@ -1,13 +1,13 @@
 //! 上游 MLIR x86 方言的 `x86.avx512.cvt.packed.f32_to_bf16`：AVX512-BF16 `vcvtneps2bf16`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use alloc::string::String;
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, PrintError};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, PrintError};
 use mlircontext::Context;
 
 use super::vex::{Class, M0F38, PF3, VForm, VOps, Variant};
@@ -53,13 +53,13 @@ impl CvtPackedF32ToBF16Op {
 impl<'a> AsmParse<'a> for CvtPackedF32ToBF16Op {
     const MNEMONICS: &'static [&'static str] = &["vcvtneps2bf16"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from_vops)
     }
 }
 
 impl AsmPrint for CvtPackedF32ToBF16Op {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.vops(), ssa)
     }
 }
@@ -67,13 +67,13 @@ impl AsmPrint for CvtPackedF32ToBF16Op {
 impl<'a> MCParse<'a> for CvtPackedF32ToBF16Op {
     const MATCH: &'static [(u64, u64)] = &FORM.patterns();
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from_vops)
     }
 }
 
 impl MCPrint for CvtPackedF32ToBF16Op {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         FORM.mc_print(&self.vops(), ssa, out)
     }
 }

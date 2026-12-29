@@ -5,31 +5,31 @@
 //! 发射时的 `compressInst`），都不行就编 4 字节。
 //! 压缩跳转 `c.j` / `c.beqz` / `c.bnez` 射程不同，见 `jump.rs`。
 
-use mlircontext::{Context, Op, ValueId};
+use mlircontext::{Context, Op, StaticSingleAssignment, ValueId};
 
-use super::reg::Gpr;
-use crate::{MCPrint, McOut, SsaCfg};
+use super::reg::{Gpr, Reg};
+use crate::{McOut, MCPrint};
 
 /// 基础 op 编码时选压缩形式
-pub(super) struct Rvc<'s, 'a, 'd> {
+pub(super) struct Rvc<'s, 'c, 'd> {
     ctx: &'s Context,
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'c>,
     out: &'s mut McOut<'d>,
 }
 
-impl<'s, 'a, 'd> Rvc<'s, 'a, 'd> {
-    pub(super) fn new(ctx: &'s Context, ssa: &'s SsaCfg<'a>, out: &'s mut McOut<'d>) -> Self {
+impl<'s, 'c, 'd> Rvc<'s, 'c, 'd> {
+    pub(super) fn new(ctx: &'s Context, ssa: &'s StaticSingleAssignment<'c>, out: &'s mut McOut<'d>) -> Self {
         Self { ctx, ssa, out }
     }
 
     /// 压缩形式 `op` 已注册且编得出（寄存器、立即数都合）就写进输出
-    pub(super) fn put<T: for<'x> Op<'x> + MCPrint>(&mut self, op: T) -> bool {
+    pub(super) fn put<T: Op + MCPrint>(&mut self, op: T) -> bool {
         self.out.has::<T>() && op.mc_print(self.ctx, self.ssa, self.out).is_ok()
     }
 
     /// 值 `v` 就是寄存器 `r`
     pub(super) fn is(&self, v: ValueId, r: Gpr) -> bool {
-        Gpr::try_from(self.ssa.value(v).ty()) == Ok(r)
+        Gpr::from_ty(self.ssa.cfg().interners(), self.ssa.value(v).ty()) == Ok(r)
     }
 }
 

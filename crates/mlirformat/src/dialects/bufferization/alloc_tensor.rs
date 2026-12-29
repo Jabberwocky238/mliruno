@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MLIR 里是手写的 parse/print，与下面的声明式格式等价（`memory_space` 不在格式里，随 attr-dict 出现）
 #[mlir::op(
     "bufferization.alloc_tensor",
@@ -11,6 +13,6 @@ pub struct AllocTensorOp {
     pub dynamic_sizes: Vec<ValueId>,
     pub copy: Option<ValueId>,
     pub size_hint: Option<ValueId>,
-    pub memory_space: Option<Attribute<'static>>,
+    pub memory_space: Option<Attr>,
     pub result: Ty,
 }

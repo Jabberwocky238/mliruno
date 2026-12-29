@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Make all descriptor groups needed by TensorLoadToLDS/TensorStoreFromLDS.
 #[mlir::op(
     "amdgpu.make_dma_descriptor",
@@ -10,13 +12,13 @@ pub struct MakeDmaDescriptorOp {
     pub base: ValueId,
     pub global_dynamic_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub global_static_sizes: Attribute<'static>,
+    pub global_static_sizes: Attr,
     pub global_dynamic_strides: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub global_static_strides: Attribute<'static>,
+    pub global_static_strides: Attr,
     pub shared_dynamic_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub shared_static_sizes: Attribute<'static>,
+    pub shared_static_sizes: Attr,
     pub workgroup_mask: Option<ValueId>,
     pub early_timeout: Option<ValueId>,
     pub pad_amount: Option<ValueId>,

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "complex.constant",
     asm_name = "cst",
@@ -7,6 +9,6 @@ use super::*;
     traits(Pure, ConstantLike, ArrayAttr(value), AnyComplex(complex), ComplexConstant(value, complex))
 )]
 pub struct ConstantOp {
-    pub value: Attribute<'static>,
+    pub value: Attr,
     pub complex: Ty,
 }

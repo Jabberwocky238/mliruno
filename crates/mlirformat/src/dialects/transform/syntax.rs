@@ -1,7 +1,7 @@
 //! 手写读写的 transform op 共用的片段（MLIR 里这些 op 的格式用到 `custom<..>`）：
 //!
 //! - [`Form`]：读的时候把读到的 operand、结果类型、region、属性拼成 `Operation`，再经 `#[mlir::op]`
-//!   生成的 `TryFrom` 转成结构体（属性按名字落到字段，缺省值照常补上）；
+//!   生成的 `from_op` 转成结构体（属性按名字落到字段，缺省值照常补上）；
 //! - [`dict`]：写 attr-dict，去掉格式里已写出的、等于缺省值的属性；
 //! - `SemiFunctionType`、`DynamicIndexList`（含 scalable）、`PackedOrDynamicIndexList`、`TransformMatchDims`、
 //!   `InnerTileAlignmentArray` 的读写，语义照 MLIR。
@@ -11,25 +11,22 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Interners, NamedAttr, Op, Operation, OperationState, Signedness, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Interners, Op, Operation, Part, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
-use crate::{Cursor, ParseError, Printer, SsaCfg};
+use crate::{Cursor, ParseError, Printer};
 
 /// 拼一个 op 的各部分
-pub(super) struct Form<'a> {
-    op: Operation<'a>,
-    /// 结果类型：转成结构体时（[`finish`](Self::finish)）才驻留进 op
-    results: Vec<Ty>,
-    /// 可丢弃属性：同结果类型，[`finish`](Self::finish) 时才写进 op
-    attrs: Vec<NamedAttr<'a>>,
+pub(super) struct Form {
+    op: Operation,
+    itn: Interners,
     groups: Vec<u32>,
     segmented: bool,
 }
 
-impl<'a> Form<'a> {
+impl Form {
     /// `segmented`：op 有 `AttrSizedOperandSegments`
-    pub(super) fn new(name: &'static str, segmented: bool) -> Self {
-        Form { op: Operation::new(name), results: Vec::new(), attrs: Vec::new(), groups: Vec::new(), segmented }
+    pub(super) fn new(itn: &Interners, name: &str, segmented: bool) -> Self {
+        Form { op: Operation::new(itn.sym(name)), itn: itn.clone(), groups: Vec::new(), segmented }
     }
 
     /// 一组 operand（单个、可选、变长都按组记个数）
@@ -47,7 +44,7 @@ impl<'a> Form<'a> {
     }
 
     /// 按顺序给全部 operand 定类型（`functional-type(operands, ..)` 的输入一侧）
-    pub(super) fn operand_types(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, types: &[Ty]) -> Result<(), ParseError> {
+    pub(super) fn operand_types(&mut self, p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, types: &[Ty]) -> Result<(), ParseError> {
         let vs = self.op.operands().to_vec();
         if vs.len() != types.len() {
             return p.err(format!("{} operands present, but expected {}", vs.len(), types.len()));
@@ -59,61 +56,63 @@ impl<'a> Form<'a> {
     }
 
     pub(super) fn results(&mut self, types: impl IntoIterator<Item = Ty>) {
-        self.results.extend(types);
+        self.op.result_types_mut().extend(types);
     }
 
-    pub(super) fn region(&mut self, r: mlircontext::RegionId) {
+    pub(super) fn region(&mut self, r: RegionId) {
         self.op.regions_mut().push(r);
     }
 
-    pub(super) fn attr(&mut self, name: &'static str, a: Attribute<'a>) {
-        self.attrs.push(mlircontext::NamedAttr::of(name, a));
+    pub(super) fn attr(&mut self, name: &str, a: Attr) {
+        self.op.push_attr(self.itn.sym(name), a);
     }
 
     /// attr-dict 里读到的属性
-    pub(super) fn attrs(&mut self, attrs: Vec<NamedAttr<'a>>) {
-        self.attrs.extend(attrs);
+    pub(super) fn attrs(&mut self, attrs: Vec<(Sym, Attr)>) {
+        for (n, a) in attrs {
+            self.op.push_attr(n, a);
+        }
     }
 
     /// 动态下标列表 `[%a, 4, ..]`：静态部分记到属性 `attr`，返回动态值（由调用方按 operand 顺序加入）
-    pub(super) fn index_list(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, attr: &'static str) -> Result<Vec<ValueId>, ParseError> {
+    pub(super) fn index_list(&mut self, p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, attr: &'static str) -> Result<Vec<ValueId>, ParseError> {
         let l = read_index_list(p, ssa)?;
-        self.attr(attr, dense_i64(&l.ints));
+        self.attr(attr, dense_i64(&self.itn, &l.ints));
         Ok(l.values)
     }
 
     /// 同 [`index_list`](Self::index_list)，另把 scalable 标记记到 `scalable`
-    pub(super) fn scalable_list(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, attr: &'static str, scalable: &'static str) -> Result<Vec<ValueId>, ParseError> {
+    pub(super) fn scalable_list(&mut self, p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, attr: &'static str, scalable: &'static str) -> Result<Vec<ValueId>, ParseError> {
         let l = read_index_list(p, ssa)?;
-        self.attr(attr, dense_i64(&l.ints));
-        self.attr(scalable, dense_i1(&l.scalable));
+        self.attr(attr, dense_i64(&self.itn, &l.ints));
+        self.attr(scalable, dense_i1(&self.itn, &l.scalable));
         Ok(l.values)
     }
 
     /// `*(%v)` 或动态下标列表：返回 (打包的值, 动态值)；打包时静态部分为空数组
-    pub(super) fn packed_list(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, attr: &'static str) -> Result<(Option<ValueId>, Vec<ValueId>), ParseError> {
+    pub(super) fn packed_list(&mut self, p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, attr: &'static str) -> Result<(Option<ValueId>, Vec<ValueId>), ParseError> {
         let (packed, l) = read_packed(p, ssa)?;
-        self.attr(attr, dense_i64(&l.ints));
+        self.attr(attr, dense_i64(&self.itn, &l.ints));
         Ok((packed, l.values))
     }
 
     /// `[all]` / `[except(..)]` / `[1, 2]`：列表记到 `attr`，另有 `is_inverted`、`is_all`
-    pub(super) fn match_dims(&mut self, p: &mut Cursor<'_, 'a>, attr: &'static str) -> Result<(), ParseError> {
+    pub(super) fn match_dims(&mut self, p: &mut Cursor<'_, '_>, attr: &'static str) -> Result<(), ParseError> {
         p.expect("[")?;
         let (vs, inverted, all) = read_match_dims(p)?;
         p.expect("]")?;
-        self.attr(attr, dense_i64(&vs));
+        self.attr(attr, dense_i64(&self.itn, &vs));
         if inverted {
-            self.attr("is_inverted", Attribute::Unit);
+            self.attr("is_inverted", Attr::UNIT);
         }
         if all {
-            self.attr("is_all", Attribute::Unit);
+            self.attr("is_all", Attr::UNIT);
         }
         Ok(())
     }
 
     /// 可选的 `kw = [Equal, ..]`（`inner_tile_alignments`）
-    pub(super) fn alignments(&mut self, p: &mut Cursor<'_, 'a>) -> Result<(), ParseError> {
+    pub(super) fn alignments(&mut self, p: &mut Cursor<'_, '_>) -> Result<(), ParseError> {
         if p.eat_kw("inner_tile_alignments") {
             p.expect("=")?;
             let a = read_alignments(p)?;
@@ -123,7 +122,7 @@ impl<'a> Form<'a> {
     }
 
     /// 可选的 `kw = [1, 0]`（整数数组属性，`width` 位）
-    pub(super) fn opt_ints(&mut self, p: &mut Cursor<'_, 'a>, kw: &'static str, width: u32) -> Result<(), ParseError> {
+    pub(super) fn opt_ints(&mut self, p: &mut Cursor<'_, '_>, kw: &'static str, width: u32) -> Result<(), ParseError> {
         if p.eat_kw(kw) {
             p.expect("=")?;
             let a = read_ints(p, width)?;
@@ -133,14 +132,14 @@ impl<'a> Form<'a> {
     }
 
     /// attr-dict（可选的 `{..}`）
-    pub(super) fn read_dict(&mut self, p: &mut Cursor<'_, 'a>) -> Result<(), ParseError> {
+    pub(super) fn read_dict(&mut self, p: &mut Cursor<'_, '_>) -> Result<(), ParseError> {
         let a = p.opt_dict()?;
         self.attrs(a);
         Ok(())
     }
 
     /// `: (operand 类型, ..) -> 结果类型`（`functional-type(operands, results)`）
-    pub(super) fn read_fn(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(), ParseError> {
+    pub(super) fn read_fn(&mut self, p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>) -> Result<(), ParseError> {
         p.expect(":")?;
         let f = p.fn_ty()?;
         self.operand_types(p, ssa, &f.0)?;
@@ -149,7 +148,7 @@ impl<'a> Form<'a> {
     }
 
     /// `: t, u, ..`：全部 operand 的类型（`type(operands)`）
-    pub(super) fn read_operand_types(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(), ParseError> {
+    pub(super) fn read_operand_types(&mut self, p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>) -> Result<(), ParseError> {
         p.expect(":")?;
         let mut ts = vec![p.ty()?];
         while p.eat(",") {
@@ -159,41 +158,40 @@ impl<'a> Form<'a> {
     }
 
     /// 转成结构体；属性不合法时报错
-    pub(super) fn finish<T: Op<'a>>(mut self, ssa: &SsaCfg<'a>, p: &Cursor<'_, 'a>) -> Result<T, ParseError> {
-        let itn = ssa.interners();
-        self.op.result_types_mut().extend(self.results.iter().copied());
-        self.op.extend_attrs(itn, core::mem::take(&mut self.attrs));
+    pub(super) fn finish<T: Op>(mut self, ssa: &StaticSingleAssignment<'_>, p: &Cursor<'_, '_>) -> Result<T, ParseError> {
+        let itn = ssa.cfg().interners();
         if self.segmented {
             // 分组大小直接给 op（`from_op` 按它分组，不经分段属性，也就不会混进可丢弃属性）
-            self.op.set_group_sizes(mlircontext::Part::Operands, self.groups.iter().copied());
+            self.op.set_group_sizes(Part::Operands, self.groups);
         }
-        let name = self.op.name().clone();
-        T::from_op(&self.op, itn).map_or_else(|_| p.err(format!("`{}`: invalid attributes or types", &*name)), Ok)
+        match T::from_op(&self.op, itn) {
+            Some(t) => Ok(t),
+            None => p.err(format!("`{}`: invalid attributes or types", itn.sym_str(self.op.name()))),
+        }
     }
 }
 
 /// attr-dict：properties 与可丢弃属性合起来按名字排序，去掉 `elided`（格式里已写出的）、分组大小，
-/// 以及等于缺省值的（`defaults`：名字与缺省值的文字）；`kw` 时前面写 ` attributes`
-pub(super) fn dict(p: &Printer<'_>, itn: &mlircontext::Interners, s: &OperationState<'_>, elided: &[&str], defaults: &[(&str, &str)], kw: bool) -> String {
-    let mut all: Vec<NamedAttr<'_>> = s.named(itn);
-    all.sort_by(|a, b| a.name.cmp(&b.name));
-    all.retain(|a| {
-        let n = &*a.name;
+/// 以及等于缺省值的（`defaults`：名字与缺省值的文字）；`kw` 时前面写 ` attributes`。`s` 由 `T` 建出
+pub(super) fn dict<T: Op>(p: &Printer<'_>, itn: &Interners, s: &Operation, elided: &[&str], defaults: &[(&str, &str)], kw: bool) -> String {
+    let shown = |&(n, a): &(&str, Attr)| {
         if elided.contains(&n) || n == "operandSegmentSizes" || n == "resultSegmentSizes" {
             return false;
         }
         match defaults.iter().find(|(d, _)| *d == n) {
-            Some((_, text)) => crate::text::parse_attr(itn, text).ok().as_ref() != a.value.as_ref(),
+            Some((_, text)) => crate::parse_attr(itn, text).ok() != Some(a),
             None => true,
         }
-    });
-    if kw { p.attributes(&all, &[]) } else { p.attr_dict(&all, &[]) }
+    };
+    let mut all: Vec<(Sym, Attr)> = s.named::<T>(itn).filter(shown).map(|(n, a)| (itn.sym(n), a)).collect();
+    all.sort_by_key(|a| itn.sym_str(a.0));
+    if kw { p.attributes(itn, &all, &[]) } else { p.attr_dict(itn, &all, &[]) }
 }
 
 // ---- SemiFunctionType ----
 
 /// `t` 或 `(t) -> r` / `(t) -> (r, ..)`（MLIR 的 `parseSemiFunctionType`）；`optional`：结果可以不写
-pub(super) fn read_semi<'a>(p: &mut Cursor<'_, 'a>, optional: bool) -> Result<(Ty, Vec<Ty>), ParseError> {
+pub(super) fn read_semi(p: &mut Cursor<'_, '_>, optional: bool) -> Result<(Ty, Vec<Ty>), ParseError> {
     let paren = p.eat("(");
     if !optional && !paren {
         return p.err("expected `(`");
@@ -210,29 +208,29 @@ pub(super) fn read_semi<'a>(p: &mut Cursor<'_, 'a>, optional: bool) -> Result<(T
 
 /// MLIR 的 `printSemiFunctionType`：没有结果时只写参数类型
 pub(super) fn show_semi(itn: &Interners, arg: Ty, results: &[Ty]) -> String {
-    let arg = crate::Printer::type_text(itn, arg);
+    let arg = Printer::type_text(itn, arg);
     match results {
         [] => arg,
-        [r] => format!("({arg}) -> {}", crate::Printer::type_text(itn, *r)),
-        rs => format!("({arg}) -> ({})", crate::Printer::types_text(itn, rs.iter().copied())),
+        [r] => format!("({arg}) -> {}", Printer::type_text(itn, *r)),
+        rs => format!("({arg}) -> ({})", Printer::types_text(itn, rs.iter().copied())),
     }
 }
 
 /// ` : (a, ..) -> r`：全部 operand 与结果的类型（`functional-type(operands, results)`；单个非函数结果不加括号）
-pub(super) fn show_fn(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
-    format!(" : {}", crate::Printer::signature_text(ssa.interners(), &types_of(ssa, &s.operands), &s.results))
+pub(super) fn show_fn(ssa: &StaticSingleAssignment<'_>, s: &Operation) -> String {
+    format!(" : {}", Printer::signature_text(ssa.cfg().interners(), &types_of(ssa, s.operands()), s.result_types()))
 }
 
 /// ` : t, u`：全部 operand 的类型（`type(operands)`）
-pub(super) fn show_operand_types(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
-    format!(" : {}", crate::Printer::types_text(ssa.interners(), types_of(ssa, &s.operands)))
+pub(super) fn show_operand_types(ssa: &StaticSingleAssignment<'_>, s: &Operation) -> String {
+    format!(" : {}", Printer::types_text(ssa.cfg().interners(), types_of(ssa, s.operands())))
 }
 
 // ---- `$target attr-dict : custom<SemiFunctionType>(..)` ----
 
 /// 读 `%target {attrs} : semi`
-pub(super) fn parse_semi_op<'a, T: Op<'a>>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &'static str, optional: bool) -> Result<T, ParseError> {
-    let mut f = Form::new(name, false);
+pub(super) fn parse_semi_op<T: Op>(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, name: &str, optional: bool) -> Result<T, ParseError> {
+    let mut f = Form::new(p.interners(), name, false);
     let v = p.value(ssa)?;
     f.operand(v);
     f.read_dict(p)?;
@@ -244,61 +242,53 @@ pub(super) fn parse_semi_op<'a, T: Op<'a>>(p: &mut Cursor<'_, 'a>, ssa: &mut Ssa
 }
 
 /// 写 ` %target {attrs} : semi`；`defaults` 同 [`dict`]
-pub(super) fn print_semi_op(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, defaults: &[(&str, &str)]) -> String {
-    let target = s.operands.to_vec()[0];
-    format!(" {}{} : {}", p.value(target), dict(p, ssa.interners(), s, &[], defaults, false), show_semi(ssa.interners(), ssa.value(target).ty_id(), &s.results))
+pub(super) fn print_semi_op<T: Op>(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, op: &T, defaults: &[(&str, &str)]) -> String {
+    let itn = ssa.cfg().interners();
+    let s = op.to_op(itn);
+    let target = s.operands()[0];
+    format!(" {}{} : {}", p.value(target), dict::<T>(p, itn, &s, &[], defaults, false), show_semi(itn, ssa.value(target).ty(), s.result_types()))
 }
 
 // ---- 整数数组 ----
 
 /// `array<i64: ..>`
-pub(super) fn dense_i64(vs: &[i64]) -> Attribute<'static> {
-    dense(64, vs)
+pub(super) fn dense_i64(itn: &Interners, vs: &[i64]) -> Attr {
+    dense(itn, 64, vs)
 }
 
 /// `array<iN: ..>`
-pub(super) fn dense(width: u32, vs: &[i64]) -> Attribute<'static> {
-    let ty = Type::Integer { signedness: Signedness::Signless, width };
-    Attribute::DenseArray { ty, values: vs.into() }
+fn dense(itn: &Interners, width: u32, vs: &[i64]) -> Attr {
+    itn.attr(AttrData::DenseArray { elem: itn.int(width), values: vs.into() })
 }
 
 /// 整数数组属性的 custom 形式 `[1, 0]`（`width` 位）
-pub(super) fn read_ints(p: &mut Cursor<'_, '_>, width: u32) -> Result<Attribute<'static>, ParseError> {
+pub(super) fn read_ints(p: &mut Cursor<'_, '_>, width: u32) -> Result<Attr, ParseError> {
     p.expect("[")?;
     let vs: Vec<i64> = p.list("]", signed)?;
-    Ok(dense(width, &vs))
+    Ok(dense(p.interners(), width, &vs))
 }
 
-pub(super) fn show_ints(a: &Attribute<'_>) -> String {
-    let vs: Vec<String> = ints(Some(a)).iter().map(|v| format!("{v}")).collect();
+pub(super) fn show_ints(itn: &Interners, a: Attr) -> String {
+    let vs: Vec<String> = ints(itn, Some(a)).iter().map(|v| format!("{v}")).collect();
     format!("[{}]", vs.join(", "))
 }
 
-/// `v : iN` 整数属性
-pub(super) fn int(width: u32, v: i64) -> Attribute<'static> {
-    Attribute::of_int(v as i128, Type::Integer { signedness: Signedness::Signless, width })
-}
-
 /// `array<i1: ..>`
-pub(super) fn dense_i1(vs: &[bool]) -> Attribute<'static> {
-    let i1 = Type::Integer { signedness: Signedness::Signless, width: 1 };
-    Attribute::DenseArray { ty: i1, values: vs.iter().map(|&v| i64::from(v)).collect() }
+fn dense_i1(itn: &Interners, vs: &[bool]) -> Attr {
+    itn.attr(AttrData::DenseArray { elem: Ty::I1, values: vs.iter().map(|&v| i64::from(v)).collect() })
 }
 
 /// `array<..>` 的整数元素；不是时为空
-pub(super) fn ints(a: Option<&Attribute<'_>>) -> Vec<i64> {
-    match a {
-        Some(Attribute::DenseArray { values, .. }) => values.to_vec(),
-        _ => Vec::new(),
+pub(super) fn ints(itn: &Interners, a: Option<Attr>) -> &[i64] {
+    match a.map(|a| itn.attr_data(a)) {
+        Some(AttrData::DenseArray { values, .. }) => values,
+        _ => &[],
     }
 }
 
 /// `array<i1: ..>` 的元素
-pub(super) fn bools(a: Option<&Attribute<'_>>) -> Vec<bool> {
-    match a {
-        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|&v| v != 0).collect(),
-        _ => Vec::new(),
-    }
+pub(super) fn bools(itn: &Interners, a: Option<Attr>) -> Vec<bool> {
+    ints(itn, a).iter().map(|&v| v != 0).collect()
 }
 
 // ---- DynamicIndexList ----
@@ -311,7 +301,7 @@ pub(super) struct IndexList {
 }
 
 /// MLIR 的 `parseDynamicIndexList`（方括号）
-pub(super) fn read_index_list<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<IndexList, ParseError> {
+pub(super) fn read_index_list(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>) -> Result<IndexList, ParseError> {
     let mut out = IndexList { values: Vec::new(), ints: Vec::new(), scalable: Vec::new() };
     p.expect("[")?;
     if p.eat("]") {
@@ -354,7 +344,7 @@ pub(super) fn show_index_list(p: &Printer<'_>, values: &[ValueId], ints: &[i64],
 // ---- PackedOrDynamicIndexList ----
 
 /// `*(%packed)` 或动态下标列表（MLIR 的 `parsePackedOrDynamicIndexList`，不带类型）
-pub(super) fn read_packed<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(Option<ValueId>, IndexList), ParseError> {
+pub(super) fn read_packed(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>) -> Result<(Option<ValueId>, IndexList), ParseError> {
     if p.eat("*") {
         p.expect("(")?;
         let v = p.value(ssa)?;
@@ -405,7 +395,7 @@ pub(super) fn show_match_dims(vs: &[i64], inverted: bool, all: bool) -> String {
 const ALIGNMENTS: [&str; 3] = ["Unknown", "Multiple", "Equal"];
 
 /// `[Equal, Multiple, ..]`（MLIR 的 `parseInnerTileAlignmentArray`）
-pub(super) fn read_alignments(p: &mut Cursor<'_, '_>) -> Result<Attribute<'static>, ParseError> {
+pub(super) fn read_alignments(p: &mut Cursor<'_, '_>) -> Result<Attr, ParseError> {
     p.expect("[")?;
     let words = p.list("]", |p| p.ident())?;
     let mut vs = Vec::new();
@@ -415,37 +405,37 @@ pub(super) fn read_alignments(p: &mut Cursor<'_, '_>) -> Result<Attribute<'stati
             None => return p.err(format!("expected one of 'Unknown', 'Multiple' or 'Equal', but got '{w}'")),
         }
     }
-    Ok(dense_i64(&vs))
+    Ok(dense_i64(p.interners(), &vs))
 }
 
-pub(super) fn show_alignments(a: &Attribute<'_>) -> String {
-    let words: Vec<&str> = ints(Some(a)).iter().map(|v| usize::try_from(*v).ok().and_then(|k| ALIGNMENTS.get(k)).copied().unwrap_or("Unknown")).collect();
+fn show_alignments(itn: &Interners, a: Attr) -> String {
+    let words: Vec<&str> = ints(itn, Some(a)).iter().map(|v| usize::try_from(*v).ok().and_then(|k| ALIGNMENTS.get(k)).copied().unwrap_or("Unknown")).collect();
     format!("[{}]", words.join(", "))
 }
 
 /// 一组 operand 的类型
-pub(super) fn types_of(ssa: &SsaCfg<'_>, vs: &[ValueId]) -> Vec<Ty> {
-    vs.iter().map(|v| ssa.value(*v).ty_id()).collect()
+pub(super) fn types_of(ssa: &StaticSingleAssignment<'_>, vs: &[ValueId]) -> Vec<Ty> {
+    vs.iter().map(|v| ssa.value(*v).ty()).collect()
 }
 
 /// ` kw = [..]`：属性有值时
-pub(super) fn show_opt_ints(kw: &str, a: &Option<Attribute<'_>>) -> String {
-    a.as_ref().map_or_else(String::new, |a| format!(" {kw} = {}", show_ints(a)))
+pub(super) fn show_opt_ints(itn: &Interners, kw: &str, a: Option<Attr>) -> String {
+    a.map_or_else(String::new, |a| format!(" {kw} = {}", show_ints(itn, a)))
 }
 
 /// ` inner_tile_alignments = [..]`：属性有值时
-pub(super) fn show_opt_alignments(a: &Option<Attribute<'_>>) -> String {
-    a.as_ref().map_or_else(String::new, |a| format!(" inner_tile_alignments = {}", show_alignments(a)))
+pub(super) fn show_opt_alignments(itn: &Interners, a: Option<Attr>) -> String {
+    a.map_or_else(String::new, |a| format!(" inner_tile_alignments = {}", show_alignments(itn, a)))
 }
 
 /// 动态下标列表（静态部分取自属性 `a`）
-pub(super) fn show_list(p: &Printer<'_>, values: &[ValueId], a: Option<&Attribute<'_>>) -> String {
-    show_index_list(p, values, &ints(a), &[])
+pub(super) fn show_list(p: &Printer<'_>, itn: &Interners, values: &[ValueId], a: Option<Attr>) -> String {
+    show_index_list(p, values, ints(itn, a), &[])
 }
 
 /// `[%a, 4]` 部分 + match dims
-pub(super) fn show_dims(list: &Attribute<'_>, inverted: bool, all: bool) -> String {
-    format!("[{}]", show_match_dims(&ints(Some(list)), inverted, all))
+pub(super) fn show_dims(itn: &Interners, list: Attr, inverted: bool, all: bool) -> String {
+    format!("[{}]", show_match_dims(ints(itn, Some(list)), inverted, all))
 }
 
 /// 整数，可带负号（MLIR 的 `parseInteger`）

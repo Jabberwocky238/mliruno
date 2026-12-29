@@ -4,7 +4,7 @@ use mlircontext::ValueId;
 
 use super::reg::GprW;
 use super::vreg::VLaneH;
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// INS（general）：第 `index` 道换成通用寄存器的低 16 位
 #[mlir::op(

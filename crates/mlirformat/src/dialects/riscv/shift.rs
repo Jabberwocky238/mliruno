@@ -12,11 +12,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, asm_int, gpr_of, name, phys, rd_of, rs1_of};
-use super::reg::Gpr;
-use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg};
+use super::reg::{Gpr, Reg};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -48,7 +48,7 @@ impl Form {
         (self.mask() as u64, self.bits() as u64)
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<(ValueId, Gpr, u8), ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(ValueId, Gpr, u8), ParseError> {
         let m = p.word()?;
         if m != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
@@ -62,29 +62,31 @@ impl Form {
             return p.err("移位量超出位宽");
         };
         p.end_line()?;
-        let v = p.read_reg(ssa, rs1.unit(), rs1.into());
+        let ty = rs1.ty(ssa.cfg().interners());
+        let v = p.read_reg(ssa, rs1.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v, rd, shamt))
     }
 
-    pub(super) fn asm_print(&self, rs1: ValueId, rd: Gpr, shamt: u32, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, rs1: ValueId, rd: Gpr, shamt: u32, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let rs1 = gpr_of(ssa, rs1, self.op)?;
         Ok(format!("{} {}, {}, {shamt}", self.mnemonic, name(rd, self.op)?, name(rs1, self.op)?))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<(ValueId, Gpr, u8), ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<(ValueId, Gpr, u8), ParseError> {
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & self.mask() != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
         }
         p.advance(4);
         let (rd, rs1, shamt) = (rd_of(w), rs1_of(w), ((w >> 20) & u32::from(self.limit() - 1)) as u8);
-        let v = p.read_reg(ssa, rs1.unit(), rs1.into());
+        let ty = rs1.ty(ssa.cfg().interners());
+        let v = p.read_reg(ssa, rs1.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v, rd, shamt))
     }
 
-    pub(super) fn mc_print(&self, rs1: ValueId, rd: Gpr, shamt: u32, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, rs1: ValueId, rd: Gpr, shamt: u32, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         if shamt >= u32::from(self.limit()) {
             return Err(PrintError::new(format!("{}: 移位量 {shamt} 超出位宽", self.op)));
         }

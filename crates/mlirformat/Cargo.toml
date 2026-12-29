@@ -13,8 +13,7 @@ dialect-riscv = []
 
 [dependencies]
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
-mlircontext = "=0.4.13"
+mlircontext = "=0.6.0-stage.3"
 mlirformat-macros = "=0.16.13"
-moremath = { version = "=0.2.16", features = ["alloc"] }
 functable = { version = "=0.4.0", features = ["std"] }
 

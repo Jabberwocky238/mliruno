@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.s.setprio",
     format = "$priority attr-dict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct SetPrioOp {
     #[attr(int = "i16")]
-    pub priority: Attribute<'static>,
+    pub priority: Attr,
 }

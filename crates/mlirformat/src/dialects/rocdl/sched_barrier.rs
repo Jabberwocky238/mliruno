@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.sched.barrier",
     format = "$mask attr-dict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct SchedBarrierOp {
     #[attr(dialect = "rocdl<sched_group_mask")]
-    pub mask: Attribute<'static>,
+    pub mask: Attr,
 }

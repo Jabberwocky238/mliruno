@@ -21,11 +21,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, ValueId};
+use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
 use super::branch::{JT_ENTRY16, JT_ENTRY32};
 use super::common::gpr_read;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, Target, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Target};
 
 /// 跳转表分派
 #[mlir::op(
@@ -64,7 +64,7 @@ impl BrTable {
     pub const SCRATCH: u8 = 17;
 
     /// 下标在 x16、占位在 x17；或者下标在 x0 ~ x15、占位就是下标本身（x16 / x17 由寄存器分配当作被破坏）。给出下标寄存器号
-    fn check(&self, ssa: &SsaCfg<'_>) -> Result<u8, PrintError> {
+    fn check(&self, ssa: &StaticSingleAssignment<'_>) -> Result<u8, PrintError> {
         let i = gpr_read(ssa, self.index, true, OP)?;
         let s = gpr_read(ssa, self.scratch, true, OP)?;
         match (i.num, s.num) {
@@ -75,7 +75,7 @@ impl BrTable {
     }
 
     /// 所在函数大到 16 位表项可能放不下：用 32 位表项（[`WIDE_OPS`]）
-    fn wide(&self, ssa: &SsaCfg<'_>) -> bool {
+    fn wide(&self, ssa: &StaticSingleAssignment<'_>) -> bool {
         let Some(&b) = self.targets.first() else { return false };
         let Some(r) = ssa.block(b).parent() else { return false };
         ssa.region(r).blocks().iter().map(|&x| ssa.block(x).ops().count()).sum::<usize>() > WIDE_OPS
@@ -85,13 +85,13 @@ impl BrTable {
 impl<'a> AsmParse<'a> for BrTable {
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("br_table 不从汇编读")
     }
 }
 
 impl AsmPrint for BrTable {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
         let n = self.check(ssa)?;
         if self.wide(ssa) {
             let mut s = format!("adr x17, 1f\n\tldrsw x16, [x17, x{n}, lsl #2]\n\tadd x16, x17, x16\n\tbr x16\n1:");
@@ -114,13 +114,13 @@ impl AsmPrint for BrTable {
 impl<'a> MCParse<'a> for BrTable {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("br_table 不从机器码读")
     }
 }
 
 impl MCPrint for BrTable {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let n = self.check(ssa)?;
         if self.wide(ssa) {
             for (k, w) in CODE32.into_iter().enumerate() {
@@ -150,15 +150,18 @@ impl MCPrint for BrTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Reg;
+    use mlircontext::ControlFlowGraph;
 
     /// 4 条指令的编码、每项一条 JT_ENTRY16、奇数项补齐
     #[test]
     fn layout() {
         let ctx = Context::new();
-        let mut ssa = SsaCfg::new(&ctx);
-        let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(crate::dialects::aarch64::reg::Gpr::x(BrTable::INDEX)));
+        let mut cfg = ControlFlowGraph::new(&ctx);
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        let h_ty = crate::dialects::aarch64::reg::Gpr::x(BrTable::INDEX).ty(ssa.cfg().interners());
         let index = ssa.forward(h_ty);
-        let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(crate::dialects::aarch64::reg::Gpr::x(BrTable::SCRATCH)));
+        let h_ty = crate::dialects::aarch64::reg::Gpr::x(BrTable::SCRATCH).ty(ssa.cfg().interners());
         let scratch = ssa.forward(h_ty);
         let b = ssa.create_block();
         let mut out = McOut::new();

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MBarrier arrive_drop with expected transaction count
 #[mlir::op(
     "nvvm.mbarrier.arrive_drop.expect_tx",
@@ -10,8 +12,8 @@ pub struct MBarrierArriveDropExpectTxOp {
     pub addr: ValueId,
     pub txcount: ValueId,
     #[attr(dialect = "nvvm.mem_scope", default = "<CTA>")]
-    pub scope: Option<Attribute<'static>>,
+    pub scope: Option<Attr>,
     #[attr(default = "false")]
-    pub relaxed: Option<Attribute<'static>>,
+    pub relaxed: Option<Attr>,
     pub res: Option<Ty>,
 }

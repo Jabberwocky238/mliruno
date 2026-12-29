@@ -140,7 +140,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[Bl
                 // 低地址的在前
                 let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + sz { (g1, g2, o1, o2, *k1) } else { (g2, g1, o2, o1, *k2) };
                 if fits(k, sz) {
-                    let p = dialects.create_op(ssa, &aarch64::Ldp { rn: l1.rn, rt: lo, rt2: hi, offset: k, ..Default::default() }, mlirformat::At::Before(o1));
+                    let p = dialects.create_op(ssa, &aarch64::LdpX { rn: l1.rn, rt: lo.into(), rt2: hi.into(), offset: mlirformat::PairOff(k), ..Default::default() }, mlirformat::At::Before(o1));
                     let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
                     let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
                     ssa.value_mut(a).replace_all_uses(r0);
@@ -181,7 +181,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[Bl
             {
                 let (lo, hi, k) = if *k2 == k1 + sz { (s1.data, s2.data, *k1) } else { (s2.data, s1.data, *k2) };
                 if fits(k, sz) {
-                    dialects.create_op(ssa, &aarch64::Stp { rt: lo, rt2: hi, wide: sz == 8, rn: s1.rn, offset: k, ..Default::default() }, mlirformat::At::Before(o1));
+                    dialects.create_op(ssa, &aarch64::StpX { rt: lo, rt2: hi, rn: s1.rn, offset: mlirformat::PairOff(k), ..Default::default() }, mlirformat::At::Before(o1));
                     ssa.op_mut(o1).erase();
                     ssa.op_mut(o2).erase();
                     i += 2;
@@ -250,11 +250,10 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: 
                 ssa.op_mut(a).erase();
                 continue;
             }
-            let Some(l) = ssa.op(o).get::<aarch64::Ldp>() else { continue };
+            let Some(l) = ssa.op(o).get::<aarch64::LdpX>() else { continue };
             let Lo12::Imm(n) = add.imm else { continue };
             let res = ssa.op(a).result(0);
-            if l.offset != 0
-                || !l.rt.wide
+            if l.offset.0 != 0
                 || add.lsl12
                 || add.rn != l.rn
                 || num(ssa, l.rn) != Some(31)
@@ -267,7 +266,7 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: 
                 continue;
             }
             let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
-            let p = dialects.create_op(ssa, &aarch64::LdpPost { rn: l.rn, rt: l.rt, rt2: l.rt2, wb, offset: n, ..Default::default() }, mlirformat::At::Before(o));
+            let p = dialects.create_op(ssa, &aarch64::LdpXPost { rn: l.rn, rt: l.rt, rt2: l.rt2, wb: wb.into(), offset: mlirformat::PairOff(n), ..Default::default() }, mlirformat::At::Before(o));
             let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
             let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
             if news.len() != olds.len() + 1 {
@@ -308,11 +307,11 @@ fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &
                     continue;
                 }
                 dialects.create_op(ssa, &aarch64::StrPre { data: st.data, kind: st.kind, rn: sub.rn, wb, offset: -n, ..Default::default() }, mlirformat::At::Before(o))
-            } else if let Some(st) = ssa.op(o).get::<aarch64::Stp>() {
-                if st.rn != sp1 || st.offset != 0 || n > 512 || n % 8 != 0 || num(ssa, st.rt) == Some(31) || num(ssa, st.rt2) == Some(31) {
+            } else if let Some(st) = ssa.op(o).get::<aarch64::StpX>() {
+                if st.rn != sp1 || st.offset.0 != 0 || n > 512 || n % 8 != 0 || num(ssa, st.rt) == Some(31) || num(ssa, st.rt2) == Some(31) {
                     continue;
                 }
-                dialects.create_op(ssa, &aarch64::StpPre { rt: st.rt, rt2: st.rt2, wide: st.wide, rn: sub.rn, wb, offset: -n, ..Default::default() }, mlirformat::At::Before(o))
+                dialects.create_op(ssa, &aarch64::StpXPre { rt: st.rt, rt2: st.rt2, rn: sub.rn, wb: wb.into(), offset: mlirformat::PairOff(-n), ..Default::default() }, mlirformat::At::Before(o))
             } else {
                 continue;
             };

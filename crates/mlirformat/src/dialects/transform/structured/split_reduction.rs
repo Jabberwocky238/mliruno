@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.structured.split_reduction",
     format = "$target attr-dict `:`functional-type(operands, results)",
@@ -8,9 +10,9 @@ use super::*;
 pub struct SplitReductionOp {
     pub target: ValueId,
     #[attr(int = "i64", default = "0")]
-    pub split_factor: Option<Attribute<'static>>,
+    pub split_factor: Option<Attr>,
     #[attr(int = "i64", default = "0")]
-    pub insert_split_dimension: Option<Attribute<'static>>,
+    pub insert_split_dimension: Option<Attr>,
     pub inner_parallel: bool,
     pub use_scaling_algorithm: bool,
     pub use_alloc: bool,

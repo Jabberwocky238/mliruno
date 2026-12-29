@@ -8,10 +8,10 @@ pub struct IncludeOp {
 }
 
 impl<'a> IRParse<'a> for IncludeOp {
-    fn ir_parse(_: &Context, _: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, _: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let is_standard_include = p.eat("<");
         p.ws();
-        let include = String::from(p.string()?);
+        let include = p.string()?;
         if is_standard_include {
             p.expect(">")?;
         }
@@ -20,8 +20,8 @@ impl<'a> IRParse<'a> for IncludeOp {
 }
 
 impl IRPrint for IncludeOp {
-    fn ir_print(&self, _: &Context, _: &SsaCfg<'_>, _: &Printer<'_>) -> String {
-        let s = Attribute::Str { lit: mlircontext::Str::from(self.include.as_str()), ty: None };
+    fn ir_print(&self, _: &Context, _: &StaticSingleAssignment<'_>, _: &Printer<'_>) -> String {
+        let s = Printer::quoted(&self.include);
         if self.is_standard_include { format!(" <{s}>") } else { format!(" {s}") }
     }
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.structured.tile_reduction_using_for",
     format = "$target (`reduction_dims` `=` $reduction_dims^)? `by` `tile_sizes` `=` $tile_sizes attr-dict `:` functional-type(operands, results)",
@@ -8,9 +10,9 @@ use super::*;
 pub struct TileReductionUsingForOp {
     pub target: ValueId,
     #[attr(default = "[]")]
-    pub reduction_dims: Option<Attribute<'static>>,
+    pub reduction_dims: Option<Attr>,
     #[attr(default = "[]")]
-    pub tile_sizes: Option<Attribute<'static>>,
+    pub tile_sizes: Option<Attr>,
     pub fill_op: Vec<Ty>,
     pub split_op: Ty,
     pub combining_op: Ty,

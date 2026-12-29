@@ -5,19 +5,16 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, Context, Dim, Interners, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrTrait, Context, Interners, OpId, RegionId, StaticSingleAssignment, Traits, Ty, TypeData, ValueId};
 
 use super::{CrdTransDirection, LevelFormat, LevelType, SparseEncoding, StorageSpecifierKind, YieldOp};
 use crate::shaped::{Shaped, dialect_type};
 use crate::dialects::arith;
-use crate::{Constraint, ContextConstraint, Printer, SsaCfg, VerifyMsg};
+use crate::{AffineBin as Bin, AffineExpr, AffineMap, Body, Constraint, ContextConstraint, Printer, VerifyMsg};
 
 /// 属性里的 `#sparse_tensor.encoding<..>`
-fn encoding_attr(itn: &Interners, a: &Attribute<'_>) -> Option<SparseEncoding> {
-    match a {
-        Attribute::Extended { ext, .. } if &*ext.name == "sparse_tensor.encoding" => SparseEncoding::parse(itn, ext.body.as_deref()?),
-        _ => None,
-    }
+fn encoding_attr(itn: &Interners, a: Attr) -> Option<SparseEncoding> {
+    SparseEncoding::parse(itn, Body::of(itn, a, "sparse_tensor.encoding")?)
 }
 
 /// 有秩张量的稀疏视图（上游 `SparseTensorType`）：没有编码时是全 dense、恒等映射
@@ -32,8 +29,8 @@ const DENSE: LevelType = LevelType { format: LevelFormat::Dense, nonunique: fals
 impl Stt {
     fn of(itn: &Interners, t: Ty) -> Option<Self> {
         let s = Shaped::tensor(t, itn)?;
-        let shape = s.shape?.iter().map(i64::from).collect();
-        let enc = s.extras.iter().find_map(|&a| encoding_attr(itn, itn.legacy_attr(a)));
+        let shape = s.dims()?;
+        let enc = s.extras.iter().find_map(|&a| encoding_attr(itn, a));
         Some(Stt { shape, elem: s.elem, enc })
     }
 
@@ -58,11 +55,11 @@ impl Stt {
     }
 
     fn pos_type(&self, itn: &Interners) -> Ty {
-        self.enc.as_ref().map_or(Ty::INDEX, |e| itn.legacy_ty(&e.pos_type()))
+        self.enc.as_ref().map_or(Ty::INDEX, |e| e.pos_type(itn))
     }
 
     fn crd_type(&self, itn: &Interners) -> Ty {
-        self.enc.as_ref().map_or(Ty::INDEX, |e| itn.legacy_ty(&e.crd_type()))
+        self.enc.as_ref().map_or(Ty::INDEX, |e| e.crd_type(itn))
     }
 
     fn dim_to_lvl(&self) -> AffineMap {
@@ -73,12 +70,12 @@ impl Stt {
     }
 
     fn static_shape(&self) -> bool {
-        self.shape.iter().all(|d| *d != Dim::DYNAMIC)
+        self.shape.iter().all(|d| *d != Shaped::DYNAMIC)
     }
 
     /// 各层大小（上游 `translateShape(dim2lvl)`）
     fn lvl_shape(&self) -> Vec<i64> {
-        let size = |d: &u32| self.shape.get(*d as usize).copied().unwrap_or(Dim::DYNAMIC);
+        let size = |d: &u32| self.shape.get(*d as usize).copied().unwrap_or(Shaped::DYNAMIC);
         self.dim_to_lvl()
             .results
             .iter()
@@ -87,12 +84,12 @@ impl Stt {
                 AffineExpr::Bin(k, l, r) => match (&**l, r.as_const()) {
                     (AffineExpr::Dim(d), Some(c)) if c != 0 => match k {
                         Bin::Mod => c,
-                        Bin::FloorDiv if size(d) != Dim::DYNAMIC => size(d) / c,
-                        _ => Dim::DYNAMIC,
+                        Bin::FloorDiv if size(d) != Shaped::DYNAMIC => size(d) / c,
+                        _ => Shaped::DYNAMIC,
                     },
-                    _ => Dim::DYNAMIC,
+                    _ => Shaped::DYNAMIC,
                 },
-                _ => Dim::DYNAMIC,
+                _ => Shaped::DYNAMIC,
             })
             .collect()
     }
@@ -117,9 +114,9 @@ impl Stt {
 }
 
 /// 值由 `arith.constant` 定义时的整数（上游 `getConstantIntValue`）
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
+fn const_int(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
     let c = ssa.value(v).defining::<arith::Constant>()?;
-    c.value.as_i64()
+    ssa.cfg().interners().attr_data(c.value).as_i64()
 }
 
 fn memref_elem(itn: &Interners, t: Ty) -> Option<Ty> {
@@ -208,7 +205,7 @@ impl Constraint<(Ty, Ty)> for Convert {
         if b.enc.as_ref().is_some_and(|e| !e.dim_slices.is_empty()) {
             return Err(VerifyMsg::plain(String::from("cannot convert to a sparse tensor slice")));
         }
-        if let Some(d) = (0..a.dim_rank()).find(|&d| a.shape[d] != b.shape[d] && b.shape[d] != Dim::DYNAMIC) {
+        if let Some(d) = (0..a.dim_rank()).find(|&d| a.shape[d] != b.shape[d] && b.shape[d] != Shaped::DYNAMIC) {
             return Err(VerifyMsg::plain(format!("unexpected conversion mismatch in dimension {d}")));
         }
         Ok(())
@@ -218,9 +215,9 @@ impl Constraint<(Ty, Ty)> for Convert {
 /// `sparse_tensor.crd_translate`（`CrdTranslateOp::verify`）
 pub struct CrdTranslate;
 
-impl Constraint<(&[Ty], &CrdTransDirection, &Attribute<'static>, &[Ty])> for CrdTranslate {
-    fn check(itn: &Interners, (ins, dir, enc, outs): (&[Ty], &CrdTransDirection, &Attribute<'static>, &[Ty])) -> Result<(), crate::VerifyMsg> {
-        let Some(e) = encoding_attr(itn, enc) else { return Ok(()) };
+impl Constraint<(&[Ty], &CrdTransDirection, &Attr, &[Ty])> for CrdTranslate {
+    fn check(itn: &Interners, (ins, dir, enc, outs): (&[Ty], &CrdTransDirection, &Attr, &[Ty])) -> Result<(), crate::VerifyMsg> {
+        let Some(e) = encoding_attr(itn, *enc) else { return Ok(()) };
         let (mut i, mut o) = (e.lvl_rank(), e.dim_rank());
         if *dir == CrdTransDirection::dim_to_lvl {
             core::mem::swap(&mut i, &mut o);
@@ -236,8 +233,8 @@ impl Constraint<(&[Ty], &CrdTransDirection, &Attribute<'static>, &[Ty])> for Crd
 pub struct Lvl;
 
 impl ContextConstraint<(&ValueId, &ValueId)> for Lvl {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, index): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
-        let (Some(l), Some(stt)) = (const_int(ssa, *index), Stt::of(ssa.interners(), ssa.value(*source).ty_id())) else { return Ok(()) };
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (source, index): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
+        let (Some(l), Some(stt)) = (const_int(ssa, *index), Stt::of(ssa.cfg().interners(), ssa.value(*source).ty())) else { return Ok(()) };
         if l as u64 >= stt.lvl_rank() as u64 {
             return Err(VerifyMsg::plain(String::from("Level index exceeds the rank of the input sparse tensor")));
         }
@@ -274,10 +271,10 @@ impl Constraint<(Ty, Ty)> for ReinterpretMap {
 /// `sparse_tensor.positions`（`ToPositionsOp::verify`）
 pub struct ToPositions;
 
-impl Constraint<(Ty, &Attribute<'static>, Ty)> for ToPositions {
-    fn check(itn: &Interners, (tensor, level, result): (Ty, &Attribute<'static>, Ty)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &Attr, Ty)> for ToPositions {
+    fn check(itn: &Interners, (tensor, level, result): (Ty, &Attr, Ty)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::of(itn, tensor) else { return Ok(()) };
-        if level.as_i64().is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
+        if itn.attr_data(*level).as_i64().is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
             return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
         }
         if !matching_width(itn, result, stt.pos_width()) {
@@ -290,10 +287,10 @@ impl Constraint<(Ty, &Attribute<'static>, Ty)> for ToPositions {
 /// `sparse_tensor.coordinates`（`ToCoordinatesOp::verify`）
 pub struct ToCoordinates;
 
-impl Constraint<(Ty, &Attribute<'static>, Ty)> for ToCoordinates {
-    fn check(itn: &Interners, (tensor, level, result): (Ty, &Attribute<'static>, Ty)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &Attr, Ty)> for ToCoordinates {
+    fn check(itn: &Interners, (tensor, level, result): (Ty, &Attr, Ty)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::of(itn, tensor) else { return Ok(()) };
-        if level.as_i64().is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
+        if itn.attr_data(*level).as_i64().is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
             return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
         }
         if !matching_width(itn, result, stt.crd_width()) {
@@ -332,10 +329,10 @@ impl Constraint<(Ty, Ty)> for ToValues {
 /// `sparse_tensor.slice.offset` / `slice.stride`：维号在秩内
 pub struct SliceDim;
 
-impl Constraint<(Ty, &Attribute<'static>)> for SliceDim {
-    fn check(itn: &Interners, (slice, dim): (Ty, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &Attr)> for SliceDim {
+    fn check(itn: &Interners, (slice, dim): (Ty, &Attr)) -> Result<(), crate::VerifyMsg> {
         let rank = Shaped::dims_of(slice, itn).map_or(0, |d| d.len()) as i64;
-        if dim.as_i64().is_none_or(|d| d < 0 || rank <= d) {
+        if itn.attr_data(*dim).as_i64().is_none_or(|d| d < 0 || rank <= d) {
             return Err(VerifyMsg::plain(String::from("requested dimension out of bound")));
         }
         Ok(())
@@ -344,14 +341,7 @@ impl Constraint<(Ty, &Attribute<'static>)> for SliceDim {
 
 /// `!sparse_tensor.storage_specifier<#enc>` 的编码
 fn specifier_encoding(itn: &Interners, t: Ty) -> Option<SparseEncoding> {
-    let TypeData::Extended { name, body, params } = itn.ty_data(t) else { return None };
-    if itn.sym_str(*name) != "sparse_tensor.storage_specifier" {
-        return None;
-    }
-    if let Some(enc) = params.iter().find_map(|&a| encoding_attr(itn, itn.legacy_attr(a))) {
-        return Some(enc);
-    }
-    let body = itn.sym_str((*body)?);
+    let body = Body::of_ty(itn, t, "sparse_tensor.storage_specifier")?;
     let at = body.find("#sparse_tensor.encoding")? + "#sparse_tensor.encoding".len();
     let rest = &body[at..];
     let end = rest.rfind('>')?;
@@ -361,8 +351,8 @@ fn specifier_encoding(itn: &Interners, t: Ty) -> Option<SparseEncoding> {
 /// `storage_specifier.get` / `set`（`verifySparsifierGetterSetter`）
 pub struct SpecifierAccess;
 
-impl Constraint<(Ty, &StorageSpecifierKind, &Option<Attribute<'static>>)> for SpecifierAccess {
-    fn check(itn: &Interners, (spec, kind, level): (Ty, &StorageSpecifierKind, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &StorageSpecifierKind, &Option<Attr>)> for SpecifierAccess {
+    fn check(itn: &Interners, (spec, kind, level): (Ty, &StorageSpecifierKind, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
         use StorageSpecifierKind as K;
         if *kind == K::val_mem_sz && level.is_some() {
             return Err(VerifyMsg::plain(String::from("redundant level argument for querying value memory size")));
@@ -372,7 +362,7 @@ impl Constraint<(Ty, &StorageSpecifierKind, &Option<Attribute<'static>>)> for Sp
             return Err(VerifyMsg::plain(String::from("requested slice data on non-slice tensor")));
         }
         if *kind != K::val_mem_sz {
-            let Some(l) = level.as_ref().and_then(|a| a.as_i64()) else { return Err(VerifyMsg::plain(String::from("missing level argument"))) };
+            let Some(l) = level.and_then(|a| itn.attr_data(a).as_i64()) else { return Err(VerifyMsg::plain(String::from("missing level argument"))) };
             if l as u64 >= enc.lvl_rank() as u64 {
                 return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
             }
@@ -385,26 +375,26 @@ impl Constraint<(Ty, &StorageSpecifierKind, &Option<Attribute<'static>>)> for Sp
 }
 
 /// `verifyNumBlockArgs`：region（非空时）的参数个数与类型、以 `sparse_tensor.yield` 结尾、产出一个 `output` 类型的值
-fn block_args(ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, name: &str, inputs: &[Ty], output: Ty) -> Result<(), crate::VerifyMsg> {
+fn block_args(ctx: &Context, ssa: &StaticSingleAssignment<'_>, r: RegionId, name: &str, inputs: &[Ty], output: Ty) -> Result<(), crate::VerifyMsg> {
     let Some(&b) = ssa.region(r).blocks().first() else { return Ok(()) };
     let args = ssa.block(b).args();
     if args.len() != inputs.len() {
         return Err(VerifyMsg::plain(format!("{name} region must have exactly {} arguments", inputs.len())));
     }
-    if let Some(i) = args.iter().zip(inputs).position(|(a, t)| ssa.value(*a).ty_id() != *t) {
+    if let Some(i) = args.iter().zip(inputs).position(|(a, t)| ssa.value(*a).ty() != *t) {
         return Err(VerifyMsg::plain(format!("{name} region argument {} type mismatch", i + 1)));
     }
     let Some(last) = ssa.block(b).last_op().filter(|o| ctx.has_trait(ssa.op(*o).data(), Traits::IS_TERMINATOR)) else {
         return Err(VerifyMsg::plain(format!("{name} region must end with a terminator")));
     };
     let Some(y) = ssa.op(last).get::<YieldOp>() else { return Err(VerifyMsg::plain(format!("{name} region must end with sparse_tensor.yield"))) };
-    if !matches!(&y.results[..], [v] if ssa.value(*v).ty_id() == output) {
+    if !matches!(&y.results[..], [v] if ssa.value(*v).ty() == output) {
         return Err(VerifyMsg::plain(format!("{name} region yield type mismatch")));
     }
     Ok(())
 }
 
-fn region_empty(ssa: &SsaCfg<'_>, r: RegionId) -> bool {
+fn region_empty(ssa: &StaticSingleAssignment<'_>, r: RegionId) -> bool {
     ssa.region(r).blocks().is_empty()
 }
 
@@ -414,8 +404,8 @@ pub struct Binary;
 type BinaryArgs<'f> = (&'f ValueId, &'f ValueId, &'f bool, &'f bool, &'f RegionId, &'f RegionId, &'f RegionId, Ty);
 
 impl ContextConstraint<BinaryArgs<'_>> for Binary {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, y, left_id, right_id, overlap, left, right, out): BinaryArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        let (lt, rt) = (ssa.value(*x).ty_id(), ssa.value(*y).ty_id());
+    fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (x, y, left_id, right_id, overlap, left, right, out): BinaryArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        let (lt, rt) = (ssa.value(*x).ty(), ssa.value(*y).ty());
         block_args(ctx, ssa, *overlap, "overlap", &[lt, rt], out)?;
         if !region_empty(ssa, *left) {
             block_args(ctx, ssa, *left, "left", &[lt], out)?;
@@ -435,16 +425,16 @@ impl ContextConstraint<BinaryArgs<'_>> for Binary {
 pub struct Unary;
 
 impl ContextConstraint<(&ValueId, &RegionId, &RegionId, Ty)> for Unary {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (x, present, absent, out): (&ValueId, &RegionId, &RegionId, Ty)) -> Result<(), crate::VerifyMsg> {
-        block_args(ctx, ssa, *present, "present", &[ssa.value(*x).ty_id()], out)?;
+    fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (x, present, absent, out): (&ValueId, &RegionId, &RegionId, Ty)) -> Result<(), crate::VerifyMsg> {
+        block_args(ctx, ssa, *present, "present", &[ssa.value(*x).ty()], out)?;
         let Some(&ab) = ssa.region(*absent).blocks().first() else { return Ok(()) };
         block_args(ctx, ssa, *absent, "absent", &[], out)?;
         let parent = ssa.op(op).parent_block();
         let Some(y) = ssa.block(ab).last_op().and_then(|o| ssa.op(o).get::<YieldOp>()) else { return Ok(()) };
         let v = y.results[0];
         match ssa.value(v).def() {
-            crate::Def::Arg(b, _) if Some(b) == parent => Err(VerifyMsg::plain(String::from("absent region cannot yield linalg argument"))),
-            crate::Def::Result(d, _) => {
+            mlircontext::Def::Arg(b, _) if Some(b) == parent => Err(VerifyMsg::plain(String::from("absent region cannot yield linalg argument"))),
+            mlircontext::Def::Result(d, _) => {
                 let blk = ssa.op(d).parent_block();
                 if !ssa.op(d).is::<arith::Constant>() && (blk == Some(ab) || blk == parent) {
                     return Err(VerifyMsg::plain(String::from("absent region cannot yield locally computed value")));
@@ -460,8 +450,8 @@ impl ContextConstraint<(&ValueId, &RegionId, &RegionId, Ty)> for Unary {
 pub struct Reduce;
 
 impl ContextConstraint<(&ValueId, &RegionId)> for Reduce {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, r): (&ValueId, &RegionId)) -> Result<(), crate::VerifyMsg> {
-        let t = ssa.value(*x).ty_id();
+    fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (x, r): (&ValueId, &RegionId)) -> Result<(), crate::VerifyMsg> {
+        let t = ssa.value(*x).ty();
         block_args(ctx, ssa, *r, "reduce", &[t, t], t)
     }
 }
@@ -470,18 +460,18 @@ impl ContextConstraint<(&ValueId, &RegionId)> for Reduce {
 pub struct Select;
 
 impl ContextConstraint<(&ValueId, &RegionId)> for Select {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, r): (&ValueId, &RegionId)) -> Result<(), crate::VerifyMsg> {
-        block_args(ctx, ssa, *r, "select", &[ssa.value(*x).ty_id()], Ty::I1)
+    fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (x, r): (&ValueId, &RegionId)) -> Result<(), crate::VerifyMsg> {
+        block_args(ctx, ssa, *r, "select", &[ssa.value(*x).ty()], Ty::I1)
     }
 }
 
 /// `sparse_tensor.concatenate`（`ConcatenateOp::verify`）
 pub struct Concatenate;
 
-impl Constraint<(&[Ty], &Attribute<'static>, Ty)> for Concatenate {
-    fn check(itn: &Interners, (inputs, dimension, result): (&[Ty], &Attribute<'static>, Ty)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[Ty], &Attr, Ty)> for Concatenate {
+    fn check(itn: &Interners, (inputs, dimension, result): (&[Ty], &Attr, Ty)) -> Result<(), crate::VerifyMsg> {
         let Some(dst) = Stt::of(itn, result) else { return Ok(()) };
-        let dim = dimension.as_i64().unwrap_or(0) as usize;
+        let dim = itn.attr_data(*dimension).as_i64().unwrap_or(0) as usize;
         let rank = dst.dim_rank();
         if inputs.len() <= 1 {
             return Err(VerifyMsg::plain(String::from("Need at least two tensors to concatenate.")));
@@ -503,7 +493,7 @@ impl Constraint<(&[Ty], &Attribute<'static>, Ty)> for Concatenate {
         for d in 0..rank {
             let dst_sh = dst.shape[d];
             if d == dim {
-                if dst_sh != Dim::DYNAMIC && srcs.iter().map(|s| s.shape[d]).sum::<i64>() != dst_sh {
+                if dst_sh != Shaped::DYNAMIC && srcs.iter().map(|s| s.shape[d]).sum::<i64>() != dst_sh {
                     return Err(VerifyMsg::plain(String::from(
                         "The concatenation dimension of the output tensor should be the sum of all the concatenation dimensions of the input tensors.",
                     )));
@@ -511,7 +501,7 @@ impl Constraint<(&[Ty], &Attribute<'static>, Ty)> for Concatenate {
             } else {
                 let mut prev = dst_sh;
                 for s in &srcs {
-                    if prev != Dim::DYNAMIC && s.shape[d] != prev {
+                    if prev != Shaped::DYNAMIC && s.shape[d] != prev {
                         return Err(VerifyMsg::plain(String::from("All dimensions (expect for the concatenating one) should be equal.")));
                     }
                     prev = s.shape[d];
@@ -526,9 +516,9 @@ impl Constraint<(&[Ty], &Attribute<'static>, Ty)> for Concatenate {
 pub struct PushBack;
 
 impl ContextConstraint<(&ValueId, &ValueId, &Option<ValueId>)> for PushBack {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (in_buffer, value, n): (&ValueId, &ValueId, &Option<ValueId>)) -> Result<(), crate::VerifyMsg> {
-        let itn = ssa.interners();
-        if memref_elem(itn, ssa.value(*in_buffer).ty_id()).is_some_and(|e| e != ssa.value(*value).ty_id()) {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (in_buffer, value, n): (&ValueId, &ValueId, &Option<ValueId>)) -> Result<(), crate::VerifyMsg> {
+        let itn = ssa.cfg().interners();
+        if memref_elem(itn, ssa.value(*in_buffer).ty()).is_some_and(|e| e != ssa.value(*value).ty()) {
             return Err(String::from("failed to verify that value type matches element type of inBuffer").into());
         }
         if n.and_then(|n| const_int(ssa, n)).is_some_and(|n| n < 1) {
@@ -554,18 +544,14 @@ impl Constraint<(Ty, &[Ty])> for Compress {
 /// `sparse_tensor.foreach`（`ForeachOp::verify`）
 pub struct Foreach;
 
-impl ContextConstraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>)> for Foreach {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (tensor, init, order, region, results): (&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>),
-    ) -> Result<(), crate::VerifyMsg> {
-        let Some(t) = Stt::of(ssa.interners(), ssa.value(*tensor).ty_id()) else { return Ok(()) };
+impl ContextConstraint<(&ValueId, &Vec<ValueId>, &Option<Attr>, &RegionId, &Vec<Ty>)> for Foreach {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (tensor, init, order, region, results): (&ValueId, &Vec<ValueId>, &Option<Attr>, &RegionId, &Vec<Ty>)) -> Result<(), crate::VerifyMsg> {
+        let itn = ssa.cfg().interners();
+        let Some(t) = Stt::of(itn, ssa.value(*tensor).ty()) else { return Ok(()) };
         let Some(&b) = ssa.region(*region).blocks().first() else { return Ok(()) };
         let args = ssa.block(b).args();
         let rank = t.dim_rank();
-        if let Some(m) = order.as_ref().and_then(|a| AffineMap::try_from(a).ok()) {
+        if let Some(m) = order.and_then(|a| AffineMap::of(a, itn)) {
             if m.dims as usize != t.lvl_rank() {
                 return Err(VerifyMsg::plain(String::from("Level traverse order does not match tensor's level rank")));
             }
@@ -576,19 +562,18 @@ impl ContextConstraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &R
         if results.len() != init.len() {
             return Err(VerifyMsg::plain(String::from("Mismatch in number of init arguments and results")));
         }
-        let itn = ssa.interners();
-        if init.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty_id() != t) {
+        if init.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty() != t) {
             return Err(VerifyMsg::plain(String::from("Mismatch in types of init arguments and results")));
         }
         if let Some(y) = ssa.block(b).last_op().and_then(|o| ssa.op(o).get::<YieldOp>()) {
-            if y.results.len() != results.len() || y.results.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty_id() != t) {
+            if y.results.len() != results.len() || y.results.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty() != t) {
                 return Err(VerifyMsg::plain(String::from("Mismatch in types of yield values and results")));
             }
         }
-        if let Some(d) = (0..rank).find(|&d| ssa.value(args[d]).ty_id() != mlircontext::Ty::INDEX) {
+        if let Some(d) = (0..rank).find(|&d| ssa.value(args[d]).ty() != mlircontext::Ty::INDEX) {
             return Err(VerifyMsg::plain(format!("Expecting Index type for argument at index {d}")));
         }
-        let value_ty = ssa.value(args[rank]).ty_id();
+        let value_ty = ssa.value(args[rank]).ty();
         if value_ty != t.elem {
             return Err(VerifyMsg::plain(format!("Unmatched element type between input tensor and block argument, expected:{}, got: {value_ty}", Printer::type_text(itn, t.elem), value_ty = Printer::type_text(itn, value_ty))));
         }
@@ -618,14 +603,10 @@ impl Constraint<(Ty, Ty)> for ReorderCoo {
 /// `sparse_tensor.sort`（`SortOp::verify`）
 pub struct Sort;
 
-impl ContextConstraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>)> for Sort {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (n, xy, ys, perm, ny): (&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>),
-    ) -> Result<(), crate::VerifyMsg> {
-        let Ok(m) = AffineMap::try_from(perm) else { return Ok(()) };
+impl ContextConstraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attr, &Option<Attr>)> for Sort {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (n, xy, ys, perm, ny): (&ValueId, &ValueId, &Vec<ValueId>, &Attr, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        let itn = ssa.cfg().interners();
+        let Some(m) = AffineMap::of(*perm, itn) else { return Ok(()) };
         let nx = m.dims as i64;
         if nx < 1 {
             return Err(VerifyMsg::plain(format!("Expected rank(perm_map) > 1, got {nx}")));
@@ -641,13 +622,13 @@ impl ContextConstraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, 
         }
         let Some(n) = const_int(ssa, *n) else { return Ok(()) };
         let check = |v: ValueId, min: i64, msg: &str| -> Result<(), crate::VerifyMsg> {
-            let sh = Shaped::dims_of(ssa.value(v).ty_id(), ssa.interners()).and_then(|d| d.first().copied()).unwrap_or(Dim::DYNAMIC);
-            if sh != Dim::DYNAMIC && sh < min {
+            let sh = Shaped::dims_of(ssa.value(v).ty(), itn).and_then(|d| d.first().copied()).unwrap_or(Shaped::DYNAMIC);
+            if sh != Shaped::DYNAMIC && sh < min {
                 return Err(VerifyMsg::plain(format!("{msg} got {sh} < {min}")));
             }
             Ok(())
         };
-        let ny = ny.as_ref().and_then(|a| a.as_i64()).unwrap_or(0);
+        let ny = ny.and_then(|a| itn.attr_data(a).as_i64()).unwrap_or(0);
         check(*xy, n * (nx + ny), "Expected dimension(xy) >= n * (rank(perm_map) + ny)")?;
         for y in ys {
             check(*y, n, "Expected dimension(y) >= n")?;

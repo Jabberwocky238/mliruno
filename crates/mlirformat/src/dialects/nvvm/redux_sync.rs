@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Redux Sync Op
 #[mlir::op(
     "nvvm.redux.sync",
@@ -9,12 +11,12 @@ use super::*;
 pub struct ReduxOp {
     pub val: ValueId,
     #[attr(dialect = "nvvm<reduction_kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[dtype(is = i32)]
     pub mask_and_clamp: ValueId,
     #[attr(default = "false")]
-    pub abs: Option<Attribute<'static>>,
+    pub abs: Option<Attr>,
     #[attr(default = "false")]
-    pub nan: Option<Attribute<'static>>,
+    pub nan: Option<Attr>,
     pub res: Ty,
 }

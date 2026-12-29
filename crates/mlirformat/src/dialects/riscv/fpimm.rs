@@ -8,7 +8,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::Attribute;
+use mlircontext::{Attr, AttrData};
 
 use crate::{AsmCursor, AsmValue, Cursor, McBits, ParseError, PrintError, PropValue};
 use mlircontext::Slot;
@@ -122,12 +122,12 @@ impl McBits for FliImm {
 
 /// IR 里写下标（`[imm = 16]`）
 impl PropValue for FliImm {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
         <u8 as PropValue>::from_attr(itn, a, spec).ok().and_then(|v| Self::checked(i128::from(v))).ok_or(())
     }
 
-    fn to_attr(&self, _: &mlircontext::Interners, _: &Slot) -> Option<Attribute<'static>> {
-        Some(Attribute::bare_int(i64::from(self.0)))
+    fn to_attr(&self, itn: &mlircontext::Interners, _: &Slot) -> Option<Attr> {
+        Some(itn.attr(AttrData::int(i128::from(self.0), None)))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -160,8 +160,9 @@ mod tests {
     #[test]
     fn parse_forms() {
         let parse = |src: &str| {
-            let ssa = crate::SsaCfg::new(&mlircontext::Context::new());
-            let top = ssa.top();
+            let mut cfg = mlircontext::ControlFlowGraph::new(&mlircontext::Context::new());
+            let ssa = mlircontext::StaticSingleAssignment::new(&mut cfg);
+            let top = ssa.cfg().top();
             FliImm::asm_parse(&mut AsmCursor::new(src, top)).ok()
         };
         for (src, i) in [("0x1.4p+0", 17), ("1.250000e+00", 17), ("-0x1p+0", 0), ("-1.000000e+00", 0), ("0x1p-16", 2), ("INF", 30), ("6.553600e+04", 29), ("0x1.cp-1", 15)] {

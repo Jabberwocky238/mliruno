@@ -4,16 +4,21 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use mlircontext::{Attribute, Context, FloatKind, Interners, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlircontext::{Attr, Context, FloatKind, Interners, OpId, ShapedKind, StaticSingleAssignment, Ty, TypeData, ValueId};
 
 use crate::shaped::Shaped;
-use crate::{Constraint, ContextConstraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, Printer};
 
 /// 上游 `subgroupSize`
 const SUBGROUP_SIZE: i64 = 16;
 
-fn flag(a: &Attribute<'_>) -> bool {
-    a.as_bool().unwrap_or(false)
+fn flag(itn: &Interners, a: Attr) -> bool {
+    itn.attr_data(a).as_bool().unwrap_or(false)
+}
+
+/// 整数属性的值，不是整数为 0
+fn int(itn: &Interners, a: Attr) -> i64 {
+    itn.attr_data(a).as_i64().unwrap_or(0)
 }
 
 fn is_vector(itn: &Interners, ty: Ty) -> bool {
@@ -38,17 +43,18 @@ fn float(itn: &Interners, ty: Ty, ks: &[FloatKind]) -> bool {
 }
 
 /// 常量整数操作数（`arith.constant` / `llvm.mlir.constant`）的值
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
+fn const_int(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
     let op = ssa.value(v).defining_op()?;
     let o = ssa.op(op);
     if !matches!(o.name(), "arith.constant" | "llvm.mlir.constant") {
         return None;
     }
-    o.data().prop_or_attr(ssa.interners(), "value")?.as_i64().map(|v| v as i64)
+    let itn = ssa.cfg().interners();
+    itn.attr_data(o.data().prop_or_attr(itn, "value")?).as_i64()
 }
 
 /// 上游 `verifyMatrixInput`
-fn matrix_input(ssa: &SsaCfg<'_>, width: ValueId, pitch: ValueId, elem: i64, tile_height: i64, v_blocks: Option<i64>) -> Result<(), String> {
+fn matrix_input(ssa: &StaticSingleAssignment<'_>, width: ValueId, pitch: ValueId, elem: i64, tile_height: i64, v_blocks: Option<i64>) -> Result<(), String> {
     if let (Some(w), Some(p)) = (const_int(ssa, width), const_int(ssa, pitch))
         && p < w
     {
@@ -189,15 +195,10 @@ fn load_restriction(itn: &Interners, res: Ty, elem: i64, th: i64, tw: i64, vb: i
 /// `xevm.blockload2d`：`BlockLoad2dOp::verify`
 pub struct BlockLoad2d;
 
-impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)> for BlockLoad2d {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (width, pitch, elem, tw, th, vb, transpose, pack, res): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty),
-    ) -> Result<(), String> {
-        let itn = ssa.interners();
-        let (elem, tw, th, vb, transpose, pack) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0), vb.as_i64().unwrap_or(0), flag(transpose), flag(pack));
+impl ContextConstraint<(&ValueId, &ValueId, &Attr, &Attr, &Attr, &Attr, &Attr, &Attr, Ty)> for BlockLoad2d {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (width, pitch, &elem, &tw, &th, &vb, &transpose, &pack, res): (&ValueId, &ValueId, &Attr, &Attr, &Attr, &Attr, &Attr, &Attr, Ty)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
+        let (elem, tw, th, vb, transpose, pack) = (int(itn, elem), int(itn, tw), int(itn, th), int(itn, vb), flag(itn, transpose), flag(itn, pack));
         load_restriction(itn, res, elem, th, tw, vb, transpose, pack)?;
         matrix_input(ssa, *width, *pitch, elem, th, Some(vb))?;
         let e = Shaped::elem_of(res, itn);
@@ -217,9 +218,10 @@ impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'sta
 /// `xevm.blockstore2d`：`BlockStore2dOp::verify`（含 `verify2DBlockStoreRestriction`，store 没有 v_blocks，按 1）
 pub struct BlockStore2d;
 
-impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for BlockStore2d {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (width, pitch, elem, tw, th): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        let (elem, tw, th) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0));
+impl ContextConstraint<(&ValueId, &ValueId, &Attr, &Attr, &Attr)> for BlockStore2d {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (width, pitch, &elem, &tw, &th): (&ValueId, &ValueId, &Attr, &Attr, &Attr)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
+        let (elem, tw, th) = (int(itn, elem), int(itn, tw), int(itn, th));
         if !(1..=8).contains(&th) {
             return Err(String::from("expecting tile_height to be between 1 and 8"));
         }
@@ -244,9 +246,10 @@ impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'sta
 /// `xevm.blockprefetch2d`：`BlockPrefetch2dOp::verify`
 pub struct BlockPrefetch2d;
 
-impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for BlockPrefetch2d {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (width, pitch, elem, tw, th, vb): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        let (elem, tw, th, vb) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0), vb.as_i64().unwrap_or(0));
+impl ContextConstraint<(&ValueId, &ValueId, &Attr, &Attr, &Attr, &Attr)> for BlockPrefetch2d {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (width, pitch, &elem, &tw, &th, &vb): (&ValueId, &ValueId, &Attr, &Attr, &Attr, &Attr)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
+        let (elem, tw, th, vb) = (int(itn, elem), int(itn, tw), int(itn, th), int(itn, vb));
         matrix_input(ssa, *width, *pitch, elem, th, Some(vb))?;
         match elem {
             8 if tw != 16 && tw != 32 => Err(String::from("tile_width for 8 bit elements should be equal to 16 or 32")),
@@ -338,9 +341,9 @@ impl Constraint<(Ty, Ty)> for Extf {
 /// `xevm.memfence`：`scope` 是 `XeVM_MemScopeAttr`，`addrspace` 是 `XeVM_AddrSpaceAttr`
 pub struct Memfence;
 
-impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Memfence {
-    fn check(_: &Interners, (scope, addrspace): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
-        let case = |a: &Attribute<'_>| a.to_string().rsplit('<').next().unwrap_or("").trim_end_matches('>').trim().to_string();
+impl Constraint<(&Attr, &Option<Attr>)> for Memfence {
+    fn check(itn: &Interners, (&scope, &addrspace): (&Attr, &Option<Attr>)) -> Result<(), String> {
+        let case = |a: Attr| Printer::attr_text(itn, a).rsplit('<').next().unwrap_or("").trim_end_matches('>').trim().to_string();
         if !matches!(case(scope).as_str(), "lane" | "subgroup" | "workgroup" | "cluster" | "device" | "system") {
             return Err(String::from("attribute 'scope' failed to satisfy constraint: Describe memory scopes"));
         }

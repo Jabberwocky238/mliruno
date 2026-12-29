@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.subgroup_mma_load_matrix",
     format = "$srcMemref`[`$indices`]` attr-dict `:` type($srcMemref) `->` type($res)",
@@ -12,7 +14,7 @@ pub struct SubgroupMmaLoadMatrixOp {
     pub indices: Vec<ValueId>,
     #[name = "leadDimension"]
     #[attr(int = "index")]
-    pub lead_dimension: Attribute<'static>,
+    pub lead_dimension: Attr,
     pub transpose: bool,
     pub res: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Four-way byte dot product-accumulate instruction
 #[mlir::op(
     "nvvm.dot.accumulate.4way",
@@ -9,10 +11,10 @@ use super::*;
 pub struct DotAccumulate4WayOp {
     pub a: ValueId,
     #[attr(dialect = "nvvm.dot_accumulate_type")]
-    pub a_type: Attribute<'static>,
+    pub a_type: Attr,
     pub b: ValueId,
     #[attr(dialect = "nvvm.dot_accumulate_type")]
-    pub b_type: Attribute<'static>,
+    pub b_type: Attr,
     #[dtype(is = i32)]
     pub c: ValueId,
     #[dtype(is = i32)]

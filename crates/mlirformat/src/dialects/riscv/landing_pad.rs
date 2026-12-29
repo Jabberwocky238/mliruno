@@ -9,10 +9,10 @@
 
 use alloc::string::String;
 
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use super::symbol::Symbol;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// 落地块的入口
 #[mlir::op(
@@ -30,14 +30,14 @@ pub struct LandingPad {
 impl<'a> AsmParse<'a> for LandingPad {
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("riscv.landing_pad 不出现在汇编里")
     }
 }
 
 impl AsmPrint for LandingPad {
     /// 汇编里不出现
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(String::new())
     }
 }
@@ -45,14 +45,14 @@ impl AsmPrint for LandingPad {
 impl<'a> MCParse<'a> for LandingPad {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("riscv.landing_pad 没有编码")
     }
 }
 
 impl MCPrint for LandingPad {
     /// 0 字节
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _out: &mut McOut) -> Result<(), PrintError> {
         Ok(())
     }
 }

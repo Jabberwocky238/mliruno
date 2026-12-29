@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert two F32 values to packed f16x2.
 #[mlir::op(
     "nvvm.convert.f32x2.to.f16x2",
@@ -14,10 +16,10 @@ pub struct ConvertF32x2ToF16x2Op {
     #[dtype(is = i32)]
     pub random_bits: Option<ValueId>,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rnd: Option<Attribute<'static>>,
+    pub rnd: Option<Attr>,
     #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attribute<'static>>,
+    pub sat: Option<Attr>,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     pub dst: Ty,
 }

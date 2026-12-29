@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Warp synchronous matrix load
 #[mlir::op(
     "nvvm.wmma.load",
@@ -11,16 +13,16 @@ pub struct WMMALoadOp {
     #[dtype(is = i32)]
     pub stride: ValueId,
     #[attr(int = "i32")]
-    pub m: Attribute<'static>,
+    pub m: Attr,
     #[attr(int = "i32")]
-    pub n: Attribute<'static>,
+    pub n: Attr,
     #[attr(int = "i32")]
-    pub k: Attribute<'static>,
+    pub k: Attr,
     #[attr(dialect = "nvvm.mma_layout")]
-    pub layout: Attribute<'static>,
+    pub layout: Attr,
     #[attr(dialect = "nvvm.mma_type")]
-    pub eltype: Attribute<'static>,
+    pub eltype: Attr,
     #[attr(dialect = "nvvm.mma_frag")]
-    pub frag: Attribute<'static>,
+    pub frag: Attr,
     pub res: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Memory barrier operation
 #[mlir::op(
     "nvvm.memory.barrier",
@@ -8,5 +10,5 @@ use super::*;
 )]
 pub struct MembarOp {
     #[attr(dialect = "nvvm.mem_scope")]
-    pub scope: Attribute<'static>,
+    pub scope: Attr,
 }

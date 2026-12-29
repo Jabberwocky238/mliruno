@@ -13,11 +13,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_reg, reg_name, reg_of};
 use super::reg::{Fpr, Reg};
-use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError};
 
 /// 别名
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub(super) struct Form {
 }
 
 impl Form {
-    pub(super) fn asm_parse<'a, D: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, D), ParseError> {
+    pub(super) fn asm_parse<'a, D: Reg>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, D), ParseError> {
         let m = p.word()?;
         let alias = match self.alias {
             Alias::Same(a) | Alias::Swap(a) if a == m => Some(self.alias),
@@ -55,13 +55,15 @@ impl Form {
         };
         p.end_line()?;
         let (rs1, rs2) = if matches!(alias, Some(Alias::Swap(_))) { (b, a) } else { (a, b) };
-        let v1 = p.read_reg(ssa, rs1.unit(), rs1.ty());
-        let v2 = p.read_reg(ssa, rs2.unit(), rs2.ty());
+        let ty = rs1.ty(ssa.cfg().interners());
+        let v1 = p.read_reg(ssa, rs1.unit(), ty);
+        let ty = rs2.ty(ssa.cfg().interners());
+        let v2 = p.read_reg(ssa, rs2.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v1, v2, rd))
     }
 
-    pub(super) fn asm_print<D: Reg>(&self, rs1: ValueId, rs2: ValueId, rd: D, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print<D: Reg>(&self, rs1: ValueId, rs2: ValueId, rd: D, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let src = |v| reg_name(reg_of::<Fpr>(ssa, v, self.op)?, self.op);
         let (rd, rs1, rs2) = (reg_name(rd, self.op)?, src(rs1)?, src(rs2)?);
         Ok(match self.alias {

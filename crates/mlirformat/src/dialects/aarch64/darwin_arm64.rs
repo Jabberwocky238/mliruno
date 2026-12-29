@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
+use crate::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
 
 use super::aapcs64;
 

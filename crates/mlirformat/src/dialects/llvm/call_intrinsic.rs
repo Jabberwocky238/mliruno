@@ -1,6 +1,8 @@
 use super::*;
 
-use super::common::{parse_bundles, parse_call_sig, print_bundles, print_call_sig};
+use mlircontext::Attr;
+
+use super::common::{parse_bundles, parse_call_sig, print_bundles, print_call_sig, str_text};
 
 /// `llvm.call_intrinsic "name"(args) [bundles]? attr-dict : (arg-types) -> results`。手写，照 MLIR `CallIntrinsicOp::parse` / `print`。
 #[mlir::op(
@@ -10,22 +12,22 @@ use super::common::{parse_bundles, parse_call_sig, print_bundles, print_call_sig
 pub struct CallIntrinsicOp {
     pub args: Vec<ValueId>,
     pub op_bundle_operands: Vec<ValueId>,
-    pub intrin: Attribute<'static>,
+    pub intrin: Attr,
     #[name = "fastmathFlags"]
     #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attribute<'static>>,
+    pub fastmath_flags: Option<Attr>,
     #[attr(dense = "i32")]
-    pub op_bundle_sizes: Attribute<'static>,
-    pub op_bundle_tags: Option<Attribute<'static>>,
-    pub arg_attrs: Option<Attribute<'static>>,
-    pub res_attrs: Option<Attribute<'static>>,
+    pub op_bundle_sizes: Attr,
+    pub op_bundle_tags: Option<Attr>,
+    pub arg_attrs: Option<Attr>,
+    pub res_attrs: Option<Attr>,
     pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for CallIntrinsicOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.ws();
-        let intrin = Attribute::Str { lit: Str::Owned(String::from(p.string()?)), ty: None };
+        let intrin = p.string()?;
         p.expect("(")?;
         let args = p.values(ssa)?;
         p.expect(")")?;
@@ -35,7 +37,7 @@ impl<'a> IRParse<'a> for CallIntrinsicOp {
         let mut op = CallIntrinsicOp {
             args,
             op_bundle_operands: bundles.operands,
-            intrin,
+            intrin: crate::Body::str_attr(ssa.cfg().interners(), &intrin),
             op_bundle_sizes: bundles.sizes,
             op_bundle_tags: bundles.tags,
             arg_attrs,
@@ -43,7 +45,7 @@ impl<'a> IRParse<'a> for CallIntrinsicOp {
             results,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -51,17 +53,14 @@ impl<'a> IRParse<'a> for CallIntrinsicOp {
 }
 
 impl IRPrint for CallIntrinsicOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let intrin = match &self.intrin {
-            Attribute::Str { lit, .. } => alloc::format!("\"{lit}\""),
-            a => alloc::format!("{a}"),
-        };
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let intrin = str_text(ssa.cfg().interners(), self.intrin);
         alloc::format!(
             " {intrin}({}){}{}{}",
             p.values(&self.args),
-            print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
-            p.attr_dict(&self.__attrs_with_props(ssa.interners(), &["op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"]), &[]),
-            print_call_sig(ssa, None, &self.args, &self.results, &self.arg_attrs, &self.res_attrs),
+            print_bundles(p, ssa, &self.op_bundle_operands, self.op_bundle_sizes, self.op_bundle_tags),
+            p.attr_dict(ssa.cfg().interners(), &self.__attrs_with_props(ssa.cfg().interners(), &["op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"]), &[]),
+            print_call_sig(ssa, None, &self.args, &self.results, self.arg_attrs, self.res_attrs),
         )
     }
 }

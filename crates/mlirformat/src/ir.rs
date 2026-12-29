@@ -1,15 +1,22 @@
+//! IR 文字模式的读写接口。
+//!
+//! 函数类 op（`func.func`、`gpu.func` 等）共用的签名读写，对应 MLIR 的 `function_interface_impl`。
+//!
+//! 参数：带函数体时写 `%arg0: t {attrs}`，声明时只写 `t {attrs}`；结果：单个且无属性时写 `-> t`，否则 `-> (t {attrs}, ..)`。
+//! 每个参数 / 结果的属性存成 `[{..}, {}, ..]`（全为空时不存）。
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, OpId, Operation, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Context, Interners, OpId, Operation, StaticSingleAssignment, Sym, Ty, TypeData, ValueId};
 
-use crate::{Cursor, ParseError, Printer, SsaCfg, VerifyMsg};
+use crate::{Cursor, ParseError, Printer, VerifyMsg};
 
 /// IR 文字模式的解析：从游标读出本结构体（op 读的是名字之后的 custom 形式）。
 ///
 /// 读到的值、region、块参数通过 `ssa` 建立；名字作用域与文本位置在游标里。没有 custom 形式的 op 用缺省实现（一律报错）。
 pub trait IRParse<'a> {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError>
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError>
     where
         Self: Sized,
     {
@@ -33,20 +40,20 @@ pub trait IRPrint {
     const SHADOW_ARGS: Option<ShadowArgsFn<Self>> = None;
 
     /// 没有 custom 形式的（[`Self::PRINT`] 为 `None`）用缺省实现
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let _ = (ctx, ssa, p);
         String::new()
     }
 }
 
 /// [`IRPrint::PRINT`] 钩子
-pub type PrintFn<T> = fn(&T, &Context, &SsaCfg<'_>, &Printer<'_>) -> String;
+pub type PrintFn<T> = fn(&T, &Context, &StaticSingleAssignment<'_>, &Printer<'_>) -> String;
 /// [`IRPrint::RESULT_NAMES`] 钩子
-pub type ResultNamesFn<T> = fn(&T, &SsaCfg<'_>) -> Vec<Option<String>>;
+pub type ResultNamesFn<T> = fn(&T, &StaticSingleAssignment<'_>) -> Vec<Option<String>>;
 /// [`IRPrint::ARG_NAMES`] 钩子（第二个参数是 region 编号）
-pub type ArgNamesFn<T> = fn(&T, &SsaCfg<'_>, usize) -> Vec<Option<String>>;
+pub type ArgNamesFn<T> = fn(&T, &StaticSingleAssignment<'_>, usize) -> Vec<Option<String>>;
 /// [`IRPrint::SHADOW_ARGS`] 钩子（第二个参数是 region 编号）
-pub type ShadowArgsFn<T> = fn(&T, &SsaCfg<'_>, usize) -> Vec<ValueId>;
+pub type ShadowArgsFn<T> = fn(&T, &StaticSingleAssignment<'_>, usize) -> Vec<ValueId>;
 
 /// op 自己的约束（SPEC 6.4）：`#[mlir::op(.., traits(..))]` 的约束项由宏生成实现，没有约束项的为空实现；
 /// 不经宏、手写读写的 op 写一行空实现。跨 op 的全局约束（支配、符号引用）不在这里（mlirpass 的 `Verifier`）。
@@ -61,7 +68,7 @@ pub trait IRVerify {
     const PROPS: Option<PropsFn> = None;
 
     /// 经 [`Self::VERIFY`] 校验（`None` 为没有约束）
-    fn ir_verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
+    fn ir_verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), VerifyMsg> {
         match Self::VERIFY {
             Some(f) => f(self, ctx, ssa, op),
             None => Ok(()),
@@ -69,7 +76,7 @@ pub trait IRVerify {
     }
 
     /// 经 [`Self::PROPS`] 做 property 转换检查（`None` 为不用查）
-    fn ir_props(op: &Operation<'_>, itn: &Interners) -> Result<(), String>
+    fn ir_props(op: &Operation, itn: &Interners) -> Result<(), String>
     where
         Self: Sized,
     {
@@ -81,6 +88,142 @@ pub trait IRVerify {
 }
 
 /// [`IRVerify::VERIFY`] 钩子
-pub type VerifyFn<T> = fn(&T, &Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>;
+pub type VerifyFn<T> = fn(&T, &Context, &StaticSingleAssignment<'_>, OpId) -> Result<(), VerifyMsg>;
 /// [`IRVerify::PROPS`] 钩子（不取结构体：在转成结构体之前就要查）
-pub type PropsFn = fn(&Operation<'_>, &Interners) -> Result<(), String>;
+pub type PropsFn = fn(&Operation, &Interners) -> Result<(), String>;
+
+// ---- 函数类 op 的签名 ----
+
+/// 在 region 之前写出的一个入口块参数：名字、类型、位置
+pub(crate) type EntryArg = (Sym, Ty, Option<Sym>);
+
+/// 读到的参数：带名字的（region 之前写出的入口块参数）、各参数类型、各参数的属性
+pub(crate) struct Args {
+    pub named: Vec<EntryArg>,
+    pub types: Vec<Ty>,
+    pub attrs: Vec<Vec<(Sym, Attr)>>,
+}
+
+/// `(%arg0: t {attrs}, ..)` 或 `(t {attrs}, ..)`
+pub(crate) fn parse_args(p: &mut Cursor<'_, '_>) -> Result<Args, ParseError> {
+    parse_args_variadic(p, false).map(|(a, _)| a)
+}
+
+/// 同 [`parse_args`]，`allow_variadic` 时末尾可以写 `...`（`llvm.func`）：返回参数与是否变参
+pub(crate) fn parse_args_variadic(p: &mut Cursor<'_, '_>, allow_variadic: bool) -> Result<(Args, bool), ParseError> {
+    let mut a = Args { named: Vec::new(), types: Vec::new(), attrs: Vec::new() };
+    let mut variadic = false;
+    p.expect("(")?;
+    if p.eat(")") {
+        return Ok((a, variadic));
+    }
+    loop {
+        p.ws();
+        if allow_variadic && p.eat("...") {
+            variadic = true;
+            break;
+        }
+        if p.peek() == Some(b'%') {
+            let name = p.value_name()?;
+            p.expect(":")?;
+            let ty = p.ty()?;
+            let attrs = p.opt_dict()?;
+            let loc = p.opt_loc()?;
+            a.types.push(ty);
+            a.named.push((name, ty, loc));
+            a.attrs.push(attrs);
+        } else {
+            a.types.push(p.ty()?);
+            a.attrs.push(p.opt_dict()?);
+        }
+        if !p.eat(",") {
+            break;
+        }
+    }
+    p.expect(")")?;
+    Ok((a, variadic))
+}
+
+/// `-> t` / `-> (t {attrs}, ..)`；没有 `->` 时没有结果
+pub(crate) fn parse_results(p: &mut Cursor<'_, '_>) -> Result<(Vec<Ty>, Vec<Vec<(Sym, Attr)>>), ParseError> {
+    let (mut types, mut attrs) = (Vec::new(), Vec::new());
+    if !p.eat("->") {
+        return Ok((types, attrs));
+    }
+    if p.eat("(") {
+        if !p.eat(")") {
+            loop {
+                types.push(p.ty()?);
+                attrs.push(p.opt_dict()?);
+                if !p.eat(",") {
+                    break;
+                }
+            }
+            p.expect(")")?;
+        }
+    } else {
+        types.push(p.ty()?);
+        attrs.push(Vec::new());
+    }
+    Ok((types, attrs))
+}
+
+/// 每个参数 / 结果的属性字典：全为空时为 `None`，否则 `[{..}, {}, ..]`
+pub(crate) fn per_value(itn: &Interners, dicts: Vec<Vec<(Sym, Attr)>>) -> Option<Attr> {
+    if dicts.iter().all(Vec::is_empty) {
+        return None;
+    }
+    Some(itn.attr(AttrData::Array(dicts.into_iter().map(|d| itn.attr(AttrData::Dict(d.into()))).collect())))
+}
+
+/// [`per_value`] 的第 `i` 个字典（没有为空）
+pub(crate) fn dict_at<'t>(itn: &'t Interners, a: &Option<Attr>, i: usize) -> &'t [(Sym, Attr)] {
+    match a.map(|a| itn.attr_data(a)) {
+        Some(AttrData::Array(xs)) => match xs.get(i).map(|&x| itn.attr_data(x)) {
+            Some(AttrData::Dict(d)) => d,
+            _ => &[],
+        },
+        _ => &[],
+    }
+}
+
+/// ` {a = 1}`，空字典为空串
+pub(crate) fn dict_text(itn: &Interners, d: &[(Sym, Attr)]) -> String {
+    if d.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = d.iter().map(|&(n, a)| Printer::named_text(itn, n, a)).collect();
+    format!(" {{{}}}", parts.join(", "))
+}
+
+/// `(%arg0: t {attrs}, ..)`（有入口块时）或 `(t {attrs}, ..)`
+pub(crate) fn print_args(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, entry: Option<BlockId>, inputs: &[Ty], arg_attrs: &Option<Attr>) -> String {
+    let itn = ssa.cfg().interners();
+    let args: Vec<String> = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| {
+            let t = Printer::type_text(itn, t);
+            let d = dict_text(itn, dict_at(itn, arg_attrs, i));
+            match entry.and_then(|b| ssa.block(b).args().get(i).copied()) {
+                // 带函数体时参数属性按 region 参数打印：mlir-opt 不统计其中的别名
+                Some(v) => format!("{}: {t}{}{}", p.value(v), p.unvisited(&d), p.arg_loc(ssa, v)),
+                None => format!("{t}{d}"),
+            }
+        })
+        .collect();
+    format!("({})", args.join(", "))
+}
+
+/// ` -> t` / ` -> (t {attrs}, ..)`；没有结果为空串
+pub(crate) fn print_results(itn: &Interners, results: &[Ty], res_attrs: &Option<Attr>) -> String {
+    let any_attrs = (0..results.len()).any(|i| !dict_at(itn, res_attrs, i).is_empty());
+    match results {
+        [] => String::new(),
+        [t] if !any_attrs && !matches!(itn.ty_data(*t), TypeData::Function { .. }) => format!(" -> {}", Printer::type_text(itn, *t)),
+        ts => {
+            let parts: Vec<String> = ts.iter().enumerate().map(|(i, t)| format!("{}{}", Printer::type_text(itn, *t), dict_text(itn, dict_at(itn, res_attrs, i)))).collect();
+            format!(" -> ({})", parts.join(", "))
+        }
+    }
+}

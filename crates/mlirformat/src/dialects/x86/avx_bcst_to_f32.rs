@@ -1,14 +1,14 @@
 //! 上游 MLIR x86 方言的 `x86.avx.bcst_to_f32.packed`：AVX-NE-CONVERT `vbcstnebf162ps` / `vbcstnesh2ps`：从内存广播一个 bf16 / f16 并转成 f32。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use alloc::format;
 use alloc::string::String;
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, PrintError};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, PrintError};
 use mlircontext::Context;
 
 use super::vex::{Class, M0F38, P66, PF3, VForm, VOps, Variant};
@@ -52,11 +52,11 @@ const fn form(mnemonic: &'static str, pp: u8, elem: Elem) -> VForm {
 
 impl BcstToPackedF32Op {
     /// 按地址寄存器带的元素类型选指令
-    fn form(&self, ssa: &SsaCfg<'_>) -> Result<&'static VForm, PrintError> {
-        match ptr_elem(ssa.value(self.a).ty()) {
+    fn form(&self, ssa: &StaticSingleAssignment<'_>) -> Result<&'static VForm, PrintError> {
+        match ptr_elem(ssa.cfg().interners(), ssa.value(self.a).ty()) {
             Some(Elem::Bf16) => Ok(&FORMS[0]),
             Some(Elem::F16) => Ok(&FORMS[1]),
-            _ => Err(PrintError::new(format!("x86.avx.bcst_to_f32.packed: 地址 {} 没带 bf16 / f16 元素类型", ssa.value(self.a).ty()))),
+            _ => Err(PrintError::new(format!("x86.avx.bcst_to_f32.packed: 地址 {} 没带 bf16 / f16 元素类型", Printer::type_text(ssa.cfg().interners(), ssa.value(self.a).ty())))),
         }
     }
 
@@ -72,7 +72,7 @@ impl BcstToPackedF32Op {
 impl<'a> AsmParse<'a> for BcstToPackedF32Op {
     const MNEMONICS: &'static [&'static str] = &["vbcstnebf162ps", "vbcstnesh2ps"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let at = p.pos();
         let m = p.word()?;
         let Some(i) = FORMS.iter().position(|f| f.mnemonic == m) else { return p.err("不是 vbcstnebf162ps / vbcstnesh2ps") };
@@ -82,7 +82,7 @@ impl<'a> AsmParse<'a> for BcstToPackedF32Op {
 }
 
 impl AsmPrint for BcstToPackedF32Op {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         self.form(ssa)?.asm_print(&self.vops(), ssa)
     }
 }
@@ -90,7 +90,7 @@ impl AsmPrint for BcstToPackedF32Op {
 impl<'a> MCParse<'a> for BcstToPackedF32Op {
     const MATCH: &'static [(u64, u64)] = &[FORMS[0].patterns()[0], FORMS[1].patterns()[0]];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         // pp 在 VEX 第三字节（C4）或第二字节（C5）的低 2 位
         let b = p.peek_bytes();
         let pp = match b.first() {
@@ -104,7 +104,7 @@ impl<'a> MCParse<'a> for BcstToPackedF32Op {
 }
 
 impl MCPrint for BcstToPackedF32Op {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         self.form(ssa)?.mc_print(&self.vops(), ssa, out)
     }
 }

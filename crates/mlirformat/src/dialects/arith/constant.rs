@@ -1,5 +1,9 @@
 use super::*;
 
+use mlircontext::{Attr, Interners};
+
+use crate::ApInt;
+
 #[mlir::op(
     "arith.constant",
     asm_names = names,
@@ -7,36 +11,37 @@ use super::*;
     traits(Pure, ConstantLike, ConstantType(value, result))
 )]
 pub struct Constant {
-    pub value: Attribute<'static>,
+    pub value: Attr,
     #[dtype(of = value)]
     pub result: Ty,
 }
 
 impl Constant {
     /// 标量整数（或 index）常量的值，按有符号放进 `i64`（放不下为 `None`）
-    pub fn as_i64(&self) -> Option<i64> {
-        self.value.as_i64()
+    pub fn as_i64(&self, itn: &Interners) -> Option<i64> {
+        itn.attr_data(self.value).as_i64()
     }
 }
 
 /// MLIR 的 `arith::ConstantOp::getAsmResultNames`：`i1` 为 `%true` / `%false`，其它整数为 `%c<值>_<类型>`
 /// （`index` 不带类型），其余为 `%cst`
-fn names(op: &Constant, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
-    let name = match (&op.value, ssa.interners().legacy_type(op.result)) {
-        (Attribute::Bool(b), _) => String::from(if *b { "true" } else { "false" }),
-        (a @ Attribute::Int { .. }, t @ Type::Integer { width: 1, .. }) => match a.int_at(t) {
-            Some(v) => String::from(if v.bits() == 0 { "false" } else { "true" }),
-            None => String::from("cst"),
-        },
-        (a @ Attribute::Int { .. }, t @ Type::Integer { .. }) => a.int_at(t).map_or_else(|| String::from("cst"), |v| format!("c{}_{t}", v.signed())),
-        (a @ Attribute::Int { .. }, t @ Type::Index) => a.int_at(t).map_or_else(|| String::from("cst"), |v| format!("c{}", v.signed())),
-        _ => String::from("cst"),
+fn names(op: &Constant, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+    let itn = ssa.cfg().interners();
+    let name = match itn.attr_data(op.value) {
+        AttrData::Bool(b) => Some(String::from(if *b { "true" } else { "false" })),
+        AttrData::Int { .. } | AttrData::WideInt { .. } => ApInt::of_attr(itn, op.value, op.result).and_then(|v| match itn.ty_data(op.result) {
+            TypeData::Integer { width: 1, .. } => Some(String::from(if v.bits() == 0 { "false" } else { "true" })),
+            TypeData::Integer { .. } => Some(format!("c{}_{}", v.signed(), Printer::type_text(itn, op.result))),
+            TypeData::Index => Some(format!("c{}", v.signed())),
+            _ => None,
+        }),
+        _ => None,
     };
-    vec![Some(name)]
+    vec![Some(name.unwrap_or_else(|| String::from("cst")))]
 }
 
-impl crate::ConstantLike<'_> for Constant {
-    fn value(&self) -> &Attribute<'static> {
-        &self.value
+impl crate::ConstantLike for Constant {
+    fn value(&self) -> Attr {
+        self.value
     }
 }

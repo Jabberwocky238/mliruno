@@ -17,7 +17,7 @@ pub struct If {
 }
 
 impl<'a> IRParse<'a> for If {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = If::default();
         op.condition = p.value(ssa)?;
         p.typed(ssa, op.condition, Ty::I1);
@@ -32,17 +32,17 @@ impl<'a> IRParse<'a> for If {
         } else {
             op.else_region = p.empty_region(ssa);
         }
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         Ok(op)
     }
 }
 
 impl IRPrint for If {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}", p.value(self.condition));
         let region = |r| if self.results.is_empty() { p.region_eliding(ctx, ssa, r, false, "scf.yield") } else { p.region(ctx, ssa, r, false) };
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
+            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.cfg().interners(), self.results.iter().copied())));
         }
         out.push(' ');
         out.push_str(&region(self.then_region));
@@ -50,7 +50,7 @@ impl IRPrint for If {
             out.push_str(" else ");
             out.push_str(&region(self.else_region));
         }
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
         out
     }
 }

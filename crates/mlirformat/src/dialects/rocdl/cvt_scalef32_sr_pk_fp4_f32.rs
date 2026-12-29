@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scale and convert two f32 to packed fp4 with stochiastic rounding, updating tied vector
 #[mlir::op(
     "rocdl.cvt.scalef32.sr.pk.fp4.f32",
@@ -18,6 +20,6 @@ pub struct CvtScaleF32SrPkFp4F32Op {
     pub scale: ValueId,
     #[name = "dstSelIndex"]
     #[attr(int = "i32")]
-    pub dst_sel_index: Attribute<'static>,
+    pub dst_sel_index: Attr,
     pub res: Ty,
 }

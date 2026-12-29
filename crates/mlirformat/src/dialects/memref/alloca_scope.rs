@@ -14,30 +14,30 @@ pub struct AllocaScopeOp {
 }
 
 impl<'a> IRParse<'a> for AllocaScopeOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = AllocaScopeOp::default();
         if p.eat("->") {
             op.results = p.arrow_types()?;
         }
         op.body_region = p.region(ctx, ssa)?;
         p.close_region(ssa, op.body_region, "memref.alloca_scope.return");
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         Ok(op)
     }
 }
 
 impl IRPrint for AllocaScopeOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
         let region = if self.results.is_empty() {
             p.region_eliding(ctx, ssa, self.body_region, false, "memref.alloca_scope.return")
         } else {
-            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
+            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.cfg().interners(), self.results.iter().copied())));
             p.region(ctx, ssa, self.body_region, false)
         };
         out.push(' ');
         out.push_str(&region);
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
         out
     }
 }

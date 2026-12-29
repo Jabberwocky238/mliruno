@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.rfft2d",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -7,7 +9,7 @@ use super::*;
 )]
 pub struct Rfft2dOp {
     pub input_real: ValueId,
-    pub local_bound: Option<Attribute<'static>>,
+    pub local_bound: Option<Attr>,
     pub output_real: Ty,
     pub output_imag: Ty,
 }

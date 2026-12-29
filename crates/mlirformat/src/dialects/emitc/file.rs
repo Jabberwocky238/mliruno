@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// A file container operation
 #[mlir::op(
     "emitc.file",
@@ -7,7 +9,7 @@ use super::*;
     traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable)
 )]
 pub struct FileOp {
-    pub id: Attribute<'static>,
+    pub id: Attr,
     #[name = "bodyRegion"]
     pub body_region: RegionId,
 }

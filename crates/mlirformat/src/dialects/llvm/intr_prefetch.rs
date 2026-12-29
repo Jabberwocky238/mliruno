@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.prefetch",
     traits(LLVM_AnyPointer(addr), I32Attr(rw), I32Attr(hint), I32Attr(cache))
@@ -7,11 +9,11 @@ use super::*;
 pub struct Prefetch {
     pub addr: ValueId,
     #[attr(int = "i32")]
-    pub rw: Attribute<'static>,
+    pub rw: Attr,
     #[attr(int = "i32")]
-    pub hint: Attribute<'static>,
+    pub hint: Attr,
     #[attr(int = "i32")]
-    pub cache: Attribute<'static>,
+    pub cache: Attr,
 }
 
 // 没有 custom 形式

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "arith.maximumf",
     format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
@@ -10,6 +12,6 @@ pub struct MaximumF {
     pub rhs: ValueId,
     #[name = "fastmath"]
     #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attribute<'static>>,
+    pub fastmath: Option<Attr>,
     pub result: Ty,
 }

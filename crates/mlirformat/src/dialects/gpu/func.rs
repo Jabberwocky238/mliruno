@@ -12,14 +12,14 @@ use mlircontext::TypeData;
 pub struct Func {
     #[attr]
     pub function_type: Ty,
-    pub arg_attrs: Option<Attribute<'static>>,
-    pub res_attrs: Option<Attribute<'static>>,
-    pub workgroup_attrib_attrs: Option<Attribute<'static>>,
-    pub private_attrib_attrs: Option<Attribute<'static>>,
-    pub known_block_size: Option<Attribute<'static>>,
-    pub known_grid_size: Option<Attribute<'static>>,
-    pub known_cluster_size: Option<Attribute<'static>>,
-    pub workgroup_attributions: Option<Attribute<'static>>,
+    pub arg_attrs: Option<Attr>,
+    pub res_attrs: Option<Attr>,
+    pub workgroup_attrib_attrs: Option<Attr>,
+    pub private_attrib_attrs: Option<Attr>,
+    pub known_block_size: Option<Attr>,
+    pub known_grid_size: Option<Attr>,
+    pub known_cluster_size: Option<Attr>,
+    pub workgroup_attributions: Option<Attr>,
     pub kernel: bool,
     pub body: RegionId,
 }
@@ -28,7 +28,7 @@ pub struct Func {
 const KNOWN: [&str; 3] = ["known_block_size", "known_cluster_size", "known_grid_size"];
 
 /// `workgroup(%a : t {attrs}, ..)` / `private(..)`：没有该关键字时为空
-fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<(Vec<EntryArg<'a>>, Vec<Vec<NamedAttr<'static>>>), ParseError> {
+fn parse_attributions(p: &mut Cursor<'_, '_>, kw: &str) -> Result<(Vec<EntryArg>, Vec<Vec<(Sym, Attr)>>), ParseError> {
     let (mut args, mut dicts) = (Vec::new(), Vec::new());
     if !p.eat_kw(kw) {
         return Ok((args, dicts));
@@ -39,7 +39,7 @@ fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<(Vec<Entry
             let name = p.value_name()?;
             p.expect(":")?;
             let ty = p.ty()?;
-            dicts.push(p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect());
+            dicts.push(p.opt_dict()?);
             let loc = p.opt_loc()?;
             args.push((name, ty, loc));
             if !p.eat(",") {
@@ -51,83 +51,79 @@ fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<(Vec<Entry
     Ok((args, dicts))
 }
 
-fn print_attributions(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, args: &[ValueId], dicts: &Option<Attribute<'static>>) -> String {
+fn print_attributions(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &str, args: &[ValueId], dicts: &Option<Attr>) -> String {
     if args.is_empty() {
         return String::new();
     }
-    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), ssa.value(*v).ty(), dict_text(dict_at(dicts, i)))).collect();
+    let itn = ssa.cfg().interners();
+    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), Printer::type_text(itn, ssa.value(*v).ty()), dict_text(itn, dict_at(itn, dicts, i)))).collect();
     format!(" {kw}({})", parts.join(", "))
 }
 
 impl<'a> IRParse<'a> for Func {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let itn = ssa.cfg().interners().clone();
         p.ws();
-        let sym_name = String::from(p.symbol_name()?);
+        let sym_name = Body::str_attr(&itn, &p.symbol_name()?);
         let args = parse_args(p)?;
         let (results, res_dicts) = parse_results(p)?;
         let (workgroup, workgroup_dicts) = parse_attributions(p, "workgroup")?;
         let (private, private_dicts) = parse_attributions(p, "private")?;
         let kernel = p.eat_kw("kernel");
         let mut f = Func { kernel, ..Default::default() };
-        for a in p.opt_attributes()? {
-            let v = a.value.clone().map(IntoStatic::into_static);
-            match &*a.name {
-                "known_block_size" => f.known_block_size = v,
-                "known_grid_size" => f.known_grid_size = v,
-                "known_cluster_size" => f.known_cluster_size = v,
-                _ => f.attrs.push(a.into_static()),
+        for (name, value) in p.opt_attributes()? {
+            // 只写名字的算没给值
+            let given = Some(value).filter(|v| *v != Attr::UNIT);
+            match itn.sym_str(name) {
+                "known_block_size" => f.known_block_size = given,
+                "known_grid_size" => f.known_grid_size = given,
+                "known_cluster_size" => f.known_cluster_size = given,
+                _ => f.attrs.push((name, value)),
             }
         }
-        f.attrs.push(mlircontext::NamedAttr::of("sym_name", Attribute::Str { lit: Str::from(sym_name), ty: None }));
-        f.attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        f.attrs.push((itn.sym("sym_name"), sym_name));
+        f.attrs.sort_by_key(|a| itn.sym_str(a.0));
         let count = workgroup.len();
         let mut entry = args.named;
         entry.extend(workgroup);
         entry.extend(private);
         f.body = p.region_with_entry(ctx, ssa, entry)?;
-        f.function_type = ssa.interners().ty(TypeData::Function { inputs: args.types.into(), results: results.into() });
-        f.arg_attrs = per_value(args.attrs);
-        f.res_attrs = per_value(res_dicts);
-        f.workgroup_attrib_attrs = per_value(workgroup_dicts);
-        f.private_attrib_attrs = per_value(private_dicts);
-        f.workgroup_attributions = (count != 0).then(|| Attribute::of_int(count as i128, Type::int(64)));
+        f.function_type = itn.ty(TypeData::Function { inputs: args.types.into(), results: results.into() });
+        f.arg_attrs = per_value(&itn, args.attrs);
+        f.res_attrs = per_value(&itn, res_dicts);
+        f.workgroup_attrib_attrs = per_value(&itn, workgroup_dicts);
+        f.private_attrib_attrs = per_value(&itn, private_dicts);
+        f.workgroup_attributions = (count != 0).then(|| Body::int_attr(&itn, count as i64, Ty::I64));
         Ok(f)
     }
 }
 
 impl IRPrint for Func {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (inputs, results) = match ssa.interners().ty_data(self.function_type) {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let (inputs, results) = match itn.ty_data(self.function_type) {
             TypeData::Function { inputs, results } => (&inputs[..], &results[..]),
             _ => (&[][..], &[][..]),
         };
-        let name = match self.attrs.iter().find(|a| &*a.name == "sym_name").and_then(|a| a.value.as_ref()) {
-            Some(Attribute::Str { lit, .. }) => String::from(&**lit),
-            _ => String::new(),
-        };
+        let name = self.attrs.iter().find(|a| itn.sym_str(a.0) == "sym_name").and_then(|a| Body::str(itn, a.1)).unwrap_or("");
         let entry = ssa.region(self.body).blocks().first().copied();
-        let mut out = format!(" {}", crate::Printer::symbol_text(&name));
+        let mut out = format!(" {}", Printer::symbol_text(name));
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&print_results(ssa.interners(), results, &self.res_attrs));
+        out.push_str(&print_results(itn, results, &self.res_attrs));
         let extra: Vec<ValueId> = entry.map(|b| ssa.block(b).args().iter().skip(inputs.len()).copied().collect()).unwrap_or_default();
-        let workgroups = match &self.workgroup_attributions {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| v.try_into().ok()).unwrap_or(0),
-            _ => 0,
-        };
+        let workgroups = self.workgroup_attributions.and_then(|a| itn.attr_data(a).as_i64()).and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
         let (workgroup, private) = extra.split_at(workgroups.min(extra.len()));
         out.push_str(&print_attributions(p, ssa, "workgroup", workgroup, &self.workgroup_attrib_attrs));
         out.push_str(&print_attributions(p, ssa, "private", private, &self.private_attrib_attrs));
         if self.kernel {
             out.push_str(" kernel");
         }
-        let mut attrs: Vec<NamedAttr<'static>> = self.attrs.iter().filter(|a| &*a.name != "sym_name").cloned().collect();
-        for (k, v) in KNOWN.iter().zip([&self.known_block_size, &self.known_cluster_size, &self.known_grid_size]) {
-            if let Some(v) = v {
-                attrs.push(mlircontext::NamedAttr::of(k, v.clone()));
-            }
+        let mut attrs: Vec<(Sym, Attr)> = self.attrs.iter().filter(|a| itn.sym_str(a.0) != "sym_name").copied().collect();
+        for (k, v) in KNOWN.iter().zip([self.known_block_size, self.known_cluster_size, self.known_grid_size]) {
+            attrs.extend(v.map(|v| (itn.sym(k), v)));
         }
-        attrs.sort_by(|a, b| a.name.cmp(&b.name));
-        out.push_str(&p.attributes(&attrs, &[]));
+        attrs.sort_by_key(|a| itn.sym_str(a.0));
+        out.push_str(&p.attributes(itn, &attrs, &[]));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.body, false));
         out

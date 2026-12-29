@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.xegpu.insert_prefetch",
     format = "$target `nb_prefetch` `=` ($dynamic_nb_prefetch^):($static_nb_prefetch)? attr-dict `:` functional-type(operands, results)",
@@ -9,6 +11,6 @@ pub struct InsertPrefetchOp {
     pub target: ValueId,
     pub dynamic_nb_prefetch: Option<ValueId>,
     #[attr(int = "i64")]
-    pub static_nb_prefetch: Option<Attribute<'static>>,
+    pub static_nb_prefetch: Option<Attr>,
     pub desc_op: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.load",
     format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)",
@@ -10,8 +12,8 @@ pub struct LoadOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[attr(default = "false")]
-    pub nontemporal: Option<Attribute<'static>>,
+    pub nontemporal: Option<Attr>,
     #[attr(int = "i64")]
-    pub alignment: Option<Attribute<'static>>,
+    pub alignment: Option<Attr>,
     pub result: Ty,
 }

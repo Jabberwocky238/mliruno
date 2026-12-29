@@ -18,7 +18,7 @@ pub struct ExtractStridedMetadataOp {
 }
 
 /// MLIR 的 `getAsmResultNames`：`%base_buffer`、`%offset`，有维度时再加 `%sizes`、`%strides`（各组第一个）
-fn names(op: &ExtractStridedMetadataOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(op: &ExtractStridedMetadataOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     let rank = op.sizes.len();
     let mut out = vec![None; 2 + 2 * rank];
     out[0] = Some(String::from("base_buffer"));

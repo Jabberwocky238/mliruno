@@ -1,10 +1,10 @@
 //! builtin 方言（自旧 mliruno 搬入，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, RegionId, Ty, Type, ValueId};
+use mlircontext::{AttrData, Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[mlir::dialect(
     "builtin",

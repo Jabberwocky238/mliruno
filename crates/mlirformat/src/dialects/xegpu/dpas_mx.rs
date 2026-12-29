@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// It performs scaled mma computation
 #[mlir::op(
     "xegpu.dpas_mx",
@@ -12,10 +14,10 @@ pub struct DpasMxOp {
     pub acc: Option<ValueId>,
     pub scale_a: Option<ValueId>,
     pub scale_b: Option<ValueId>,
-    pub layout_a: Option<Attribute<'static>>,
-    pub layout_b: Option<Attribute<'static>>,
-    pub layout_cd: Option<Attribute<'static>>,
-    pub layout_a_scale: Option<Attribute<'static>>,
-    pub layout_b_scale: Option<Attribute<'static>>,
+    pub layout_a: Option<Attr>,
+    pub layout_b: Option<Attr>,
+    pub layout_cd: Option<Attr>,
+    pub layout_a_scale: Option<Attr>,
+    pub layout_b_scale: Option<Attr>,
     pub result: Ty,
 }

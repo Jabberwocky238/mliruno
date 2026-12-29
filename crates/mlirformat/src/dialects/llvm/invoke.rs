@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_vararg};
 
 /// `llvm.invoke cconv? (@f | %fnptr)(args) to ^normal(..) unwind ^unwind(..) vararg(type)? [bundles]? attr-dict : (fnptr-type,)? (arg-types) -> results`。
@@ -15,18 +17,18 @@ pub struct InvokeOp {
     #[name = "unwindDestOperands"]
     pub unwind_dest_operands: Vec<ValueId>,
     pub op_bundle_operands: Vec<ValueId>,
-    pub var_callee_type: Option<Attribute<'static>>,
-    pub callee: Option<Attribute<'static>>,
-    pub arg_attrs: Option<Attribute<'static>>,
-    pub res_attrs: Option<Attribute<'static>>,
+    pub var_callee_type: Option<Attr>,
+    pub callee: Option<Attr>,
+    pub arg_attrs: Option<Attr>,
+    pub res_attrs: Option<Attr>,
     #[attr(dense = "i32")]
-    pub branch_weights: Option<Attribute<'static>>,
+    pub branch_weights: Option<Attr>,
     #[name = "CConv"]
     #[attr(dialect = "llvm.cconv", default = "<ccc>")]
-    pub c_conv: Option<Attribute<'static>>,
+    pub c_conv: Option<Attr>,
     #[attr(dense = "i32")]
-    pub op_bundle_sizes: Attribute<'static>,
-    pub op_bundle_tags: Option<Attribute<'static>>,
+    pub op_bundle_sizes: Attr,
+    pub op_bundle_tags: Option<Attr>,
     #[name = "normalDest"]
     pub normal_dest: BlockId,
     #[name = "unwindDest"]
@@ -38,7 +40,7 @@ pub struct InvokeOp {
 const INVOKE_ELIDED: [&str; 7] = ["callee", "CConv", "var_callee_type", "op_bundle_sizes", "op_bundle_tags", "arg_attrs", "res_attrs"];
 
 impl<'a> IRParse<'a> for InvokeOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (c_conv, _) = parse_call_keywords(p, false)?;
         let (fnptr, callee) = parse_callee(p, ssa)?;
         p.expect("(")?;
@@ -52,7 +54,7 @@ impl<'a> IRParse<'a> for InvokeOp {
             return p.err("expected 'unwind'");
         }
         let (unwind_dest, unwind_dest_operands) = p.successor_typed_args(ssa)?;
-        let var_callee_type = parse_vararg(ssa.interners(), p)?;
+        let var_callee_type = parse_vararg(ssa.cfg().interners(), p)?;
         let bundles = parse_bundles(p, ssa)?;
         let dict = p.opt_dict()?;
         let (result, arg_attrs, res_attrs) = parse_call_sig(p, ssa, fnptr, &args)?;
@@ -73,7 +75,7 @@ impl<'a> IRParse<'a> for InvokeOp {
             result,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -81,24 +83,24 @@ impl<'a> IRParse<'a> for InvokeOp {
 }
 
 impl IRPrint for InvokeOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let fnptr = if self.callee.is_none() { self.callee_operands.first().copied() } else { None };
         let args = &self.callee_operands[usize::from(fnptr.is_some())..];
         let callee = match (&self.callee, fnptr) {
-            (Some(c), _) => alloc::format!("{c}"),
+            (Some(c), _) => Printer::attr_text(ssa.cfg().interners(), *c),
             (None, Some(f)) => p.value(f),
             (None, None) => String::new(),
         };
         alloc::format!(
             " {}{callee}({}) to {} unwind {}{}{}{}{}",
-            print_call_keywords(&self.c_conv, None),
+            print_call_keywords(ssa.cfg().interners(), self.c_conv, None),
             p.values(args),
             p.successor_typed_args(ssa, self.normal_dest, &self.normal_dest_operands),
             p.successor_typed_args(ssa, self.unwind_dest, &self.unwind_dest_operands),
-            print_vararg(&self.var_callee_type),
-            print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
-            p.attr_dict(&self.__attrs_with_props(ssa.interners(), &INVOKE_ELIDED), &[]),
-            print_call_sig(ssa, fnptr, args, &self.result, &self.arg_attrs, &self.res_attrs),
+            print_vararg(ssa.cfg().interners(), self.var_callee_type),
+            print_bundles(p, ssa, &self.op_bundle_operands, self.op_bundle_sizes, self.op_bundle_tags),
+            p.attr_dict(ssa.cfg().interners(), &self.__attrs_with_props(ssa.cfg().interners(), &INVOKE_ELIDED), &[]),
+            print_call_sig(ssa, fnptr, args, &self.result, self.arg_attrs, self.res_attrs),
         )
     }
 }

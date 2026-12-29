@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "cf.cond_br",
     format = "$condition (`weights` `(` $branch_weights^ `)`)? `,` $trueDest (`(` $trueDestOperands^ `:` type($trueDestOperands) `)`)? `,` $falseDest (`(` $falseDestOperands^ `:` type($falseDestOperands) `)`)? attr-dict",
@@ -10,7 +12,7 @@ pub struct CondBr {
     #[dtype(is = i1)]
     pub condition: ValueId,
     #[attr(dense = "i32")]
-    pub branch_weights: Option<Attribute<'static>>,
+    pub branch_weights: Option<Attr>,
     #[name = "trueDest"]
     pub true_dest: BlockId,
     #[name = "trueDestOperands"]

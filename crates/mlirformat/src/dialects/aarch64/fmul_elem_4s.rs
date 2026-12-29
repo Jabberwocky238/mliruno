@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V4s, VLaneS};
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// FMUL（by element，单精度 `4s`）：各道乘 `rm` 的第 `index` 道（同 LLVM 把 `fmul x, dup(v.s[k])` 选成它）
 #[mlir::op(

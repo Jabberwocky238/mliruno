@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.cp.async.bulk.tensor.shared.cluster.global",
     format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^ )? (`l2_cache_hint` `=` $l2CacheHint^ )? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)",
@@ -24,12 +26,12 @@ pub struct CpAsyncBulkTensorGlobalToSharedClusterOp {
     #[dtype(is = i64)]
     pub l2_cache_hint: Option<ValueId>,
     #[attr(dialect = "nvvm.tma_load_mode", default = "<TILE>")]
-    pub mode: Option<Attribute<'static>>,
+    pub mode: Option<Attr>,
     #[name = "isCTAOnly"]
     #[attr(default = "false")]
-    pub is_cta_only: Option<Attribute<'static>>,
+    pub is_cta_only: Option<Attr>,
     #[attr(dialect = "nvvm.cta_group")]
-    pub group: Option<Attribute<'static>>,
+    pub group: Option<Attr>,
     #[dtype(is = i1)]
     pub predicate: Option<ValueId>,
 }

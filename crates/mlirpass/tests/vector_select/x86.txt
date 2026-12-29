@@ -1,0 +1,414 @@
+add vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm paddb_rr movdqu_mr ret
+sub vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psubb_rr movdqu_mr ret
+mul vector<16xi8>: 不支持
+and vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pand_rr movdqu_mr ret
+or vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm por_rr movdqu_mr ret
+xor vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pxor_rr movdqu_mr ret
+shl vector<16xi8>: 不支持
+lshr vector<16xi8>: 不支持
+ashr vector<16xi8>: 不支持
+shl 常量 vector<16xi8>: 不支持
+lshr 常量 vector<16xi8>: 不支持
+ashr 常量 vector<16xi8>: 不支持
+smax vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtb_rr pand_rr pandn_rr por_rr movdqu_mr ret
+smin vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtb_rr pand_rr pandn_rr por_rr movdqu_mr ret
+umax vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr movdqu_mr ret
+umin vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr movdqu_mr ret
+reduce.add vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri paddb_rr pshufd_rri paddb_rr psrld_ri paddb_rr psrlw_ri paddb_rr pextrw_gri mov_mr ret
+reduce.mul vector<16xi8>: 不支持
+reduce.and vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri pand_rr pshufd_rri pand_rr psrld_ri pand_rr psrlw_ri pand_rr pextrw_gri mov_mr ret
+reduce.or vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri por_rr pshufd_rri por_rr psrld_ri por_rr psrlw_ri por_rr pextrw_gri mov_mr ret
+reduce.xor vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri pxor_rr pshufd_rri pxor_rr psrld_ri pxor_rr psrlw_ri pxor_rr pextrw_gri mov_mr ret
+reduce.smax vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri pcmpgtb_rr pand_rr pandn_rr por_rr pshufd_rri pcmpgtb_rr pand_rr pandn_rr por_rr psrld_ri pcmpgtb_rr pand_rr pandn_rr por_rr psrlw_ri pcmpgtb_rr pand_rr pandn_rr por_rr pextrw_gri mov_mr ret
+reduce.smin vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri pcmpgtb_rr pand_rr pandn_rr por_rr pshufd_rri pcmpgtb_rr pand_rr pandn_rr por_rr psrld_ri pcmpgtb_rr pand_rr pandn_rr por_rr psrlw_ri pcmpgtb_rr pand_rr pandn_rr por_rr pextrw_gri mov_mr ret
+reduce.umax vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr psrld_ri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr psrlw_ri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr pextrw_gri mov_mr ret
+reduce.umin vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr psrld_ri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr psrlw_ri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtb_rr pand_rr pandn_rr por_rr pextrw_gri mov_mr ret
+reduce.and vector<16xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtb_rr pshufd_rri pand_rr pshufd_rri pand_rr psrld_ri pand_rr psrlw_ri pand_rr pextrw_gri and_ri mov_mr ret
+reduce.or vector<16xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtb_rr pshufd_rri por_rr pshufd_rri por_rr psrld_ri por_rr psrlw_ri por_rr pextrw_gri and_ri mov_mr ret
+reduce.xor vector<16xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtb_rr pshufd_rri pxor_rr pshufd_rri pxor_rr psrld_ri pxor_rr psrlw_ri pxor_rr pextrw_gri and_ri mov_mr ret
+reduce.add vector<16xi1>: 不支持
+reduce.umax vector<16xi1>: 不支持
+add vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm paddw_rr movdqu_mr ret
+sub vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psubw_rr movdqu_mr ret
+mul vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pmullw_rr movdqu_mr ret
+and vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pand_rr movdqu_mr ret
+or vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm por_rr movdqu_mr ret
+xor vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pxor_rr movdqu_mr ret
+shl vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pextrw_gri mov_rr shl_rf pextrw_gri pextrw_gri mov_rr shl_rf pextrw_gri pextrw_gri mov_rr shl_rf pextrw_gri pextrw_gri mov_rr shl_rf pextrw_gri pextrw_gri mov_rr shl_rf pextrw_gri pextrw_gri mov_rr shl_rf pextrw_gri pextrw_gri mov_rr shl_rf pextrw_gri pextrw_gri mov_rr shl_rf movd_rg pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi movdqu_mr ret
+lshr vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pextrw_gri mov_rr shr_rf pextrw_gri pextrw_gri mov_rr shr_rf pextrw_gri pextrw_gri mov_rr shr_rf pextrw_gri pextrw_gri mov_rr shr_rf pextrw_gri pextrw_gri mov_rr shr_rf pextrw_gri pextrw_gri mov_rr shr_rf pextrw_gri pextrw_gri mov_rr shr_rf pextrw_gri pextrw_gri mov_rr shr_rf movd_rg pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi movdqu_mr ret
+ashr vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pextrw_gri movsx_rr mov_rr sar_rf pextrw_gri pextrw_gri movsx_rr mov_rr sar_rf pextrw_gri pextrw_gri movsx_rr mov_rr sar_rf pextrw_gri pextrw_gri movsx_rr mov_rr sar_rf pextrw_gri pextrw_gri movsx_rr mov_rr sar_rf pextrw_gri pextrw_gri movsx_rr mov_rr sar_rf pextrw_gri pextrw_gri movsx_rr mov_rr sar_rf pextrw_gri pextrw_gri movsx_rr mov_rr sar_rf movd_rg pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi pinsrw_rgi movdqu_mr ret
+shl 常量 vector<8xi16>: mov_rr mov_rr movdqu_rm psllw_ri movdqu_mr ret
+lshr 常量 vector<8xi16>: mov_rr mov_rr movdqu_rm psrlw_ri movdqu_mr ret
+ashr 常量 vector<8xi16>: mov_rr mov_rr movdqu_rm psraw_ri movdqu_mr ret
+smax vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr pand_rr pandn_rr por_rr movdqu_mr ret
+smin vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr pand_rr pandn_rr por_rr movdqu_mr ret
+umax vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtw_rr pand_rr pandn_rr por_rr movdqu_mr ret
+umin vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtw_rr pand_rr pandn_rr por_rr movdqu_mr ret
+reduce.add vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri paddw_rr pshufd_rri paddw_rr psrld_ri paddw_rr pextrw_gri mov_mr ret
+reduce.mul vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri pmullw_rr pshufd_rri pmullw_rr psrld_ri pmullw_rr pextrw_gri mov_mr ret
+reduce.and vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri pand_rr pshufd_rri pand_rr psrld_ri pand_rr pextrw_gri mov_mr ret
+reduce.or vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri por_rr pshufd_rri por_rr psrld_ri por_rr pextrw_gri mov_mr ret
+reduce.xor vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri pxor_rr pshufd_rri pxor_rr psrld_ri pxor_rr pextrw_gri mov_mr ret
+reduce.smax vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri pcmpgtw_rr pand_rr pandn_rr por_rr pshufd_rri pcmpgtw_rr pand_rr pandn_rr por_rr psrld_ri pcmpgtw_rr pand_rr pandn_rr por_rr pextrw_gri mov_mr ret
+reduce.smin vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri pcmpgtw_rr pand_rr pandn_rr por_rr pshufd_rri pcmpgtw_rr pand_rr pandn_rr por_rr psrld_ri pcmpgtw_rr pand_rr pandn_rr por_rr pextrw_gri mov_mr ret
+reduce.umax vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtw_rr pand_rr pandn_rr por_rr pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtw_rr pand_rr pandn_rr por_rr psrld_ri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtw_rr pand_rr pandn_rr por_rr pextrw_gri mov_mr ret
+reduce.umin vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtw_rr pand_rr pandn_rr por_rr pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtw_rr pand_rr pandn_rr por_rr psrld_ri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtw_rr pand_rr pandn_rr por_rr pextrw_gri mov_mr ret
+reduce.and vector<8xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr pshufd_rri pand_rr pshufd_rri pand_rr psrld_ri pand_rr pextrw_gri and_ri mov_mr ret
+reduce.or vector<8xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr pshufd_rri por_rr pshufd_rri por_rr psrld_ri por_rr pextrw_gri and_ri mov_mr ret
+reduce.xor vector<8xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr pshufd_rri pxor_rr pshufd_rri pxor_rr psrld_ri pxor_rr pextrw_gri and_ri mov_mr ret
+reduce.add vector<8xi1>: 不支持
+reduce.umax vector<8xi1>: 不支持
+add vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm paddd_rr movdqu_mr ret
+sub vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psubd_rr movdqu_mr ret
+mul vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pmuludq_rr pshufd_rri pshufd_rri pmuludq_rr pshufd_rri pshufd_rri punpckldq_rr movdqu_mr ret
+and vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pand_rr movdqu_mr ret
+or vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm por_rr movdqu_mr ret
+xor vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pxor_rr movdqu_mr ret
+shl vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movd_gr movd_gr mov_rr shl_rf pshufd_rri movd_gr pshufd_rri movd_gr mov_rr shl_rf pshufd_rri movd_gr pshufd_rri movd_gr mov_rr shl_rf pshufd_rri movd_gr pshufd_rri movd_gr mov_rr shl_rf movd_rg movd_rg movd_rg movd_rg punpckldq_rr punpckldq_rr punpcklqdq_rr movdqu_mr ret
+lshr vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movd_gr movd_gr mov_rr shr_rf pshufd_rri movd_gr pshufd_rri movd_gr mov_rr shr_rf pshufd_rri movd_gr pshufd_rri movd_gr mov_rr shr_rf pshufd_rri movd_gr pshufd_rri movd_gr mov_rr shr_rf movd_rg movd_rg movd_rg movd_rg punpckldq_rr punpckldq_rr punpcklqdq_rr movdqu_mr ret
+ashr vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movd_gr movd_gr movsxd_rr mov_rr sar_rf pshufd_rri movd_gr pshufd_rri movd_gr movsxd_rr mov_rr sar_rf pshufd_rri movd_gr pshufd_rri movd_gr movsxd_rr mov_rr sar_rf pshufd_rri movd_gr pshufd_rri movd_gr movsxd_rr mov_rr sar_rf movd_rg movd_rg movd_rg movd_rg punpckldq_rr punpckldq_rr punpcklqdq_rr movdqu_mr ret
+shl 常量 vector<4xi32>: mov_rr mov_rr movdqu_rm pslld_ri movdqu_mr ret
+lshr 常量 vector<4xi32>: mov_rr mov_rr movdqu_rm psrld_ri movdqu_mr ret
+ashr 常量 vector<4xi32>: mov_rr mov_rr movdqu_rm psrad_ri movdqu_mr ret
+smax vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr pand_rr pandn_rr por_rr movdqu_mr ret
+smin vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr pand_rr pandn_rr por_rr movdqu_mr ret
+umax vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtd_rr pand_rr pandn_rr por_rr movdqu_mr ret
+umin vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtd_rr pand_rr pandn_rr por_rr movdqu_mr ret
+reduce.add vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri paddd_rr pshufd_rri paddd_rr movd_gr mov_mr ret
+reduce.mul vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri pmuludq_rr pshufd_rri pshufd_rri pmuludq_rr pshufd_rri pshufd_rri punpckldq_rr pshufd_rri pmuludq_rr pshufd_rri pshufd_rri pmuludq_rr pshufd_rri pshufd_rri punpckldq_rr movd_gr mov_mr ret
+reduce.and vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri pand_rr pshufd_rri pand_rr movd_gr mov_mr ret
+reduce.or vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri por_rr pshufd_rri por_rr movd_gr mov_mr ret
+reduce.xor vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri pxor_rr pshufd_rri pxor_rr movd_gr mov_mr ret
+reduce.smax vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri pcmpgtd_rr pand_rr pandn_rr por_rr pshufd_rri pcmpgtd_rr pand_rr pandn_rr por_rr movd_gr mov_mr ret
+reduce.smin vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri pcmpgtd_rr pand_rr pandn_rr por_rr pshufd_rri pcmpgtd_rr pand_rr pandn_rr por_rr movd_gr mov_mr ret
+reduce.umax vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtd_rr pand_rr pandn_rr por_rr pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtd_rr pand_rr pandn_rr por_rr movd_gr mov_mr ret
+reduce.umin vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtd_rr pand_rr pandn_rr por_rr pshufd_rri mov_ri movq_rg punpcklqdq_rr pxor_rr pxor_rr pcmpgtd_rr pand_rr pandn_rr por_rr movd_gr mov_mr ret
+reduce.and vector<4xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr pshufd_rri pand_rr pshufd_rri pand_rr movd_gr and_ri mov_mr ret
+reduce.or vector<4xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr pshufd_rri por_rr pshufd_rri por_rr movd_gr and_ri mov_mr ret
+reduce.xor vector<4xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr pshufd_rri pxor_rr pshufd_rri pxor_rr movd_gr and_ri mov_mr ret
+reduce.add vector<4xi1>: 不支持
+reduce.umax vector<4xi1>: 不支持
+add vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm paddq_rr movdqu_mr ret
+sub vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psubq_rr movdqu_mr ret
+mul vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pmuludq_rr psrlq_ri pmuludq_rr psrlq_ri pmuludq_rr paddq_rr psllq_ri paddq_rr movdqu_mr ret
+and vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pand_rr movdqu_mr ret
+or vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm por_rr movdqu_mr ret
+xor vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pxor_rr movdqu_mr ret
+shl vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movq_gr movq_gr mov_rr shl_rf pshufd_rri movq_gr pshufd_rri movq_gr mov_rr shl_rf movq_rg movq_rg punpcklqdq_rr movdqu_mr ret
+lshr vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movq_gr movq_gr mov_rr shr_rf pshufd_rri movq_gr pshufd_rri movq_gr mov_rr shr_rf movq_rg movq_rg punpcklqdq_rr movdqu_mr ret
+ashr vector<2xi64>: 不支持
+shl 常量 vector<2xi64>: mov_rr mov_rr movdqu_rm psllq_ri movdqu_mr ret
+lshr 常量 vector<2xi64>: mov_rr mov_rr movdqu_rm psrlq_ri movdqu_mr ret
+ashr 常量 vector<2xi64>: 不支持
+smax vector<2xi64>: 不支持
+smin vector<2xi64>: 不支持
+umax vector<2xi64>: 不支持
+umin vector<2xi64>: 不支持
+reduce.add vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri paddq_rr movq_gr mov_mr ret
+reduce.mul vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri pmuludq_rr psrlq_ri pmuludq_rr psrlq_ri pmuludq_rr paddq_rr psllq_ri paddq_rr movq_gr mov_mr ret
+reduce.and vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri pand_rr movq_gr mov_mr ret
+reduce.or vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri por_rr movq_gr mov_mr ret
+reduce.xor vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri pxor_rr movq_gr mov_mr ret
+reduce.smax vector<2xi64>: 不支持
+reduce.smin vector<2xi64>: 不支持
+reduce.umax vector<2xi64>: 不支持
+reduce.umin vector<2xi64>: 不支持
+reduce.and vector<2xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpeqd_rr pshufd_rri pand_rr pshufd_rri pand_rr movq_gr and_ri mov_mr ret
+reduce.or vector<2xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpeqd_rr pshufd_rri pand_rr pshufd_rri por_rr movq_gr and_ri mov_mr ret
+reduce.xor vector<2xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpeqd_rr pshufd_rri pand_rr pshufd_rri pxor_rr movq_gr and_ri mov_mr ret
+reduce.add vector<2xi1>: 不支持
+reduce.umax vector<2xi1>: 不支持
+fadd vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm addps_rr movdqu_mr ret
+fsub vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm subps_rr movdqu_mr ret
+fmul vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mulps_rr movdqu_mr ret
+fdiv vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm divps_rr movdqu_mr ret
+fneg vector<4xf32>: mov_rr mov_rr movdqu_rm mov_ri movq_rg punpcklqdq_rr xorps_rr movdqu_mr ret
+fadd vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm addpd_rr movdqu_mr ret
+fsub vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm subpd_rr movdqu_mr ret
+fmul vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mulpd_rr movdqu_mr ret
+fdiv vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm divpd_rr movdqu_mr ret
+fneg vector<2xf64>: mov_rr mov_rr movdqu_rm mov_ri movq_rg punpcklqdq_rr xorps_rr movdqu_mr ret
+fmuladd f32: mov_rr mov_rr mov_rr movss_rm movss_rm movss_rm mulss_rr addss_rr movss_mr ret
+fmuladd f64: mov_rr mov_rr mov_rr movsd_rm movsd_rm movsd_rm mulsd_rr addsd_rr movsd_mr ret
+fmuladd vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm mulps_rr addps_rr movdqu_mr ret
+fmuladd vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm mulpd_rr addpd_rr movdqu_mr ret
+add + lshr 常量 vector<16xi8>: 不支持
+add + ashr 常量 vector<16xi8>: 不支持
+add 乘积在左 vector<16xi8>: 不支持
+add 乘积在右 vector<16xi8>: 不支持
+sub 减乘积 vector<16xi8>: 不支持
+sub 乘积作被减数 vector<16xi8>: 不支持
+add + lshr 常量 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psrlw_ri paddw_rr movdqu_mr ret
+add + ashr 常量 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psraw_ri paddw_rr movdqu_mr ret
+add 乘积在左 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmullw_rr paddw_rr movdqu_mr ret
+add 乘积在右 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmullw_rr paddw_rr movdqu_mr ret
+sub 减乘积 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmullw_rr psubw_rr movdqu_mr ret
+sub 乘积作被减数 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmullw_rr psubw_rr movdqu_mr ret
+add + lshr 常量 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psrld_ri paddd_rr movdqu_mr ret
+add + ashr 常量 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psrad_ri paddd_rr movdqu_mr ret
+add 乘积在左 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmuludq_rr pshufd_rri pshufd_rri pmuludq_rr pshufd_rri pshufd_rri punpckldq_rr paddd_rr movdqu_mr ret
+add 乘积在右 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmuludq_rr pshufd_rri pshufd_rri pmuludq_rr pshufd_rri pshufd_rri punpckldq_rr paddd_rr movdqu_mr ret
+sub 减乘积 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmuludq_rr pshufd_rri pshufd_rri pmuludq_rr pshufd_rri pshufd_rri punpckldq_rr psubd_rr movdqu_mr ret
+sub 乘积作被减数 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmuludq_rr pshufd_rri pshufd_rri pmuludq_rr pshufd_rri pshufd_rri punpckldq_rr psubd_rr movdqu_mr ret
+add + lshr 常量 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm psrlq_ri paddq_rr movdqu_mr ret
+add + ashr 常量 vector<2xi64>: 不支持
+add 乘积在左 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmuludq_rr psrlq_ri pmuludq_rr psrlq_ri pmuludq_rr paddq_rr psllq_ri paddq_rr paddq_rr movdqu_mr ret
+add 乘积在右 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmuludq_rr psrlq_ri pmuludq_rr psrlq_ri pmuludq_rr paddq_rr psllq_ri paddq_rr paddq_rr movdqu_mr ret
+sub 减乘积 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmuludq_rr psrlq_ri pmuludq_rr psrlq_ri pmuludq_rr paddq_rr psllq_ri paddq_rr psubq_rr movdqu_mr ret
+sub 乘积作被减数 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm movdqu_rm pmuludq_rr psrlq_ri pmuludq_rr psrlq_ri pmuludq_rr paddq_rr psllq_ri paddq_rr psubq_rr movdqu_mr ret
+fmul 铺满的一道在右 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mulps_rr movdqu_mr ret
+fmul 铺满的一道在左 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mulps_rr movdqu_mr ret
+fmul 两边都是铺满的一道 vector<4xf32>: mov_rr mov_rr movdqu_rm pshufd_rri mulps_rr movdqu_mr ret
+fmul 铺满的一道在右 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mulpd_rr movdqu_mr ret
+fmul 铺满的一道在左 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mulpd_rr movdqu_mr ret
+fmul 两边都是铺满的一道 vector<2xf64>: mov_rr mov_rr movdqu_rm pshufd_rri mulpd_rr movdqu_mr ret
+select 饱和转换: 不支持
+sext vector<16xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtb_rr movdqu_mr ret
+zext vector<16xi1>: 不支持
+select vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtb_rr pand_rr pandn_rr por_rr movdqu_mr ret
+select 标量条件 vector<16xi8>: mov_rr mov_rr mov_rr mov_rr and_ri movdqu_rm movdqu_rm neg_r movd_rg pshufd_rri pand_rr pandn_rr por_rr movdqu_mr ret
+bitcast vector<16xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtb_rr pmovmskb_gr movzx_rr mov_mr ret
+constant vector<16xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+sext vector<8xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr movdqu_mr ret
+zext vector<8xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr psrlw_ri movdqu_mr ret
+select vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr pand_rr pandn_rr por_rr movdqu_mr ret
+select 标量条件 vector<8xi16>: mov_rr mov_rr mov_rr mov_rr and_ri movdqu_rm movdqu_rm neg_r movd_rg pshufd_rri pand_rr pandn_rr por_rr movdqu_mr ret
+bitcast vector<8xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtw_rr packsswb_rr pmovmskb_gr movzx_rr mov_mr ret
+constant vector<8xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+sext vector<4xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr movdqu_mr ret
+zext vector<4xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr psrld_ri movdqu_mr ret
+select vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr pand_rr pandn_rr por_rr movdqu_mr ret
+select 标量条件 vector<4xi32>: mov_rr mov_rr mov_rr mov_rr and_ri movdqu_rm movdqu_rm neg_r movd_rg pshufd_rri pand_rr pandn_rr por_rr movdqu_mr ret
+bitcast vector<4xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpgtd_rr movmskps_rr and_ri mov_mr ret
+constant vector<4xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+sext vector<2xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpeqd_rr pshufd_rri pand_rr movdqu_mr ret
+zext vector<2xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpeqd_rr pshufd_rri pand_rr psrlq_ri movdqu_mr ret
+select vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpeqd_rr pshufd_rri pand_rr pand_rr pandn_rr por_rr movdqu_mr ret
+select 标量条件 vector<2xi64>: mov_rr mov_rr mov_rr mov_rr and_ri movdqu_rm movdqu_rm neg_r movd_rg pshufd_rri pand_rr pandn_rr por_rr movdqu_mr ret
+bitcast vector<2xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pcmpeqd_rr pshufd_rri pand_rr movmskpd_rr and_ri mov_mr ret
+constant vector<2xi1>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+constant 各道不同 vector<16xi8>: mov_rr mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+constant 各道相同 vector<16xi8>: mov_rr mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+zero vector<16xi8>: mov_rr mov_ri movq_rg movdqu_mr ret
+undef vector<16xi8>: mov_rr mov_ri movq_rg movdqu_mr ret
+poison vector<16xi8>: mov_rr mov_ri movq_rg movdqu_mr ret
+constant 各道不同 vector<8xi16>: mov_rr mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+constant 各道相同 vector<8xi16>: mov_rr mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+zero vector<8xi16>: mov_rr mov_ri movq_rg movdqu_mr ret
+undef vector<8xi16>: mov_rr mov_ri movq_rg movdqu_mr ret
+poison vector<8xi16>: mov_rr mov_ri movq_rg movdqu_mr ret
+constant 各道不同 vector<4xi32>: mov_rr mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+constant 各道相同 vector<4xi32>: mov_rr mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+zero vector<4xi32>: mov_rr mov_ri movq_rg movdqu_mr ret
+undef vector<4xi32>: mov_rr mov_ri movq_rg movdqu_mr ret
+poison vector<4xi32>: mov_rr mov_ri movq_rg movdqu_mr ret
+constant 各道不同 vector<2xi64>: mov_rr mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+constant 各道相同 vector<2xi64>: mov_rr mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+zero vector<2xi64>: mov_rr mov_ri movq_rg movdqu_mr ret
+undef vector<2xi64>: mov_rr mov_ri movq_rg movdqu_mr ret
+poison vector<2xi64>: mov_rr mov_ri movq_rg movdqu_mr ret
+constant vector<4xf32>: mov_rr mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+constant vector<2xf64>: mov_rr mov_ri movq_rg punpcklqdq_rr movdqu_mr ret
+extractelement 0 vector<16xi8>: mov_rr mov_rr movdqu_rm pextrw_gri mov_mr ret
+insertelement 0 vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movzx_rm pextrw_gri and_ri and_ri or_rr pinsrw_rgi movdqu_mr ret
+extractelement 15 vector<16xi8>: mov_rr mov_rr movdqu_rm pextrw_gri shr_ri mov_mr ret
+insertelement 15 vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movzx_rm pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+extractelement 16 vector<16xi8>: 不支持
+insertelement 16 vector<16xi8>: 不支持
+铺满 vector<16xi8>: mov_rr mov_rr movzx_rm movd_rg punpcklbw_rr pshuflw_rri pshufd_rri movdqu_mr ret
+extractelement 0 vector<8xi16>: mov_rr mov_rr movdqu_rm pextrw_gri mov_mr ret
+insertelement 0 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movzx_rm pinsrw_rgi movdqu_mr ret
+extractelement 7 vector<8xi16>: mov_rr mov_rr movdqu_rm pextrw_gri mov_mr ret
+insertelement 7 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movzx_rm pinsrw_rgi movdqu_mr ret
+extractelement 8 vector<8xi16>: 不支持
+insertelement 8 vector<8xi16>: 不支持
+铺满 vector<8xi16>: mov_rr mov_rr movzx_rm movd_rg pshuflw_rri pshufd_rri movdqu_mr ret
+extractelement 0 vector<4xi32>: mov_rr mov_rr movdqu_rm movd_gr mov_mr ret
+insertelement 0 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm mov_rm movd_rg pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+extractelement 3 vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri movd_gr mov_mr ret
+insertelement 3 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm mov_rm movd_rg pshufd_rri mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+extractelement 4 vector<4xi32>: 不支持
+insertelement 4 vector<4xi32>: 不支持
+铺满 vector<4xi32>: mov_rr mov_rr mov_rm movd_rg pshufd_rri movdqu_mr ret
+extractelement 0 vector<2xi64>: mov_rr mov_rr movdqu_rm movq_gr mov_mr ret
+insertelement 0 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm mov_rm movq_rg movsd_rr movdqu_mr ret
+extractelement 1 vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri movq_gr mov_mr ret
+insertelement 1 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm mov_rm movq_rg punpcklqdq_rr movdqu_mr ret
+extractelement 2 vector<2xi64>: 不支持
+insertelement 2 vector<2xi64>: 不支持
+铺满 vector<2xi64>: mov_rr mov_rr mov_rm movq_rg punpcklqdq_rr movdqu_mr ret
+extractelement 0 vector<4xf32>: mov_rr mov_rr movdqu_rm movss_mr ret
+insertelement 0 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movss_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+extractelement 3 vector<4xf32>: mov_rr mov_rr movdqu_rm pshufd_rri movss_mr ret
+insertelement 3 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movss_rm pshufd_rri mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+extractelement 4 vector<4xf32>: 不支持
+insertelement 4 vector<4xf32>: 不支持
+铺满 vector<4xf32>: mov_rr mov_rr movss_rm pshufd_rri movdqu_mr ret
+extractelement 0 vector<2xf64>: mov_rr mov_rr movdqu_rm movsd_mr ret
+insertelement 0 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movsd_rm movsd_rr movdqu_mr ret
+extractelement 1 vector<2xf64>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+insertelement 1 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movsd_rm punpcklqdq_rr movdqu_mr ret
+extractelement 2 vector<2xf64>: 不支持
+insertelement 2 vector<2xf64>: 不支持
+铺满 vector<2xf64>: mov_rr mov_rr movsd_rm punpcklqdq_rr movdqu_mr ret
+shufflevector 恒等 vector<16xi8>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+shufflevector 全取一道 vector<16xi8>: mov_rr mov_rr movdqu_rm pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 全取一道、有不定 vector<16xi8>: mov_rr mov_rr movdqu_rm pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 偶数道 vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 奇数道 vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 低半交错 vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 低半拼接 vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 高半挪低 vector<16xi8>: mov_rr mov_rr movdqu_rm pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 错开一道 vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 倒序 vector<16xi8>: mov_rr mov_rr movdqu_rm pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi pextrw_gri shr_ri pextrw_gri and_ri and_ri or_rr pinsrw_rgi pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 换一道 vector<16xi8>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pextrw_gri and_ri and_ri shl_ri or_rr pinsrw_rgi movdqu_mr ret
+shufflevector 取低半 vector<16xi8>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 取高半 vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+shufflevector 取第二个源的低半 vector<16xi8>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 取中间 vector<16xi8>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+shufflevector 两半拼成 vector<16xi8>: 不支持
+shufflevector 恒等 vector<8xi16>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+shufflevector 全取一道 vector<8xi16>: mov_rr mov_rr movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 全取一道、有不定 vector<8xi16>: mov_rr mov_rr movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 偶数道 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 奇数道 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 低半交错 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 低半拼接 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 高半挪低 vector<8xi16>: mov_rr mov_rr movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 错开一道 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 倒序 vector<8xi16>: mov_rr mov_rr movdqu_rm pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 换一道 vector<8xi16>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pextrw_gri pinsrw_rgi movdqu_mr ret
+shufflevector 取低半 vector<8xi16>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 取高半 vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+shufflevector 取第二个源的低半 vector<8xi16>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 取中间 vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+shufflevector 两半拼成 vector<8xi16>: 不支持
+shufflevector 恒等 vector<4xi32>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+shufflevector 全取一道 vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 全取一道、有不定 vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 偶数道 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 奇数道 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 低半交错 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 低半拼接 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 高半挪低 vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 错开一道 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 倒序 vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 换一道 vector<4xi32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 取低半 vector<4xi32>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 取高半 vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+shufflevector 取第二个源的低半 vector<4xi32>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 取中间 vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+shufflevector 两半拼成 vector<4xi32>: 不支持
+shufflevector 恒等 vector<2xi64>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+shufflevector 全取一道 vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 全取一道、有不定 vector<2xi64>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+shufflevector 偶数道 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 奇数道 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 低半交错 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 低半拼接 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 高半挪低 vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 错开一道 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 倒序 vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 换一道 vector<2xi64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 取低半 vector<2xi64>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 取高半 vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+shufflevector 取第二个源的低半 vector<2xi64>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 取中间 vector<2xi64>: mov_rr mov_rr movdqu_rm movsd_mr ret
+shufflevector 两半拼成 vector<2xi64>: 不支持
+shufflevector 恒等 vector<4xf32>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+shufflevector 全取一道 vector<4xf32>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 全取一道、有不定 vector<4xf32>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 偶数道 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 奇数道 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 低半交错 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 低半拼接 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 高半挪低 vector<4xf32>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 错开一道 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 倒序 vector<4xf32>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 换一道 vector<4xf32>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg mov_ri movq_rg punpcklqdq_rr pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 取低半 vector<4xf32>: 不支持
+shufflevector 取高半 vector<4xf32>: 不支持
+shufflevector 取第二个源的低半 vector<4xf32>: 不支持
+shufflevector 取中间 vector<4xf32>: 不支持
+shufflevector 两半拼成 vector<4xf32>: 不支持
+shufflevector 恒等 vector<2xf64>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+shufflevector 全取一道 vector<2xf64>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 全取一道、有不定 vector<2xf64>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+shufflevector 偶数道 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 奇数道 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 低半交错 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 低半拼接 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 高半挪低 vector<2xf64>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 错开一道 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 倒序 vector<2xf64>: mov_rr mov_rr movdqu_rm pshufd_rri movdqu_mr ret
+shufflevector 换一道 vector<2xf64>: mov_rr mov_rr mov_rr movdqu_rm movdqu_rm pshufd_rri mov_ri movq_rg pand_rr pandn_rr por_rr movdqu_mr ret
+shufflevector 取低半 vector<2xf64>: 不支持
+shufflevector 取高半 vector<2xf64>: 不支持
+shufflevector 取第二个源的低半 vector<2xf64>: 不支持
+shufflevector 取中间 vector<2xf64>: 不支持
+shufflevector 两半拼成 vector<2xf64>: 不支持
+bitcast vector<16xi8> → vector<4xi32>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+bitcast vector<2xi64> → vector<4xf32>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+bitcast vector<2xf64> → vector<8xi16>: mov_rr mov_rr movdqu_rm movdqu_mr ret
+bitcast vector<8xi8> → i64: 不支持
+bitcast i64 → vector<2xi32>: 不支持
+bitcast vector<4xi16> → f64: 不支持
+bitcast vector<2xi32> → vector<8xi8>: 不支持
+bitcast i128 → vector<4xi32>: mov_rr mov_rr mov_rm mov_rm movq_rg movq_rg punpcklqdq_rr movdqu_mr ret
+bitcast vector<16xi8> → i128: mov_rr mov_rr movdqu_rm movq_gr pshufd_rri movq_gr mov_mr mov_mr ret
+zext vector<8xi8> → vector<8xi16>: mov_rr mov_rr movsd_rm mov_ri movq_rg punpcklbw_rr movdqu_mr ret
+zext 高半 vector<16xi8> → vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpcklbw_rr movdqu_mr ret
+sext vector<8xi8> → vector<8xi16>: mov_rr mov_rr movsd_rm mov_ri movq_rg pcmpgtb_rr punpcklbw_rr movdqu_mr ret
+sext 高半 vector<16xi8> → vector<8xi16>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg pcmpgtb_rr punpcklbw_rr movdqu_mr ret
+trunc vector<8xi16> → vector<8xi8>: mov_rr mov_rr movdqu_rm mov_ri movq_rg punpcklqdq_rr pand_rr packuswb_rr movsd_mr ret
+zext vector<4xi8> → vector<4xi32>: mov_rr mov_rr movss_rm mov_ri movq_rg punpcklbw_rr punpcklwd_rr movdqu_mr ret
+sext vector<4xi8> → vector<4xi32>: mov_rr mov_rr movss_rm mov_ri movq_rg pcmpgtb_rr punpcklbw_rr pcmpgtw_rr punpcklwd_rr movdqu_mr ret
+trunc vector<4xi32> → vector<4xi8>: mov_rr mov_rr movdqu_rm pslld_ri psrad_ri packssdw_rr mov_ri movq_rg punpcklqdq_rr pand_rr packuswb_rr movss_mr ret
+zext vector<2xi8> → vector<2xi64>: mov_rr mov_rr movsx_rm movd_rg mov_ri movq_rg punpcklbw_rr punpcklwd_rr punpckldq_rr movdqu_mr ret
+sext vector<2xi8> → vector<2xi64>: mov_rr mov_rr movsx_rm movd_rg mov_ri movq_rg pcmpgtb_rr punpcklbw_rr pcmpgtw_rr punpcklwd_rr pcmpgtd_rr punpckldq_rr movdqu_mr ret
+trunc vector<2xi64> → vector<2xi8>: mov_rr mov_rr movdqu_rm pshufd_rri pslld_ri psrad_ri packssdw_rr mov_ri movq_rg punpcklqdq_rr pand_rr packuswb_rr pextrw_gri mov_mr ret
+zext vector<4xi16> → vector<4xi32>: mov_rr mov_rr movsd_rm mov_ri movq_rg punpcklwd_rr movdqu_mr ret
+zext 高半 vector<8xi16> → vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpcklwd_rr movdqu_mr ret
+sext vector<4xi16> → vector<4xi32>: mov_rr mov_rr movsd_rm mov_ri movq_rg pcmpgtw_rr punpcklwd_rr movdqu_mr ret
+sext 高半 vector<8xi16> → vector<4xi32>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg pcmpgtw_rr punpcklwd_rr movdqu_mr ret
+trunc vector<4xi32> → vector<4xi16>: mov_rr mov_rr movdqu_rm pslld_ri psrad_ri packssdw_rr movsd_mr ret
+zext vector<2xi16> → vector<2xi64>: mov_rr mov_rr movss_rm mov_ri movq_rg punpcklwd_rr punpckldq_rr movdqu_mr ret
+sext vector<2xi16> → vector<2xi64>: mov_rr mov_rr movss_rm mov_ri movq_rg pcmpgtw_rr punpcklwd_rr pcmpgtd_rr punpckldq_rr movdqu_mr ret
+trunc vector<2xi64> → vector<2xi16>: mov_rr mov_rr movdqu_rm pshufd_rri pslld_ri psrad_ri packssdw_rr movss_mr ret
+zext vector<2xi32> → vector<2xi64>: mov_rr mov_rr movsd_rm mov_ri movq_rg punpckldq_rr movdqu_mr ret
+zext 高半 vector<4xi32> → vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg punpckldq_rr movdqu_mr ret
+sext vector<2xi32> → vector<2xi64>: mov_rr mov_rr movsd_rm mov_ri movq_rg pcmpgtd_rr punpckldq_rr movdqu_mr ret
+sext 高半 vector<4xi32> → vector<2xi64>: mov_rr mov_rr movdqu_rm pshufd_rri mov_ri movq_rg pcmpgtd_rr punpckldq_rr movdqu_mr ret
+trunc vector<2xi64> → vector<2xi32>: mov_rr mov_rr movdqu_rm pshufd_rri movsd_mr ret
+sitofp vector<4xi8> → vector<4xf32>: mov_rr mov_rr movss_rm mov_ri movq_rg pcmpgtb_rr punpcklbw_rr pcmpgtw_rr punpcklwd_rr cvtdq2ps_rr movdqu_mr ret
+uitofp vector<4xi8> → vector<4xf32>: mov_rr mov_rr movss_rm mov_ri movq_rg punpcklbw_rr punpcklwd_rr cvtdq2ps_rr movdqu_mr ret
+fptosi vector<4xf32> → vector<4xi8>: mov_rr mov_rr movdqu_rm cvttps2dq_rr pslld_ri psrad_ri packssdw_rr mov_ri movq_rg punpcklqdq_rr pand_rr packuswb_rr movss_mr ret
+fptoui vector<4xf32> → vector<4xi8>: mov_rr mov_rr movdqu_rm cvttps2dq_rr pslld_ri psrad_ri packssdw_rr mov_ri movq_rg punpcklqdq_rr pand_rr packuswb_rr movss_mr ret
+sitofp vector<4xi16> → vector<4xf32>: mov_rr mov_rr movsd_rm mov_ri movq_rg pcmpgtw_rr punpcklwd_rr cvtdq2ps_rr movdqu_mr ret
+uitofp vector<4xi16> → vector<4xf32>: mov_rr mov_rr movsd_rm mov_ri movq_rg punpcklwd_rr cvtdq2ps_rr movdqu_mr ret
+fptosi vector<4xf32> → vector<4xi16>: mov_rr mov_rr movdqu_rm cvttps2dq_rr pslld_ri psrad_ri packssdw_rr movsd_mr ret
+fptoui vector<4xf32> → vector<4xi16>: mov_rr mov_rr movdqu_rm cvttps2dq_rr pslld_ri psrad_ri packssdw_rr movsd_mr ret
+sitofp vector<4xi32> → vector<4xf32>: mov_rr mov_rr movdqu_rm cvtdq2ps_rr movdqu_mr ret
+uitofp vector<4xi32> → vector<4xf32>: 不支持
+fptosi vector<4xf32> → vector<4xi32>: mov_rr mov_rr movdqu_rm cvttps2dq_rr movdqu_mr ret
+fptoui vector<4xf32> → vector<4xi32>: 不支持
+sitofp vector<4xi64> → vector<4xf32>: 不支持
+uitofp vector<4xi64> → vector<4xf32>: 不支持
+fptosi vector<4xf32> → vector<4xi64>: 不支持
+fptoui vector<4xf32> → vector<4xi64>: 不支持
+sitofp vector<2xi8> → vector<2xf64>: mov_rr mov_rr movsx_rm movd_rg mov_ri movq_rg pcmpgtb_rr punpcklbw_rr pcmpgtw_rr punpcklwd_rr cvtdq2pd_rr movdqu_mr ret
+uitofp vector<2xi8> → vector<2xf64>: mov_rr mov_rr movsx_rm movd_rg mov_ri movq_rg punpcklbw_rr punpcklwd_rr cvtdq2pd_rr movdqu_mr ret
+fptosi vector<2xf64> → vector<2xi8>: mov_rr mov_rr movdqu_rm cvttpd2dq_rr pslld_ri psrad_ri packssdw_rr mov_ri movq_rg punpcklqdq_rr pand_rr packuswb_rr pextrw_gri mov_mr ret
+fptoui vector<2xf64> → vector<2xi8>: mov_rr mov_rr movdqu_rm cvttpd2dq_rr pslld_ri psrad_ri packssdw_rr mov_ri movq_rg punpcklqdq_rr pand_rr packuswb_rr pextrw_gri mov_mr ret
+sitofp vector<2xi16> → vector<2xf64>: mov_rr mov_rr movss_rm mov_ri movq_rg pcmpgtw_rr punpcklwd_rr cvtdq2pd_rr movdqu_mr ret
+uitofp vector<2xi16> → vector<2xf64>: mov_rr mov_rr movss_rm mov_ri movq_rg punpcklwd_rr cvtdq2pd_rr movdqu_mr ret
+fptosi vector<2xf64> → vector<2xi16>: mov_rr mov_rr movdqu_rm cvttpd2dq_rr pslld_ri psrad_ri packssdw_rr movss_mr ret
+fptoui vector<2xf64> → vector<2xi16>: mov_rr mov_rr movdqu_rm cvttpd2dq_rr pslld_ri psrad_ri packssdw_rr movss_mr ret
+sitofp vector<2xi32> → vector<2xf64>: mov_rr mov_rr movsd_rm cvtdq2pd_rr movdqu_mr ret
+uitofp vector<2xi32> → vector<2xf64>: 不支持
+fptosi vector<2xf64> → vector<2xi32>: mov_rr mov_rr movdqu_rm cvttpd2dq_rr movsd_mr ret
+fptoui vector<2xf64> → vector<2xi32>: 不支持
+sitofp vector<2xi64> → vector<2xf64>: 不支持
+uitofp vector<2xi64> → vector<2xf64>: 不支持
+fptosi vector<2xf64> → vector<2xi64>: 不支持
+fptoui vector<2xf64> → vector<2xi64>: 不支持

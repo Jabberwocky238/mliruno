@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "func.constant",
     asm_name = "f",
@@ -7,6 +9,6 @@ use super::*;
     traits(Pure, ConstantLike, FlatSymbolRefAttr(value), AnyType(result))
 )]
 pub struct Constant {
-    pub value: Attribute<'static>,
+    pub value: Attr,
     pub result: Ty,
 }

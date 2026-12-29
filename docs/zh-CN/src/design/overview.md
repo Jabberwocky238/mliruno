@@ -3,8 +3,6 @@
 这一部分逐层介绍 mliruno。crate 之间严格分层：
 
 ```text
-            moremath            数值类型、支配树
-               │
            mlircontext          Context、Operation、Op/TypeTrait/AttrTrait、id、原始类型/属性
                │
            mlirformat           SsaCfg、IR/Asm/MC trait、#[mlir::op]、全部方言
@@ -16,15 +14,14 @@
 
 | crate | 依赖 |
 | --- | --- |
-| `moremath` | — |
-| `mlircontext` | `moremath` |
-| `mlirformat` | `mlircontext`、`moremath`、`functable` |
+| `mlircontext` | — |
+| `mlirformat` | `mlircontext`、`functable` |
 | `unoalloc` | —（寄存器分配器，fork 自 regalloc2；不导出） |
-| `mlirpass` | `mlirformat`、`mlircontext`、`moremath`、`unoalloc`、`functable` |
-| `mlirtarget` | `mlirformat`、`mlircontext`、`moremath`、`functable`（**不**依赖 `mlirpass`） |
+| `mlirpass` | `mlirformat`、`mlircontext`、`unoalloc`、`functable`、`moremath` |
+| `mlirtarget` | `mlirformat`、`mlircontext`、`functable`（**不**依赖 `mlirpass`） |
 | `mliruno` | 除 `unoalloc` 外的以上各 crate；命令行工具另用 `functable` |
 
-`functable` 是仓库外的库，提供执行器与函数指针表。其他第三方依赖没有列出。
+`functable` 与 `moremath` 是仓库外的库：前者提供执行器与函数指针表，后者只有 `mlirpass` 用它的支配树。其他第三方依赖没有列出。
 
 `mlirpass` 与 `mlirtarget` 同层：目标层只负责排布和写出格式层已经编好的内容。为目标做准备的 pass
 （寄存器分配、指令调度、块布局）属于 `mlirpass`。
@@ -38,7 +35,6 @@ pub use mlircontext as context;
 pub use mlirformat as format;
 pub use mlirpass as pass;
 pub use mlirtarget as target;
-pub use moremath;
 ```
 
 使用方写 `mliruno::format::SsaCfg`、`mliruno::pass::Canonicalize` 等。

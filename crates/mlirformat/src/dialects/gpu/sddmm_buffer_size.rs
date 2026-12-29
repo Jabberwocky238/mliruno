@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.sddmm_buffer_size",
     format = "async($asyncToken, $asyncDependencies) $dnmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $spmatC attr-dict `into` $computeType",
@@ -20,12 +22,12 @@ pub struct SDDMMBufferSizeOp {
     pub spmat_c: ValueId,
     #[name = "modeA"]
     #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_a: Option<Attribute<'static>>,
+    pub mode_a: Option<Attr>,
     #[name = "modeB"]
     #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_b: Option<Attribute<'static>>,
+    pub mode_b: Option<Attr>,
     #[name = "computeType"]
-    pub compute_type: Attribute<'static>,
+    pub compute_type: Attr,
     #[name = "bufferSz"]
     #[dtype(is = index)]
     pub buffer_sz: Ty,

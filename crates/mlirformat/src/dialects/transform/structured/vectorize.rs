@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target oilist( `vector_sizes` custom<DynamicIndexList>( $vector_sizes, $static_vector_sizes, $scalable_sizes)) attr-dict `:` type($target)(`,`type($vector_sizes)^)?`
@@ -11,18 +13,18 @@ pub struct VectorizeOp {
     pub target: ValueId,
     pub vector_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_vector_sizes: Option<Attribute<'static>>,
+    pub static_vector_sizes: Option<Attr>,
     pub vectorize_nd_extract: bool,
     pub assume_dynamic_dims_match_vec_sizes: bool,
     pub create_named_contraction: bool,
     #[attr(dense = "i1")]
-    pub scalable_sizes: Option<Attribute<'static>>,
+    pub scalable_sizes: Option<Attr>,
 }
 
 impl<'a> IRParse<'a> for VectorizeOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.structured.vectorize", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.structured.vectorize", false);
         let target = p.value(ssa)?;
         let mut sizes = Vec::new();
         if p.eat_kw("vector_sizes") {
@@ -38,14 +40,15 @@ impl<'a> IRParse<'a> for VectorizeOp {
 
 impl IRPrint for VectorizeOp {
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
         let mut out = format!(" {}", p.value(self.target));
         if self.static_vector_sizes.is_some() {
-            let l = syntax::show_index_list(p, &self.vector_sizes, &syntax::ints(self.static_vector_sizes.as_ref()), &syntax::bools(self.scalable_sizes.as_ref()));
+            let l = syntax::show_index_list(p, &self.vector_sizes, syntax::ints(itn, self.static_vector_sizes), &syntax::bools(itn, self.scalable_sizes));
             out.push_str(&format!(" vector_sizes {l}"));
         }
-        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_vector_sizes", "scalable_sizes"], &[], false));
+        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_vector_sizes", "scalable_sizes"], &[], false));
         out.push_str(&syntax::show_operand_types(ssa, &s));
         out
     }

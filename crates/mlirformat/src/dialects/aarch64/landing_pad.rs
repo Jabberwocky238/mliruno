@@ -7,12 +7,13 @@
 //! 也记在这里（`llvm.func` 换成 `func.func` 后就没有了）。
 //! - IR 文字：` @rust_eh_personality`；捕获时为 ` @rust_eh_personality catch`
 
+use alloc::boxed::Box;
 use alloc::string::String;
 
-use mlircontext::{Attribute, Context, Interners, NamedAttr, Op, Operation, OperationState, Str};
+use mlircontext::{Attr, AttrData, Context, Interners, Op, Operation, StaticSingleAssignment};
 
 use super::symbol::Symbol;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError};
 
 /// 落地块的入口
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,30 +26,28 @@ pub struct LandingPad {
 
 const OP: &str = "aarch64.landing_pad";
 
-impl<'a> Op<'a> for LandingPad {
+impl Op for LandingPad {
     const NAME: &str = "landing_pad";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut attrs = alloc::vec![NamedAttr { name: Str::from("personality"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.personality.clone())])) }];
-        if self.catch_all {
-            attrs.push(NamedAttr { name: Str::from("catch_all"), value: None });
-        }
-        OperationState::default().with_attrs(itn, attrs)
+    fn to_op(&self, itn: &Interners) -> Operation {
+        let personality = itn.attr(AttrData::SymbolRef(Box::from([itn.sym(&self.personality)])));
+        let s = Operation::new(itn.sym(OP)).with_attr(itn.sym("personality"), personality);
+        if self.catch_all { s.with_attr(itn.sym("catch_all"), Attr::UNIT) } else { s }
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != OP || !op.operands().is_empty() || !op.successors().is_empty() || !op.results().is_empty() {
-            return Err(());
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+        if itn.sym_str(op.name()) != OP || !op.operands().is_empty() || !op.successors().is_empty() || !op.result_types().is_empty() {
+            return None;
         }
-        let Some(Attribute::SymbolRef(s)) = op.attr(itn, "personality") else { return Err(()) };
-        let [name] = &s[..] else { return Err(()) };
-        Ok(Self { personality: name.to_string(), catch_all: op.attr(itn, "catch_all").is_some() })
+        let AttrData::SymbolRef(s) = itn.attr_data(op.attr(itn, "personality")?) else { return None };
+        let [name] = **s else { return None };
+        Some(Self { personality: String::from(itn.sym_str(name)), catch_all: op.attr(itn, "catch_all").is_some() })
     }
 }
 
 impl<'a> IRParse<'a> for LandingPad {
-    fn ir_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let personality = Symbol::ir_parse(p)?.name;
         let catch_all = p.eat_kw("catch");
         Ok(Self { personality, catch_all })
@@ -56,7 +55,7 @@ impl<'a> IRParse<'a> for LandingPad {
 }
 
 impl IRPrint for LandingPad {
-    fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
+    fn ir_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &Printer<'_>) -> String {
         let catch = if self.catch_all { " catch" } else { "" };
         alloc::format!(" {}{catch}", Symbol { name: self.personality.clone(), addend: 0 }.ir())
     }
@@ -65,14 +64,14 @@ impl IRPrint for LandingPad {
 impl<'a> AsmParse<'a> for LandingPad {
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("aarch64.landing_pad 不出现在汇编里")
     }
 }
 
 impl AsmPrint for LandingPad {
     /// 汇编里不出现
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(String::new())
     }
 }
@@ -80,14 +79,14 @@ impl AsmPrint for LandingPad {
 impl<'a> MCParse<'a> for LandingPad {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("aarch64.landing_pad 没有编码")
     }
 }
 
 impl MCPrint for LandingPad {
     /// 0 字节
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _out: &mut McOut) -> Result<(), PrintError> {
         Ok(())
     }
 }
@@ -97,7 +96,7 @@ impl crate::IRVerify for LandingPad {}
 impl crate::MemAccess for LandingPad {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(super::effects::volatile_write())
     }
 }

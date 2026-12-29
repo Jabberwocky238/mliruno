@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.assert_equal_shape",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -8,5 +10,5 @@ use super::*;
 pub struct AssertEqualShapeOp {
     pub input1: ValueId,
     pub input2: ValueId,
-    pub allow_broadcast: Attribute<'static>,
+    pub allow_broadcast: Attr,
 }

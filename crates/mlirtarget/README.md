@@ -2,7 +2,7 @@
 
 English | [中文](README.zh-CN.md)
 
-The target output layer of mliruno; depends on `mlircontext`, `mlirformat` and `moremath`, not on `mlirpass`
+The target output layer of mliruno; depends on `mlircontext` and `mlirformat`, not on `mlirpass`
 (it sits at the same level).
 
 It turns IR into artifacts: ELF objects, assembly text, static ELF executables (its own linker) and code in memory (JIT, aarch64 or x86-64 host).

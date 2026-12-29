@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.atomicrmw",
     format = "(`volatile` $volatile_^)? $bin_op $ptr `,` $val (`syncscope` `(` $syncscope^ `)`)? $ordering attr-dict `:` qualified(type($ptr)) `,` type($val)",
@@ -10,13 +12,13 @@ pub struct AtomicRMWOp {
     pub val: ValueId,
     pub bin_op: AtomicBinOp,
     pub ordering: AtomicOrdering,
-    pub syncscope: Option<Attribute<'static>>,
+    pub syncscope: Option<Attr>,
     #[attr(int = "i64")]
-    pub alignment: Option<Attribute<'static>>,
+    pub alignment: Option<Attr>,
     pub volatile_: bool,
-    pub access_groups: Option<Attribute<'static>>,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub access_groups: Option<Attr>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
     pub res: Ty,
 }

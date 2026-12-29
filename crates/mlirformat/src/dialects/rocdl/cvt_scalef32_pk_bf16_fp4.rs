@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scale and convert two packed fp4 to packed bf16
 #[mlir::op(
     "rocdl.cvt.scalef32.pk.bf16.fp4",
@@ -13,6 +15,6 @@ pub struct CvtScaleF32PkBf16Fp4Op {
     pub scale: ValueId,
     #[name = "srcSelIndex"]
     #[attr(int = "i32")]
-    pub src_sel_index: Attribute<'static>,
+    pub src_sel_index: Attr,
     pub res: Ty,
 }

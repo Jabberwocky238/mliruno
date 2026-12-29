@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.raw.ptr.buffer.load",
     format = "$rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($res)",
@@ -12,8 +14,8 @@ pub struct RawPtrBufferLoadOp {
     #[dtype(is = i32)]
     pub soffset: ValueId,
     pub aux: CachePolicy,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
     pub res: Ty,
 }

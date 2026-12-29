@@ -13,9 +13,9 @@ pub struct CommSizeOp {
 }
 
 impl<'a> IRParse<'a> for CommSizeOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let [comm] = parse_operands(p, ssa, 1)?[..] else { return p.err("operand count") };
-        let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        let attrs = p.opt_dict()?;
         p.expect(":")?;
         let (retval, size) = parse_results(p)?;
         Ok(CommSizeOp { comm, retval, size, attrs })
@@ -23,8 +23,8 @@ impl<'a> IRParse<'a> for CommSizeOp {
 }
 
 impl IRPrint for CommSizeOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ops: Vec<String> = [self.comm].iter().map(|&v| p.value(v)).collect();
-        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(&self.attrs, &[]), "", print_results(ssa, &self.retval, self.size))
+        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]), "", print_results(ssa, &self.retval, self.size))
     }
 }

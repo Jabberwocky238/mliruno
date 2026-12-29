@@ -25,15 +25,15 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, enc_i, gpr_of, imm_i, name, phys, rd_of, rs1_of};
 use super::fixups::{CALL, JAL, RVC_JUMP, check_offset, dec_j, enc_j};
-use super::reg::{AnyReg, Gpr};
+use super::reg::{AnyReg, Gpr, Reg};
 use super::c_jal::CJal;
 use super::rvc::{self, L_J};
 use super::symbol::{Lo12, PcRel, Symbol};
-use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, Target};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +130,7 @@ impl Form {
     }
 
     /// 读 `rs` 或 `imm(rs)`
-    fn asm_base(ssa: &SsaCfg<'_>, p: &mut AsmCursor<'_>) -> Result<(Gpr, (Lo12, Option<ValueId>)), ParseError> {
+    fn asm_base(ssa: &StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(Gpr, (Lo12, Option<ValueId>)), ParseError> {
         if Self::at_offset(p) {
             let off = Lo12::asm_parse(ssa, p)?;
             p.expect("(")?;
@@ -142,7 +142,7 @@ impl Form {
         }
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let mut f = Fields { rd: Gpr::RA, ..Fields::default() };
         let base = match (self.kind, m) {
@@ -198,7 +198,8 @@ impl Form {
         };
         p.end_line()?;
         if let Some((rs, off)) = base {
-            f.rs1 = p.read_reg(ssa, rs.unit(), rs.into());
+            let ty = rs.ty(ssa.cfg().interners());
+            f.rs1 = p.read_reg(ssa, rs.unit(), ty);
             (f.offset, f.pair) = off;
         }
         if self.links() {
@@ -209,7 +210,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         // rd 为 ra 时省略（偏移是 `%lo` 符号时不省，同 llvm-mc）
         let rd = if !self.links() || (f.rd == Gpr::RA && matches!(f.offset, Lo12::Imm(_))) { String::new() } else { format!("{}, ", name(f.rd, self.op)?) };
         let base = |f: &Fields| -> Result<String, PrintError> {
@@ -266,7 +267,7 @@ impl Form {
         Ok(())
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let (mask, bits) = self.mask_bits();
         if self.pseudo() {
             return p.err("call / tail 读回机器码是 auipc + jalr / jr");
@@ -294,7 +295,8 @@ impl Form {
             f.target = PcRel::Offset(dec_j(w));
         } else {
             let rs = rs1_of(w);
-            f.rs1 = p.read_reg(ssa, rs.unit(), rs.into());
+            let ty = rs.ty(ssa.cfg().interners());
+            f.rs1 = p.read_reg(ssa, rs.unit(), ty);
             f.offset = Lo12::Imm(imm_i(w));
         }
         if self.links() {
@@ -304,7 +306,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (_, bits) = self.mask_bits();
         match self.kind {
             Kind::Call => {

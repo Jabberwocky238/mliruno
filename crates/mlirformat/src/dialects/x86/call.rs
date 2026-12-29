@@ -7,12 +7,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Ty, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, Ty, ValueId};
 
 use super::symbol::PcRel;
 use super::common::at_gpr;
 use super::sdm::{self, Arg, Args, Rel};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc};
 
 /// CALL：直接调用
 #[mlir::op(
@@ -38,7 +38,7 @@ impl crate::IRPrint for Call {
 }
 
 impl MCPrint for Call {
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let target = match &self.target {
             PcRel::Symbol(s) => Rel::Symbol(s.clone()),
             PcRel::Offset(o) => Rel::Offset(*o),
@@ -52,7 +52,7 @@ impl<'a> MCParse<'a> for Call {
     const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.call", "E8 cd o32 (D)", None));
 
     /// 由解码结果建：目标是已知位移
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let d = sdm::read_mc(p)?;
         match d.ops.as_slice() {
             [Arg::Rel(Rel::Offset(o))] => Ok(Self { target: PcRel::Offset(*o), ..Self::default() }),
@@ -64,7 +64,7 @@ impl<'a> MCParse<'a> for Call {
 impl<'a> AsmParse<'a> for Call {
     const MNEMONICS: &'static [&'static str] = &["call"];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         if p.word()? != "call" {
             return p.err(format!("不是 x86.call"));
         }
@@ -83,7 +83,7 @@ impl<'a> AsmParse<'a> for Call {
 }
 
 impl AsmPrint for Call {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(format!("call {}", self.target.asm()))
     }
 }

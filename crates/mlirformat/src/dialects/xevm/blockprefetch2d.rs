@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// 2D block prefetch
 #[mlir::op(
     "xevm.blockprefetch2d",
@@ -15,13 +17,13 @@ pub struct BlockPrefetch2dOp {
     pub x: ValueId,
     pub y: ValueId,
     #[attr(int = "i32")]
-    pub elem_size_in_bits: Attribute<'static>,
+    pub elem_size_in_bits: Attr,
     #[attr(int = "i32")]
-    pub tile_width: Attribute<'static>,
+    pub tile_width: Attr,
     #[attr(int = "i32")]
-    pub tile_height: Attribute<'static>,
+    pub tile_height: Attr,
     #[attr(int = "i32")]
-    pub v_blocks: Attribute<'static>,
+    pub v_blocks: Attr,
     #[attr(dialect = "xevm.load_cache_control")]
-    pub cache_control: Option<Attribute<'static>>,
+    pub cache_control: Option<Attr>,
 }

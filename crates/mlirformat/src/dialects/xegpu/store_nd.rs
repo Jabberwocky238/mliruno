@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// stores a n-D block register region back to memory
 #[mlir::op(
     "xegpu.store_nd",
@@ -13,12 +15,12 @@ pub struct StoreNdOp {
     #[dtype(is = index)]
     pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub const_offsets: Attribute<'static>,
+    pub const_offsets: Attr,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l1_hint: Option<Attribute<'static>>,
+    pub l1_hint: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l2_hint: Option<Attribute<'static>>,
+    pub l2_hint: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l3_hint: Option<Attribute<'static>>,
-    pub layout: Option<Attribute<'static>>,
+    pub l3_hint: Option<Attr>,
+    pub layout: Option<Attr>,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.ctlz",
     traits(Pure, SameOperandsAndResultType, I1Attr(is_zero_poison))
@@ -8,7 +10,7 @@ pub struct CountLeadingZerosOp {
     #[name = "in"]
     pub in_: ValueId,
     #[attr(int = "i1")]
-    pub is_zero_poison: Attribute<'static>,
+    pub is_zero_poison: Attr,
     pub res: Ty,
 }
 

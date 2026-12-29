@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::VLaneB;
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// INS（element）：第 `index` 道换成源的第 0 道（浮点标量就在那里）
 #[mlir::op(

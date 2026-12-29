@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.permlanex16.var",
     format = "attr-dict $old `,` $src0 `,` $src1 `,` $fi `,` $boundControl `:` functional-type(operands, $res)",
@@ -10,9 +12,9 @@ pub struct PermlaneX16VarOp {
     pub src0: ValueId,
     pub src1: ValueId,
     #[attr(int = "i1")]
-    pub fi: Attribute<'static>,
+    pub fi: Attr,
     #[name = "boundControl"]
     #[attr(int = "i1")]
-    pub bound_control: Attribute<'static>,
+    pub bound_control: Attr,
     pub res: Ty,
 }

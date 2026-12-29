@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.blocktag",
     format = "$tag attr-dict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct BlockTagOp {
     #[attr(dialect = "llvm.blocktag")]
-    pub tag: Attribute<'static>,
+    pub tag: Attr,
 }

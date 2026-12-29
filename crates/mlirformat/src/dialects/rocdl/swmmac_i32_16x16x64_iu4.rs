@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.swmmac.i32.16x16x64.iu4",
     format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type(operands, $res)",
@@ -8,15 +10,15 @@ use super::*;
 pub struct SwmmacI3216x16x64Iu4Op {
     #[name = "signA"]
     #[attr(default = "false")]
-    pub sign_a: Option<Attribute<'static>>,
+    pub sign_a: Option<Attr>,
     pub a: ValueId,
     #[name = "signB"]
     #[attr(default = "false")]
-    pub sign_b: Option<Attribute<'static>>,
+    pub sign_b: Option<Attr>,
     pub b: ValueId,
     pub c: ValueId,
     pub index: ValueId,
     #[attr(default = "false")]
-    pub clamp: Option<Attribute<'static>>,
+    pub clamp: Option<Attr>,
     pub res: Ty,
 }

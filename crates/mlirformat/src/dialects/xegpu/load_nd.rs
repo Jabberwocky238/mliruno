@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// loads a n-D block from memory (represented by TensorDesc)to registers (represented by vector)
 #[mlir::op(
     "xegpu.load_nd",
@@ -12,16 +14,16 @@ pub struct LoadNdOp {
     #[dtype(is = index)]
     pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub const_offsets: Attribute<'static>,
+    pub const_offsets: Attr,
     pub packed: bool,
     #[attr(dense = "i64")]
-    pub transpose: Option<Attribute<'static>>,
+    pub transpose: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l1_hint: Option<Attribute<'static>>,
+    pub l1_hint: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l2_hint: Option<Attribute<'static>>,
+    pub l2_hint: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l3_hint: Option<Attribute<'static>>,
-    pub layout: Option<Attribute<'static>>,
+    pub l3_hint: Option<Attr>,
+    pub layout: Option<Attr>,
     pub value: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.arithmetic_right_shift",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct ArithmeticRightShiftOp {
     pub input1: ValueId,
     pub input2: ValueId,
-    pub round: Attribute<'static>,
+    pub round: Attr,
     pub output: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert s2f6x2 to bf16x2
 #[mlir::op(
     "nvvm.convert.s2f6x2.to.bf16x2",
@@ -12,8 +14,8 @@ pub struct ConvertS2F6x2ToBF16x2Op {
     #[dtype(is = i16)]
     pub scale_factor: Option<ValueId>,
     #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attribute<'static>>,
+    pub sat: Option<Attr>,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     pub dst: Ty,
 }

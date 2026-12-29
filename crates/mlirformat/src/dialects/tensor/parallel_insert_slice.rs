@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tensor.parallel_insert_slice",
     format = "$source `into` $dest `` index_list($offsets, $static_offsets) index_list($sizes, $static_sizes) index_list($strides, $static_strides) attr-dict `:` type($source) `into` type($dest)",
@@ -16,9 +18,9 @@ pub struct ParallelInsertSliceOp {
     #[dtype(is = index)]
     pub strides: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_offsets: Attribute<'static>,
+    pub static_offsets: Attr,
     #[attr(dense = "i64")]
-    pub static_sizes: Attribute<'static>,
+    pub static_sizes: Attr,
     #[attr(dense = "i64")]
-    pub static_strides: Attribute<'static>,
+    pub static_strides: Attr,
 }

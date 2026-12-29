@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scaled convert two bf16to two fp8, updating packed vector
 #[mlir::op(
     "rocdl.cvt.scalef32.pk.fp8.bf16",
@@ -16,6 +18,6 @@ pub struct CvtScaleF32PkFp8Bf16Op {
     pub scale: ValueId,
     #[name = "dstLoHiSel"]
     #[attr(int = "i1")]
-    pub dst_lo_hi_sel: Attribute<'static>,
+    pub dst_lo_hi_sel: Attr,
     pub res: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Base class for ROCDL tensor load/store to/from LDS.
 #[mlir::op(
     "rocdl.tensor.store.from.lds",
@@ -17,7 +19,7 @@ pub struct TensorStoreFromLDSOp {
     pub dgroup4: ValueId,
     #[name = "cachePolicy"]
     pub cache_policy: CachePolicy,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
 }

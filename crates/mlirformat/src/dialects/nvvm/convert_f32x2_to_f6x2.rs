@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert a pair of float inputs to f6x2
 #[mlir::op(
     "nvvm.convert.f32x2.to.f6x2",
@@ -12,7 +14,7 @@ pub struct ConvertF32x2ToF6x2Op {
     #[dtype(is = f32)]
     pub b: ValueId,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     #[name = "dstTy"]
     #[attr]
     pub dst_ty: Ty,

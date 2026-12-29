@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Creates a constant shape or extent tensor
 ///
 /// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
@@ -8,7 +10,7 @@ use super::*;
     traits(Pure, ConstantLike, AnyAttrOf<(IndexElementsAttr,)>(shape), AnyTypeOf<Shape_ShapeOrExtentTensorType>(result))
 )]
 pub struct ConstShapeOp {
-    pub shape: Attribute<'static>,
+    pub shape: Attr,
     pub result: Ty,
 }
 

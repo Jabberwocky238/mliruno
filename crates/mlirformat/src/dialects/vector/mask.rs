@@ -16,7 +16,7 @@ pub struct MaskOp {
 }
 
 impl<'a> IRParse<'a> for MaskOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = MaskOp { mask: p.value(ssa)?, ..Default::default() };
         if p.eat(",") {
             op.passthru.push(p.value(ssa)?);
@@ -35,7 +35,7 @@ impl<'a> IRParse<'a> for MaskOp {
             }
             _ => p.close_region(ssa, op.mask_region, "vector.yield"),
         }
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         p.expect(":")?;
         let mask_ty = p.ty()?;
         if p.eat("->") {
@@ -51,7 +51,7 @@ impl<'a> IRParse<'a> for MaskOp {
 }
 
 impl IRPrint for MaskOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}", p.value(self.mask));
         for v in &self.passthru {
             out.push_str(&format!(", {}", p.value(*v)));
@@ -61,10 +61,10 @@ impl IRPrint for MaskOp {
             out.push_str(&p.op_inline(ctx, ssa, o));
         }
         out.push_str(" }");
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
-        out.push_str(&format!(" : {}", ssa.value(self.mask).ty()));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&format!(" : {}", Printer::type_text(ssa.cfg().interners(), ssa.value(self.mask).ty())));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
+            out.push_str(&format!(" -> {}", Printer::types_text(ssa.cfg().interners(), self.results.iter().copied())));
         }
         out
     }

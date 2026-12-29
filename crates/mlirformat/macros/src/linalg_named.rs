@@ -2,7 +2,7 @@
 //!
 //! 命名 op（matmul、fill、copy、conv、pooling ..）的文本只写 `ins(..) outs(..)`，函数体按定义与元素类型造出。
 //! 这只是 linalg 的特殊情况，不扩展标准 `#[mlir::op]`：本宏把空结构体展开成带 `#[mlir::op]` 的结构体
-//! （`from_op` / `state()` 由标准宏生成），再生成命名 op 的 `IRParse` / `IRPrint`。
+//! （`from_op` / `to_op` 由标准宏生成），再生成命名 op 的 `IRParse` / `IRPrint`。
 //!
 //! - `maps = ["(d0, d1, d2) -> (d0, d2)", ..]`：缺省 `indexing_maps`，编译期解析；打印时等于缺省值则省略。
 //! - `body = "add(arg2, mul(cast(arg0, arg2), cast(arg1, arg2)))"`：函数体，编译期翻译成 `RegionBuilder` 调用。
@@ -194,7 +194,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         .map(|i| match args.binds.iter().find(|b| b.0 == i) {
             Some((_, a, at)) => {
                 let v = if *a == "cast" { format_ident!("__cast_attr") } else { format_ident!("__prop_{}", a) };
-                quote!(#root::AffineExpr::Const(#root::dialects::linalg::dense_at(#v.as_ref(), #at)))
+                quote!(#root::AffineExpr::Const(#root::dialects::linalg::dense_at(ssa.cfg().interners(), #v, #at)))
             }
             None => quote!(#root::AffineExpr::Sym(#i)),
         })
@@ -203,16 +203,16 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     // 都没有（逐元素 op）为 `None`
     let parts_maps = if has_maps {
         let fallback = if defaults.is_empty() { quote!(::core::option::Option::None) } else { quote!(::core::option::Option::Some(#defaults_fn_ident())) };
-        quote!(self.indexing_maps.as_ref().and_then(#root::dialects::linalg::NamedParts::maps_of).or_else(|| #fallback))
+        quote!(self.indexing_maps.and_then(|a| #root::dialects::linalg::NamedParts::maps_of(ssa.cfg().interners(), a)).or_else(|| #fallback))
     } else if !memo.is_empty() {
         let binds = args.attrs.iter().map(|a| {
             let v = if *a == "cast" { format_ident!("__cast_attr") } else { format_ident!("__prop_{}", a) };
-            quote!(let #v = &self.#a;)
+            quote!(let #v = self.#a;)
         });
         quote!({
             #(#binds)*
             let __syms: ::std::vec::Vec<#root::AffineExpr> = ::std::vec![#(#sym_exprs),*];
-            #root::dialects::linalg::NamedParts::maps_of(&#root::dialects::linalg::memo_maps(&[#(#memo),*], &__syms))
+            #root::dialects::linalg::NamedParts::maps_of(ssa.cfg().interners(), #root::dialects::linalg::memo_maps(ssa.cfg().interners(), &[#(#memo),*], &__syms))
         })
     } else {
         quote!(::core::option::Option::None)
@@ -221,10 +221,11 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         quote!()
     } else {
         quote! {
-            if !__n.attrs.iter().any(|a| &*a.name == "linalg.memoized_indexing_maps") {
+            if !__n.attrs.iter().any(|a| ssa.cfg().interners().sym_str(a.0) == "linalg.memoized_indexing_maps") {
                 let __syms: ::std::vec::Vec<#root::AffineExpr> = ::std::vec![#(#sym_exprs),*];
-                __n.attrs.push(#root::NamedAttr::of("linalg.memoized_indexing_maps", #root::dialects::linalg::memo_maps(&[#(#memo),*], &__syms)));
-                #root::NamedAttr::sort_by_name(&mut __n.attrs);
+                let __maps = #root::dialects::linalg::memo_maps(ssa.cfg().interners(), &[#(#memo),*], &__syms);
+                __n.attrs.push((ssa.cfg().interners().sym("linalg.memoized_indexing_maps"), __maps));
+                #root::Printer::sort_by_name(ssa.cfg().interners(), &mut __n.attrs);
             }
         }
     };
@@ -249,7 +250,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let prop_names: Vec<String> = props.iter().map(Ident::to_string).collect();
     let maps_field = if has_maps {
         quote! {
-            pub indexing_maps: ::core::option::Option<#root::Attribute<'static>>,
+            pub indexing_maps: ::core::option::Option<#root::Attr>,
         }
     } else {
         quote!()
@@ -266,36 +267,36 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         quote!()
     };
     let maps_init = if args.maps_required {
-        quote!(indexing_maps: ::core::option::Option::Some(__n.maps.take().ok_or_else(|| #root::ParseError::new(p.pos(), ::std::format!("{}: needs indexing_maps", #name)))?),)
+        quote!(indexing_maps: ::core::option::Option::Some(__n.maps.ok_or_else(|| #root::ParseError::new(p.pos(), ::std::format!("{}: needs indexing_maps", #name)))?),)
     } else if has_maps {
-        quote!(indexing_maps: __n.maps.take().or_else(|| ::core::option::Option::Some(#root::dialects::linalg::maps_attr(&#defaults_fn()))),)
+        quote!(indexing_maps: __n.maps.or_else(|| ::core::option::Option::Some(#root::dialects::linalg::maps_attr(ssa.cfg().interners(), &#defaults_fn()))),)
     } else {
         quote!()
     };
     let maps_shown = if args.maps_required {
-        quote!(self.indexing_maps.as_ref())
+        quote!(self.indexing_maps)
     } else if has_maps {
-        quote!(self.indexing_maps.as_ref().filter(|m| !#root::dialects::linalg::is_default_maps(m, &#defaults_fn())))
+        quote!(self.indexing_maps.filter(|&m| !#root::dialects::linalg::is_default_maps(ssa.cfg().interners(), m, &#defaults_fn())))
     } else {
         quote!(::core::option::Option::None)
     };
     let unsigned = if prop_names.iter().any(|n| n == "cast") {
-        quote!(let __unsigned = ::core::matches!(&__cast_attr, ::core::option::Option::Some(a) if ::std::format!("{a}").contains("cast_unsigned"));)
+        quote!(let __unsigned = __cast_attr.is_some_and(|a| #root::Printer::attr_text(ssa.cfg().interners(), a).contains("cast_unsigned"));)
     } else {
         quote!(let __unsigned = false;)
     };
     let prop_takes = props.iter().map(|p| {
         let n = p.to_string();
         if n == "cast" {
-            quote!(let __cast_attr = __n.take(#n);)
+            quote!(let __cast_attr = __n.take(ssa.cfg().interners(), #n);)
         } else {
             let v = format_ident!("__prop_{}", p);
-            quote!(let #v = __n.take(#n);)
+            quote!(let #v = __n.take(ssa.cfg().interners(), #n);)
         }
     });
     let prop_inits = props.iter().map(|p| {
         if *p == "cast" {
-            quote!(#p: __cast_attr.clone(),)
+            quote!(#p: __cast_attr,)
         } else {
             let v = format_ident!("__prop_{}", p);
             quote!(#p: #v,)
@@ -304,8 +305,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let prop_prints = props.iter().map(|p| {
         let n = p.to_string();
         quote! {
-            if let ::core::option::Option::Some(a) = &self.#p {
-                __props.push(#root::NamedAttr::of(#n, a.clone()));
+            if let ::core::option::Option::Some(a) = self.#p {
+                __props.push((ssa.cfg().interners().sym(#n), a));
             }
         }
     });
@@ -330,7 +331,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             pub outputs: ::std::vec::Vec<#root::ValueId>,
             #maps_field
             #(
-                pub #props: ::core::option::Option<#root::Attribute<'static>>,
+                pub #props: ::core::option::Option<#root::Attr>,
             )*
             #[region]
             pub region: #root::RegionId,
@@ -340,7 +341,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         #defaults_def
 
         impl<'a> #root::IRParse<'a> for #ident {
-            fn ir_parse(ctx: &#root::Context, ssa: &mut #root::SsaCfg<'a>, p: &mut #root::Cursor<'_, 'a>) -> ::core::result::Result<Self, #root::ParseError> {
+            fn ir_parse(ctx: &#root::Context, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::Cursor<'_, 'a>) -> ::core::result::Result<Self, #root::ParseError> {
                 let _ = ctx;
                 let mut __n = #root::dialects::linalg::parse_named(p, ssa)?;
                 #(#prop_takes)*
@@ -367,7 +368,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         }
 
         impl #root::dialects::linalg::NamedStructured for #ident {
-            fn parts(&self, _: &#root::SsaCfg<'_>) -> #root::dialects::linalg::NamedParts<'_> {
+            fn parts(&self, ssa: &#root::StaticSingleAssignment<'_>) -> #root::dialects::linalg::NamedParts<'_> {
                 #root::dialects::linalg::NamedParts {
                     inputs: &self.inputs,
                     outputs: &self.outputs,
@@ -379,9 +380,9 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         }
 
         impl #root::IRPrint for #ident {
-            fn ir_print(&self, ctx: &#root::Context, ssa: &#root::SsaCfg<'_>, p: &#root::Printer<'_>) -> ::std::string::String {
+            fn ir_print(&self, ctx: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, p: &#root::Printer<'_>) -> ::std::string::String {
                 let _ = ctx;
-                let mut __props: ::std::vec::Vec<#root::NamedAttr<'static>> = ::std::vec::Vec::new();
+                let mut __props: ::std::vec::Vec<(#root::Sym, #root::Attr)> = ::std::vec::Vec::new();
                 #(#prop_prints)*
                 #root::dialects::linalg::print_named(p, ssa, #maps_shown, &__props, &self.attrs, &self.inputs, &self.outputs, &self.result_tensors)
             }

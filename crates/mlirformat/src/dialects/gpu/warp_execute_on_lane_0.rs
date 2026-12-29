@@ -12,14 +12,14 @@ pub struct WarpExecuteOnLane0Op {
     pub laneid: ValueId,
     pub args: Vec<ValueId>,
     #[attr(int = "i64")]
-    pub warp_size: Attribute<'static>,
+    pub warp_size: Attr,
     #[name = "warpRegion"]
     pub warp_region: RegionId,
     pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut f = WarpExecuteOnLane0Op::default();
         p.expect("(")?;
         f.laneid = p.value(ssa)?;
@@ -28,7 +28,7 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
         p.expect("[")?;
         let size: i64 = p.number()?;
         p.expect("]")?;
-        f.warp_size = Attribute::of_int(size as i128, Type::int(64));
+        f.warp_size = Body::int_attr(ssa.cfg().interners(), size, Ty::I64);
         if p.eat_kw("args") {
             p.expect("(")?;
             f.args = p.values(ssa)?;
@@ -47,23 +47,24 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
         }
         f.warp_region = p.region(ctx, ssa)?;
         p.close_region(ssa, f.warp_region, "gpu.yield");
-        f.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        f.attrs = p.opt_dict()?;
         Ok(f)
     }
 }
 
 impl IRPrint for WarpExecuteOnLane0Op {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let size = match &self.warp_size {
-            a @ Attribute::Int { .. } => format!("{}", a.clone().untyped()),
-            a => format!("{a}"),
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let size = match itn.attr_data(self.warp_size) {
+            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(itn, self.warp_size),
+            _ => Printer::attr_text(itn, self.warp_size),
         };
         let mut out = format!("({})[{size}]", p.value(self.laneid));
         if !self.args.is_empty() {
-            out.push_str(&format!(" args({} : {})", p.values(&self.args), crate::Printer::types_text(ssa.interners(), self.args.iter().map(|v| ssa.value(*v).ty_id()))));
+            out.push_str(&format!(" args({} : {})", p.values(&self.args), Printer::types_text(itn, self.args.iter().map(|v| ssa.value(*v).ty()))));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
+            out.push_str(&format!(" -> ({})", Printer::types_text(itn, self.results.iter().copied())));
         }
         out.push(' ');
         if self.results.is_empty() {
@@ -71,7 +72,7 @@ impl IRPrint for WarpExecuteOnLane0Op {
         } else {
             out.push_str(&p.region(ctx, ssa, self.warp_region, true));
         }
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
         out
     }
 }

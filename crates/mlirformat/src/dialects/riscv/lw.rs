@@ -4,16 +4,15 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::c_lw::CLw;
 use super::c_lwsp::CLwsp;
-use super::cimm::CImm;
 use super::rvc::Rvc;
 use super::ldst::{Fields, Form};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ImmIn, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// LW：取字，符号扩展
 #[mlir::op(
@@ -53,13 +52,13 @@ impl Lw {
 impl<'a> AsmParse<'a> for Lw {
     const MNEMONICS: &'static [&'static str] = &["lw"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
     }
 }
 
 impl AsmPrint for Lw {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa, p)
     }
 }
@@ -67,18 +66,18 @@ impl AsmPrint for Lw {
 impl<'a> MCParse<'a> for Lw {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
     }
 }
 
 impl MCPrint for Lw {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let mut c = Rvc::new(ctx, ssa, out);
         if let Lo12::Imm(v) = self.offset {
             let (rs1, imm) = (self.rs1, v);
-            if c.put(CLw { rs1, rd: self.rd.into(), imm: CImm(imm), ..Default::default() })
-                || (c.is(rs1, Gpr::SP) && c.put(CLwsp { rs1, rd: self.rd.into(), imm: CImm(imm), ..Default::default() }))
+            if c.put(CLw { rs1, rd: self.rd.into(), imm: ImmIn(imm), ..Default::default() })
+                || (c.is(rs1, Gpr::SP) && c.put(CLwsp { rs1, rd: self.rd.into(), imm: ImmIn(imm), ..Default::default() }))
             {
                 return Ok(());
             }
@@ -122,7 +121,7 @@ mod tests {
 impl crate::MemAccess for Lw {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![FORM.access(self.rs1, &self.offset)])
     }
 }

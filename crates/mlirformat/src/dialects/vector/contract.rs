@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Extended, NamedAttr, Str};
+use mlircontext::Attr;
 
 /// `vector.contract {indexing_maps = [..], iterator_types = ["parallel", ..], kind = #vector.kind<add>} %lhs, %rhs, %acc {attrs}
 ///  : vector<..>, vector<..> into t`
@@ -15,59 +15,55 @@ pub struct ContractionOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     pub acc: ValueId,
-    pub indexing_maps: Attribute<'static>,
-    pub iterator_types: Attribute<'static>,
+    pub indexing_maps: Attr,
+    pub iterator_types: Attr,
     #[attr(dialect = "vector.kind", default = "<add>")]
-    pub kind: Option<Attribute<'static>>,
+    pub kind: Option<Attr>,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attribute<'static>>,
+    pub fastmath: Option<Attr>,
     pub result: Ty,
 }
 
 /// 开头字典里的属性名（MLIR 的 `getTraitAttrNames`）
 const TRAIT: [&str; 4] = ["fastmath", "indexing_maps", "iterator_types", "kind"];
 
-fn default_kind() -> Attribute<'static> {
-    Attribute::dialect_with("vector.kind", "add")
-}
-
 impl<'a> IRParse<'a> for ContractionOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = ContractionOp::default();
-        let Attribute::Dict(head) = p.attr()? else { return p.err("vector.contract: expected an attribute dictionary") };
+        let itn = ssa.cfg().interners().clone();
+        let AttrData::Dict(head) = itn.attr_data(p.attr()?) else { return p.err("vector.contract: expected an attribute dictionary") };
         let mut iters = None;
-        for a in head {
-            let a = a.into_static();
-            match (&*a.name, a.value) {
-                ("indexing_maps", Some(v)) => op.indexing_maps = v,
+        for &(name, value) in head {
+            // 只写名字的算没给值
+            let given = Some(value).filter(|v| *v != Attr::UNIT);
+            match (itn.sym_str(name), itn.attr_data(value)) {
+                ("indexing_maps", _) if given.is_some() => op.indexing_maps = value,
                 // 旧写法的字符串，转成 `#vector.iterator_type<..>`
-                ("iterator_types", Some(Attribute::Array(xs))) => {
-                    let names: Option<Vec<Attribute<'static>>> = xs
-                        .into_iter()
-                        .map(|x| match x {
-                            Attribute::Str { lit, ty: None } => Some(Attribute::Extended { ext: Box::new(Extended { name: Str::from("vector.iterator_type"), body: Some(Str::from(format!("<{lit}>"))), params: Vec::new() }), ty: None }),
-                            x @ Attribute::Extended { .. } => Some(x),
+                ("iterator_types", AttrData::Array(xs)) => {
+                    let names: Option<Box<[Attr]>> = xs
+                        .iter()
+                        .map(|&x| match itn.attr_data(x) {
+                            AttrData::Str { text, ty: None } => Some(Body::attr(&itn, "vector.iterator_type", &format!("<{}>", itn.sym_str(*text)))),
+                            AttrData::Extended { .. } => Some(x),
                             _ => None,
                         })
                         .collect();
-                    iters = names.map(Attribute::Array);
+                    iters = names.map(|xs| itn.attr(AttrData::Array(xs)));
                 }
-                ("kind", v) => op.kind = v,
-                ("fastmath", v) => op.fastmath = v,
-                (name, value) => op.attrs.push(NamedAttr { name: Str::from(String::from(name)), value }),
+                ("kind", _) => op.kind = given,
+                ("fastmath", _) => op.fastmath = given,
+                _ => op.attrs.push((name, value)),
             }
         }
         let Some(iters) = iters else { return p.err("expected iterator_types array attribute") };
         op.iterator_types = iters;
-        if op.kind.is_none() {
-            op.kind = Some(default_kind());
-        }
+        op.kind = op.kind.or_else(|| Some(Body::attr(&itn, "vector.kind", "<add>")));
         op.lhs = p.value(ssa)?;
         p.expect(",")?;
         op.rhs = p.value(ssa)?;
         p.expect(",")?;
         op.acc = p.value(ssa)?;
-        op.attrs.extend(p.opt_dict()?.into_iter().map(IntoStatic::into_static));
+        op.attrs.extend(p.opt_dict()?);
         p.expect(":")?;
         // MLIR 读一列类型，取前两个
         let types = p.types()?;
@@ -83,25 +79,32 @@ impl<'a> IRParse<'a> for ContractionOp {
 }
 
 impl IRPrint for ContractionOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
         let mut head = Vec::new();
-        if let Some(f) = &self.fastmath
-            && f.case_of("arith.fastmath") != Some("none")
+        if let Some(f) = self.fastmath
+            && Body::of(itn, f, "arith.fastmath") != Some("<none>")
         {
-            head.push(format!("fastmath = {f}"));
+            head.push(format!("fastmath = {}", Printer::attr_text(itn, f)));
         }
-        head.push(format!("indexing_maps = {}", self.indexing_maps));
-        let iters: Vec<String> = match &self.iterator_types {
-            Attribute::Array(xs) => xs.iter().map(|x| x.case_of("vector.iterator_type").map_or_else(|| format!("{x}"), |c| format!("\"{c}\""))).collect(),
-            a => vec![format!("{a}")],
+        head.push(format!("indexing_maps = {}", Printer::attr_text(itn, self.indexing_maps)));
+        let iters: Vec<String> = match itn.attr_data(self.iterator_types) {
+            AttrData::Array(xs) => xs
+                .iter()
+                .map(|&x| {
+                    let case = Body::of(itn, x, "vector.iterator_type").and_then(|b| b.strip_prefix('<')?.strip_suffix('>'));
+                    case.map_or_else(|| Printer::attr_text(itn, x), |c| format!("\"{c}\""))
+                })
+                .collect(),
+            _ => vec![Printer::attr_text(itn, self.iterator_types)],
         };
         head.push(format!("iterator_types = [{}]", iters.join(", ")));
-        if let Some(k) = &self.kind {
-            head.push(format!("kind = {k}"));
+        if let Some(k) = self.kind {
+            head.push(format!("kind = {}", Printer::attr_text(itn, k)));
         }
         let mut out = format!(" {{{}}} {}, {}, {}", head.join(", "), p.value(self.lhs), p.value(self.rhs), p.value(self.acc));
-        out.push_str(&p.attr_dict(&self.attrs, &TRAIT));
-        out.push_str(&format!(" : {}, {} into {}", ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty(), ssa.interners().legacy_type(self.result)));
+        out.push_str(&p.attr_dict(itn, &self.attrs, &TRAIT));
+        out.push_str(&format!(" : {} into {}", Printer::types_text(itn, [ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty()]), Printer::type_text(itn, self.result)));
         out
     }
 }

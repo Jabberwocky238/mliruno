@@ -12,9 +12,9 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// 调用帧信息
 #[mlir::op(
@@ -54,13 +54,13 @@ fn reg_name(r: u16) -> String {
 impl<'a> AsmParse<'a> for Cfi {
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("`.cfi_*` 指令不读成 op")
     }
 }
 
 impl AsmPrint for Cfi {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(match self.kind {
             Self::DEF_CFA_OFFSET => format!(".cfi_def_cfa_offset {}", self.offset),
             Self::DEF_CFA => format!(".cfi_def_cfa {}, {}", reg_name(self.reg), self.offset),
@@ -74,14 +74,14 @@ impl<'a> MCParse<'a> for Cfi {
     /// 机器码里没有它
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("x86.cfi 没有编码")
     }
 }
 
 impl MCPrint for Cfi {
     /// 0 字节：位置由 [`McOut::op_offsets`] 给出
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _out: &mut McOut) -> Result<(), PrintError> {
         Ok(())
     }
 }

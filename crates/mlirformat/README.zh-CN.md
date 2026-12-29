@@ -2,19 +2,40 @@
 
 [English](README.md) | 中文
 
-mliruno 的格式层，依赖 `mlircontext` 与 `moremath`。
+mliruno 的格式层，依赖 `mlircontext`。
 
-- `SsaCfg`：整个编译器的基础，所有分析与变换都基于它（op、region、block、value、类型、属性）。
+- IR 本身（`ControlFlowGraph`、`StaticSingleAssignment`、`DominatorTree`，驻留的 `Ty` / `Attr`）来自 `mlircontext`；
+  `Dialects::parse` 返回 `ControlFlowGraph`。
 - 六个读写 trait 与三个聚合 trait：
   - `IRParse` / `IRPrint`（聚合 `IR`）：IR 文字；
   - `AsmParse` / `AsmPrint`（聚合 `Asm`）：汇编；
   - `MCParse` / `MCPrint`（聚合 `MC`）：机器码。
 - 方言注册：`Dialect` trait 与运行时 `register_op::<T>()`；整段读写 `parse_asm` / `print_asm` / `parse_mc` / `print_mc`
   经稠密编号、助记符表与机器码判定表查找。
-- 校验：约束写在 op 定义的 `traits(..)` 里（名字与报错文字同 ODS），由 `IRVerify` 检查，只在需要时调用。
+- 校验：约束写在 op 定义的 `traits(..)` / `verify(..)` 里（名字与报错文字同 ODS），由 `IRVerify` 检查，只在需要时调用。
+  见[约束](#约束)。
 - 访存行为也在那里声明（`Reads`、`Writes`、`Allocates` 等），是别名分析的唯一来源。
 - 全部方言都在这里：`mlirformat::dialects::<方言>::<Op>`，一个方言一个文件夹、一个 op 一个文件。
   上游方言（builtin、func、arith、gpu、linalg 等）用 `#[mlir::op]` 定义；aarch64、riscv 的机器指令手写，
-  x86 的大多由 `scripts/x86/gen_simd.py` 生成。
+  x86 也是每条指令一个结构体。
 
 x86、aarch64、riscv 的方言由特性 `dialect-x86`、`dialect-aarch64`、`dialect-riscv` 开关，缺省都不开。
+
+## 约束
+
+每条规则只属于下面两个文件夹之一，一类一个文件：
+
+| 写在 | 文件夹 | 实现 | 凭什么判断 |
+|---|---|---|---|
+| `traits(..)` | `src/traits/` | `TypeConstraint`、`AttrConstraint`、`Constraint`、`MemAccess` | op 自己的字段与类型，拿不到 IR |
+| `verify(..)` | `src/verifys/` | `ContextConstraint` | IR 上下文：父 op、目标块、region、操作数由谁定义 |
+
+- `src/traits/`
+  - 类型：`type_constraint`（trait、`AnyTypeOf`）、`integer`、`float`、`complex`、`like`、`shaped`、`vector`、`tensor`、`memref`、`llvm`、`transform`
+  - 属性：`attr_constraint`（trait、`ConfinedAttr`、`AnyAttrOf`）、`attr_scalar`、`attr_array`、`attr_predicate`
+  - 整个 op：`op_types`（`SameOperandsAndResultType` 等）、`type_match`（`AllTypesMatch`、`TypesMatchWith`）、`index_count`、`slice`、`reshape`
+  - 访存：`mem_access`（`Reads`、`Writes`、`Allocates` 等），是给别名分析的声明，不是检查
+- `src/verifys/`：`branch`、`segments`，以及报错类型 `verify_msg`。
+  `AttrSizedOperandSegments` / `AttrSizedResultSegments` 按 ODS 写在 `traits(..)` 里，但要看 op 本身，所以放在这里。
+
+类型约束一律写在 `traits(..)`。只一个方言用的规则放该方言的 `constraints.rs`。

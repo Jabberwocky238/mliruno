@@ -21,7 +21,7 @@ impl ExpressionOp {
 }
 
 impl<'a> IRParse<'a> for ExpressionOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.ws();
         // 先只读名字（遮蔽要用），再回去按作用域读值
         let start = p.pos();
@@ -59,19 +59,20 @@ impl<'a> IRParse<'a> for ExpressionOp {
 impl IRPrint for ExpressionOp {
     const SHADOW_ARGS: Option<crate::ShadowArgsFn<Self>> = Some(Self::shadow_args);
 
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
         out.push_str(&p.values(&self.defs));
         // 同上游 print：不写 noinline
-        let inputs: Vec<String> = self.defs.iter().map(|&v| format!("{}", ssa.value(v).ty())).collect();
-        out.push_str(&format!(" : ({}) -> {} ", inputs.join(", "), ssa.interners().legacy_type(self.result)));
+        let itn = ssa.cfg().interners();
+        let inputs = Printer::types_text(itn, self.defs.iter().map(|&v| ssa.value(v).ty()));
+        out.push_str(&format!(" : ({inputs}) -> {} ", Printer::type_text(itn, self.result)));
         out.push_str(&p.region(ctx, ssa, self.region, !self.unique_defs()));
         out
     }
 }
 
 impl ExpressionOp {
-    fn shadow_args(&self, _: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
+    fn shadow_args(&self, _: &StaticSingleAssignment<'_>, region: usize) -> Vec<ValueId> {
         if region == 0 && self.unique_defs() { self.defs.clone() } else { Vec::new() }
     }
 }

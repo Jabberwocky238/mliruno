@@ -5,13 +5,13 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::reg::Gpr;
 use super::sdm::{self, Track};
 use super::common::name;
 use super::stack::{SP, args, asm_reg, check_rsp, decoded_reg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg, SdmSrc};
 
 /// POP：出栈
 #[mlir::op(
@@ -43,14 +43,15 @@ const OP: &str = "x86.pop";
 
 impl Pop {
     /// 目的寄存器（并核对进来的 rsp）
-    fn reg(&self, ssa: &SsaCfg<'_>) -> Result<Gpr, PrintError> {
+    fn reg(&self, ssa: &StaticSingleAssignment<'_>) -> Result<Gpr, PrintError> {
         check_rsp(ssa, self.rsp, OP)?;
         Ok(self.rd)
     }
 
     /// 读到寄存器 `r` 之后：读 rsp、登记写入
-    fn read<'a>(r: Gpr, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Self {
-        let rsp = p.read_reg(ssa, SP.unit(), SP.into());
+    fn read<'a>(r: Gpr, ssa: &mut StaticSingleAssignment<'_>, p: &mut impl Track) -> Self {
+        let ty = SP.ty(ssa.cfg().interners());
+        let rsp = p.read_reg(ssa, SP.unit(), ty);
         p.def_reg(Some(r.unit()));
         p.def_reg(Some(SP.unit()));
         Self { rsp, rd: r, sp: SP, ..Self::default() }
@@ -58,7 +59,7 @@ impl Pop {
 }
 
 impl MCPrint for Pop {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         sdm::write_mc(&args(self.reg(ssa)?, OP)?, out)
     }
 }
@@ -67,7 +68,7 @@ impl<'a> MCParse<'a> for Pop {
     const MATCH: &'static [(u64, u64)] = &[];
     const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.pop", "64: 58+rd (O)", None));
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let d = sdm::read_mc(p)?;
         let r = decoded_reg(&d, p, OP, true)?;
         Ok(Self::read(r, ssa, p))
@@ -77,14 +78,14 @@ impl<'a> MCParse<'a> for Pop {
 impl<'a> AsmParse<'a> for Pop {
     const MNEMONICS: &'static [&'static str] = &["pop"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let r = asm_reg(p, "pop", true)?;
         Ok(Self::read(r, ssa, p))
     }
 }
 
 impl AsmPrint for Pop {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(format!("pop {}", name(self.reg(ssa)?, OP)?))
     }
 }
@@ -113,7 +114,7 @@ mod tests {
 impl crate::MemAccess for Pop {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: 0, ..crate::Access::read(self.rsp, crate::AccessSize::Fixed(Some(8))) }])
     }
 }

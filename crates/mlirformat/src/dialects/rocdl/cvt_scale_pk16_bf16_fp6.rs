@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scales 16 fp6 and converts them to 16 bf16.
 #[mlir::op(
     "rocdl.cvt.scale.pk16.bf16.fp6",
@@ -13,6 +15,6 @@ pub struct CvtPkScalePk16Bf16Fp6Op {
     pub scale: ValueId,
     #[name = "scaleSel"]
     #[attr(int = "i32")]
-    pub scale_sel: Attribute<'static>,
+    pub scale_sel: Attr,
     pub res: Ty,
 }

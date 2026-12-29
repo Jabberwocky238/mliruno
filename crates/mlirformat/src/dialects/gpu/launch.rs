@@ -34,18 +34,17 @@ pub struct LaunchOp {
     #[dtype(is = i32)]
     pub dynamic_shared_memory_size: Vec<ValueId>,
     pub cooperative: bool,
-    pub module: Option<Attribute<'static>>,
-    pub function: Option<Attribute<'static>>,
+    pub module: Option<Attr>,
+    pub function: Option<Attr>,
     #[attr(int = "i64")]
-    pub workgroup_attributions: Option<Attribute<'static>>,
+    pub workgroup_attributions: Option<Attr>,
     pub body: RegionId,
     #[name = "asyncToken"]
     pub async_token: Option<Ty>,
 }
 
 /// `(%x, %y, %z) in (%sx = %a, %sy = %b, %sz = %c)`：入口块参数名（id、大小）与大小对应的 operand
-#[allow(clippy::type_complexity)]
-fn parse_assignment<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<([Str<'a>; 3], [Str<'a>; 3], [ValueId; 3]), ParseError> {
+fn parse_assignment(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>) -> Result<([Sym; 3], [Sym; 3], [ValueId; 3]), ParseError> {
     p.expect("(")?;
     let a = p.value_name()?;
     p.expect(",")?;
@@ -68,7 +67,7 @@ fn parse_assignment<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<
         values.push(v);
     }
     p.expect(")")?;
-    let [x, y, z]: [Str<'a>; 3] = sizes.try_into().map_err(|_| ParseError::new(p.pos(), "expected 3 sizes"))?;
+    let [x, y, z]: [Sym; 3] = sizes.try_into().map_err(|_| ParseError::new(p.pos(), "expected 3 sizes"))?;
     Ok(([a, b, c], [x, y, z], [values[0], values[1], values[2]]))
 }
 
@@ -79,7 +78,7 @@ fn print_assignment(p: &Printer<'_>, ids: &[ValueId], sizes: &[ValueId], operand
 }
 
 /// `workgroup(%a : t, ..)` / `private(..)`
-fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<Vec<EntryArg<'a>>, ParseError> {
+fn parse_attributions(p: &mut Cursor<'_, '_>, kw: &str) -> Result<Vec<EntryArg>, ParseError> {
     let mut args = Vec::new();
     if !p.eat_kw(kw) {
         return Ok(args);
@@ -101,28 +100,28 @@ fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<Vec<EntryA
     Ok(args)
 }
 
-fn print_attributions(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, args: &[ValueId]) -> String {
+fn print_attributions(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &str, args: &[ValueId]) -> String {
     if args.is_empty() {
         return String::new();
     }
-    let parts: Vec<String> = args.iter().map(|v| format!("{} : {}", p.value(*v), ssa.value(*v).ty())).collect();
+    let parts: Vec<String> = args.iter().map(|v| format!("{} : {}", p.value(*v), Printer::type_text(ssa.cfg().interners(), ssa.value(*v).ty()))).collect();
     format!(" {kw}({})", parts.join(", "))
 }
 
 /// `module(..)` / `function(..)`
-fn parse_wrapped(p: &mut Cursor<'_, '_>, kw: &str) -> Result<Option<Attribute<'static>>, ParseError> {
+fn parse_wrapped(p: &mut Cursor<'_, '_>, kw: &str) -> Result<Option<Attr>, ParseError> {
     if !p.eat_kw(kw) {
         return Ok(None);
     }
     p.expect("(")?;
-    let a = p.attr()?.into_static();
+    let a = p.attr()?;
     p.expect(")")?;
     Ok(Some(a))
 }
 
 impl<'a> IRParse<'a> for LaunchOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = crate::Cursor::fixed_type(ssa.interners(), "!gpu.async.token");
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let token = crate::Cursor::fixed_type(ssa.cfg().interners(), "!gpu.async.token");
         let mut f = LaunchOp::default();
         if p.eat_kw("async") {
             f.async_token = Some(token);
@@ -148,7 +147,7 @@ impl<'a> IRParse<'a> for LaunchOp {
         f.module = parse_wrapped(p, "module")?;
         f.function = parse_wrapped(p, "function")?;
         f.cooperative = p.eat_kw("cooperative");
-        let mut names: Vec<Str<'a>> = Vec::new();
+        let mut names: Vec<Sym> = Vec::new();
         names.extend(block_ids);
         names.extend(thread_ids);
         names.extend(grid_names);
@@ -158,20 +157,20 @@ impl<'a> IRParse<'a> for LaunchOp {
             names.extend(sizes);
             (f.cluster_size_x, f.cluster_size_y, f.cluster_size_z) = (vec![x], vec![y], vec![z]);
         }
-        let mut args: Vec<EntryArg<'a>> = names.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
+        let mut args: Vec<EntryArg> = names.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
         let workgroup = parse_attributions(p, "workgroup")?;
         let private = parse_attributions(p, "private")?;
-        f.workgroup_attributions = (!workgroup.is_empty()).then(|| Attribute::of_int((workgroup.len()) as i128, Type::int(64)));
+        f.workgroup_attributions = (!workgroup.is_empty()).then(|| Body::int_attr(ssa.cfg().interners(), workgroup.len() as i64, Ty::I64));
         args.extend(workgroup);
         args.extend(private);
         f.body = p.region_with_entry(ctx, ssa, args)?;
-        f.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        f.attrs = p.opt_dict()?;
         Ok(f)
     }
 }
 
 impl IRPrint for LaunchOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let cluster = self.cluster_size_x.len() == 1 && self.cluster_size_y.len() == 1 && self.cluster_size_z.len() == 1;
         let config = if cluster { 18 } else { 12 };
         let args: Vec<ValueId> = ssa.region(self.body).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
@@ -196,26 +195,23 @@ impl IRPrint for LaunchOp {
         if let Some(s) = self.dynamic_shared_memory_size.first() {
             out.push_str(&format!(" dynamic_shared_memory_size {}", p.value(*s)));
         }
-        if let Some(m) = &self.module {
-            out.push_str(&format!(" module({m})"));
+        if let Some(m) = self.module {
+            out.push_str(&format!(" module({})", Printer::attr_text(ssa.cfg().interners(), m)));
         }
-        if let Some(f) = &self.function {
-            out.push_str(&format!(" function({f})"));
+        if let Some(f) = self.function {
+            out.push_str(&format!(" function({})", Printer::attr_text(ssa.cfg().interners(), f)));
         }
         if self.cooperative {
             out.push_str(" cooperative");
         }
-        let workgroups = match &self.workgroup_attributions {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| v.try_into().ok()).unwrap_or(0),
-            _ => 0,
-        };
+        let workgroups = self.workgroup_attributions.and_then(|a| ssa.cfg().interners().attr_data(a).as_i64()).and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
         let extra = &args[config..];
         let (workgroup, private) = extra.split_at(workgroups.min(extra.len()));
         out.push_str(&print_attributions(p, ssa, "workgroup", workgroup));
         out.push_str(&print_attributions(p, ssa, "private", private));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.body, false));
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
         out
     }
 }

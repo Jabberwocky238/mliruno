@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.mbcnt.hi",
     format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)",
@@ -8,7 +10,7 @@ use super::*;
 pub struct MbcntHiOp {
     pub in0: ValueId,
     pub in1: ValueId,
-    pub arg_attrs: Option<Attribute<'static>>,
-    pub res_attrs: Option<Attribute<'static>>,
+    pub arg_attrs: Option<Attr>,
+    pub res_attrs: Option<Attr>,
     pub res: Ty,
 }

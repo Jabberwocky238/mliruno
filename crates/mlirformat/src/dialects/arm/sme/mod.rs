@@ -2,7 +2,7 @@
 //! 属性：`#arm.sme.layout<horizontal|vertical>`、`#arm.sme.kind<add|sub>`、`#arm.sme.type_size<byte|half|word|double>`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Interners, Ty, Type, TypeData, ValueId};
+use mlircontext::{Attr, Interners, Ty, TypeData, ValueId};
 
 #[allow(unused_imports)]
 use crate::mlir;

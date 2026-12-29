@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.smfmac.f32.16x16x64.bf8.fp8",
     format = "$a `,` $b `,` $c `,` $index `,` $cbsz `,` $abid attr-dict `:` functional-type(operands, $res)",
@@ -11,8 +13,8 @@ pub struct SmfmacF3216x16x64Bf8Fp8Op {
     pub c: ValueId,
     pub index: ValueId,
     #[attr(int = "i32")]
-    pub cbsz: Attribute<'static>,
+    pub cbsz: Attr,
     #[attr(int = "i32")]
-    pub abid: Attribute<'static>,
+    pub abid: Attr,
     pub res: Ty,
 }

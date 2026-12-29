@@ -2,12 +2,12 @@
 //! 注册哪些 op 由使用者负责：`MlProgramDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, Extended, FunctionType, Interners, IntoStatic, NamedAttr, RegionId, Str, Ty, Type, TypeData, ValueId};
+use mlircontext::{Context, Interners, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
+use crate::ir::{parse_args, parse_results, per_value, print_args, print_results};
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod constraints;
 #[cfg(test)]
@@ -40,7 +40,7 @@ impl MlProgramDialect {
 
 /// `!ml_program.token`
 fn token_type(itn: &Interners) -> Ty {
-    itn.ty(TypeData::Extended { name: itn.sym("ml_program.token"), body: None, params: Default::default() })
+    Body::ty(itn, "ml_program.token", "")
 }
 
 /// `custom<SymbolVisibility>`：必须写 `public` / `private` / `nested` 之一
@@ -55,7 +55,7 @@ fn parse_visibility(p: &mut Cursor<'_, '_>) -> Result<String, ParseError> {
 
 /// `custom<TokenOrdering>`：`ordering(() -> !ml_program.token)`、`ordering(%a, %b -> !ml_program.token)`；
 /// 返回 (消耗的令牌, 是否产出令牌)
-fn parse_ordering<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<(alloc::vec::Vec<ValueId>, Option<Ty>), ParseError> {
+fn parse_ordering<'a>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<(alloc::vec::Vec<ValueId>, Option<Ty>), ParseError> {
     if !p.eat_kw("ordering") {
         return Ok((alloc::vec::Vec::new(), None));
     }
@@ -67,7 +67,7 @@ fn parse_ordering<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<(a
         p.values(ssa)?
     };
     for &v in &consume {
-        let t = token_type(ssa.interners());
+        let t = token_type(ssa.cfg().interners());
         p.typed(ssa, v, t);
     }
     p.expect("->")?;

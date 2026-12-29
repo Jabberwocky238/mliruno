@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.blockaddress",
     format = "$block_addr attr-dict `:` qualified(type($res))",
@@ -8,6 +10,6 @@ use super::*;
 )]
 pub struct BlockAddressOp {
     #[attr(dialect = "llvm.blockaddress")]
-    pub block_addr: Attribute<'static>,
+    pub block_addr: Attr,
     pub res: Ty,
 }

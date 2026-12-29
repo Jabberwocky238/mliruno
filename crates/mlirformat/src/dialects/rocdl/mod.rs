@@ -1,10 +1,10 @@
 //! rocdl 方言（按上游 ROCDLOps.td 由 scripts/port/td_dialect.py 生成，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, Extended, IntoStatic, RegionId, Signedness, Slot, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Context, Interners, RegionId, Slot, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, PropValue, SsaCfg};
+use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, PropValue};
 use constraints::{ROCDL_AtomicBufferCachePolicyCompatAttr, ROCDL_Gfx12NonAtomicCachePolicyCompatAttr, ROCDL_I32PairStruct, ROCDL_NonAtomicBufferCachePolicyCompatAttr, ROCDL_PreGfx12CachePolicyCompatAttr, ROCDL_SchedGroupMaskAttr};
 
 #[mlir::dialect("rocdl")]
@@ -394,12 +394,13 @@ impl RocdlDialect {
 
 /// 缓存策略属性（MLIR 的 `custom<CachePolicy>`）：custom 形式写 32 位整数，或 `族<标志|..>`
 /// （`gfx942<sc0|nt>`，即 `#rocdl<gfx942_cache_policy sc0|nt>`）；缺省为 `0 : i32`。
-#[derive(Debug, Clone, PartialEq)]
-pub struct CachePolicy(pub Attribute<'static>);
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CachePolicy(pub Attr);
 
-impl Default for CachePolicy {
-    fn default() -> Self {
-        Self(Attribute::of_int(0, Type::Integer { signedness: Signedness::Signless, width: 32 }))
+impl CachePolicy {
+    /// 缺省：`0 : i32`
+    fn zero(itn: &Interners) -> Self {
+        Self(Body::int_attr(itn, 0, Ty::I32))
     }
 }
 
@@ -407,19 +408,19 @@ impl Default for CachePolicy {
 const CACHE_POLICY_FAMILIES: [(&str, &str); 4] = [("pre_gfx12", "pre_gfx12_cache_policy"), ("gfx942", "gfx942_cache_policy"), ("gfx12", "gfx12_cache_policy"), ("gfx12_atomic", "gfx12_atomic_cache_policy")];
 
 impl PropValue for CachePolicy {
-    fn from_attr(_: &mlircontext::Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
-        Ok(a.map_or_else(Self::default, |a| Self(a.clone().into_static())))
+    fn from_attr(itn: &Interners, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        Ok(a.map_or_else(|| Self::zero(itn), Self))
     }
 
-    fn to_attr(&self, _: &mlircontext::Interners, _: &Slot) -> Option<Attribute<'static>> {
-        Some(self.0.clone())
+    fn to_attr(&self, _: &Interners, _: &Slot) -> Option<Attr> {
+        Some(self.0)
     }
 
     fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
         p.ws();
         if p.peek().is_some_and(|c| c.is_ascii_digit()) {
             let n: u32 = p.number()?;
-            return Ok(Self(Attribute::of_int(n as i128, Type::Integer { signedness: Signedness::Signless, width: 32 })));
+            return Ok(Self(Body::int_attr(p.interners(), n.into(), Ty::I32)));
         }
         let family = p.ident()?;
         let Some((_, mnemonic)) = CACHE_POLICY_FAMILIES.iter().find(|(f, _)| *f == family) else {
@@ -432,32 +433,28 @@ impl PropValue for CachePolicy {
             flags.push_str(p.ident()?);
         }
         p.expect(">")?;
-        Ok(Self(Attribute::Extended { ext: Box::new(Extended { name: Str::from("rocdl"), body: Some(Str::from(format!("<{mnemonic} {flags}>"))), params: Vec::new() }), ty: None }))
+        Ok(Self(Body::attr(p.interners(), "rocdl", &format!("<{mnemonic} {flags}>"))))
     }
 
-    fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
-        match &self.0 {
-            a @ Attribute::Int { .. } => format!("{}", a.clone().untyped()),
-            Attribute::Extended { ext, ty: None } if &*ext.name == "rocdl" => {
-                let body = ext.body.as_deref().unwrap_or("");
-                let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
-                match inner.split_once(' ') {
-                    Some((m, flags)) => match CACHE_POLICY_FAMILIES.iter().find(|(_, x)| *x == m) {
-                        Some((f, _)) => format!("{f}<{flags}>"),
-                        None => format!("{}", self.0),
-                    },
-                    None => format!("{}", self.0),
-                }
-            }
-            a => format!("{a}"),
+    fn print(&self, itn: &Interners, _: &Slot) -> String {
+        let family = |body: &str| {
+            let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
+            let (m, flags) = inner.split_once(' ')?;
+            let (f, _) = CACHE_POLICY_FAMILIES.iter().find(|(_, x)| *x == m)?;
+            Some(format!("{f}<{flags}>"))
+        };
+        match itn.attr_data(self.0) {
+            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(itn, self.0),
+            AttrData::Extended { ty: None, .. } => Body::of(itn, self.0, "rocdl").and_then(family).unwrap_or_else(|| Printer::attr_text(itn, self.0)),
+            _ => Printer::attr_text(itn, self.0),
         }
     }
 
-    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         Self::default()
     }
 

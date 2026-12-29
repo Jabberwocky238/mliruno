@@ -5,7 +5,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::Attribute;
+use mlircontext::{Attr, AttrData};
 
 use crate::{AsmCursor, AsmValue, Cursor, McBits, ParseError, PrintError, PropValue};
 use mlircontext::Slot;
@@ -76,15 +76,15 @@ impl<const D: u8> McBits for Rm<D> {
 
 /// IR 里写编码（`[rm = 1]`）
 impl<const D: u8> PropValue for Rm<D> {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
         match a {
             None => Ok(Self(D)),
             Some(_) => <u8 as PropValue>::from_attr(itn, a, spec).ok().and_then(|v| Self::checked(i128::from(v))).ok_or(()),
         }
     }
 
-    fn to_attr(&self, _: &mlircontext::Interners, _: &Slot) -> Option<Attribute<'static>> {
-        Some(Attribute::bare_int(i64::from(self.0)))
+    fn to_attr(&self, itn: &mlircontext::Interners, _: &Slot) -> Option<Attr> {
+        Some(itn.attr(AttrData::int(i128::from(self.0), None)))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {

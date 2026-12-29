@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scales 8 bf8 and converts them to 8 bf16.
 #[mlir::op(
     "rocdl.cvt.scale.pk8.bf16.bf8",
@@ -13,6 +15,6 @@ pub struct CvtPkScalePk8Bf16Bf8Op {
     pub scale: ValueId,
     #[name = "scaleSel"]
     #[attr(int = "i32")]
-    pub scale_sel: Attribute<'static>,
+    pub scale_sel: Attr,
     pub res: Ty,
 }

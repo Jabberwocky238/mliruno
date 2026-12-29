@@ -509,13 +509,13 @@ impl Csr {
 
 /// 存 12 位编号
 impl crate::PropValue for Csr {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         let v = <u16 as crate::PropValue>::from_attr(itn, a, spec)?;
         if v < 4096 { Ok(Self(v)) } else { Err(()) }
     }
 
-    fn to_attr(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
-        Some(mlircontext::Attribute::bare_int(i64::from(self.0)))
+    fn to_attr(&self, itn: &mlircontext::Interners, _: &mlircontext::Slot) -> Option<mlircontext::Attr> {
+        Some(itn.attr(mlircontext::AttrData::int(i128::from(self.0), None)))
     }
 
     fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {

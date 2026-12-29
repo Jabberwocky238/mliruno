@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.global_id",
     asm_names = names,
@@ -8,14 +10,14 @@ use super::*;
 )]
 pub struct GlobalIdOp {
     #[attr(dialect = "gpu<dim")]
-    pub dimension: Attribute<'static>,
+    pub dimension: Attr,
     #[attr(int = "index")]
-    pub upper_bound: Option<Attribute<'static>>,
+    pub upper_bound: Option<Attr>,
     #[dtype(is = index)]
     pub result: Ty,
 }
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`、加维度（`%global_id_x`）
-fn names(op: &GlobalIdOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
-    index_names("gpu.global_id", &op.dimension)
+fn names(op: &GlobalIdOp, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+    index_names("gpu.global_id", ssa.cfg().interners(), op.dimension)
 }

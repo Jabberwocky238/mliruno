@@ -23,12 +23,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, asm_int, gpr_of, name, phys, rd_of, rs1_of};
 use super::csr::Csr;
-use super::reg::{Frm, Gpr};
-use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg};
+use super::reg::{Frm, Gpr, Reg};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError};
 
 /// 别名：助记符、固定的 CSR（`None` 时汇编里写）、写不写 rd（不写即 rd 为 `zero`）、写不写源（不写即 rs1 为 `zero`）
 #[derive(Debug, Clone, Copy)]
@@ -117,7 +117,7 @@ impl Form {
         }
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let (rd, csr, (rs1, uimm)) = if m == self.mnemonic {
             let rd = asm_gpr(p)?;
@@ -168,12 +168,17 @@ impl Form {
             (rd, csr, src)
         };
         p.end_line()?;
-        let v = if self.imm() { ValueId::default() } else { p.read_reg(ssa, rs1.unit(), rs1.into()) };
+        let v = if self.imm() {
+            ValueId::default()
+        } else {
+            let ty = rs1.ty(ssa.cfg().interners());
+            p.read_reg(ssa, rs1.unit(), ty)
+        };
         let frm = self.def(csr, rs1, uimm, rd, &mut |u| p.def_reg(u));
         Ok(Fields { rs1: v, uimm, rd, csr, frm })
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let rs1 = if self.imm() { Gpr::ZERO } else { gpr_of(ssa, f.rs1, self.op)? };
         let src = if self.imm() { format!("{}", f.uimm) } else { String::from(name(rs1, self.op)?) };
         let rd = name(f.rd, self.op)?;
@@ -195,7 +200,7 @@ impl Form {
         Ok(format!("{} {}", a.m, parts.join(", ")))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & MASK != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
@@ -203,12 +208,17 @@ impl Form {
         p.advance(4);
         let (rd, csr) = (rd_of(w), Csr((w >> 20) as u16));
         let (rs1, uimm) = (rs1_of(w), ((w >> 15) & 31) as u8);
-        let (v, uimm) = if self.imm() { (ValueId::default(), uimm) } else { (p.read_reg(ssa, rs1.unit(), rs1.into()), 0) };
+        let (v, uimm) = if self.imm() {
+            (ValueId::default(), uimm)
+        } else {
+            let ty = rs1.ty(ssa.cfg().interners());
+            (p.read_reg(ssa, rs1.unit(), ty), 0)
+        };
         let frm = self.def(csr, rs1, uimm, rd, &mut |u| p.def_reg(u));
         Ok(Fields { rs1: v, uimm, rd, csr, frm })
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let src = if self.imm() { u32::from(f.uimm) } else { phys(gpr_of(ssa, f.rs1, self.op)?, self.op)? };
         out.u32_le(self.bits() | u32::from(f.csr.0) << 20 | src << 15 | phys(f.rd, self.op)? << 7);
         Ok(())

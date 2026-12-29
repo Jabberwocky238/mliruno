@@ -4,9 +4,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Ty, TypeData};
+use mlircontext::{Interners, Ty};
 
-use crate::text::{parse_type, split_top};
+use crate::Body;
+use crate::cursor::split_top;
+use crate::parse_type;
 
 /// `!gpu.mma_matrix<..>`
 pub struct MmaMatrix {
@@ -19,11 +21,7 @@ pub struct MmaMatrix {
 impl MmaMatrix {
     /// 类型是 `!gpu.mma_matrix` 时读出来；写法不认识时为 `None`
     pub fn of(ty: Ty, itn: &Interners) -> Option<Self> {
-        let TypeData::Extended { name, body, .. } = itn.ty_data(ty) else { return None };
-        if itn.sym_str(*name) != "gpu.mma_matrix" {
-            return None;
-        }
-        let (head, op) = split_top(itn.sym_str((*body)?).strip_prefix('<')?.strip_suffix('>')?)?;
+        let (head, op) = split_top(Body::of_ty(itn, ty, "gpu.mma_matrix")?.strip_prefix('<')?.strip_suffix('>')?)?;
         let mut shape = Vec::new();
         let mut s = head.trim();
         loop {

@@ -1,7 +1,7 @@
-//! SsaCfg 冒烟测试：建 op、按类型取回、方言前缀索引、custom 形式经结构体读写。
+//! 冒烟测试：建 op、按类型取回、方言前缀索引、custom 形式经结构体读写。
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, Ty, ValueId};
-use mlirformat::{At, Cursor, Dialect, Dialects, IRParse, IRPrint, OpTable, ParseError, Printer, SsaCfg};
+use mlircontext::{At, Context, ControlFlowGraph, Interners, Op, Operation, StaticSingleAssignment, Ty, ValueId};
+use mlirformat::{Cursor, Dialect, Dialects, IRParse, IRPrint, OpTable, ParseError, Printer};
 
 /// `test.add %a, %b : t`
 #[derive(Debug, Default)]
@@ -11,24 +11,24 @@ struct AddOp {
     ty: Ty,
 }
 
-impl<'a> Op<'a> for AddOp {
+impl Op for AddOp {
     const NAME: &str = "add";
     const DIALECT: &str = "test";
 
-    fn state(&self, _: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().operand(self.lhs).operand(self.rhs).result_ty(self.ty)
+    fn to_op(&self, itn: &Interners) -> Operation {
+        Operation::new(itn.sym("test.add")).with_operand(self.lhs).with_operand(self.rhs).with_result(self.ty)
     }
 
-    fn from_op(op: &Operation<'a>, _: &Interners) -> Result<Self, ()> {
-        match (&**op.name(), op.operands(), op.result_types()) {
-            ("test.add", [lhs, rhs], [ty]) => Ok(AddOp { lhs: *lhs, rhs: *rhs, ty: *ty }),
-            _ => Err(()),
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+        match (itn.sym_str(op.name()), op.operands(), op.result_types()) {
+            ("test.add", [lhs, rhs], [ty]) => Some(AddOp { lhs: *lhs, rhs: *rhs, ty: *ty }),
+            _ => None,
         }
     }
 }
 
 impl<'a> IRParse<'a> for AddOp {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let lhs = p.value(ssa)?;
         p.expect(",")?;
         let rhs = p.value(ssa)?;
@@ -44,8 +44,8 @@ impl mlirformat::IRVerify for AddOp {}
 impl mlirformat::MemAccess for AddOp {}
 
 impl IRPrint for AddOp {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        format!(" {}, {} : {}", p.value(self.lhs), p.value(self.rhs), Printer::type_text(ssa.interners(), self.ty))
+    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        format!(" {}, {} : {}", p.value(self.lhs), p.value(self.rhs), Printer::type_text(ssa.cfg().interners(), self.ty))
     }
 }
 
@@ -55,24 +55,24 @@ struct ArgOp {
     ty: Ty,
 }
 
-impl<'a> Op<'a> for ArgOp {
+impl Op for ArgOp {
     const NAME: &str = "arg";
     const DIALECT: &str = "test";
 
-    fn state(&self, _: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().result_ty(self.ty)
+    fn to_op(&self, itn: &Interners) -> Operation {
+        Operation::new(itn.sym("test.arg")).with_result(self.ty)
     }
 
-    fn from_op(op: &Operation<'a>, _: &Interners) -> Result<Self, ()> {
-        match (&**op.name(), op.operands(), op.result_types()) {
-            ("test.arg", [], [ty]) => Ok(ArgOp { ty: *ty }),
-            _ => Err(()),
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+        match (itn.sym_str(op.name()), op.operands(), op.result_types()) {
+            ("test.arg", [], [ty]) => Some(ArgOp { ty: *ty }),
+            _ => None,
         }
     }
 }
 
 impl<'a> IRParse<'a> for ArgOp {
-    fn ir_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.expect(":")?;
         Ok(ArgOp { ty: p.ty()? })
     }
@@ -82,8 +82,8 @@ impl mlirformat::IRVerify for ArgOp {}
 impl mlirformat::MemAccess for ArgOp {}
 
 impl IRPrint for ArgOp {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
-        format!(" : {}", Printer::type_text(ssa.interners(), self.ty))
+    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &Printer<'_>) -> String {
+        format!(" : {}", Printer::type_text(ssa.cfg().interners(), self.ty))
     }
 }
 
@@ -115,12 +115,14 @@ fn dialects() -> Dialects {
 
 #[test]
 fn create_and_get() {
-    let mut ir = SsaCfg::new(&mlircontext::Context::new());
-    let top = ir.top();
-    let c = ir.create("test.arg", OperationState::default().result_ty(mlircontext::Ty::I32));
+    let mut cfg = ControlFlowGraph::new(&Context::new());
+    let mut ir = StaticSingleAssignment::new(&mut cfg);
+    let itn = ir.cfg().interners().clone();
+    let top = ir.cfg().top();
+    let c = ir.create(ArgOp { ty: Ty::I32 }.to_op(&itn));
     ir.op_mut(c).insert(At::End(top));
-    let v = ir.op(c).result(0);
-    let add = ir.create("test.add", OperationState::default().operand(v).operand(v).result_ty(mlircontext::Ty::I32));
+    let v = ir.op(c).results()[0];
+    let add = ir.create(AddOp { lhs: v, rhs: v, ty: Ty::I32 }.to_op(&itn));
     ir.op_mut(add).insert(At::End(top));
 
     assert!(ir.op(add).is::<AddOp>());
@@ -146,11 +148,13 @@ fn dialect_prefix_lookup() {
 fn custom_round_trip() {
     let (all, ctx) = (dialects(), Context::new());
     let src = "%0 = test.arg : i32\n%1 = test.add %0, %0 : i32\n";
-    let ir = all.parse(&ctx, src, &test_exec()).unwrap();
+    let mut cfg = all.parse(&ctx, src, &test_exec()).unwrap();
+    let ir = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(all.print(&ctx, &ir, false, &test_exec()), src);
     let generic = all.print(&ctx, &ir, true, &test_exec());
     assert_eq!(generic, "%0 = \"test.arg\"() : () -> i32\n%1 = \"test.add\"(%0, %0) : (i32, i32) -> i32\n");
-    let again = all.parse(&ctx, &generic, &test_exec()).unwrap();
+    let mut cfg = all.parse(&ctx, &generic, &test_exec()).unwrap();
+    let again = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(all.print(&ctx, &again, false, &test_exec()), src);
 }
 
@@ -166,4 +170,34 @@ fn unregistered_is_an_error() {
 /// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
 fn test_exec() -> functable::MultiThreadExecutor {
     functable::MultiThreadExecutor::default()
+}
+
+/// 成批删与逐个删，留下的使用一样、次序也一样
+#[test]
+fn erase_ops_keeps_the_order_of_uses() {
+    let left = |batch: bool| {
+        let mut cfg = ControlFlowGraph::new(&Context::new());
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        let top = ssa.cfg().top();
+        let src = ssa.create(Operation::default().with_result(Ty::I32));
+        ssa.op_mut(src).insert(At::End(top));
+        let v = ssa.op(src).results()[0];
+        let users: Vec<_> = (0..60)
+            .map(|_| {
+                let o = ssa.create(Operation::default().with_operand(v).with_result(Ty::I32));
+                ssa.op_mut(o).insert(At::End(top));
+                o
+            })
+            .collect();
+        let gone: Vec<_> = users.iter().copied().enumerate().filter(|(i, _)| i % 3 != 1).map(|(_, o)| o).collect();
+        if batch {
+            ssa.erase_ops(&gone);
+        } else {
+            gone.iter().for_each(|&o| ssa.op_mut(o).erase());
+        }
+        ssa.value(v).uses().iter().map(|u| users.iter().position(|&o| o == u.op)).collect::<Vec<_>>()
+    };
+    let users = left(true);
+    assert_eq!(users.len(), 20);
+    assert_eq!(users, left(false));
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.mfma.f32.16x16x32.bf8.bf8",
     format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type(operands, $res)",
@@ -10,10 +12,10 @@ pub struct MfmaF3216x16x32Bf8Bf8Op {
     pub b: ValueId,
     pub c: ValueId,
     #[attr(int = "i32")]
-    pub cbsz: Attribute<'static>,
+    pub cbsz: Attr,
     #[attr(int = "i32")]
-    pub abid: Attribute<'static>,
+    pub abid: Attr,
     #[attr(dialect = "rocdl<mfma_perm_b")]
-    pub blgp: Attribute<'static>,
+    pub blgp: Attr,
     pub res: Ty,
 }

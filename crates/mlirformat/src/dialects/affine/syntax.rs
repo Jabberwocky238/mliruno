@@ -6,9 +6,9 @@
 //! 读 SSA 形式时把每个值换成 `d<i>` / `s<j>`、拼成仿射映射的文字再交给 [`AffineMap::parse`]，
 //! 化简规则与读 `affine_map<..>` 时完全相同。
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Interners, Ty, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Interners, StaticSingleAssignment, Ty, ValueId};
 
-use crate::{Cursor, ParseError, Printer, SsaCfg};
+use crate::{AffineExpr, AffineMap, Cursor, ParseError, Printer};
 
 /// 读 SSA 形式的表达式时的编号：维度、符号各自按首次出现编号；`local` 是当前作用域里出现过的值
 /// 与它写成的文字（同一作用域里 `%x` 与 `symbol(%x)` 共用一个编号，与 MLIR 一致）
@@ -36,7 +36,7 @@ impl Ids {
 }
 
 /// 一个表达式的文字，读到深度 0 的 `,` 或右括号为止（不消耗）；值换成 `d<i>` / `s<j>`
-fn expr<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, ids: &mut Ids) -> Result<String, ParseError> {
+fn expr<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, ids: &mut Ids) -> Result<String, ParseError> {
     let mut out = String::new();
     let mut depth = 0usize;
     loop {
@@ -81,7 +81,7 @@ fn finish(p: &Cursor<'_, '_>, exprs: &[String], ids: Ids) -> Result<(AffineMap, 
 }
 
 /// 用 SSA 名写的若干表达式，读到 `close`（消耗）：`%m[` 之后的 `%i + 1, symbol(%n)]`
-pub(super) fn read_exprs<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, close: &str) -> Result<(AffineMap, Vec<ValueId>), ParseError> {
+pub(super) fn read_exprs<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, close: &str) -> Result<(AffineMap, Vec<ValueId>), ParseError> {
     let mut ids = Ids::default();
     let mut exprs = Vec::new();
     if !p.eat(close) {
@@ -102,7 +102,7 @@ pub(super) fn read_exprs<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, close
 
 /// `affine.parallel` 的一组上（下）界 `(e, kw(e, e), ..)`（已读过 `(`，读到 `)`）：每项自成作用域，
 /// `kw(..)` 内的几个表达式为一组；返回合起来的映射、操作数与每组的结果数
-pub(super) fn read_grouped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, kw: &str) -> Result<(AffineMap, Vec<ValueId>, Vec<usize>), ParseError> {
+pub(super) fn read_grouped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, kw: &str) -> Result<(AffineMap, Vec<ValueId>, Vec<usize>), ParseError> {
     let mut ids = Ids::default();
     let (mut exprs, mut groups) = (Vec::new(), Vec::new());
     if !p.eat(")") {
@@ -151,12 +151,12 @@ pub(super) fn show_exprs(p: &Printer<'_>, map: &AffineMap, operands: &[ValueId])
 }
 
 /// 属性里的仿射映射；不是时为空映射
-pub(super) fn map_of(a: &Attribute<'_>) -> AffineMap {
-    AffineMap::try_from(a).unwrap_or(AffineMap { dims: 0, syms: 0, results: Vec::new() })
+pub(super) fn map_of(itn: &Interners, a: Attr) -> AffineMap {
+    AffineMap::of(a, itn).unwrap_or(AffineMap { dims: 0, syms: 0, results: Vec::new() })
 }
 
 /// `(%d, ..)[%s, ..]`：维度与可选的符号操作数（MLIR 的 `parseDimAndSymbolList`）；返回操作数与维数
-pub(super) fn read_call<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(Vec<ValueId>, usize), ParseError> {
+pub(super) fn read_call<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>) -> Result<(Vec<ValueId>, usize), ParseError> {
     p.expect("(")?;
     let mut vs = p.list(")", |p| p.value(ssa))?;
     let dims = vs.len();
@@ -179,16 +179,16 @@ pub(super) fn show_call(p: &Printer<'_>, operands: &[ValueId], dims: usize) -> S
 
 /// `affine.for` 的一个界（MLIR 的 `parseBound`）：`%n`（单符号恒等映射）、整数（常量映射）、
 /// `[kw ]#map(..)[..]`；多结果的映射必须写 `kw`（下界 `max`、上界 `min`）
-pub(super) fn read_bound<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, kw: &str) -> Result<(Attribute<'static>, Vec<ValueId>), ParseError> {
+pub(super) fn read_bound<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, kw: &str) -> Result<(Attr, Vec<ValueId>), ParseError> {
     let prefixed = p.eat_kw(kw);
     if p.at(b'%') {
         let v = p.value(ssa)?;
         p.typed(ssa, v, Ty::INDEX);
         let map = AffineMap { dims: 0, syms: 1, results: vec![AffineExpr::Sym(0)] };
-        return Ok((Attribute::from(&map), vec![v]));
+        return Ok((map.attr(p.interners()), vec![v]));
     }
     let a = p.attr()?;
-    if let Ok(map) = AffineMap::try_from(&a) {
+    if let Some(map) = AffineMap::of(a, p.interners()) {
         let (operands, dims) = read_call(p, ssa)?;
         if map.dims as usize != dims || (map.dims + map.syms) as usize != operands.len() {
             return p.err("affine.for: operand count and affine map dim / symbol count must match");
@@ -196,21 +196,19 @@ pub(super) fn read_bound<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, kw: &
         if map.results.len() > 1 && !prefixed {
             return p.err(format!("affine.for: a bound map with multiple results requires `{kw}`"));
         }
-        return Ok((Attribute::from(&map), operands));
+        return Ok((map.attr(p.interners()), operands));
     }
-    match a {
-        Attribute::Int { .. } => match a.as_i64() {
-            Some(c) => Ok((Attribute::from(&AffineMap::constant(c)), Vec::new())),
-            None => p.err("affine.for: an integer bound"),
-        },
+    match *p.interners().attr_data(a) {
+        AttrData::Int { value, .. } => Ok((AffineMap::constant(value).attr(p.interners()), Vec::new())),
+        AttrData::WideInt { .. } => p.err("affine.for: an integer bound"),
         _ => p.err("expected valid affine map representation for loop bounds"),
     }
 }
 
 /// `affine.for` 的一个界的写法（MLIR 的 `printBound`）：常量映射写整数，单符号恒等映射写操作数，
 /// 其余写映射与操作数（多结果时加 `kw`）
-pub(super) fn show_bound(p: &Printer<'_>, map: &Attribute<'static>, operands: &[ValueId], kw: &str) -> String {
-    let m = map_of(map);
+pub(super) fn show_bound(p: &Printer<'_>, itn: &Interners, map: Attr, operands: &[ValueId], kw: &str) -> String {
+    let m = map_of(itn, map);
     if let [e] = &m.results[..] {
         match (e, m.dims, m.syms) {
             (AffineExpr::Const(c), 0, 0) => return format!("{c}"),
@@ -219,13 +217,13 @@ pub(super) fn show_bound(p: &Printer<'_>, map: &Attribute<'static>, operands: &[
         }
     }
     let prefix = if m.results.len() > 1 { format!("{kw} ") } else { String::new() };
-    format!("{prefix}{map}{}", show_call(p, operands, m.dims as usize))
+    format!("{prefix}{}{}", Printer::attr_text(itn, map), show_call(p, operands, m.dims as usize))
 }
 
 /// `-> t` / `-> (t, u)`（MLIR 的 `printOptionalArrowTypeList`：单个非函数类型不加括号）；没有类型时为空串
 pub(super) fn show_arrow(itn: &Interners, types: &[Ty]) -> String {
     match types {
         [] => String::new(),
-        ts => format!(" -> {}", crate::Printer::results_text(itn, ts)),
+        ts => format!(" -> {}", Printer::results_text(itn, ts)),
     }
 }

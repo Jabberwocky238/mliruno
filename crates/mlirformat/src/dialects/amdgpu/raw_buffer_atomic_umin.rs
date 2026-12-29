@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Raw Buffer Unsigned Integer Atomic Min
 #[mlir::op(
     "amdgpu.raw_buffer_atomic_umin",
@@ -12,10 +14,10 @@ pub struct RawBufferAtomicUminOp {
     pub indices: Vec<ValueId>,
     #[name = "boundsCheck"]
     #[attr(default = "true")]
-    pub bounds_check: Option<Attribute<'static>>,
+    pub bounds_check: Option<Attr>,
     #[name = "indexOffset"]
     #[attr(int = "i32")]
-    pub index_offset: Option<Attribute<'static>>,
+    pub index_offset: Option<Attr>,
     #[name = "sgprOffset"]
     #[dtype(is = i32)]
     pub sgpr_offset: Option<ValueId>,

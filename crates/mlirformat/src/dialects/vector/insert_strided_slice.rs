@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.insert_strided_slice",
     format = "$valueToStore `,` $dest attr-dict `:` type($valueToStore) `into` type($dest)",
@@ -9,7 +11,7 @@ pub struct InsertStridedSliceOp {
     #[name = "valueToStore"]
     pub value_to_store: ValueId,
     pub dest: ValueId,
-    pub offsets: Attribute<'static>,
-    pub strides: Attribute<'static>,
+    pub offsets: Attr,
+    pub strides: Attr,
     pub result: Ty,
 }

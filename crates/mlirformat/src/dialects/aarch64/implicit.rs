@@ -10,10 +10,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Part, Ty, Type, ValueId};
+use mlircontext::{Interners, Operation, Part, StaticSingleAssignment, Ty, ValueId};
 
-use super::reg::DataReg;
-use crate::{Cursor, ParseError, Printer, SsaCfg};
+use super::reg::{DataReg, Gpr};
+use crate::{Cursor, ParseError, Printer, Reg};
 
 /// 隐式读写
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,30 +23,29 @@ pub(super) struct Implicit {
 }
 
 /// 物理寄存器（有编号的通用 / 浮点寄存器）
-fn phys_reg(t: &Type<'_>) -> Result<DataReg, ()> {
-    DataReg::try_from(t).ok().filter(|r| r.num().is_some()).ok_or(())
+pub(super) fn phys_reg(itn: &Interners, t: Ty) -> Option<DataReg> {
+    DataReg::from_type(itn, t).ok().filter(|r| r.num().is_some())
 }
 
 impl Implicit {
     /// 在显式 operand / 结果之后各添一组
-    pub(super) fn state<'a>(s: OperationState<'a>, uses: &[ValueId], defs: &[DataReg], itn: &mlircontext::Interners) -> OperationState<'a> {
-        s.operands(uses.iter().copied()).results_ty((defs.iter().map(|&r| Type::from(r))).into_iter().map(|t| itn.legacy_ty(&t)))
+    pub(super) fn state(s: Operation, uses: &[ValueId], defs: &[DataReg], itn: &Interners) -> Operation {
+        s.with_operands(uses.iter().copied()).with_results(defs.iter().map(|&r| r.ty(itn)))
     }
 
     /// 读回：显式 operand 有 `uses` 组、显式结果有 `defs` 组，各自后面恰好再有一组
-    pub(super) fn from_op(op: &Operation<'_>, itn: &Interners, uses: usize, defs: usize) -> Result<Self, ()> {
+    pub(super) fn from_op(op: &Operation, itn: &Interners, uses: usize, defs: usize) -> Option<Self> {
         if op.group_sizes(Part::Operands).len() != uses + 1 || op.group_sizes(Part::Results).len() != defs + 1 {
-            return Err(());
+            return None;
         }
-        let r = op.group_range(Part::Results, defs);
-        Ok(Self {
+        Some(Self {
             uses: op.operand_group(uses).to_vec(),
-            defs: op.result_types()[r].iter().map(|&t| phys_reg(itn.legacy_type(t))).collect::<Result<_, _>>()?,
+            defs: op.result_type_group(defs).iter().map(|&t| phys_reg(itn, t)).collect::<Option<_>>()?,
         })
     }
 
     /// 读 ` implicit(%a, %b)`（可省）
-    pub(super) fn ir_parse_uses<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Vec<ValueId>, ParseError> {
+    pub(super) fn ir_parse_uses<'a>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Vec<ValueId>, ParseError> {
         let mut uses = Vec::new();
         if p.eat("implicit") {
             p.expect("(")?;
@@ -65,7 +64,7 @@ impl Implicit {
 
     /// 读 `: ta, tb -> tr, td..`：`operands` 依次标上类型，结果的前 `fixed` 个交给调用方，其余作为隐式写
     pub(super) fn ir_parse_types<'a>(
-        ssa: &mut SsaCfg<'a>,
+        ssa: &mut StaticSingleAssignment<'_>,
         p: &mut Cursor<'_, 'a>,
         operands: &[ValueId],
         fixed: usize,
@@ -89,7 +88,7 @@ impl Implicit {
             return p.err(format!("应至少有 {fixed} 个结果"));
         }
         let rest = results.split_off(fixed);
-        let Ok(defs) = rest.iter().map(|&t| phys_reg(ssa.interners().legacy_type(t))).collect::<Result<Vec<_>, _>>() else {
+        let Some(defs) = rest.iter().map(|&t| phys_reg(ssa.cfg().interners(), t)).collect::<Option<Vec<_>>>() else {
             return p.err("隐式写的结果须为物理寄存器");
         };
         Ok((results, defs))
@@ -105,10 +104,11 @@ impl Implicit {
     }
 
     /// 打印 ` : ta, tb -> tr, td..`
-    pub(super) fn ir_print_types(ssa: &SsaCfg<'_>, operands: &[ValueId], uses: &[ValueId], fixed: &[Type<'_>], defs: &[DataReg]) -> String {
-        let ts: Vec<String> = operands.iter().chain(uses).map(|&v| format!("{}", ssa.value(v).ty())).collect();
-        let mut rs: Vec<String> = fixed.iter().map(|t| format!("{t}")).collect();
-        rs.extend(defs.iter().map(|&r| format!("{}", Type::from(r))));
+    pub(super) fn ir_print_types(ssa: &StaticSingleAssignment<'_>, operands: &[ValueId], uses: &[ValueId], fixed: &[Gpr], defs: &[DataReg]) -> String {
+        let itn = ssa.cfg().interners();
+        let ts: Vec<String> = operands.iter().chain(uses).map(|&v| Printer::type_text(itn, ssa.value(v).ty())).collect();
+        let mut rs: Vec<String> = fixed.iter().map(|&r| Printer::type_text(itn, r.ty(itn))).collect();
+        rs.extend(defs.iter().map(|&r| Printer::type_text(itn, r.ty(itn))));
         let rs = if rs.is_empty() { String::from("()") } else { rs.join(", ") };
         if ts.is_empty() { format!(" : -> {rs}") } else { format!(" : {} -> {rs}", ts.join(", ")) }
     }

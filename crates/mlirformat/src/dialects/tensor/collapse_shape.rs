@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tensor.collapse_shape",
     asm_name = "collapsed",
@@ -8,6 +10,6 @@ use super::*;
 )]
 pub struct CollapseShapeOp {
     pub src: ValueId,
-    pub reassociation: Attribute<'static>,
+    pub reassociation: Attr,
     pub result: Ty,
 }

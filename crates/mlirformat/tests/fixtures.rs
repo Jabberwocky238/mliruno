@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use functable::Executor;
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 use mlirformat::dialects::{affine, arith, arm, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, tosa, transform, ub, vector, x86};
 use mlirformat::{Dialect, Dialects};
 
@@ -905,7 +905,8 @@ fn first_diff(want: &str, got: &str) -> String {
 }
 
 fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str, exec: &functable::MultiThreadExecutor) -> Result<(), String> {
-    let g = d.parse(ctx, generic, exec).map_err(|e| format!("parse generic: {e}"))?;
+    let mut g = d.parse(ctx, generic, exec).map_err(|e| format!("parse generic: {e}"))?;
+    let g = StaticSingleAssignment::new(&mut g);
     let out = d.print(ctx, &g, true, exec);
     if out != generic {
         return Err(format!("generic -> generic {}", first_diff(generic, &out)));
@@ -923,7 +924,8 @@ fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str, exec: &functa
     if out != custom {
         return Err(format!("generic -> custom {}", first_diff(custom, &out)));
     }
-    let c = d.parse(ctx, custom, exec).map_err(|e| format!("parse custom: {e}"))?;
+    let mut c = d.parse(ctx, custom, exec).map_err(|e| format!("parse custom: {e}"))?;
+    let c = StaticSingleAssignment::new(&mut c);
     let out = d.print(ctx, &c, false, exec);
     if out != custom {
         return Err(format!("custom -> custom {}", first_diff(custom, &out)));

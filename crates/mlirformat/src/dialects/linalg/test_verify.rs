@@ -1,8 +1,8 @@
 //! linalg 非结构化 op 的约束（index、yield、softmax、unpack、winograd）：报错文字同上游 `Dialect/Linalg/invalid.mlir`
-use mlircontext::{Context, Op};
+use mlircontext::{Context, Op, StaticSingleAssignment};
 
 use crate::dialects::{builtin, func, linalg, tensor};
-use crate::{Dialects, IRVerify, SsaCfg};
+use crate::{Dialects, IRVerify};
 
 fn dialects() -> Dialects {
     let mut d = Dialects::new();
@@ -14,16 +14,17 @@ fn dialects() -> Dialects {
 }
 
 /// 读入 `src`，对第一个 `T` 跑校验
-fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
+fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare_traits(&mut ctx);
-    let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
-    let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
+    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
     let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
-    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op<'_>>::NAME))
+    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op>::NAME))
 }
 
-fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {
+fn err<T: Op + IRVerify>(src: &str, want: &str) {
     match verify::<T>(src) {
         Err(m) => assert!(m.contains(want), "报错 {m:?} 不含 {want:?}"),
         Ok(()) => panic!("应报错：{want}"),

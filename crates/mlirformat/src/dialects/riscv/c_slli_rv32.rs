@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::GprNz;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.SLLI：逻辑左移（RV32，移位量 5 位），`slli rd, rd, shamt`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CSlliRv32 {
     #[dtype]
     pub rd: GprNz,
     /// 立即数
-    pub imm: CImm<0, 31, 1, true>,
+    pub imm: ImmIn<0, 31, 1, true>,
 }
 
 #[cfg(test)]

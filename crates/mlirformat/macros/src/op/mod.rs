@@ -1,6 +1,6 @@
 //! `#[mlir::op]`：组装 op 宏。
 //!
-//! 本文件负责宏参数、结构体字段的建模、`Op`（含 `state()` 与 `from_op`）与 `result_names`；
+//! 本文件负责宏参数、结构体字段的建模、`Op`（`from_op` 与 `to_op`）与 `result_names`；
 //! op 自己的约束（`traits(..)` 里的项）由 [`verify`] 生成 `IRVerify`；
 //! 三段格式分别交给 [`format`]（IR 文字 → IRParse/IRPrint）、[`asmfmt`]（汇编）、[`mc`]（`mcfmt`，机器码），不写就不生成。
 
@@ -157,7 +157,7 @@ pub enum Infer {
     El(Ident),
     /// `tensor = x`：`x` 是张量类型时结果就是它，否则没有结果（目标风格 op 的结果）
     Tensor(Ident),
-    /// `map(x, f)`：`f(&x)`，`f: fn(&Type) -> Type<'static>`（MLIR 的 `TypesMatchWith` 带变换）
+    /// `map(x, f)`：`f(itn, x)`，`f: fn(&Interners, Ty) -> Ty`（MLIR 的 `TypesMatchWith` 带变换）
     Map(Ident, syn::Path),
 }
 
@@ -167,7 +167,7 @@ pub enum Role {
     /// operand：`var` 是决定它类型的类型变量（宏按 traits 合成，或是同组的结果）；不是字段时是寄存器类型
     /// （`#[dtype(reg = Gpr)]`，SPEC 6.8.1），此时 `type($x)` 直接读写值的类型
     Operand { var: Option<Ident> },
-    /// 结果类型：没有 `#[attr]` 的 `Type` 字段，或带 `#[dtype]` 的寄存器类型字段
+    /// 结果类型：没有 `#[attr]` 的 `Ty` 字段，或带 `#[dtype]` 的寄存器类型字段
     Result { infer: Option<Infer> },
     /// 宏按 traits 合成的类型变量（operand 的类型）：不是结构体字段，读 custom 形式时是局部变量
     TypeVar,
@@ -185,7 +185,7 @@ pub struct Field {
     pub ty: Type,
     pub role: Role,
     pub arity: Arity,
-    /// 寄存器类型的结果（字段类型不是 `Type`，经 `mlirformat::Reg` 与 `Type` 互转）
+    /// 寄存器类型的结果（字段类型不是 `Ty`，经 `mlirformat::Reg` 与它互转）
     pub reg: bool,
     /// 存驻留句柄 `Ty` 的字段：结果字段除寄存器外都是，宏合成的类型变量也是
     pub handle: bool,
@@ -237,7 +237,7 @@ impl Schema {
 /// 属性字段在槽位表里的那一项（`Op::SLOTS[i]`，`PropValue` 的读写按它取写法）
 pub fn spec(root: &TokenStream, f: &Field) -> TokenStream {
     let i = f.slot;
-    quote!(<Self as #root::Op<'_>>::SLOTS[#i])
+    quote!(<Self as #root::Op>::SLOTS[#i])
 }
 
 /// 方言属性缺省值的 `<..>` 体在编译期拼好放进 `Slot::default_body`，读缺省值时直接借用、不再 format!
@@ -407,7 +407,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
         }
         return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, handle: false, when: None, slot: usize::MAX, stripped: stripped.clone() });
     }
-    // 结果：`Type` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
+    // 结果：`Ty` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
     let role = match role {
         Some(Role::Prop { dialect, default, int, symbol, dense, .. }) => Role::Prop { name: name.clone(), dialect, default, int, symbol, dense },
         Some(r) => r,
@@ -421,9 +421,6 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     // 属性字段的个数由它自己的 PropValue 决定，不按 Option / Vec 拆
     let arity = if matches!(role, Role::Prop { .. }) { Arity::One } else { arity };
     let is_result = matches!(role, Role::Result { .. });
-    if is_result && last_segment(inner).as_deref() == Some("Type") {
-        return Err(Error::new_spanned(&f.ty, "结果字段存驻留句柄：写 `Ty`（`Option<Ty>`、`Vec<Ty>`），不写 `Type`；是属性就加 `#[attr]`"));
-    }
     let handle = is_result && last_segment(inner).as_deref() == Some("Ty");
     let reg = is_result && !handle;
     Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, handle, when: None, slot: usize::MAX, stripped: stripped.clone() })
@@ -540,19 +537,19 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let args: Args = Parser::parse2(Args::parse, args)?;
     let mut item: ItemStruct = syn::parse2(item)?;
     if !item.generics.params.is_empty() {
-        return Err(Error::new_spanned(&item.generics, "注册的 op 结构体不带生命周期或泛型参数（数据用 'static）"));
+        return Err(Error::new_spanned(&item.generics, "注册的 op 结构体不带生命周期或泛型参数"));
     }
     let Fields::Named(named) = &mut item.fields else { return Err(Error::new_spanned(&item, "#[mlir::op] 需要具名字段的结构体")) };
     let mut fixed = Vec::new();
-    // `Type` 字段都是结果，operand 的类型由 traits 与 `#[dtype]` 决定
+    // `Ty` 字段都是结果，operand 的类型由 traits 与 `#[dtype]` 决定
     let results: Vec<Ident> = named
         .named
         .iter()
         .filter(|f| {
             let t = last_segment(arity_of(&f.ty).1);
             let has = |m: &str| f.attrs.iter().any(|a| a.path().is_ident(m));
-            // `Type` 字段；或带 `#[dtype]` 的寄存器类型字段（`#[dtype] pub rd: Gpr`）
-            (matches!(t.as_deref(), Some("Type" | "Ty")) && !has("attr")) || (has("dtype") && !matches!(t.as_deref(), Some("Type" | "Ty" | "ValueId")))
+            // `Ty` 字段；或带 `#[dtype]` 的寄存器类型字段（`#[dtype] pub rd: Gpr`）
+            (t.as_deref() == Some("Ty") && !has("attr")) || (has("dtype") && !matches!(t.as_deref(), Some("Ty" | "ValueId")))
         })
         .filter_map(|f| f.ident.clone())
         .collect();
@@ -572,7 +569,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     }
     named.named.push(syn::Field::parse_named.parse2(quote! {
         /// 可丢弃属性（通用格式里的 `{..}`、custom 形式的 attr-dict）
-        pub attrs: ::std::vec::Vec<#root::NamedAttr<'static>>
+        pub attrs: ::std::vec::Vec<(#root::Sym, #root::Attr)>
     })?);
     let op = args.name.value();
     let Some((dialect, short)) = op.split_once('.') else { return Err(Error::new(args.name.span(), "op 名须为 `方言.名字`")) };
@@ -611,7 +608,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let (verify_fn, verify_hook) = match &check {
         Some(check) => (
             quote! {
-                fn __ir_verify(&self, ctx: &#root::Context, ssa: &#root::SsaCfg<'_>, op: #root::OpId) -> ::core::result::Result<(), #root::VerifyMsg> {
+                fn __ir_verify(&self, ctx: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, op: #root::OpId) -> ::core::result::Result<(), #root::VerifyMsg> {
                     let _ = (ctx, ssa, op);
                     #check
                 }
@@ -623,7 +620,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let (props_fn, props_hook) = match &props {
         Some(props) => (
             quote! {
-                fn __ir_props(op: &#root::Operation<'_>, itn: &#root::Interners) -> ::core::result::Result<(), ::std::string::String> {
+                fn __ir_props(op: &#root::Operation, itn: &#root::Interners) -> ::core::result::Result<(), ::std::string::String> {
                     let _ = itn;
                     #props
                 }
@@ -674,12 +671,12 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
         } else if single {
             quote! {
                 if #list.len() != #n {
-                    return ::core::result::Result::Err(());
+                    return ::core::option::Option::None;
                 }
             }
         } else {
             // 组数编译期已知：定长数组，不分配
-            quote!(let #ranges = #root::field_groups::<#n>(op, itn, #root::Part::#part, <Self as #root::Op<'_>>::SLOTS, #seg).ok_or(())?;)
+            quote!(let #ranges = #root::field_groups::<#n>(op, itn, #root::Part::#part, <Self as #root::Op>::SLOTS, #seg)?;)
         };
         let inits = fs
             .iter()
@@ -689,11 +686,11 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 // 单个字段的位置：都是单个时就是 k，否则取分组区间的起点
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
-                    ("results", Arity::One) if f.reg => quote!(<#ty as #root::Reg>::from_type(itn.legacy_type(#list[#at]))?),
+                    ("results", Arity::One) if f.reg => quote!(<#ty as #root::Reg>::from_type(itn, #list[#at]).ok()?),
                     ("results", Arity::Optional | Arity::Variadic) if f.reg => {
                         let inner = arity_of(ty).1;
-                        let each = quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| <#inner as #root::Reg>::from_type(itn.legacy_type(t))));
-                        if f.arity == Arity::Optional { quote!(#each.next().transpose()?) } else { quote!(#each.collect::<::core::result::Result<_, _>>()?) }
+                        let each = quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| <#inner as #root::Reg>::from_type(itn, t).ok()));
+                        if f.arity == Arity::Optional { quote!(match #each.next() { ::core::option::Option::Some(r) => ::core::option::Option::Some(r?), ::core::option::Option::None => ::core::option::Option::None }) } else { quote!(#each.collect::<::core::option::Option<_>>()?) }
                     }
                     (_, Arity::One) => quote!(#list[#at]),
                     (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
@@ -716,33 +713,31 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
             let Role::Prop { name, .. } = &f.role else { unreachable!() };
             prop_names.push(name.clone());
-            quote!(#id: <#ty as #root::PropValue>::from_attr(itn, __props[#k], &#sp)?)
+            quote!(#id: <#ty as #root::PropValue>::from_attr(itn, __props[#k], &#sp).ok()?)
         })
         .collect();
-    // 属性只扫一遍、按名字分派到各字段（同 `prop_or_attr_ref`：先 properties 后可丢弃属性，同名取第一个）；
-    // 原来每个字段各线性找一遍，`get::<T>()` 是热路径
+    // properties 按槽位次序存值：第 k 个就在第 k 位；可丢弃属性只扫一遍，与字段同名的只在 property 缺席时补上，其余留在 `attrs`
     let n_props = prop_names.len();
     let props_scan = if n_props == 0 {
-        quote!()
+        quote!(let __attrs = op.attrs().to_vec();)
     } else {
         let ks = 0..n_props;
         quote! {
-            // properties 按槽位次序存值：第 k 个就在第 k 位（同名的可丢弃属性只在 property 缺席时补上）
-            let mut __props: [::core::option::Option<&#root::Attribute<'a>>; #n_props] = [::core::option::Option::None; #n_props];
-            for (__k, __v) in op.props().iter().take(#n_props).enumerate() {
-                if let ::core::option::Option::Some(__a) = __v {
-                    __props[__k] = ::core::option::Option::Some(itn.legacy_attr(*__a));
-                }
+            let mut __props: [::core::option::Option<#root::Attr>; #n_props] = [::core::option::Option::None; #n_props];
+            for (__p, __v) in __props.iter_mut().zip(op.props()) {
+                *__p = *__v;
             }
-            if !op.attrs().is_empty() {
-                for (__n, __v) in op.attr_list(itn) {
-                    let __k = match __n {
-                        #(#prop_names => #ks,)*
-                        _ => continue,
-                    };
-                    if __props[__k].is_none() {
-                        __props[__k] = ::core::option::Option::Some(__v);
+            let mut __attrs = ::std::vec::Vec::new();
+            for &(__n, __v) in op.attrs() {
+                let __k = match itn.sym_str(__n) {
+                    #(#prop_names => #ks,)*
+                    _ => {
+                        __attrs.push((__n, __v));
+                        continue;
                     }
+                };
+                if __props[__k].is_none() {
+                    __props[__k] = ::core::option::Option::Some(__v);
                 }
             }
         }
@@ -750,34 +745,22 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
     // 每个 op 只留一份：注册表的各包装（accepts / restate / verify / print …）与 `get::<T>()` 都转调它，不各内联一份（编译时间，X 节 47–49）
     Ok(quote! {
             #[inline(never)]
-            fn from_op(op: &#root::Operation<'a>, itn: &#root::Interners) -> ::core::result::Result<Self, ()> {
-                let _ = itn;
-                if &**op.name() != #op {
-                    return ::core::result::Result::Err(());
+            fn from_op(op: &#root::Operation, itn: &#root::Interners) -> ::core::option::Option<Self> {
+                if itn.sym_str(op.name()) != #op {
+                    return ::core::option::Option::None;
                 }
                 #props_scan
                 #op_setup
                 #res_setup
                 #reg_setup
                 #suc_setup
-                ::core::result::Result::Ok(Self {
+                ::core::option::Option::Some(Self {
                     #(#op_inits,)*
                     #(#res_inits,)*
                     #(#reg_inits,)*
                     #(#suc_inits,)*
                     #(#prop_inits,)*
-                    // 多数 op 没有可丢弃属性：不走迭代器
-                    attrs: if op.attrs().is_empty() {
-                        ::std::vec::Vec::new()
-                    } else {
-                        op.attr_list(itn)
-                            .filter(|(__n, _)| ![#(#prop_names),*].contains(__n))
-                            .map(|(__n, __v)| #root::NamedAttr {
-                                name: #root::Str::from(::std::string::String::from(__n)),
-                                value: if ::core::matches!(__v, #root::Attribute::Unit) { ::core::option::Option::None } else { ::core::option::Option::Some(#root::IntoStatic::into_static(__v.clone())) },
-                            })
-                            .collect()
-                    },
+                    attrs: __attrs,
                 })
             }
     })
@@ -794,8 +777,7 @@ fn hand_written(s: &Schema) -> TokenStream {
         let Role::Prop { name, .. } = &f.role else { unreachable!() };
         arms.push(quote! {
             #name => {
-                let v = __a.value.clone().unwrap_or(#root::Attribute::Unit);
-                self.#id = <#ty as #root::PropValue>::from_attr(itn, ::core::option::Option::Some(&v), &#sp).map_err(|()| ::std::format!("bad attribute `{}`", #name))?;
+                self.#id = <#ty as #root::PropValue>::from_attr(itn, ::core::option::Option::Some(__v), &#sp).map_err(|()| ::std::format!("bad attribute `{}`", #name))?;
             }
         });
         pushes.push(quote! {
@@ -803,7 +785,7 @@ fn hand_written(s: &Schema) -> TokenStream {
                 && <#ty as #root::PropValue>::present(&self.#id, itn, &#sp)
                 && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, itn, &#sp)
             {
-                __all.push(#root::NamedAttr::of(#name, a));
+                __all.push((itn.sym(#name), a));
             }
         });
     }
@@ -811,11 +793,11 @@ fn hand_written(s: &Schema) -> TokenStream {
         impl #ident {
             /// 读到的 attr-dict：名字是 property 的落到对应字段，其余追加到 `self.attrs`
             #[doc(hidden)]
-            pub fn __absorb_attrs(&mut self, itn: &#root::Interners, attrs: ::std::vec::Vec<#root::NamedAttr<'_>>) -> ::core::result::Result<(), ::std::string::String> {
-                for __a in attrs {
-                    match &*__a.name {
+            pub fn __absorb_attrs(&mut self, itn: &#root::Interners, attrs: ::std::vec::Vec<(#root::Sym, #root::Attr)>) -> ::core::result::Result<(), ::std::string::String> {
+                for (__n, __v) in attrs {
+                    match itn.sym_str(__n) {
                         #(#arms)*
-                        _ => self.attrs.push(#root::IntoStatic::into_static(__a)),
+                        _ => self.attrs.push((__n, __v)),
                     }
                 }
                 ::core::result::Result::Ok(())
@@ -823,11 +805,11 @@ fn hand_written(s: &Schema) -> TokenStream {
 
             /// 要写进 attr-dict 的属性：`self.attrs` 加上不在 `elided` 里、取值不是缺省值的 property，按名字排序
             #[doc(hidden)]
-            pub fn __attrs_with_props(&self, itn: &#root::Interners, elided: &[&str]) -> ::std::vec::Vec<#root::NamedAttr<'static>> {
+            pub fn __attrs_with_props(&self, itn: &#root::Interners, elided: &[&str]) -> ::std::vec::Vec<(#root::Sym, #root::Attr)> {
                 let _ = elided;
-                let mut __all: ::std::vec::Vec<#root::NamedAttr<'static>> = self.attrs.clone();
+                let mut __all = self.attrs.clone();
                 #(#pushes)*
-                #root::NamedAttr::sort_by_name(&mut __all);
+                #root::Printer::sort_by_name(itn, &mut __all);
                 __all
             }
         }
@@ -849,7 +831,7 @@ fn generic_ir(s: &Schema) -> TokenStream {
     };
     quote! {
         impl<'a> #root::IRParse<'a> for #ident {
-            fn ir_parse(_: &#root::Context, _: &mut #root::SsaCfg<'a>, p: &mut #root::Cursor<'_, 'a>) -> ::core::result::Result<Self, #root::ParseError> {
+            fn ir_parse(_: &#root::Context, _: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::Cursor<'_, 'a>) -> ::core::result::Result<Self, #root::ParseError> {
                 p.err(#msg)
             }
         }
@@ -857,7 +839,7 @@ fn generic_ir(s: &Schema) -> TokenStream {
         impl #root::IRPrint for #ident {
             const PRINT: ::core::option::Option<#root::PrintFn<Self>> = ::core::option::Option::None;
 
-            fn ir_print(&self, _: &#root::Context, _: &#root::SsaCfg<'_>, _: &#root::Printer<'_>) -> ::std::string::String {
+            fn ir_print(&self, _: &#root::Context, _: &#root::StaticSingleAssignment<'_>, _: &#root::Printer<'_>) -> ::std::string::String {
                 ::std::string::String::new()
             }
 
@@ -872,9 +854,9 @@ fn segments(s: &Schema, args: &Args) -> [bool; 2] {
     [has("SameVariadicOperandSize", |r| matches!(r, Role::Operand { .. })), has("SameVariadicResultSize", |r| matches!(r, Role::Result { .. }))]
 }
 
-/// `Op`：名字、特性常量与写回 `state()`
+/// `Op`：名字、特性常量、`from_op` 与 `to_op`
 fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenStream) -> TokenStream {
-    let root = &s.root;
+    let (root, op) = (&s.root, &s.op);
     let ident = &s.ident;
     let isolated = args.traits.iter().any(|t| t == "IsIsolatedFromAbove");
     // trait 名引用 mlircontext::Traits 的常量：写错名字直接编译不过
@@ -885,39 +867,31 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
         }
     }
     let default_dialect = args.default_dialect.as_ref().map_or_else(String::new, LitStr::value);
-    let push = |kind: &str, f: &Field| -> TokenStream {
+    // 一个分组字段接在建 op 的链上；四类依次排，每类里按字段次序
+    let with = |part: &str, f: &Field| -> TokenStream {
         let id = &f.ident;
-        let field = format_ident!("{}", kind);
-        let groups = format_ident!("{}_groups", kind.trim_end_matches('s'));
-        match (kind, f.arity) {
-            ("regions", Arity::One) => quote!(s.regions.push(1);),
-            ("regions", Arity::Optional) => quote!(s.regions.push(self.#id.is_some() as u32);),
-            ("regions", Arity::Variadic) => quote!(s.regions.push(self.#id.len() as u32);),
-            // 扁平存放：值接在 `s.<部分>` 后面，组的个数记进 `s.<部分>_groups`（见 OperationState）
-            ("results", Arity::One) if f.reg => quote!(s.results.push((#root::Reg::ty(self.#id, itn))); s.result_groups.push(1);),
-            ("results", Arity::One) => quote!(s.results.push(self.#id); s.result_groups.push(1);),
-            ("results", _) if f.reg => quote! {
-                let n = s.results.len();
-                s.results.extend(self.#id.iter().map(|&r| #root::Reg::ty(r, itn)));
-                s.result_groups.push((s.results.len() - n) as u32);
-            },
-            ("results", _) => quote! {
-                let n = s.results.len();
-                s.results.extend(self.#id.iter().copied());
-                s.result_groups.push((s.results.len() - n) as u32);
-            },
-            (_, Arity::One) => quote!(s.#field.push(::core::clone::Clone::clone(&self.#id)); s.#groups.push(1);),
-            (_, Arity::Optional | Arity::Variadic) => quote! {
-                let n = s.#field.len();
-                s.#field.extend(self.#id.iter().cloned());
-                s.#groups.push((s.#field.len() - n) as u32);
-            },
+        let (one, many) = (format_ident!("with_{part}"), format_ident!("with_{part}s"));
+        match (part, f.arity) {
+            ("region", Arity::One) => quote!(.with_region()),
+            ("region", Arity::Optional) => quote!(.with_regions(usize::from(self.#id.is_some()))),
+            ("region", Arity::Variadic) => quote!(.with_regions(self.#id.len())),
+            (_, Arity::One) if f.reg => quote!(.#one(#root::Reg::ty(self.#id, itn))),
+            (_, _) if f.reg => quote!(.#many(self.#id.iter().map(|&r| #root::Reg::ty(r, itn)))),
+            (_, Arity::One) => quote!(.#one(self.#id)),
+            (_, Arity::Optional) => quote!(.#many(self.#id)),
+            (_, Arity::Variadic) => quote!(.#many(self.#id.iter().copied())),
         }
     };
-    let operands: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| push("operands", f)).collect();
-    let results: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).map(|f| push("results", f)).collect();
-    let regions: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Region)).map(|f| push("regions", f)).collect();
-    let successors: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Successor)).map(|f| push("successors", f)).collect();
+    let parts: [(&str, fn(&Role) -> bool); 4] = [
+        ("operand", |r| matches!(r, Role::Operand { .. })),
+        ("result", |r| matches!(r, Role::Result { .. })),
+        ("successor", |r| matches!(r, Role::Successor)),
+        ("region", |r| matches!(r, Role::Region)),
+    ];
+    let mut groups = Vec::new();
+    for (part, pick) in parts {
+        groups.extend(s.fields.iter().filter(|f| pick(&f.role)).map(|f| with(part, f)));
+    }
     let seg_flags = segments(s, args);
     let segs = |has: bool, pred: &dyn Fn(&Role) -> bool| -> TokenStream {
         let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
@@ -927,11 +901,12 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
         let sizes = fs.iter().map(|f| {
             let id = &f.ident;
             match f.arity {
-                Arity::One => quote!(1usize),
-                _ => quote!(self.#id.iter().count()),
+                Arity::One => quote!(1i64),
+                Arity::Optional => quote!(i64::from(self.#id.is_some())),
+                Arity::Variadic => quote!(self.#id.len() as i64),
             }
         });
-        quote!(s.push_prop(itn, ::core::option::Option::Some(&#root::Attribute::dense_i32::<usize>(&[#(#sizes),*])));)
+        quote!(.with_prop(::core::option::Option::Some(itn.attr(#root::AttrData::DenseArray { elem: #root::Ty::I32, values: ::std::boxed::Box::new([#(#sizes),*]) }))))
     };
     let op_segs = segs(seg_flags[0], &|r| matches!(r, Role::Operand { .. }));
     let [op_has, res_has] = seg_flags;
@@ -940,9 +915,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
         .props()
         .map(|f| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
-            quote! {
-                s.push_prop_id(<#ty as #root::PropValue>::to_attr_id(&self.#id, itn, &#sp));
-            }
+            quote!(.with_prop(<#ty as #root::PropValue>::to_attr(&self.#id, itn, &#sp)))
         })
         .collect();
     let slots = slots(s);
@@ -951,9 +924,9 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
         None => quote!(::core::option::Option::None),
     };
     quote! {
-        impl<'a> #root::Op<'a> for #ident {
+        impl #root::Op for #ident {
             const NAME: &str = #short;
-            const SLOTS: &'static [#root::Slot] = &[#(#slots),*];
+            const SLOTS: &[#root::Slot] = &[#(#slots),*];
             const OPCODE: ::core::option::Option<u32> = #opcode;
             const SEGMENTS: [bool; 2] = [#op_has, #res_has];
             const DIALECT: &str = #dialect;
@@ -961,20 +934,11 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             const DEFAULT_DIALECT: &str = #default_dialect;
             const TRAITS: &[&str] = &[#(#root::Traits::#traits),*];
 
-            fn state(&self, itn: &#root::Interners) -> #root::OperationState<'a> {
-                let _ = itn;
-                let mut s = #root::OperationState::default();
-                #(#operands)*
-                #(#results)*
-                #(#successors)*
-                #(#regions)*
-                // properties 按槽位次序、分段属性在末尾（同 `Op::SEGMENTS`）；值当场驻留
-                #(#props)*
-                #op_segs
-                #res_segs
-                s.attrs.extend(self.attrs.iter().map(|a| itn.named_attr(a)));
-                s.slots = ::core::option::Option::Some((<Self as #root::Op<'a>>::SLOTS, <Self as #root::Op<'a>>::SEGMENTS));
-                s
+            fn to_op(&self, itn: &#root::Interners) -> #root::Operation {
+                // properties 按槽位次序、分段属性在末尾（同 `Op::SEGMENTS`）
+                let mut op = #root::Operation::new(itn.sym(#op)) #(#groups)* #(#props)* #op_segs #res_segs;
+                op.set_attrs(self.attrs.clone());
+                op
             }
 
             #from_op
@@ -982,7 +946,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
     }
 }
 
-/// custom 形式下结果的名字：`asm_name = ".."`、`asm_names = f`（`fn f(op: &Self, ssa: &SsaCfg) -> Vec<Option<String>>`），
+/// custom 形式下结果的名字：`asm_name = ".."`、`asm_names = f`（`fn f(op: &Self, ssa: &StaticSingleAssignment) -> Vec<Option<String>>`），
 /// 或多个结果时的缺省名字；手写 IRPrint 的 op 在 `result_names` 里转调 `__result_names`
 /// `Op::SLOTS`：每个字段一项，按字段次序（宏按 traits 合成的类型变量不是字段，不列）
 fn slots(s: &Schema) -> Vec<TokenStream> {
@@ -1089,7 +1053,7 @@ fn result_names(s: &Schema, args: &Args) -> TokenStream {
     quote! {
         impl #ident {
             #[doc(hidden)]
-            pub fn __result_names(&self, ssa: &#root::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
+            pub fn __result_names(&self, ssa: &#root::StaticSingleAssignment<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
                 let _ = ssa;
                 #body
             }

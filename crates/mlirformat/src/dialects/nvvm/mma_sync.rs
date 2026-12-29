@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// cooperative matrix-multiply and accumulate
 ///
 /// 照 MLIR 手写的 `MmaOp::parse` / `print`：`A[%a, ..] B[..] C[..] {attrs} : (tA, tB, tC) -> tRes`，
@@ -11,25 +13,25 @@ use super::*;
 )]
 pub struct MmaOp {
     #[attr(dialect = "nvvm.shape")]
-    pub shape: Attribute<'static>,
+    pub shape: Attr,
     #[name = "b1Op"]
     #[attr(dialect = "nvvm.mma_b1op")]
-    pub b1_op: Option<Attribute<'static>>,
+    pub b1_op: Option<Attr>,
     #[name = "intOverflowBehavior"]
     #[attr(dialect = "nvvm.mma_int_overflow")]
-    pub int_overflow_behavior: Option<Attribute<'static>>,
+    pub int_overflow_behavior: Option<Attr>,
     #[name = "layoutA"]
     #[attr(dialect = "nvvm.mma_layout")]
-    pub layout_a: Attribute<'static>,
+    pub layout_a: Attr,
     #[name = "layoutB"]
     #[attr(dialect = "nvvm.mma_layout")]
-    pub layout_b: Attribute<'static>,
+    pub layout_b: Attr,
     #[name = "multiplicandAPtxType"]
     #[attr(dialect = "nvvm.mma_type")]
-    pub multiplicand_a_ptx_type: Option<Attribute<'static>>,
+    pub multiplicand_a_ptx_type: Option<Attr>,
     #[name = "multiplicandBPtxType"]
     #[attr(dialect = "nvvm.mma_type")]
-    pub multiplicand_b_ptx_type: Option<Attribute<'static>>,
+    pub multiplicand_b_ptx_type: Option<Attr>,
     #[name = "operandA"]
     pub operand_a: Vec<ValueId>,
     #[name = "operandB"]
@@ -73,14 +75,20 @@ impl MmaOp {
         Self::infer_mma_type(first, accumulator)
     }
 
-    pub(super) fn mma_type_attr(word: &str) -> Attribute<'static> {
-        Attribute::Extended { ext: Box::new(mlircontext::Extended { name: Str::from("nvvm.mma_type"), body: Some(Str::from(format!("<{word}>"))), params: Vec::new() }), ty: None }
+    pub(super) fn mma_type_attr(itn: &Interners, word: &str) -> Attr {
+        crate::Body::attr(itn, "nvvm.mma_type", &format!("<{word}>"))
+    }
+
+    /// 从属性列表里取出名为 `name` 的一项；没有值的写法取出后为 `None`
+    pub(super) fn take(itn: &Interners, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> Option<Attr> {
+        let i = attrs.iter().position(|&(n, _)| itn.sym_str(n) == name)?;
+        Some(attrs.remove(i).1).filter(|&a| a != Attr::UNIT)
     }
 }
 
 impl MmaOp {
     /// 读一段 `name[%a, ..]`（方括号可省，同上游 `parseMmaOperand`）
-    pub(super) fn parse_frag<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, name: &str) -> Result<Vec<ValueId>, ParseError> {
+    pub(super) fn parse_frag<'a>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>, name: &str) -> Result<Vec<ValueId>, ParseError> {
         p.expect_lit(name)?;
         if p.eat("[") {
             return p.list("]", |p| p.value(ssa));
@@ -114,7 +122,7 @@ impl MmaOp {
 }
 
 impl<'a> IRParse<'a> for MmaOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = MmaOp::default();
         let mut frags: [Vec<ValueId>; 3] = Default::default();
         for (name, frag) in ["A", "B", "C"].into_iter().zip(frags.iter_mut()) {
@@ -123,7 +131,7 @@ impl<'a> IRParse<'a> for MmaOp {
                 *frag = p.list("]", |p| p.value(ssa))?;
             }
         }
-        let mut attrs: Vec<NamedAttr<'static>> = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        let mut attrs = p.opt_dict()?;
         p.expect(":")?;
         p.expect("(")?;
         let types = p.list(")", |p| p.ty())?;
@@ -137,7 +145,8 @@ impl<'a> IRParse<'a> for MmaOp {
         }
         p.expect("->")?;
         op.res = p.ty()?;
-        let mut take = |name: &str| attrs.iter().position(|a| &*a.name == name).and_then(|i| attrs.remove(i).value);
+        let itn = ssa.cfg().interners();
+        let mut take = |name: &str| Self::take(itn, &mut attrs, name);
         let shape = take("shape");
         let layout_a = take("layoutA");
         let layout_b = take("layoutB");
@@ -151,8 +160,8 @@ impl<'a> IRParse<'a> for MmaOp {
         for (i, name) in ["multiplicandAPtxType", "multiplicandBPtxType"].into_iter().enumerate() {
             let v = match take(name) {
                 Some(v) => Some(v),
-                None => match Self::infer_mma_type(&Printer::type_text(ssa.interners(), types[i]), true) {
-                    Some(w) => Some(Self::mma_type_attr(w)),
+                None => match Self::infer_mma_type(&Printer::type_text(itn, types[i]), true) {
+                    Some(w) => Some(Self::mma_type_attr(itn, w)),
                     None => return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred")),
                 },
             };
@@ -162,7 +171,7 @@ impl<'a> IRParse<'a> for MmaOp {
                 op.multiplicand_b_ptx_type = v;
             }
         }
-        attrs.retain(|a| &*a.name != "operandSegmentSizes");
+        attrs.retain(|&(n, _)| itn.sym_str(n) != "operandSegmentSizes");
         op.attrs = attrs;
         [op.operand_a, op.operand_b, op.operand_c] = frags;
         Ok(op)
@@ -170,36 +179,33 @@ impl<'a> IRParse<'a> for MmaOp {
 }
 
 impl IRPrint for MmaOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let frags = [("A", &self.operand_a), ("B", &self.operand_b), ("C", &self.operand_c)];
-        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| ssa.value(*v).ty().clone());
+        let itn = ssa.cfg().interners();
+        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(itn, ssa.value(*v).ty()));
         let mut out = String::new();
         for (name, vs) in frags {
             out.push_str(&format!(" {name}[{}] ", p.values(vs)));
         }
         let mut all = self.attrs.clone();
-        let mut put = |name: &'static str, a: Option<&Attribute<'static>>| {
-            if let Some(a) = a {
-                all.push(NamedAttr::of(name, a.clone()));
-            }
-        };
-        put("shape", Some(&self.shape));
-        put("b1Op", self.b1_op.as_ref());
-        put("intOverflowBehavior", self.int_overflow_behavior.as_ref());
-        put("layoutA", Some(&self.layout_a));
-        put("layoutB", Some(&self.layout_b));
+        let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (itn.sym(name), a)));
+        put("shape", Some(self.shape));
+        put("b1Op", self.b1_op);
+        put("intOverflowBehavior", self.int_overflow_behavior);
+        put("layoutA", Some(self.layout_a));
+        put("layoutB", Some(self.layout_b));
         // 写时 A、B 按乘数推断（`fragIdx >= 2` 才是累加器）；推得出就省掉
-        let inferable = |vs: &Vec<ValueId>| first_ty(vs).is_some_and(|t| Self::infer_mma_type(&format!("{t}"), false).is_some());
+        let inferable = |vs: &Vec<ValueId>| first_ty(vs).is_some_and(|t| Self::infer_mma_type(&t, false).is_some());
         if !inferable(&self.operand_a) {
-            put("multiplicandAPtxType", self.multiplicand_a_ptx_type.as_ref());
+            put("multiplicandAPtxType", self.multiplicand_a_ptx_type);
         }
         if !inferable(&self.operand_b) {
-            put("multiplicandBPtxType", self.multiplicand_b_ptx_type.as_ref());
+            put("multiplicandBPtxType", self.multiplicand_b_ptx_type);
         }
-        all.sort_by(|a, b| a.name.cmp(&b.name));
-        out.push_str(&p.attr_dict(&all, &["operandSegmentSizes"]));
-        let tys: Vec<String> = frags.iter().map(|(_, vs)| first_ty(vs).map_or_else(String::new, |t| format!("{t}"))).collect();
-        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), ssa.interners().legacy_type(self.res)));
+        all.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
+        out.push_str(&p.attr_dict(itn, &all, &["operandSegmentSizes"]));
+        let tys: Vec<String> = frags.iter().map(|(_, vs)| first_ty(vs).unwrap_or_default()).collect();
+        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(itn, self.res)));
         out
     }
 }

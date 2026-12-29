@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.s.sleep",
     format = "attr-dict $count",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct SSleepOp {
     #[attr(int = "i32")]
-    pub count: Attribute<'static>,
+    pub count: Attr,
 }

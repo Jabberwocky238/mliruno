@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Performs floating point fused multiply-add operation with support for mixed precision operands
 #[mlir::op(
     "nvvm.fma",
@@ -11,14 +13,14 @@ pub struct FmaOp {
     pub b: ValueId,
     pub c: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode")]
-    pub rnd: Attribute<'static>,
+    pub rnd: Attr,
     #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attribute<'static>>,
+    pub sat: Option<Attr>,
     #[attr(default = "false")]
-    pub ftz: Option<Attribute<'static>>,
+    pub ftz: Option<Attr>,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     #[attr(default = "false")]
-    pub oob: Option<Attribute<'static>>,
+    pub oob: Option<Attr>,
     pub res: Ty,
 }

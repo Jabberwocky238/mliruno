@@ -17,7 +17,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
     for (k, f) in operands.iter().enumerate() {
         let fname = format_ident!("{}_of", f.ident.to_string().trim_start_matches("r#"));
         let doc = format!("字段 `{}`（第 {k} 个 operand 组）：`op` 不是 `{name}` 时为 `None`。按槽位序号直接读，不转整个结构体", f.ident);
-        let field = if single { quote!(#root::OperandField::single(#name, #k)) } else { quote!(#root::OperandField::grouped(#name, #k, #n, <#ident as #root::Op<'_>>::SLOTS)) };
+        let field = if single { quote!(#root::OperandField::single(#name, #k)) } else { quote!(#root::OperandField::grouped(#name, #k, #n, <#ident as #root::Op>::SLOTS)) };
         let (ret, take) = match f.arity {
             Arity::One => (quote!(#root::ValueId), quote!(one)),
             Arity::Optional => (quote!(::core::option::Option<#root::ValueId>), quote!(optional)),
@@ -26,7 +26,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
         fns.push(quote! {
             #[doc = #doc]
             #[inline]
-            pub fn #fname<'s>(ssa: &'s #root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<#ret> {
+            pub fn #fname<'s>(ssa: &'s #root::StaticSingleAssignment<'_>, op: #root::OpId) -> ::core::option::Option<#ret> {
                 #field.#take(ssa, op)
             }
         });
@@ -47,7 +47,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
                     let __s: usize = __g[..#k].iter().map(|&x| x as usize).sum();
                     (__s, __s + __g[#k] as usize)
                 } else {
-                    o.groups(ssa.interners(), #root::Part::Successors, <#ident as #root::Op<'_>>::SLOTS, "")?[#k]
+                    o.groups(ssa.cfg().interners(), #root::Part::Successors, <#ident as #root::Op>::SLOTS, "")?[#k]
                 };
             }
         };
@@ -59,9 +59,9 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
         fns.push(quote! {
             #[doc = #doc]
             #[inline]
-            pub fn #fname<'s>(ssa: &'s #root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<#ret> {
+            pub fn #fname<'s>(ssa: &'s #root::StaticSingleAssignment<'_>, op: #root::OpId) -> ::core::option::Option<#ret> {
                 let o = ssa.op(op).data();
-                if &**o.name() != #name {
+                if ssa.cfg().interners().sym_str(o.name()) != #name {
                     return ::core::option::Option::None;
                 }
                 #range
@@ -69,7 +69,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
             }
         });
     }
-    // 原样存属性的 property（`Attribute` / `Option<Attribute>`）：借驻留表里的属性，不拷贝；缺席时为 `None`（不补缺省值）
+    // 原样存属性的 property（`Attr` / `Option<Attr>`）：给句柄；缺席时为 `None`（不补缺省值）
     for (k, f) in s.fields.iter().filter(|f| matches!(f.role, Role::Prop { .. })).enumerate() {
         let ty = f.ty.clone();
         let ts = quote!(#ty).to_string().replace(' ', "");
@@ -82,21 +82,21 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
             fns.push(quote! {
                 #[doc = #doc]
                 #[inline]
-                pub fn #fname(ssa: &#root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<bool> {
+                pub fn #fname(ssa: &#root::StaticSingleAssignment<'_>, op: #root::OpId) -> ::core::option::Option<bool> {
                     #root::flag_field(ssa, op, #name, #k, #pname, &#sp)
                 }
             });
             continue;
         }
-        if ts != "Attribute<'static>" && ts != "Option<Attribute<'static>>" && !ts.ends_with("::Attribute<'static>") && !ts.ends_with("::Attribute<'static>>") {
+        if !["Attr", "Option<Attr>"].contains(&ts.as_str()) {
             continue;
         }
         let fname = format_ident!("{}_of", f.ident.to_string().trim_start_matches("r#"));
-        let doc = format!("property `{}`（原样存的属性，借驻留表里的，不拷贝）：`op` 不是 `{name}` 或它缺席时为 `None`（不补缺省值）", f.ident);
+        let doc = format!("property `{}`（原样存的属性，给句柄）：`op` 不是 `{name}` 或它缺席时为 `None`（不补缺省值）", f.ident);
         fns.push(quote! {
             #[doc = #doc]
             #[inline]
-            pub fn #fname<'s>(ssa: &'s #root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<&'s #root::Attribute<'static>> {
+            pub fn #fname(ssa: &#root::StaticSingleAssignment<'_>, op: #root::OpId) -> ::core::option::Option<#root::Attr> {
                 #root::attr_field(ssa, op, #name, #k)
             }
         });

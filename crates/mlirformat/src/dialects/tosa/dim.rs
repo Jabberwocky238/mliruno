@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.dim",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct DimOp {
     pub input1: ValueId,
-    pub axis: Attribute<'static>,
+    pub axis: Attr,
     pub output: Ty,
 }

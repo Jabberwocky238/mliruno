@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Work-item's memory fence.
 #[mlir::op(
     "xevm.memfence",
@@ -8,7 +10,7 @@ use super::*;
 )]
 pub struct MemfenceOp {
     #[attr(dialect = "xevm.mem_scope")]
-    pub scope: Attribute<'static>,
+    pub scope: Attr,
     #[attr(dialect = "xevm.addr_space", default = "<GENERIC>")]
-    pub addrspace: Option<Attribute<'static>>,
+    pub addrspace: Option<Attr>,
 }

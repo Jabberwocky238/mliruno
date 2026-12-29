@@ -11,12 +11,12 @@
 use alloc::format;
 use alloc::vec;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_of, phys};
 use super::reg::{Gpr, RSP, Size};
 use super::sdm::{Arg, Args, Decoded};
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError};
 
 /// 新的 rsp 的类型
 pub(super) const SP: Gpr = Gpr::q(RSP);
@@ -48,7 +48,7 @@ pub(super) fn decoded_reg(d: &Decoded, p: &McCursor<'_>, op: &str, pop: bool) ->
 }
 
 /// 进来的 rsp 须是 rsp
-pub(super) fn check_rsp(ssa: &SsaCfg<'_>, rsp: ValueId, op: &str) -> Result<(), PrintError> {
+pub(super) fn check_rsp(ssa: &StaticSingleAssignment<'_>, rsp: ValueId, op: &str) -> Result<(), PrintError> {
     if gpr_of(ssa, rsp, op)?.num != Some(RSP) {
         return Err(PrintError::new(format!("{op}: 第二个 operand 须是 rsp")));
     }

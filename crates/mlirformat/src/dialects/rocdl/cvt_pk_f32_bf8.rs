@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert packed bf8 to packed f32
 #[mlir::op(
     "rocdl.cvt.pk.f32.bf8",
@@ -11,6 +13,6 @@ pub struct CvtPkF32Bf8Op {
     pub src: ValueId,
     #[name = "wordSel"]
     #[attr(int = "i1")]
-    pub word_sel: Attribute<'static>,
+    pub word_sel: Attr,
     pub res: Ty,
 }

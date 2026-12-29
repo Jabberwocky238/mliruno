@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target oilist( `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes) | `interchange` custom<DynamicIndexList>($tile_interchange, $static_tile_interchange) ) (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type(operands, results)`
@@ -13,11 +15,11 @@ pub struct FuseOp {
     pub tile_interchange: Vec<ValueId>,
     pub packed_tile_sizes: Option<ValueId>,
     #[attr(dense = "i64")]
-    pub static_tile_sizes: Option<Attribute<'static>>,
+    pub static_tile_sizes: Option<Attr>,
     #[attr(dense = "i64")]
-    pub static_tile_interchange: Option<Attribute<'static>>,
+    pub static_tile_interchange: Option<Attr>,
     #[attr(dense = "i64")]
-    pub inner_tile_alignments: Option<Attribute<'static>>,
+    pub inner_tile_alignments: Option<Attr>,
     pub apply_cleanup: bool,
     pub use_forall: bool,
     pub transformed: Ty,
@@ -26,8 +28,8 @@ pub struct FuseOp {
 
 impl<'a> IRParse<'a> for FuseOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.structured.fuse", true);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.structured.fuse", true);
         let target = p.value(ssa)?;
         let (mut packed, mut sizes, mut inter) = (None, Vec::new(), Vec::new());
         loop {
@@ -54,24 +56,25 @@ impl IRPrint for FuseOp {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
         let mut out = format!(" {}", p.value(self.target));
         if self.packed_tile_sizes.is_some() || self.static_tile_sizes.is_some() {
-            out.push_str(&format!(" tile_sizes {}", syntax::show_packed(p, self.packed_tile_sizes, &self.tile_sizes, &syntax::ints(self.static_tile_sizes.as_ref()))));
+            out.push_str(&format!(" tile_sizes {}", syntax::show_packed(p, self.packed_tile_sizes, &self.tile_sizes, syntax::ints(itn, self.static_tile_sizes))));
         }
         if self.static_tile_interchange.is_some() {
-            out.push_str(&format!(" interchange {}", syntax::show_list(p, &self.tile_interchange, self.static_tile_interchange.as_ref())));
+            out.push_str(&format!(" interchange {}", syntax::show_list(p, itn, &self.tile_interchange, self.static_tile_interchange)));
         }
-        out.push_str(&syntax::show_opt_alignments(&self.inner_tile_alignments));
-        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_tile_sizes", "static_tile_interchange", "inner_tile_alignments"], &[], false));
+        out.push_str(&syntax::show_opt_alignments(itn, self.inner_tile_alignments));
+        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_tile_sizes", "static_tile_interchange", "inner_tile_alignments"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }
 }
 
 impl FuseOp {
-    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }
 }

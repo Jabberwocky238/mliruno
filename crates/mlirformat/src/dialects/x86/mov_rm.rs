@@ -4,13 +4,13 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::mov::{Form, MovInsn, Shape};
 use super::mem::{Addr, Mem};
 use super::reg::{Gpr, Size};
 use super::sdm::{self, EncVariant};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc};
 
 /// MOV：传送（寄存器、内存）
 #[mlir::op(
@@ -68,7 +68,7 @@ impl MovInsn for MovRm {
 }
 
 impl MCPrint for MovRm {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         sdm::write_mc(&self.mov_args(ssa)?, out)
     }
 }
@@ -77,7 +77,7 @@ impl<'a> MCParse<'a> for MovRm {
     const MATCH: &'static [(u64, u64)] = &[];
     const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.mov_rm", "8: 8A /r (RM) | 16: 66 8B /r (RM) | 32: 8B /r (RM) | 64: REX.W 8B /r (RM)", None));
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let d = sdm::read_mc(p)?;
         Self::mov_from_sdm(d, ssa, p)
     }
@@ -86,14 +86,14 @@ impl<'a> MCParse<'a> for MovRm {
 impl<'a> AsmParse<'a> for MovRm {
     const MNEMONICS: &'static [&'static str] = &["mov"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let rows = p.sdm_rows();
         Self::mov_asm_parse(ssa, p, &rows)
     }
 }
 
 impl AsmPrint for MovRm {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
         self.mov_asm_print(ssa, &p.sdm_rows())
     }
 }
@@ -124,7 +124,7 @@ mod tests {
 impl crate::MemAccess for MovRm {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(self.addr.accesses(self.base, self.index, self.rd.size.bytes(), true, false))
     }
 }

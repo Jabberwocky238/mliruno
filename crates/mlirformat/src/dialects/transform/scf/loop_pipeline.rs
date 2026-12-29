@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.loop.pipeline",
     format = "$target attr-dict `:` functional-type(operands, results)",
@@ -8,8 +10,8 @@ use super::*;
 pub struct LoopPipelineOp {
     pub target: ValueId,
     #[attr(int = "i64", default = "1")]
-    pub iteration_interval: Option<Attribute<'static>>,
+    pub iteration_interval: Option<Attr>,
     #[attr(int = "i64", default = "10")]
-    pub read_latency: Option<Attribute<'static>>,
+    pub read_latency: Option<Attr>,
     pub transformed: Ty,
 }

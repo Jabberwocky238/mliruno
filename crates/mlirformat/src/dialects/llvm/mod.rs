@@ -3,15 +3,12 @@
 //! 别名规则：`genMnemonicAlias` 的那批 `#llvm.*` 属性按助记符取别名。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Signature, Ty, Type, ValueId};
+use mlircontext::{Attr, BlockId, Context, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
 #[allow(unused_imports)]
-use mlircontext::Str;
-
+use crate::ir::{parse_results, per_value, print_args, print_results};
 #[allow(unused_imports)]
-use crate::function::{EntryArg, dict_at, dict_text, parse_args, parse_results, per_value, print_args, print_results};
-#[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, OverflowFlags, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, OverflowFlags, ParseError, Printer};
 
 #[mlir::dialect(
     "llvm",

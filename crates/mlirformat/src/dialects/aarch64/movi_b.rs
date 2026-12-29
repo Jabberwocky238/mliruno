@@ -1,7 +1,7 @@
 //! `aarch64.movi_b`：MOVI（向量，8 位），`movi <Vd>.<8b|16b>, #imm8`：每个字节都装 `imm8`。
 
 use super::vreg::VBytes;
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// MOVI（8 位）：各字节装同一个 8 位立即数（op = 0、cmode = 1110；`imm8` 在编码里拆成 abc / defgh 两段）。全 0 向量用它
 /// 一条装出（同 LLVM 的 `movi v.16b, #0` / `movi v.2d, #0`），寄存器分配可在用处重装

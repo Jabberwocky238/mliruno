@@ -21,13 +21,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use mlircontext::{Op, ValueId};
+use mlircontext::{Op, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, asm_imm, asm_ptr, at_gpr, gpr_read, name, phys};
 use super::mem::{Mem, asm_disp_hint};
 use super::reg::{Gpr, Size};
 use super::sdm::{Arg, Args, Decoded, EncVariant, ImmKind, Row, choose};
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
 
 /// 操作数形式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +87,7 @@ impl Form {
 }
 
 /// 传送一族的 op：公共读写用到的字段访问器与构造。各 op 自己实现，读的就是它的字段（没有的用缺省）
-pub(super) trait MovInsn: for<'a> Op<'a> + Default {
+pub(super) trait MovInsn: Op + Default {
     /// 这个成员的形式
     const FORM: Form;
 
@@ -126,7 +126,7 @@ pub(super) trait MovInsn: for<'a> Op<'a> + Default {
     #[allow(clippy::too_many_arguments, reason = "一族各形式的字段并集，各 op 只取自己的")]
     fn build(src: ValueId, old: Option<ValueId>, mem: Mem, imm: i64, rd: Gpr, size: Size, enc: EncVariant) -> Self;
 
-    fn mov_asm_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>, rows: &[Row]) -> Result<Self, ParseError> {
+    fn mov_asm_parse<'a>(ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>, rows: &[Row]) -> Result<Self, ParseError> {
         let form = Self::FORM;
         let disp = asm_disp_hint(p);
         let m = p.word()?;
@@ -153,7 +153,8 @@ pub(super) trait MovInsn: for<'a> Op<'a> + Default {
                         if s.size != d.size {
                             return p.err("寄存器位宽不一致");
                         }
-                        src = p.read_reg(ssa, s.unit(), s.into());
+                        let ty = s.ty(ssa.cfg().interners());
+                        src = p.read_reg(ssa, s.unit(), ty);
                     }
                     Shape::RI => {
                         if at_gpr(p) || p.eat("[") {
@@ -200,7 +201,8 @@ pub(super) trait MovInsn: for<'a> Op<'a> + Default {
                     if ptr.is_some_and(|z| z != s.size) {
                         return p.err("内存宽度与寄存器不一致");
                     }
-                    src = p.read_reg(ssa, s.unit(), s.into());
+                    let ty = s.ty(ssa.cfg().interners());
+                    src = p.read_reg(ssa, s.unit(), ty);
                     size = s.size;
                 } else {
                     let Some(z) = ptr else { return p.err("立即数写内存要写宽度（如 qword ptr）") };
@@ -217,7 +219,8 @@ pub(super) trait MovInsn: for<'a> Op<'a> + Default {
             && form.merges()
             && d.size.partial()
         {
-            old = Some(p.read_reg(ssa, d.unit(), d.into()));
+            let ty = d.ty(ssa.cfg().interners());
+            old = Some(p.read_reg(ssa, d.unit(), ty));
         }
         if let Err(e) = form.check(form.width(rd, size), old.is_some(), imm) {
             return p.err(e);
@@ -235,7 +238,7 @@ pub(super) trait MovInsn: for<'a> Op<'a> + Default {
         Ok(Self::build(src, old, mem, imm, rd, size, enc))
     }
 
-    fn mov_asm_print(&self, ssa: &SsaCfg<'_>, rows: &[Row]) -> Result<String, PrintError> {
+    fn mov_asm_print(&self, ssa: &StaticSingleAssignment<'_>, rows: &[Row]) -> Result<String, PrintError> {
         let form = Self::FORM;
         let a = self.mov_args(ssa)?;
         let size = form.width(self.rd(), self.size());
@@ -256,7 +259,7 @@ pub(super) trait MovInsn: for<'a> Op<'a> + Default {
     }
 
     /// 字段换成按 Op/En 排的操作数（汇编里的顺序）
-    fn mov_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+    fn mov_args(&self, ssa: &StaticSingleAssignment<'_>) -> Result<Args, PrintError> {
         let form = Self::FORM;
         let size = form.width(self.rd(), self.size());
         form.check(size, self.old().is_some(), self.imm()).map_err(|e| PrintError::new(format!("{}: {e}", form.op)))?;
@@ -279,14 +282,15 @@ pub(super) trait MovInsn: for<'a> Op<'a> + Default {
     }
 
     /// 由解码结果建：读寄存器、登记写入
-    fn mov_from_sdm<'a>(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mov_from_sdm<'a>(d: Decoded, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let form = Self::FORM;
         let Some(width) = Size::from_bits(i64::from(d.size)) else { return p.err(format!("{}：位宽不对", form.op)) };
         let enc = EncVariant::of(&d);
         let (mut src, mut old, mut mem, mut imm, mut rd, mut size) = (ValueId::default(), None, Mem::default(), 0, Gpr::default(), Size::default());
-        let read = |ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>, n: u8| {
+        let read = |ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>, n: u8| {
             let g = Gpr::new(width, n);
-            p.read_reg(ssa, g.unit(), g.into())
+            let ty = g.ty(ssa.cfg().interners());
+            p.read_reg(ssa, g.unit(), ty)
         };
         let dst = match (form.shape, d.ops.as_slice()) {
             (Shape::RR, [Arg::Reg(a), Arg::Reg(b)]) => {

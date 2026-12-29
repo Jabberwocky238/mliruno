@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Ty, Type, ValueId};
+use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
 
 use super::common::asm_int;
 use super::enc::{MemPhys, Rm, modrm, write_modrm};
@@ -20,7 +20,7 @@ use super::mem::Disp;
 use super::reg::{Gpr, Size};
 use super::sdm::Mode;
 use super::vreg::{Elem, Kreg, Tmm, VecWidth, Vreg};
-use crate::{AsmCursor, FixupKind, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
+use crate::{AsmCursor, FixupKind, McCursor, McOut, ParseError, PrintError, Printer, Reg, Target};
 
 /// opcode 表（VEX.mmmmm / EVEX.mmm）
 pub(super) const M0F: u8 = 1;
@@ -311,19 +311,19 @@ pub(super) fn addr_text(base: u8, index: Option<u8>) -> String {
 }
 
 /// 值 `v` 的 64 位通用寄存器的物理编号
-pub(super) fn gpr_num(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<u8, PrintError> {
-    match Gpr::try_from(ssa.value(v).ty()) {
+pub(super) fn gpr_num(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<u8, PrintError> {
+    match Gpr::from_type(ssa.cfg().interners(), ssa.value(v).ty()) {
         Ok(Gpr { size: Size::Q, num: Some(n) }) => Ok(n),
-        _ => Err(PrintError::new(format!("{op}: 地址 {} 不是已分配的 64 位通用寄存器", ssa.value(v).ty()))),
+        _ => Err(PrintError::new(format!("{op}: 地址 {} 不是已分配的 64 位通用寄存器", Printer::type_text(ssa.cfg().interners(), ssa.value(v).ty())))),
     }
 }
 
 /// 64 位通用寄存器 `n` 作地址读入的值（`elem`：被指向元素的类型，写进寄存器类型）
-pub(super) fn read_addr<'a>(ssa: &mut SsaCfg<'a>, read: &mut impl FnMut(&mut SsaCfg<'a>, u32, Type<'a>) -> ValueId, n: u8, elem: Option<Elem>) -> ValueId {
+pub(super) fn read_addr(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, n: u8, elem: Option<Elem>) -> ValueId {
     let g = Gpr::q(n);
     let ty = match elem {
-        Some(e) => super::vreg::reg_type("x86.r64", Some(n), Some(e)),
-        None => g.into(),
+        Some(e) => super::vreg::reg_type(ssa.cfg().interners(), "x86.r64", Some(n), Some(e)),
+        None => g.ty(ssa.cfg().interners()),
     };
     read(ssa, g.unit(), ty)
 }
@@ -349,11 +349,11 @@ impl Class {
     }
 
     /// 值类型是不是本类的物理寄存器，是则给编号
-    fn num(self, t: &Type<'_>) -> Result<Option<u8>, ()> {
+    fn num(self, itn: &Interners, t: Ty) -> Result<Option<u8>, ()> {
         let ok = |want: Option<Elem>, have: Option<Elem>| want.is_none() || have.is_none() || want == have;
         match self {
-            Self::V(w, e) => Vreg::of_width(t, w).filter(|r| ok(e, r.elem)).map(|r| r.num).ok_or(()),
-            Self::T(e) => Tmm::from_type(t).ok().filter(|r| ok(e, r.elem)).map(|r| r.num).ok_or(()),
+            Self::V(w, e) => Vreg::of_width(itn, t, w).filter(|r| ok(e, r.elem)).map(|r| r.num).ok_or(()),
+            Self::T(e) => Tmm::from_type(itn, t).ok().filter(|r| ok(e, r.elem)).map(|r| r.num).ok_or(()),
             Self::Mem(..) | Self::Sib => Err(()),
         }
     }
@@ -375,11 +375,11 @@ impl Class {
         .unwrap_or_default()
     }
 
-    fn reg_type(self, n: u8) -> Type<'static> {
+    fn reg_type(self, itn: &Interners, n: u8) -> Ty {
         match self {
-            Self::V(w, e) => Vreg::new(w, n).of(e).to_type(),
-            Self::T(e) => Tmm::new(n, e).to_type(),
-            Self::Mem(..) | Self::Sib => Gpr::q(n).into(),
+            Self::V(w, e) => Vreg::new(w, n).of(e).ty(itn),
+            Self::T(e) => Tmm::new(n, e).ty(itn),
+            Self::Mem(..) | Self::Sib => Gpr::q(n).ty(itn),
         }
     }
 
@@ -509,7 +509,7 @@ impl VForm {
     // ---- 汇编 ----
 
     /// 读 `mnemonic dst, [vvvv,] [rm][, imm]`（RMV 时 rm 在 vvvv 前；r/m 为内存时写 `<ptr> [base]` / `[base + index]`）
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<VOps, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<VOps, ParseError> {
         if p.word()? != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
         }
@@ -576,15 +576,20 @@ impl VForm {
             Some((*v, d, vv, rm))
         });
         let Some((v, d, vv, rm)) = found else { return p.err(format!("{}：操作数寄存器不对", self.mnemonic)) };
-        let mut ops = VOps { dst: ssa.interners().legacy_ty(&v.dst.reg_type(d)), ..VOps::default() };
+        let mut ops = VOps { dst: v.dst.reg_type(ssa.cfg().interners(), d), ..VOps::default() };
         if self.tied {
-            ops.acc = p.read_reg(ssa, v.dst.unit(d), v.dst.reg_type(d));
+            let ty = v.dst.reg_type(ssa.cfg().interners(), d);
+            ops.acc = p.read_reg(ssa, v.dst.unit(d), ty);
         }
         if let (Some(c), Some(n)) = (v.vvvv, vv) {
-            ops.v = p.read_reg(ssa, c.unit(n), c.reg_type(n));
+            let ty = c.reg_type(ssa.cfg().interners(), n);
+            ops.v = p.read_reg(ssa, c.unit(n), ty);
         }
         match (v.rm, rm, addr) {
-            (Some(c), Some(n), _) => ops.rm = p.read_reg(ssa, c.unit(n), c.reg_type(n)),
+            (Some(c), Some(n), _) => {
+                let ty = c.reg_type(ssa.cfg().interners(), n);
+                ops.rm = p.read_reg(ssa, c.unit(n), ty);
+            }
             (Some(c), None, Some((base, index))) => {
                 let elem = if let Class::Mem(_, e) = c { e } else { None };
                 let base = base.num.unwrap_or(0);
@@ -603,17 +608,18 @@ impl VForm {
     }
 
     /// 寄存器分配后的物理编号；operand 还是 `vector<..>`（IR 身份）或虚拟寄存器时报错
-    fn phys(&self, ops: &VOps, ssa: &SsaCfg<'_>) -> Result<(Phys, &Variant), PrintError> {
+    fn phys(&self, ops: &VOps, ssa: &StaticSingleAssignment<'_>) -> Result<(Phys, &Variant), PrintError> {
         let unalloc = || PrintError::new(format!("{}: 寄存器尚未分配（操作数还是向量类型或虚拟寄存器）", self.op));
-        let num = |c: Class, t: &Type<'_>| -> Result<u8, PrintError> {
-            let n = c.num(t).map_err(|()| unalloc())?.ok_or_else(unalloc)?;
+        let itn = ssa.cfg().interners();
+        let num = |c: Class, t: Ty| -> Result<u8, PrintError> {
+            let n = c.num(itn, t).map_err(|()| unalloc())?.ok_or_else(unalloc)?;
             if n >= c.limit(self.evex) {
                 return Err(PrintError::new(format!("{}: {} 超出编码范围", self.op, c.name(n))));
             }
             Ok(n)
         };
         for v in self.variants {
-            let Ok(d) = num(v.dst, ssa.interners().legacy_type(ops.dst)) else { continue };
+            let Ok(d) = num(v.dst, ops.dst) else { continue };
             if self.tied && num(v.dst, ssa.value(ops.acc).ty())? != d {
                 return Err(PrintError::new(format!("{}: 累加的源须与结果同一寄存器", self.op)));
             }
@@ -635,7 +641,7 @@ impl VForm {
         Err(unalloc())
     }
 
-    pub(super) fn asm_print(&self, ops: &VOps, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, ops: &VOps, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let (ph, v) = self.phys(ops, ssa)?;
         let mut s = format!("{} {}", self.mnemonic, v.dst.name(ph.reg));
         let vv = v.vvvv.map(|c| c.name(ph.vvvv));
@@ -656,12 +662,12 @@ impl VForm {
 
     // ---- 机器码 ----
 
-    pub(super) fn mc_print(&self, ops: &VOps, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, ops: &VOps, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (ph, v) = self.phys(ops, ssa)?;
         self.raw(ph, v).emit(out, self.op)
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<VOps, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<VOps, ParseError> {
         let b = p.peek_bytes();
         let bad = |p: &McCursor<'_>| p.err(format!("不是 {} 的编码", self.op));
         let Some((r, n)) = decode(b, self.imm.is_some(), 1, 64, 0, true) else { return bad(p) };
@@ -692,12 +698,14 @@ impl VForm {
             return p.err(format!("{}：编码不是本方言能逐字节读回的形式", self.op));
         }
         p.advance(n);
-        let mut ops = VOps { dst: ssa.interners().legacy_ty(&v.dst.reg_type(ph.reg)), ..VOps::default() };
+        let mut ops = VOps { dst: v.dst.reg_type(ssa.cfg().interners(), ph.reg), ..VOps::default() };
         if self.tied {
-            ops.acc = p.read_reg(ssa, v.dst.unit(ph.reg), v.dst.reg_type(ph.reg));
+            let ty = v.dst.reg_type(ssa.cfg().interners(), ph.reg);
+            ops.acc = p.read_reg(ssa, v.dst.unit(ph.reg), ty);
         }
         if let Some(c) = v.vvvv {
-            ops.v = p.read_reg(ssa, c.unit(ph.vvvv), c.reg_type(ph.vvvv));
+            let ty = c.reg_type(ssa.cfg().interners(), ph.vvvv);
+            ops.v = p.read_reg(ssa, c.unit(ph.vvvv), ty);
         }
         match v.rm {
             Some(Class::Mem(_, e)) => ops.rm = read_addr(ssa, &mut |s, u, t| p.read_reg(s, u, t), ph.rm, e),
@@ -705,7 +713,10 @@ impl VForm {
                 ops.rm = read_addr(ssa, &mut |s, u, t| p.read_reg(s, u, t), ph.rm, None);
                 ops.idx = read_addr(ssa, &mut |s, u, t| p.read_reg(s, u, t), ph.idx.unwrap_or(0), None);
             }
-            Some(c) => ops.rm = p.read_reg(ssa, c.unit(ph.rm), c.reg_type(ph.rm)),
+            Some(c) => {
+                let ty = c.reg_type(ssa.cfg().interners(), ph.rm);
+                ops.rm = p.read_reg(ssa, c.unit(ph.rm), ty);
+            }
             None => {}
         }
         p.def_reg(Some(v.dst.unit(ph.reg)));
@@ -716,23 +727,23 @@ impl VForm {
 // ---- 带掩码的 EVEX 指令（直接用 Raw 的 op）共用的零件 ----
 
 /// 值 `v` 的物理向量寄存器；`op` 用于报错
-pub(super) fn vreg_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<(Vreg, u8), PrintError> {
-    vreg_ty(ssa.value(v).ty(), op)
+pub(super) fn vreg_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<(Vreg, u8), PrintError> {
+    vreg_ty(ssa.cfg().interners(), ssa.value(v).ty(), op)
 }
 
 /// 类型 `t` 的物理向量寄存器
-pub(super) fn vreg_ty(t: &Type<'_>, op: &str) -> Result<(Vreg, u8), PrintError> {
-    match Vreg::from_type(t) {
+pub(super) fn vreg_ty(itn: &Interners, t: Ty, op: &str) -> Result<(Vreg, u8), PrintError> {
+    match Vreg::from_type(itn, t) {
         Ok(r) if r.num.is_some() => Ok((r, r.num.unwrap_or(0))),
-        _ => Err(PrintError::new(format!("{op}: 寄存器尚未分配（{t} 不是已分配的向量寄存器）"))),
+        _ => Err(PrintError::new(format!("{op}: 寄存器尚未分配（{} 不是已分配的向量寄存器）", Printer::type_text(itn, t)))),
     }
 }
 
 /// 值 `v` 的物理掩码寄存器编号
-pub(super) fn kreg_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<u8, PrintError> {
-    match Kreg::from_type(ssa.value(v).ty()) {
+pub(super) fn kreg_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<u8, PrintError> {
+    match Kreg::from_type(ssa.cfg().interners(), ssa.value(v).ty()) {
         Ok(Kreg { num: Some(n) }) => Ok(n),
-        _ => Err(PrintError::new(format!("{op}: 掩码 {} 不是已分配的掩码寄存器", ssa.value(v).ty()))),
+        _ => Err(PrintError::new(format!("{op}: 掩码 {} 不是已分配的掩码寄存器", Printer::type_text(ssa.cfg().interners(), ssa.value(v).ty())))),
     }
 }
 

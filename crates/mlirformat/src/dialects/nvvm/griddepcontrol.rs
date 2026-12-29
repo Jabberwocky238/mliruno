@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.griddepcontrol",
     format = "$kind attr-dict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct GriddepcontrolOp {
     #[attr(dialect = "nvvm<grid_dep_action")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
 }

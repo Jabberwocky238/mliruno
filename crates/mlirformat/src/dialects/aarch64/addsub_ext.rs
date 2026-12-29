@@ -17,11 +17,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Type, ValueId};
+use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, R31};
-use crate::{Constraint, VerifyMsg, AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, Constraint, McCursor, ParseError, PrintError, Reg, VerifyMsg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -92,15 +92,17 @@ impl Form {
     }
 
     /// 操作数寄存器：Rn 按 Rd 的位宽读，Rm 的位宽由 option 定
-    fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
+    fn sources(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<(Gpr, Gpr), PrintError> {
         self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         Ok((gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, rm_wide(f.rd.wide, f.option), self.op)?))
     }
 
     /// 读入后登记寄存器：读 Rn、Rm，写 Rd（与标志）
-    fn regs<'a>(&self, ssa: &mut SsaCfg<'a>, rd: Gpr, rn: Gpr, rm: Gpr, mut read: impl FnMut(&mut SsaCfg<'a>, u32, Type<'a>) -> ValueId, mut def: impl FnMut(Option<u32>)) -> (ValueId, ValueId) {
-        let n = read(ssa, rn.unit(R31::Sp), rn.into());
-        let m = read(ssa, rm.unit(R31::Zr), rm.into());
+    fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rd: Gpr, rn: Gpr, rm: Gpr, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, mut def: impl FnMut(Option<u32>)) -> (ValueId, ValueId) {
+        let ty = rn.ty(ssa.cfg().interners());
+        let n = read(ssa, rn.unit(R31::Sp), ty);
+        let ty = rm.ty(ssa.cfg().interners());
+        let m = read(ssa, rm.unit(R31::Zr), ty);
         def(rd.def_unit(self.rd31()));
         if self.flags {
             def(Some(NZCV_UNIT));
@@ -113,7 +115,7 @@ impl Form {
         rn.num == Some(31) || (!self.flags && rd.num == Some(31))
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let (rd, rn) = match (m, self.sub, self.flags) {
             _ if m == self.mnemonic => {
@@ -173,7 +175,7 @@ impl Form {
         Ok(Fields { rn: n, rm: mv, rd, option, amount })
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let (rn, rm) = self.sources(f, ssa)?;
         let d = name(f.rd, self.rd31(), self.op)?;
         let n = name(rn, R31::Sp, self.op)?;
@@ -191,7 +193,7 @@ impl Form {
         })
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if word & MASK != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
@@ -223,7 +225,7 @@ impl Form {
         Ok(Fields { rn: n, rm: mv, ..f })
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Vec<u8>, PrintError> {
         let (rn, rm) = self.sources(f, ssa)?;
         let word = (f.rd.wide as u32) << 31 | self.bits() | phys(rm, self.op)? << 16 | u32::from(f.option) << 13 | u32::from(f.amount) << 10 | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;
         Ok(word.to_le_bytes().to_vec())

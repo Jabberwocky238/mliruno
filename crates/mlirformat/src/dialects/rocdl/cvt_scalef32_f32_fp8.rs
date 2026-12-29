@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scaled convert fp8 from packed vector to f32
 #[mlir::op(
     "rocdl.cvt.scalef32.f32.fp8",
@@ -13,6 +15,6 @@ pub struct CvtScaleF32F32Fp8Op {
     pub scale: ValueId,
     #[name = "srcSelIndex"]
     #[attr(int = "i32")]
-    pub src_sel_index: Attribute<'static>,
+    pub src_sel_index: Attr,
     pub res: Ty,
 }

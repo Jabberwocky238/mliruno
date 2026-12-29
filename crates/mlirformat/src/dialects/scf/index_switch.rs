@@ -1,5 +1,9 @@
 use super::*;
 
+use mlircontext::Attr;
+
+use crate::Const;
+
 /// `scf.index_switch %arg {attrs} [-> t, ..]` 换行 `case 1 { .. }` .. 换行 `default { .. }`
 #[mlir::op(
     "scf.index_switch",
@@ -10,7 +14,7 @@ pub struct IndexSwitch {
     #[dtype(is = index)]
     pub arg: ValueId,
     #[attr(dense = "i64")]
-    pub cases: Attribute<'static>,
+    pub cases: Attr,
     #[name = "defaultRegion"]
     pub default_region: RegionId,
     #[name = "caseRegions"]
@@ -19,11 +23,11 @@ pub struct IndexSwitch {
 }
 
 impl<'a> IRParse<'a> for IndexSwitch {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = IndexSwitch::default();
         op.arg = p.value(ssa)?;
         p.typed(ssa, op.arg, Ty::INDEX);
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         if p.eat("->") {
             op.results = p.types()?;
         }
@@ -37,7 +41,7 @@ impl<'a> IRParse<'a> for IndexSwitch {
             p.close_region(ssa, r, "scf.yield");
             op.case_regions.push(r);
         }
-        op.cases = Attribute::DenseArray { ty: Type::int(64), values: values.into() };
+        op.cases = ssa.cfg().interners().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() });
         p.expect_lit("default")?;
         op.default_region = p.region(ctx, ssa)?;
         p.close_region(ssa, op.default_region, "scf.yield");
@@ -47,14 +51,14 @@ impl<'a> IRParse<'a> for IndexSwitch {
 }
 
 impl IRPrint for IndexSwitch {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}", p.value(self.arg));
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
+            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.cfg().interners(), self.results.iter().copied())));
         }
         out.push(' ');
-        let values = self.cases.ints().unwrap_or_default();
+        let values = Const::ints_of(ssa.cfg().interners(), self.cases).unwrap_or_default();
         for (v, r) in values.iter().zip(&self.case_regions) {
             out.push_str(&p.newline(0));
             out.push_str(&format!("case {v} "));

@@ -5,12 +5,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use super::common::{asm_gpr, name};
 use super::reg::{GprX, R31};
 use super::sysop::{gicr_name, parse_generic, parse_gicr, print_generic};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, mlir, ParseError, PrintError};
 
 /// SYSL
 #[mlir::op(
@@ -33,7 +33,7 @@ const OP: &str = "aarch64.sysl";
 impl<'a> AsmParse<'a> for Sysl {
     const MNEMONICS: &'static [&'static str] = &["sysl", "gicr"];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let m = p.word()?.to_ascii_lowercase();
         if m != "sysl" && m != "gicr" {
             return p.err(format!("不是 sysl：`{m}`"));
@@ -51,7 +51,7 @@ impl<'a> AsmParse<'a> for Sysl {
 }
 
 impl AsmPrint for Sysl {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let reg = name(self.rt.into(), R31::Zr, OP)?;
         Ok(match gicr_name(self.sysop) {
             Some(n) => format!("gicr {reg}, {n}"),

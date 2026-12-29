@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "sparse_tensor.positions",
     format = "$tensor attr-dict `:` type($tensor) `to` type($result)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct ToPositionsOp {
     pub tensor: ValueId,
     #[attr(int = "index")]
-    pub level: Attribute<'static>,
+    pub level: Attr,
     pub result: Ty,
 }

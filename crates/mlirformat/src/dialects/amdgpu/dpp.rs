@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// AMDGPU DPP operation
 #[mlir::op(
     "amdgpu.dpp",
@@ -10,14 +12,14 @@ pub struct DPPOp {
     pub old: ValueId,
     pub src: ValueId,
     #[attr(dialect = "amdgpu<dpp_perm")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[name = "permArgument"]
-    pub perm_argument: Option<Attribute<'static>>,
+    pub perm_argument: Option<Attr>,
     #[attr(int = "i32", default = "0xf")]
-    pub row_mask: Option<Attribute<'static>>,
+    pub row_mask: Option<Attr>,
     #[attr(int = "i32", default = "0xf")]
-    pub bank_mask: Option<Attribute<'static>>,
+    pub bank_mask: Option<Attr>,
     #[attr(default = "false")]
-    pub bound_ctrl: Option<Attribute<'static>>,
+    pub bound_ctrl: Option<Attr>,
     pub result: Ty,
 }

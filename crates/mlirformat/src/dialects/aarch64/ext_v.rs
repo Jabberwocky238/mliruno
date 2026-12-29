@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{VBytes};
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// EXT（向量）：两个源拼起来后从第 `imm` 字节起取（`rn` 在低位）
 #[mlir::op(

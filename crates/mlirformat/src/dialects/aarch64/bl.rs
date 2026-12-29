@@ -15,13 +15,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, StaticSingleAssignment, ValueId};
 
 use super::branch::{CALL26, decode_offset, encode_offset};
 use super::implicit::Implicit;
 use super::reg::{DataReg, Gpr};
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError, Reg, Target};
 
 /// BL
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,34 +39,38 @@ const MASK: u32 = 0xFC00_0000;
 /// 返回地址寄存器
 const LR: Gpr = Gpr::x(30);
 
-impl<'a> Op<'a> for Bl {
+impl Op for Bl {
     const NAME: &str = "bl";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let s = OperationState::default().with_attrs(itn, self.callee.attrs()).result_ty(itn.legacy_ty(&mlircontext::Type::from(LR)));
+    fn to_op(&self, itn: &Interners) -> Operation {
+        let s = {
+            let mut s = Operation::new(itn.sym(OP));
+            s.set_attrs(self.callee.attrs(itn));
+            s.with_result(LR.ty(itn))
+        };
         Implicit::state(s, &self.implicit_uses, &self.implicit_defs, itn)
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != OP || !op.successors().is_empty() {
-            return Err(());
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+        if itn.sym_str(op.name()) != OP || !op.successors().is_empty() {
+            return None;
         }
         let Implicit { uses, defs } = Implicit::from_op(op, itn, 0, 1)?;
-        if Gpr::try_from(itn.legacy_type(op.result_types()[0])) != Ok(LR) || op.group_range(mlircontext::Part::Results, 0).len() != 1 {
-            return Err(());
+        if op.result_types().first().map(|&t| Gpr::from_type(itn, t)) != Some(Ok(LR)) || op.result_type_group(0).len() != 1 {
+            return None;
         }
-        let callee = PcRel::from_attrs(op, itn)?;
-        Ok(Self { callee, implicit_uses: uses, implicit_defs: defs })
+        let callee = PcRel::from_attrs(op, itn).ok()?;
+        Some(Self { callee, implicit_uses: uses, implicit_defs: defs })
     }
 }
 
 impl<'a> IRParse<'a> for Bl {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let callee = PcRel::ir_parse(p)?;
         let uses = Implicit::ir_parse_uses(ssa, p)?;
         let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &uses, 1)?;
-        if Gpr::try_from(ssa.interners().legacy_type(fixed[0])) != Ok(LR) {
+        if Gpr::from_type(ssa.cfg().interners(), fixed[0]) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
         Ok(Self { callee, implicit_uses: uses, implicit_defs: defs })
@@ -74,9 +78,9 @@ impl<'a> IRParse<'a> for Bl {
 }
 
 impl IRPrint for Bl {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let uses = Implicit::ir_print_uses(&self.implicit_uses, p);
-        let types = Implicit::ir_print_types(ssa, &[], &self.implicit_uses, &[LR.into()], &self.implicit_defs);
+        let types = Implicit::ir_print_types(ssa, &[], &self.implicit_uses, &[LR], &self.implicit_defs);
         format!(" {}{uses}{types}", self.callee.ir())
     }
 }
@@ -84,7 +88,7 @@ impl IRPrint for Bl {
 impl<'a> AsmParse<'a> for Bl {
     const MNEMONICS: &'static [&'static str] = &["bl"];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         if p.word()? != "bl" {
             return p.err("不是 bl");
         }
@@ -99,7 +103,7 @@ impl<'a> AsmParse<'a> for Bl {
 }
 
 impl AsmPrint for Bl {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(format!("bl {}", self.callee.asm()))
     }
 }
@@ -107,7 +111,7 @@ impl AsmPrint for Bl {
 impl<'a> MCParse<'a> for Bl {
     const MATCH: &'static [(u64, u64)] = &[(MASK as u64, BITS as u64)];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if word & MASK != BITS {
             return p.err("不是 bl 的编码");
@@ -119,7 +123,7 @@ impl<'a> MCParse<'a> for Bl {
 }
 
 impl MCPrint for Bl {
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         match &self.callee {
             PcRel::Symbol(s) => {
                 out.u32_le(BITS);
@@ -135,6 +139,7 @@ impl MCPrint for Bl {
 mod tests {
     use crate::dialects::aarch64::test_util::{check_asm_mc, rejects_asm};
     use super::*;
+    use mlircontext::ControlFlowGraph;
 
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
@@ -153,7 +158,8 @@ mod tests {
         use crate::dialects::aarch64::symbol::Symbol;
 
         let ctx = Context::new();
-        let ssa = SsaCfg::new(&ctx);
+        let mut cfg = ControlFlowGraph::new(&ctx);
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         let mut out = McOut::new();
         Bl { callee: PcRel::Symbol(Symbol { name: "foo".into(), addend: 0 }), ..Bl::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();
         assert_eq!(out.as_bytes(), BITS.to_le_bytes());
@@ -167,7 +173,7 @@ impl crate::IRVerify for Bl {}
 impl crate::MemAccess for Bl {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(super::effects::call())
     }
 }

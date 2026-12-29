@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// load a set of scattered data points from memory.
 #[mlir::op(
     "xegpu.load",
@@ -11,15 +13,15 @@ pub struct LoadGatherOp {
     pub offsets: ValueId,
     pub mask: ValueId,
     #[attr(int = "i64")]
-    pub chunk_size: Option<Attribute<'static>>,
+    pub chunk_size: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l1_hint: Option<Attribute<'static>>,
+    pub l1_hint: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l2_hint: Option<Attribute<'static>>,
+    pub l2_hint: Option<Attr>,
     #[attr(dialect = "xegpu.cache_hint")]
-    pub l3_hint: Option<Attribute<'static>>,
-    pub layout: Option<Attribute<'static>>,
+    pub l3_hint: Option<Attr>,
+    pub layout: Option<Attr>,
     #[attr(int = "i64")]
-    pub contiguity: Option<Attribute<'static>>,
+    pub contiguity: Option<Attr>,
     pub value: Ty,
 }

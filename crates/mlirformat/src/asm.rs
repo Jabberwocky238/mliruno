@@ -1,20 +1,21 @@
-//! 汇编 / 压缩指令模式：[`AsmParse`] / [`AsmPrint`]，以及读汇编用的游标 [`AsmCursor`]。
+//! 汇编 / 压缩指令模式：[`AsmParse`] / [`AsmPrint`]，非寄存器操作数 [`AsmValue`]，以及读汇编用的游标 [`AsmCursor`]。
 //!
 //! 汇编里只写物理寄存器，不写 SSA 值。游标记着"寄存器单元 → 当前值"：op 读一个寄存器时取它的当前值
 //! （还没有值时，作为所在块的参数引入，即 live-in）；op 建好后，它的结果成为所写寄存器的新当前值。
 //! 寄存器单元的编号由方言决定（例如 aarch64 的 x0..x30 为 0..30）。
 
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::sync::Arc;
 use core::cell::RefCell;
+use core::num::ParseIntError;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, OpId, RegionId, Type};
+use mlircontext::{At, BlockId, Context, OpId, RegionId, StaticSingleAssignment};
 
-use crate::sdm_table::SdmTable;
-use crate::flow::Flow;
-use crate::{At, Dialects, ParseError, PrintError, SsaCfg};
+use crate::machine::{Flow, SdmTable};
+use crate::{Dialects, ParseError, PrintError, Reg};
 
 /// 汇编 / 压缩指令模式的解析：从游标读出一条指令（含助记符）。
 ///
@@ -23,7 +24,7 @@ pub trait AsmParse<'a> {
     /// 本 op 可能的助记符（含别名）：整段读入时先按助记符查出候选，再逐个试
     const MNEMONICS: &'static [&'static str];
 
-    fn asm_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError>
+    fn asm_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError>
     where
         Self: Sized;
 }
@@ -33,13 +34,20 @@ pub trait AsmParse<'a> {
 /// 寄存器未分配、立即数越界等编不出来的情况返回 [`PrintError`]。
 pub trait AsmPrint {
     /// `p` 给出块的标签名；`<ns>.fallthrough` 这类不出现在汇编里的 op 打印成空串。
-    fn asm_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError>;
+    fn asm_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError>;
 }
 
 /// 汇编 / 压缩指令模式的聚合 trait：同时实现 [`AsmParse`] 与 [`AsmPrint`] 的任意类型。
 pub trait Asm<'a>: AsmParse<'a> + AsmPrint {}
 
 impl<'a, T: AsmParse<'a> + AsmPrint> Asm<'a> for T {}
+
+/// 汇编里的一个非寄存器操作数。
+pub trait AsmValue: Sized {
+    fn asm_print(&self) -> Result<String, PrintError>;
+
+    fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError>;
+}
 
 /// 打印汇编时的环境：块的标签名；以及打印中按需生成的指令标签（被引用的 op 前面打印 `.L<前缀><序号>:`）。
 #[derive(Debug, Default)]
@@ -93,9 +101,22 @@ impl AsmPrinter {
             return name.clone();
         }
         let n = m.values().filter(|(p, _)| *p == prefix).count();
-        let name = alloc::format!(".L{prefix}{n}");
+        let name = format!(".L{prefix}{n}");
         m.insert(op, (prefix, name.clone()));
         name
+    }
+
+    /// 往一行汇编里接一个词：`[`、`#`、`(`、`{` 之后与 `,`、`]`、`)`、`}`、`!` 之前不加空格，其余用一个空格隔开
+    pub fn push(&self, out: &mut String, tok: &str) {
+        // 车道下标 `[k]` 紧贴前面的向量寄存器（`v0.h[3]`、`v2.s[1]`）：前一个词带排列（含 `.`）
+        let lane = tok.starts_with('[') && out.rsplit(' ').next().is_some_and(|w| w.contains('.') && !w.ends_with(','));
+        // riscv 的 `4(sp)`：`(` 紧贴偏移；逗号后面照旧空一格
+        let base = tok.starts_with('(') && !out.ends_with(',');
+        let glue = out.is_empty() || lane || base || out.ends_with(['[', '#', '(', '{']) || tok.starts_with([',', ']', ')', '}', '!']);
+        if !glue {
+            out.push(' ');
+        }
+        out.push_str(tok);
     }
 }
 
@@ -122,6 +143,8 @@ pub struct AsmCursor<'s> {
     sdm: Option<Arc<SdmTable>>,
 }
 
+crate::machine::flow_cursor!(AsmCursor);
+
 impl<'s> AsmCursor<'s> {
     /// 读 `src`，指令落在块 `block`
     pub fn new(src: &'s str, block: BlockId) -> Self {
@@ -134,39 +157,15 @@ impl<'s> AsmCursor<'s> {
         Self { src, fold, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new(), insn_labels: BTreeMap::new(), pending: None, mode: 0, sdm: None }
     }
 
-    /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
-    pub fn mode(&self) -> u32 {
-        self.mode
-    }
-
-    /// 当前 op 的 x86 编码表
-    #[cfg(feature = "dialect-x86")]
-    pub(crate) fn sdm(&self) -> Option<Arc<SdmTable>> {
-        self.sdm.clone()
-    }
-
-    /// 设当前 op 的 x86 编码表（分派时；单测取注册的表设上）
-    pub(crate) fn set_sdm(&mut self, t: Option<Arc<SdmTable>>) {
-        self.sdm = t;
-    }
-
     /// 设机器模式
     pub fn set_mode(&mut self, mode: u32) {
         self.mode = mode;
-    }
-
-    pub fn pos(&self) -> usize {
-        self.pos
     }
 
     /// 回到 `pos`（换一个 op 再试时用），并丢弃本条指令已登记的写寄存器
     pub fn reset(&mut self, pos: usize) {
         self.pos = pos;
         self.flow.begin();
-    }
-
-    pub fn err<T>(&self, msg: impl Into<String>) -> Result<T, ParseError> {
-        Err(ParseError::new(self.pos, msg))
     }
 
     fn rest(&self) -> &'s str {
@@ -220,7 +219,7 @@ impl<'s> AsmCursor<'s> {
     }
 
     pub fn expect(&mut self, s: &str) -> Result<(), ParseError> {
-        if self.eat(s) { Ok(()) } else { self.err(alloc::format!("应为 `{s}`")) }
+        if self.eat(s) { Ok(()) } else { self.err(format!("应为 `{s}`")) }
     }
 
     /// 带引号的名字（`"al"`，与寄存器同名或含特殊字符的符号）：引号里的原文；不是引号开头时不动、给 `None`
@@ -238,7 +237,6 @@ impl<'s> AsmCursor<'s> {
         Ok(&self.src[self.pos - n..self.pos])
     }
 
-    /// 助记符、寄存器名等：`[A-Za-z0-9_.]+`，读成小写（不分大小写）
     /// 读一段 `{ … }`（含两边的括号，小写）；不是 `{` 开头时位置不动、返回 `None`
     pub fn braced(&mut self) -> Option<&'s str> {
         self.ws();
@@ -251,6 +249,7 @@ impl<'s> AsmCursor<'s> {
         Some(&rest[..n])
     }
 
+    /// 助记符、寄存器名等：`[A-Za-z0-9_.]+`，读成小写（不分大小写）
     pub fn word(&mut self) -> Result<&'s str, ParseError> {
         self.ws();
         let rest = self.rest();
@@ -264,22 +263,18 @@ impl<'s> AsmCursor<'s> {
 
     /// 立即数 `#16` / `#0x10` / `#-4`；`#` 可省（同 LLVM 的 AArch64 汇编读入：`svc 0`）
     pub fn imm(&mut self) -> Result<i64, ParseError> {
-        self.eat("#");
-        let neg = self.eat("-");
-        let rest = self.rest();
-        let (radix, skip) = if rest.starts_with("0x") || rest.starts_with("0X") { (16, 2) } else { (10, 0) };
-        let digits = &rest[skip..];
-        let n = digits.find(|c: char| !c.is_digit(radix)).unwrap_or(digits.len());
-        if n == 0 {
-            return self.err("应为数字");
-        }
-        let v = i64::from_str_radix(&digits[..n], radix).or_else(|_| self.err("立即数超出范围"))?;
-        self.pos += skip + n;
+        let (neg, v) = self.number("立即数超出范围", i64::from_str_radix)?;
         Ok(if neg { -v } else { v })
     }
 
     /// 立即数 `#16` / `#0xffff000000000000` / `#-1`，按 64 位补码读成 `u64`（负数回绕）；`#` 可省
     pub fn imm_u64(&mut self) -> Result<u64, ParseError> {
+        let (neg, v) = self.number("立即数超出 64 位", u64::from_str_radix)?;
+        Ok(if neg { v.wrapping_neg() } else { v })
+    }
+
+    /// `#`（可省）、负号（可省）与一个十进制或 `0x` 数，读不成时报 `range`
+    fn number<T>(&mut self, range: &str, read: impl Fn(&str, u32) -> Result<T, ParseIntError>) -> Result<(bool, T), ParseError> {
         self.eat("#");
         let neg = self.eat("-");
         let rest = self.rest();
@@ -289,36 +284,16 @@ impl<'s> AsmCursor<'s> {
         if n == 0 {
             return self.err("应为数字");
         }
-        let v = u64::from_str_radix(&digits[..n], radix).or_else(|_| self.err("立即数超出 64 位"))?;
+        let v = read(&digits[..n], radix).or_else(|_| self.err(range))?;
         self.pos += skip + n;
-        Ok(if neg { v.wrapping_neg() } else { v })
-    }
-
-    /// 当前读到的块（op 要插进的块）：一条指令要附带建别的 op（如立即数伪 op）时插在这里，排在指令之前
-    pub fn block(&self) -> BlockId {
-        self.flow.block()
-    }
-
-    /// 读寄存器单元 `unit`（类型 `ty`）的当前值
-    pub fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> mlircontext::ValueId {
-        self.flow.read(ssa, unit, ty)
-    }
-
-    /// 本条指令的下一个结果写寄存器单元 `unit`（`None`：不写寄存器）
-    pub fn def_reg(&mut self, unit: Option<u32>) {
-        self.flow.def(unit);
-    }
-
-    /// op 建好后调用：登记它的结果为所写寄存器的当前值
-    pub fn commit(&mut self, ssa: &SsaCfg<'_>, op: OpId) {
-        self.flow.commit(ssa, op);
+        Ok((neg, v))
     }
 
     /// 跳转目标：读一个标签名，返回它的块（允许先引用后定义）
-    pub fn label(&mut self, ssa: &mut SsaCfg<'_>) -> Result<BlockId, ParseError> {
+    pub fn label(&mut self, ssa: &mut StaticSingleAssignment<'_>) -> Result<BlockId, ParseError> {
         let name = self.ident()?;
         if self.insn_labels.contains_key(name) {
-            return self.err(alloc::format!("`{name}` 是指令标签，不能作跳转目标"));
+            return self.err(format!("`{name}` 是指令标签，不能作跳转目标"));
         }
         Ok(self.labels.entry(name).or_insert_with(|| (ssa.create_block(), false)).0)
     }
@@ -329,8 +304,8 @@ impl<'s> AsmCursor<'s> {
         let name = self.ident()?;
         match self.insn_labels.get(name) {
             Some(Some(op)) => Ok(*op),
-            Some(None) => Err(ParseError::new(start, alloc::format!("指令标签 `{name}` 须先定义后引用"))),
-            None => Err(ParseError::new(start, alloc::format!("`{name}` 不是指令标签"))),
+            Some(None) => Err(ParseError::new(start, format!("指令标签 `{name}` 须先定义后引用"))),
+            None => Err(ParseError::new(start, format!("`{name}` 不是指令标签"))),
         }
     }
 
@@ -355,7 +330,7 @@ impl<'s> AsmCursor<'s> {
     }
 
     /// 落空目标：布局上的下一块
-    pub fn next_block(&mut self, ssa: &mut SsaCfg<'_>) -> BlockId {
+    pub fn next_block(&mut self, ssa: &mut StaticSingleAssignment<'_>) -> BlockId {
         self.flow.next_block(ssa)
     }
 
@@ -371,6 +346,50 @@ impl<'s> AsmCursor<'s> {
         self.pos = start;
         None
     }
+
+    /// 读一个整数（十进制或 `0x`，可带 `-`），不含前面的 `#`
+    pub fn int(&mut self) -> Result<i128, ParseError> {
+        // 同 llvm-mc，可带正号：`+4`
+        let neg = self.eat("-");
+        if !neg {
+            self.eat("+");
+        }
+        let w = self.word()?;
+        let v = match w.strip_prefix("0x").or_else(|| w.strip_prefix("0X")) {
+            Some(h) => i128::from_str_radix(h, 16),
+            None => w.parse::<i128>(),
+        };
+        let v = v.or_else(|_| self.err(format!("`{w}` 不是整数")))?;
+        Ok(if neg { -v } else { v })
+    }
+
+    /// 读一个寄存器名
+    pub fn reg<R: Reg>(&mut self) -> Result<R, ParseError> {
+        // 寄存器列表 `{v1.16b, v2.16b}`（元组）整段交给寄存器类型认
+        let w = match self.braced() {
+            Some(w) => w,
+            None => self.word()?,
+        };
+        R::from_asm(w).map_or_else(|| self.err(format!("寄存器 `{w}` 无效")), Ok)
+    }
+
+    /// 读一个完整的字面量：标识符类的要整词相同，标点按前缀；读不到时位置不动
+    pub fn lit(&mut self, lit: &str) -> bool {
+        if !lit.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return self.eat(lit);
+        }
+        let at = self.pos();
+        if self.word().is_ok_and(|w| w == lit) {
+            return true;
+        }
+        self.reset(at);
+        false
+    }
+
+    /// 同 [`AsmCursor::lit`]，读不到时报错
+    pub fn expect_lit(&mut self, lit: &str) -> Result<(), ParseError> {
+        if self.lit(lit) { Ok(()) } else { self.err(format!("应为 `{lit}`")) }
+    }
 }
 
 impl Dialects {
@@ -378,7 +397,7 @@ impl Dialects {
     ///
     /// 每条指令按助记符查出候选 op，逐个试，第一个读得通的为准。块内先用后定义的寄存器成为块参数，
     /// 读完后沿各条边传播并填进跳转 op 的 successor operand。
-    pub fn parse_asm<'a>(&self, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, region: RegionId, src: &str) -> Result<Vec<OpId>, ParseError> {
+    pub fn parse_asm(&self, ns: &str, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, region: RegionId, src: &str) -> Result<Vec<OpId>, ParseError> {
         let entry = match ssa.region(region).blocks().first() {
             Some(&b) => b,
             None => ssa.region_mut(region).add_block(),
@@ -392,7 +411,7 @@ impl Dialects {
             if let Some(name) = p.label_def() {
                 if let Some(slot) = p.insn_labels.get(name) {
                     if slot.is_some() || p.pending.is_some() {
-                        return Err(ParseError::new(start, alloc::format!("指令标签 `{name}` 重复定义或后面没有指令")));
+                        return Err(ParseError::new(start, format!("指令标签 `{name}` 重复定义或后面没有指令")));
                     }
                     p.pending = Some(name);
                     continue;
@@ -402,7 +421,7 @@ impl Dialects {
                 }
                 let (b, defined) = p.labels.entry(name).or_insert_with(|| (ssa.create_block(), false));
                 if *defined {
-                    return Err(ParseError::new(start, alloc::format!("标签 `{name}` 重复定义")));
+                    return Err(ParseError::new(start, format!("标签 `{name}` 重复定义")));
                 }
                 let b = *b;
                 let b = p.flow.enter(ssa, self, ns, b).map_err(|e| ParseError::new(start, e))?;
@@ -424,8 +443,8 @@ impl Dialects {
                 p.set_sdm(self.sdm(kind));
                 match (asm.parse)(ctx, ssa, &mut p) {
                     Ok(mut state) => {
-                        state.kind = Some(kind);
-                        built = Some(ssa.create(self.op(kind).expect("助记符表里的编号已注册").full_name(), state));
+                        self.stamp_as(ssa.cfg().interners(), &mut state, Some(kind));
+                        built = Some(ssa.create(state));
                         break;
                     }
                     Err(e) => last = Some(e),
@@ -433,7 +452,7 @@ impl Dialects {
             }
             let Some(op) = built else {
                 p.reset(start);
-                return Err(last.unwrap_or_else(|| ParseError::new(start, alloc::format!("方言 {ns} 没有助记符 `{mnemonic}`"))));
+                return Err(last.unwrap_or_else(|| ParseError::new(start, format!("方言 {ns} 没有助记符 `{mnemonic}`"))));
             };
             ssa.op_mut(op).insert(At::End(p.flow.block()));
             p.commit(ssa, op);
@@ -446,7 +465,7 @@ impl Dialects {
             return Err(ParseError::new(p.pos, "指令标签后面没有指令"));
         }
         if let Some((name, _)) = p.labels.iter().find(|(_, (_, d))| !d) {
-            return Err(ParseError::new(p.pos, alloc::format!("标签 `{name}` 没有定义")));
+            return Err(ParseError::new(p.pos, format!("标签 `{name}` 没有定义")));
         }
         let end = p.pos;
         p.flow.finish(ssa, end)?;
@@ -456,11 +475,11 @@ impl Dialects {
 
 impl Dialects {
     /// region `region` 打印成汇编，一条一行；入口块之外的块前面打印标签 `.LBB<序号>:`。
-    pub fn print_asm(&self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<String, PrintError> {
+    pub fn print_asm(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Result<String, PrintError> {
         let blocks = ssa.region(region).blocks();
         let mut printer = AsmPrinter::with_dialects(self);
         for (i, &b) in blocks.iter().enumerate().skip(1) {
-            printer.labels.insert(b, alloc::format!(".LBB{i}"));
+            printer.labels.insert(b, format!(".LBB{i}"));
         }
         // 先逐行打印（打印中可能要指令标签，引用可在被引用的 op 之前），再拼上标签
         let mut lines: Vec<(Option<BlockId>, Option<OpId>, String)> = Vec::new();
@@ -468,8 +487,8 @@ impl Dialects {
             let mut head = (i > 0).then_some(b);
             for op in ssa.block(b).ops() {
                 let o = ssa.op(op).data();
-                let kind = self.kind_of_op(o);
-                let asm = kind.and_then(|k| self.asm(k)).ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有汇编形式", &**o.name())))?;
+                let kind = self.kind_of_op(ssa.cfg().interners(), o);
+                let asm = kind.and_then(|k| self.asm(k)).ok_or_else(|| PrintError::new(format!("`{}` 没有汇编形式", ssa.op(op).name())))?;
                 printer.set_sdm(kind.and_then(|k| self.sdm(k)));
                 lines.push((head.take(), Some(op), (asm.print)(o, ctx, ssa, &printer)?));
             }

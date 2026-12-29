@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "memref.load",
     format = "$memref `[` $indices `]` attr-dict `:` type($memref)",
@@ -10,11 +12,11 @@ pub struct LoadOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[attr(default = "false")]
-    pub nontemporal: Option<Attribute<'static>>,
+    pub nontemporal: Option<Attr>,
     #[attr(int = "i64")]
-    pub alignment: Option<Attribute<'static>>,
+    pub alignment: Option<Attr>,
     #[attr(default = "false")]
-    pub invariant: Option<Attribute<'static>>,
+    pub invariant: Option<Attr>,
     #[dtype(el = memref)]
     pub result: Ty,
 }

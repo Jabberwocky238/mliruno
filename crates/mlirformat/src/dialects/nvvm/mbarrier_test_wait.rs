@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MBarrier Non-Blocking Test Wait Operation
 #[mlir::op(
     "nvvm.mbarrier.test.wait",
@@ -11,8 +13,8 @@ pub struct MBarrierTestWaitOp {
     #[name = "stateOrPhase"]
     pub state_or_phase: ValueId,
     #[attr(dialect = "nvvm.mem_scope", default = "<CTA>")]
-    pub scope: Option<Attribute<'static>>,
+    pub scope: Option<Attr>,
     #[attr(default = "false")]
-    pub relaxed: Option<Attribute<'static>>,
+    pub relaxed: Option<Attr>,
     pub res: Ty,
 }

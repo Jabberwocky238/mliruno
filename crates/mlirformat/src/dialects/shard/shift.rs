@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Shift over a device grid.
 #[mlir::op(
     "shard.shift",
@@ -8,19 +10,19 @@ use super::*;
     traits(Pure, AnyTypeOf<AnyNon0RankedTensor>(input), AnyRankedTensor(result), SameOperandsAndResultElementType, SameOperandsAndResultShape)
 )]
 pub struct ShiftOp {
-    pub grid: Attribute<'static>,
+    pub grid: Attr,
     #[attr(dense = "i16", default = "array<i16>")]
-    pub grid_axes: Option<Attribute<'static>>,
+    pub grid_axes: Option<Attr>,
     pub input: ValueId,
     #[attr(int = "index")]
-    pub shift_axis: Attribute<'static>,
+    pub shift_axis: Attr,
     #[attr(int = "i64")]
-    pub offset: Attribute<'static>,
+    pub offset: Attr,
     pub rotate: bool,
     pub result: Ty,
 }
 
 /// MLIR 的 `ShiftOp::getAsmResultNames`
-fn names(_: &ShiftOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &ShiftOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("shift"))]
 }

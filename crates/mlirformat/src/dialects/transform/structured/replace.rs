@@ -15,8 +15,8 @@ pub struct ReplaceOp {
 
 impl<'a> IRParse<'a> for ReplaceOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.structured.replace", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.structured.replace", false);
         let v = p.value(ssa)?;
         f.operand(v);
         let a = p.opt_attributes()?;
@@ -33,9 +33,10 @@ impl<'a> IRParse<'a> for ReplaceOp {
 
 impl IRPrint for ReplaceOp {
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
-        let d = syntax::dict(p, ssa.interners(), &s, &[], &[], true);
-        format!(" {}{d} {} : {}", p.value(self.target), p.region(ctx, ssa, self.body_region, true), syntax::show_semi(ssa.interners(), ssa.value(self.target).ty_id(), &[self.replacement]))
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
+        let d = syntax::dict::<Self>(p, itn, &s, &[], &[], true);
+        format!(" {}{d} {} : {}", p.value(self.target), p.region(ctx, ssa, self.body_region, true), syntax::show_semi(itn, ssa.value(self.target).ty(), &[self.replacement]))
     }
 }

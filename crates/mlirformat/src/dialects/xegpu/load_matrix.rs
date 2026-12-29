@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "xegpu.load_matrix",
     format = "$mem_desc `` index_list($offsets, $const_offsets) prop-dict attr-dict `` `:` type(operands) `->` type(results)",
@@ -9,8 +11,8 @@ pub struct LoadMatrixOp {
     pub mem_desc: ValueId,
     pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub const_offsets: Attribute<'static>,
+    pub const_offsets: Attr,
     pub subgroup_block_io: bool,
-    pub layout: Option<Attribute<'static>>,
+    pub layout: Option<Attr>,
     pub res: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.wmma.f16.16x16x16.f16",
     format = "$a `,` $b `,` $c attr-dict `:` functional-type(operands, $res)",
@@ -10,6 +12,6 @@ pub struct WmmaF1616x16x16F16Op {
     pub b: ValueId,
     pub c: ValueId,
     #[attr(default = "false")]
-    pub opsel: Option<Attribute<'static>>,
+    pub opsel: Option<Attr>,
     pub res: Ty,
 }

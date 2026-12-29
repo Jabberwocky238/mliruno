@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "math.tanh",
     format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct TanhOp {
     pub operand: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attribute<'static>>,
+    pub fastmath: Option<Attr>,
     pub result: Ty,
 }

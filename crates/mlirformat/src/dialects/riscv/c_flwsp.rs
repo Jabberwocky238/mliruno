@@ -2,10 +2,9 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::reg::Fpr;
 use super::regin::Sp;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.FLWSP：以 sp 为基址取单精度（RV32），`flw rd, imm(sp)`
 #[mlir::op(
@@ -24,7 +23,7 @@ pub struct CFlwsp {
     #[dtype]
     pub rd: Fpr,
     /// 偏移
-    pub imm: CImm<0, 252, 4>,
+    pub imm: ImmIn<0, 252, 4>,
 }
 
 #[cfg(test)]
@@ -42,7 +41,7 @@ mod tests {
 impl crate::MemAccess for CFlwsp {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &crate::SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &mlircontext::StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: self.imm.0, ..crate::Access::read(self.rs1, crate::AccessSize::Fixed(Some(4))) }])
     }
 }

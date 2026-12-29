@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.invariant.end",
     format = "$start `,` $size `,` $ptr attr-dict `:` qualified(type($ptr))",
@@ -10,5 +12,5 @@ pub struct InvariantEndOp {
     pub start: ValueId,
     pub ptr: ValueId,
     #[attr(int = "i64")]
-    pub size: Attribute<'static>,
+    pub size: Attr,
 }

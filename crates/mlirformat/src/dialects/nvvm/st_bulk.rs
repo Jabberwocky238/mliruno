@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Bulk Store Op
 #[mlir::op(
     "nvvm.st.bulk",
@@ -12,5 +14,5 @@ pub struct BulkStoreOp {
     pub size: ValueId,
     #[name = "initVal"]
     #[attr(int = "i64", default = "0")]
-    pub init_val: Option<Attribute<'static>>,
+    pub init_val: Option<Attr>,
 }

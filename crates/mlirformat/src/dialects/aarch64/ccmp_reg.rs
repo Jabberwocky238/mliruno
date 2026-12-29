@@ -4,7 +4,7 @@ use mlircontext::ValueId;
 
 use super::common::Cond;
 use super::reg::{Gpr, Nzcv};
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// CCMP (register)
 #[mlir::op(

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "sparse_tensor.sort",
     format = "$algorithm $n `,` $xy (`jointly` $ys^)? attr-dict `:` type($xy) (`jointly` type($ys)^)?",
@@ -11,7 +13,7 @@ pub struct SortOp {
     pub n: ValueId,
     pub xy: ValueId,
     pub ys: Vec<ValueId>,
-    pub perm_map: Attribute<'static>,
-    pub ny: Option<Attribute<'static>>,
+    pub perm_map: Attr,
+    pub ny: Option<Attr>,
     pub algorithm: SortKind,
 }

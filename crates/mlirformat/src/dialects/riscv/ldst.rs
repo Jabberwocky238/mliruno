@@ -18,12 +18,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::common::{asm_gpr, asm_reg, enc_i, enc_s, gpr_of, imm_i, imm_s, name, phys, reg_name, reg_of, reg_phys};
 use super::reg::{Gpr, Reg};
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -75,25 +75,28 @@ impl Form {
     }
 
     /// 物理编号（数据，基址）
-    fn nums<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>) -> Result<(u32, u32), PrintError> {
+    fn nums<R: Reg>(&self, f: &Fields<R>, ssa: &StaticSingleAssignment<'_>) -> Result<(u32, u32), PrintError> {
         let data = if self.store { reg_phys(reg_of::<R>(ssa, f.data, self.op)?, self.op)? } else { reg_phys(f.rd, self.op)? };
         Ok((data, phys(gpr_of(ssa, f.rs1, self.op)?, self.op)?))
     }
 
     /// 读到的数据寄存器 `data`、基址 `base` 建成字段（读寄存器、登记写）
-    fn build<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, read: &mut dyn FnMut(&mut SsaCfg<'a>, u32, mlircontext::Type<'a>) -> ValueId, data: R, base: Gpr, (offset, pair): (Lo12, Option<ValueId>)) -> Fields<R> {
+    fn build<R: Reg>(&self, ssa: &mut StaticSingleAssignment<'_>, read: &mut dyn FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, data: R, base: Gpr, (offset, pair): (Lo12, Option<ValueId>)) -> Fields<R> {
         let mut f = Fields { offset, pair, ..Fields::default() };
         if self.store {
-            f.data = read(ssa, data.unit(), data.ty());
-            f.rs1 = read(ssa, base.unit(), base.into());
+            let ty = data.ty(ssa.cfg().interners());
+            f.data = read(ssa, data.unit(), ty);
+            let ty = base.ty(ssa.cfg().interners());
+            f.rs1 = read(ssa, base.unit(), ty);
         } else {
-            f.rs1 = read(ssa, base.unit(), base.into());
+            let ty = base.ty(ssa.cfg().interners());
+            f.rs1 = read(ssa, base.unit(), ty);
             f.rd = data;
         }
         f
     }
 
-    pub(super) fn asm_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields<R>, ParseError> {
+    pub(super) fn asm_parse<'a, R: Reg>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields<R>, ParseError> {
         let m = p.word()?;
         if m != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
@@ -112,13 +115,13 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+    pub(super) fn asm_print<R: Reg>(&self, f: &Fields<R>, ssa: &StaticSingleAssignment<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         let base = gpr_of(ssa, f.rs1, self.op)?;
         let r: R = if self.store { reg_of(ssa, f.data, self.op)? } else { f.rd };
         Ok(format!("{} {}, {}({})", self.mnemonic, reg_name(r, self.op)?, f.offset.asm(ssa, pr, f.pair)?, name(base, self.op)?))
     }
 
-    pub(super) fn mc_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields<R>, ParseError> {
+    pub(super) fn mc_parse<'a, R: Reg>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields<R>, ParseError> {
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & MASK != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
@@ -135,7 +138,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn mc_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print<R: Reg>(&self, f: &Fields<R>, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (data, base) = self.nums(f, ssa)?;
         let imm = f.offset.field(self.op)?;
         let word = if self.store {

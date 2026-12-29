@@ -5,23 +5,29 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, FloatKind, Interners, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, Interners, ShapedKind, Ty, TypeData};
 
 use crate::shaped::{Shaped, dialect_type};
-use crate::{Constraint, Cursor, Printer};
+use crate::{Body, Const, Constraint, Cursor, Printer};
 
 /// 整数属性的值
-fn int(a: &Attribute<'_>) -> Option<i64> {
-    a.as_i64()
+fn int(itn: &Interners, a: Attr) -> Option<i64> {
+    itn.attr_data(a).as_i64()
 }
 
-fn opt_int(a: &Option<Attribute<'static>>) -> i64 {
-    a.as_ref().and_then(int).unwrap_or(0)
+fn opt_int(itn: &Interners, a: Option<Attr>) -> i64 {
+    a.and_then(|a| int(itn, a)).unwrap_or(0)
+}
+
+/// 方言枚举属性 `#name<取值>` 的取值
+fn case_of<'t>(itn: &'t Interners, a: Attr, name: &str) -> Option<&'t str> {
+    Body::of(itn, a, name)?.strip_prefix('<')?.strip_suffix('>')
 }
 
 /// 枚举属性的取值名（`#amdgpu<load_temporal_hint NT>`、`#amdgpu.cache_scope<wgp>`、`quad_perm` 都取最后一个词）
-fn case(a: &Attribute<'_>) -> String {
-    let w = a.enum_word().unwrap_or("");
+fn case(itn: &Interners, a: Attr) -> String {
+    let inner = Body::text(itn, a).and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>'));
+    let w = inner.and_then(|b| b.split_whitespace().last()).unwrap_or("");
     let start = w.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
     String::from(&w[start..])
 }
@@ -37,7 +43,7 @@ enum Space {
 fn space_is(itn: &Interners, ty: Ty, want: Space, allow_flat: bool) -> bool {
     let Some(m) = Shaped::memref(ty, itn) else { return false };
     let Some(a) = m.memory_space(itn) else { return want == Space::Global && allow_flat };
-    if let Some(n) = int(a) {
+    if let Some(n) = int(itn, a) {
         return match want {
             Space::Global => n == 1 || (allow_flat && n == 0),
             Space::Workgroup => n == 3,
@@ -45,9 +51,9 @@ fn space_is(itn: &Interners, ty: Ty, want: Space, allow_flat: bool) -> bool {
         };
     }
     match want {
-        Space::Global => a.case_of("gpu.address_space") == Some("global"),
-        Space::Workgroup => a.case_of("gpu.address_space") == Some("workgroup"),
-        Space::FatRawBuffer => a.case_of("amdgpu.address_space") == Some("fat_raw_buffer"),
+        Space::Global => case_of(itn, a, "gpu.address_space") == Some("global"),
+        Space::Workgroup => case_of(itn, a, "gpu.address_space") == Some("workgroup"),
+        Space::FatRawBuffer => case_of(itn, a, "amdgpu.address_space") == Some("fat_raw_buffer"),
     }
 }
 
@@ -67,7 +73,7 @@ fn elem_of(itn: &Interners, t: Ty) -> Ty {
 /// 向量的元素个数（标量为 1）
 fn len(itn: &Interners, t: Ty) -> i64 {
     match Shaped::vector(t, itn) {
-        Some(s) => s.shape.map_or(1, |d| d.iter().map(|x| i64::from(x)).product()),
+        Some(s) => s.shape.map_or(1, |d| d.iter().map(Shaped::dim_len).product()),
         None => 1,
     }
 }
@@ -115,7 +121,7 @@ impl Constraint<(Option<Ty>, Ty)> for ExistingMatches {
 
 /// 形状文字（`8x?x`）
 fn shape_text(dims: &[i64]) -> String {
-    dims.iter().map(|d| if *d == Dim::DYNAMIC { String::from("?") } else { d.to_string() }).map(|d| d + "x").collect()
+    dims.iter().map(|d| if *d == Shaped::DYNAMIC { String::from("?") } else { d.to_string() }).map(|d| d + "x").collect()
 }
 
 /// `amdgpu.fat_raw_buffer_cast`（`FatRawBufferCastOp::verify`，结果类型同上游 `getFatRawBufferTypeLike`）
@@ -126,13 +132,13 @@ impl Constraint<(Ty, &bool, Ty)> for FatRawBufferCast {
         let src = source;
         let Some(m) = Shaped::memref(src, itn) else { return Ok(()) };
         let Some(dims) = m.dims() else { return Ok(()) };
-        let layout = m.layout(itn).filter(|l| !l.is_identity_map());
+        let layout = m.layout(itn).filter(|&l| !Body::is_identity_map(itn, l));
         let layout_text = match layout {
             None => None,
-            Some(l) if !*reset => Some(l.to_string()),
+            Some(l) if !*reset => Some(Printer::attr_text(itn, l)),
             Some(_) => {
                 let Some(s) = m.strided(itn) else { return Err(format!("source type '{src}' can't have its offset reset", src = Printer::type_text(itn, src))) };
-                let identity: Option<Vec<i64>> = if dims.iter().all(|d| *d != Dim::DYNAMIC) {
+                let identity: Option<Vec<i64>> = if dims.iter().all(|d| *d != Shaped::DYNAMIC) {
                     let mut acc = 1i64;
                     let mut v: Vec<i64> = dims.iter().rev().map(|d| {
                         let s = acc;
@@ -149,7 +155,7 @@ impl Constraint<(Ty, &bool, Ty)> for FatRawBufferCast {
                 if identity.as_ref() == Some(&s.strides) {
                     None
                 } else {
-                    let st: Vec<String> = s.strides.iter().map(|d| if *d == Dim::DYNAMIC { String::from("?") } else { d.to_string() }).collect();
+                    let st: Vec<String> = s.strides.iter().map(|d| if *d == Shaped::DYNAMIC { String::from("?") } else { d.to_string() }).collect();
                     Some(format!("strided<[{}]>", st.join(", ")))
                 }
             }
@@ -187,9 +193,9 @@ impl Constraint<(Ty, &[Ty])> for RawBuffer {
 /// `amdgpu.scaled_ext_packed_matrix`（`ScaledExtPackedMatrixOp::verify`）
 pub struct ScaledExtPackedMatrix;
 
-impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for ScaledExtPackedMatrix {
-    fn check(itn: &Interners, (source, block, lane, byte): (Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        let (block, lane, byte) = (int(block).unwrap_or(0), int(lane).unwrap_or(0), int(byte).unwrap_or(0));
+impl Constraint<(Ty, &Attr, &Attr, &Attr)> for ScaledExtPackedMatrix {
+    fn check(itn: &Interners, (source, &block, &lane, &byte): (Ty, &Attr, &Attr, &Attr)) -> Result<(), String> {
+        let (block, lane, byte) = (int(itn, block).unwrap_or(0), int(itn, lane).unwrap_or(0), int(itn, byte).unwrap_or(0));
         let fp8 = bits(itn, source) == 8;
         if !fp8 {
             if block == 16 && ![0, 1].contains(&byte) {
@@ -240,10 +246,10 @@ impl Constraint<(Ty, Ty, Ty, &bool, &bool, &bool)> for Wmma {
 /// `amdgpu.scaled_wmma`（`ScaledWMMAOp::verify`）
 pub struct ScaledWmma;
 
-type ScaledWmmaArgs<'f> = (&'f Attribute<'static>, Ty, Ty, Ty, Ty, &'f Attribute<'static>, Ty);
+type ScaledWmmaArgs<'f> = (&'f Attr, Ty, Ty, Ty, Ty, &'f Attr, Ty);
 
 impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
-    fn check(itn: &Interners, (m, a, b, c, sa, a_lane, sb): ScaledWmmaArgs<'_>) -> Result<(), String> {
+    fn check(itn: &Interners, (&m, a, b, c, sa, &a_lane, sb): ScaledWmmaArgs<'_>) -> Result<(), String> {
         use FloatKind as K;
         let is_f8 = |t: Ty| is_kind(itn, t, K::F8E4M3FN) || is_kind(itn, t, K::F8E5M2);
         let is_f6 = |t: Ty| is_kind(itn, t, K::F6E2M3FN) || is_kind(itn, t, K::F6E3M2FN);
@@ -253,7 +259,7 @@ impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
         let e4m3 = |t: Ty| is_kind(itn, t, K::F8E4M3FN);
         let (at, bt, ct) = (a, b, c);
         let (ae, be) = (elem_of(itn, at), elem_of(itn, bt));
-        let m = int(m).unwrap_or(0);
+        let m = int(itn, m).unwrap_or(0);
         let (al, bl) = (len(itn, at), len(itn, bt));
         let out = if m == 16 { 8 } else { 16 };
         if len(itn, ct) != out {
@@ -276,7 +282,7 @@ impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
             if bl != 64 {
                 return Err(format!("for 32x16x128, sourceB must have 64 elements but got {bl}"));
             }
-            if int(a_lane).unwrap_or(0) != 0 {
+            if int(itn, a_lane).unwrap_or(0) != 0 {
                 return Err(String::from("for 32x16x128, a_first_scale_lane must be 0"));
             }
         }
@@ -298,10 +304,10 @@ impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
 /// `amdgpu.mfma`（`MFMAOp::verify`）
 pub struct Mfma;
 
-type MfmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Option<Attribute<'static>>, Ty, Ty, Ty, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f bool, &'f bool, &'f bool);
+type MfmaArgs<'f> = (&'f Attr, &'f Attr, &'f Attr, &'f Option<Attr>, Ty, Ty, Ty, &'f Option<Attr>, &'f Option<Attr>, &'f Option<Attr>, &'f bool, &'f bool, &'f bool);
 
 impl Constraint<MfmaArgs<'_>> for Mfma {
-    fn check(itn: &Interners, (m, n, k, blocks, a, b, c, cbsz, abid, blgp, na, nb, nc): MfmaArgs<'_>) -> Result<(), String> {
+    fn check(itn: &Interners, (&m, &n, &k, &blocks, a, b, c, &cbsz, &abid, &blgp, na, nb, nc): MfmaArgs<'_>) -> Result<(), String> {
         const WAVE: i64 = 64;
         let (at, bt, ct) = (a, b, c);
         let (mut src_len, mut src_elem) = (len(itn, at), elem_of(itn, at));
@@ -324,8 +330,8 @@ impl Constraint<MfmaArgs<'_>> for Mfma {
         if int_bits(itn, src_elem, 64) {
             src_len *= 8;
         }
-        let (m, n, k) = (int(m).unwrap_or(0), int(n).unwrap_or(0), int(k).unwrap_or(0));
-        let blocks = blocks.as_ref().and_then(int).unwrap_or(1);
+        let (m, n, k) = (int(itn, m).unwrap_or(0), int(itn, n).unwrap_or(0), int(itn, k).unwrap_or(0));
+        let blocks = blocks.and_then(|a| int(itn, a)).unwrap_or(1);
         let want_src = m * k * blocks / WAVE;
         if src_len != want_src {
             return Err(format!("expected {want_src} source values for this operation but got {src_len}"));
@@ -335,14 +341,14 @@ impl Constraint<MfmaArgs<'_>> for Mfma {
             return Err(format!("expected {want_dst} result values for this operation but got {dst_len}"));
         }
         let f64_ = is_kind(itn, dst_elem, FloatKind::F64);
-        if f64_ && blgp.as_ref().is_some_and(|b| case(b) != "none") {
+        if f64_ && blgp.is_some_and(|b| case(itn, b) != "none") {
             return Err(String::from("double-precision ops do not support permuting lanes of B"));
         }
-        let cbsz = opt_int(cbsz);
+        let cbsz = opt_int(itn, cbsz);
         if f64_ && cbsz != 0 {
             return Err(String::from("double-precision ops do not support permuting lanes of A"));
         }
-        if opt_int(abid) >= (1i64 << cbsz) {
+        if opt_int(itn, abid) >= (1i64 << cbsz) {
             return Err(String::from("block ID for permuting A (abid) must be below 2 ** cbsz"));
         }
         if (*na || *nb || *nc) && !f64_ {
@@ -355,10 +361,10 @@ impl Constraint<MfmaArgs<'_>> for Mfma {
 /// `amdgpu.sparse_mfma`（`SparseMFMAOp::verify`）
 pub struct SparseMfma;
 
-type SparseMfmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, Ty, Ty, Ty, Ty, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>);
+type SparseMfmaArgs<'f> = (&'f Attr, &'f Attr, &'f Attr, Ty, Ty, Ty, Ty, &'f Option<Attr>, &'f Option<Attr>);
 
 impl Constraint<SparseMfmaArgs<'_>> for SparseMfma {
-    fn check(itn: &Interners, (m, n, k, a, b, c, idx, cbsz, abid): SparseMfmaArgs<'_>) -> Result<(), String> {
+    fn check(itn: &Interners, (&m, &n, &k, a, b, c, idx, &cbsz, &abid): SparseMfmaArgs<'_>) -> Result<(), String> {
         const WAVE: i64 = 64;
         let (at, bt, ct) = (a, b, c);
         let (se, de) = (elem_of(itn, at), elem_of(itn, bt));
@@ -369,11 +375,11 @@ impl Constraint<SparseMfmaArgs<'_>> for SparseMfma {
         if !(float_bits(itn, se, 8) && float_bits(itn, de, 8)) && se != de {
             return Err(String::from("expected source operands to have the same element type"));
         }
-        let (m, n, k) = (int(m).unwrap_or(0), int(n).unwrap_or(0), int(k).unwrap_or(0));
+        let (m, n, k) = (int(itn, m).unwrap_or(0), int(itn, n).unwrap_or(0), int(itn, k).unwrap_or(0));
         let src8 = float_bits(itn, se, 8) || int_bits(itn, se, 8);
         let gfx942_16 = !src8 && ((m == 16 && k == 32) || (m == 32 && k == 16));
         let gfx950_8 = src8 && ((m == 16 && k == 128) || (m == 32 && k == 64));
-        let (cbsz, abid) = (opt_int(cbsz), opt_int(abid));
+        let (cbsz, abid) = (opt_int(itn, cbsz), opt_int(itn, abid));
         if gfx950_8 {
             if cbsz != 0 {
                 return Err(String::from("CBSZ must be 0 for this variant (field is ignored by hardware)"));
@@ -414,14 +420,14 @@ impl Constraint<SparseMfmaArgs<'_>> for SparseMfma {
 /// `amdgpu.sparse_wmma`（`SparseWMMAOp::verify`）
 pub struct SparseWmma;
 
-type SparseWmmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, Ty, Ty, Ty, &'f bool);
+type SparseWmmaArgs<'f> = (&'f Attr, &'f Attr, &'f Attr, Ty, Ty, Ty, &'f bool);
 
 impl Constraint<SparseWmmaArgs<'_>> for SparseWmma {
-    fn check(itn: &Interners, (m, n, k, a, b, c, wave64): SparseWmmaArgs<'_>) -> Result<(), String> {
+    fn check(itn: &Interners, (&m, &n, &k, a, b, c, wave64): SparseWmmaArgs<'_>) -> Result<(), String> {
         let (at, bt, ct) = (a, b, c);
         let (se, de, ce) = (elem_of(itn, at), elem_of(itn, bt), elem_of(itn, ct));
         let (sl, dl, cl) = (len(itn, at), len(itn, bt), len(itn, ct));
-        let (m, n, k) = (int(m).unwrap_or(0), int(n).unwrap_or(0), int(k).unwrap_or(0));
+        let (m, n, k) = (int(itn, m).unwrap_or(0), int(itn, n).unwrap_or(0), int(itn, k).unwrap_or(0));
         if m != 16 || n != 16 {
             return Err(String::from("expected MxN to be exactly 16x16"));
         }
@@ -493,27 +499,27 @@ impl Constraint<(Ty, Ty, Ty, &bool, &bool, &bool)> for Dot {
 /// `amdgpu.dpp`（`DPPOp::verify`）
 pub struct Dpp;
 
-impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Dpp {
-    fn check(_: &Interners, (kind, arg): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
-        let kind = case(kind);
+impl Constraint<(&Attr, &Option<Attr>)> for Dpp {
+    fn check(itn: &Interners, (&kind, &arg): (&Attr, &Option<Attr>)) -> Result<(), String> {
+        let kind = case(itn, kind);
         match kind.as_str() {
             "quad_perm" => {
-                let Some(Attribute::Array(xs)) = arg else { return Err(String::from("quad_perm attribute must have exactly 4 elements")) };
+                let Some(AttrData::Array(xs)) = arg.map(|a| itn.attr_data(a)) else { return Err(String::from("quad_perm attribute must have exactly 4 elements")) };
                 if xs.len() != 4 {
                     return Err(String::from("quad_perm attribute must have exactly 4 elements"));
                 }
-                if xs.iter().any(|x| int(x).is_none_or(|n| !(0..=3).contains(&n))) {
+                if xs.iter().any(|&x| int(itn, x).is_none_or(|n| !(0..=3).contains(&n))) {
                     return Err(String::from("Each element of quad_perm must be in the range [0, 3]"));
                 }
             }
             "row_shl" | "row_shr" | "row_ror" => {
                 let Some(a) = arg else { return Err(format!("Attribute '{kind}' value not specified")) };
-                if int(a).is_some_and(|n| !(1..=15).contains(&(n as u32))) {
+                if int(itn, a).is_some_and(|n| !(1..=15).contains(&(n as u32))) {
                     return Err(String::from("Attribute value must be between 1 and 15"));
                 }
             }
             _ => {
-                if arg.as_ref().is_some_and(|a| *a != Attribute::Unit) {
+                if arg.is_some_and(|a| a != Attr::UNIT) {
                     return Err(String::from("Expected unit attribute for permArgument, but found non-trivial argument"));
                 }
             }
@@ -525,9 +531,9 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Dpp {
 /// `amdgpu.permlane_swap`（`PermlaneSwapOp::verify`）
 pub struct PermlaneSwap;
 
-impl Constraint<(&Attribute<'static>,)> for PermlaneSwap {
-    fn check(_: &Interners, (row,): (&Attribute<'static>,)) -> Result<(), String> {
-        if !matches!(int(row), Some(16 | 32)) {
+impl Constraint<(&Attr,)> for PermlaneSwap {
+    fn check(itn: &Interners, (&row,): (&Attr,)) -> Result<(), String> {
+        if !matches!(int(itn, row), Some(16 | 32)) {
             return Err(String::from("row_length attribute must either be 16 or 32."));
         }
         Ok(())
@@ -662,24 +668,23 @@ impl Constraint<(Ty, &[Ty], Ty, &[Ty])> for DmaBase {
 
 /// 方言类型的类型参数（`!amdgpu.tdm_base<i32>`、`!amdgpu.tdm_gather_base<i32, i16>`），按打印出的文字取 `<..>` 里逗号分开的各项
 fn type_params(itn: &Interners, t: Ty) -> Vec<Ty> {
-    let TypeData::Extended { body: Some(body), .. } = itn.ty_data(t) else { return Vec::new() };
-    let Some(body) = itn.sym_str(*body).strip_prefix('<').and_then(|b| b.strip_suffix('>')) else { return Vec::new() };
+    let Some(body) = Body::text_ty(itn, t).and_then(|b| b.strip_prefix('<')?.strip_suffix('>')) else { return Vec::new() };
     body.split(',').map(str::trim).filter(|x| !x.is_empty()).map(|x| Cursor::fixed_type(itn, x)).collect()
 }
 
 /// 稠密数组属性的值
-fn dense(a: &Attribute<'_>) -> Vec<i64> {
-    a.ints().unwrap_or_default()
+fn dense(itn: &Interners, a: Attr) -> Vec<i64> {
+    Const::ints_of(itn, a).unwrap_or_default()
 }
 
 /// `make_dma_descriptor` / `make_gather_dma_descriptor`（`verifyDescriptorOp`）
 pub struct DmaDescriptor;
 
-type DescArgs<'f> = (Ty, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, Option<Ty>, Option<Ty>, Option<Ty>, &'f [Ty]);
+type DescArgs<'f> = (Ty, &'f Attr, &'f Attr, &'f Attr, Option<Ty>, Option<Ty>, Option<Ty>, &'f [Ty]);
 
 impl Constraint<DescArgs<'_>> for DmaDescriptor {
-    fn check(itn: &Interners, (base, gsizes, gstrides, ssizes, wg_mask, early, barrier, bidx): DescArgs<'_>) -> Result<(), String> {
-        let (gsizes, gstrides, ssizes) = (dense(gsizes), dense(gstrides), dense(ssizes));
+    fn check(itn: &Interners, (base, &gsizes, &gstrides, &ssizes, wg_mask, early, barrier, bidx): DescArgs<'_>) -> Result<(), String> {
+        let (gsizes, gstrides, ssizes) = (dense(itn, gsizes), dense(itn, gstrides), dense(itn, ssizes));
         if gstrides.is_empty() {
             return Err(String::from("strides must not be empty."));
         }
@@ -720,9 +725,9 @@ impl Constraint<DescArgs<'_>> for DmaDescriptor {
 /// `make_gather_dma_descriptor` 自己的部分（`MakeGatherDmaDescriptorOp::verify` 在通用检查之前）
 pub struct GatherDmaDescriptor;
 
-impl Constraint<(Ty, Ty, &Attribute<'static>)> for GatherDmaDescriptor {
-    fn check(itn: &Interners, (base, indices, gsizes): (Ty, Ty, &Attribute<'static>)) -> Result<(), String> {
-        if dense(gsizes).len() > 2 {
+impl Constraint<(Ty, Ty, &Attr)> for GatherDmaDescriptor {
+    fn check(itn: &Interners, (base, indices, &gsizes): (Ty, Ty, &Attr)) -> Result<(), String> {
+        if dense(itn, gsizes).len() > 2 {
             return Err(String::from("tensor and tile must be at most of rank two in gather mode."));
         }
         let idx = type_params(itn, base).get(1).copied();
@@ -750,17 +755,17 @@ impl Constraint<(Ty, &[Ty])> for DsBarrier {
 /// `amdgpu.global_prefetch`（`GlobalPrefetchOp::verify`）
 pub struct GlobalPrefetch;
 
-impl Constraint<(Ty, &[Ty], &Attribute<'static>, &Attribute<'static>, &bool)> for GlobalPrefetch {
-    fn check(itn: &Interners, (src, indices, hint, scope, speculative): (Ty, &[Ty], &Attribute<'static>, &Attribute<'static>, &bool)) -> Result<(), String> {
+impl Constraint<(Ty, &[Ty], &Attr, &Attr, &bool)> for GlobalPrefetch {
+    fn check(itn: &Interners, (src, indices, &hint, &scope, speculative): (Ty, &[Ty], &Attr, &Attr, &bool)) -> Result<(), String> {
         let t = src;
         index_count(itn, t, "source", indices.len())?;
-        if Shaped::memref(t, itn).and_then(|m| m.memory_space(itn).cloned()).is_none() {
+        if Shaped::memref(t, itn).and_then(|m| m.memory_space(itn)).is_none() {
             return Err(String::from("the source must have address space attribute"));
         }
         if !space_is(itn, t, Space::Global, false) {
             return Err(String::from("the source must reside in global address space"));
         }
-        let (hint, scope) = (case(hint), case(scope));
+        let (hint, scope) = (case(itn, hint), case(itn, scope));
         if *speculative && scope.eq_ignore_ascii_case("wgp") {
             return Err(String::from("does not support speculative prefetch in WGP scope"));
         }
@@ -895,10 +900,10 @@ impl<const MIN: i64, const MAX: i64, T: crate::TypeConstraint> crate::TypeConstr
 pub struct ROCDL_SchedGroupMaskAttr;
 
 impl crate::AttrConstraint for ROCDL_SchedGroupMaskAttr {
-    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
-        let Attribute::Extended { ext, .. } = a else { return false };
-        let inner = ext.inner().unwrap_or("");
-        ext.name.ends_with("sched_group_mask") || ext.name.ends_with("sched_barrier_opt") || inner.starts_with("sched_group_mask") || inner.starts_with("sched_barrier_opt")
+    fn holds(itn: &Interners, a: Attr) -> bool {
+        let Some(name) = Body::name(itn, a) else { return false };
+        let inner = Body::text(itn, a).and_then(|b| b.strip_prefix('<')?.strip_suffix('>')).unwrap_or("");
+        name.ends_with("sched_group_mask") || name.ends_with("sched_barrier_opt") || inner.starts_with("sched_group_mask") || inner.starts_with("sched_barrier_opt")
     }
 
     fn summary() -> String {

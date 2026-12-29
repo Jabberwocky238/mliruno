@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.udot4",
     format = "$a `,` $b `,` $c attr-dict `:` functional-type(operands, $res)",
@@ -10,6 +12,6 @@ pub struct Udot4Op {
     pub b: ValueId,
     pub c: ValueId,
     #[attr(default = "false")]
-    pub clamp: Option<Attribute<'static>>,
+    pub clamp: Option<Attr>,
     pub res: Ty,
 }

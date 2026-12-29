@@ -1,6 +1,9 @@
 use super::*;
 
-use super::common::take;
+use mlircontext::{Attr, AttrData, Interners, TypeData};
+
+use super::common::{position_attr, position_of, take, with_props};
+use crate::Body;
 
 /// `llvm.switch %v : t, ^default(..) [ c: ^bb(..), .. ] attr-dict`（各分支一行）。
 /// 手写：上游格式里有 `custom<SwitchOpCases>`。分支值存成 `dense<[..]> : vector<Nxt>`，打印成有符号数。
@@ -14,11 +17,11 @@ pub struct SwitchOp {
     pub default_operands: Vec<ValueId>,
     #[name = "caseOperands"]
     pub case_operands: Vec<ValueId>,
-    pub case_values: Option<Attribute<'static>>,
+    pub case_values: Option<Attr>,
     #[attr(dense = "i32")]
-    pub case_operand_segments: Attribute<'static>,
+    pub case_operand_segments: Attr,
     #[attr(dense = "i32")]
-    pub branch_weights: Option<Attribute<'static>>,
+    pub branch_weights: Option<Attr>,
     #[name = "defaultDestination"]
     pub default_destination: BlockId,
     #[name = "caseDestinations"]
@@ -26,7 +29,7 @@ pub struct SwitchOp {
 }
 
 impl<'a> IRParse<'a> for SwitchOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let value = p.value(ssa)?;
         p.expect(":")?;
         let ty = p.ty()?;
@@ -52,15 +55,15 @@ impl<'a> IRParse<'a> for SwitchOp {
             }
             p.expect("]")?;
         }
-        let case_values = if values.is_empty() { None } else { Some(case_values_attr(&values, ssa.interners().legacy_type(ty))?) };
-        let mut attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
-        let branch_weights = take(&mut attrs, "branch_weights");
+        let case_values = if values.is_empty() { None } else { Some(case_values_attr(ssa.cfg().interners(), &values, ty)) };
+        let mut attrs = p.opt_dict()?;
+        let branch_weights = take(ssa.cfg().interners(), &mut attrs, "branch_weights");
         Ok(SwitchOp {
             value,
             default_operands,
             case_operands,
             case_values,
-            case_operand_segments: super::common::position_attr(&segments, 32),
+            case_operand_segments: position_attr(ssa.cfg().interners(), &segments, 32),
             branch_weights,
             default_destination,
             case_destinations,
@@ -70,12 +73,14 @@ impl<'a> IRParse<'a> for SwitchOp {
 }
 
 /// 分支值 `dense<[..]> : vector<Nxt>`（同 MLIR：值按 `t` 的位宽截断，按有符号存）
-fn case_values_attr(values: &[i128], ty: &Type<'static>) -> Result<Attribute<'static>, ParseError> {
-    let w = ty.int_width().map_or(64, |(w, _)| w);
+fn case_values_attr(itn: &Interners, values: &[i128], ty: Ty) -> Attr {
+    let w = match itn.ty_data(ty) {
+        TypeData::Integer { width, .. } => *width,
+        _ => 64,
+    };
     let stored: Vec<String> = values.iter().map(|&v| signed(v, w).to_string()).collect();
     let body = if stored.iter().all(|v| *v == stored[0]) { alloc::format!("<{}>", stored[0]) } else { alloc::format!("<[{}]>", stored.join(", ")) };
-    let vty = Type::vector(&[values.len() as i64], &[], ty.clone());
-    Ok(Attribute::Builtin { name: "dense".into(), body: body.into(), ty: Some(vty) })
+    Body::builtin_attr(itn, "dense", &body, Some(itn.vector(&[values.len() as i64], ty)))
 }
 
 /// `v` 截断到 `w` 位后的有符号值
@@ -84,9 +89,9 @@ fn signed(v: i128, w: u32) -> i128 {
 }
 
 /// 各分支值（`dense<42>` 是 `n` 个 42）
-fn case_values(a: Option<&Attribute<'_>>, n: usize) -> Vec<String> {
-    let Some(Attribute::Builtin { body, .. }) = a else { return Vec::new() };
-    let inner = body.trim_start_matches('<').trim_end_matches('>').trim();
+fn case_values(itn: &Interners, a: Option<Attr>, n: usize) -> Vec<String> {
+    let Some(AttrData::Builtin { body, .. }) = a.map(|a| itn.attr_data(a)) else { return Vec::new() };
+    let inner = itn.sym_str(*body).trim_start_matches('<').trim_end_matches('>').trim();
     match inner.strip_prefix('[') {
         Some(list) => list.trim_end_matches(']').split(',').map(|v| String::from(v.trim())).collect(),
         None => alloc::vec![String::from(inner); n],
@@ -94,11 +99,11 @@ fn case_values(a: Option<&Attribute<'_>>, n: usize) -> Vec<String> {
 }
 
 impl IRPrint for SwitchOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), ssa.value(self.value).ty(), p.successor_typed_args(ssa, self.default_destination, &self.default_operands));
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), Printer::type_text(ssa.cfg().interners(), ssa.value(self.value).ty()), p.successor_typed_args(ssa, self.default_destination, &self.default_operands));
         out.push_str(&p.newline(0));
-        let sizes = super::common::position_of(&self.case_operand_segments);
-        let values = case_values(self.case_values.as_ref(), self.case_destinations.len());
+        let sizes = position_of(ssa.cfg().interners(), self.case_operand_segments);
+        let values = case_values(ssa.cfg().interners(), self.case_values, self.case_destinations.len());
         let mut at = 0;
         for (i, b) in self.case_destinations.iter().enumerate() {
             let n = sizes.get(i).copied().unwrap_or(0) as usize;
@@ -114,8 +119,8 @@ impl IRPrint for SwitchOp {
             out.push_str(&p.newline(0));
         }
         out.push(']');
-        let dict = super::common::with_props(&self.attrs, &[("branch_weights", self.branch_weights.clone())]);
-        out.push_str(&p.attr_dict(&dict, &["operandSegmentSizes"]));
+        let dict = with_props(ssa.cfg().interners(), &self.attrs, &[("branch_weights", self.branch_weights)]);
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &dict, &["operandSegmentSizes"]));
         out
     }
 }

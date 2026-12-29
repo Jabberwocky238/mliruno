@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scatter over a device grid.
 #[mlir::op(
     "shard.scatter",
@@ -8,19 +10,19 @@ use super::*;
     traits(Pure, FlatSymbolRefAttr(grid), AnyTypeOf<AnyNon0RankedTensor>(input), AnyRankedTensor(result), IndexAttr(scatter_dim), DenseI64ArrayAttr(root), Index(root_dynamic), AllRanksMatch(input, result), AllElementTypesMatch(input, result))
 )]
 pub struct ScatterOp {
-    pub grid: Attribute<'static>,
+    pub grid: Attr,
     #[attr(dense = "i16", default = "array<i16>")]
-    pub grid_axes: Option<Attribute<'static>>,
+    pub grid_axes: Option<Attr>,
     pub input: ValueId,
     #[attr(int = "index")]
-    pub scatter_dim: Attribute<'static>,
+    pub scatter_dim: Attr,
     #[attr(dense = "i64")]
-    pub root: Attribute<'static>,
+    pub root: Attr,
     pub root_dynamic: Vec<ValueId>,
     pub result: Ty,
 }
 
 /// MLIR 的 `ScatterOp::getAsmResultNames`
-fn names(_: &ScatterOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &ScatterOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("scatter"))]
 }

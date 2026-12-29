@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// `arm.sme.tile_store`（上游 `arm_sme.tile_store`）：把整个瓦片写回内存（可带掩码）
 #[mlir::op(
     "arm.sme.tile_store",
@@ -15,5 +17,5 @@ pub struct SmeTileStoreOp {
     #[dtype(i1 = value_to_store)]
     pub mask: Option<ValueId>,
     #[attr(dialect = "arm.sme.layout", default = "<horizontal>")]
-    pub layout: Option<Attribute<'static>>,
+    pub layout: Option<Attr>,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.lane_id",
     format = "(`upper_bound` $upper_bound^)? attr-dict",
@@ -7,7 +9,7 @@ use super::*;
 )]
 pub struct LaneIdOp {
     #[attr(int = "index")]
-    pub upper_bound: Option<Attribute<'static>>,
+    pub upper_bound: Option<Attr>,
     #[dtype(is = index)]
     pub result: Ty,
 }

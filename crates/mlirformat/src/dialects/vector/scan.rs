@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.scan",
     format = "$kind `,` $source `,` $initial_value attr-dict `:` type($source) `,` type($initial_value)",
@@ -9,10 +11,10 @@ pub struct ScanOp {
     pub source: ValueId,
     pub initial_value: ValueId,
     #[attr(dialect = "vector.kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[attr(int = "i64")]
-    pub reduction_dim: Attribute<'static>,
-    pub inclusive: Attribute<'static>,
+    pub reduction_dim: Attr,
+    pub inclusive: Attr,
     pub dest: Ty,
     pub accumulated_value: Ty,
 }

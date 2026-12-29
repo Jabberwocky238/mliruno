@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target `input_sg_layout` `=` custom<DynamicIndexList>($input_sg_layout, $static_input_sg_layout) `input_sg_data` `=` custom<DynamicIndexList>($input_sg_data, $static_input_sg_data) (`input_inst_data` `=` custom<DynamicIndexList>($input_inst_data, $static_input_inst_data)^)? (`input_order` `=` $input_order^)? `target_sg_layout` `=` custom<DynamicIndexList>($target_sg_layout, $static_target_sg_layout) `target_sg_data` `=` custom<DynamicIndexList>($target_sg_data, $static_target_sg_data) (`target_inst_data` `=` custom<DynamicIndexList>($target_inst_data, $static_target_inst_data)^)? (`target_order` `=` $target_order^)? attr-dict `:` functional-type(operands, results)`
@@ -16,29 +18,29 @@ pub struct ConvertLayoutOp {
     pub target_sg_data: Vec<ValueId>,
     pub target_inst_data: Vec<ValueId>,
     #[attr(dense = "i32")]
-    pub input_order: Option<Attribute<'static>>,
+    pub input_order: Option<Attr>,
     #[attr(dense = "i64")]
-    pub static_input_sg_layout: Option<Attribute<'static>>,
+    pub static_input_sg_layout: Option<Attr>,
     #[attr(dense = "i64")]
-    pub static_input_sg_data: Option<Attribute<'static>>,
+    pub static_input_sg_data: Option<Attr>,
     #[attr(dense = "i64")]
-    pub static_input_inst_data: Option<Attribute<'static>>,
+    pub static_input_inst_data: Option<Attr>,
     #[attr(dense = "i64")]
-    pub static_target_sg_layout: Option<Attribute<'static>>,
+    pub static_target_sg_layout: Option<Attr>,
     #[attr(dense = "i64")]
-    pub static_target_sg_data: Option<Attribute<'static>>,
+    pub static_target_sg_data: Option<Attr>,
     #[attr(dense = "i64")]
-    pub static_target_inst_data: Option<Attribute<'static>>,
+    pub static_target_inst_data: Option<Attr>,
     #[attr(dense = "i32")]
-    pub target_order: Option<Attribute<'static>>,
+    pub target_order: Option<Attr>,
     #[name = "newConvertOp"]
     pub new_convert_op: Ty,
 }
 
 impl<'a> IRParse<'a> for ConvertLayoutOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.xegpu.convert_layout", true);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.xegpu.convert_layout", true);
         let target = p.value(ssa)?;
         let mut groups: [Vec<ValueId>; 6] = Default::default();
         let mut k = 0;
@@ -75,8 +77,9 @@ impl<'a> IRParse<'a> for ConvertLayoutOp {
 
 impl IRPrint for ConvertLayoutOp {
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
         let mut out = format!(" {}", p.value(self.target));
         let parts = [
             ("input_sg_layout", &self.input_sg_layout, &self.static_input_sg_layout),
@@ -88,15 +91,15 @@ impl IRPrint for ConvertLayoutOp {
         ];
         for (k, (kw, vs, a)) in parts.iter().enumerate() {
             if a.is_some() || k % 3 != 2 {
-                out.push_str(&format!(" {kw} = {}", syntax::show_list(p, vs, a.as_ref())));
+                out.push_str(&format!(" {kw} = {}", syntax::show_list(p, itn, vs, **a)));
             }
             if k == 2 {
-                out.push_str(&syntax::show_opt_ints("input_order", &self.input_order));
+                out.push_str(&syntax::show_opt_ints(itn, "input_order", self.input_order));
             }
         }
-        out.push_str(&syntax::show_opt_ints("target_order", &self.target_order));
+        out.push_str(&syntax::show_opt_ints(itn, "target_order", self.target_order));
         let elided = ["static_input_sg_layout", "static_input_sg_data", "static_input_inst_data", "static_target_sg_layout", "static_target_sg_data", "static_target_inst_data", "input_order", "target_order"];
-        out.push_str(&syntax::dict(p, ssa.interners(), &s, &elided, &[], false));
+        out.push_str(&syntax::dict::<Self>(p, itn, &s, &elided, &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

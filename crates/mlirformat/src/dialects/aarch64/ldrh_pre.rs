@@ -1,87 +1,57 @@
-//! `aarch64.ldrh_pre`：LDRH（前变址），取半字（零扩展），`ldrh <Rt>, [<Xn|SP>, #imm]!`。
-//!
-//! 编码与共用实现见 `ldst_imm.rs`。
+//! `aarch64.ldrh_pre`：LDRH（前变址），取半字（零扩展），`ldrh <Wt>, [<Xn|SP>, #imm]!`。汇编见 `ldst_wb.rs`。
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::common::{Checked, Encodable};
-use super::ldst_imm::{Fields, Form, Access, Mode};
-use super::reg::{DataKind, DataReg, Gpr};
-use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use super::ldst_wb::{Form, Off9};
+use super::reg::{GprW, GprXSp};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, mlir, ParseError, PrintError};
 
 /// LDRH（前变址）：取半字（零扩展）
 #[mlir::op(
     "aarch64.ldrh_pre",
     format = "$rn ` ` `[` `offset` `=` $offset `]` attr-dict `:` type($rn) `->` type($rt) `,` type($wb)",
-    traits(CustomMemAccess, Fits()),
+    mcfmt = "01 111 0 00 01 0 offset:9 11 {wb,rn}:5 rt:5",
+    traits(CustomMemAccess),
     asm_names = super::common::unnamed
 )]
 #[derive(PartialEq)]
 pub struct LdrhPre {
-    /// 取到的 Rt（通用寄存器编号 31 为零寄存器）
+    /// 取到的 Rt（编号 31 为零寄存器）
     #[dtype]
-    pub rt: DataReg,
-    /// 基址 Rn（编号 31 为 SP）
-    #[dtype(reg = Gpr)]
+    pub rt: GprW,
+    /// 基址 Rn（编号 31 为 SP；与回写的 `wb` 同一个寄存器）
+    #[dtype(reg = GprXSp)]
     pub rn: ValueId,
-    /// 回写后的基址寄存器
+    /// 回写后的基址
     #[dtype]
-    pub wb: Gpr,
-    /// 字节偏移
-    pub offset: i64,
+    pub wb: GprXSp,
+    /// 字节偏移（-256..=255）
+    pub offset: Off9,
 }
 
-const FORM: Form = Form { op: "aarch64.ldrh_pre", mnemonic: "ldrh", unscaled: "ldurh", store: false, variants: &[Access { size: 1, opc: 1, kind: DataKind::W }], mode: Mode::Pre };
-
-impl From<Fields> for LdrhPre {
-    fn from(f: Fields) -> Self {
-        Self { rt: f.rt, rn: f.rn, wb: f.wb, offset: f.offset.imm().unwrap_or(0), ..Self::default() }
-    }
-}
-
-impl LdrhPre {
-    fn fields(&self) -> Fields {
-        Fields { rt: self.rt, rn: self.rn, wb: self.wb, offset: Lo12::Imm(self.offset), ..Fields::default() }
-    }
-}
-
-/// 字段放得进编码（同汇编、机器码输出前的检查）
-type Fits = Encodable<LdrhPre>;
-
-impl Checked for LdrhPre {
-    fn checked(&self) -> Result<(), String> {
-        FORM.encodable(&self.fields())
-    }
-}
+const FORM: Form = Form { mnemonic: "ldrh", pre: true };
 
 impl<'a> AsmParse<'a> for LdrhPre {
     const MNEMONICS: &'static [&'static str] = &["ldrh"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.parse_load(ssa, p).map(|(rt, rn, wb, offset)| Self { rt, rn, wb, offset, ..Self::default() })
     }
 }
 
 impl AsmPrint for LdrhPre {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.print_load(ssa, self.rt, self.rn, self.offset)
     }
 }
 
-impl<'a> MCParse<'a> for LdrhPre {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0)];
+impl crate::MemAccess for LdrhPre {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for LdrhPre {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(alloc::vec![crate::Access { offset: self.offset.0, ..crate::Access::read(self.rn, crate::AccessSize::Fixed(Some(2))) }])
     }
 }
 
@@ -93,20 +63,11 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<LdrhPre>(&[
-            ("ldrh w0, [x1, #-256]!", 0x7850_0C20),
-        ]);
+        check_asm_mc::<LdrhPre>(&[("ldrh w0, [x1, #-256]!", 0x7850_0C20)]);
     }
 
     #[test]
     fn rejects() {
         rejects_asm::<LdrhPre>(&["ldrh w0, [x1, #256]!", "ldrh w0, [x1, #1]", "ldrh w1, [x1, #8]!", "ldrh x0, [x1, #1]!"]);
-    }
-}
-impl crate::MemAccess for LdrhPre {
-    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
-
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
-        Some(FORM.mem_access(&self.fields()))
     }
 }

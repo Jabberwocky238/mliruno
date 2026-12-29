@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.barrier.arrive",
     format = "(`id` `=` $barrierId^)? `number_of_threads` `=` $numberOfThreads attr-dict",
@@ -13,5 +15,5 @@ pub struct BarrierArriveOp {
     #[dtype(is = i32)]
     pub number_of_threads: ValueId,
     #[attr(default = "true")]
-    pub aligned: Option<Attribute<'static>>,
+    pub aligned: Option<Attr>,
 }

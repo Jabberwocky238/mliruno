@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.get_parent_op",
     format = "$target attr-dict `:` functional-type(operands, results)",
@@ -9,9 +11,9 @@ pub struct GetParentOp {
     pub target: ValueId,
     pub isolated_from_above: bool,
     pub allow_empty_results: bool,
-    pub op_name: Option<Attribute<'static>>,
+    pub op_name: Option<Attr>,
     pub deduplicate: bool,
     #[attr(int = "i64", default = "1")]
-    pub nth_parent: Option<Attribute<'static>>,
+    pub nth_parent: Option<Attr>,
     pub parent: Ty,
 }

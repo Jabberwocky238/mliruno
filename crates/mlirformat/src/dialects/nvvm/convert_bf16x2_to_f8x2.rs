@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert a pair of bf16 inputs to f8x2
 #[mlir::op(
     "nvvm.convert.bf16x2.to.f8x2",
@@ -9,11 +11,11 @@ use super::*;
 pub struct ConvertBF16x2ToF8x2Op {
     pub src: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rnd: Option<Attribute<'static>>,
+    pub rnd: Option<Attr>,
     #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attribute<'static>>,
+    pub sat: Option<Attr>,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     #[name = "dstTy"]
     #[attr]
     pub dst_ty: Ty,

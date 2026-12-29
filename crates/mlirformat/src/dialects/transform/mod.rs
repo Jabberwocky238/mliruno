@@ -5,10 +5,10 @@
 //! 全部从这里导出。MLIR 里用 `custom<..>` 的 op 手写读写。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, Op, RegionId, Ty, Type, ValueId};
+use mlircontext::{Context, Op, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[mlir::dialect("transform")]
 pub struct TransformDialect;

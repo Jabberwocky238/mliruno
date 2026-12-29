@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.structured.lower_unpack",
     format = "$target attr-dict `:` functional-type(operands, results)",
@@ -9,7 +11,7 @@ pub struct LowerUnPackOp {
     pub target: ValueId,
     #[name = "lowerUnpadLikeWithExtractSlice"]
     #[attr(default = "true")]
-    pub lower_unpad_like_with_extract_slice: Option<Attribute<'static>>,
+    pub lower_unpad_like_with_extract_slice: Option<Attr>,
     pub empty_op: Ty,
     pub transpose_op: Ty,
     pub collapse_shape_op: Ty,

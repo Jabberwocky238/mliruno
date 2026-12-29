@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Broadcast and compare a value across threads in warp
 #[mlir::op(
     "nvvm.match.sync",
@@ -11,6 +13,6 @@ pub struct MatchSyncOp {
     pub thread_mask: ValueId,
     pub val: ValueId,
     #[attr(dialect = "nvvm<match_sync_kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     pub res: Ty,
 }

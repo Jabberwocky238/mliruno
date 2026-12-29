@@ -2,10 +2,10 @@
 //! `VectorDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Ty, Type, ValueId};
+use mlircontext::{AttrData, Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[mlir::dialect("vector")]
 pub struct VectorDialect;

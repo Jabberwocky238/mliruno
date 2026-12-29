@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Performs block scaled MMA operation on 5th-gen tensor cores
 #[mlir::op(
     "nvvm.tcgen05.mma.block_scale",
@@ -8,16 +10,16 @@ use super::*;
 )]
 pub struct Tcgen05MMABlockScaleOp {
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[name = "ctaGroup"]
     #[attr(dialect = "nvvm.cta_group")]
-    pub cta_group: Attribute<'static>,
+    pub cta_group: Attr,
     #[name = "blockScale"]
     #[attr(dialect = "nvvm.tcgen05_mma_block_scale", default = "<DEFAULT>")]
-    pub block_scale: Option<Attribute<'static>>,
+    pub block_scale: Option<Attr>,
     #[name = "collectorOp"]
     #[attr(dialect = "nvvm.tcgen05_mma_collectorop", default = "<DISCARD>")]
-    pub collector_op: Option<Attribute<'static>>,
+    pub collector_op: Option<Attr>,
     #[name = "matrixD"]
     pub matrix_d: ValueId,
     #[name = "matrixA"]

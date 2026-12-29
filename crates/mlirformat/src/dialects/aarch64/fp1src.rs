@@ -17,11 +17,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::common::{Round, asm_fpr, fname, fphys, fpr_read};
 use super::reg::{FpSize, Fpr};
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg, Cases};
+use crate::{AsmCursor, Cases, McCursor, ParseError, PrintError, Reg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -97,7 +97,7 @@ impl Form {
         self.check(f).map(drop).map_err(String::from)
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let round = if self.frint {
             let mut cs = m.strip_prefix("frint").unwrap_or("").chars();
@@ -119,17 +119,18 @@ impl Form {
         }
         let mut f = Fields { rd, from: rn.size, round, ..Fields::default() };
         self.check(&f).or_else(|e| p.err(e))?;
-        f.rn = p.read_reg(ssa, rn.unit(), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        f.rn = p.read_reg(ssa, rn.unit(), ty);
         p.def_reg(Some(rd.unit()));
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let rn = fpr_read(ssa, f.rn, self.src(f), self.op)?;
         Ok(format!("{} {}, {}", self.mnemonic(f), fname(f.rd, self.op)?, fname(rn, self.op)?))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         let from = FpSize::from_ftype(word >> 22);
         let to = if self.convert { FpSize::from_ftype(word >> 15) } else { from };
@@ -151,12 +152,13 @@ impl Form {
         }
         p.advance(4);
         let rn = Fpr::new(from, (word >> 5 & 0x1F) as u8);
-        f.rn = p.read_reg(ssa, rn.unit(), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        f.rn = p.read_reg(ssa, rn.unit(), ty);
         p.def_reg(Some(rd.unit()));
         Ok(f)
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Vec<u8>, PrintError> {
         let (src, dst) = self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let rn = fpr_read(ssa, f.rn, self.src(f), self.op)?;
         let opc = if self.convert { dst << 15 } else { 0 };

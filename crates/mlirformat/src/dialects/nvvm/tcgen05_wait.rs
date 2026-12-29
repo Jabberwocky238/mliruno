@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Tcgen05 wait operations
 #[mlir::op(
     "nvvm.tcgen05.wait",
@@ -8,5 +10,5 @@ use super::*;
 )]
 pub struct Tcgen05WaitOp {
     #[attr(dialect = "nvvm.tcgen05_wait")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
 }

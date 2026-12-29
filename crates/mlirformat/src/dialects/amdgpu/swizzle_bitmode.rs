@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// AMDGPU ds_swizzle op, bitmode variant
 #[mlir::op(
     "amdgpu.swizzle_bitmode",
@@ -9,10 +11,10 @@ use super::*;
 pub struct SwizzleBitModeOp {
     pub src: ValueId,
     #[attr(int = "i32")]
-    pub and_mask: Attribute<'static>,
+    pub and_mask: Attr,
     #[attr(int = "i32")]
-    pub or_mask: Attribute<'static>,
+    pub or_mask: Attr,
     #[attr(int = "i32")]
-    pub xor_mask: Attribute<'static>,
+    pub xor_mask: Attr,
     pub result: Ty,
 }

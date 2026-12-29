@@ -405,9 +405,9 @@ impl Gen<'_> {
             let f = self.field(n)?;
             let id = &f.ident;
             defs.push(match (f.reg, f.arity) {
-                (true, Arity::One) => quote!(#root::Reg::to_type(self.#id)),
+                (true, Arity::One) => quote!(#root::Reg::ty(self.#id, ssa.cfg().interners())),
                 // 只在部分宽度才有的结果
-                (false, Arity::Optional) => quote!(self.#id.map_or_else(|| #root::Reg::to_type(reg::Gpr::default()), |t| ssa.interners().legacy_type(t).clone())),
+                (false, Arity::Optional) => quote!(self.#id.unwrap_or_else(|| #root::Reg::ty(reg::Gpr::default(), ssa.cfg().interners()))),
                 _ => return self.fail(format!("结果 `{n}` 须是寄存器类型或 `Option<Ty>`")),
             });
         }
@@ -433,9 +433,9 @@ impl Gen<'_> {
             let f = self.field(n)?;
             let id = &f.ident;
             out.extend(if f.reg {
-                quote!(op.#id = t.next().and_then(|x| #root::Reg::from_type(x).ok()).unwrap_or_default();)
+                quote!(op.#id = t.next().and_then(|x| #root::Reg::from_type(ssa.cfg().interners(), x).ok()).unwrap_or_default();)
             } else {
-                quote!(op.#id = t.next().map(|x| ssa.interners().legacy_ty(x));)
+                quote!(op.#id = t.next();)
             });
         }
         Ok(out)
@@ -527,7 +527,7 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
                 },
                 quote! {
                     let v = vinsn::bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, #op)?;
-                    let (mut u, mut t) = (v.uses.iter().copied(), v.defs.iter());
+                    let (mut u, mut t) = (v.uses.iter().copied(), v.defs.iter().copied());
                     let mut op = Self::default();
                     #width
                     #take
@@ -573,7 +573,7 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
                         return ::core::result::Result::Err(#root::ParseError::new(0, ::std::format!("{}：没有 {} 位的形式", #op, width.bits())));
                     };
                     let v = vinsn::bind(&p.sdm_rows(), roles, flags, d, ssa, p, #op)?;
-                    let (mut u, mut t) = (v.uses.iter().copied(), v.defs.iter());
+                    let (mut u, mut t) = (v.uses.iter().copied(), v.defs.iter().copied());
                     let mut op = Self::default();
                     op.width = width;
                     #take
@@ -592,13 +592,13 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
 
             impl #ident {
                 /// 字段换成编码器的操作数
-                fn __args(&self, ssa: &#root::SsaCfg<'_>) -> ::core::result::Result<sdm::Args, #root::PrintError> {
+                fn __args(&self, ssa: &#root::StaticSingleAssignment<'_>) -> ::core::result::Result<sdm::Args, #root::PrintError> {
                     #args
                 }
 
                 /// 读到的操作数拆成字段：读寄存器、登记写入
                 #[allow(unused_variables, unused_mut, clippy::field_reassign_with_default)]
-                fn __bind<'a>(d: sdm::Decoded, ssa: &mut #root::SsaCfg<'a>, p: &mut impl sdm::Track) -> ::core::result::Result<Self, #root::ParseError> {
+                fn __bind<'a>(d: sdm::Decoded, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut impl sdm::Track) -> ::core::result::Result<Self, #root::ParseError> {
                     let row = d.row;
                     #bind
                     ::core::result::Result::Ok(op)
@@ -608,14 +608,14 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
             impl<'a> #root::AsmParse<'a> for #ident {
                 const MNEMONICS: &'static [&'static str] = &[];
 
-                fn asm_parse(_: &#root::Context, ssa: &mut #root::SsaCfg<'a>, p: &mut #root::AsmCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
+                fn asm_parse(_: &#root::Context, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::AsmCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
                     let d = sdm::read_asm(p)?;
                     Self::__bind(d, ssa, p)
                 }
             }
 
             impl #root::AsmPrint for #ident {
-                fn asm_print(&self, _: &#root::Context, ssa: &#root::SsaCfg<'_>, p: &#root::AsmPrinter) -> ::core::result::Result<::std::string::String, #root::PrintError> {
+                fn asm_print(&self, _: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, p: &#root::AsmPrinter) -> ::core::result::Result<::std::string::String, #root::PrintError> {
                     sdm::write_asm(&self.__args(ssa)?, p)
                 }
             }
@@ -624,14 +624,14 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
                 const MATCH: &'static [(u64, u64)] = &[];
                 const VARLEN: ::core::option::Option<#root::SdmSrc> = ::core::option::Option::Some(#root::SdmSrc::new(#op, #src_mc, ::core::option::Option::Some(#src_asm)));
 
-                fn mc_parse(_: &#root::Context, ssa: &mut #root::SsaCfg<'a>, p: &mut #root::McCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
+                fn mc_parse(_: &#root::Context, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::McCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
                     let d = sdm::read_mc(p)?;
                     Self::__bind(d, ssa, p)
                 }
             }
 
             impl #root::MCPrint for #ident {
-                fn mc_print(&self, _: &#root::Context, ssa: &#root::SsaCfg<'_>, out: &mut #root::McOut) -> ::core::result::Result<(), #root::PrintError> {
+                fn mc_print(&self, _: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, out: &mut #root::McOut) -> ::core::result::Result<(), #root::PrintError> {
                     sdm::write_mc(&self.__args(ssa)?, out)
                 }
             }

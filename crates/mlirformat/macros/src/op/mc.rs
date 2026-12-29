@@ -331,7 +331,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             const MATCH: &'static [(u64, u64)] = &[(#mask, #fixed)];
 
             #[allow(unused_variables, unused_mut)]
-            fn mc_parse(ctx: &#root::Context, ssa: &mut #root::SsaCfg<'a>, p: &mut #root::McCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
+            fn mc_parse(ctx: &#root::Context, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::McCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
                 let ::core::option::Option::Some(__w) = p.word_le(#bytes) else { return p.err(#short) };
                 if __w & #mask != #fixed {
                     return p.err(#not);
@@ -348,7 +348,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
 
         impl #root::MCPrint for #ident {
             #[allow(unused_variables)]
-            fn mc_print(&self, ctx: &#root::Context, ssa: &#root::SsaCfg<'_>, out: &mut #root::McOut) -> ::core::result::Result<(), #root::PrintError> {
+            fn mc_print(&self, ctx: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, out: &mut #root::McOut) -> ::core::result::Result<(), #root::PrintError> {
                 #enc
                 let mut __w: u64 = #fixed;
                 #place

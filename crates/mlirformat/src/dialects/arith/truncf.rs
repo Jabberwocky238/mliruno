@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "arith.truncf",
     format = "$in ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($in) `to` type($out)",
@@ -10,6 +12,6 @@ pub struct TruncF {
     pub input: ValueId,
     pub roundingmode: Option<RoundingMode>,
     #[attr(dialect = "arith.fastmath")]
-    pub fastmath: Option<Attribute<'static>>,
+    pub fastmath: Option<Attr>,
     pub out: Ty,
 }

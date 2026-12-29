@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target `packed_sizes` `=` custom<DynamicIndexList>($packed_sizes, $static_packed_sizes) attr-dict `:` functional-type(operands, results)`
@@ -11,14 +13,14 @@ pub struct PackOp {
     pub target: ValueId,
     pub packed_sizes: Vec<ValueId>,
     #[attr(dense = "i64", default = "array<i64>")]
-    pub static_packed_sizes: Option<Attribute<'static>>,
+    pub static_packed_sizes: Option<Attr>,
     pub packed_op: Ty,
 }
 
 impl<'a> IRParse<'a> for PackOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.structured.pack", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.structured.pack", false);
         let target = p.value(ssa)?;
         if !p.eat_kw("packed_sizes") {
             return p.err("expected `packed_sizes`");
@@ -35,9 +37,10 @@ impl<'a> IRParse<'a> for PackOp {
 
 impl IRPrint for PackOp {
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
-        let d = syntax::dict(p, ssa.interners(), &s, &["static_packed_sizes"], &[], false);
-        format!(" {} packed_sizes = {}{d}{}", p.value(self.target), syntax::show_list(p, &self.packed_sizes, self.static_packed_sizes.as_ref()), syntax::show_fn(ssa, &s))
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
+        let d = syntax::dict::<Self>(p, itn, &s, &["static_packed_sizes"], &[], false);
+        format!(" {} packed_sizes = {}{d}{}", p.value(self.target), syntax::show_list(p, itn, &self.packed_sizes, self.static_packed_sizes), syntax::show_fn(ssa, &s))
     }
 }

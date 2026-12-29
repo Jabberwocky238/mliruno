@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Wait until TENSORCNT is less than or equal to `count`
 #[mlir::op(
     "rocdl.s.wait.tensorcnt",
@@ -8,5 +10,5 @@ use super::*;
 )]
 pub struct WaitTensorcntOp {
     #[attr(int = "i16")]
-    pub count: Attribute<'static>,
+    pub count: Attr,
 }

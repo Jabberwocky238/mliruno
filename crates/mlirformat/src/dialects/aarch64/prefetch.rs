@@ -16,14 +16,14 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::branch::ldst_lo12;
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::ldst_imm::{AddrLo12, asm_addr_lo12};
 use super::reg::{Gpr, R31};
 use super::symbol::Lo12;
-use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, Reg, Target};
 
 /// 寻址形式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +150,7 @@ impl Form {
     }
 
     /// 寄存器偏移 `[Xn|SP, Rm{, extend {#3}}]`（`prfop,` 已读）
-    fn asm_reg_addr<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>, mut f: Fields) -> Result<Fields, ParseError> {
+    fn asm_reg_addr<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>, mut f: Fields) -> Result<Fields, ParseError> {
         p.expect("[")?;
         let rn = asm_gpr(p, R31::Sp)?;
         p.expect(",")?;
@@ -185,12 +185,14 @@ impl Form {
         p.end_line()?;
         f.option = option;
         f.shift = shift;
-        f.rn = p.read_reg(ssa, rn.unit(R31::Sp), rn.into());
-        f.rm = p.read_reg(ssa, rm.unit(R31::Zr), rm.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        f.rn = p.read_reg(ssa, rn.unit(R31::Sp), ty);
+        let ty = rm.ty(ssa.cfg().interners());
+        f.rm = p.read_reg(ssa, rm.unit(R31::Zr), ty);
         Ok(f)
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let ur = match (self.mode, m) {
             (_, "prfm") => false,
@@ -213,11 +215,12 @@ impl Form {
         f.offset = off;
         self.check(&f).or_else(|e| p.err(e))?;
         p.end_line()?;
-        f.rn = p.read_reg(ssa, rn.unit(R31::Sp), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        f.rn = p.read_reg(ssa, rn.unit(R31::Sp), ty);
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let scaled = self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let rn = name(gpr_read(ssa, f.rn, true, self.op)?, R31::Sp, self.op)?;
         let (m, addr) = match (self.mode, &f.offset) {
@@ -237,7 +240,7 @@ impl Form {
         Ok(format!("{m} {}, {addr}", prfop_name(f.prfop)))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         let at = |(m, b): (u32, u32)| word & m == b;
         let mut f = Fields { prfop: (word & 31) as u8, ..Fields::default() };
@@ -259,15 +262,17 @@ impl Form {
         }
         p.advance(4);
         let rn = Gpr { wide: true, num: Some((word >> 5 & 31) as u8) };
-        f.rn = p.read_reg(ssa, rn.unit(R31::Sp), rn.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        f.rn = p.read_reg(ssa, rn.unit(R31::Sp), ty);
         if self.mode == Mode::Reg {
             let rm = Gpr { wide: f.option & 1 == 1, num: Some((word >> 16 & 31) as u8) };
-            f.rm = p.read_reg(ssa, rm.unit(R31::Zr), rm.into());
+            let ty = rm.ty(ssa.cfg().interners());
+            f.rm = p.read_reg(ssa, rm.unit(R31::Zr), ty);
         }
         Ok(f)
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let scaled = self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let rn = phys(gpr_read(ssa, f.rn, true, self.op)?, self.op)?;
         let off = f.offset.imm().unwrap_or(0);

@@ -2,10 +2,10 @@
 //! `ArithDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, Ty, Type, ValueId};
+use mlircontext::{AttrData, Context, StaticSingleAssignment, Ty, TypeData, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, OverflowFlags, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, OverflowFlags, ParseError, Printer};
 
 mod constraints;
 #[cfg(test)]

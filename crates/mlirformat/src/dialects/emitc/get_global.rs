@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Obtain access to a global variable
 #[mlir::op(
     "emitc.get_global",
@@ -7,6 +9,6 @@ use super::*;
     traits(Pure)
 )]
 pub struct GetGlobalOp {
-    pub name: Attribute<'static>,
+    pub name: Attr,
     pub result: Ty,
 }

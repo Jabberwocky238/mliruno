@@ -3,20 +3,20 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Interners, Ty};
+use mlircontext::{Attr, Interners, Ty};
 
-use crate::Constraint;
+use crate::{Const, Constraint, Printer, Shaped};
 
 /// `Grid(shape)`：秩为正，各维非负或动态（`GridOp::verify`）
 pub struct Grid;
 
-impl Constraint<(&Attribute<'static>,)> for Grid {
-    fn check(_: &Interners, (shape,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
-        let dims = shape.ints().unwrap_or_default();
+impl Constraint<(&Attr,)> for Grid {
+    fn check(itn: &Interners, (shape,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
+        let dims = Const::ints_of(itn, *shape).unwrap_or_default();
         if dims.is_empty() {
             return Err(String::from("rank of grid is expected to be a positive integer").into());
         }
-        if dims.iter().any(|&d| d < 0 && d != Dim::DYNAMIC) {
+        if dims.iter().any(|&d| d < 0 && d != Shaped::DYNAMIC) {
             return Err(String::from("dimension size of a grid is expected to be non-negative or dynamic").into());
         }
         Ok(())
@@ -24,8 +24,8 @@ impl Constraint<(&Attribute<'static>,)> for Grid {
 }
 
 /// `split_axes`（`[[0], [1, 2], []]`）的各组轴号；读不出时为 `None`
-pub(super) fn split_axes(a: &Attribute<'_>) -> Option<Vec<Vec<i64>>> {
-    let s = alloc::format!("{a}").replace(' ', "");
+pub(super) fn split_axes(itn: &Interners, a: Attr) -> Option<Vec<Vec<i64>>> {
+    let s = Printer::attr_text(itn, a).replace(' ', "");
     let inner = s.strip_prefix('[')?.strip_suffix(']')?;
     let mut groups = Vec::new();
     let mut rest = inner;
@@ -43,9 +43,9 @@ pub(super) fn split_axes(a: &Attribute<'_>) -> Option<Vec<Vec<i64>>> {
 /// halo 与分片偏移互斥；给了 halo 时个数是非空切分组数的两倍
 pub struct Sharding;
 
-impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Sharding {
-    fn check(_: &Interners, (axes, halo, offsets): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        let Some(groups) = split_axes(axes) else { return Ok(()) };
+impl Constraint<(&Attr, &Option<Attr>, &Option<Attr>)> for Sharding {
+    fn check(itn: &Interners, (axes, halo, offsets): (&Attr, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        let Some(groups) = split_axes(itn, *axes) else { return Ok(()) };
         let mut seen = Vec::new();
         for &a in groups.iter().flatten() {
             if a < 0 {
@@ -56,7 +56,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
             }
             seen.push(a);
         }
-        let len = |x: &Option<Attribute<'static>>| x.as_ref().and_then(Attribute::ints).map_or(0, |v| v.len());
+        let len = |x: &Option<Attr>| x.and_then(|a| Const::ints_of(itn, a)).map_or(0, |v| v.len());
         let (halo, offsets) = (len(halo), len(offsets));
         if halo != 0 && offsets != 0 {
             return Err(String::from("halo sizes and shard offsets are mutually exclusive").into());

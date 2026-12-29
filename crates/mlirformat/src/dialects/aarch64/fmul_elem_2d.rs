@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V2d, VLaneD};
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// FMUL（by element，双精度 `2d`）：各道乘 `rm` 的第 `index` 道
 #[mlir::op(

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "linalg.pack",
     asm_name = "pack",
@@ -13,11 +15,11 @@ pub struct PackOp {
     #[dtype(is = index)]
     pub inner_tiles: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub outer_dims_perm: Option<Attribute<'static>>,
+    pub outer_dims_perm: Option<Attr>,
     #[attr(dense = "i64")]
-    pub inner_dims_pos: Attribute<'static>,
+    pub inner_dims_pos: Attr,
     #[attr(dense = "i64")]
-    pub static_inner_tiles: Attribute<'static>,
+    pub static_inner_tiles: Attr,
     #[dtype(tensor = dest)]
     pub result: Vec<Ty>,
 }

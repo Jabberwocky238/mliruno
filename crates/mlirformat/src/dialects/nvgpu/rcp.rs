@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// The reciprocal calculation for vector types
 #[mlir::op(
     "nvgpu.rcp",
@@ -10,10 +12,10 @@ pub struct RcpOp {
     #[name = "in"]
     pub in_: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rounding: Option<Attribute<'static>>,
+    pub rounding: Option<Attr>,
     #[attr(default = "false")]
-    pub approx: Option<Attribute<'static>>,
+    pub approx: Option<Attr>,
     #[attr(default = "false")]
-    pub ftz: Option<Attribute<'static>>,
+    pub ftz: Option<Attr>,
     pub out: Ty,
 }

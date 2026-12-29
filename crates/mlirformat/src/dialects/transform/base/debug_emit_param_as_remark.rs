@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.debug.emit_param_as_remark",
     format = "$param (`,` $message^)? (`at` $anchor^)?attr-dict `:` type($param) (`,` type($anchor)^)?",
@@ -8,5 +10,5 @@ use super::*;
 pub struct EmitParamAsRemarkOp {
     pub param: ValueId,
     pub anchor: Option<ValueId>,
-    pub message: Option<Attribute<'static>>,
+    pub message: Option<Attr>,
 }

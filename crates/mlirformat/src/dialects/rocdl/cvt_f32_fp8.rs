@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert fp8 to f32
 #[mlir::op(
     "rocdl.cvt.f32.fp8",
@@ -12,6 +14,6 @@ pub struct CvtF32Fp8Op {
     pub src_a: ValueId,
     #[name = "byteSel"]
     #[attr(int = "i32")]
-    pub byte_sel: Attribute<'static>,
+    pub byte_sel: Attr,
     pub res: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.iglp.opt",
     format = "$variant attr-dict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct IglpOptOp {
     #[attr(int = "i32")]
-    pub variant: Attribute<'static>,
+    pub variant: Attr,
 }

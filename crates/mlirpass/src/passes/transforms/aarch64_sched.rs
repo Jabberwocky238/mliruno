@@ -196,7 +196,7 @@ fn model() -> Model {
     m.pure::<aarch64::Crc32cb>(2).pure::<aarch64::Crc32ch>(2).pure::<aarch64::Crc32cw>(2).pure::<aarch64::Crc32cx>(2);
     // 访存
     // `ldp`（分配前合成，见 aarch64-ext-elim 的 pair_loads）：两个结果都按取数的延迟算
-    m.load::<aarch64::Ldp>(4);
+    m.load::<aarch64::LdpW>(4).load::<aarch64::LdpX>(4);
     m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrb>(4).load::<aarch64::Ldrh>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);
     m.store::<aarch64::Str>().store::<aarch64::Strb>().store::<aarch64::Strh>();
     // 后变址（分配前合成，见 aarch64-ext-elim 的 post_index）：回写的基址按取数的延迟算，偏保守

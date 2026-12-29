@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.affine.simplify_bounded_affine_ops",
     format = "$target `with` `[` ($bounded_values^ `:` type($bounded_values))? `]` `within` $lower_bounds `and` $upper_bounds attr-dict `:` type($target)",
@@ -9,7 +11,7 @@ pub struct SimplifyBoundedAffineOpsOp {
     pub target: ValueId,
     pub bounded_values: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub lower_bounds: Attribute<'static>,
+    pub lower_bounds: Attr,
     #[attr(dense = "i64")]
-    pub upper_bounds: Attribute<'static>,
+    pub upper_bounds: Attr,
 }

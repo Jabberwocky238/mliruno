@@ -4,12 +4,12 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::common::{Checked, Encodable};
 use super::sysreg::{Fields, Form};
 use super::reg::Nzcv;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// MSR (register)
 #[mlir::op(
@@ -55,13 +55,13 @@ impl Checked for Msr {
 impl<'a> AsmParse<'a> for Msr {
     const MNEMONICS: &'static [&'static str] = &["msr"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
     }
 }
 
 impl AsmPrint for Msr {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -69,13 +69,13 @@ impl AsmPrint for Msr {
 impl<'a> MCParse<'a> for Msr {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
     }
 }
 
 impl MCPrint for Msr {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
         Ok(())
     }
@@ -101,8 +101,9 @@ mod tests {
     #[test]
     fn low_op0() {
         let ctx = mlircontext::Context::new();
-        let mut ssa = crate::SsaCfg::new(&ctx);
-        let top = ssa.top();
+        let mut cfg = mlircontext::ControlFlowGraph::new(&ctx);
+        let mut ssa = mlircontext::StaticSingleAssignment::new(&mut cfg);
+        let top = ssa.cfg().top();
         let mut p = AsmCursor::new("msr S0_0_C0_C0_0, x0", top);
         let t = Msr::asm_parse(&ctx, &mut ssa, &mut p).unwrap();
         assert_eq!(crate::dialects::aarch64::test_util::mc(&t, &ctx, &ssa).unwrap(), 0xD500_0000u32.to_le_bytes());
@@ -118,7 +119,7 @@ mod tests {
 impl crate::MemAccess for Msr {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(super::effects::volatile_write())
     }
 }

@@ -17,7 +17,7 @@ pub struct FillRng2d {
 }
 
 impl<'a> IRParse<'a> for FillRng2d {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let n = parse_named(p, ssa)?;
         let types = n.operand_types();
         if types.len() < 4 {
@@ -26,7 +26,7 @@ impl<'a> IRParse<'a> for FillRng2d {
         }
         let mut b = RegionBuilder::new(p, ssa, &types);
         let (min, max, seed) = (b.arg(0), b.arg(1), b.arg(2));
-                let mult = b.constant(p, ssa, "1103515245", Ty::I32);
+        let mult = b.constant(p, ssa, "1103515245", Ty::I32);
         let incr = b.constant(p, ssa, "12345", Ty::I32);
         // rand1 = (i32(index 0) + seed) * mult + incr；rand2 = (i32(index 1) + rand1) * mult + incr
         let i1 = b.index(p, ssa, 1);
@@ -56,17 +56,17 @@ impl<'a> IRParse<'a> for FillRng2d {
 
 impl NamedStructured for FillRng2d {
     /// 三个标量输入的 map 为空，输出为恒等
-    fn parts(&self, ssa: &SsaCfg<'_>) -> NamedParts<'_> {
-        let rank = self.outputs.first().and_then(|&o| ssa.value(o).ty().dims()).map_or(2, |d| d.len() as u32);
-        let empty = mlircontext::AffineMap { dims: rank, syms: 0, results: Vec::new() };
+    fn parts(&self, ssa: &StaticSingleAssignment<'_>) -> NamedParts<'_> {
+        let rank = self.outputs.first().and_then(|&o| Shaped::dims_of(ssa.value(o).ty(), ssa.cfg().interners())).map_or(2, |d| d.len() as u32);
+        let empty = AffineMap { dims: rank, syms: 0, results: Vec::new() };
         let mut maps = vec![empty; self.inputs.len()];
-        maps.extend(self.outputs.iter().map(|_| mlircontext::AffineMap::identity(rank)));
+        maps.extend(self.outputs.iter().map(|_| AffineMap::identity(rank)));
         NamedParts { inputs: &self.inputs, outputs: &self.outputs, maps: Some(maps), region: self.region, result_tensors: &self.result_tensors }
     }
 }
 
 impl IRPrint for FillRng2d {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         print_named(p, ssa, None, &[], &self.attrs, &self.inputs, &self.outputs, &self.result_tensors)
     }
 }

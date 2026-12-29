@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// NVVM Dialect Op for shfl.sync
 #[mlir::op(
     "nvvm.shfl.sync",
@@ -15,7 +17,7 @@ pub struct ShflOp {
     #[dtype(is = i32)]
     pub mask_and_clamp: ValueId,
     #[attr(dialect = "nvvm<shfl_kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     pub return_value_and_is_valid: bool,
     pub res: Ty,
 }

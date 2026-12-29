@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.s.waitcnt",
     format = "attr-dict $bitfield",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct SWaitcntOp {
     #[attr(int = "i32")]
-    pub bitfield: Attribute<'static>,
+    pub bitfield: Attr,
 }

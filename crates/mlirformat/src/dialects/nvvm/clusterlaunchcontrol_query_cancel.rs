@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Query the response of a clusterlaunchcontrol.try.cancel operation
 #[mlir::op(
     "nvvm.clusterlaunchcontrol.query.cancel",
@@ -8,7 +10,7 @@ use super::*;
 )]
 pub struct ClusterLaunchControlQueryCancelOp {
     #[attr(dialect = "nvvm<cluster_launch_control_query_type")]
-    pub query_type: Attribute<'static>,
+    pub query_type: Attr,
     #[dtype(is = i128)]
     pub try_cancel_response: ValueId,
     pub res: Ty,

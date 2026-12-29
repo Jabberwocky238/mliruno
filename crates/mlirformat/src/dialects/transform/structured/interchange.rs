@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target (`iterator_interchange` `=` $iterator_interchange^)? attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), "false")`
@@ -10,14 +12,14 @@ use crate::dialects::transform::syntax;
 pub struct InterchangeOp {
     pub target: ValueId,
     #[attr(dense = "i64")]
-    pub iterator_interchange: Option<Attribute<'static>>,
+    pub iterator_interchange: Option<Attr>,
     pub transformed: Ty,
 }
 
 impl<'a> IRParse<'a> for InterchangeOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.structured.interchange", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.structured.interchange", false);
         let v = p.value(ssa)?;
         f.operand(v);
         if p.eat_kw("iterator_interchange") {
@@ -36,13 +38,14 @@ impl<'a> IRParse<'a> for InterchangeOp {
 
 impl IRPrint for InterchangeOp {
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
-        let ic = match &self.iterator_interchange {
-            Some(a) if !syntax::ints(Some(a)).is_empty() => format!(" iterator_interchange = {}", syntax::show_ints(a)),
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
+        let ic = match self.iterator_interchange {
+            Some(a) if !syntax::ints(itn, Some(a)).is_empty() => format!(" iterator_interchange = {}", syntax::show_ints(itn, a)),
             _ => String::new(),
         };
-        let d = syntax::dict(p, ssa.interners(), &s, &["iterator_interchange"], &[], false);
-        format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(ssa.interners(), ssa.value(self.target).ty_id(), &[self.transformed]))
+        let d = syntax::dict::<Self>(p, itn, &s, &["iterator_interchange"], &[], false);
+        format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(itn, ssa.value(self.target).ty(), &[self.transformed]))
     }
 }

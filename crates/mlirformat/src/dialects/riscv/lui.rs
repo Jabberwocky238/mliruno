@@ -4,16 +4,15 @@
 
 use alloc::string::String;
 
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 
 use super::c_lui::CLui;
-use super::cimm::CImm;
 use super::rvc::Rvc;
 use super::upper::{Fields, Form};
 use super::fixups::HI20;
 use super::reg::Gpr;
 use super::symbol::Hi20;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ImmIn, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// LUI：装入高 20 位
 #[mlir::op(
@@ -47,13 +46,13 @@ impl Lui {
 impl<'a> AsmParse<'a> for Lui {
     const MNEMONICS: &'static [&'static str] = &["lui"];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(p).map(Self::from)
     }
 }
 
 impl AsmPrint for Lui {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields())
     }
 }
@@ -61,16 +60,16 @@ impl AsmPrint for Lui {
 impl<'a> MCParse<'a> for Lui {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(p).map(Self::from)
     }
 }
 
 impl MCPrint for Lui {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let mut c = Rvc::new(ctx, ssa, out);
         if let Hi20::Imm(v) = self.imm
-            && c.put(CLui { rd: self.rd.into(), imm: CImm(if v >= 0x8_0000 { v - 0x10_0000 } else { v }), ..Default::default() })
+            && c.put(CLui { rd: self.rd.into(), imm: ImmIn(if v >= 0x8_0000 { v - 0x10_0000 } else { v }), ..Default::default() })
         {
             return Ok(());
         }

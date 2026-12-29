@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::GprC;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.SRLI：逻辑右移，`srli rd', rd', shamt`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CSrli {
     #[dtype]
     pub rd: GprC,
     /// 立即数
-    pub imm: CImm<0, 63, 1, true>,
+    pub imm: ImmIn<0, 63, 1, true>,
 }
 
 #[cfg(test)]

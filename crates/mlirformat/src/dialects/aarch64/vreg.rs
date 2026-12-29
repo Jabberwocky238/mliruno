@@ -10,14 +10,12 @@
 //! - [`VRegF`]：浮点运算，`2s` `4s` `2d`（元素宽度编在 sz 位）；
 //! - [`VBytes`]：按位运算、`ext`、`tbl`，只有 `8b` `16b`。
 
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 
-use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
+use mlircontext::{Interners, Ty};
 
-use super::reg::{FP_UNIT, FpSize, Fpr};
+use super::reg::{FP_UNIT, FpSize, Fpr, reg_parts, reg_ty};
 use crate::{McBits, Reg};
 
 /// 向量元素宽度（size 字段：`b` 00、`h` 01、`s` 10、`d` 11）
@@ -92,19 +90,24 @@ pub(super) fn parse_arrangement(s: &str) -> Option<(bool, VSize)> {
 }
 
 /// 类型 `!aarch64.v<排列>`（可带编号）
-fn vtype(q: bool, size: VSize, num: Option<u8>) -> Type<'static> {
-    let params = match num {
-        Some(n) => vec![Attribute::bare_int(i64::from(n))],
-        None => vec![],
+fn vtype(itn: &Interners, q: bool, size: VSize, num: Option<u8>) -> Ty {
+    let name = match (q, size) {
+        (false, VSize::B) => "aarch64.v8b",
+        (true, VSize::B) => "aarch64.v16b",
+        (false, VSize::H) => "aarch64.v4h",
+        (true, VSize::H) => "aarch64.v8h",
+        (false, VSize::S) => "aarch64.v2s",
+        (true, VSize::S) => "aarch64.v4s",
+        (false, VSize::D) => "aarch64.v1d",
+        (true, VSize::D) => "aarch64.v2d",
     };
-    Type::Extended(Box::new(Extended { name: Str::from(format!("aarch64.v{}", arrangement(q, size))), body: None, params }))
+    reg_ty(itn, name, num)
 }
 
 /// 类型里的（排列, 编号）：`!aarch64.v<排列>` 带排列；别的浮点 / SIMD 寄存器类型（`q`、`d` …）排列为 `None`，由 op 定
-fn of_type(t: &Type<'_>) -> Result<(Option<(bool, VSize)>, Option<u8>), ()> {
-    let f = Fpr::try_from(t)?;
-    let Type::Extended(e) = t else { return Err(()) };
-    let arr = e.name.strip_prefix("aarch64.v").and_then(parse_arrangement);
+fn of_type(itn: &Interners, t: Ty) -> Result<(Option<(bool, VSize)>, Option<u8>), ()> {
+    let f = Fpr::from_type(itn, t)?;
+    let arr = reg_parts(itn, t)?.0.strip_prefix("aarch64.v").and_then(parse_arrangement);
     Ok((arr, f.num))
 }
 
@@ -133,8 +136,6 @@ pub struct VReg {
     pub num: Option<u8>,
 }
 
-impl TypeTrait for VReg {}
-
 impl VReg {
     /// 128 位、元素 `size` 的虚拟寄存器
     pub const fn q(size: VSize) -> Self {
@@ -143,14 +144,14 @@ impl VReg {
 }
 
 impl Reg for VReg {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        let (arr, num) = of_type(t)?;
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        let (arr, num) = of_type(itn, t)?;
         let (q, size) = arr.unwrap_or((true, VSize::B));
         Ok(Self { q, size, num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        vtype(self.q, self.size, self.num)
+    fn ty(self, itn: &Interners) -> Ty {
+        vtype(itn, self.q, self.size, self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -188,8 +189,6 @@ pub struct VRegF {
     pub num: Option<u8>,
 }
 
-impl TypeTrait for VRegF {}
-
 impl VRegF {
     /// 128 位虚拟寄存器：`4s`（`double` 为假）或 `2d`
     pub const fn q(double: bool) -> Self {
@@ -202,14 +201,14 @@ impl VRegF {
 }
 
 impl Reg for VRegF {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        let (arr, num) = of_type(t)?;
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        let (arr, num) = of_type(itn, t)?;
         let (q, size) = arr.filter(|(_, z)| matches!(z, VSize::S | VSize::D)).unwrap_or((true, VSize::S));
         Ok(Self { q, sz: size == VSize::D, num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        vtype(self.q, self.size(), self.num)
+    fn ty(self, itn: &Interners) -> Ty {
+        vtype(itn, self.q, self.size(), self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -248,21 +247,19 @@ pub struct VBytes {
     pub num: Option<u8>,
 }
 
-impl TypeTrait for VBytes {}
-
 impl VBytes {
     /// 128 位虚拟寄存器（`16b`）
     pub const Q: Self = Self { q: true, num: None };
 }
 
 impl Reg for VBytes {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        let (arr, num) = of_type(t)?;
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        let (arr, num) = of_type(itn, t)?;
         Ok(Self { q: arr.is_none_or(|(q, _)| q), num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        vtype(self.q, VSize::B, self.num)
+    fn ty(self, itn: &Interners) -> Ty {
+        vtype(itn, self.q, VSize::B, self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -297,15 +294,13 @@ pub struct VTable {
     pub num: Option<u8>,
 }
 
-impl TypeTrait for VTable {}
-
 impl Reg for VTable {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        of_type(t).map(|(_, num)| Self { num })
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        of_type(itn, t).map(|(_, num)| Self { num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        vtype(true, VSize::B, self.num)
+    fn ty(self, itn: &Interners) -> Ty {
+        vtype(itn, true, VSize::B, self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -340,19 +335,17 @@ pub struct VOne<const Q: bool> {
     pub num: Option<u8>,
 }
 
-impl<const Q: bool> TypeTrait for VOne<Q> {}
-
 impl<const Q: bool> VOne<Q> {
     const SUFFIX: &'static str = if Q { "1q" } else { "1d" };
 }
 
 impl<const Q: bool> Reg for VOne<Q> {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Fpr::try_from(t).map(|f| Self { num: f.num })
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Fpr::from_type(itn, t).map(|f| Self { num: f.num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -398,8 +391,6 @@ pub struct VArr<const Q: bool, const S: u8> {
     pub num: Option<u8>,
 }
 
-impl<const Q: bool, const S: u8> TypeTrait for VArr<Q, S> {}
-
 impl<const Q: bool, const S: u8> VArr<Q, S> {
     const SUFFIX: &'static str = match (Q, S) {
         (false, 0) => "8b",
@@ -414,12 +405,12 @@ impl<const Q: bool, const S: u8> VArr<Q, S> {
 }
 
 impl<const Q: bool, const S: u8> Reg for VArr<Q, S> {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Fpr::try_from(t).map(|f| Self { num: f.num })
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Fpr::from_type(itn, t).map(|f| Self { num: f.num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -460,8 +451,6 @@ pub struct VLane<const S: u8> {
     pub num: Option<u8>,
 }
 
-impl<const S: u8> TypeTrait for VLane<S> {}
-
 impl<const S: u8> VLane<S> {
     const LETTER: char = match S {
         0 => 'b',
@@ -472,12 +461,12 @@ impl<const S: u8> VLane<S> {
 }
 
 impl<const S: u8> Reg for VLane<S> {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Fpr::try_from(t).map(|f| Self { num: f.num })
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        Fpr::from_type(itn, t).map(|f| Self { num: f.num })
     }
 
-    fn to_type(self) -> Type<'static> {
-        Fpr { size: FpSize::Q, num: self.num }.into()
+    fn ty(self, itn: &Interners) -> Ty {
+        Fpr { size: FpSize::Q, num: self.num }.ty(itn)
     }
 
     fn asm_name(&self) -> Option<String> {

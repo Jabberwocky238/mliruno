@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// device-side asynchronous copy
 #[mlir::op(
     "nvgpu.device_async_copy",
@@ -17,7 +19,7 @@ pub struct DeviceAsyncCopyOp {
     pub src_indices: Vec<ValueId>,
     #[name = "dstElements"]
     #[attr(int = "index")]
-    pub dst_elements: Attribute<'static>,
+    pub dst_elements: Attr,
     #[name = "srcElements"]
     #[dtype(is = index)]
     pub src_elements: Option<ValueId>,

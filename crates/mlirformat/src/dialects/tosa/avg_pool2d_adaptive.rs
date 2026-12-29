@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.avg_pool2d_adaptive",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -12,6 +14,6 @@ pub struct AvgPool2dAdaptiveOp {
     pub kernel: ValueId,
     pub stride: ValueId,
     pub pad: ValueId,
-    pub acc_type: Attribute<'static>,
+    pub acc_type: Attr,
     pub output: Ty,
 }

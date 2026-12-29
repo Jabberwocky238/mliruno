@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MLIR wrapper for CDNA sparse mfma (smfmac) instructions
 #[mlir::op(
     "amdgpu.sparse_mfma",
@@ -8,11 +10,11 @@ use super::*;
 )]
 pub struct SparseMFMAOp {
     #[attr(int = "i32")]
-    pub m: Attribute<'static>,
+    pub m: Attr,
     #[attr(int = "i32")]
-    pub n: Attribute<'static>,
+    pub n: Attr,
     #[attr(int = "i32")]
-    pub k: Attribute<'static>,
+    pub k: Attr,
     #[name = "sourceA"]
     pub source_a: ValueId,
     #[name = "sourceB"]
@@ -22,9 +24,9 @@ pub struct SparseMFMAOp {
     #[name = "sparseIdx"]
     pub sparse_idx: ValueId,
     #[attr(int = "i32", default = "0")]
-    pub cbsz: Option<Attribute<'static>>,
+    pub cbsz: Option<Attr>,
     #[attr(int = "i32", default = "0")]
-    pub abid: Option<Attribute<'static>>,
+    pub abid: Option<Attr>,
     #[name = "destD"]
     pub dest_d: Ty,
 }

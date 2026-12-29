@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.extract_strided_slice",
     format = "$source attr-dict `:` type($source) `to` qualified(type($result))",
@@ -7,8 +9,8 @@ use super::*;
 )]
 pub struct ExtractStridedSliceOp {
     pub source: ValueId,
-    pub offsets: Attribute<'static>,
-    pub sizes: Attribute<'static>,
-    pub strides: Attribute<'static>,
+    pub offsets: Attr,
+    pub sizes: Attr,
+    pub strides: Attr,
     pub result: Ty,
 }

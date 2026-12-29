@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// async call operation
 #[mlir::op(
     "async.call",
@@ -7,9 +9,9 @@ use super::*;
     traits(AnyType(operands), AnyTypeOf<Async_AnyValueOrTokenType>(results))
 )]
 pub struct CallOp {
-    pub callee: Attribute<'static>,
+    pub callee: Attr,
     pub operands: Vec<ValueId>,
-    pub arg_attrs: Option<Attribute<'static>>,
-    pub res_attrs: Option<Attribute<'static>>,
+    pub arg_attrs: Option<Attr>,
+    pub res_attrs: Option<Attr>,
     pub results: Vec<Ty>,
 }

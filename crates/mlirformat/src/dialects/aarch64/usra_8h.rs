@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V8h};
-use crate::{RShift, mlir};
+use crate::{mlir, RShift};
 
 /// USRA：各道逻辑右移常量位后累加（acc + (rn >> sh)，同 LLVM 把 `add(acc, ushr(x))` 选成它）
 #[mlir::op(

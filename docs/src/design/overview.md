@@ -3,8 +3,6 @@
 This part describes each layer of mliruno. The crate graph is strictly layered:
 
 ```text
-            moremath            numeric types, dominator tree
-               │
            mlircontext          Context, Operation, Op/TypeTrait/AttrTrait, ids, raw types/attrs
                │
            mlirformat           SsaCfg, IR/Asm/MC traits, #[mlir::op], all dialects
@@ -16,15 +14,15 @@ This part describes each layer of mliruno. The crate graph is strictly layered:
 
 | crate | depends on |
 | --- | --- |
-| `moremath` | — |
-| `mlircontext` | `moremath` |
-| `mlirformat` | `mlircontext`, `moremath`, `functable` |
+| `mlircontext` | — |
+| `mlirformat` | `mlircontext`, `functable` |
 | `unoalloc` | — (the register allocator, a fork of regalloc2; not re-exported) |
-| `mlirpass` | `mlirformat`, `mlircontext`, `moremath`, `unoalloc`, `functable` |
-| `mlirtarget` | `mlirformat`, `mlircontext`, `moremath`, `functable` (**not** `mlirpass`) |
+| `mlirpass` | `mlirformat`, `mlircontext`, `unoalloc`, `functable`, `moremath` |
+| `mlirtarget` | `mlirformat`, `mlircontext`, `functable` (**not** `mlirpass`) |
 | `mliruno` | all of the above except `unoalloc`; the command line tools also use `functable` |
 
-`functable` lives outside this repository and provides the executors and function pointer tables. Other third-party
+`functable` and `moremath` live outside this repository: the former provides the executors and function pointer tables,
+the latter the dominator tree, used by `mlirpass` only. Other third-party
 dependencies are not listed.
 
 `mlirpass` and `mlirtarget` sit side by side: the target layer only lays out and writes what the
@@ -40,7 +38,6 @@ pub use mlircontext as context;
 pub use mlirformat as format;
 pub use mlirpass as pass;
 pub use mlirtarget as target;
-pub use moremath;
 ```
 
 so users write `mliruno::format::SsaCfg`, `mliruno::pass::Canonicalize`, and so on.

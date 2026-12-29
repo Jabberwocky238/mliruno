@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Send over a device grid.
 #[mlir::op(
     "shard.send",
@@ -8,17 +10,17 @@ use super::*;
     traits(FlatSymbolRefAttr(grid), AnyTypeOf<AnyNon0RankedTensor>(input), AnyRankedTensor(result), DenseI64ArrayAttr(destination), Index(destination_dynamic), AllShapesMatch(input, result), AllElementTypesMatch(input, result))
 )]
 pub struct SendOp {
-    pub grid: Attribute<'static>,
+    pub grid: Attr,
     #[attr(dense = "i16", default = "array<i16>")]
-    pub grid_axes: Option<Attribute<'static>>,
+    pub grid_axes: Option<Attr>,
     pub input: ValueId,
     #[attr(dense = "i64")]
-    pub destination: Attribute<'static>,
+    pub destination: Attr,
     pub destination_dynamic: Vec<ValueId>,
     pub result: Ty,
 }
 
 /// MLIR 的 `SendOp::getAsmResultNames`
-fn names(_: &SendOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &SendOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("send"))]
 }

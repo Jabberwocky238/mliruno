@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// AMDGPU variable-selector permlane op (GFX12+)
 #[mlir::op(
     "amdgpu.permlane_var",
@@ -11,10 +13,10 @@ pub struct PermlaneVarOp {
     #[dtype(is = i32)]
     pub selector: ValueId,
     #[attr(default = "false")]
-    pub cross: Option<Attribute<'static>>,
+    pub cross: Option<Attr>,
     #[attr(default = "false")]
-    pub fetch_inactive: Option<Attribute<'static>>,
+    pub fetch_inactive: Option<Attr>,
     #[attr(default = "false")]
-    pub bound_ctrl: Option<Attribute<'static>>,
+    pub bound_ctrl: Option<Attr>,
     pub result: Ty,
 }

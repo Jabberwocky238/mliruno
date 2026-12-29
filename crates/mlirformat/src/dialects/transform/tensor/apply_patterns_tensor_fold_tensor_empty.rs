@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.apply_patterns.tensor.fold_tensor_empty",
     format = "attr-dict",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct ApplyFoldTensorEmptyPatternsOp {
     #[attr(default = "false")]
-    pub fold_single_use_only: Option<Attribute<'static>>,
+    pub fold_single_use_only: Option<Attr>,
 }

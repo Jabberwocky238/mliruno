@@ -8,15 +8,18 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, Interners, Ty, TypeData};
+use mlircontext::{Interners, Ty, TypeData};
+
+use crate::Shaped;
 
 use super::DistributeLayout;
-use crate::text::split_top;
+use crate::Body;
+use crate::cursor::split_top;
 
 /// `!xegpu.tensor_desc<形状x元素, #xegpu.block_tdesc_attr<..>, 布局>`
 #[derive(Clone, Debug, PartialEq)]
 pub struct TensorDesc {
-    /// 各维；动态维为 [`Dim::DYNAMIC`]
+    /// 各维；动态维为 [`Shaped::DYNAMIC`]
     pub shape: Vec<i64>,
     pub elem: Ty,
     /// `memory_space = slm`（缺省 `global`）
@@ -31,11 +34,7 @@ pub struct TensorDesc {
 impl TensorDesc {
     /// 类型是 `!xegpu.tensor_desc` 时读出来；写法不认识时为 `None`
     pub fn of(ty: Ty, itn: &Interners) -> Option<Self> {
-        let TypeData::Extended { name, body, .. } = itn.ty_data(ty) else { return None };
-        if itn.sym_str(*name) != "xegpu.tensor_desc" {
-            return None;
-        }
-        let body = itn.sym_str((*body)?).trim().strip_prefix('<')?.strip_suffix('>')?;
+        let body = Body::of_ty(itn, ty, "xegpu.tensor_desc")?.trim().strip_prefix('<')?.strip_suffix('>')?;
         let mut parts = Vec::new();
         let mut rest = body;
         while let Some((a, b)) = split_top(rest) {
@@ -51,10 +50,10 @@ impl TensorDesc {
             if n == 0 || s.as_bytes().get(n) != Some(&b'x') {
                 break;
             }
-            shape.push(if &s[..n] == "?" { Dim::DYNAMIC } else { s[..n].parse().ok()? });
+            shape.push(if &s[..n] == "?" { Shaped::DYNAMIC } else { s[..n].parse().ok()? });
             s = &s[n + 1..];
         }
-        let elem = crate::text::parse_type(itn, s).ok()?;
+        let elem = crate::parse_type(itn, s).ok()?;
         let mut desc = Self { shape, elem, slm: false, array_length: 1, boundary_check: true, layout: None };
         for p in attrs {
             if let Some(b) = p.strip_prefix("#xegpu.block_tdesc_attr<").and_then(|b| b.strip_suffix('>')) {
@@ -101,7 +100,7 @@ impl TensorDesc {
     pub fn ty(&self, itn: &Interners) -> Ty {
         let mut body = String::from("<");
         for &d in &self.shape {
-            if d == Dim::DYNAMIC {
+            if d == Shaped::DYNAMIC {
                 body.push('?');
             } else {
                 body.push_str(&format!("{d}"));
@@ -126,7 +125,7 @@ impl TensorDesc {
             body.push_str(&format!(", {}", l.text()));
         }
         body.push('>');
-        itn.ty(TypeData::Extended { name: itn.sym("xegpu.tensor_desc"), body: Some(itn.sym(&body)), params: Default::default() })
+        Body::ty(itn, "xegpu.tensor_desc", &body)
     }
 
     /// 元素位宽（`index` 为 64）

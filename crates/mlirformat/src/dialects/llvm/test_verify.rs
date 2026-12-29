@@ -1,9 +1,9 @@
 //! llvm 方言的 op 约束（类型约束与 `LLVMDialect.cpp` 手写校验，`traits(..)` 里，宏生成 `IRVerify`）：
 //! 用例与报错文字取自上游 `Dialect/LLVMIR/invalid.mlir`（报错去掉 `'op' op ` 前缀，按包含比对）
-use mlircontext::{Context, Op};
+use mlircontext::{Context, Op, StaticSingleAssignment};
 
 use crate::dialects::{builtin, func, llvm};
-use crate::{Dialects, IRVerify, SsaCfg};
+use crate::{Dialects, IRVerify};
 
 fn dialects() -> Dialects {
     let mut d = Dialects::new();
@@ -14,17 +14,18 @@ fn dialects() -> Dialects {
 }
 
 /// 读入 `src`，对其中全部 `T`（按顶层 op 次序先序）跑校验，返回第一个错
-fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
+fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare_traits(&mut ctx);
-    let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let ssa = StaticSingleAssignment::new(&mut cfg);
     // 顶层可能有多个 op（声明在前、被测 op 在后）：同 mlir-opt 校验全部 `T`，报第一个错
-    let ids: Vec<_> = ssa.block(ssa.top()).ops().flat_map(|t| ssa.op(t).preorder()).filter(|o| ssa.op(*o).is::<T>()).collect();
+    let ids: Vec<_> = ssa.block(ssa.cfg().top()).ops().flat_map(|t| ssa.op(t).preorder()).filter(|o| ssa.op(*o).is::<T>()).collect();
     assert!(!ids.is_empty(), "找到 op");
-    ids.into_iter().try_for_each(|id| ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op<'_>>::NAME)))
+    ids.into_iter().try_for_each(|id| ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op>::NAME)))
 }
 
-fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {
+fn err<T: Op + IRVerify>(src: &str, want: &str) {
     match verify::<T>(src) {
         Err(m) => assert!(m.contains(want), "报错 {m:?} 不含 {want:?}"),
         Ok(()) => panic!("应报错：{want}"),

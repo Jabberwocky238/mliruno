@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert the layout of the input operand
 #[mlir::op(
     "xegpu.convert_layout",
@@ -8,7 +10,7 @@ use super::*;
 )]
 pub struct ConvertLayoutOp {
     pub source: ValueId,
-    pub input_layout: Attribute<'static>,
-    pub target_layout: Attribute<'static>,
+    pub input_layout: Attr,
+    pub target_layout: Attr,
     pub result: Ty,
 }

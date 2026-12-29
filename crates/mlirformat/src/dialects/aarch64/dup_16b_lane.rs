@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V16b, VLaneB};
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// DUP（element）：源的第 `index` 道（b）铺满 `16b`
 #[mlir::op(

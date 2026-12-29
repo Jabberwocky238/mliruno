@@ -13,10 +13,10 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::BlockId;
+use mlircontext::{BlockId, StaticSingleAssignment};
 
 use alloc::string::String;
-use mlircontext::{Type, ValueId};
+use mlircontext::{Ty, ValueId};
 
 use super::common::asm_int;
 use super::enc::{MemPhys, Rm, imm as read_imm, modrm, write_modrm};
@@ -28,7 +28,7 @@ use super::vex::{Raw, decode as vex_decode};
 use super::vreg::{Kreg, Mmx, Tmm, Vreg};
 
 pub(super) use super::sdm_parse::SdmTable;
-use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, Reg, Target};
 
 /// ModRM.reg 字段：`/r`（寄存器操作数）或 `/digit`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,11 +331,11 @@ impl Rc {
 }
 
 impl crate::PropValue for Rc {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         u8::from_attr(itn, a, spec).and_then(|v| Self::ALL.get(usize::from(v)).copied().ok_or(()))
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attr> {
         if *self == Self::None { None } else { (*self as u8).to_attr(itn, spec) }
     }
 
@@ -597,7 +597,7 @@ pub(super) struct Decoded {
 pub(super) trait Track {
     /// 当前 op 的编码表（第一次用到时解析、分派时设上）
     fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable>;
-    fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> ValueId;
+    fn read_reg(&mut self, ssa: &mut StaticSingleAssignment<'_>, unit: u32, ty: Ty) -> ValueId;
     fn def_reg(&mut self, unit: Option<u32>);
     fn fail<T>(&self, msg: String) -> Result<T, ParseError>;
 }
@@ -607,7 +607,7 @@ impl Track for AsmCursor<'_> {
         AsmCursor::sdm_rows(self)
     }
 
-    fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> ValueId {
+    fn read_reg(&mut self, ssa: &mut StaticSingleAssignment<'_>, unit: u32, ty: Ty) -> ValueId {
         AsmCursor::read_reg(self, ssa, unit, ty)
     }
 
@@ -625,7 +625,7 @@ impl Track for McCursor<'_> {
         McCursor::sdm_rows(self)
     }
 
-    fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> ValueId {
+    fn read_reg(&mut self, ssa: &mut StaticSingleAssignment<'_>, unit: u32, ty: Ty) -> ValueId {
         McCursor::read_reg(self, ssa, unit, ty)
     }
 
@@ -662,11 +662,11 @@ impl EncVariant {
 }
 
 impl crate::PropValue for EncVariant {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         u8::from_attr(itn, a, spec).map(Self)
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attr> {
         if self.0 == 0 { None } else { self.0.to_attr(itn, spec) }
     }
 

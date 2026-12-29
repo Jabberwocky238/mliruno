@@ -1,5 +1,9 @@
 use super::*;
 
+use mlircontext::{Attr, Interners};
+
+use crate::Const;
+
 /// Define a sharding of a tensor.
 #[mlir::op(
     "shard.sharding",
@@ -8,14 +12,14 @@ use super::*;
     traits(Pure, I64(dynamic_sharded_dims_offsets, dynamic_halo_sizes), AnyTypeOf<Shard_Sharding>(result), Sharding(split_axes, static_halo_sizes, static_sharded_dims_offsets))
 )]
 pub struct ShardingOp {
-    pub grid: Attribute<'static>,
-    pub split_axes: Attribute<'static>,
+    pub grid: Attr,
+    pub split_axes: Attr,
     #[attr(dense = "i64", default = "{}")]
-    pub static_sharded_dims_offsets: Option<Attribute<'static>>,
+    pub static_sharded_dims_offsets: Option<Attr>,
     #[dtype(is = i64)]
     pub dynamic_sharded_dims_offsets: Vec<ValueId>,
     #[attr(dense = "i64", default = "{}")]
-    pub static_halo_sizes: Option<Attribute<'static>>,
+    pub static_halo_sizes: Option<Attr>,
     #[dtype(is = i64)]
     pub dynamic_halo_sizes: Vec<ValueId>,
     #[dtype(stripped = "!shard.sharding")]
@@ -24,22 +28,22 @@ pub struct ShardingOp {
 
 impl ShardingOp {
     /// `split_axes` 的各组网格轴号（张量第 i 维切在哪些网格轴上）；读不出时为 `None`
-    pub fn axes(&self) -> Option<Vec<Vec<i64>>> {
-        super::constraints::split_axes(&self.split_axes)
+    pub fn axes(&self, itn: &Interners) -> Option<Vec<Vec<i64>>> {
+        super::constraints::split_axes(itn, self.split_axes)
     }
 
     /// `static_halo_sizes` 的值（没有为空）
-    pub fn halo_sizes(&self) -> Vec<i64> {
-        self.static_halo_sizes.as_ref().and_then(Attribute::ints).unwrap_or_default()
+    pub fn halo_sizes(&self, itn: &Interners) -> Vec<i64> {
+        self.static_halo_sizes.and_then(|a| Const::ints_of(itn, a)).unwrap_or_default()
     }
 
     /// `static_sharded_dims_offsets` 的值（没有为空）
-    pub fn sharded_dims_offsets(&self) -> Vec<i64> {
-        self.static_sharded_dims_offsets.as_ref().and_then(Attribute::ints).unwrap_or_default()
+    pub fn sharded_dims_offsets(&self, itn: &Interners) -> Vec<i64> {
+        self.static_sharded_dims_offsets.and_then(|a| Const::ints_of(itn, a)).unwrap_or_default()
     }
 }
 
 /// MLIR 的 `ShardingOp::getAsmResultNames`
-fn names(_: &ShardingOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+fn names(_: &ShardingOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("sharding"))]
 }

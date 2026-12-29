@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::GprNz;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.ADDIW：低 32 位加立即数，`addiw rd, rd, imm`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CAddiw {
     #[dtype]
     pub rd: GprNz,
     /// 立即数
-    pub imm: CImm<-32, 31>,
+    pub imm: ImmIn<-32, 31>,
 }
 
 #[cfg(test)]

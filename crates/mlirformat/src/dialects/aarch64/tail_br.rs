@@ -14,11 +14,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, StaticSingleAssignment, Traits, ValueId};
 
 use super::branch_reg::{Fields, Form};
 use super::implicit::Implicit;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError};
 
 /// 间接尾调用 `br <Xn>`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,30 +37,30 @@ impl TailBr {
     }
 }
 
-impl<'a> Op<'a> for TailBr {
+impl Op for TailBr {
     const NAME: &str = "tail_br";
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
+    fn to_op(&self, itn: &Interners) -> Operation {
         Implicit::state(FORM.state(&self.fields(), itn), &self.implicit_uses, &[], itn)
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != FORM.op || !op.successors().is_empty() {
-            return Err(());
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+        if itn.sym_str(op.name()) != FORM.op || !op.successors().is_empty() {
+            return None;
         }
         let Implicit { uses, defs } = Implicit::from_op(op, itn, 1, 0)?;
-        let &[rn] = op.operand_group(0) else { return Err(()) };
+        let &[rn] = op.operand_group(0) else { return None };
         if !defs.is_empty() {
-            return Err(());
+            return None;
         }
-        Ok(Self { rn, implicit_uses: uses })
+        Some(Self { rn, implicit_uses: uses })
     }
 }
 
 impl<'a> IRParse<'a> for TailBr {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let rn = p.value(ssa)?;
         let uses = Implicit::ir_parse_uses(ssa, p)?;
         let all: Vec<ValueId> = core::iter::once(rn).chain(uses.iter().copied()).collect();
@@ -73,7 +73,7 @@ impl<'a> IRParse<'a> for TailBr {
 }
 
 impl IRPrint for TailBr {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let uses = Implicit::ir_print_uses(&self.implicit_uses, p);
         let types = Implicit::ir_print_types(ssa, &[self.rn], &self.implicit_uses, &[], &[]);
         format!(" {}{uses}{types}", p.value(self.rn))
@@ -84,13 +84,13 @@ impl<'a> AsmParse<'a> for TailBr {
     /// 不从汇编读（`br` 不是本方言其它 op 的助记符，但读回的 `br` 不知道是不是尾调用）
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("tail_br 不从汇编读")
     }
 }
 
 impl AsmPrint for TailBr {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -99,13 +99,13 @@ impl<'a> MCParse<'a> for TailBr {
     /// 不从机器码读（同汇编）
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("tail_br 不从机器码读")
     }
 }
 
 impl MCPrint for TailBr {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
         Ok(())
     }
@@ -113,15 +113,18 @@ impl MCPrint for TailBr {
 
 #[cfg(test)]
 mod tests {
+    use crate::Reg;
     use crate::dialects::aarch64::reg::Gpr;
+    use mlircontext::ControlFlowGraph;
     use super::*;
 
     /// `br x16` 的编码（llvm-mc -triple=aarch64 -show-encoding：0xD61F0200）
     #[test]
     fn encoding() {
         let ctx = Context::new();
-        let mut ssa = SsaCfg::new(&ctx);
-        let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(Gpr::x(16)));
+        let mut cfg = ControlFlowGraph::new(&ctx);
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        let h_ty = Gpr::x(16).ty(ssa.cfg().interners());
         let rn = ssa.forward(h_ty);
         let mut out = McOut::new();
         TailBr { rn, ..TailBr::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();
@@ -135,7 +138,7 @@ impl crate::IRVerify for TailBr {}
 impl crate::MemAccess for TailBr {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(super::effects::call())
     }
 }

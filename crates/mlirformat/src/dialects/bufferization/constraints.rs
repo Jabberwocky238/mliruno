@@ -43,7 +43,7 @@ impl Constraint<(Ty, Ty, &bool, &bool, Option<Ty>)> for MaterializeInDestination
             if a.len() != b.len() {
                 return Err(format!("source rank ({}) does not match destination rank ({})", a.len(), b.len()));
             }
-            if a.iter().zip(&b).any(|(x, y)| *x != mlircontext::Dim::DYNAMIC && *y != mlircontext::Dim::DYNAMIC && x != y) {
+            if a.iter().zip(&b).any(|(x, y)| *x != Shaped::DYNAMIC && *y != Shaped::DYNAMIC && x != y) {
                 return Err(String::from("source/destination shapes are incompatible"));
             }
         }

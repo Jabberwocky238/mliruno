@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Wait until N or fewer async operation groups are unexecuted
 #[mlir::op(
     "rocdl.wait.asyncmark",
@@ -8,5 +10,5 @@ use super::*;
 )]
 pub struct WaitAsyncmarkOp {
     #[attr(int = "i16")]
-    pub count: Attribute<'static>,
+    pub count: Attr,
 }

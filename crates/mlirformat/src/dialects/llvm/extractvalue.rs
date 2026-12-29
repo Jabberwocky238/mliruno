@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use super::common::{element_type, parse_position, position_attr, print_position};
 
 /// `llvm.extractvalue %container[pos] attr-dict : container-type`（结果类型由聚合类型按位置推出）。
@@ -11,26 +13,26 @@ use super::common::{element_type, parse_position, position_attr, print_position}
 pub struct ExtractValueOp {
     pub container: ValueId,
     #[attr(dense = "i64")]
-    pub position: Attribute<'static>,
+    pub position: Attr,
     pub res: Ty,
 }
 
 impl<'a> IRParse<'a> for ExtractValueOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let container = p.value(ssa)?;
         let pos = parse_position(p)?;
-        let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        let attrs = p.opt_dict()?;
         p.expect(":")?;
         let ty = p.ty()?;
         p.typed(ssa, container, ty);
-        let Some(res) = element_type(ssa.interners(), ty, &pos) else { return p.err("invalid position for the aggregate type") };
-        Ok(ExtractValueOp { container, position: position_attr(&pos, 64), res, attrs })
+        let Some(res) = element_type(ssa.cfg().interners(), ty, &pos) else { return p.err("invalid position for the aggregate type") };
+        Ok(ExtractValueOp { container, position: position_attr(ssa.cfg().interners(), &pos, 64), res, attrs })
     }
 }
 
 impl IRPrint for ExtractValueOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         // 末尾的空格同 MLIR：custom<..> 什么也不打印，但前面照样留了空格
-        alloc::format!(" {}{}{} : {} ", p.value(self.container), print_position(&self.position), p.attr_dict(&self.attrs, &[]), ssa.value(self.container).ty())
+        alloc::format!(" {}{}{} : {} ", p.value(self.container), print_position(ssa.cfg().interners(), self.position), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]), Printer::type_text(ssa.cfg().interners(), ssa.value(self.container).ty()))
     }
 }

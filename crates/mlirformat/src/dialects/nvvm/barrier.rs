@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// CTA Barrier Synchronization Op
 #[mlir::op(
     "nvvm.barrier",
@@ -14,5 +16,5 @@ pub struct BarrierOp {
     #[dtype(is = i32)]
     pub number_of_threads: Option<ValueId>,
     #[attr(default = "true")]
-    pub aligned: Option<Attribute<'static>>,
+    pub aligned: Option<Attr>,
 }

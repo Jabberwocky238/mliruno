@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Tcgen05 fence operations
 #[mlir::op(
     "nvvm.tcgen05.fence",
@@ -8,5 +10,5 @@ use super::*;
 )]
 pub struct Tcgen05FenceOp {
     #[attr(dialect = "nvvm.tcgen05_fence")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
 }

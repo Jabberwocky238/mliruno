@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
+use crate::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
 
 /// SysV x86-64（Linux 等）：整数 / 指针实参依次放 `rdi` `rsi` `rdx` `rcx` `r8` `r9`，浮点与向量放 `xmm0`–`xmm7`，用完的依次
 /// 放栈上（每个 8 字节，向量 16 字节、按 16 字节对齐）；两倍宽的整数占两个相继的整数寄存器，放不下时整个上栈、按 16 字节

@@ -1,16 +1,16 @@
 //! async 方言自己的结构约束（`Async.cpp` 的手写校验），写在各 op 的 `traits(..)` 里（SPEC 6.4 / 12.17.3）。报错同上游。
 
-use crate::constraint::type_constraint;
+use crate::traits::type_constraint;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Context, Interners, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
 use super::await_::unwrapped;
 use crate::shaped::dialect_type;
 use super::FuncOp;
-use crate::{Constraint, ContextConstraint, Printer, SsaCfg};
+use crate::{Constraint, ContextConstraint, Printer};
 
 /// 名为 `name` 的方言类型（`!async.token` 等）
 fn is_ext(itn: &Interners, t: Ty, name: &str) -> bool {
@@ -80,15 +80,15 @@ impl Constraint<(Ty,)> for AsyncFunc {
 pub struct AsyncReturn;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for AsyncReturn {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), String> {
-        let itn = ssa.interners();
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
         let Some(func) = ssa.op(op).ancestors().find_map(|p| ssa.op(p).get::<FuncOp>()) else { return Ok(()) };
         let mut results = function_results(itn, func.function_type);
         if results.first().is_some_and(|&t| is_token(itn, t)) {
             results = &results[1..];
         }
         let want: Vec<Option<Ty>> = results.iter().map(|&t| unwrapped(itn, t)).collect();
-        let got = operands.iter().map(|v| ssa.value(*v).ty_id());
+        let got = operands.iter().map(|v| ssa.value(*v).ty());
         if want.len() != operands.len() || !got.zip(&want).all(|(g, w)| *w == Some(g)) {
             return Err(String::from("operand types do not match the types returned from the parent FuncOp"));
         }

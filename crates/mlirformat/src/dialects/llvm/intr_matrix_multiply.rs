@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.matrix.multiply",
     format = "$lhs `,` $rhs attr-dict `:` `(` type($lhs) `,` type($rhs) `)` `->` type($res)",
@@ -9,10 +11,10 @@ pub struct MatrixMultiplyOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[attr(int = "i32")]
-    pub lhs_rows: Attribute<'static>,
+    pub lhs_rows: Attr,
     #[attr(int = "i32")]
-    pub lhs_columns: Attribute<'static>,
+    pub lhs_columns: Attr,
     #[attr(int = "i32")]
-    pub rhs_columns: Attribute<'static>,
+    pub rhs_columns: Attr,
     pub res: Ty,
 }

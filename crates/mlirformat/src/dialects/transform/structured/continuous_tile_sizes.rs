@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target attr-dict `:` custom<ContinuousTileSizeTypes>(type($target), type($tile_sizes), type($chunk_sizes))`
@@ -10,17 +12,17 @@ use crate::dialects::transform::syntax;
 pub struct ContinuousTileSizesOp {
     pub target: ValueId,
     #[attr(int = "i64")]
-    pub dimension: Attribute<'static>,
+    pub dimension: Attr,
     #[attr(int = "i64")]
-    pub target_size: Attribute<'static>,
+    pub target_size: Attr,
     pub tile_sizes: Ty,
     pub chunk_sizes: Ty,
 }
 
 impl<'a> IRParse<'a> for ContinuousTileSizesOp {
     #[allow(unused_variables)]
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new("transform.structured.continuous_tile_sizes", false);
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new(p.interners(), "transform.structured.continuous_tile_sizes", false);
         let v = p.value(ssa)?;
         f.operand(v);
         f.read_dict(p)?;
@@ -37,16 +39,16 @@ impl IRPrint for ContinuousTileSizesOp {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
     #[allow(unused_variables)]
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state(ssa.interners());
-        let d = syntax::dict(p, ssa.interners(), &s, &[], &[], false);
-        let r: Vec<_> = s.results.iter().map(|&x| ssa.interners().legacy_type(x).clone()).collect();
-        format!(" {}{d} : ({}) -> {}", p.value(self.target), ssa.value(self.target).ty(), r[0])
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
+        let s = self.to_op(itn);
+        let d = syntax::dict::<Self>(p, itn, &s, &[], &[], false);
+        format!(" {}{d} : ({}) -> {}", p.value(self.target), Printer::type_text(itn, ssa.value(self.target).ty()), Printer::type_text(itn, s.result_types()[0]))
     }
 }
 
 impl ContinuousTileSizesOp {
-    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }
 }

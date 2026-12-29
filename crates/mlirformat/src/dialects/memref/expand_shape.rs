@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "memref.expand_shape",
     asm_name = "expand_shape",
@@ -10,8 +12,8 @@ pub struct ExpandShapeOp {
     pub src: ValueId,
     #[dtype(is = index)]
     pub output_shape: Vec<ValueId>,
-    pub reassociation: Attribute<'static>,
+    pub reassociation: Attr,
     #[attr(dense = "i64")]
-    pub static_output_shape: Attribute<'static>,
+    pub static_output_shape: Attr,
     pub result: Ty,
 }

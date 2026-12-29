@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.structured.promote_tensor",
     format = "(`to` $memory_space^)? $tensor attr-dict `:` type($tensor)",
@@ -7,7 +9,7 @@ use super::*;
 )]
 pub struct PromoteTensorOp {
     pub tensor: ValueId,
-    pub memory_space: Option<Attribute<'static>>,
+    pub memory_space: Option<Attr>,
     #[dtype(eq = tensor)]
     pub promoted: Ty,
 }

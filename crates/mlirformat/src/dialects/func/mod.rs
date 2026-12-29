@@ -1,12 +1,12 @@
 //! func 方言（自旧 mliruno 搬入，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Signature, Ty, Type, ValueId};
+use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
+use crate::ir::{parse_args, parse_results, per_value, print_args, print_results};
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[mlir::dialect("func")]
 pub struct FuncDialect;

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// 2D block store
 #[mlir::op(
     "xevm.blockstore2d",
@@ -15,12 +17,12 @@ pub struct BlockStore2dOp {
     pub x: ValueId,
     pub y: ValueId,
     #[attr(int = "i32")]
-    pub elem_size_in_bits: Attribute<'static>,
+    pub elem_size_in_bits: Attr,
     #[attr(int = "i32")]
-    pub tile_width: Attribute<'static>,
+    pub tile_width: Attr,
     #[attr(int = "i32")]
-    pub tile_height: Attribute<'static>,
+    pub tile_height: Attr,
     pub stored_val: ValueId,
     #[attr(dialect = "xevm.store_cache_control")]
-    pub cache_control: Option<Attribute<'static>>,
+    pub cache_control: Option<Attr>,
 }

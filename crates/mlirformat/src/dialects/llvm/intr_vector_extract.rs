@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "llvm.intr.vector.extract",
     format = "$srcvec `[` $pos `]` attr-dict `:` type($res) `from` type($srcvec)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct VectorExtractOp {
     pub srcvec: ValueId,
     #[attr(int = "i64")]
-    pub pos: Attribute<'static>,
+    pub pos: Attr,
     pub res: Ty,
 }

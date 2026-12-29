@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.printf",
     format = "$format attr-dict (`,` $args^ `:` type($args))?",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct PrintfOp {
     pub args: Vec<ValueId>,
-    pub format: Attribute<'static>,
+    pub format: Attr,
 }

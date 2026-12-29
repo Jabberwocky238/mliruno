@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.transpose",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct TransposeOp {
     pub input1: ValueId,
-    pub perms: Attribute<'static>,
+    pub perms: Attr,
     pub output: Ty,
 }

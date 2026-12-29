@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MBarrier Arrive-Drop Operation
 #[mlir::op(
     "nvvm.mbarrier.arrive_drop",
@@ -11,8 +13,8 @@ pub struct MBarrierArriveDropOp {
     #[dtype(is = i32)]
     pub count: Option<ValueId>,
     #[attr(dialect = "nvvm.mem_scope", default = "<CTA>")]
-    pub scope: Option<Attribute<'static>>,
+    pub scope: Option<Attr>,
     #[attr(default = "false")]
-    pub relaxed: Option<Attribute<'static>>,
+    pub relaxed: Option<Attr>,
     pub res: Option<Ty>,
 }

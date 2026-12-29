@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Obtain access to a field within a class instance
 #[mlir::op(
     "emitc.get_field",
@@ -7,6 +9,6 @@ use super::*;
     traits(Pure)
 )]
 pub struct GetFieldOp {
-    pub field_name: Attribute<'static>,
+    pub field_name: Attr,
     pub result: Ty,
 }

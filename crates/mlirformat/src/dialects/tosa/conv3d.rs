@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.conv3d",
     format = "operands attr-dict `:` functional-type(operands, results)",
@@ -11,10 +13,10 @@ pub struct Conv3dOp {
     pub bias: ValueId,
     pub input_zp: ValueId,
     pub weight_zp: ValueId,
-    pub pad: Attribute<'static>,
-    pub stride: Attribute<'static>,
-    pub dilation: Attribute<'static>,
-    pub acc_type: Attribute<'static>,
-    pub local_bound: Option<Attribute<'static>>,
+    pub pad: Attr,
+    pub stride: Attr,
+    pub dilation: Attr,
+    pub acc_type: Attr,
+    pub local_bound: Option<Attr>,
     pub output: Ty,
 }

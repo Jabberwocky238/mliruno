@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.create_2to4_spmat",
     format = "async($asyncToken, $asyncDependencies) `{` $pruneFlag `}` $rows `,` $cols `,` $memref attr-dict `:` type($memref)",
@@ -16,7 +18,7 @@ pub struct Create2To4SpMatOp {
     pub memref: ValueId,
     #[name = "pruneFlag"]
     #[attr(dialect = "gpu<prune_2to4_spmat_flag", default = "PRUNE_AND_CHECK")]
-    pub prune_flag: Option<Attribute<'static>>,
+    pub prune_flag: Option<Attr>,
     #[name = "spMat"]
     #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub sp_mat: Ty,

@@ -2,9 +2,9 @@
 //! （`%m[%i + 1, symbol(%n)]`），读写见 [`syntax`]。注册哪些 op 由使用者负责：
 //! `AffineDialect::default()` 后逐个 `register_op`。
 
-use mlircontext::{AffineExpr, AffineMap, AffineSet, Attribute, Context, Dim, IntoStatic, RegionId, Shaped, ShapedKind, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrTrait, Context, Interners, RegionId, StaticSingleAssignment, Ty, ValueId};
 
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{AffineMap, Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
 
 #[allow(unused_imports)]
 use syntax::{map_of, read_bound, read_call, read_exprs, read_grouped, show_arrow, show_bound, show_call, show_expr, show_exprs};
@@ -45,15 +45,15 @@ mod test_verify;
 use constraints::{DmaStart, DmaWait, YieldParent};
 
 /// 映射的操作数个数（维度加符号）
-fn inputs(map: &Attribute<'_>) -> usize {
-    let m = map_of(map);
+fn inputs(itn: &Interners, map: Attr) -> usize {
+    let m = map_of(itn, map);
     (m.dims + m.syms) as usize
 }
 
 /// `#map(%d, ..)[%s, ..]`：映射属性与它的操作数；`check` 时维数须与映射一致（`affine.apply`）
-fn read_mapped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, check: bool) -> Result<(Attribute<'static>, Vec<ValueId>), ParseError> {
-    let a = p.attr()?.into_static();
-    let Ok(map) = AffineMap::try_from(&a) else { return p.err("expected an affine map") };
+fn read_mapped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, check: bool) -> Result<(Attr, Vec<ValueId>), ParseError> {
+    let a = p.attr()?;
+    let Some(map) = AffineMap::of(a, p.interners()) else { return p.err("expected an affine map") };
     let (operands, dims) = read_call(p, ssa)?;
     if check && (map.dims as usize != dims || (map.dims + map.syms) as usize != operands.len()) {
         return p.err("dimension or symbol index mismatch");
@@ -62,20 +62,20 @@ fn read_mapped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, check: bool) ->
 }
 
 /// ` #map(%d, ..)[%s, ..]`
-fn show_mapped(p: &Printer<'_>, map: &Attribute<'static>, operands: &[ValueId]) -> String {
-    format!(" {map}{}", show_call(p, operands, map_of(map).dims as usize))
+fn show_mapped(p: &Printer<'_>, itn: &Interners, map: Attr, operands: &[ValueId]) -> String {
+    format!(" {}{}", Printer::attr_text(itn, map), show_call(p, operands, map_of(itn, map).dims as usize))
 }
 
 /// `[%i + 1, symbol(%n)]`：读下标，得映射属性与操作数
-fn read_access<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(Attribute<'static>, Vec<ValueId>), ParseError> {
+fn read_access<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>) -> Result<(Attr, Vec<ValueId>), ParseError> {
     p.expect("[")?;
     let (map, operands) = read_exprs(p, ssa, "]")?;
-    Ok((Attribute::from(&map), operands))
+    Ok((map.attr(p.interners()), operands))
 }
 
 /// `[%i + 1, symbol(%n)]`
-fn show_access(p: &Printer<'_>, map: &Attribute<'static>, operands: &[ValueId]) -> String {
-    format!("[{}]", show_exprs(p, &map_of(map), operands))
+fn show_access(p: &Printer<'_>, itn: &Interners, map: Attr, operands: &[ValueId]) -> String {
+    format!("[{}]", show_exprs(p, &map_of(itn, map), operands))
 }
 
 mod apply;

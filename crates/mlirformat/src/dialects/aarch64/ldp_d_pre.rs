@@ -1,10 +1,10 @@
 //! `aarch64.ldp_d_pre`：LDP（SIMD 与浮点，前变址，64 位），`ldp <Dt>, <Dt2>, ...`：
 //! 连着取两个 d 寄存器（序言 / 尾声保存恢复 v8–v15 的低 64 位、相邻两条 `ldr d` 配对）。
 
-use mlircontext::ValueId;
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::reg::{FprD, GprXSp};
-use crate::{PairOff, SsaCfg, mlir};
+use crate::{mlir, PairOff};
 
 /// LDP（d，前变址）：从 rn + offset（并回写） 取 16 字节（同 LLVM 序言 / 尾声的 `ldp d8, d9`）
 #[mlir::op(
@@ -36,7 +36,7 @@ pub struct LdpDPre {
 impl crate::MemAccess for LdpDPre {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: self.offset.0, ..crate::Access::read(self.rn, crate::AccessSize::Fixed(Some(16))) }])
     }
 }

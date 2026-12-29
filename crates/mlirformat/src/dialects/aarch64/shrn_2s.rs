@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V2s, V2d};
-use crate::{RShift, mlir};
+use crate::{mlir, RShift};
 
 /// SHRN：各道右移常量位再截成一半宽（结果放低 64 位）
 #[mlir::op(

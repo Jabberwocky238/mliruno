@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// subgroup block store
 #[mlir::op(
     "xevm.blockstore",
@@ -10,5 +12,5 @@ pub struct BlockStoreOp {
     pub ptr: ValueId,
     pub val: ValueId,
     #[attr(dialect = "xevm.store_cache_control")]
-    pub cache_control: Option<Attribute<'static>>,
+    pub cache_control: Option<Attr>,
 }

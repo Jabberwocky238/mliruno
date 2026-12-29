@@ -34,14 +34,14 @@ pub struct LaunchFunc {
     pub kernel_operands: Vec<ValueId>,
     #[name = "asyncObject"]
     pub async_object: Vec<ValueId>,
-    pub kernel: Attribute<'static>,
+    pub kernel: Attr,
     pub cooperative: bool,
     #[name = "asyncToken"]
     pub async_token: Option<Ty>,
 }
 
 /// `(%a, %b, %c)`
-fn triple<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<[ValueId; 3], ParseError> {
+fn triple<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>) -> Result<[ValueId; 3], ParseError> {
     p.expect("(")?;
     let a = p.value(ssa)?;
     p.expect(",")?;
@@ -53,8 +53,8 @@ fn triple<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<[ValueId; 
 }
 
 impl<'a> IRParse<'a> for LaunchFunc {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = crate::Cursor::fixed_type(ssa.interners(), "!gpu.async.token");
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let token = crate::Cursor::fixed_type(ssa.cfg().interners(), "!gpu.async.token");
         let mut f = LaunchFunc::default();
         let (mut async_object_ty, mut kernel_operands_ty) = (Vec::new(), Vec::new());
         if p.eat_kw("async") {
@@ -69,7 +69,7 @@ impl<'a> IRParse<'a> for LaunchFunc {
             async_object_ty.push(p.ty()?);
             p.expect(">")?;
         }
-        f.kernel = p.attr()?.into_static();
+        f.kernel = p.attr()?;
         let clusters = if p.eat_kw("clusters") {
             p.expect_lit("in")?;
             Some(triple(p, ssa)?)
@@ -101,10 +101,10 @@ impl<'a> IRParse<'a> for LaunchFunc {
                 kernel_operands_ty.push(t);
             }
         }
-        f.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        f.attrs = p.opt_dict()?;
         let async_dependencies_ty = vec![token; f.async_dependencies.len()];
         // 先用后定义的值取读到的类型
-        let index = grid_size_x_ty.clone();
+        let index = grid_size_x_ty;
         for v in [f.grid_size_x, f.grid_size_y, f.grid_size_z, f.block_size_x, f.block_size_y, f.block_size_z].into_iter().chain(f.cluster_size_x.iter().chain(&f.cluster_size_y).chain(&f.cluster_size_z).copied()) {
             p.typed(ssa, v, index);
         }
@@ -122,7 +122,8 @@ impl<'a> IRParse<'a> for LaunchFunc {
 }
 
 impl IRPrint for LaunchFunc {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        let itn = ssa.cfg().interners();
         let mut out = String::from(" ");
         if !self.async_token.is_none() {
             out.push_str("async");
@@ -131,9 +132,9 @@ impl IRPrint for LaunchFunc {
             out.push_str(&format!("{}[{}]", if self.async_token.is_none() { "" } else { " " }, p.values(&self.async_dependencies)));
         }
         if let Some(o) = self.async_object.first() {
-            out.push_str(&format!("<{} : {}>", p.value(*o), ssa.value(*o).ty()));
+            out.push_str(&format!("<{} : {}>", p.value(*o), Printer::type_text(itn, ssa.value(*o).ty())));
         }
-        out.push_str(&format!(" {}", self.kernel));
+        out.push_str(&format!(" {}", Printer::attr_text(itn, self.kernel)));
         if let ([x], [y], [z]) = (&self.cluster_size_x[..], &self.cluster_size_y[..], &self.cluster_size_z[..]) {
             out.push_str(&format!(" clusters in ({}, {}, {})", p.value(*x), p.value(*y), p.value(*z)));
         }
@@ -141,8 +142,8 @@ impl IRPrint for LaunchFunc {
         out.push_str(&format!(" threads in ({}, {}, {})", p.value(self.block_size_x), p.value(self.block_size_y), p.value(self.block_size_z)));
         out.push(' ');
         let index = ssa.value(self.grid_size_x).ty();
-        if *index != Type::Index {
-            out.push_str(&format!(": {index}"));
+        if index != Ty::INDEX {
+            out.push_str(&format!(": {}", Printer::type_text(itn, index)));
         }
         if let Some(s) = self.dynamic_shared_memory_size.first() {
             out.push_str(&format!(" dynamic_shared_memory_size {}", p.value(*s)));
@@ -152,10 +153,10 @@ impl IRPrint for LaunchFunc {
         }
         out.push(' ');
         if !self.kernel_operands.is_empty() {
-            let parts: Vec<String> = self.kernel_operands.iter().map(|v| format!("{} : {}", p.value(*v), ssa.value(*v).ty())).collect();
+            let parts: Vec<String> = self.kernel_operands.iter().map(|v| format!("{} : {}", p.value(*v), Printer::type_text(itn, ssa.value(*v).ty()))).collect();
             out.push_str(&format!("args({})", parts.join(", ")));
         }
-        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
         out
     }
 }

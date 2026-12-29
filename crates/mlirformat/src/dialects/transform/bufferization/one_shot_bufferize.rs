@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.bufferization.one_shot_bufferize",
     format = "(`layout` `{` $function_boundary_type_conversion^ `}`)? $target attr-dict `:` functional-type($target, results)",
@@ -9,20 +11,20 @@ pub struct OneShotBufferizeOp {
     pub target: ValueId,
     pub function_boundary_type_conversion: Option<LayoutMapOption>,
     #[attr(default = "false")]
-    pub allow_return_allocs_from_loops: Option<Attribute<'static>>,
+    pub allow_return_allocs_from_loops: Option<Attr>,
     #[attr(default = "false")]
-    pub allow_unknown_ops: Option<Attribute<'static>>,
+    pub allow_unknown_ops: Option<Attr>,
     #[attr(default = "false")]
-    pub bufferize_function_boundaries: Option<Attribute<'static>>,
+    pub bufferize_function_boundaries: Option<Attr>,
     #[attr(default = "false")]
-    pub dump_alias_sets: Option<Attribute<'static>>,
+    pub dump_alias_sets: Option<Attr>,
     #[attr(default = "false")]
-    pub test_analysis_only: Option<Attribute<'static>>,
+    pub test_analysis_only: Option<Attr>,
     #[attr(default = "false")]
-    pub print_conflicts: Option<Attribute<'static>>,
+    pub print_conflicts: Option<Attr>,
     #[attr(default = "true")]
-    pub check_parallel_regions: Option<Attribute<'static>>,
+    pub check_parallel_regions: Option<Attr>,
     #[attr(default = r#""memref.copy""#)]
-    pub memcpy_op: Option<Attribute<'static>>,
+    pub memcpy_op: Option<Attr>,
     pub transformed: Ty,
 }

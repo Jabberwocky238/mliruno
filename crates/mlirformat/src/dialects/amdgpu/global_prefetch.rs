@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Prefetch data to caches.
 #[mlir::op(
     "amdgpu.global_prefetch",
@@ -12,9 +14,9 @@ pub struct GlobalPrefetchOp {
     pub indices: Vec<ValueId>,
     #[name = "temporalHint"]
     #[attr(dialect = "amdgpu<load_temporal_hint")]
-    pub temporal_hint: Attribute<'static>,
+    pub temporal_hint: Attr,
     #[name = "cacheScope"]
     #[attr(dialect = "amdgpu<cache_scope")]
-    pub cache_scope: Attribute<'static>,
+    pub cache_scope: Attr,
     pub speculative: bool,
 }

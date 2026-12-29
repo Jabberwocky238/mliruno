@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Truncate floating-point to narrower floating-point
 #[mlir::op(
     "nvgpu.truncf",
@@ -10,11 +12,11 @@ pub struct TruncfOp {
     #[name = "in"]
     pub in_: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<rn>")]
-    pub rnd: Option<Attribute<'static>>,
+    pub rnd: Option<Attr>,
     #[attr(dialect = "nvvm.sat_mode", default = "<satfinite>")]
-    pub sat: Option<Attribute<'static>>,
+    pub sat: Option<Attr>,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     #[dtype(is = i32)]
     pub random_bits: Option<ValueId>,
     pub out: Ty,

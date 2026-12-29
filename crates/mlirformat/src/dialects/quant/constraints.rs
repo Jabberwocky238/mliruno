@@ -120,7 +120,7 @@ fn per_axis(itn: &Interners, container: Ty, axis: i64, scales: usize) -> Result<
         return Err(String::from("quantized dimension must be less than tensor rank").into());
     }
     let size = dims[usize::try_from(axis).unwrap_or(0)];
-    if size != mlircontext::Dim::DYNAMIC && usize::try_from(size).ok() != Some(scales) {
+    if size != Shaped::DYNAMIC && usize::try_from(size).ok() != Some(scales) {
         return Err(String::from("quantized dimension size does not match number of scales").into());
     }
     Ok(())
@@ -158,10 +158,10 @@ fn sub_channel(itn: &Interners, container: Ty, blocks: &[(i64, i64)], scales: &[
             return Err(format!("quantized dimension {axis} must be less than tensor rank {rank}").into());
         }
         let d = dims[usize::try_from(axis).unwrap_or(0)];
-        if d != mlircontext::Dim::DYNAMIC && block != 0 && d % block != 0 {
+        if d != Shaped::DYNAMIC && block != 0 && d % block != 0 {
             return Err(format!("tensor dimension size {d} at axis {axis} must be divisible by the corresponding block size {block}").into());
         }
-        expected[usize::try_from(axis).unwrap_or(0)] = if d == mlircontext::Dim::DYNAMIC || block == 0 { mlircontext::Dim::DYNAMIC } else { d / block };
+        expected[usize::try_from(axis).unwrap_or(0)] = if d == Shaped::DYNAMIC || block == 0 { Shaped::DYNAMIC } else { d / block };
     }
     if dims.contains(&0) {
         return Err(String::from("tensor dimension size of zero is not allowed with sub-channel quantization").into());
@@ -170,7 +170,7 @@ fn sub_channel(itn: &Interners, container: Ty, blocks: &[(i64, i64)], scales: &[
         return Err(format!("Rank of scales {} must match the rank of the tensor {}", scales.len(), dims.len()).into());
     }
     for (i, (&e, &sd)) in expected.iter().zip(scales).enumerate() {
-        if e != mlircontext::Dim::DYNAMIC && usize::try_from(e).ok() != Some(sd) {
+        if e != Shaped::DYNAMIC && usize::try_from(e).ok() != Some(sd) {
             // 同上游：前一个数取的也是期望值（enumerate(expectedScaleShape) 的 scaleDim）
             return Err(format!("dimension size {e} of scales tensor at axis {i} should match (tensor dimension at axis / block sizes at axis) = {e}").into());
         }

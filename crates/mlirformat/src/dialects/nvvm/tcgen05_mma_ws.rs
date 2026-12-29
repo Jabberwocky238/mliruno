@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Performs weight stationary convolution MMA operation on 5th-gen tensor cores
 #[mlir::op(
     "nvvm.tcgen05.mma.ws",
@@ -8,13 +10,13 @@ use super::*;
 )]
 pub struct Tcgen05MMAWsOp {
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
-    pub kind: Attribute<'static>,
+    pub kind: Attr,
     #[name = "collectorBBuffer"]
     #[attr(dialect = "nvvm.tcgen05_mma_collectorb", default = "<B0>")]
-    pub collector_b_buffer: Option<Attribute<'static>>,
+    pub collector_b_buffer: Option<Attr>,
     #[name = "collectorOp"]
     #[attr(dialect = "nvvm.tcgen05_mma_collectorop", default = "<DISCARD>")]
-    pub collector_op: Option<Attribute<'static>>,
+    pub collector_op: Option<Attr>,
     #[name = "matrixD"]
     pub matrix_d: ValueId,
     #[name = "matrixA"]

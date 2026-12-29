@@ -13,11 +13,12 @@
 //! - IR 文字：` [imm = 11] : -> ()`
 
 use alloc::format;
+use mlircontext::StaticSingleAssignment;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 
-use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +77,7 @@ impl Form {
         }
     }
 
-    pub(super) fn asm_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let imm = if let Some(&(v, _)) = self.aliases().iter().find(|(_, a)| a.eq_ignore_ascii_case(m)) {
             v
@@ -107,7 +108,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, _ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, _ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         if let Some(&(_, a)) = self.aliases().iter().find(|(v, _)| *v == f.imm) {
             return Ok(String::from(a));

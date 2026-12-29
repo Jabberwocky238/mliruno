@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字）、`:` 函数类型
 #[mlir::op(
     "tosa.rescale",
@@ -11,22 +13,22 @@ pub struct RescaleOp {
     pub shift: ValueId,
     pub input_zp: ValueId,
     pub output_zp: ValueId,
-    pub scale32: Attribute<'static>,
+    pub scale32: Attr,
     pub rounding_mode: RoundingMode,
-    pub per_channel: Attribute<'static>,
-    pub input_unsigned: Attribute<'static>,
-    pub output_unsigned: Attribute<'static>,
+    pub per_channel: Attr,
+    pub input_unsigned: Attr,
+    pub output_unsigned: Attr,
     pub output: Ty,
 }
 
 impl<'a> IRParse<'a> for RescaleOp {
-    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         enum_form::parse(ssa, p, "tosa.rescale", "rounding_mode")
     }
 }
 
 impl IRPrint for RescaleOp {
-    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        enum_form::print(p, ssa, &self.state(ssa.interners()), false)
+    fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        enum_form::print(p, ssa, self, false)
     }
 }

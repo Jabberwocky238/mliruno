@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "vector.print",
     format = "($source^ `:` type($source))? oilist(`str` $stringLiteral | `punctuation` $punctuation) attr-dict",
@@ -8,7 +10,7 @@ use super::*;
 pub struct PrintOp {
     pub source: Vec<ValueId>,
     #[attr(dialect = "vector.punctuation", default = "<newline>")]
-    pub punctuation: Option<Attribute<'static>>,
+    pub punctuation: Option<Attr>,
     #[name = "stringLiteral"]
-    pub string_literal: Option<Attribute<'static>>,
+    pub string_literal: Option<Attr>,
 }

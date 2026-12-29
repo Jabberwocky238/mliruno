@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.read.ptx.sreg.cluster.nctaid.x",
     format = "(`range` $range^)? attr-dict `:` type($res)",
@@ -7,6 +9,6 @@ use super::*;
 )]
 pub struct ClusterDimBlocksXOp {
     #[attr(dialect = "llvm.constant_range")]
-    pub range: Option<Attribute<'static>>,
+    pub range: Option<Attr>,
     pub res: Ty,
 }

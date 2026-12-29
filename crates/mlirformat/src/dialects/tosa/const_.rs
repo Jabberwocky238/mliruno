@@ -1,11 +1,13 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tosa.const",
     traits(Pure, ConstantLike, AnyTypeOf<Tosa_Tensor>(output))
 )]
 pub struct ConstOp {
-    pub values: Attribute<'static>,
+    pub values: Attr,
     pub output: Ty,
 }
 

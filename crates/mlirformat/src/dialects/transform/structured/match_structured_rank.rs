@@ -13,13 +13,13 @@ pub struct MatchStructuredRankOp {
 }
 
 impl<'a> IRParse<'a> for MatchStructuredRankOp {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         syntax::parse_semi_op(p, ssa, "transform.match.structured.rank", false)
     }
 }
 
 impl IRPrint for MatchStructuredRankOp {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        syntax::print_semi_op(p, ssa, &self.state(ssa.interners()), &[])
+    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
+        syntax::print_semi_op(p, ssa, self, &[])
     }
 }

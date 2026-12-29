@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "gpu.barrier",
     format = "oilist(`named` `(` $named_barrier `:` type($named_barrier) `)` | `memfence` $address_spaces | `scope` $scope) attr-dict",
@@ -7,7 +9,7 @@ use super::*;
 )]
 pub struct BarrierOp {
     pub named_barrier: Vec<ValueId>,
-    pub address_spaces: Option<Attribute<'static>>,
+    pub address_spaces: Option<Attr>,
     #[attr(dialect = "gpu.barrier_scope", default = "<workgroup>")]
-    pub scope: Option<Attribute<'static>>,
+    pub scope: Option<Attr>,
 }

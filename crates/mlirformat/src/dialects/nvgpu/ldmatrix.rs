@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvgpu.ldmatrix",
     format = "$srcMemref`[` $indices `]` attr-dict `:` type($srcMemref) `->` type($res)",
@@ -10,9 +12,9 @@ pub struct LdMatrixOp {
     pub src_memref: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    pub transpose: Attribute<'static>,
+    pub transpose: Attr,
     #[name = "numTiles"]
     #[attr(int = "i32")]
-    pub num_tiles: Attribute<'static>,
+    pub num_tiles: Attr,
     pub res: Ty,
 }

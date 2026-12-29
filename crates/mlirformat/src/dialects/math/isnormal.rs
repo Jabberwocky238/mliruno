@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "math.isnormal",
     format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)",
@@ -8,7 +10,7 @@ use super::*;
 pub struct IsNormalOp {
     pub operand: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attribute<'static>>,
+    pub fastmath: Option<Attr>,
     #[dtype(i1 = operand)]
     pub result: Ty,
 }

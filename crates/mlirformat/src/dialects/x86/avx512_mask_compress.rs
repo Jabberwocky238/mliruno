@@ -1,14 +1,14 @@
 //! 上游 MLIR x86 方言的 `x86.avx512.mask.compress`：AVX-512 `vcompressps` / `vpcompressd` …：按掩码把选中的元素连续放到前面。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Ty, ValueId};
+use mlircontext::{Attr, StaticSingleAssignment, Ty, ValueId};
 
 use alloc::format;
 use alloc::string::String;
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, PrintError, Reg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, PrintError, Reg};
 use mlircontext::Context;
 
 use super::enc::Rm;
@@ -27,7 +27,7 @@ pub struct MaskCompressOp {
     pub k: ValueId,
     pub a: ValueId,
     pub src: Vec<ValueId>,
-    pub constant_src: Option<Attribute<'static>>,
+    pub constant_src: Option<Attr>,
     pub dst: Ty,
 }
 
@@ -44,13 +44,13 @@ const FORMS: [(Elem, &str, bool, u8); 4] = [(Elem::F32, "vcompressps", false, 0x
 
 impl MaskCompressOp {
     /// 编码字段与助记符
-    fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str), PrintError> {
+    fn raw(&self, ssa: &StaticSingleAssignment<'_>) -> Result<(Raw, &'static str), PrintError> {
         if self.constant_src.is_some() {
             return Err(PrintError::new(format!("{OP}: 常量 passthru（constant_src）写不成指令")));
         }
-        let (d, dn) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
+        let (d, dn) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
         let Some(&(_, m, w, opcode)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {
-            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 / i32 / i64 元素类型", ssa.interners().legacy_type(self.dst))));
+            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 / i32 / i64 元素类型", Printer::type_text(ssa.cfg().interners(), self.dst))));
         };
         let (a, an) = vreg_of(ssa, self.a, OP)?;
         if a.width != d.width {
@@ -72,7 +72,7 @@ impl MaskCompressOp {
 impl<'a> AsmParse<'a> for MaskCompressOp {
     const MNEMONICS: &'static [&'static str] = &["vcompressps", "vcompresspd", "vpcompressd", "vpcompressq"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let m = p.word()?;
         let Some(&(elem, ..)) = FORMS.iter().find(|f| f.1 == m) else { return p.err("不是 vcompress / vpcompress") };
         let d = asm_vreg(p, None)?.of(Some(elem));
@@ -80,19 +80,22 @@ impl<'a> AsmParse<'a> for MaskCompressOp {
         p.expect(",")?;
         let a = asm_vreg(p, Some(d.width))?.of(Some(elem));
         p.end_line()?;
-        let src = if z { alloc::vec::Vec::new() } else { alloc::vec![p.read_reg(ssa, d.unit(), d.to_type())] };
+        let dst = d.ty(ssa.cfg().interners());
+        let src = if z { alloc::vec::Vec::new() } else { alloc::vec![p.read_reg(ssa, d.unit(), dst)] };
         let kr = Kreg { num: Some(k) };
-        let k = p.read_reg(ssa, kr.unit(), kr.to_type());
-        let a = p.read_reg(ssa, a.unit(), a.to_type());
+        let ty = kr.ty(ssa.cfg().interners());
+        let k = p.read_reg(ssa, kr.unit(), ty);
+        let ty = a.ty(ssa.cfg().interners());
+        let a = p.read_reg(ssa, a.unit(), ty);
         p.def_reg(Some(d.unit()));
-        Ok(Self { k, a, src, dst: ssa.interners().legacy_ty(&d.to_type()), ..Self::default() })
+        Ok(Self { k, a, src, dst, ..Self::default() })
     }
 }
 
 impl AsmPrint for MaskCompressOp {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (r, m) = self.raw(ssa)?;
-        let (d, _) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
+        let (d, _) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
         let Rm::Reg(dn) = r.rm else { unreachable!() };
         let name = |n: u8| Vreg::new(d.width, n).asm_name().unwrap_or_default();
         Ok(format!("{m} {}{}, {}", name(dn), mask_text(r.aaa, r.z), name(r.reg)))
@@ -102,7 +105,7 @@ impl AsmPrint for MaskCompressOp {
 impl<'a> MCParse<'a> for MaskCompressOp {
     const MATCH: &'static [(u64, u64)] = &[evex_pattern(M0F38, P66, None, 0x8A, true), evex_pattern(M0F38, P66, None, 0x8B, true)];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let (r, n) = decode_exact(p, false, OP)?;
         let Some(&(elem, ..)) = FORMS.iter().find(|f| f.2 == r.w && f.3 == r.opcode) else { return p.err(format!("不是 {OP} 的编码")) };
         let width = [super::vreg::VecWidth::X, super::vreg::VecWidth::Y, super::vreg::VecWidth::Z].get(usize::from(r.l)).copied();
@@ -115,17 +118,20 @@ impl<'a> MCParse<'a> for MaskCompressOp {
         p.advance(n);
         let d = Vreg::new(width, dn).of(Some(elem));
         let a = Vreg::new(width, r.reg).of(Some(elem));
-        let src = if r.z { alloc::vec::Vec::new() } else { alloc::vec![p.read_reg(ssa, d.unit(), d.to_type())] };
+        let dst = d.ty(ssa.cfg().interners());
+        let src = if r.z { alloc::vec::Vec::new() } else { alloc::vec![p.read_reg(ssa, d.unit(), dst)] };
         let kr = Kreg { num: Some(r.aaa) };
-        let k = p.read_reg(ssa, kr.unit(), kr.to_type());
-        let a = p.read_reg(ssa, a.unit(), a.to_type());
+        let ty = kr.ty(ssa.cfg().interners());
+        let k = p.read_reg(ssa, kr.unit(), ty);
+        let ty = a.ty(ssa.cfg().interners());
+        let a = p.read_reg(ssa, a.unit(), ty);
         p.def_reg(Some(d.unit()));
-        Ok(Self { k, a, src, dst: ssa.interners().legacy_ty(&d.to_type()), ..Self::default() })
+        Ok(Self { k, a, src, dst, ..Self::default() })
     }
 }
 
 impl MCPrint for MaskCompressOp {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         self.raw(ssa)?.0.emit(out, OP)
     }
 }

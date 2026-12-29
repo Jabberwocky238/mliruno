@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V2d};
-use crate::{RShift, mlir};
+use crate::{mlir, RShift};
 
 /// USHR：各道逻辑右移常量位
 #[mlir::op(

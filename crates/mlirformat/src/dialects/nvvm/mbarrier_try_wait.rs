@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MBarrier try wait on state or phase with an optional timelimit
 #[mlir::op(
     "nvvm.mbarrier.try_wait",
@@ -12,8 +14,8 @@ pub struct MBarrierTryWaitOp {
     pub state_or_phase: ValueId,
     pub ticks: Option<ValueId>,
     #[attr(dialect = "nvvm.mem_scope", default = "<CTA>")]
-    pub scope: Option<Attribute<'static>>,
+    pub scope: Option<Attr>,
     #[attr(default = "false")]
-    pub relaxed: Option<Attribute<'static>>,
+    pub relaxed: Option<Attr>,
     pub res: Ty,
 }

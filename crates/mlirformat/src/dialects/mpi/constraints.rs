@@ -2,10 +2,10 @@
 
 use alloc::string::String;
 
-use mlircontext::{Interners, Ty};
+use mlircontext::{Attr, Interners, Ty};
 
 use crate::shaped::{Shaped, dialect_type};
-use crate::Constraint;
+use crate::{Body, Constraint};
 
 /// `SameBufferElementType(sendbuf, recvbuf)`：两个缓冲区元素类型相同（`ReduceScatterBlockOp::verify`）
 pub struct SameBufferElementType;
@@ -72,8 +72,8 @@ impl crate::TypeConstraint for MPI_Request {
 pub struct MPI_ErrorClassAttr;
 
 impl crate::AttrConstraint for MPI_ErrorClassAttr {
-    fn holds(_: &Interners, a: &mlircontext::Attribute<'_>) -> bool {
-        matches!(a, mlircontext::Attribute::Extended { ext, .. } if &*ext.name == "mpi.errclass")
+    fn holds(itn: &Interners, a: Attr) -> bool {
+        Body::name(itn, a) == Some("mpi.errclass")
     }
 
     fn summary() -> String {

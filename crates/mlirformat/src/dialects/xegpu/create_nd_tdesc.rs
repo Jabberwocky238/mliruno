@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Create nd-tensor descriptor operation
 #[mlir::op(
     "xegpu.create_nd_tdesc",
@@ -13,9 +15,9 @@ pub struct CreateNdDescOp {
     #[dtype(is = index)]
     pub strides: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub const_shape: Option<Attribute<'static>>,
+    pub const_shape: Option<Attr>,
     #[attr(dense = "i64")]
-    pub const_strides: Option<Attribute<'static>>,
+    pub const_strides: Option<Attr>,
     #[name = "TensorDesc"]
     pub tensor_desc: Ty,
 }

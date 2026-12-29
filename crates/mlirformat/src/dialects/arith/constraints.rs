@@ -4,7 +4,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attribute, Interners, ShapedKind, Signedness, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Interners, ShapedKind, Signedness, Ty, TypeData};
 
 use crate::shaped::Shaped;
 use crate::{Constraint, OpTypes, Printer};
@@ -257,13 +257,13 @@ impl Constraint<(Ty, Ty)> for SelectCondition {
 /// `constant`：值的类型与结果相同（ODS `AllTypesMatch<["value", "result"]>`），整数结果须无符号性（手写的校验）
 pub struct ConstantType;
 
-impl Constraint<(&Attribute<'static>, Ty)> for ConstantType {
-    fn check(itn: &Interners, (value, result): (&Attribute<'static>, Ty)) -> Result<(), String> {
-        let ty = match value {
-            Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Builtin { ty, .. } | Attribute::Extended { ty, .. } => ty.as_ref(),
+impl Constraint<(&Attr, Ty)> for ConstantType {
+    fn check(itn: &Interners, (value, result): (&Attr, Ty)) -> Result<(), String> {
+        let ty = match itn.attr_data(*value) {
+            AttrData::Int { ty, .. } | AttrData::WideInt { ty, .. } | AttrData::Float { ty, .. } | AttrData::Builtin { ty, .. } | AttrData::Extended { ty, .. } => *ty,
             _ => None,
         };
-        if ty.is_some_and(|t| itn.legacy_ty(t) != result) {
+        if ty.is_some_and(|t| t != result) {
             return Err(String::from("failed to verify that all of {value, result} have same type"));
         }
         if matches!(itn.ty_data(Shaped::elem_of(result, itn)), TypeData::Integer { signedness, .. } if *signedness != Signedness::Signless) {

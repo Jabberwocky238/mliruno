@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.func.deduplicate_func_args",
     format = "$function_name `at` $module attr-dict `:` functional-type(operands, results)",
@@ -7,7 +9,7 @@ use super::*;
 )]
 pub struct DeduplicateFuncArgsOp {
     pub module: ValueId,
-    pub function_name: Attribute<'static>,
+    pub function_name: Attr,
     pub transformed_module: Ty,
     pub transformed_function: Ty,
 }

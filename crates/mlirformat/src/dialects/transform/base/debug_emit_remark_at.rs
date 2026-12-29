@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "transform.debug.emit_remark_at",
     format = "$at `,` $message attr-dict `:` type($at)",
@@ -7,5 +9,5 @@ use super::*;
 )]
 pub struct EmitRemarkAtOp {
     pub at: ValueId,
-    pub message: Attribute<'static>,
+    pub message: Attr,
 }

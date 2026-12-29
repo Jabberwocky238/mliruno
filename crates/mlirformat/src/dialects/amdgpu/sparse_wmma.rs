@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MLIR wrapper for gfx12+ sparse wmma instructions
 #[mlir::op(
     "amdgpu.sparse_wmma",
@@ -8,11 +10,11 @@ use super::*;
 )]
 pub struct SparseWMMAOp {
     #[attr(int = "i32")]
-    pub m: Attribute<'static>,
+    pub m: Attr,
     #[attr(int = "i32")]
-    pub n: Attribute<'static>,
+    pub n: Attr,
     #[attr(int = "i32")]
-    pub k: Attribute<'static>,
+    pub k: Attr,
     #[name = "sourceA"]
     pub source_a: ValueId,
     #[name = "sourceB"]

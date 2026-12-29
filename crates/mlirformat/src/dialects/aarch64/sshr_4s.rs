@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V4s};
-use crate::{RShift, mlir};
+use crate::{mlir, RShift};
 
 /// SSHR：各道算术右移常量位
 #[mlir::op(

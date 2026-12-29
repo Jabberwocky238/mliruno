@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tensor.pad",
     asm_name = "padded",
@@ -14,9 +16,9 @@ pub struct PadOp {
     #[dtype(is = index)]
     pub high: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_low: Attribute<'static>,
+    pub static_low: Attr,
     #[attr(dense = "i64")]
-    pub static_high: Attribute<'static>,
+    pub static_high: Attr,
     pub nofold: bool,
     pub region: RegionId,
     pub result: Ty,

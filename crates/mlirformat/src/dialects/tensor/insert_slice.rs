@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "tensor.insert_slice",
     asm_name = "inserted_slice",
@@ -16,10 +18,10 @@ pub struct InsertSliceOp {
     #[dtype(is = index)]
     pub strides: Vec<ValueId>,
     #[attr(dense = "i64")]
-    pub static_offsets: Attribute<'static>,
+    pub static_offsets: Attr,
     #[attr(dense = "i64")]
-    pub static_sizes: Attribute<'static>,
+    pub static_sizes: Attr,
     #[attr(dense = "i64")]
-    pub static_strides: Attribute<'static>,
+    pub static_strides: Attr,
     pub result: Ty,
 }

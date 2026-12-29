@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvgpu.warpgroup.mma",
     format = "$descriptorA`,` $descriptorB`,` $matrixC attr-dict `:` type($descriptorA) `,` type($descriptorB) `,` type($matrixC) `->` type($matrixD)",
@@ -14,7 +16,7 @@ pub struct WarpgroupMmaOp {
     pub descriptor_b: ValueId,
     #[name = "waitGroup"]
     #[attr(int = "i64", default = "1")]
-    pub wait_group: Option<Attribute<'static>>,
+    pub wait_group: Option<Attr>,
     #[name = "transposeA"]
     pub transpose_a: bool,
     #[name = "transposeB"]

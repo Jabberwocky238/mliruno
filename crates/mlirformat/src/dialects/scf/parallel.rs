@@ -20,13 +20,13 @@ pub struct ParallelOp {
 }
 
 /// `(%a, %b)`
-fn operands<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Vec<ValueId>, ParseError> {
+fn operands<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>) -> Result<Vec<ValueId>, ParseError> {
     p.expect("(")?;
     p.list(")", |p| p.value(ssa))
 }
 
 impl<'a> IRParse<'a> for ParallelOp {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = ParallelOp::default();
         p.expect("(")?;
         let ivs = p.list(")", |p| p.value_name())?;
@@ -50,23 +50,23 @@ impl<'a> IRParse<'a> for ParallelOp {
         }
         let args = ivs.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
         op.region = p.region_with_entry(ctx, ssa, args)?;
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         p.close_region(ssa, op.region, "scf.reduce");
         Ok(op)
     }
 }
 
 impl IRPrint for ParallelOp {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ivs = ssa.region(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = format!(" ({}) = ({}) to ({}) step ({})", p.values(&ivs), p.values(&self.lower_bound), p.values(&self.upper_bound), p.values(&self.step));
         if !self.init_vals.is_empty() {
             out.push_str(&format!(" init ({})", p.values(&self.init_vals)));
         }
-        out.push_str(&crate::function::print_results(ssa.interners(), &self.results, &None));
+        out.push_str(&crate::ir::print_results(ssa.cfg().interners(), &self.results, &None));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.region, false));
-        out.push_str(&p.attr_dict(&self.attrs, &["operandSegmentSizes"]));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &["operandSegmentSizes"]));
         out
     }
 }

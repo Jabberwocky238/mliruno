@@ -100,12 +100,12 @@ pub(super) fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
                     dialects.create_op(ssa, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
                 }
                 1 => {
-                    let l = ssa.op(o).get::<a64::Ldrb>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::LdrbPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
+                    let Some(a64::DataReg::Gpr(rt)) = ssa.op(o).get::<a64::Ldrb>().map(|l| l.rt) else { continue };
+                    dialects.create_op(ssa, &a64::LdrbPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, mlirformat::At::Before(o))
                 }
                 2 => {
-                    let l = ssa.op(o).get::<a64::Ldrh>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::LdrhPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
+                    let Some(a64::DataReg::Gpr(rt)) = ssa.op(o).get::<a64::Ldrh>().map(|l| l.rt) else { continue };
+                    dialects.create_op(ssa, &a64::LdrhPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, mlirformat::At::Before(o))
                 }
                 _ => {
                     let s = ssa.op(o).get::<a64::Str>().unwrap_or_default();
@@ -291,8 +291,12 @@ pub(super) fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
             }
             let (o1, o2) = (ops[i], ops[j]);
             let rn = ssa.op(o1).get::<a64::Ldr>().map(|l| l.rn).unwrap_or_default();
-            let g = Gpr { wide, num: None };
-            let p = dialects.create_op(ssa, &a64::Ldp { rn, rt: g, rt2: g, offset: k, ..Default::default() }, mlirformat::At::Before(o1));
+            let at = mlirformat::At::Before(o1);
+            let p = if wide {
+                dialects.create_op(ssa, &a64::LdpX { rn, offset: mlirformat::PairOff(k), ..Default::default() }, at)
+            } else {
+                dialects.create_op(ssa, &a64::LdpW { rn, offset: mlirformat::PairOff(k), ..Default::default() }, at)
+            };
             let (lo, hi) = if k1 < k2 { (o1, o2) } else { (o2, o1) };
             let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
             let (a, c) = (ssa.op(lo).result(0), ssa.op(hi).result(0));

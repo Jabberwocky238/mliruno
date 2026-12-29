@@ -23,7 +23,7 @@ pub struct For {
 }
 
 impl<'a> IRParse<'a> for For {
-    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = For { unsigned_cmp: p.eat_kw("unsigned"), ..Default::default() };
         let iv = p.value_name()?;
         p.expect("=")?;
@@ -53,13 +53,13 @@ impl<'a> IRParse<'a> for For {
         for v in [op.lower_bound, op.upper_bound, op.step] {
             p.typed(ssa, v, ty);
         }
-        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        op.attrs = p.opt_dict()?;
         Ok(op)
     }
 }
 
 impl IRPrint for For {
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::new();
         if self.unsigned_cmp {
             out.push_str(" unsigned");
@@ -69,19 +69,19 @@ impl IRPrint for For {
         out.push_str(&format!(" {iv} = {} to {} step {}", p.value(self.lower_bound), p.value(self.upper_bound), p.value(self.step)));
         out.push_str(&super::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.init_args));
         if !self.init_args.is_empty() {
-            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), self.init_args.iter().map(|v| ssa.value(*v).ty_id()))));
+            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.cfg().interners(), self.init_args.iter().map(|v| ssa.value(*v).ty()))));
         }
         out.push(' ');
         let ty = ssa.value(self.lower_bound).ty();
-        if !matches!(ty, Type::Index) {
-            out.push_str(&format!(" : {ty} "));
+        if ty != Ty::INDEX {
+            out.push_str(&format!(" : {} ", Printer::type_text(ssa.cfg().interners(), ty)));
         }
         if self.init_args.is_empty() {
             out.push_str(&p.region_eliding(ctx, ssa, self.region, false, "scf.yield"));
         } else {
             out.push_str(&p.region(ctx, ssa, self.region, false));
         }
-        out.push_str(&p.attr_dict(&self.attrs, &["unsignedCmp"]));
+        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &["unsignedCmp"]));
         out
     }
 }

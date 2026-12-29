@@ -1,8 +1,7 @@
 //! `riscv.c_li`：C.LI（C 扩展），`c.li a0, -3`。注册了它，C 扩展里这种形式就算启用。
 
-use super::cimm::CImm;
 use super::regin::GprNz;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.LI：装入 6 位立即数，`addi rd, x0, imm`
 #[mlir::op(
@@ -18,7 +17,7 @@ pub struct CLi {
     #[dtype]
     pub rd: GprNz,
     /// 立即数
-    pub imm: CImm<-32, 31>,
+    pub imm: ImmIn<-32, 31>,
 }
 
 #[cfg(test)]

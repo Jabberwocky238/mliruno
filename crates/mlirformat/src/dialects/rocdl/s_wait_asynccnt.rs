@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Wait until ASYNCCNT is less than or equal to `count`
 #[mlir::op(
     "rocdl.s.wait.asynccnt",
@@ -8,5 +10,5 @@ use super::*;
 )]
 pub struct WaitAsynccntOp {
     #[attr(int = "i16")]
-    pub count: Attribute<'static>,
+    pub count: Attr,
 }

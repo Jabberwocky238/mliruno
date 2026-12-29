@@ -14,12 +14,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, StaticSingleAssignment, Traits, ValueId};
 
 use super::branch::{BRANCH26, encode_offset};
 use super::implicit::Implicit;
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError, Target};
 
 /// 尾调用 `b <symbol>`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -32,31 +32,32 @@ pub struct TailB {
 const OP: &str = "aarch64.tail_b";
 const BITS: u32 = 0x1400_0000;
 
-impl<'a> Op<'a> for TailB {
+impl Op for TailB {
     const NAME: &str = "tail_b";
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let s = OperationState::default().with_attrs(itn, self.callee.attrs());
+    fn to_op(&self, itn: &Interners) -> Operation {
+        let mut s = Operation::new(itn.sym(OP));
+        s.set_attrs(self.callee.attrs(itn));
         Implicit::state(s, &self.implicit_uses, &[], itn)
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != OP || !op.successors().is_empty() {
-            return Err(());
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+        if itn.sym_str(op.name()) != OP || !op.successors().is_empty() {
+            return None;
         }
         let Implicit { uses, defs } = Implicit::from_op(op, itn, 0, 0)?;
         if !defs.is_empty() {
-            return Err(());
+            return None;
         }
-        let callee = PcRel::from_attrs(op, itn)?;
-        Ok(Self { callee, implicit_uses: uses })
+        let callee = PcRel::from_attrs(op, itn).ok()?;
+        Some(Self { callee, implicit_uses: uses })
     }
 }
 
 impl<'a> IRParse<'a> for TailB {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let callee = PcRel::ir_parse(p)?;
         let uses = Implicit::ir_parse_uses(ssa, p)?;
         let (_, defs) = Implicit::ir_parse_types(ssa, p, &uses, 0)?;
@@ -68,7 +69,7 @@ impl<'a> IRParse<'a> for TailB {
 }
 
 impl IRPrint for TailB {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let uses = Implicit::ir_print_uses(&self.implicit_uses, p);
         let types = Implicit::ir_print_types(ssa, &[], &self.implicit_uses, &[], &[]);
         format!(" {}{uses}{types}", self.callee.ir())
@@ -79,13 +80,13 @@ impl<'a> AsmParse<'a> for TailB {
     /// 不从汇编读（`b <label>` 归 `aarch64.b`）
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.err("tail_b 不从汇编读")
     }
 }
 
 impl AsmPrint for TailB {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         Ok(format!("b {}", self.callee.asm()))
     }
 }
@@ -94,13 +95,13 @@ impl<'a> MCParse<'a> for TailB {
     /// 不从机器码读（编码同 `aarch64.b`）
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         p.err("tail_b 不从机器码读")
     }
 }
 
 impl MCPrint for TailB {
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         match &self.callee {
             PcRel::Symbol(s) => {
                 out.u32_le(BITS);
@@ -115,6 +116,7 @@ impl MCPrint for TailB {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mlircontext::ControlFlowGraph;
 
     /// 目标是符号：`b` 的编码、字段为 0，登记 Branch26（ELF 为 JUMP26）
     #[test]
@@ -122,7 +124,8 @@ mod tests {
         use crate::dialects::aarch64::symbol::Symbol;
 
         let ctx = Context::new();
-        let ssa = SsaCfg::new(&ctx);
+        let mut cfg = ControlFlowGraph::new(&ctx);
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         let mut out = McOut::new();
         TailB { callee: PcRel::Symbol(Symbol { name: "foo".into(), addend: 0 }), ..TailB::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();
         assert_eq!(out.as_bytes(), BITS.to_le_bytes());
@@ -137,7 +140,7 @@ impl crate::IRVerify for TailB {}
 impl crate::MemAccess for TailB {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(super::effects::call())
     }
 }

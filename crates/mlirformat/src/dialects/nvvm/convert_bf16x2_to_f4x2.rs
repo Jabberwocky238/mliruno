@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Convert an bf16x2 input to f4x2
 #[mlir::op(
     "nvvm.convert.bf16x2.to.f4x2",
@@ -9,7 +11,7 @@ use super::*;
 pub struct ConvertBF16x2ToF4x2Op {
     pub src: ValueId,
     #[attr(default = "false")]
-    pub relu: Option<Attribute<'static>>,
+    pub relu: Option<Attr>,
     #[name = "dstTy"]
     #[attr]
     pub dst_ty: Ty,

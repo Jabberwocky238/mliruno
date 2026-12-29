@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Loads and transposes a matrix from ds memory to registers (available in gfx1250+).
 #[mlir::op(
     "rocdl.ds.load.tr6.b96",
@@ -8,8 +10,8 @@ use super::*;
 )]
 pub struct DsLoadTr6B96Op {
     pub ptr: ValueId,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
     pub res: Ty,
 }

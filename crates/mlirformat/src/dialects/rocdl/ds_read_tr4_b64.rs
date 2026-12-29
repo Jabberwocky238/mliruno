@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "rocdl.ds.read.tr4.b64",
     format = "$ptr attr-dict `:` type($ptr) `->` type($res)",
@@ -8,8 +10,8 @@ use super::*;
 pub struct DsReadTr4B64Op {
     #[dtype(stripped = "!llvm.ptr")]
     pub ptr: ValueId,
-    pub alias_scopes: Option<Attribute<'static>>,
-    pub noalias_scopes: Option<Attribute<'static>>,
-    pub tbaa: Option<Attribute<'static>>,
+    pub alias_scopes: Option<Attr>,
+    pub noalias_scopes: Option<Attr>,
+    pub tbaa: Option<Attr>,
     pub res: Ty,
 }

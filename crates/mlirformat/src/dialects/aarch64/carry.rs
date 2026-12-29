@@ -13,11 +13,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, read_nzcv};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
-use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError, Reg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -40,16 +40,18 @@ pub(super) struct Fields {
 }
 
 impl Form {
-    fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
+    fn sources(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<(Gpr, Gpr), PrintError> {
         let (rn, rm) = (gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, f.rd.wide, self.op)?);
-        Nzcv::try_from(ssa.value(f.carry).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 进位操作数不是 !aarch64.nzcv", self.op)))?;
+        Nzcv::from_type(ssa.cfg().interners(), ssa.value(f.carry).ty()).map_err(|()| PrintError::new(format!("{}: 进位操作数不是 !aarch64.nzcv", self.op)))?;
         Ok((rn, rm))
     }
 
     /// 读入后登记寄存器：读 Rn、Rm、进位，写 Rd（与标志）
-    fn regs<'a>(&self, ssa: &mut SsaCfg<'a>, rd: Gpr, rn: Gpr, rm: Gpr, mut read: impl FnMut(&mut SsaCfg<'a>, u32, Type<'a>) -> ValueId, mut def: impl FnMut(Option<u32>)) -> Fields {
-        let n = read(ssa, rn.unit(R31::Zr), rn.into());
-        let m = read(ssa, rm.unit(R31::Zr), rm.into());
+    fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rd: Gpr, rn: Gpr, rm: Gpr, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, mut def: impl FnMut(Option<u32>)) -> Fields {
+        let ty = rn.ty(ssa.cfg().interners());
+        let n = read(ssa, rn.unit(R31::Zr), ty);
+        let ty = rm.ty(ssa.cfg().interners());
+        let m = read(ssa, rm.unit(R31::Zr), ty);
         let carry = read_nzcv(ssa, &mut read);
         def(rd.def_unit(R31::Zr));
         if self.flags {
@@ -67,7 +69,7 @@ impl Form {
         }
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let rd = if m == self.mnemonic || Some(m) == self.neg() {
             asm_gpr(p, R31::Zr)?
@@ -95,7 +97,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let (rn, rm) = self.sources(f, ssa)?;
         let d = name(f.rd, R31::Zr, self.op)?;
         let mm = name(rm, R31::Zr, self.op)?;

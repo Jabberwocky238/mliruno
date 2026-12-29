@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Opaque call operation
 #[mlir::op(
     "emitc.call_opaque",
@@ -7,8 +9,8 @@ use super::*;
 )]
 pub struct CallOpaqueOp {
     pub callee: String,
-    pub args: Option<Attribute<'static>>,
-    pub template_args: Option<Attribute<'static>>,
+    pub args: Option<Attr>,
+    pub template_args: Option<Attr>,
     pub arg_operands: Vec<ValueId>,
     pub result: Vec<Ty>,
 }

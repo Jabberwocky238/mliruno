@@ -1,12 +1,12 @@
 //! shape 方言自己的结构约束（`Shape.cpp` 的手写校验），写在各 op 的 `traits(..)` 里（SPEC 6.4）。报错同上游。
 
 use crate::shaped::{Shaped, dialect_type};
-use crate::constraint::type_constraint;
+use crate::traits::type_constraint;
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Context, Interners, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
-use crate::{Constraint, ContextConstraint, SsaCfg};
+use crate::{Constraint, ContextConstraint};
 
 /// 类型是 `!shape.<name>`
 fn is_shape_type(itn: &Interners, t: Ty, name: &str) -> bool {
@@ -14,17 +14,17 @@ fn is_shape_type(itn: &Interners, t: Ty, name: &str) -> bool {
 }
 
 /// 有操作数能带错误值（`!shape.size` / `!shape.shape` / `!shape.value_shape`，上游 `isErrorPropagationPossible`）
-fn error_propagation_possible(ssa: &SsaCfg<'_>, op: OpId) -> bool {
-    let itn = ssa.interners();
-    ssa.op(op).operands().iter().any(|&v| ["size", "shape", "value_shape"].iter().any(|n| is_shape_type(itn, ssa.value(v).ty_id(), n)))
+fn error_propagation_possible(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
+    let itn = ssa.cfg().interners();
+    ssa.op(op).operands().iter().any(|&v| ["size", "shape", "value_shape"].iter().any(|n| is_shape_type(itn, ssa.value(v).ty(), n)))
 }
 
 /// `SizeOrIndex(result)`：有操作数能带错误值时结果须是 `!shape.size`（上游 `verifySizeOrIndexOp`）
 pub struct SizeOrIndex;
 
 impl ContextConstraint<(Ty,)> for SizeOrIndex {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (Ty,)) -> Result<(), String> {
-        let itn = ssa.interners();
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (result,): (Ty,)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
         if error_propagation_possible(ssa, op) && !is_shape_type(itn, result, "size") {
             return Err(String::from("if at least one of the operands can hold error values then the result must be of type `size` to propagate them"));
         }
@@ -36,8 +36,8 @@ impl ContextConstraint<(Ty,)> for SizeOrIndex {
 pub struct ShapeOrExtentTensor;
 
 impl ContextConstraint<(Ty,)> for ShapeOrExtentTensor {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (Ty,)) -> Result<(), String> {
-        let itn = ssa.interners();
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (result,): (Ty,)) -> Result<(), String> {
+        let itn = ssa.cfg().interners();
         if error_propagation_possible(ssa, op) && !is_shape_type(itn, result, "shape") {
             return Err(String::from("if at least one of the operands can hold error values then the result must be of type `shape` to propagate them"));
         }
@@ -73,13 +73,13 @@ impl Constraint<(&[Ty],)> for CstrBroadcastableShapes {
 pub struct YieldMatchesParent;
 
 impl ContextConstraint<(&alloc::vec::Vec<ValueId>,)> for YieldMatchesParent {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&alloc::vec::Vec<ValueId>,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (operands,): (&alloc::vec::Vec<ValueId>,)) -> Result<(), String> {
         let Some(parent) = ssa.op(op).parent_op() else { return Ok(()) };
         let results = ssa.op(parent).results();
         if results.len() != operands.len() {
             return Err(String::from("number of operands does not match number of results of its parent"));
         }
-        if results.iter().zip(operands).any(|(&r, &v)| ssa.value(r).ty_id() != ssa.value(v).ty_id()) {
+        if results.iter().zip(operands).any(|(&r, &v)| ssa.value(r).ty() != ssa.value(v).ty()) {
             return Err(String::from("types mismatch between yield op and its parent"));
         }
         Ok(())
@@ -110,10 +110,10 @@ type_constraint!(ValueAsShapeArg, "1D tensor of integer or index values or ", |i
 pub struct IndexElementsAttr;
 
 impl crate::AttrConstraint for IndexElementsAttr {
-    fn holds(itn: &Interners, a: &mlircontext::Attribute<'_>) -> bool {
-        match a {
-            mlircontext::Attribute::Builtin { name, ty: Some(t), .. } if &**name == "dense" => {
-                Shaped::tensor(itn.legacy_ty(t), itn).is_some_and(|x| x.elem == Ty::INDEX)
+    fn holds(itn: &Interners, a: Attr) -> bool {
+        match itn.attr_data(a) {
+            AttrData::Builtin { name, ty: Some(t), .. } if itn.sym_str(*name) == "dense" => {
+                Shaped::tensor(*t, itn).is_some_and(|x| x.elem == Ty::INDEX)
             }
             _ => false,
         }

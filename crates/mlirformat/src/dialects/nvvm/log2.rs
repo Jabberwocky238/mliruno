@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Base-2 logarithm (fast approximation)
 #[mlir::op(
     "nvvm.log2",
@@ -9,7 +11,7 @@ use super::*;
 pub struct Log2Op {
     pub src: ValueId,
     #[attr(default = "false")]
-    pub ftz: Option<Attribute<'static>>,
+    pub ftz: Option<Attr>,
     #[dtype(is = f32)]
     pub res: Ty,
 }

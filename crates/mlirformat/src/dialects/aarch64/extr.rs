@@ -11,11 +11,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, ValueId};
+use mlircontext::{Context, Interners, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, bits, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{Constraint, VerifyMsg, AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Constraint, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg, VerifyMsg};
 
 /// EXTR
 #[mlir::op(
@@ -63,7 +63,7 @@ impl Extr {
     }
 
     /// 两个操作数的寄存器，按 Rd 的位宽读
-    fn sources(&self, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
+    fn sources(&self, ssa: &StaticSingleAssignment<'_>) -> Result<(Gpr, Gpr), PrintError> {
         let (rn, rm) = (gpr_read(ssa, self.rn, self.rd.wide, OP)?, gpr_read(ssa, self.rm, self.rd.wide, OP)?);
         self.check().map_err(|e| PrintError::new(format!("{OP}: {e}")))?;
         Ok((rn, rm))
@@ -73,7 +73,7 @@ impl Extr {
 impl<'a> AsmParse<'a> for Extr {
     const MNEMONICS: &'static [&'static str] = &["extr", "ror"];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let m = p.word()?;
         if m != "extr" && m != "ror" {
             return p.err("不是 extr");
@@ -97,15 +97,21 @@ impl<'a> AsmParse<'a> for Extr {
             return p.err("lsb 超出位宽");
         }
         p.end_line()?;
-        let n = p.read_reg(ssa, rn.unit(R31::Zr), rn.into());
-        let mv = if m == "ror" { n } else { p.read_reg(ssa, rm.unit(R31::Zr), rm.into()) };
+        let ty = rn.ty(ssa.cfg().interners());
+        let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
+        let mv = if m == "ror" {
+            n
+        } else {
+            let ty = rm.ty(ssa.cfg().interners());
+            p.read_reg(ssa, rm.unit(R31::Zr), ty)
+        };
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Self { rn: n, rm: mv, rd, lsb: lsb as u8, ..Self::default() })
     }
 }
 
 impl AsmPrint for Extr {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (rn, rm) = self.sources(ssa)?;
         let d = name(self.rd, R31::Zr, OP)?;
         let n = name(rn, R31::Zr, OP)?;
@@ -120,7 +126,7 @@ impl AsmPrint for Extr {
 impl<'a> MCParse<'a> for Extr {
     const MATCH: &'static [(u64, u64)] = &[(MASK as u64, BITS as u64)];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if word & MASK != BITS {
             return p.err("不是 extr 的编码");
@@ -140,15 +146,17 @@ impl<'a> MCParse<'a> for Extr {
             return p.err(e);
         }
         p.advance(4);
-        let n = p.read_reg(ssa, rn.unit(R31::Zr), rn.into());
-        let mv = p.read_reg(ssa, rm.unit(R31::Zr), rm.into());
+        let ty = rn.ty(ssa.cfg().interners());
+        let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
+        let ty = rm.ty(ssa.cfg().interners());
+        let mv = p.read_reg(ssa, rm.unit(R31::Zr), ty);
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Self { rn: n, rm: mv, ..t })
     }
 }
 
 impl MCPrint for Extr {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (rn, rm) = self.sources(ssa)?;
         let sf = self.rd.wide as u32;
         let word = sf << 31 | BITS | sf << 22 | phys(rm, OP)? << 16 | u32::from(self.lsb) << 10 | phys(rn, OP)? << 5 | phys(self.rd, OP)?;

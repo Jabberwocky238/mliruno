@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// It allocates a set of named barriers.
 #[mlir::op(
     "xegpu.alloc_nbarrier",
@@ -8,5 +10,5 @@ use super::*;
 )]
 pub struct AllocNbarrierOp {
     #[attr(int = "i64")]
-    pub nbarrier_num: Attribute<'static>,
+    pub nbarrier_num: Attr,
 }

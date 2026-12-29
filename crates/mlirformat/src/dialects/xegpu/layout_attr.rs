@@ -8,7 +8,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, Str};
+use mlircontext::{Attr, Interners};
+
+use crate::Body;
 
 /// 上游 `LayoutAttr` 各项的名字，按声明顺序
 const KEYS: [&str; 6] = ["sg_layout", "sg_data", "inst_data", "lane_layout", "lane_data", "order"];
@@ -84,12 +86,9 @@ pub enum DistributeLayout {
 
 impl DistributeLayout {
     /// 属性是 `#xegpu.layout` / `#xegpu.slice` 时读出来
-    pub fn of(a: &Attribute<'_>) -> Option<Self> {
-        let Attribute::Extended { ext, .. } = a else { return None };
-        if !matches!(&*ext.name, "xegpu.layout" | "xegpu.slice") {
-            return None;
-        }
-        Self::parse(&format!("#{}{}", ext.name, ext.body.as_deref().unwrap_or("")))
+    pub fn of(a: Attr, itn: &Interners) -> Option<Self> {
+        let name = Body::name(itn, a).filter(|n| matches!(*n, "xegpu.layout" | "xegpu.slice"))?;
+        Self::parse(&format!("#{name}{}", Body::text(itn, a)?))
     }
 
     /// 读写法 `#xegpu.layout<..>` / `#xegpu.slice<..>`（类型正文里出现的也是这种写法）
@@ -116,11 +115,10 @@ impl DistributeLayout {
     }
 
     /// 写成属性
-    pub fn attr(&self) -> Attribute<'static> {
+    pub fn attr(&self, itn: &Interners) -> Attr {
         let text = self.text();
         let name_end = text.find('<').unwrap_or(text.len());
-        let ext = Extended { name: Str::from(String::from(&text[1..name_end])), body: Some(Str::from(String::from(&text[name_end..]))), params: Vec::new() };
-        Attribute::Extended { ext: Box::new(ext), ty: None }
+        Body::attr(itn, &text[1..name_end], &text[name_end..])
     }
 
     /// 根布局（上游 `SliceAttr::flatten().getParent()`）

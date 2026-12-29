@@ -2,10 +2,10 @@
 //! 其余 op 用标准 `#[mlir::op]`。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, Extended, IntoStatic, NamedAttr, RegionId, Str, Ty, Type, ValueId};
+use mlircontext::{AttrData, AttrTrait, Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{AffineExpr, AffineMap, Body, Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
 
 #[mlir::dialect("linalg")]
 pub struct LinalgDialect;

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// An operation that returns a statically known witness value
 #[mlir::op(
     "shape.const_witness",
@@ -7,7 +9,7 @@ use super::*;
     traits(Pure, ConstantLike, BoolAttr(passing), AnyTypeOf<Shape_WitnessType>(result))
 )]
 pub struct ConstWitnessOp {
-    pub passing: Attribute<'static>,
+    pub passing: Attr,
     #[dtype(is = "!shape.witness")]
     pub result: Ty,
 }

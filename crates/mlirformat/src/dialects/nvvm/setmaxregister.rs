@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvvm.setmaxregister",
     format = "$action $regCount attr-dict",
@@ -8,7 +10,7 @@ use super::*;
 pub struct SetMaxRegisterOp {
     #[name = "regCount"]
     #[attr(int = "i32")]
-    pub reg_count: Attribute<'static>,
+    pub reg_count: Attr,
     #[attr(dialect = "nvvm<action")]
-    pub action: Attribute<'static>,
+    pub action: Attr,
 }

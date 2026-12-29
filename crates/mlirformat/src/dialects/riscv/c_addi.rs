@@ -2,9 +2,8 @@
 
 use mlircontext::ValueId;
 
-use super::cimm::CImm;
 use super::regin::GprNz;
-use crate::mlir;
+use crate::{ImmIn, mlir};
 
 /// C.ADDI：加非零立即数，`addi rd, rd, imm`
 #[mlir::op(
@@ -23,7 +22,7 @@ pub struct CAddi {
     #[dtype]
     pub rd: GprNz,
     /// 立即数
-    pub imm: CImm<-32, 31, 1, true>,
+    pub imm: ImmIn<-32, 31, 1, true>,
 }
 
 #[cfg(test)]

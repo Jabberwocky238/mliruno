@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// Scaled convert bf16to bf8 with stochiastic rounding, updating packed vector
 #[mlir::op(
     "rocdl.cvt.scalef32.sr.bf8.bf16",
@@ -18,6 +20,6 @@ pub struct CvtScaleF32SrBf8BF16Op {
     pub scale: ValueId,
     #[name = "dstSelIndex"]
     #[attr(int = "i32")]
-    pub dst_sel_index: Attribute<'static>,
+    pub dst_sel_index: Attr,
     pub res: Ty,
 }

@@ -5,10 +5,10 @@
 //! （`rescale`、`resize`、`clamp` 等）在属性表里写裸关键字，见 `enum_form`；`tosa.const` 没有 custom 形式。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, Op, RegionId, Ty, Type, ValueId};
+use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod constraints;
 use constraints::{ArgMaxAxis, ConcatShapeRanks, ConstShape, DimAxis, NegateOperands, PadShape, Rank2TosaShape, Rank4TosaShape, ReduceAxis, ReverseAxis, SelectTypes, TableShape, TileMultiples, Tosa_1DInt16Or32Tensor, Tosa_1DInt8Tensor, Tosa_FloatTensor, Tosa_I1Tensor, Tosa_IndexTensor2D, Tosa_Int32Or64Tensor, Tosa_Int8Like, Tosa_IntLike, Tosa_IntOrFloatAttr, Tosa_MXFPDataTensor3D, Tosa_MXFPDataTensor4D, Tosa_MXFPDataTensorAtLeast1D, Tosa_MXFPScaleTensor3D, Tosa_MXFPScaleTensor4D, Tosa_MXFPScaleTensorAtLeast1D, Tosa_ScalarInt32Tensor, Tosa_ScalarInt8Tensor, Tosa_ScalarIntOrFloatTensor, Tosa_ScalarTensor, Tosa_Shape, Tosa_Tensor, Tosa_Tensor1D, Tosa_Tensor3D, Tosa_Tensor4D, Tosa_Tensor5D, Tosa_TensorAtLeast1D, TransposePerms};

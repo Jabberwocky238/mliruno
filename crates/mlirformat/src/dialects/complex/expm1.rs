@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "complex.expm1",
     format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct Expm1Op {
     pub complex: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attribute<'static>>,
+    pub fastmath: Option<Attr>,
     pub result: Ty,
 }

@@ -4,14 +4,15 @@
 //! - 汇编：`foo`、`foo+16`、`foo-8`；已知偏移就是数。
 //! - 属性项：`symbol = @foo`、`addend = 16`（为 0 时省略）；调用目标是字典 `{symbol = @foo}` / `{offset = 16}`。
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Str};
+use mlircontext::{Attr, AttrData, Interners, Sym};
 
 use super::common::{asm_int, int};
-use crate::{AsmCursor, Cursor, ParseError, PropValue};
+use crate::{AsmCursor, Cursor, ParseError, Printer, PropValue};
 use mlircontext::Slot;
 
 /// 符号 + addend
@@ -31,10 +32,10 @@ impl Symbol {
         }
     }
 
-    pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
-        let mut a = alloc::vec![NamedAttr { name: Str::from("symbol"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.name.clone())])) }];
+    pub(super) fn attrs(&self, itn: &Interners) -> Vec<(Sym, Attr)> {
+        let mut a = alloc::vec![(itn.sym("symbol"), itn.attr(AttrData::SymbolRef(Box::from([itn.sym(&self.name)]))))];
         if self.addend != 0 {
-            a.push(int("addend", self.addend));
+            a.push(int(itn, "addend", self.addend));
         }
         a
     }
@@ -81,10 +82,10 @@ impl Default for PcRel {
 }
 
 impl PcRel {
-    pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
+    fn attrs(&self, itn: &Interners) -> Vec<(Sym, Attr)> {
         match self {
-            Self::Symbol(s) => s.attrs(),
-            Self::Offset(o) => alloc::vec![int("offset", *o)],
+            Self::Symbol(s) => s.attrs(itn),
+            Self::Offset(o) => alloc::vec![int(itn, "offset", *o)],
         }
     }
 
@@ -111,43 +112,40 @@ impl PcRel {
 
 /// 调用目标作属性 `target`（通用格式里是字典）：`target = {symbol = @foo, addend = 8}` 或 `target = {offset = 16}`
 impl PropValue for PcRel {
-    fn from_attr(_: &mlircontext::Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
-        let Some(Attribute::Dict(es)) = a else { return Err(()) };
-        let get = |n: &str| es.iter().find(|e| &*e.name == n).and_then(|e| e.value.as_ref());
-        let num = |a: Option<&Attribute<'_>>| match a {
-            None => Ok(0),
-            Some(a @ Attribute::Int { .. }) => a.as_i64().ok_or(()),
-            Some(_) => Err(()),
-        };
-        if es.iter().any(|e| !matches!(&*e.name, "symbol" | "addend" | "offset")) {
+    fn from_attr(itn: &Interners, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        let Some(AttrData::Dict(es)) = a.map(|a| itn.attr_data(a)) else { return Err(()) };
+        // 没有值的项（unit）当作没写
+        let get = |n: &str| es.iter().find(|e| itn.sym_str(e.0) == n).filter(|e| e.1 != Attr::UNIT).map(|e| itn.attr_data(e.1));
+        let num = |a: Option<&AttrData>| a.map_or(Ok(0), |a| a.as_i64().ok_or(()));
+        if es.iter().any(|e| !matches!(itn.sym_str(e.0), "symbol" | "addend" | "offset")) {
             return Err(());
         }
         match (get("symbol"), get("offset")) {
-            (Some(Attribute::SymbolRef(s)), None) if s.len() == 1 => Ok(Self::Symbol(Symbol { name: s[0].to_string(), addend: num(get("addend"))? })),
+            (Some(AttrData::SymbolRef(s)), None) if s.len() == 1 => Ok(Self::Symbol(Symbol { name: itn.sym_str(s[0]).to_string(), addend: num(get("addend"))? })),
             (None, Some(o)) if get("addend").is_none() => Ok(Self::Offset(num(Some(o))?)),
             _ => Err(()),
         }
     }
 
-    fn to_attr(&self, _: &mlircontext::Interners, _: &Slot) -> Option<Attribute<'static>> {
-        Some(Attribute::Dict(self.attrs()))
+    fn to_attr(&self, itn: &Interners, _: &Slot) -> Option<Attr> {
+        Some(itn.attr(AttrData::Dict(self.attrs(itn).into())))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let at = p.pos();
         let a = p.attr()?;
-        Self::from_attr(p.interners(), Some(&a), spec).or_else(|()| Err(ParseError::new(at, "调用目标应为 {symbol = @f[, addend = n]} 或 {offset = n}")))
+        Self::from_attr(p.interners(), Some(a), spec).or_else(|()| Err(ParseError::new(at, "调用目标应为 {symbol = @f[, addend = n]} 或 {offset = n}")))
     }
 
-    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
-        self.to_attr(itn, spec).map(|a| format!("{a}")).unwrap_or_default()
+    fn print(&self, itn: &Interners, spec: &Slot) -> String {
+        self.to_attr(itn, spec).map(|a| Printer::attr_text(itn, a)).unwrap_or_default()
     }
 
-    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         Self::default()
     }
 

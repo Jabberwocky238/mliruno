@@ -9,14 +9,12 @@
 //! 寄存器分配把类型换成这里的寄存器类型后即可直接汇编 / 编码。VEX / EVEX 写 xmm/ymm 时清零更高位，
 //! 所以三种宽度共用一个寄存器单元。
 
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, FloatKind, Signedness, Str, Type, TypeTrait};
+use mlircontext::{Interners, Ty};
 
-use crate::Reg;
+use crate::{Body, Reg};
 
 /// 向量寄存器单元的起点（通用寄存器 0..16，EFLAGS 16）
 const VEC_UNIT: u32 = 32;
@@ -61,88 +59,67 @@ impl Elem {
     }
 
     /// 元素类型；不是这几种为 `None`
-    pub fn of_type(t: &Type<'_>) -> Option<Self> {
-        Some(match t {
-            Type::Float(FloatKind::BF16) => Self::Bf16,
-            Type::Float(FloatKind::F16) => Self::F16,
-            Type::Float(FloatKind::F32) => Self::F32,
-            Type::Float(FloatKind::F64) => Self::F64,
-            Type::Integer { signedness: Signedness::Signless, width: 8 } => Self::I8,
-            Type::Integer { signedness: Signedness::Signless, width: 16 } => Self::I16,
-            Type::Integer { signedness: Signedness::Signless, width: 32 } => Self::I32,
-            Type::Integer { signedness: Signedness::Signless, width: 64 } => Self::I64,
-            _ => return None,
-        })
+    pub fn of_type(t: Ty) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.ty() == t)
     }
 
-    pub fn to_type(self) -> Type<'static> {
-        let int = |width| Type::Integer { signedness: Signedness::Signless, width };
+    /// 对应的内建类型
+    pub const fn ty(self) -> Ty {
         match self {
-            Self::Bf16 => Type::Float(FloatKind::BF16),
-            Self::F16 => Type::Float(FloatKind::F16),
-            Self::F32 => Type::Float(FloatKind::F32),
-            Self::F64 => Type::Float(FloatKind::F64),
-            Self::I8 => int(8),
-            Self::I16 => int(16),
-            Self::I32 => int(32),
-            Self::I64 => int(64),
+            Self::Bf16 => Ty::BF16,
+            Self::F16 => Ty::F16,
+            Self::F32 => Ty::F32,
+            Self::F64 => Ty::F64,
+            Self::I8 => Ty::I8,
+            Self::I16 => Ty::I16,
+            Self::I32 => Ty::I32,
+            Self::I64 => Ty::I64,
         }
     }
 }
 
-/// 寄存器类型 `!<name>`、`!<name><n>`、`!<name><n, e>`、`!<name><e>` 的编号与元素类型：或在 `params` 里（API 构造），
-/// 或按原文在 body 里（IR 文字读入）。不是 `name`、编号不小于 `limit`、写法不对为 `Err`。
-pub(super) fn reg_params(t: &Type<'_>, name: &str, limit: u8) -> Result<(Option<u8>, Option<Elem>), ()> {
-    let Type::Extended(e) = t else { return Err(()) };
-    if &*e.name != name {
-        return Err(());
-    }
+/// 寄存器类型 `!<name>`、`!<name><n>`、`!<name><n, e>`、`!<name><e>` 的编号与元素类型。
+/// 不是 `name`、编号不小于 `limit`、写法不对为 `Err`。
+pub(super) fn reg_params(itn: &Interners, t: Ty, name: &str, limit: u8) -> Result<(Option<u8>, Option<Elem>), ()> {
+    let b = Body::of_ty(itn, t, name).ok_or(())?;
     let (mut num, mut elem) = (None, None);
-    let put_num = |num: &mut Option<u8>, elem: &Option<Elem>, n: Option<u8>| -> Result<(), ()> {
-        let n = n.ok_or(())?;
-        if n >= limit || num.is_some() || elem.is_some() {
-            return Err(());
-        }
-        *num = Some(n);
-        Ok(())
-    };
-    match e.body.as_deref() {
-        Some(b) => {
-            if !e.params.is_empty() {
-                return Err(());
-            }
-            let b = b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).ok_or(())?;
-            for part in b.split(',').map(str::trim) {
-                match Elem::of_name(part) {
-                    Some(el) if elem.is_none() => elem = Some(el),
-                    Some(_) => return Err(()),
-                    None => put_num(&mut num, &elem, part.parse().ok())?,
+    if b.is_empty() {
+        return Ok((num, elem));
+    }
+    let b = b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).ok_or(())?;
+    for part in b.split(',').map(str::trim) {
+        match Elem::of_name(part) {
+            Some(el) if elem.is_none() => elem = Some(el),
+            Some(_) => return Err(()),
+            None => {
+                let n: u8 = part.parse().map_err(|_| ())?;
+                if n >= limit || num.is_some() || elem.is_some() {
+                    return Err(());
                 }
-            }
-        }
-        None => {
-            for a in &e.params {
-                match a {
-                    Attribute::Int { .. } => put_num(&mut num, &elem, a.as_i64().and_then(|v| u8::try_from(v).ok()))?,
-                    Attribute::Type(t) if elem.is_none() => elem = Some(Elem::of_type(t).ok_or(())?),
-                    _ => return Err(()),
-                }
+                num = Some(n);
             }
         }
     }
     Ok((num, elem))
 }
 
+/// 类型正文里的编号，下标即编号
+const NUMS: [&str; 32] = [
+    "<0>", "<1>", "<2>", "<3>", "<4>", "<5>", "<6>", "<7>", "<8>", "<9>", "<10>", "<11>", "<12>", "<13>", "<14>", "<15>", "<16>", "<17>",
+    "<18>", "<19>", "<20>", "<21>", "<22>", "<23>", "<24>", "<25>", "<26>", "<27>", "<28>", "<29>", "<30>", "<31>",
+];
+
 /// 寄存器类型 `!<name><n, e>`
-pub(super) fn reg_type(name: &'static str, num: Option<u8>, elem: Option<Elem>) -> Type<'static> {
-    let mut params = Vec::new();
-    if let Some(n) = num {
-        params.push(Attribute::bare_int(i64::from(n)));
+pub(super) fn reg_type(itn: &Interners, name: &str, num: Option<u8>, elem: Option<Elem>) -> Ty {
+    match (num, elem) {
+        (None, None) => Body::ty(itn, name, ""),
+        (Some(n), None) => match NUMS.get(usize::from(n)) {
+            Some(b) => Body::ty(itn, name, b),
+            None => Body::ty(itn, name, &format!("<{n}>")),
+        },
+        (None, Some(e)) => Body::ty(itn, name, &format!("<{}>", e.name())),
+        (Some(n), Some(e)) => Body::ty(itn, name, &format!("<{n}, {}>", e.name())),
     }
-    if let Some(e) = elem {
-        params.push(Attribute::Type(e.to_type()));
-    }
-    Type::Extended(Box::new(Extended { name: Str::from(name), body: None, params }))
 }
 
 /// 汇编名 `<prefix><n>` 的编号（`n < limit`，不接受前导 0）
@@ -156,13 +133,13 @@ fn num_of_asm(s: &str, prefix: &str, limit: u8) -> Option<u8> {
 }
 
 /// `t` 是不是本文件的寄存器类型（向量、掩码、tile）：双重身份的 op 据此判断是否已分配寄存器
-pub(super) fn is_reg(t: &Type<'_>) -> bool {
-    Vreg::from_type(t).is_ok() || Kreg::from_type(t).is_ok() || Tmm::from_type(t).is_ok() || Mmx::from_type(t).is_ok()
+pub(super) fn is_reg(itn: &Interners, t: Ty) -> bool {
+    Vreg::from_type(itn, t).is_ok() || Kreg::from_type(itn, t).is_ok() || Tmm::from_type(itn, t).is_ok() || Mmx::from_type(itn, t).is_ok()
 }
 
 /// 作地址的通用寄存器所带的被指向元素类型（`!x86.r64<0, bf16>` → bf16）
-pub(super) fn ptr_elem(t: &Type<'_>) -> Option<Elem> {
-    reg_params(t, "x86.r64", 16).ok().and_then(|(_, e)| e)
+pub(super) fn ptr_elem(itn: &Interners, t: Ty) -> Option<Elem> {
+    reg_params(itn, t, "x86.r64", 16).ok().and_then(|(_, e)| e)
 }
 
 /// 向量寄存器的宽度
@@ -211,8 +188,6 @@ pub struct Vreg {
     pub elem: Option<Elem>,
 }
 
-impl TypeTrait for Vreg {}
-
 impl Vreg {
     /// 物理寄存器
     pub const fn new(width: VecWidth, n: u8) -> Self {
@@ -225,23 +200,23 @@ impl Vreg {
     }
 
     /// 宽度为 `width` 的任一向量寄存器类型
-    pub(super) fn of_width(t: &Type<'_>, width: VecWidth) -> Option<Self> {
-        Self::from_type(t).ok().filter(|r| r.width == width)
+    pub(super) fn of_width(itn: &Interners, t: Ty, width: VecWidth) -> Option<Self> {
+        Self::from_type(itn, t).ok().filter(|r| r.width == width)
     }
 }
 
 impl Reg for Vreg {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
         for width in VecWidth::ALL {
-            if let Ok((num, elem)) = reg_params(t, width.type_name(), 32) {
+            if let Ok((num, elem)) = reg_params(itn, t, width.type_name(), 32) {
                 return Ok(Self { width, num, elem });
             }
         }
         Err(())
     }
 
-    fn to_type(self) -> Type<'static> {
-        reg_type(self.width.type_name(), self.num, self.elem)
+    fn ty(self, itn: &Interners) -> Ty {
+        reg_type(itn, self.width.type_name(), self.num, self.elem)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -275,18 +250,16 @@ pub struct Kreg {
     pub num: Option<u8>,
 }
 
-impl TypeTrait for Kreg {}
-
 impl Reg for Kreg {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        match reg_params(t, "x86.k", 8)? {
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        match reg_params(itn, t, "x86.k", 8)? {
             (num, None) => Ok(Self { num }),
             _ => Err(()),
         }
     }
 
-    fn to_type(self) -> Type<'static> {
-        reg_type("x86.k", self.num, None)
+    fn ty(self, itn: &Interners) -> Ty {
+        reg_type(itn, "x86.k", self.num, None)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -320,18 +293,16 @@ pub struct Mmx {
     pub num: Option<u8>,
 }
 
-impl TypeTrait for Mmx {}
-
 impl Reg for Mmx {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        match reg_params(t, "x86.mm", 8)? {
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        match reg_params(itn, t, "x86.mm", 8)? {
             (num, None) => Ok(Self { num }),
             _ => Err(()),
         }
     }
 
-    fn to_type(self) -> Type<'static> {
-        reg_type("x86.mm", self.num, None)
+    fn ty(self, itn: &Interners) -> Ty {
+        reg_type(itn, "x86.mm", self.num, None)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -366,8 +337,6 @@ pub struct Tmm {
     pub elem: Option<Elem>,
 }
 
-impl TypeTrait for Tmm {}
-
 impl Tmm {
     /// 物理寄存器 `n`，元素类型 `elem`
     pub const fn new(n: u8, elem: Option<Elem>) -> Self {
@@ -376,12 +345,12 @@ impl Tmm {
 }
 
 impl Reg for Tmm {
-    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        reg_params(t, "x86.tmm", 8).map(|(num, elem)| Self { num, elem })
+    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
+        reg_params(itn, t, "x86.tmm", 8).map(|(num, elem)| Self { num, elem })
     }
 
-    fn to_type(self) -> Type<'static> {
-        reg_type("x86.tmm", self.num, self.elem)
+    fn ty(self, itn: &Interners) -> Ty {
+        reg_type(itn, "x86.tmm", self.num, self.elem)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -427,20 +396,22 @@ mod tests {
 
     #[test]
     fn types() {
-        let t = Vreg::new(VecWidth::Y, 3).to_type();
-        assert_eq!(format!("{t}"), "!x86.ymm<3>");
-        assert_eq!(Vreg::from_type(&t), Ok(Vreg::new(VecWidth::Y, 3)));
-        assert_eq!(Vreg::from_type(&Vreg::default().to_type()), Ok(Vreg::default()));
-        let z = Vreg::new(VecWidth::Z, 1).of(Some(Elem::F32)).to_type();
-        assert_eq!(format!("{z}"), "!x86.zmm<1, f32>");
-        assert_eq!(Vreg::from_type(&z), Ok(Vreg::new(VecWidth::Z, 1).of(Some(Elem::F32))));
-        assert_eq!(format!("{}", Tmm::new(2, None).to_type()), "!x86.tmm<2>");
-        let tb = Tmm::new(1, Some(Elem::Bf16)).to_type();
-        assert_eq!(format!("{tb}"), "!x86.tmm<1, bf16>");
-        assert_eq!(Tmm::from_type(&tb), Ok(Tmm::new(1, Some(Elem::Bf16))));
-        assert_eq!(format!("{}", Tmm { num: None, elem: Some(Elem::I8) }.to_type()), "!x86.tmm<i8>");
-        assert_eq!(format!("{}", Kreg { num: None }.to_type()), "!x86.k");
-        assert!(Kreg::from_type(&t).is_err());
-        assert_eq!(ptr_elem(&reg_type("x86.r64", Some(0), Some(Elem::Bf16))), Some(Elem::Bf16));
+        let itn = Interners::default();
+        let text = |t| crate::Printer::type_text(&itn, t);
+        let t = Vreg::new(VecWidth::Y, 3).ty(&itn);
+        assert_eq!(text(t), "!x86.ymm<3>");
+        assert_eq!(Vreg::from_type(&itn, t), Ok(Vreg::new(VecWidth::Y, 3)));
+        assert_eq!(Vreg::from_type(&itn, Vreg::default().ty(&itn)), Ok(Vreg::default()));
+        let z = Vreg::new(VecWidth::Z, 1).of(Some(Elem::F32)).ty(&itn);
+        assert_eq!(text(z), "!x86.zmm<1, f32>");
+        assert_eq!(Vreg::from_type(&itn, z), Ok(Vreg::new(VecWidth::Z, 1).of(Some(Elem::F32))));
+        assert_eq!(text(Tmm::new(2, None).ty(&itn)), "!x86.tmm<2>");
+        let tb = Tmm::new(1, Some(Elem::Bf16)).ty(&itn);
+        assert_eq!(text(tb), "!x86.tmm<1, bf16>");
+        assert_eq!(Tmm::from_type(&itn, tb), Ok(Tmm::new(1, Some(Elem::Bf16))));
+        assert_eq!(text(Tmm { num: None, elem: Some(Elem::I8) }.ty(&itn)), "!x86.tmm<i8>");
+        assert_eq!(text(Kreg { num: None }.ty(&itn)), "!x86.k");
+        assert!(Kreg::from_type(&itn, t).is_err());
+        assert_eq!(ptr_elem(&itn, reg_type(&itn, "x86.r64", Some(0), Some(Elem::Bf16))), Some(Elem::Bf16));
     }
 }

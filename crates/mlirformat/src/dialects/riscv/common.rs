@@ -4,14 +4,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{StaticSingleAssignment, ValueId};
 
 use super::reg::{Gpr, Reg};
-use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError};
 
 /// 值 `v` 的通用寄存器（取自它的类型）
-pub(super) fn gpr_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !riscv.x")))
+pub(super) fn gpr_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
+    Gpr::from_ty(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !riscv.x")))
 }
 
 /// 物理编号；虚拟寄存器报错
@@ -25,8 +25,8 @@ pub(super) fn name(g: Gpr, op: &str) -> Result<&'static str, PrintError> {
 }
 
 /// 值 `v` 的 `R` 类寄存器（取自它的类型）
-pub(super) fn reg_of<R: Reg>(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<R, PrintError> {
-    R::from_ty(ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !{}", R::TYPE)))
+pub(super) fn reg_of<R: Reg>(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<R, PrintError> {
+    R::from_ty(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !{}", R::TYPE)))
 }
 
 /// `R` 类寄存器的物理编号；虚拟寄存器报错
@@ -111,6 +111,6 @@ pub(super) const fn rs2_of(w: u32) -> Gpr {
 }
 
 /// 有几个结果的机器指令打印时不给结果起名（op 宏 `asm_names`），写成 `%1:2 = ..`
-pub(super) fn unnamed<T>(_: &T, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+pub(super) fn unnamed<T>(_: &T, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     Vec::new()
 }

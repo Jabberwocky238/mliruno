@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::{V8h};
-use crate::{UImm, mlir};
+use crate::{mlir, UImm};
 
 /// SHL：各道左移常量位
 #[mlir::op(

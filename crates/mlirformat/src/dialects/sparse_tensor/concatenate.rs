@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "sparse_tensor.concatenate",
     format = "$inputs attr-dict `:` type($inputs) `to` type($result)",
@@ -8,6 +10,6 @@ use super::*;
 pub struct ConcatenateOp {
     pub inputs: Vec<ValueId>,
     #[attr(int = "index")]
-    pub dimension: Attribute<'static>,
+    pub dimension: Attr,
     pub result: Ty,
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 #[mlir::op(
     "nvgpu.mma.sync",
     format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)",
@@ -13,7 +15,7 @@ pub struct MmaSyncOp {
     #[name = "matrixC"]
     pub matrix_c: ValueId,
     #[name = "mmaShape"]
-    pub mma_shape: Attribute<'static>,
+    pub mma_shape: Attr,
     #[name = "tf32Enabled"]
     pub tf32_enabled: bool,
     pub res: Ty,

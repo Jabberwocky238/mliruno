@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// MLIR wrapper for wmma instructions
 #[mlir::op(
     "amdgpu.wmma",
@@ -8,11 +10,11 @@ use super::*;
 )]
 pub struct WMMAOp {
     #[attr(int = "i32")]
-    pub m: Attribute<'static>,
+    pub m: Attr,
     #[attr(int = "i32")]
-    pub n: Attribute<'static>,
+    pub n: Attr,
     #[attr(int = "i32")]
-    pub k: Attribute<'static>,
+    pub k: Attr,
     #[name = "sourceA"]
     pub source_a: ValueId,
     #[name = "sourceB"]
@@ -21,7 +23,7 @@ pub struct WMMAOp {
     pub dest_c: ValueId,
     #[name = "subwordOffset"]
     #[attr(int = "i32", default = "0")]
-    pub subword_offset: Option<Attribute<'static>>,
+    pub subword_offset: Option<Attr>,
     #[name = "unsignedA"]
     pub unsigned_a: bool,
     #[name = "unsignedB"]

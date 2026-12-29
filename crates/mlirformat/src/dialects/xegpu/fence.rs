@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Attr;
+
 /// It synchronizes memory accesses.
 #[mlir::op(
     "xegpu.fence",
@@ -8,7 +10,7 @@ use super::*;
 )]
 pub struct FenceOp {
     #[attr(dialect = "xegpu<memory_space")]
-    pub memory_kind: Attribute<'static>,
+    pub memory_kind: Attr,
     #[attr(dialect = "xegpu<fence_scope")]
-    pub fence_scope: Attribute<'static>,
+    pub fence_scope: Attr,
 }
