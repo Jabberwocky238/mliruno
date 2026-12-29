@@ -15,14 +15,13 @@
 //!   代入后化简，缓存的 maps 不再带符号（conv / pooling 用）。
 //! - `attrs(cast, ..)`：命名 op 自己的 property，custom 形式写在 attr-dict 里。
 
-use mlircontext::AffineMap;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::{Error, Fields, Ident, ItemStruct, LitStr, Token};
 
-use crate::affine_expr::tokens;
+use crate::index_map::IndexMap;
 
 struct Args {
     name: LitStr,
@@ -184,21 +183,13 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     // 缺省 indexing_maps：编译期解析
     let mut defaults = Vec::new();
     for m in &args.maps {
-        let map = AffineMap::parse(&m.value()).ok_or_else(|| Error::new(m.span(), format!("不是合法的 affine map：`{}`", m.value())))?;
-        let (dims, syms) = (map.dims, map.syms);
-        let results = map.results.iter().map(|e| tokens(root, e));
-        defaults.push(quote!(#root::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
+        defaults.push(IndexMap::new(m)?.tokens(root)?);
     }
     let has_maps = !defaults.is_empty() || args.maps_required;
     let defaults_fn_ident = format_ident!("__{}_default_maps", ident.to_string().to_lowercase());
-    let mut memo = Vec::new();
-    for m in &args.memo {
-        let map = AffineMap::parse(&m.value()).ok_or_else(|| Error::new(m.span(), format!("不是合法的 affine map：`{}`", m.value())))?;
-        let (dims, syms) = (map.dims, map.syms);
-        let results = map.results.iter().map(|e| tokens(root, e));
-        memo.push(quote!(#root::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
-    }
-    let syms = args.memo.first().and_then(|m| AffineMap::parse(&m.value())).map_or(0, |m| m.syms);
+    let memo_maps = args.memo.iter().map(IndexMap::new).collect::<syn::Result<Vec<_>>>()?;
+    let memo = memo_maps.iter().map(|m| m.tokens(root)).collect::<syn::Result<Vec<_>>>()?;
+    let syms = memo_maps.first().map_or(0, |m| m.syms);
     let sym_exprs: Vec<TokenStream> = (0..syms)
         .map(|i| match args.binds.iter().find(|b| b.0 == i) {
             Some((_, a, at)) => {

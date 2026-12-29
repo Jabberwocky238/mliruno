@@ -58,7 +58,7 @@ MLIR 给 op 挂 interface（`MemoryEffectOpInterface`、`BranchOpInterface`…�
 - 控制流的边一律显式。条件跳转有两个 successor，落空目标必须是布局上的下一块；没有终结指令的块会得到一个
   0 字节的 `<ns>.fallthrough`。这样避开了 LLVM MIR 围绕隐式落空的一长串 bug。
 - 编码时从不计算地址。每个块或符号引用都成为一个 `Fixup`；块的 fixup 由方言在布局后回填，符号的 fixup 变成重定位。
-- 格式层不做松弛：放不下的跳转是 `PrintError`。选更长的形式是 pass 的事（计划中），不是打印的副作用。
+- 格式层不做松弛：放不下的跳转是 `PrintError`。选更长的形式是 pass 的事（目前只有 riscv 做了），不是打印的副作用。
 - 没有全局状态；库不靠环境变量决定行为，读的只有诊断开关和默认关着的试验开关。`Context` 是"相对单例"：一个普通值，自己创建、自己传递。
 
 ## 7. 接口小，边界清楚

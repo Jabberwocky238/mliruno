@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attr, Attribute, BlockId, Interners, NamedAttr, Sym, RegionId, Slot, SlotArity, Str, Ty, ValueId};
+use crate::{Attr, AttrData, BlockId, Interners, RegionId, Slot, SlotArity, Sym, Ty, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -29,14 +29,14 @@ impl Part {
 }
 
 /// op 的原始状态：没有类型可言。`SsaCfg` 中存放的就是它；
-/// 结构化的 op 结构体通过 `TryFrom<&Operation>` 从它转换而来。
+/// 结构化的 op 结构体经 [`Op::from_op`](crate::Op::from_op) 从它取出。
 ///
 /// operand / result / successor / region 各自平铺存放，分组大小另存（`sizes`）。
 /// 改动这些 id 要经 `SsaCfg`，才能维持 use-def。
 #[derive(Debug, Clone, Default)]
-pub struct Operation<'a> {
+pub struct Operation {
     /// 完整 op 名（`dialect.op`）
-    name: Str<'a>,
+    name: Sym,
     operands: Ids<ValueId>,
     results: Ids<ValueId>,
     /// 各结果的类型（驻留句柄，与 `SsaCfg` 值表中的类型同步）；单结果的 op 不另外分配
@@ -50,7 +50,7 @@ pub struct Operation<'a> {
     /// properties 的值（通用格式里的 `<{...}>`），按槽位次序、缺席为 `None`，不存名字：名字按 `kind` 从驻留表登记的
     /// 槽位表取（[`Interners::kind_slots`]）；有分段属性的 op 末尾还有它们（[`Slot::prop_names`]）
     props: SmallVec<[Option<Attr>; 6]>,
-    loc: Option<Str<'a>>,
+    loc: Option<Sym>,
     /// 注册表给的稠密编号（`Dialects` 中该 op 的下标），打印 / 读写时直接按它取实现；`None` 为尚未登记
     kind: Option<u32>,
 }
@@ -65,7 +65,7 @@ struct Extra {
 }
 
 /// 逐项比较（没有后继 / region 时，有没有分配 `extra` 都一样）
-impl PartialEq for Operation<'_> {
+impl PartialEq for Operation {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
             && self.operands == other.operands
@@ -82,22 +82,23 @@ impl PartialEq for Operation<'_> {
     }
 }
 
-impl<'a> Operation<'a> {
+impl Operation {
     #[inline]
-    pub fn new(name: impl Into<Str<'a>>) -> Self {
-        Self { name: name.into(), ..Self::default() }
+    pub fn new(name: Sym) -> Self {
+        Self { name, ..Self::default() }
     }
 
     /// 完整 op 名（`dialect.op`）。
     #[inline]
-    pub fn name(&self) -> &Str<'a> {
-        &self.name
+    pub fn name(&self) -> Sym {
+        self.name
     }
 
     /// 方言前缀（第一个 `.` 之前）。
     #[inline]
-    pub fn dialect(&self) -> &str {
-        self.name.split_once('.').map_or(&*self.name, |(d, _)| d)
+    pub fn dialect<'s>(&self, itn: &'s Interners) -> &'s str {
+        let name = itn.sym_str(self.name);
+        name.split_once('.').map_or(name, |(d, _)| d)
     }
 
     #[inline]
@@ -143,22 +144,26 @@ impl<'a> Operation<'a> {
         itn.kind_slots(self.kind?)?.prop_names().position(|n| n == name)
     }
 
-    /// properties 里名为 `name` 的属性（unit 属性得 `Attribute::Unit`）。`itn` 是建这份 IR 的驻留表；
-    /// 热路径别按名字读，按槽位序号（[`Self::prop_at`]）读
-    pub fn prop<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
-        let a = self.prop_at(self.prop_index(itn, name)?)?;
-        Some(itn.legacy_attr(a))
+    /// properties 里名为 `name` 的属性。热路径别按名字读，按槽位序号（[`Self::prop_at`]）读
+    pub fn prop(&self, itn: &Interners, name: &str) -> Option<Attr> {
+        self.prop_at(self.prop_index(itn, name)?)
     }
 
-    /// properties 的各项（名字、值；unit 属性得 `Attribute::Unit`），按槽位次序，缺席的不给
-    pub fn prop_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, &'s Attribute<'a>)> + 's {
+    /// properties 的各项（名字、值），按槽位次序，缺席的不给
+    pub fn prop_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, Attr)> + 's {
         let names = self.kind.and_then(|k| itn.kind_slots(k));
-        names.into_iter().flat_map(|k| k.prop_names()).zip(self.props.iter()).filter_map(move |(n, v)| -> Option<(&'s str, &'s Attribute<'a>)> { Some((n, itn.legacy_attr((*v)?))) })
+        names.into_iter().flat_map(|k| k.prop_names()).zip(&self.props).filter_map(|(n, v)| Some((n, (*v)?)))
     }
 
-    /// 可丢弃属性的各项（名字、值；unit 属性得 `Attribute::Unit`），按写入次序
-    pub fn attr_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, &'s Attribute<'a>)> + 's {
-        self.attrs().iter().map(move |&(n, v)| -> (&'s str, &'s Attribute<'a>) { (itn.sym_str(n), itn.legacy_attr(v)) })
+    /// 可丢弃属性的各项（名字、值），按写入次序
+    pub fn attr_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, Attr)> + 's {
+        self.attrs().iter().map(|&(n, v)| (itn.sym_str(n), v))
+    }
+
+    /// 可丢弃属性里名为 `name` 的
+    pub fn attr(&self, itn: &Interners, name: &str) -> Option<Attr> {
+        // 一个 op 只有几个，比名字比先查名字的编号快（那要算散列、探表）
+        self.attr_list(itn).find(|(n, _)| *n == name).map(|(_, a)| a)
     }
 
     /// 有没有名为 `name` 的可丢弃属性
@@ -166,7 +171,19 @@ impl<'a> Operation<'a> {
         self.attr(itn, name).is_some()
     }
 
-    /// properties 与可丢弃属性都相同（CSE、去重函数等比较 op 时用；S5b-2 起比句柄）
+    /// 属性 `name`：先找 properties，再找可丢弃属性
+    #[inline]
+    pub fn prop_or_attr(&self, itn: &Interners, name: &str) -> Option<Attr> {
+        self.prop(itn, name).or_else(|| self.attr(itn, name))
+    }
+
+    /// 整数可丢弃属性 `name` 的值（放得进 `i64` 时）
+    #[inline]
+    pub fn int_attr(&self, itn: &Interners, name: &str) -> Option<i64> {
+        itn.attr_data(self.attr(itn, name)?).as_i64()
+    }
+
+    /// properties 与可丢弃属性都相同（CSE、去重函数等比较 op 时用）
     pub fn same_attrs(&self, o: &Self) -> bool {
         self.props == o.props && self.attrs() == o.attrs()
     }
@@ -177,22 +194,16 @@ impl<'a> Operation<'a> {
         self.extra.as_deref().map_or(&[], |e| &e.attrs)
     }
 
-    /// 属性 `name`：先找 properties，再找可丢弃属性；unit 属性得 `Attribute::Unit`
-    #[inline]
-    pub fn prop_or_attr<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
-        self.prop(itn, name).or_else(|| self.attr(itn, name))
-    }
-
     /// 把 `n` 个值按各组个数（[`SlotArity`]）分成区间；多于一个可变组时按 `segments`
     /// （`operandSegmentSizes` 等）分；没有 `segments` 而可变组都是任意个时，各组平分剩下的值
     /// （MLIR 的 `SameVariadicOperandSize` / `SameVariadicResultSize`，如 `memref.extract_strided_metadata`）。
     /// 分不出时为 `None`。
-    pub fn split_groups(n: usize, arities: &[SlotArity], segments: Option<&Attribute<'_>>) -> Option<SmallVec<[(usize, usize); 8]>> {
+    pub fn split_groups(n: usize, arities: &[SlotArity], segments: Option<&AttrData>) -> Option<SmallVec<[(usize, usize); 8]>> {
         let variable = arities.iter().filter(|a| **a != SlotArity::One).count();
         // 组数不多：放在栈上，不分配
         let sizes: SmallVec<[usize; 8]> = if variable > 1 {
             match segments {
-                Some(Attribute::DenseArray { values, .. }) => values.iter().map(|&v| usize::try_from(v).ok()).collect::<Option<SmallVec<[usize; 8]>>>()?,
+                Some(AttrData::DenseArray { values, .. }) => values.iter().map(|&v| usize::try_from(v).ok()).collect::<Option<SmallVec<[usize; 8]>>>()?,
                 Some(_) => return None,
                 None if arities.iter().all(|a| *a != SlotArity::Optional) => {
                     let rest = n.checked_sub(arities.len() - variable)?;
@@ -234,7 +245,7 @@ impl<'a> Operation<'a> {
 
     /// `part` 按槽位表 `slots`（[`Op::SLOTS`](crate::Op::SLOTS)）里这一部分各组的个数（同 [`split_groups`](Self::split_groups)）
     /// 分成区间：自带的分组个数对得上时用它（读汇编 / 机器码后补进的分组只更新它），否则按分段属性 `segments`
-    /// （`operandSegmentSizes` 等）分。给 `#[mlir::op]` 生成的 `TryFrom` 用。
+    /// （`operandSegmentSizes` 等）分。给 `#[mlir::op]` 生成的 `from_op` 用。
     pub fn groups(&self, itn: &Interners, part: Part, slots: &[Slot], segments: &str) -> Option<SmallVec<[(usize, usize); 8]>> {
         let g = self.group_sizes(part);
         if g.len() == slots.iter().filter(|s| s.part == Some(part)).count() {
@@ -256,24 +267,13 @@ impl<'a> Operation<'a> {
             Part::Regions => self.regions().len(),
         };
         let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
-        Self::split_groups(n, &arities, self.prop_or_attr(itn, segments))
+        Self::split_groups(n, &arities, self.prop_or_attr(itn, segments).map(|a| itn.attr_data(a)))
     }
 
-    /// 可丢弃属性里名为 `name` 的（unit 属性得 `Attribute::Unit`）；同 [`prop`](Self::prop)
-    pub fn attr<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
-        // 一个 op 只有几个，比名字比先查名字的编号快（那要算散列、探表）
-        self.attrs().iter().find(|a| itn.sym_str(a.0) == name).map(|a| itn.legacy_attr(a.1))
-    }
-
-    /// 整数可丢弃属性 `name` 的值（放得进 `i64` 时）
+    /// 位置（驻留的写法）
     #[inline]
-    pub fn int_attr(&self, itn: &Interners, name: &str) -> Option<i64> {
-        self.attr(itn, name)?.as_i64()
-    }
-
-    #[inline]
-    pub fn loc(&self) -> Option<&Str<'a>> {
-        self.loc.as_ref()
+    pub fn loc(&self) -> Option<Sym> {
+        self.loc
     }
 
     /// `part` 的分组大小在 `sizes` 中的位置
@@ -390,57 +390,49 @@ impl<'a> Operation<'a> {
         &mut self.extra.get_or_insert_with(Box::default).attrs
     }
 
-    // ---- 可丢弃属性的写法（与存储无关；`itn` 是建这份 IR 的驻留表，S5b-2 起名字与值都驻留在它里面） ----
-
-    /// 追加可丢弃属性 `a`（不查重名）
-    pub fn push_attr(&mut self, itn: &Interners, a: NamedAttr<'a>) {
-        let a = itn.named_attr(&a);
-        self.attrs_mut().push(a);
+    /// 追加可丢弃属性（不查重名）
+    #[inline]
+    pub fn push_attr(&mut self, name: Sym, value: Attr) {
+        self.attrs_mut().push((name, value));
     }
 
-    /// 依次追加 `attrs`（不查重名）
-    pub fn extend_attrs(&mut self, itn: &Interners, attrs: impl IntoIterator<Item = NamedAttr<'a>>) {
-        for a in attrs {
-            self.push_attr(itn, a);
-        }
+    /// 去掉同名的，再追加在末尾
+    pub fn set_attr(&mut self, name: Sym, value: Attr) {
+        self.remove_attr(name);
+        self.push_attr(name, value);
     }
 
-    /// 去掉同名的，再把 `a` 追加在末尾
-    pub fn set_attr(&mut self, itn: &Interners, a: NamedAttr<'a>) {
-        self.remove_attr(itn, &a.name);
-        self.push_attr(itn, a);
+    /// 去掉同名的，再按名字有序插入（插在第一个名字比它大的之前）
+    pub fn set_attr_sorted(&mut self, itn: &Interners, name: Sym, value: Attr) {
+        self.remove_attr(name);
+        self.insert_attr_sorted(itn, name, value);
     }
 
-    /// 去掉同名的，再把 `a` 按名字有序插入（插在第一个名字比它大的之前）
-    pub fn set_attr_sorted(&mut self, itn: &Interners, a: NamedAttr<'a>) {
-        self.remove_attr(itn, &a.name);
-        self.insert_attr_sorted(itn, a);
-    }
-
-    /// 没有同名的才把 `a` 按名字有序插入；有就不动
-    pub fn insert_attr_sorted(&mut self, itn: &Interners, a: NamedAttr<'a>) {
-        if self.has_attr(itn, &a.name) {
+    /// 没有同名的才按名字有序插入；有就不动
+    pub fn insert_attr_sorted(&mut self, itn: &Interners, name: Sym, value: Attr) {
+        if self.attrs().iter().any(|a| a.0 == name) {
             return;
         }
-        let at = self.attrs().iter().position(|x| itn.sym_str(x.0) > &*a.name).unwrap_or(self.attrs().len());
-        let a = itn.named_attr(&a);
-        self.attrs_mut().insert(at, a);
+        let text = itn.sym_str(name);
+        let at = self.attrs().iter().position(|x| itn.sym_str(x.0) > text).unwrap_or(self.attrs().len());
+        self.attrs_mut().insert(at, (name, value));
     }
 
     /// 去掉名为 `name` 的可丢弃属性
-    pub fn remove_attr(&mut self, itn: &Interners, name: &str) {
-        self.retain_attrs(itn, |n, _| n != name);
+    #[inline]
+    pub fn remove_attr(&mut self, name: Sym) {
+        self.retain_attrs(|n, _| n != name);
     }
 
-    /// 只留 `keep(名字, 值)` 为真的可丢弃属性（unit 属性的值为 `Attribute::Unit`），次序不变
-    pub fn retain_attrs(&mut self, itn: &Interners, mut keep: impl FnMut(&str, &Attribute<'a>) -> bool) {
+    /// 只留 `keep(名字, 值)` 为真的可丢弃属性，次序不变
+    pub fn retain_attrs(&mut self, mut keep: impl FnMut(Sym, Attr) -> bool) {
         if let Some(e) = &mut self.extra {
-            e.attrs.retain(|a| keep(itn.sym_str(a.0), itn.legacy_attr(a.1)));
+            e.attrs.retain(|a| keep(a.0, a.1));
         }
     }
 
     #[inline]
-    pub fn set_loc(&mut self, loc: Option<Str<'a>>) {
+    pub fn set_loc(&mut self, loc: Option<Sym>) {
         self.loc = loc;
     }
 
@@ -456,13 +448,12 @@ impl<'a> Operation<'a> {
     }
 }
 
-/// What an op is made with besides its struct (MLIR's `OperationState`): its operands, result types,
-/// successors (each laid end to end, with the size of each group) and regions (how many in each
-/// group), its discardable attributes and its location
+/// 建 op 用的数据（MLIR 的 `OperationState`）：operand、结果类型、后继（各自首尾相接，另存每组个数）、每组几个 region、
+/// properties、可丢弃属性与位置。还没有结果与 region 的 id，那是建出来以后才有的。
 ///
 /// 扁平存放（同 [`Operation`]）：建 op 时直接搬进去，不为每组另分配。
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct OperationState<'a> {
+pub struct OperationState {
     /// 全部 operand，各组首尾相接
     pub operands: Ids<ValueId>,
     /// 各组 operand 的个数
@@ -480,15 +471,15 @@ pub struct OperationState<'a> {
     pub props: SmallVec<[Option<Attr>; 6]>,
     /// 可丢弃属性（名字与值的句柄）
     pub attrs: Vec<(Sym, Attr)>,
-    /// 产生它的 op 结构体的槽位表与分段属性（`#[mlir::op]` 生成的 `state` 填）：[`Self::named`] 据此给 properties 起名
+    /// 产生它的 op 结构体的槽位表与分段属性（`#[mlir::op]` 生成的 `state` 填）：[`Self::named`] 据此给 properties 配名字
     pub slots: Option<(&'static [Slot], [bool; 2])>,
-    pub loc: Option<Str<'a>>,
+    pub loc: Option<Sym>,
     /// 注册表给的稠密编号（见 [`Operation::kind`]）
     pub kind: Option<u32>,
 }
 
-impl<'a> OperationState<'a> {
-    /// A group of one operand
+impl OperationState {
+    /// 一组，恰一个 operand
     #[inline]
     pub fn operand(mut self, v: ValueId) -> Self {
         self.operands.push(v);
@@ -496,7 +487,7 @@ impl<'a> OperationState<'a> {
         self
     }
 
-    /// A group of operands (an optional or variadic one)
+    /// 一组 operand（可缺或任意个）
     #[inline]
     pub fn operands(mut self, vs: impl IntoIterator<Item = ValueId>) -> Self {
         let n = self.operands.len();
@@ -505,17 +496,17 @@ impl<'a> OperationState<'a> {
         self
     }
 
-    /// A group of one result, by its interned handle
+    /// 一组，恰一个结果
     #[inline]
-    pub fn result_ty(mut self, t: Ty) -> Self {
+    pub fn result(mut self, t: Ty) -> Self {
         self.results.push(t);
         self.result_groups.push(1);
         self
     }
 
-    /// A group of results, by their interned handles
+    /// 一组结果（可缺或任意个）
     #[inline]
-    pub fn results_ty(mut self, ts: impl IntoIterator<Item = Ty>) -> Self {
+    pub fn results(mut self, ts: impl IntoIterator<Item = Ty>) -> Self {
         let n = self.results.len();
         self.results.extend(ts);
         self.result_groups.push((self.results.len() - n) as u32);
@@ -549,68 +540,107 @@ impl<'a> OperationState<'a> {
         &self.results[start as usize..(start + self.result_groups[i]) as usize]
     }
 
-    /// A group of one region, empty
+    /// 一组，恰一个空 region
     #[inline]
     pub fn region(mut self) -> Self {
         self.regions.push(1);
         self
     }
 
-    /// A group of `n` regions, empty
+    /// 一组，`n` 个空 region
     #[inline]
     pub fn regions(mut self, n: u32) -> Self {
         self.regions.push(n);
         self
     }
 
+    /// 按槽位次序追加下一个 property 的值（`None`：缺席）
     #[inline]
-    /// 追加可丢弃属性 `a`（同 [`Operation::push_attr`]）
-    pub fn push_attr(&mut self, itn: &Interners, a: NamedAttr<'a>) {
-        self.attrs.push(itn.named_attr(&a));
-    }
-
-    /// properties（有名字的，按槽位次序）与可丢弃属性，还原成带名字的属性（unit 值为 `None`）：custom 形式打印
-    /// 属性字典用。不知道槽位表时（不是宏生成的 `state`）只有可丢弃属性
-    pub fn named(&self, itn: &Interners) -> Vec<NamedAttr<'static>> {
-        let named = |n: &str, a: Attr| {
-            let v = itn.legacy_attr(a);
-            NamedAttr { name: Str::from(alloc::string::String::from(n)), value: (!matches!(v, Attribute::Unit)).then(|| v.clone()) }
-        };
-        let mut out: Vec<NamedAttr<'static>> = Vec::new();
-        if let Some((slots, segs)) = self.slots {
-            out.extend(Slot::prop_names(slots, segs).zip(&self.props).filter_map(|(n, v)| Some(named(n, (*v)?))));
-        }
-        out.extend(self.attrs.iter().map(|&(n, a)| named(itn.sym_str(n), a)));
-        out
-    }
-
-    /// 按槽位次序追加下一个 property 的值（`None`：缺席），值当场驻留
-    pub fn push_prop(&mut self, itn: &Interners, a: Option<&Attribute<'_>>) {
-        self.props.push(a.map(|a| itn.legacy_attr_id(a)));
-    }
-
-    /// 同 [`Self::push_prop`]，值已是驻留句柄
-    #[inline]
-    pub fn push_prop_id(&mut self, a: Option<crate::Attr>) {
+    pub fn prop(mut self, a: Option<Attr>) -> Self {
         self.props.push(a);
+        self
     }
 
-    /// 依次追加 `attrs`
-    pub fn with_attrs(mut self, itn: &Interners, attrs: impl IntoIterator<Item = NamedAttr<'a>>) -> Self {
-        for a in attrs {
-            self.push_attr(itn, a);
-        }
+    /// 追加可丢弃属性
+    #[inline]
+    pub fn attr(mut self, name: Sym, value: Attr) -> Self {
+        self.attrs.push((name, value));
         self
+    }
+
+    /// properties（按槽位次序，缺席的不给）与可丢弃属性，都带名字：custom 形式打印属性字典用。
+    /// 不知道槽位表时（不是宏生成的 `state`）只有可丢弃属性
+    pub fn named<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, Attr)> + 's {
+        let names = self.slots.into_iter().flat_map(|(slots, segs)| Slot::prop_names(slots, segs));
+        let props = names.zip(&self.props).filter_map(|(n, v)| Some((n, (*v)?)));
+        props.chain(self.attrs.iter().map(|&(n, a)| (itn.sym_str(n), a)))
     }
 
     /// 可丢弃属性按名字排序（稳定）
     pub fn sort_attrs(&mut self, itn: &Interners) {
-        self.attrs.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
+        self.attrs.sort_by_key(|a| itn.sym_str(a.0));
     }
 
     #[inline]
-    pub fn loc(mut self, l: Str<'a>) -> Self {
+    pub fn loc(mut self, l: Sym) -> Self {
         self.loc = Some(l);
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 可丢弃属性：同名顶替、按名字插入、有同名的不插、去掉
+    #[test]
+    fn discardable_attrs() {
+        let itn = Interners::default();
+        let int = |v| itn.attr(AttrData::int(v, None));
+        let [a, b, c] = ["a", "b", "c"].map(|n| itn.sym(n));
+        let mut op = Operation::new(itn.sym("t.op"));
+        assert_eq!(op.dialect(&itn), "t");
+        op.push_attr(c, int(3));
+        op.insert_attr_sorted(&itn, a, int(1));
+        op.insert_attr_sorted(&itn, a, int(9));
+        op.set_attr_sorted(&itn, b, int(2));
+        assert!(op.attr_list(&itn).eq([("a", int(1)), ("b", int(2)), ("c", int(3))]));
+        op.set_attr(a, Attr::UNIT);
+        assert_eq!(op.attrs().last(), Some(&(a, Attr::UNIT)));
+        op.remove_attr(b);
+        assert_eq!((op.has_attr(&itn, "b"), op.int_attr(&itn, "c"), op.int_attr(&itn, "a")), (false, Some(3), None));
+    }
+
+    /// property 按 `kind` 的槽位表找名字；没登记的编号、缺席的、没有的名字都为 `None`
+    #[test]
+    fn props_by_name() {
+        const SLOTS: &[Slot] = &[Slot::prop("value"), Slot::prop("flags")];
+        let itn = Interners::default();
+        itn.declare_slots(4, SLOTS, [false, false]);
+        let mut op = Operation::new(itn.sym("t.op"));
+        op.props_mut().extend([Some(Attr::UNIT), None]);
+        assert_eq!(op.prop(&itn, "value"), None);
+        op.set_kind(Some(4));
+        assert_eq!((op.prop(&itn, "value"), op.prop(&itn, "flags"), op.prop(&itn, "x")), (Some(Attr::UNIT), None, None));
+        assert!(op.prop_list(&itn).eq([("value", Attr::UNIT)]));
+        let state = OperationState { slots: Some((SLOTS, [false, false])), ..Default::default() }.prop(Some(Attr::UNIT)).prop(None).attr(itn.sym("z"), Attr::UNIT);
+        assert!(state.named(&itn).eq([("value", Attr::UNIT), ("z", Attr::UNIT)]));
+    }
+
+    /// 分组：一个可变组吃剩下的；多个可变组要分段属性，对不上总数的分不出
+    #[test]
+    fn groups_from_segments() {
+        use SlotArity::{One, Optional, Variadic};
+        let split = |n, a: &[SlotArity], s: Option<&[i64]>| {
+            let seg = s.map(|v| AttrData::DenseArray { elem: Ty::I32, values: Box::from(v) });
+            Operation::split_groups(n, a, seg.as_ref()).map(|g| g.to_vec())
+        };
+        assert_eq!(split(4, &[One, Variadic], None), Some(alloc::vec![(0, 1), (1, 4)]));
+        assert_eq!(split(3, &[One, Optional], None), None);
+        assert_eq!(split(3, &[Optional, Variadic], Some(&[0, 3])), Some(alloc::vec![(0, 0), (0, 3)]));
+        assert_eq!(split(3, &[Optional, Variadic], Some(&[1, 3])), None);
+        assert_eq!(split(3, &[Optional, Variadic], None), None);
+        assert_eq!(split(4, &[Variadic, Variadic], None), Some(alloc::vec![(0, 2), (2, 4)]));
+        assert_eq!(split(3, &[Variadic, Variadic], None), None);
     }
 }

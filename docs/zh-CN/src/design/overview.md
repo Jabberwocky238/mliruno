@@ -18,11 +18,13 @@
 | --- | --- |
 | `moremath` | — |
 | `mlircontext` | `moremath` |
-| `mlirformat` | `mlircontext`、`moremath` |
+| `mlirformat` | `mlircontext`、`moremath`、`functable` |
 | `unoalloc` | —（寄存器分配器，fork 自 regalloc2；不导出） |
-| `mlirpass` | `mlirformat`、`mlircontext`、`moremath`、`unoalloc` |
-| `mlirtarget` | `mlirformat`、`mlircontext`、`moremath`（**不**依赖 `mlirpass`） |
-| `mliruno` | 以上全部 |
+| `mlirpass` | `mlirformat`、`mlircontext`、`moremath`、`unoalloc`、`functable` |
+| `mlirtarget` | `mlirformat`、`mlircontext`、`moremath`、`functable`（**不**依赖 `mlirpass`） |
+| `mliruno` | 除 `unoalloc` 外的以上各 crate；命令行工具另用 `functable` |
+
+`functable` 是仓库外的库，提供执行器与函数指针表。其他第三方依赖没有列出。
 
 `mlirpass` 与 `mlirtarget` 同层：目标层只负责排布和写出格式层已经编好的内容。为目标做准备的 pass
 （寄存器分配、指令调度、块布局）属于 `mlirpass`。

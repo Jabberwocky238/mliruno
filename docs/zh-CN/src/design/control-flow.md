@@ -22,7 +22,8 @@ x86 指令不定长，编码时块偏移未知。所以 mliruno 编码时从不�
 ```
 
 **格式层不做松弛。** 放不下的 fixup 是指向该 op 的 `PrintError`。远近跳转是不同的 op（x86 `jmp_rel8` / `jmp_rel32`），
-二者之间的改写由 `mlirpass` 的 `branch-relax` pass 完成（计划中）。
+二者之间的改写归 `mlirpass`。riscv 在寄存器分配之后改写够不着的条件跳转；x86 选指令固定用 `rel32`；
+aarch64 还没有，条件跳转超出范围会报错。
 
 ## 显式的 CFG 边
 

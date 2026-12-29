@@ -26,7 +26,8 @@ encode every op independently (parallel)
 
 **No relaxation in the format layer.** A fixup that does not fit is a `PrintError` pointing at the
 op. Short and long jumps are different ops (x86 `jmp_rel8` / `jmp_rel32`); rewriting between them is
-the job of a `branch-relax` pass in `mlirpass` (planned).
+the job of `mlirpass`. riscv rewrites out-of-range conditional branches after register allocation; x86 instruction
+selection always uses `rel32`; aarch64 has no rewrite yet, so an out-of-range conditional branch is an error.
 
 ## Explicit CFG edges
 

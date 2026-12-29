@@ -44,7 +44,7 @@ my-isa/
 mliruno = { version = "=0.3.26", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
 ```
 
-只需要依赖 `mliruno`。`#[mlir::op]`、`#[mlir::dialect]` 等宏生成的代码引用 `::mliruno::format::..` 与 `::mliruno::context::..`，
+只需要依赖 `mliruno`。`#[mlir::op]`、`#[mlir::dialect]` 等宏生成的代码引用 `::mliruno::format::..`，
 经聚合包解析。不要直接依赖 `mlirformat`、`mlircontext` 或 `mlirformat-macros`；宏经 `mliruno::format::mlir` 引用。
 
 ## 经验法则

@@ -23,7 +23,7 @@ use crate::consts::IrBuild;
 use mlirformat::At;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Signedness, Type, ValueId};
+use mlircontext::{Attribute, Interners, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
@@ -65,12 +65,6 @@ impl Pass for AmdgpuToRocdl {
     }
 }
 
-const I32: Type<'static> = int(32);
-
-const fn int(width: u32) -> Type<'static> {
-    Type::Integer { signedness: Signedness::Signless, width }
-}
-
 /// 布尔属性（缺省 `false`）
 fn attr_bool(a: &Option<Attribute<'_>>) -> bool {
     matches!(a, Some(Attribute::Bool(true)))
@@ -83,7 +77,7 @@ fn i1(b: bool) -> Attribute<'static> {
 
 /// 32 位整数属性
 fn i32_attr(v: i64) -> Attribute<'static> {
-    Attribute::integer(i128::from(v), I32)
+    Attribute::integer(i128::from(v), Type::int(32))
 }
 
 /// 在 `op` 前建单结果 op，返回结果
@@ -94,94 +88,86 @@ where
     Cast::make(rw, op, t)
 }
 
-fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Type<'static>) -> ValueId {
-    let h_res = rw.ssa().interners().legacy_ty(&to);
-    make(rw, op, &llvm::BitcastOp { arg: v, res: h_res, ..Default::default() })
+fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
+    make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
 }
 
-/// 标量 / 向量的位宽
-fn bits(t: &Type<'_>) -> Option<u32> {
-    if t.shaped().is_some() {
-        return Some(t.element_type().bit_width()? * u32::try_from(t.element_count()?).ok()?);
-    }
-    t.bit_width()
+/// 值的类型
+fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
+    rw.ssa().value(v).ty_id()
+}
+
+/// 按 llvm 类型转换规则换成的类型（[`LlvmTypes`] 还收结构化的类型，只在这里对接）
+fn converted(rw: &Rewriter<'_, '_>, types: &LlvmTypes, t: Ty) -> Ty {
+    let itn = rw.ctx().interners();
+    itn.legacy_ty(&types.convert(itn.legacy_type(t)))
+}
+
+/// 标量 / 向量的总位宽
+fn bits(itn: &Interners, t: Ty) -> Option<u32> {
+    Some(itn.bit_width(t)? * u32::try_from(itn.element_count(t)?).ok()?)
 }
 
 /// 值拆成若干个 `dst` 类型的值（MLIR `LLVM::decomposeValue`；只支持整数、浮点、向量）
-fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'static>) -> Option<Vec<ValueId>> {
-    let st = rw.ty_of(src);
-    if *st == *dst {
+fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Option<Vec<ValueId>> {
+    let itn = rw.ctx().interners();
+    let st = ty(rw, src);
+    if st == dst {
         return Some(alloc::vec![src]);
     }
-    let (sb, db) = (bits(&st)?, bits(dst)?);
+    let (sb, db) = (bits(itn, st)?, bits(itn, dst)?);
     if sb == db {
-        return Some(alloc::vec![bitcast(rw, op, src, dst.clone())]);
+        return Some(alloc::vec![bitcast(rw, op, src, dst)]);
     }
     let mut src = src;
-    if db > sb {
-        if *st != int(sb) {
-            src = bitcast(rw, op, src, int(sb));
-        }
-        let h_res = rw.ssa().interners().legacy_ty(&int(db));
-        return Some(alloc::vec![make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() })]);
-    }
     let n = sb.div_ceil(db);
     if n * db != sb {
-        if *st != int(sb) {
-            src = bitcast(rw, op, src, int(sb));
+        if st != itn.int(sb) {
+            src = bitcast(rw, op, src, itn.int(sb));
         }
-        let h_res = rw.ssa().interners().legacy_ty(&int(n * db));
-        src = make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() });
+        src = make(rw, op, &llvm::ZExtOp { arg: src, res: itn.int(n * db), ..Default::default() });
     }
-    let vt = Type::vector(&[i64::from(n)], &[], dst.clone());
-    let v = bitcast(rw, op, src, vt);
+    if db > sb {
+        return Some(alloc::vec![src]);
+    }
+    let v = bitcast(rw, op, src, itn.vector(&[i64::from(n)], dst));
     Some((0..n).map(|i| {
-        let idx = rw.llvm_const_bits(32, (i64::from(i)) as u64, At::Before(op));
-        let h_res = rw.ssa().interners().legacy_ty(&dst);
-        make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: h_res, ..Default::default() })
+        let idx = rw.llvm_const_bits(32, u64::from(i), At::Before(op));
+        make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: dst, ..Default::default() })
     }).collect())
 }
 
 /// 若干值合成一个 `dst` 类型的值（MLIR `LLVM::composeValue`，[`decompose`] 的反操作）
-fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'static>) -> ValueId {
+fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> ValueId {
+    let itn = rw.ctx().interners();
     let front = src[0];
-    let ft = rw.ty_of(front);
-    if *ft == *dst {
+    let ft = ty(rw, front);
+    if ft == dst {
         return front;
     }
-    let db = bits(dst).unwrap_or(32);
-    let fb = bits(&ft).unwrap_or(32);
-    if fb >= db {
-        let mut res = front;
-        if db < fb {
-            if *ft != int(fb) {
-                res = bitcast(rw, op, res, int(fb));
-            }
-            let h_res = rw.ssa().interners().legacy_ty(&int(db));
-            res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
-        }
-        if *rw.ty_of(res) != *dst {
-            res = bitcast(rw, op, res, dst.clone());
-        }
-        return res;
-    }
+    let db = bits(itn, dst).unwrap_or(32);
+    let fb = bits(itn, ft).unwrap_or(32);
     let n = db.div_ceil(fb);
-    let vt = Type::vector(&[i64::from(n)], &[], ft.clone());
-    let mut res = make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&vt), ..Default::default() });
-    for (i, &v) in src.iter().enumerate().take(n as usize) {
-        let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
-        let h_res = rw.ssa().interners().legacy_ty(&vt);
-        res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: h_res, ..Default::default() });
-    }
-    if n * fb != db {
-        res = bitcast(rw, op, res, int(n * fb));
-        let h_res = rw.ssa().interners().legacy_ty(&int(db));
-        res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
-        if *dst != int(db) {
-            res = bitcast(rw, op, res, dst.clone());
+    let mut res = front;
+    // 拼出来的总位宽
+    let mut wide = fb;
+    if fb < db {
+        let vt = itn.vector(&[i64::from(n)], ft);
+        res = make(rw, op, &llvm::PoisonOp { res: vt, ..Default::default() });
+        for (i, &v) in src.iter().enumerate().take(n as usize) {
+            let idx = rw.llvm_const_bits(32, i as u64, At::Before(op));
+            res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: vt, ..Default::default() });
         }
-    } else if *rw.ty_of(res) != *dst {
-        res = bitcast(rw, op, res, dst.clone());
+        wide = n * fb;
+    }
+    if wide != db {
+        if ty(rw, res) != itn.int(wide) {
+            res = bitcast(rw, op, res, itn.int(wide));
+        }
+        res = make(rw, op, &llvm::TruncOp { arg: res, res: itn.int(db), ..Default::default() });
+    }
+    if ty(rw, res) != dst {
+        res = bitcast(rw, op, res, dst);
     }
     res
 }

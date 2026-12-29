@@ -262,7 +262,7 @@ impl<T, K: ?Sized, E: Fn(&T, &K) -> bool, M: FnOnce() -> T> Candidate<T> for ByK
     }
 }
 
-/// 无锁驻留表：同一个值只存一份，编号相同 ⇔ 值相同。见[模块说明](self)
+/// 无锁驻留表：同一个值只存一份，编号相同 ⇔ 值相同。做法见本文件开头
 pub struct Interner<T> {
     arena: Arena<T>,
     /// 表链的第一张

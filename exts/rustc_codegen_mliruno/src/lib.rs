@@ -1,11 +1,11 @@
 //! rustc 的代码生成后端：把 rustc 的 MIR 翻成 mliruno 的 llvm 方言 IR。
 //!
 //! rustc 负责解析、宏展开、类型检查、借用检查与单态化；这里从每个代码生成单元（CGU）的单态项出发，
-//! 逐个函数把 MIR 翻成 llvm 方言文本，再用 mliruno 解析校验、按各 op 的 custom 形式重新打印。
+//! 逐个函数把 MIR 直接建成 llvm 方言的 op（不经文本），拼成一个模块。
 //!
 //! 用法：`rustc -Zcodegen-backend=<本 crate 的 dylib> --target <三元组> ...`：
 //! - 要目标文件（`--emit=obj`，或链接 / 打包 rlib）时，每个 CGU 在进程内跑完 mliruno 的流水线（见 `target.rs`：
-//!   mem2reg、规范化、CSE、选指令、寄存器分配），经 mlirtarget 的 `ElfObject` + `OsFile` 直接写出 ELF `.o`；链接由 rustc 驱动（调它配置的链接器）。
+//!   中端优化、选指令、寄存器分配），经 mlirtarget 的 `ElfObject` + `OsFile` 直接写出 ELF `.o`；链接由 rustc 驱动（调它配置的链接器）。
 //!   目标与扩展取 `--target` / `-Ctarget-feature`，现有 riscv32、riscv64、aarch64、x86_64。
 //! - `--emit=llvm-ir` 时每个 CGU 得到一个 `.ll` 文件（内容是 mliruno 的 llvm 方言 IR）。
 #![feature(rustc_private)]

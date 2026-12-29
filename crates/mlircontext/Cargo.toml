@@ -1,18 +1,11 @@
 [package]
 name = "mlircontext"
-version = "0.4.13"
+version = "0.5.0"
 edition = "2024"
-description = "mliruno 上下文：Context（相对单例）、Operation 与 Op / Dialect / TypeTrait / AttrTrait 等基础 trait"
+description = "mliruno 上下文：Context（相对单例）、Operation、驻留的类型与属性，以及 Op / TypeTrait / AttrTrait 等基础 trait"
 license = "Apache-2.0"
 
 [dependencies]
-moremath = "=0.2.16"
-serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
-thiserror = { version = "2", default-features = false }
 # op 的 trait 位集（精确的存在性查询；布隆过滤器有假阳性，不能用）
 fixedbitset = { version = "0.5", default-features = false }
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
-
-[features]
-default = ["std"]
-std = ["serde/std", "thiserror/std"]
