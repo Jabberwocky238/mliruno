@@ -6,8 +6,6 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Context, Interners, OpId, RegionId, StaticSingleAssignment, Traits, Ty, TypeData};
-
-use crate::shaped::dialect_type;
 use crate::{Body, Const, Constraint, ContextConstraint, Printer};
 
 /// 整数数组（`array<i64: ..>` 或 `[1, 2]`）
@@ -115,7 +113,7 @@ impl Constraint<(&Attr, &bool, &bool, &bool, &bool, Option<Ty>)> for MatchStruct
 
 /// 是否句柄类型（`TransformHandleTypeInterface`：`!transform.any_op` / `!transform.op<..>` / `!transform.normalized_op`）
 fn is_handle(itn: &Interners, t: Ty) -> bool {
-    matches!(dialect_type(itn, t), Some("transform.any_op" | "transform.op" | "transform.normalized_op"))
+    matches!(Body::name_ty(itn, t), Some("transform.any_op" | "transform.op" | "transform.normalized_op"))
 }
 
 /// transform 接口类别（句柄 / 参数 / 值句柄）
@@ -476,7 +474,7 @@ pub struct NumAssociations;
 
 impl Constraint<(Ty,)> for NumAssociations {
     fn check(itn: &Interners, (num,): (Ty,)) -> Result<(), String> {
-        match dialect_type(itn, num) {
+        match Body::name_ty(itn, num) {
             Some("transform.param") => {
                 let inner = Body::text_ty(itn, num).unwrap_or_default().trim().trim_start_matches('<').trim_end_matches('>').trim();
                 if inner != "i64" {

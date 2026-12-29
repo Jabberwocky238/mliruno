@@ -6,7 +6,6 @@
 
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::sync::Arc;
 use core::cell::RefCell;
 use core::num::ParseIntError;
 use alloc::string::String;
@@ -14,7 +13,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{At, BlockId, Context, OpId, RegionId, StaticSingleAssignment};
 
-use crate::machine::{Flow, SdmTable};
+use crate::reg::Flow;
 use crate::{Dialects, ParseError, PrintError, Reg};
 
 /// 汇编 / 压缩指令模式的解析：从游标读出一条指令（含助记符）。
@@ -57,8 +56,6 @@ pub struct AsmPrinter {
     insn_labels: RefCell<BTreeMap<OpId, (&'static str, String)>>,
     /// 各机器方言的模式（[`Dialect::mode`](crate::Dialect::mode)；没记的为 0）
     modes: BTreeMap<&'static str, u32>,
-    /// 当前 op 的 x86 编码表（[`Dialects`](crate::Dialects) 分派时设上）
-    sdm: RefCell<Option<Arc<SdmTable>>>,
 }
 
 impl AsmPrinter {
@@ -75,17 +72,6 @@ impl AsmPrinter {
     /// 方言 `ns` 的机器模式（同一编码在不同模式下写法不同时用，如 x86 的 32 位模式）
     pub fn mode(&self, ns: &str) -> u32 {
         self.modes.get(ns).copied().unwrap_or(0)
-    }
-
-    /// 当前 op 的 x86 编码表
-    #[cfg(feature = "dialect-x86")]
-    pub(crate) fn sdm(&self) -> Option<Arc<SdmTable>> {
-        self.sdm.borrow().clone()
-    }
-
-    /// 设当前 op 的 x86 编码表（分派时）
-    pub(crate) fn set_sdm(&self, t: Option<Arc<SdmTable>>) {
-        *self.sdm.borrow_mut() = t;
     }
 
     /// 块 `b` 的标签名
@@ -139,11 +125,9 @@ pub struct AsmCursor<'s> {
     pending: Option<&'s str>,
     /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
     mode: u32,
-    /// 当前 op 的 x86 编码表（[`Dialects`](crate::Dialects) 分派时设上）
-    sdm: Option<Arc<SdmTable>>,
 }
 
-crate::machine::flow_cursor!(AsmCursor);
+crate::reg::flow_cursor!(AsmCursor);
 
 impl<'s> AsmCursor<'s> {
     /// 读 `src`，指令落在块 `block`
@@ -154,7 +138,7 @@ impl<'s> AsmCursor<'s> {
     /// 同 [`new`](Self::new)，另给 `src` 的 ASCII 小写副本 `fold`（助记符、寄存器名在它上面读）
     pub fn with_fold(src: &'s str, fold: &'s str, block: BlockId) -> Self {
         debug_assert_eq!(src.len(), fold.len());
-        Self { src, fold, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new(), insn_labels: BTreeMap::new(), pending: None, mode: 0, sdm: None }
+        Self { src, fold, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new(), insn_labels: BTreeMap::new(), pending: None, mode: 0 }
     }
 
     /// 设机器模式
@@ -404,7 +388,7 @@ impl Dialects {
         };
         let insn_labels = AsmCursor::scan_insn_labels(src);
         let fold = src.to_ascii_lowercase();
-        let mut p = AsmCursor { src, fold: &fold, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None, mode: self.mode(ns), sdm: None };
+        let mut p = AsmCursor { src, fold: &fold, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None, mode: self.mode(ns) };
         let mut ops = Vec::new();
         while p.next_line() {
             let start = p.pos();
@@ -440,7 +424,6 @@ impl Dialects {
             for &kind in self.by_mnemonic(ns, mnemonic) {
                 p.reset(start);
                 let asm = self.asm(kind).expect("助记符表只收有汇编读写的 op");
-                p.set_sdm(self.sdm(kind));
                 match (asm.parse)(ctx, ssa, &mut p) {
                     Ok(mut state) => {
                         self.stamp_as(ssa.cfg().interners(), &mut state, Some(kind));
@@ -489,7 +472,6 @@ impl Dialects {
                 let o = ssa.op(op).data();
                 let kind = self.kind_of_op(ssa.cfg().interners(), o);
                 let asm = kind.and_then(|k| self.asm(k)).ok_or_else(|| PrintError::new(format!("`{}` 没有汇编形式", ssa.op(op).name())))?;
-                printer.set_sdm(kind.and_then(|k| self.sdm(k)));
                 lines.push((head.take(), Some(op), (asm.print)(o, ctx, ssa, &printer)?));
             }
             if let Some(b) = head {

@@ -19,8 +19,6 @@ use mlircontext::{
     At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Def, Dim, FloatKind, IdMap, Interners, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Traits, Ty, TypeData, ValueId,
 };
 use smallvec::SmallVec;
-
-use crate::write::{unescape, write_named};
 use crate::{AffineMap, AffineSet, ApFloat, Body, Const, Dialects, ParseError, Printer, Scalar, StridedLayout};
 
 type R<T> = Result<T, ParseError>;
@@ -83,50 +81,52 @@ impl Dialects {
     }
 }
 
-/// `w` 的 8 个字节里有没有 `"` `/` `{` `}`（SWAR：某字节等于 `c` 时 `(x - 0x01..) & !x & 0x80..` 在该字节置高位）
-#[inline]
-fn has_any(w: u64) -> bool {
-    const LO: u64 = 0x0101_0101_0101_0101;
-    const HI: u64 = 0x8080_8080_8080_8080;
-    let zero = |x: u64| x.wrapping_sub(LO) & !x & HI;
-    (zero(w ^ (LO * u64::from(b'"'))) | zero(w ^ (LO * u64::from(b'/'))) | zero(w ^ (LO * u64::from(b'{'))) | zero(w ^ (LO * u64::from(b'}')))) != 0
-}
+impl Cursor<'_, '_> {
+    /// `w` 的 8 个字节里有没有 `"` `/` `{` `}`（SWAR：某字节等于 `c` 时 `(x - 0x01..) & !x & 0x80..` 在该字节置高位）
+    #[inline]
+    fn has_any(w: u64) -> bool {
+        const LO: u64 = 0x0101_0101_0101_0101;
+        const HI: u64 = 0x8080_8080_8080_8080;
+        let zero = |x: u64| x.wrapping_sub(LO) & !x & HI;
+        (zero(w ^ (LO * u64::from(b'"'))) | zero(w ^ (LO * u64::from(b'/'))) | zero(w ^ (LO * u64::from(b'{'))) | zero(w ^ (LO * u64::from(b'}')))) != 0
+    }
 
-/// 行首（换行之后；不含文件开头）是 `#` 或 `!` 的位置，升序。整份输入都要过一遍：按 8 字节一组找这两个字节
-/// （它们比换行稀少得多），碰到了再看前一个字节是不是换行；逐个找换行时 30000 个函数的输入要多花约 20 ms（量过）
-fn sigil_lines(src: &str) -> Vec<usize> {
-    const LO: u64 = 0x0101_0101_0101_0101;
-    const HI: u64 = 0x8080_8080_8080_8080;
-    let zero = |x: u64| x.wrapping_sub(LO) & !x & HI;
-    let b = src.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 1;
-    while let Some(&c) = b.get(i) {
-        if let Some(chunk) = b.get(i..i + 8) {
-            let w = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
-            if zero(w ^ (LO * u64::from(b'#'))) | zero(w ^ (LO * u64::from(b'!'))) == 0 {
-                i += 8;
-                continue;
+    /// 行首（换行之后；不含文件开头）是 `#` 或 `!` 的位置，升序。整份输入都要过一遍：按 8 字节一组找这两个字节
+    /// （它们比换行稀少得多），碰到了再看前一个字节是不是换行；逐个找换行时 30000 个函数的输入要多花约 20 ms（量过）
+    fn sigil_lines(src: &str) -> Vec<usize> {
+        const LO: u64 = 0x0101_0101_0101_0101;
+        const HI: u64 = 0x8080_8080_8080_8080;
+        let zero = |x: u64| x.wrapping_sub(LO) & !x & HI;
+        let b = src.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 1;
+        while let Some(&c) = b.get(i) {
+            if let Some(chunk) = b.get(i..i + 8) {
+                let w = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
+                if zero(w ^ (LO * u64::from(b'#'))) | zero(w ^ (LO * u64::from(b'!'))) == 0 {
+                    i += 8;
+                    continue;
+                }
             }
+            if matches!(c, b'#' | b'!') && b[i - 1] == b'\n' {
+                out.push(i);
+            }
+            i += 1;
         }
-        if matches!(c, b'#' | b'!') && b[i - 1] == b'\n' {
-            out.push(i);
-        }
-        i += 1;
+        out
     }
-    out
-}
 
-/// `{a}.{b}` 拼在 `buf` 里（放不下返回 `None`，这样的名字不会是已注册的 op）
-fn join_name<'b>(buf: &'b mut [u8; 128], a: &str, b: &str) -> Option<&'b str> {
-    let n = a.len() + 1 + b.len();
-    if n > buf.len() {
-        return None;
+    /// `{a}.{b}` 拼在 `buf` 里（放不下返回 `None`，这样的名字不会是已注册的 op）
+    fn join_name<'b>(buf: &'b mut [u8; 128], a: &str, b: &str) -> Option<&'b str> {
+        let n = a.len() + 1 + b.len();
+        if n > buf.len() {
+            return None;
+        }
+        buf[..a.len()].copy_from_slice(a.as_bytes());
+        buf[a.len()] = b'.';
+        buf[a.len() + 1..n].copy_from_slice(b.as_bytes());
+        core::str::from_utf8(&buf[..n]).ok()
     }
-    buf[..a.len()].copy_from_slice(a.as_bytes());
-    buf[a.len()] = b'.';
-    buf[a.len() + 1..n].copy_from_slice(b.as_bytes());
-    core::str::from_utf8(&buf[..n]).ok()
 }
 
 /// 先跳过、稍后并行读入的 region：读入后接到 `target` 上
@@ -156,28 +156,30 @@ impl<'s> Deferred<'s> {
     }
 }
 
-/// 单独读一个属性（缺省值的文字等）
-pub fn parse_attr(itn: &Interners, text: &str) -> Result<Attr, ParseError> {
-    let d = Dialects::new();
-    let mut p = Cursor::new(&d, itn, text);
-    let a = p.attr()?;
-    p.ws();
-    if p.pos != text.len() {
-        return p.err("unexpected trailing input");
+impl Cursor<'_, '_> {
+    /// 单独读一个属性（缺省值的文字等）
+    pub fn parse_attr(itn: &Interners, text: &str) -> Result<Attr, ParseError> {
+        let d = Dialects::new();
+        let mut p = Cursor::new(&d, itn, text);
+        let a = p.attr()?;
+        p.ws();
+        if p.pos != text.len() {
+            return p.err("unexpected trailing input");
+        }
+        Ok(a)
     }
-    Ok(a)
-}
 
-/// 单独读一个类型（固定类型的文字等）
-pub fn parse_type(itn: &Interners, text: &str) -> Result<Ty, ParseError> {
-    let d = Dialects::new();
-    let mut p = Cursor::new(&d, itn, text);
-    let t = p.ty()?;
-    p.ws();
-    if p.pos != text.len() {
-        return p.err("unexpected trailing input");
+    /// 单独读一个类型（固定类型的文字等）
+    pub fn parse_type(itn: &Interners, text: &str) -> Result<Ty, ParseError> {
+        let d = Dialects::new();
+        let mut p = Cursor::new(&d, itn, text);
+        let t = p.ty()?;
+        p.ws();
+        if p.pos != text.len() {
+            return p.err("unexpected trailing input");
+        }
+        Ok(t)
     }
-    Ok(t)
 }
 
 /// 正在读的 op 的状态：它读到的 region（建 op 后接到它身上）、其中 op 的默认方言、region 是否隔离
@@ -213,23 +215,25 @@ pub struct Cursor<'s, 'a> {
     metadata: Option<Box<str>>,
 }
 
-#[inline]
-fn is_id(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.')
-}
+impl Cursor<'_, '_> {
+    #[inline]
+    fn is_id(c: u8) -> bool {
+        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.')
+    }
 
-#[inline]
-pub(crate) fn is_suffix(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.' | b'-')
-}
+    #[inline]
+    pub(crate) fn is_suffix(c: u8) -> bool {
+        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.' | b'-')
+    }
 
-#[inline]
-fn closer(c: u8) -> u8 {
-    match c {
-        b'<' => b'>',
-        b'(' => b')',
-        b'[' => b']',
-        _ => b'}',
+    #[inline]
+    fn closer(c: u8) -> u8 {
+        match c {
+            b'<' => b'>',
+            b'(' => b')',
+            b'[' => b']',
+            _ => b'}',
+        }
     }
 }
 
@@ -295,7 +299,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
 
     pub fn eat_kw(&mut self, kw: &str) -> bool {
         self.ws();
-        let hit = self.rest().starts_with(kw) && !self.rest().as_bytes().get(kw.len()).is_some_and(|&c| is_suffix(c));
+        let hit = self.rest().starts_with(kw) && !self.rest().as_bytes().get(kw.len()).is_some_and(|&c| Cursor::is_suffix(c));
         if hit {
             self.pos += kw.len();
         }
@@ -337,7 +341,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     pub fn ident(&mut self) -> R<&'a str> {
         self.ws();
         match self.peek() {
-            Some(c) if c.is_ascii_alphabetic() || c == b'_' => Ok(self.take_while(is_id)),
+            Some(c) if c.is_ascii_alphabetic() || c == b'_' => Ok(self.take_while(Cursor::is_id)),
             _ => self.err("expected identifier"),
         }
     }
@@ -347,7 +351,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if self.peek() == Some(b'"') {
             return self.skip_string();
         }
-        self.nonempty("name", is_suffix)
+        self.nonempty("name", Cursor::is_suffix)
     }
 
     fn skip_string(&mut self) -> R<&'a str> {
@@ -366,7 +370,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
 
     /// 字符串字面量的内容（转义已展开）
     pub fn string(&mut self) -> R<String> {
-        self.raw_string().map(|s| unescape(s).into_owned())
+        self.raw_string().map(|s| Printer::unescape(s).into_owned())
     }
 
     /// 字符串字面量，不含引号，转义保持原样
@@ -388,7 +392,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 b'-' if self.peek_at(1) == Some(b'>') => self.pos += 2,
                 b'<' if self.peek_at(1) == Some(b'=') => self.pos += 2,
                 b'<' | b'(' | b'[' | b'{' => {
-                    stack.push(closer(c));
+                    stack.push(Cursor::closer(c));
                     self.pos += 1;
                 }
                 b'>' | b')' | b']' | b'}' if stack.last() == Some(&c) => {
@@ -531,7 +535,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                     i += 1;
                 }
                 b'#' | b'!' => {
-                    let end = i + 1 + text[i + 1..].bytes().take_while(|c| is_suffix(*c)).count();
+                    let end = i + 1 + text[i + 1..].bytes().take_while(|c| Cursor::is_suffix(*c)).count();
                     match self.aliases.get(&text[i..end]) {
                         Some(&(s, e)) if end > i + 1 && !text[end..].starts_with('<') => {
                             out.push_str(&text[from..i]);
@@ -623,7 +627,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             return self.ty();
         }
         let body = self.group_text()?;
-        match parse_type(&self.itn, &format!("{prefix}{body}")) {
+        match Cursor::parse_type(&self.itn, &format!("{prefix}{body}")) {
             Ok(t) => Ok(t),
             Err(e) => self.err(e.message()),
         }
@@ -642,7 +646,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::ty);
                 }
-                let normal = body.as_deref().and_then(|b| quant_uniform_body(name, b).or_else(|| llvm_body(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize_nested(&self.itn, b)));
+                let normal = body.as_deref().and_then(|b| Body::quant_uniform(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize_nested(&self.itn, b)));
                 Ok(Body::ty(&self.itn, name, normal.as_deref().or(body.as_deref()).unwrap_or("")))
             }
             _ => self.keyword_ty(),
@@ -791,7 +795,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             b'{' => AttrData::Dict(self.dict()?.into()),
             b'"' => {
                 let raw = self.raw_string()?;
-                let text = self.itn.sym(&unescape(raw));
+                let text = self.itn.sym(&Printer::unescape(raw));
                 AttrData::Str { text, ty: if bare { None } else { self.opt_ty()? } }
             }
             b'@' => AttrData::SymbolRef(self.symbol_ref()?),
@@ -804,7 +808,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
                 }
-                let normal = body.as_deref().and_then(|b| crate::body::fastmath_body(name, b).or_else(|| llvm_body(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize(&self.itn, name, b)));
+                let normal = body.as_deref().and_then(|b| crate::Body::fastmath(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize(&self.itn, name, b)));
                 let a = Body::attr(&self.itn, name, normal.as_deref().or(body.as_deref()).unwrap_or(""));
                 let ty = if bare { None } else { self.opt_ty()? };
                 return Ok(if ty.is_some() { Body::retyped(&self.itn, a, ty) } else { a });
@@ -828,7 +832,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 let values = if self.eat(":") {
                     self.list(">", |p| {
                         p.ws();
-                        let lit = p.nonempty("array element", |c| is_id(c) || matches!(c, b'-' | b'+'))?;
+                        let lit = p.nonempty("array element", |c| Cursor::is_id(c) || matches!(c, b'-' | b'+'))?;
                         match Scalar::dense_elem_of(&p.itn, elem, lit) {
                             Some(v) => Ok(v),
                             None => p.err(format!("bad `{}` array element `{lit}`", Printer::type_text(&p.itn, elem))),
@@ -854,8 +858,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 let ty = if typed && !bare { self.opt_ty()? } else { None };
                 let itn = &self.itn;
                 let body = match (name, ty) {
-                    ("dense_resource", _) => dense_resource_body(&body).map_or(body, Cow::Owned),
-                    ("sparse", Some(t)) => sparse_values_body(itn, &body, t).map_or(body, Cow::Owned),
+                    ("dense_resource", _) => Body::dense_resource(&body).map_or(body, Cow::Owned),
+                    ("sparse", Some(t)) => Body::sparse_values(itn, &body, t).map_or(body, Cow::Owned),
                     _ => body,
                 };
                 let a = Body::builtin_attr(itn, name, &body, ty);
@@ -906,7 +910,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         };
         let lit = self.since(start);
         if bare {
-            return match bare_number(lit, float) {
+            return match Cursor::bare_number(lit, float) {
                 Some(a) => Ok(self.itn.attr(a)),
                 None => self.err(format!("bad number `{lit}`")),
             };
@@ -915,7 +919,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let ty = self.opt_ty()?.unwrap_or(if float { Ty::F64 } else { Ty::I64 });
         match Scalar::parse(&self.itn, lit, ty) {
             Some(v) => Ok(v.into_attr(&self.itn, ty)),
-            None => match bare_number(lit, float) {
+            None => match Cursor::bare_number(lit, float) {
                 Some(a) => Ok(Body::retyped(&self.itn, self.itn.attr(a), Some(ty))),
                 None => self.err(format!("bad number `{lit}`")),
             },
@@ -925,7 +929,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// `@name` / `@"name"` 里 `@` 之后的原文（带着引号）；要名字的内容用 [`symbol_name`](Self::symbol_name)
     pub fn symbol(&mut self) -> R<&'a str> {
         self.expect("@")?;
-        if self.peek() == Some(b'"') { self.skip_string() } else { self.nonempty("symbol", is_suffix) }
+        if self.peek() == Some(b'"') { self.skip_string() } else { self.nonempty("symbol", Cursor::is_suffix) }
     }
 
     /// `@a::@b`：各段存名字的内容（去掉引号、展开转义），带不带引号写的是同一个符号
@@ -949,7 +953,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             let name = if p.peek() == Some(b'"') {
                 let quoted = p.skip_string()?;
                 let inner = &quoted[1..quoted.len() - 1];
-                if is_bare_id(inner) { inner } else { quoted }
+                if Body::is_bare_id(inner) { inner } else { quoted }
             } else {
                 p.ident()?
             };
@@ -1002,7 +1006,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 定义读不出来的（引用了更后面的别名等）跳过，等正式读到时再登记
     fn forward_aliases(&mut self) {
         let save = self.pos;
-        let starts = sigil_lines(self.src);
+        let starts = Cursor::sigil_lines(self.src);
         for at in starts.into_iter().chain(matches!(self.src.as_bytes().first(), Some(b'#' | b'!')).then_some(0)) {
             self.pos = at;
             let c = self.src.as_bytes()[at];
@@ -1116,7 +1120,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         };
         let invalid = |m: &str| {
             let mut dict = String::new();
-            write_named(&mut dict, &itn, shown.iter().map(|&(n, a)| (itn.sym_str(n), a)));
+            Printer::write_named(&mut dict, &itn, shown.iter().map(|&(n, a)| (itn.sym_str(n), a)));
             format!("invalid properties {{{dict}}} for op {name}: {m}")
         };
         for &(n, a) in &shown {
@@ -1163,8 +1167,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
         // 省掉方言前缀的名字在栈上拼成全名再查，免得每个 op 分配一次
         let mut buf = [0u8; 128];
         let kind = if word.contains('.') { dialects.kind_of(word) } else { None }
-            .or_else(|| if ns.is_empty() { None } else { join_name(&mut buf, ns, word).and_then(|n| dialects.kind_of(n)) })
-            .or_else(|| join_name(&mut buf, "builtin", word).and_then(|n| dialects.kind_of(n)));
+            .or_else(|| if ns.is_empty() { None } else { Cursor::join_name(&mut buf, ns, word).and_then(|n| dialects.kind_of(n)) })
+            .or_else(|| Cursor::join_name(&mut buf, "builtin", word).and_then(|n| dialects.kind_of(n)));
         let Some(kind) = kind else {
             self.pos = start;
             return self.err(format!("unregistered op `{word}`"));
@@ -1203,11 +1207,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let mut depth = 1usize;
         loop {
             // 先成块跳（aarch64：一次 16 字节），停下后照旧按 8 字节、再逐字节看
-            self.pos = crate::scan::skip_plain(b, self.pos);
+            self.pos = crate::Cursor::skip_plain(b, self.pos);
             let Some(&c) = b.get(self.pos) else { break };
             if let Some(chunk) = b.get(self.pos..self.pos + 8) {
                 let w = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
-                if !has_any(w) {
+                if !Cursor::has_any(w) {
                     self.pos += 8;
                     continue;
                 }
@@ -1670,297 +1674,20 @@ impl<'s, 'a> Cursor<'s, 'a> {
     }
 }
 
-/// 不写类型的数（bare 模式，或还没读到类型）：整数存原值（十进制 / `0x` 十六进制 / 负数，放不进 i128 为 `None`），浮点按 `f64`
-fn bare_number(lit: &str, float: bool) -> Option<AttrData> {
-    if float {
-        let f = ApFloat::parse(FloatKind::F64, lit)?;
-        return Some(AttrData::Float { kind: FloatKind::F64, bits: [f.bits, 0], ty: None });
-    }
-    let (neg, digits) = lit.strip_prefix('-').map_or((false, lit.trim_start_matches('+')), |d| (true, d));
-    let v = match digits.strip_prefix("0x") {
-        Some(hex) => i128::from_str_radix(hex, 16).ok()?,
-        None => digits.parse::<i128>().ok()?,
-    };
-    Some(AttrData::int(if neg { -v } else { v }, None))
-}
-
-/// `sparse<下标, 取值>` 的取值部分按元素类型规整（同 dense：浮点用 APFloat 写法、相同的合成 splat）；
-/// 取值不是一层列表或标量时不动
-fn sparse_values_body(itn: &Interners, body: &str, ty: Ty) -> Option<String> {
-    let inner = body.strip_prefix('<')?.strip_suffix('>')?;
-    // 下标与取值之间的顶层逗号
-    let mut depth = 0i32;
-    let mut cut = None;
-    for (i, c) in inner.char_indices() {
-        match c {
-            '[' | '(' | '<' => depth += 1,
-            ']' | ')' | '>' => depth -= 1,
-            ',' if depth == 0 => {
-                cut = Some(i);
-                break;
-            }
-            _ => {}
+impl Cursor<'_, '_> {
+    /// 不写类型的数（bare 模式，或还没读到类型）：整数存原值（十进制 / `0x` 十六进制 / 负数，放不进 i128 为 `None`），浮点按 `f64`
+    fn bare_number(lit: &str, float: bool) -> Option<AttrData> {
+        if float {
+            let f = ApFloat::parse(FloatKind::F64, lit)?;
+            return Some(AttrData::Float { kind: FloatKind::F64, bits: [f.bits, 0], ty: None });
         }
+        let (neg, digits) = lit.strip_prefix('-').map_or((false, lit.trim_start_matches('+')), |d| (true, d));
+        let v = match digits.strip_prefix("0x") {
+            Some(hex) => i128::from_str_radix(hex, 16).ok()?,
+            None => digits.parse::<i128>().ok()?,
+        };
+        Some(AttrData::int(if neg { -v } else { v }, None))
     }
-    let cut = cut?;
-    let (indices, values) = (inner[..cut].trim(), inner[cut + 1..].trim());
-    let n = match values.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
-        Some(list) if !list.contains('[') && !list.contains('(') => list.split(',').filter(|x| !x.trim().is_empty()).count(),
-        Some(_) => return None,
-        None => 1,
-    };
-    let dense_ty = itn.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(Box::from([Dim::Static(n as i64)])), elem: itn.elem(ty), extras: Box::default() });
-    let dense = Const::of(itn, Body::builtin_attr(itn, "dense", &format!("<{values}>"), Some(dense_ty)))?.into_attr(itn);
-    let v = Body::builtin(itn, dense, "dense")?.strip_prefix('<')?.strip_suffix('>')?;
-    let out = format!("<{indices}, {v}>");
-    (out != body).then_some(out)
-}
-
-/// `dense_resource<"键">`：键是合法的 bare-id 时同 MLIR 不加引号（`dense_resource<blob1>`）。已经规范时为 `None`
-fn dense_resource_body(body: &str) -> Option<String> {
-    let key = body.strip_prefix("<\"")?.strip_suffix("\">")?;
-    is_bare_id(key).then(|| format!("<{key}>"))
-}
-
-/// `!llvm.struct` / `array` / `func` 与 `#llvm.md_node` 的 body 按上游打印规整：空白（[`llvm_ws`]），以及具名结构体体里对自己的
-/// 引用（[`llvm_struct_self_refs`]）；本已规整时返回 `None`
-fn llvm_body(name: &str, body: &str) -> Option<String> {
-    let ws = llvm_ws(name, body);
-    let refs = llvm_struct_self_refs(name, ws.as_deref().unwrap_or(body));
-    refs.or(ws)
-}
-
-/// 具名结构体的元素里有 llvm 不兼容的类型（`index`、tensor、memref 等）时，它本身也不兼容；上游打印体的元素时不兼容的类型
-/// 带方言前缀（`dispatchPrint`），所以体里对自己的引用写成 `!llvm.struct<"名">`。没有要改的为 `None`
-fn llvm_struct_self_refs(name: &str, body: &str) -> Option<String> {
-    if name != "llvm.struct" {
-        return None;
-    }
-    let inner = body.strip_prefix("<\"")?.strip_suffix('>')?;
-    let (id, rest) = inner.split_once('"')?;
-    let rest = rest.strip_prefix(", ")?;
-    let (packed, rest) = match rest.strip_prefix("packed ") {
-        Some(r) => ("packed ", r),
-        None => ("", rest),
-    };
-    let elems_text = rest.strip_prefix('(')?.strip_suffix(')')?;
-    // 顶层逗号切开
-    let (mut elems, mut depth, mut quoted, mut start) = (Vec::new(), 0i32, false, 0);
-    for (i, c) in elems_text.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            _ if quoted => {}
-            '<' | '(' | '[' => depth += 1,
-            '>' | ')' | ']' => depth -= 1,
-            ',' if depth == 0 => {
-                elems.push(elems_text[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    elems.push(elems_text[start..].trim());
-    let incompatible = |e: &str| ["index", "tensor<", "memref<", "complex<", "tuple<", "none"].iter().any(|p| e.starts_with(p)) || (e.starts_with('!') && !e.starts_with("!llvm."));
-    if !elems.iter().any(|e| incompatible(e)) {
-        return None;
-    }
-    let me = format!("struct<\"{id}\">");
-    if !elems.iter().any(|e| *e == me) {
-        return None;
-    }
-    let out: Vec<String> = elems.iter().map(|e| if *e == me { format!("!llvm.{me}") } else { String::from(*e) }).collect();
-    Some(format!("<\"{id}\", {packed}({})>", out.join(", ")))
-}
-
-/// 空白按上游打印规整：连续空白并成一个空格，括号内侧与逗号前不留空格，逗号后恰好一个空格（`(i32,i32)` → `(i32, i32)`，
-/// 同上游 `LLVMStructType` 的打印；字符串字面量里不动）；本已规整时返回 `None`
-fn llvm_ws(name: &str, body: &str) -> Option<String> {
-    if !matches!(name, "llvm.struct" | "llvm.array" | "llvm.func" | "llvm.md_node") || !body.contains(['\n', '\t', '\r']) && !body.contains("  ") && !body.contains("( ") && !body.contains(" )") && !tight_comma(body) {
-        return None;
-    }
-    let mut out = String::with_capacity(body.len());
-    let mut quoted = false;
-    let mut pending = false;
-    let mut prev = '\0';
-    for c in body.chars() {
-        if quoted {
-            out.push(c);
-            if c == '"' && prev != '\\' {
-                quoted = false;
-            }
-            prev = c;
-            continue;
-        }
-        if c.is_whitespace() {
-            pending = true;
-            continue;
-        }
-        if pending && !matches!(out.chars().last(), Some('(' | '<' | '[' | ' ') | None) && !matches!(c, ')' | '>' | ']' | ',') {
-            out.push(' ');
-        }
-        pending = false;
-        if c == ',' {
-            out.push_str(", ");
-            prev = c;
-            continue;
-        }
-        if c == '"' {
-            quoted = true;
-        }
-        out.push(c);
-        prev = c;
-    }
-    (out != body).then_some(out)
-}
-
-/// 有后面紧跟非空白的逗号（不看字符串字面量里的）
-fn tight_comma(body: &str) -> bool {
-    let mut quoted = false;
-    let mut prev = '\0';
-    let mut it = body.chars().peekable();
-    while let Some(c) = it.next() {
-        if quoted {
-            quoted = !(c == '"' && prev != '\\');
-        } else if c == '"' {
-            quoted = true;
-        } else if c == ',' && it.peek().is_some_and(|n| !n.is_whitespace()) {
-            return true;
-        }
-        prev = c;
-    }
-    false
-}
-
-/// `!quant.uniform<..>` 的体按 MLIR `printUniformQuantizedType` / `printUniformQuantizedPerAxisType` 的写法：存储类型的上下界
-/// 是缺省范围时省掉；scale 同浮点属性的写法；零点为 0 时省掉；逐轴参数用 `,` 分隔。写法不认识
-/// （如分块量化）或已经规范时为 `None`
-fn quant_uniform_body(name: &str, body: &str) -> Option<String> {
-    if name != "quant.uniform" {
-        return None;
-    }
-    let inner = body.strip_prefix('<')?.strip_suffix('>')?.trim();
-    let (head, params) = split_top(inner)?;
-    // 存储类型（可带 `<min:max>`）
-    let sname_end = head.find(|c| c == ':' || c == '<')?;
-    let (storage, mut rest) = head.split_at(sname_end);
-    let signed = storage.starts_with('i');
-    let width: u32 = storage.get(1..)?.parse().ok()?;
-    if !(storage.starts_with('i') || storage.starts_with('u')) || width == 0 || width > 64 {
-        return None;
-    }
-    let mut storage = String::from(storage);
-    if let Some(r) = rest.strip_prefix('<') {
-        let (bounds, after) = r.split_once('>')?;
-        let (lo, hi) = bounds.split_once(':')?;
-        let (lo, hi): (i128, i128) = (lo.trim().parse().ok()?, hi.trim().parse().ok()?);
-        let (dlo, dhi) = if signed { (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1) } else { (0, (1i128 << width) - 1) };
-        if (lo, hi) != (dlo, dhi) {
-            storage = format!("{storage}<{lo}:{hi}>");
-        }
-        rest = after;
-    }
-    let rest = rest.strip_prefix(':')?.trim();
-    let params = params.trim();
-    let out = if let Some((expressed, blocks)) = rest.split_once(":{") {
-        // sub-channel：`{维:块大小, ..}` 与嵌套的参数表（上游 `UniformQuantizedSubChannelType` 的打印用 `, ` 分隔）
-        let blocks = blocks.strip_suffix('}')?;
-        let blocks = blocks
-            .split(',')
-            .map(|b| b.split_once(':').and_then(|(d, k)| Some(format!("{}:{}", d.trim().parse::<i64>().ok()?, k.trim().parse::<i64>().ok()?))))
-            .collect::<Option<Vec<_>>>()?;
-        format!("<{storage}:{}:{{{}}}, {}>", expressed.trim(), blocks.join(", "), quant_nested(params)?)
-    } else if let Some(list) = params.strip_prefix('{') {
-        let list = list.strip_suffix('}')?;
-        if list.contains('{') {
-            return None;
-        }
-        let (expressed, axis) = rest.rsplit_once(':')?;
-        let axis: i64 = axis.trim().parse().ok()?;
-        let ps = list.split(',').map(quant_param).collect::<Option<Vec<_>>>()?;
-        format!("<{storage}:{}:{axis}, {{{}}}>", expressed.trim(), ps.join(","))
-    } else {
-        format!("<{storage}:{rest}, {}>", quant_param(params)?)
-    };
-    (out != body).then_some(out)
-}
-
-/// sub-channel 的嵌套参数表：各层用 `, ` 分隔，叶子按 [`quant_param`] 规整
-fn quant_nested(s: &str) -> Option<String> {
-    let s = s.trim();
-    let Some(inner) = s.strip_prefix('{') else { return quant_param(s) };
-    let mut rest = inner.strip_suffix('}')?;
-    let mut parts = Vec::new();
-    while let Some((a, b)) = split_top(rest) {
-        parts.push(quant_nested(a)?);
-        rest = b;
-    }
-    parts.push(quant_nested(rest)?);
-    Some(format!("{{{}}}", parts.join(", ")))
-}
-
-/// 量化参数 `scale[:zero_point]`
-fn quant_param(p: &str) -> Option<String> {
-    let (scale, zp) = match p.trim().split_once(':') {
-        Some((s, z)) => (s.trim(), z.trim().parse::<i64>().ok()?),
-        None => (p.trim(), 0),
-    };
-    scale.parse::<f64>().ok()?;
-    let s = float_text(scale)?;
-    Some(if zp == 0 { s } else { format!("{s}:{zp}") })
-}
-
-/// scale 的写法：同 MLIR `AsmPrinter::printFloat`（与 f64 浮点属性一样：6 位有效数字能还原时写 `5.000000e-01`，否则写全精度）
-fn float_text(lit: &str) -> Option<String> {
-    ApFloat::parse(FloatKind::F64, lit).map(ApFloat::print)
-}
-
-/// `s` 开头的字符串字面量（含引号）的长度
-pub(crate) fn string_len(s: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    if b.first() != Some(&b'"') {
-        return None;
-    }
-    let mut i = 1;
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 2,
-            b'"' => return Some(i + 1),
-            _ => i += 1,
-        }
-    }
-    None
-}
-
-/// `s` 中第一个不在括号、引号里的 `sep` 的位置
-pub(crate) fn top_level(s: &str, sep: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    let (mut depth, mut i) = (0i32, 0);
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                i += string_len(&s[i..]).unwrap_or(b.len() - i);
-                continue;
-            }
-            b'(' | b'[' | b'{' | b'<' => depth += 1,
-            b')' | b']' | b'}' | b'>' => depth -= 1,
-            _ if depth == 0 && b[i..].starts_with(sep.as_bytes()) => return Some(i),
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-/// 按最外层第一个 `,` 分成两段（括号、引号里的不算）
-pub(crate) fn split_top(s: &str) -> Option<(&str, &str)> {
-    let i = top_level(s, ",")?;
-    Some((&s[..i], &s[i + 1..]))
-}
-
-/// MLIR 的 bare-id：`[A-Za-z_][A-Za-z0-9_$.]*`
-pub(crate) fn is_bare_id(s: &str) -> bool {
-    let mut b = s.bytes();
-    b.next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') && b.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.'))
 }
 
 #[cfg(test)]
@@ -1971,7 +1698,7 @@ mod sigil_tests {
         let cases = ["", "#", "#a = 1\n", "\n#a\n!b\n", "x#y\n\n!t = i32\nfunc {\n  %0 = a #b !c\n}\n#loc = loc(1)\n!", "0123456\n#7\n01234567\n!\n#\n\n\n#", "abcdefgh\n#", "ab!\n!\n#\n#x#\n"];
         for src in cases {
             let want: alloc::vec::Vec<usize> = src.match_indices('\n').map(|(i, _)| i + 1).filter(|&i| matches!(src.as_bytes().get(i), Some(b'#' | b'!'))).collect();
-            assert_eq!(super::sigil_lines(src), want, "{src:?}");
+            assert_eq!(super::Cursor::sigil_lines(src), want, "{src:?}");
         }
     }
 }

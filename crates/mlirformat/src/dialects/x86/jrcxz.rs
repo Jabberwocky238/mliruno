@@ -11,7 +11,7 @@ use super::jump::{Form, JumpInsn, Kind};
 #[allow(unused_imports)]
 use super::reg::{Gpr, Size};
 use super::sdm;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// JRCXZ：rcx 为 0 时跳转（64 位模式）
 #[mlir::op(
@@ -60,18 +60,19 @@ impl JumpInsn for Jrcxz {
     }
 }
 
+const TABLE: sdm::Table = mlir::x86_table!("x86.jrcxz", "E3 cb (D)");
+
 impl MCPrint for Jrcxz {
     fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        sdm::write_mc(&self.jump_args(ssa)?, out)
+        sdm::write_mc(&TABLE, &self.jump_args(ssa)?, out)
     }
 }
 
 impl<'a> MCParse<'a> for Jrcxz {
-    const MATCH: &'static [(u64, u64)] = &[];
-    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.jrcxz", "E3 cb (D)", None));
+    const MATCH: &'static [(u64, u64)] = TABLE.patterns;
 
     fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        let d = sdm::read_mc(p)?;
+        let d = sdm::read_mc(&TABLE, p)?;
         Self::jump_from_sdm(d, ssa, p)
     }
 }

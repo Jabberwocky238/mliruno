@@ -12,12 +12,12 @@ use mlircontext::{Attr, AttrData, Context, Dim, FloatKind, Interners, OpId, Shap
 
 use super::common::{dialect_word, element_type, is_raw_byte, llvm_nested_type};
 use super::AtomicOrdering;
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::{Body, Cases, Const, Constraint, ContextConstraint, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, Printer, StructParams, TypeConstraint, VerifyMsg};
 
 /// `!llvm.<名字>` 类型的名字
 fn llvm_name(itn: &Interners, ty: Ty) -> Option<&str> {
-    dialect_type(itn, ty)?.strip_prefix("llvm.")
+    Body::name_ty(itn, ty)?.strip_prefix("llvm.")
 }
 
 /// `Token`（CommonTypeConstraints.td）：`!llvm.token` / builtin token
@@ -147,7 +147,7 @@ impl Constraint<(Ty, Ty)> for Bitcast {
     fn check(itn: &Interners, (arg, res): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let a = arg;
         let (se, de) = (elem_of(itn, a), elem_of(itn, res));
-        let byte = |t: Ty| dialect_type(itn, t) == Some("llvm.byte");
+        let byte = |t: Ty| Body::name_ty(itn, t) == Some("llvm.byte");
         if byte(se) || byte(de) {
             return Ok(());
         }
@@ -176,7 +176,7 @@ pub struct Sincos;
 impl Constraint<(Ty, Ty)> for Sincos {
     fn check(itn: &Interners, (val, res): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let t = val;
-        let fields = (dialect_type(itn, res) == Some("llvm.struct")).then_some(()).and_then(|()| Some([element_type(itn, res, &[0])?, element_type(itn, res, &[1])?]));
+        let fields = (Body::name_ty(itn, res) == Some("llvm.struct")).then_some(()).and_then(|()| Some([element_type(itn, res, &[0])?, element_type(itn, res, &[1])?]));
         let two = element_type(itn, res, &[2]).is_none();
         match fields {
             Some([a, b]) if two && a == t && b == t => Ok(()),
@@ -285,7 +285,7 @@ impl ContextConstraint<(&Vec<ValueId>,)> for Return {
         let Some(f) = ssa.op(op).ancestors().find_map(|o| ssa.op(o).get::<super::LLVMFuncOp>()) else { return Ok(()) };
         let AttrData::Type(ft) = itn.attr_data(f.function_type) else { return Ok(()) };
         let Some(ret) = func_result(itn, *ft) else { return Ok(()) };
-        let void = dialect_type(itn, ret) == Some("llvm.void");
+        let void = Body::name_ty(itn, ret) == Some("llvm.void");
         match (void, arg.first()) {
             (true, None) => Ok(()),
             (true, Some(_)) => Err(String::from("expected no operands").into()),
@@ -321,7 +321,7 @@ impl Constraint<(Ty, &Attr, Ty)> for ExtractValue {
         let c = container;
         let mut t = c;
         for idx in Const::ints_of(itn, *position).unwrap_or_default() {
-            let aggregate = matches!(dialect_type(itn, t), Some("llvm.array" | "llvm.struct"));
+            let aggregate = matches!(Body::name_ty(itn, t), Some("llvm.array" | "llvm.struct"));
             t = match element_type(itn, t, &[idx]) {
                 Some(x) => x,
                 None if aggregate => return Err(format!("position out of bounds: {idx}").into()),
@@ -352,7 +352,7 @@ impl Constraint<(&[Ty], &Attr, &Attr, &Option<Attr>)> for Gep {
         let AttrData::Type(elem) = itn.attr_data(*elem) else { return Ok(()) };
         let mut t = *elem;
         for (pos, &k) in raw.iter().enumerate().skip(1) {
-            t = match dialect_type(itn, t) {
+            t = match Body::name_ty(itn, t) {
                 Some("llvm.struct") => {
                     if k == DYNAMIC_INDEX {
                         return Err(format!("expected index {pos} indexing a struct to be constant").into());
@@ -533,7 +533,7 @@ impl ContextConstraint<(&Vec<ValueId>, &bool)> for Landingpad {
             return Err(VerifyMsg::plain("landingpad instruction expects at least one clause or cleanup attribute"));
         }
         for (i, &v) in operands.iter().enumerate() {
-            if dialect_type(ssa.cfg().interners(), ssa.value(v).ty()) == Some("llvm.array") {
+            if Body::name_ty(ssa.cfg().interners(), ssa.value(v).ty()) == Some("llvm.array") {
                 continue;
             }
             let def = ssa.value(v).defining_op();
@@ -600,7 +600,7 @@ pub struct Constant;
 impl Constraint<(&Attr, Ty)> for Constant {
     fn check(itn: &Interners, (value, ty): (&Attr, Ty)) -> Result<(), crate::VerifyMsg> {
         let value = itn.attr_data(*value);
-        let name = dialect_type(itn, ty);
+        let name = Body::name_ty(itn, ty);
         if let AttrData::Str { text, .. } = value {
             let text = itn.sym_str(*text);
             // 含不合法 UTF-8 字节的不核对长度
@@ -674,7 +674,7 @@ fn elements_constant(itn: &Interners, kind: &str, body: &str, at: Ty, ty: Ty, ex
         (Shaped::count_of(ty, itn), Shaped::elem_of(ty, itn))
     } else {
         let (mut n, mut t) = (Some(1usize), ty);
-        while dialect_type(itn, t) == Some("llvm.array") {
+        while Body::name_ty(itn, t) == Some("llvm.array") {
             let mut k = 0usize;
             while element_type(itn, t, &[i64::try_from(k).unwrap_or(i64::MAX)]).is_some() {
                 k += 1;
@@ -733,7 +733,7 @@ impl ContextConstraint<(Ty,)> for PtrToAddr {
 
 /// `#llvm.blockaddress<function = @f, tag = <id = n>>` 里的函数名与标签号
 fn block_addr(itn: &Interners, a: Attr) -> Option<(&str, &str)> {
-    let f = crate::parse_attr(itn, a.struct_param(itn, "function")?).ok()?;
+    let f = crate::Cursor::parse_attr(itn, a.struct_param(itn, "function")?).ok()?;
     let AttrData::SymbolRef(path) = itn.attr_data(f) else { return None };
     let [f] = **path else { return None };
     let id = a.struct_nested_param(itn, "tag", "id")?;

@@ -969,7 +969,7 @@ impl Layout {
         // 最大指数处不是普通数：只有全一是 NaN 的格式例外
         let special = self.mode == Mode::Ieee && e == emax;
         let mag = if self.mode == Mode::E8M0 {
-            if e == emax { f64::NAN } else { libm_exp2(e - self.bias()) }
+            if e == emax { f64::NAN } else { Layout::exp2(e - self.bias()) }
         } else if self.mode == Mode::Fnuz && bits == 1 << (self.exp + self.mant) {
             return f64::NAN;
         } else if special && self.nan_only && m == (1 << self.mant) - 1 {
@@ -977,19 +977,21 @@ impl Layout {
         } else if special && !self.nan_only {
             if m == 0 { f64::INFINITY } else { f64::from_bits(0x7ff8_0000_0000_0000 | (m << (52 - self.mant))) }
         } else if e == 0 {
-            m as f64 * libm_exp2(1 - self.bias() - self.mant as i32)
+            m as f64 * Layout::exp2(1 - self.bias() - self.mant as i32)
         } else {
-            (m | (1 << self.mant)) as f64 * libm_exp2(e - self.bias() - self.mant as i32)
+            (m | (1 << self.mant)) as f64 * Layout::exp2(e - self.bias() - self.mant as i32)
         };
         if sign == 1 { -mag } else { mag }
     }
 }
 
-fn libm_exp2(e: i32) -> f64 {
-    if e >= -1022 {
-        f64::from_bits(((e + 1023) as u64) << 52)
-    } else {
-        f64::from_bits(1u64 << (52 + e + 1022))
+impl Layout {
+    fn exp2(e: i32) -> f64 {
+        if e >= -1022 {
+            f64::from_bits(((e + 1023) as u64) << 52)
+        } else {
+            f64::from_bits(1u64 << (52 + e + 1022))
+        }
     }
 }
 
@@ -1470,8 +1472,8 @@ impl WideFloat {
             if sig >> (Self::F64_FRACTION + 1) != 0 {
                 return None;
             }
-            let x = sig as f64 * libm_exp2_wide(exp)?;
-            if (x / libm_exp2_wide(exp)?) as u128 != sig {
+            let x = sig as f64 * WideFloat::exp2(exp)?;
+            if (x / WideFloat::exp2(exp)?) as u128 != sig {
                 return None;
             }
             x
@@ -1560,10 +1562,12 @@ impl WideFloat {
     }
 }
 
-fn libm_exp2_wide(e: i32) -> Option<f64> {
-    const MIN: i32 = -1074;
-    const MAX: i32 = 1023;
-    (MIN..=MAX).contains(&e).then(|| libm_exp2(e))
+impl WideFloat {
+    fn exp2(e: i32) -> Option<f64> {
+        const MIN: i32 = -1074;
+        const MAX: i32 = 1023;
+        (MIN..=MAX).contains(&e).then(|| Layout::exp2(e))
+    }
 }
 
 impl ApFloat {

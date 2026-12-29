@@ -1,34 +1,23 @@
-//! 机器方言（aarch64、riscv …）的字段类型（SPEC 6.8.1）：寄存器 [`Reg`]、整数与限定范围的立即数，汇编、机器码共用。
+//! 寄存器（SPEC 6.7、6.8.1）：寄存器类型 [`Reg`]、整段读入时的寄存器状态 [`Flow`]、调用约定 [`ABI`]。
 //!
-//! 寄存器放在值的类型上（SPEC 6.7），op 结构体里的寄存器结果字段就是它，就地与类型句柄互转。非寄存器操作数的读写接口在
-//! 各自的模式里：汇编 [`AsmValue`]、机器码 [`McBits`]。
+//! 寄存器放在值的类型上，op 结构体里的寄存器结果字段就是它，就地与类型句柄互转。
 //!
-//! 限定范围的立即数字段类型：机器 op 的 `asmfmt` / `mcfmt` 与 IR 读入时都查范围。
-//!
-//! 各类型给出 `new`（不在范围里为 `None`）、`bad`（报错的话）与机器码的编法 [`McBits`]，汇编与 IR 的读写共用 [`ranged`]。
-//!
-//! 汇编 / 机器码整段读入共用的控制流状态（SPEC 6.9）：
-//! 当前块、"寄存器单元 → 当前值"、各块的 live-in 块参数与末尾状态；读完后做不动点传播，
+//! 整段读入（SPEC 6.9）时记着当前块、"寄存器单元 → 当前值"、各块的 live-in 块参数与末尾状态；读完后做不动点传播，
 //! 把各条边上目标块参数对应的值填进跳转 op 的 successor operand。
 //!
-//! 调用约定：实参、返回值放在哪。[`ABI`] 是通用接口；各标准约定是实现它的结构体，放在所属目标的方言里（riscv 的
-//! `RiscvPsabi`、aarch64 的 `Aapcs64` / `DarwinArm64`、x86 的 `SysV64`）。
-//!
-//! 只回答位置，不生成 IR：值先按寄存器类拆成部分（[`AbiClass`]，两倍寄存器宽的整数是两个部分），约定给每个部分一个
-//! 位置（[`AbiLoc`]）。寄存器用硬件编号（riscv 的 `a0` 是 10、x86-64 的 `rdi` 是 7、aarch64 的 `x0` 是 0），由各目标
-//! 换成自己的寄存器类型。
-//!
-//! x86 SDM 形式 op 的编码表：注册表、各游标 / 打印器都带着它，但只有 x86 方言会登记。
-//! 没开 `dialect-x86` 时换成造不出来的空类型，公共部分照旧编译。
+//! 调用约定只回答实参、返回值放在哪，不生成 IR；各标准约定是实现 [`ABI`] 的结构体，放在所属目标的方言里（riscv 的
+//! `RiscvPsabi`、aarch64 的 `Aapcs64` / `DarwinArm64`、x86 的 `SysV64`）。值先按寄存器类拆成部分（[`AbiClass`]，两倍寄存器宽的
+//! 整数是两个部分），约定给每个部分一个位置（[`AbiLoc`]）。寄存器用硬件编号（riscv 的 `a0` 是 10、x86-64 的 `rdi` 是 7、
+//! aarch64 的 `x0` 是 0），由各目标换成自己的寄存器类型。
 
-use alloc::format;
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, Attr, AttrData, BlockId, Interners, OpId, Operation, Part, RegionId, Slot, StaticSingleAssignment, Traits, Ty, ValueId};
+use mlircontext::{At, BlockId, Interners, OpId, Operation, Part, RegionId, StaticSingleAssignment, Traits, Ty, ValueId};
 
-use crate::{ApInt, AsmCursor, AsmValue, Cursor, Dialects, McBits, ParseError, PrintError, Printer, PropValue};
+use crate::{Dialects, ParseError, PrintError, Printer};
 
 /// 寄存器类型：`!aarch64.x<5>`、`!riscv.x<10>` 这类值类型在 Rust 里的样子。
 pub trait Reg: Sized + Copy + Default {
@@ -83,244 +72,6 @@ pub trait ImpliesReg {
 impl ImpliesReg for bool {
     fn implies_reg(&self) -> bool {
         *self
-    }
-}
-
-macro_rules! int_value {
-    ($($t:ty => $signed:expr),*) => {$(
-        impl AsmValue for $t {
-            fn asm_print(&self) -> Result<String, PrintError> {
-                Ok(format!("{self}"))
-            }
-
-            fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-                let v = p.int()?;
-                <$t>::try_from(v).or_else(|_| p.err(format!("{v} 超出 {} 的范围", stringify!($t))))
-            }
-        }
-
-        impl McBits for $t {
-            const SIGNED: bool = $signed;
-
-            fn to_bits(&self) -> Option<i64> {
-                Some(*self as i64)
-            }
-
-            fn from_bits(v: i64) -> Option<Self> {
-                Some(v as $t)
-            }
-        }
-
-        impl PropValue for $t {
-            fn from_attr(itn: &Interners, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
-                let Some(a) = a else { return Ok(0) };
-                if !matches!(itn.attr_data(a), AttrData::Int { .. } | AttrData::WideInt { .. }) {
-                    return Err(());
-                }
-                // 按自带类型（不带类型时按 i64）读，再按本类型的符号取值
-                let i = ApInt::own(itn, a).or_else(|| ApInt::of_attr(itn, a, Ty::I64)).ok_or(())?;
-                <$t>::try_from(if $signed { i.signed() } else { i.unsigned() as i128 }).map_err(|_| ())
-            }
-
-            fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
-                // 带上类型（缺省 i64，同读入不带类型的数）：打印后再读回来是同一个属性
-                Some(itn.attr(AttrData::int(*self as i128, Some(spec.int_type(itn).unwrap_or(Ty::I64)))))
-            }
-
-            fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
-                let neg = p.eat("-");
-                let v: i128 = p.number()?;
-                let v = if neg { -v } else { v };
-                <$t>::try_from(v).or_else(|_| p.err(format!("{v} 超出 {} 的范围", stringify!($t))))
-            }
-
-            fn print(&self, _: &Interners, _: &Slot) -> String {
-                format!("{self}")
-            }
-
-            fn present(&self, _: &Interners, _: &Slot) -> bool {
-                *self != 0
-            }
-
-            fn absent(_: &Interners, _: &Slot) -> Self {
-                0
-            }
-
-            fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
-                p.ws();
-                p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-')
-            }
-        }
-    )*};
-}
-
-int_value!(u8 => false, u16 => false, u32 => false, u64 => false, i8 => true, i16 => true, i32 => true, i64 => true);
-
-// ---- 限定范围的立即数字段类型 ----
-
-/// `ranged!([常量参数] 类型, 里面的整数类型, 可选组缺席时的值)`：汇编与 IR 的读写，读入时经 `new` 查范围
-macro_rules! ranged {
-    ([$($g:tt)*] $t:ty, $int:ty, $absent:literal) => {
-        impl<$($g)*> AsmValue for $t {
-            fn asm_print(&self) -> Result<String, PrintError> {
-                self.0.asm_print()
-            }
-
-            fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-                let v = p.int()?;
-                i64::try_from(v).ok().and_then(Self::new).map_or_else(|| p.err(Self::bad(v)), Ok)
-            }
-        }
-
-        impl<$($g)*> PropValue for $t {
-            fn from_attr(itn: &Interners, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
-                Self::new(<$int as PropValue>::from_attr(itn, a, spec)?.into()).ok_or(())
-            }
-
-            fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
-                self.0.to_attr(itn, spec)
-            }
-
-            fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
-                let v = <$int as PropValue>::parse(p, spec)?;
-                Self::new(v.into()).map_or_else(|| p.err(Self::bad(v.into())), Ok)
-            }
-
-            fn print(&self, itn: &Interners, spec: &Slot) -> String {
-                self.0.print(itn, spec)
-            }
-
-            fn present(&self, itn: &Interners, spec: &Slot) -> bool {
-                self.0.present(itn, spec)
-            }
-
-            fn absent(_: &Interners, _: &Slot) -> Self {
-                Self($absent)
-            }
-
-            fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
-                <$int as PropValue>::ahead(p, spec)
-            }
-        }
-    };
-}
-
-/// `LO..=HI` 里 `STEP` 的倍数；`NZ`：不能为 0（为 0 的编码是保留或提示）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ImmIn<const LO: i64, const HI: i64, const STEP: i64 = 1, const NZ: bool = false>(pub i64);
-
-ranged!([const LO: i64, const HI: i64, const STEP: i64, const NZ: bool] ImmIn<LO, HI, STEP, NZ>, i64, 0);
-
-impl<const LO: i64, const HI: i64, const STEP: i64, const NZ: bool> ImmIn<LO, HI, STEP, NZ> {
-    /// 不在范围里则 `None`
-    pub fn new(v: i64) -> Option<Self> {
-        ((LO..=HI).contains(&v) && v % STEP == 0 && !(NZ && v == 0)).then_some(Self(v))
-    }
-
-    fn bad(v: i128) -> String {
-        format!("{v} 不是 {LO}..={HI} 里 {STEP} 的{}倍数", if NZ { "非零" } else { "" })
-    }
-}
-
-impl<const LO: i64, const HI: i64, const STEP: i64, const NZ: bool> McBits for ImmIn<LO, HI, STEP, NZ> {
-    const SIGNED: bool = LO < 0;
-
-    fn to_bits(&self) -> Option<i64> {
-        Self::new(self.0).map(|v| v.0)
-    }
-
-    fn from_bits(v: i64) -> Option<Self> {
-        Self::new(v)
-    }
-}
-
-/// `N` 位无符号立即数
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct UImm<const N: u32>(pub u32);
-
-ranged!([const N: u32] UImm<N>, u32, 0);
-
-impl<const N: u32> UImm<N> {
-    fn new(v: i64) -> Option<Self> {
-        (0..1i64 << N).contains(&v).then_some(Self(v as u32))
-    }
-
-    fn bad(v: i128) -> String {
-        format!("{v} 超出 {N} 位无符号数的范围")
-    }
-}
-
-impl<const N: u32> McBits for UImm<N> {
-    const SIGNED: bool = false;
-
-    fn to_bits(&self) -> Option<i64> {
-        Some(i64::from(self.0))
-    }
-
-    fn from_bits(v: i64) -> Option<Self> {
-        Some(Self(v as u32))
-    }
-}
-
-/// 右移的移位量 `1..=L`（`L` 为道宽）：编码成 `L - n`（NEON 移位立即数 `immh:immb = 2L - n` 的低位，高位是道宽的前缀，在 op 上）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RShift<const L: u32>(pub u32);
-
-ranged!([const L: u32] RShift<L>, u32, 1);
-
-impl<const L: u32> RShift<L> {
-    fn new(v: i64) -> Option<Self> {
-        (1..=i64::from(L)).contains(&v).then_some(Self(v as u32))
-    }
-
-    fn bad(v: i128) -> String {
-        format!("{v} 不在 1..={L} 里")
-    }
-}
-
-impl<const L: u32> McBits for RShift<L> {
-    const SIGNED: bool = false;
-
-    fn to_bits(&self) -> Option<i64> {
-        Self::new(self.0.into()).map(|n| i64::from(L - n.0))
-    }
-
-    fn from_bits(v: i64) -> Option<Self> {
-        Self::new(i64::from(L) - v)
-    }
-}
-
-/// 成对存取的字节偏移：编码成按 `S` 字节缩放的 7 位有符号数（`ldp q, q, [x, #imm]` 的 `imm7 × 16`），即 `S` 的倍数、
-/// `-64 * S..=63 * S`
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PairOff<const S: i64>(pub i64);
-
-ranged!([const S: i64] PairOff<S>, i64, 0);
-
-impl<const S: i64> PairOff<S> {
-    /// 放得进编码
-    pub fn fits(v: i64) -> bool {
-        v % S == 0 && (-64..=63).contains(&(v / S))
-    }
-
-    fn new(v: i64) -> Option<Self> {
-        Self::fits(v).then_some(Self(v))
-    }
-
-    fn bad(v: i128) -> String {
-        format!("{v} 不是 {S} 的倍数或不在 {}..={} 里", -64 * S, 63 * S)
-    }
-}
-
-impl<const S: i64> McBits for PairOff<S> {
-    const SIGNED: bool = true;
-
-    fn to_bits(&self) -> Option<i64> {
-        Self::new(self.0).map(|v| v.0 / S)
-    }
-
-    fn from_bits(v: i64) -> Option<Self> {
-        Self::new(v * S)
     }
 }
 
@@ -484,24 +235,13 @@ impl Flow {
     }
 }
 
-/// 汇编、机器码两种游标共有的方法：机器模式、x86 编码表、寄存器状态
+/// 汇编、机器码两种游标共有的方法：机器模式、寄存器状态
 macro_rules! flow_cursor {
     ($t:ident) => {
         impl $t<'_> {
             /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
             pub fn mode(&self) -> u32 {
                 self.mode
-            }
-
-            /// 当前 op 的 x86 编码表
-            #[cfg(feature = "dialect-x86")]
-            pub(crate) fn sdm(&self) -> Option<alloc::sync::Arc<$crate::machine::SdmTable>> {
-                self.sdm.clone()
-            }
-
-            /// 设当前 op 的 x86 编码表（分派时；单测取注册的表设上）
-            pub(crate) fn set_sdm(&mut self, t: Option<alloc::sync::Arc<$crate::machine::SdmTable>>) {
-                self.sdm = t;
             }
 
             pub fn pos(&self) -> usize {
@@ -605,42 +345,5 @@ impl AbiArgs {
     pub fn push_stack(&mut self, size: i64, align: i64) -> i64 {
         self.stack = (self.stack + align - 1) / align * align + size;
         self.stack - size
-    }
-}
-
-// ---- x86 SDM 形式 op 的编码表 ----
-
-#[cfg(feature = "dialect-x86")]
-pub use crate::dialects::x86::SdmSrc;
-#[cfg(feature = "dialect-x86")]
-pub(crate) use crate::dialects::x86::SdmTable;
-
-#[cfg(not(feature = "dialect-x86"))]
-pub use absent::SdmSrc;
-#[cfg(not(feature = "dialect-x86"))]
-pub(crate) use absent::SdmTable;
-
-#[cfg(not(feature = "dialect-x86"))]
-mod absent {
-    use alloc::string::String;
-    use alloc::vec::Vec;
-
-    /// 造不出来（`never` 没有值）；字段同 x86 方言的编码表里注册表读的那两项
-    #[derive(Debug)]
-    pub(crate) struct SdmTable {
-        pub(crate) mnemonics: Vec<String>,
-        pub(crate) patterns: Vec<(u64, u64)>,
-        #[allow(dead_code)]
-        never: core::convert::Infallible,
-    }
-
-    /// 造不出来
-    #[derive(Debug, Clone, Copy)]
-    pub enum SdmSrc {}
-
-    impl SdmSrc {
-        pub(crate) fn parse(&self) -> Result<SdmTable, String> {
-            match *self {}
-        }
     }
 }

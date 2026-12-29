@@ -104,126 +104,128 @@ pub(crate) struct Args {
     pub attrs: Vec<Vec<(Sym, Attr)>>,
 }
 
-/// `(%arg0: t {attrs}, ..)` 或 `(t {attrs}, ..)`
-pub(crate) fn parse_args(p: &mut Cursor<'_, '_>) -> Result<Args, ParseError> {
-    parse_args_variadic(p, false).map(|(a, _)| a)
-}
+impl Args {
+    /// `(%arg0: t {attrs}, ..)` 或 `(t {attrs}, ..)`
+    pub(crate) fn parse(p: &mut Cursor<'_, '_>) -> Result<Args, ParseError> {
+        Args::parse_variadic(p, false).map(|(a, _)| a)
+    }
 
-/// 同 [`parse_args`]，`allow_variadic` 时末尾可以写 `...`（`llvm.func`）：返回参数与是否变参
-pub(crate) fn parse_args_variadic(p: &mut Cursor<'_, '_>, allow_variadic: bool) -> Result<(Args, bool), ParseError> {
-    let mut a = Args { named: Vec::new(), types: Vec::new(), attrs: Vec::new() };
-    let mut variadic = false;
-    p.expect("(")?;
-    if p.eat(")") {
-        return Ok((a, variadic));
+    /// 同 [`Args::parse`]，`allow_variadic` 时末尾可以写 `...`（`llvm.func`）：返回参数与是否变参
+    pub(crate) fn parse_variadic(p: &mut Cursor<'_, '_>, allow_variadic: bool) -> Result<(Args, bool), ParseError> {
+        let mut a = Args { named: Vec::new(), types: Vec::new(), attrs: Vec::new() };
+        let mut variadic = false;
+        p.expect("(")?;
+        if p.eat(")") {
+            return Ok((a, variadic));
+        }
+        loop {
+            p.ws();
+            if allow_variadic && p.eat("...") {
+                variadic = true;
+                break;
+            }
+            if p.peek() == Some(b'%') {
+                let name = p.value_name()?;
+                p.expect(":")?;
+                let ty = p.ty()?;
+                let attrs = p.opt_dict()?;
+                let loc = p.opt_loc()?;
+                a.types.push(ty);
+                a.named.push((name, ty, loc));
+                a.attrs.push(attrs);
+            } else {
+                a.types.push(p.ty()?);
+                a.attrs.push(p.opt_dict()?);
+            }
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect(")")?;
+        Ok((a, variadic))
     }
-    loop {
-        p.ws();
-        if allow_variadic && p.eat("...") {
-            variadic = true;
-            break;
-        }
-        if p.peek() == Some(b'%') {
-            let name = p.value_name()?;
-            p.expect(":")?;
-            let ty = p.ty()?;
-            let attrs = p.opt_dict()?;
-            let loc = p.opt_loc()?;
-            a.types.push(ty);
-            a.named.push((name, ty, loc));
-            a.attrs.push(attrs);
-        } else {
-            a.types.push(p.ty()?);
-            a.attrs.push(p.opt_dict()?);
-        }
-        if !p.eat(",") {
-            break;
-        }
-    }
-    p.expect(")")?;
-    Ok((a, variadic))
-}
 
-/// `-> t` / `-> (t {attrs}, ..)`；没有 `->` 时没有结果
-pub(crate) fn parse_results(p: &mut Cursor<'_, '_>) -> Result<(Vec<Ty>, Vec<Vec<(Sym, Attr)>>), ParseError> {
-    let (mut types, mut attrs) = (Vec::new(), Vec::new());
-    if !p.eat("->") {
-        return Ok((types, attrs));
-    }
-    if p.eat("(") {
-        if !p.eat(")") {
-            loop {
-                types.push(p.ty()?);
-                attrs.push(p.opt_dict()?);
-                if !p.eat(",") {
-                    break;
+    /// `-> t` / `-> (t {attrs}, ..)`；没有 `->` 时没有结果
+    pub(crate) fn parse_results(p: &mut Cursor<'_, '_>) -> Result<(Vec<Ty>, Vec<Vec<(Sym, Attr)>>), ParseError> {
+        let (mut types, mut attrs) = (Vec::new(), Vec::new());
+        if !p.eat("->") {
+            return Ok((types, attrs));
+        }
+        if p.eat("(") {
+            if !p.eat(")") {
+                loop {
+                    types.push(p.ty()?);
+                    attrs.push(p.opt_dict()?);
+                    if !p.eat(",") {
+                        break;
+                    }
                 }
+                p.expect(")")?;
             }
-            p.expect(")")?;
+        } else {
+            types.push(p.ty()?);
+            attrs.push(Vec::new());
         }
-    } else {
-        types.push(p.ty()?);
-        attrs.push(Vec::new());
+        Ok((types, attrs))
     }
-    Ok((types, attrs))
-}
 
-/// 每个参数 / 结果的属性字典：全为空时为 `None`，否则 `[{..}, {}, ..]`
-pub(crate) fn per_value(itn: &Interners, dicts: Vec<Vec<(Sym, Attr)>>) -> Option<Attr> {
-    if dicts.iter().all(Vec::is_empty) {
-        return None;
+    /// 每个参数 / 结果的属性字典：全为空时为 `None`，否则 `[{..}, {}, ..]`
+    pub(crate) fn per_value(itn: &Interners, dicts: Vec<Vec<(Sym, Attr)>>) -> Option<Attr> {
+        if dicts.iter().all(Vec::is_empty) {
+            return None;
+        }
+        Some(itn.attr(AttrData::Array(dicts.into_iter().map(|d| itn.attr(AttrData::Dict(d.into()))).collect())))
     }
-    Some(itn.attr(AttrData::Array(dicts.into_iter().map(|d| itn.attr(AttrData::Dict(d.into()))).collect())))
-}
 
-/// [`per_value`] 的第 `i` 个字典（没有为空）
-pub(crate) fn dict_at<'t>(itn: &'t Interners, a: &Option<Attr>, i: usize) -> &'t [(Sym, Attr)] {
-    match a.map(|a| itn.attr_data(a)) {
-        Some(AttrData::Array(xs)) => match xs.get(i).map(|&x| itn.attr_data(x)) {
-            Some(AttrData::Dict(d)) => d,
+    /// [`Args::per_value`] 的第 `i` 个字典（没有为空）
+    pub(crate) fn dict_at<'t>(itn: &'t Interners, a: &Option<Attr>, i: usize) -> &'t [(Sym, Attr)] {
+        match a.map(|a| itn.attr_data(a)) {
+            Some(AttrData::Array(xs)) => match xs.get(i).map(|&x| itn.attr_data(x)) {
+                Some(AttrData::Dict(d)) => d,
+                _ => &[],
+            },
             _ => &[],
-        },
-        _ => &[],
+        }
     }
-}
 
-/// ` {a = 1}`，空字典为空串
-pub(crate) fn dict_text(itn: &Interners, d: &[(Sym, Attr)]) -> String {
-    if d.is_empty() {
-        return String::new();
+    /// ` {a = 1}`，空字典为空串
+    pub(crate) fn dict_text(itn: &Interners, d: &[(Sym, Attr)]) -> String {
+        if d.is_empty() {
+            return String::new();
+        }
+        let parts: Vec<String> = d.iter().map(|&(n, a)| Printer::named_text(itn, n, a)).collect();
+        format!(" {{{}}}", parts.join(", "))
     }
-    let parts: Vec<String> = d.iter().map(|&(n, a)| Printer::named_text(itn, n, a)).collect();
-    format!(" {{{}}}", parts.join(", "))
-}
 
-/// `(%arg0: t {attrs}, ..)`（有入口块时）或 `(t {attrs}, ..)`
-pub(crate) fn print_args(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, entry: Option<BlockId>, inputs: &[Ty], arg_attrs: &Option<Attr>) -> String {
-    let itn = ssa.cfg().interners();
-    let args: Vec<String> = inputs
-        .iter()
-        .enumerate()
-        .map(|(i, &t)| {
-            let t = Printer::type_text(itn, t);
-            let d = dict_text(itn, dict_at(itn, arg_attrs, i));
-            match entry.and_then(|b| ssa.block(b).args().get(i).copied()) {
-                // 带函数体时参数属性按 region 参数打印：mlir-opt 不统计其中的别名
-                Some(v) => format!("{}: {t}{}{}", p.value(v), p.unvisited(&d), p.arg_loc(ssa, v)),
-                None => format!("{t}{d}"),
+    /// `(%arg0: t {attrs}, ..)`（有入口块时）或 `(t {attrs}, ..)`
+    pub(crate) fn print(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, entry: Option<BlockId>, inputs: &[Ty], arg_attrs: &Option<Attr>) -> String {
+        let itn = ssa.cfg().interners();
+        let args: Vec<String> = inputs
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| {
+                let t = Printer::type_text(itn, t);
+                let d = Args::dict_text(itn, Args::dict_at(itn, arg_attrs, i));
+                match entry.and_then(|b| ssa.block(b).args().get(i).copied()) {
+                    // 带函数体时参数属性按 region 参数打印：mlir-opt 不统计其中的别名
+                    Some(v) => format!("{}: {t}{}{}", p.value(v), p.unvisited(&d), p.arg_loc(ssa, v)),
+                    None => format!("{t}{d}"),
+                }
+            })
+            .collect();
+        format!("({})", args.join(", "))
+    }
+
+    /// ` -> t` / ` -> (t {attrs}, ..)`；没有结果为空串
+    pub(crate) fn print_results(itn: &Interners, results: &[Ty], res_attrs: &Option<Attr>) -> String {
+        let any_attrs = (0..results.len()).any(|i| !Args::dict_at(itn, res_attrs, i).is_empty());
+        match results {
+            [] => String::new(),
+            [t] if !any_attrs && !matches!(itn.ty_data(*t), TypeData::Function { .. }) => format!(" -> {}", Printer::type_text(itn, *t)),
+            ts => {
+                let parts: Vec<String> = ts.iter().enumerate().map(|(i, t)| format!("{}{}", Printer::type_text(itn, *t), Args::dict_text(itn, Args::dict_at(itn, res_attrs, i)))).collect();
+                format!(" -> ({})", parts.join(", "))
             }
-        })
-        .collect();
-    format!("({})", args.join(", "))
-}
-
-/// ` -> t` / ` -> (t {attrs}, ..)`；没有结果为空串
-pub(crate) fn print_results(itn: &Interners, results: &[Ty], res_attrs: &Option<Attr>) -> String {
-    let any_attrs = (0..results.len()).any(|i| !dict_at(itn, res_attrs, i).is_empty());
-    match results {
-        [] => String::new(),
-        [t] if !any_attrs && !matches!(itn.ty_data(*t), TypeData::Function { .. }) => format!(" -> {}", Printer::type_text(itn, *t)),
-        ts => {
-            let parts: Vec<String> = ts.iter().enumerate().map(|(i, t)| format!("{}{}", Printer::type_text(itn, *t), dict_text(itn, dict_at(itn, res_attrs, i)))).collect();
-            format!(" -> ({})", parts.join(", "))
         }
     }
 }

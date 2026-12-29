@@ -17,7 +17,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
     for (k, f) in operands.iter().enumerate() {
         let fname = format_ident!("{}_of", f.ident.to_string().trim_start_matches("r#"));
         let doc = format!("字段 `{}`（第 {k} 个 operand 组）：`op` 不是 `{name}` 时为 `None`。按槽位序号直接读，不转整个结构体", f.ident);
-        let field = if single { quote!(#root::OperandField::single(#name, #k)) } else { quote!(#root::OperandField::grouped(#name, #k, #n, <#ident as #root::Op>::SLOTS)) };
+        let field = if single { quote!(#root::OpField::single(#name, #k)) } else { quote!(#root::OpField::grouped(#name, #k, #n, <#ident as #root::Op>::SLOTS)) };
         let (ret, take) = match f.arity {
             Arity::One => (quote!(#root::ValueId), quote!(one)),
             Arity::Optional => (quote!(::core::option::Option<#root::ValueId>), quote!(optional)),
@@ -83,7 +83,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
                 #[doc = #doc]
                 #[inline]
                 pub fn #fname(ssa: &#root::StaticSingleAssignment<'_>, op: #root::OpId) -> ::core::option::Option<bool> {
-                    #root::flag_field(ssa, op, #name, #k, #pname, &#sp)
+                    #root::OpField::flag(ssa, op, #name, #k, #pname, &#sp)
                 }
             });
             continue;
@@ -97,7 +97,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
             #[doc = #doc]
             #[inline]
             pub fn #fname(ssa: &#root::StaticSingleAssignment<'_>, op: #root::OpId) -> ::core::option::Option<#root::Attr> {
-                #root::attr_field(ssa, op, #name, #k)
+                #root::OpField::attr(ssa, op, #name, #k)
             }
         });
     }

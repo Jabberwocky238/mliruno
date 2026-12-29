@@ -14,7 +14,6 @@ use crate::Shaped;
 
 use super::DistributeLayout;
 use crate::Body;
-use crate::cursor::split_top;
 
 /// `!xegpu.tensor_desc<形状x元素, #xegpu.block_tdesc_attr<..>, 布局>`
 #[derive(Clone, Debug, PartialEq)]
@@ -37,7 +36,7 @@ impl TensorDesc {
         let body = Body::of_ty(itn, ty, "xegpu.tensor_desc")?.trim().strip_prefix('<')?.strip_suffix('>')?;
         let mut parts = Vec::new();
         let mut rest = body;
-        while let Some((a, b)) = split_top(rest) {
+        while let Some((a, b)) = Body::split_top(rest) {
             parts.push(a.trim());
             rest = b;
         }
@@ -53,7 +52,7 @@ impl TensorDesc {
             shape.push(if &s[..n] == "?" { Shaped::DYNAMIC } else { s[..n].parse().ok()? });
             s = &s[n + 1..];
         }
-        let elem = crate::parse_type(itn, s).ok()?;
+        let elem = crate::Cursor::parse_type(itn, s).ok()?;
         let mut desc = Self { shape, elem, slm: false, array_length: 1, boundary_check: true, layout: None };
         for p in attrs {
             if let Some(b) = p.strip_prefix("#xegpu.block_tdesc_attr<").and_then(|b| b.strip_suffix('>')) {
@@ -69,7 +68,7 @@ impl TensorDesc {
     fn block_attr(&mut self, body: &str) -> Option<()> {
         let mut rest = body.trim();
         while !rest.is_empty() {
-            let (item, after) = split_top(rest).unwrap_or((rest, ""));
+            let (item, after) = Body::split_top(rest).unwrap_or((rest, ""));
             let (k, v) = item.split_once('=')?;
             let v = v.trim();
             match k.trim() {

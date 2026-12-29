@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, FloatKind, Interners, ShapedKind, Ty, TypeData};
 
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::{Body, Const, Constraint, Printer, VerifyMsg};
 
 /// 上游 `kWarpSize`
@@ -89,12 +89,12 @@ fn param<'b>(itn: &'b Interners, ty: Ty, key: &str) -> Option<&'b str> {
 
 /// `!nvgpu.tensormap.descriptor` / `!nvgpu.warpgroup.descriptor` 的 `tensor`（memref）
 fn tensor_of(itn: &Interners, ty: Ty) -> Option<Ty> {
-    crate::parse_type(itn, param(itn, ty, "tensor")?).ok()
+    crate::Cursor::parse_type(itn, param(itn, ty, "tensor")?).ok()
 }
 
 /// `!nvgpu.warpgroup.accumulator` 的 `fragmented`（vector）
 fn fragmented(itn: &Interners, ty: Ty) -> Option<Ty> {
-    crate::parse_type(itn, param(itn, ty, "fragmented")?).ok()
+    crate::Cursor::parse_type(itn, param(itn, ty, "fragmented")?).ok()
 }
 
 /// 上游 `getSwizzleBytes`
@@ -583,7 +583,7 @@ impl Constraint<(Ty, &Option<Attr>, &Option<Attr>, Ty)> for Extf {
 
 /// nvgpu 的类型是不是 `!nvgpu.<name>`
 fn nvgpu_type(itn: &Interners, ty: Ty, name: &str) -> bool {
-    dialect_type(itn, ty) == Some(name)
+    Body::name_ty(itn, ty) == Some(name)
 }
 
 /// ODS `NVGPU_DeviceAsyncToken`

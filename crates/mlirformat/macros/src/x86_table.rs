@@ -1,7 +1,6 @@
-//! SDM 形式编码串（op 的 [`SdmSrc`]：Intel SDM 的 Opcode 列、Op/En、Instruction 列）的解析：注册 x86 方言时对每个 op
-//! 解析一次，得出编码表（[`SdmTable`]）、机器码匹配模式与汇编助记符（含比较谓词别名）。
+//! `x86_table!("op 全名", "编码串")`：Intel SDM 写法的编码串在编译期解析成 x86 方言的编码表常量（`sdm::Table`），写错当场编译报错。
+//! `#[mlir::op]` 的不定长 `mcfmt` / `asmfmt`（见 `op/varlen.rs`）也用这里的 [`table`]；直接用宏的是读写手写、只借编码表的 op。
 //!
-//! 编码串由 op 宏从 `mcfmt` / `asmfmt` 得出（字段名换成行末的 Op/En，见宏的 `varlen.rs`），或由手写的 op 直接给。
 //! Opcode 列是 `|` 分隔的若干行，每行：`[位宽:] Opcode 列 (Op/En)`，例如
 //! `"8: 88 /r (MR) | 16: 66 89 /r (MR) | 32: 89 /r (MR) | 64: REX.W 89 /r (MR) | 8: 8A /r (RM)"`。
 //!
@@ -20,16 +19,124 @@
 //! `r32` `r64` `m8`..`m512` `m`（不定宽度）`m512/m32bcst`（可广播）`vm32x` .. `vm64z`（VSIB）`imm8`（后面的编号不论），
 //! 修饰 `{k1}` `{z}` `{er}` `{sae}`；行首的 `{vex}`（SDM 的写法，如 AVX-IFMA）表示这行只在汇编写了 `{vex}` 前缀时用。
 
-use alloc::format;
-use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
+use proc_macro2::{Ident, TokenStream};
+use quote::{format_ident, quote};
+use syn::parse::Parser;
+use syn::punctuated::Punctuated;
+use syn::{Error, LitStr, Token};
 
-use super::sdm::{A16, ALT, Cc, ER, Esc, FORCE, FSIB, ImmKind, LEGACY, MASK, NE64, NFASM, Opnd, Plus, REX2, RegField, Row, SAE, Slot, Vx, ZERO};
+// ---- 编码表的各项：变体、字段名同 x86 方言 `sdm.rs` 的同名类型（意思见那里），生成代码按名字写回去 ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RegField {
+    None,
+    R,
+    Digit(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Plus {
+    None,
+    R,
+    Cc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImmKind {
+    None,
+    Ib,
+    Iw,
+    Id,
+    Io,
+    Cb,
+    Cd,
+    IwIb,
+    IbIb,
+    IwIw,
+    IdIw,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Reg,
+    Rm,
+    Opc,
+    Acc,
+    Imm,
+    Imm2,
+    Rel,
+    V,
+    Is4,
+    Fixed,
+    Str,
+    Moffs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Esc {
+    Legacy,
+    Vex,
+    Evex,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Vx {
+    esc: Esc,
+    l: Option<u8>,
+    pp: u8,
+    map: u8,
+    w: Option<bool>,
+    nd: bool,
+    nf: bool,
+    scc: Option<u8>,
+    u0: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opnd {
+    V(u8),
+    K,
+    MM,
+    T,
+    ST,
+    R(u8),
+    M(u16),
+    MB(u16, u8),
+    VM(u8, u8),
+    Ib,
+    I(u8),
+    Sys(u8),
+    Str(u16, bool),
+    Lit(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cc {
+    None,
+    Sse,
+    Avx,
+    Pcmp,
+    Pcmpu,
+    Pcom,
+}
+
+const LEGACY: Vx = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None, u0: false };
+const MASK: u16 = 1;
+const ZERO: u16 = 2;
+const ER: u16 = 4;
+const SAE: u16 = 8;
+const FORCE: u16 = 16;
+const NE64: u16 = 32;
+const ALT: u16 = 64;
+const NFASM: u16 = 128;
+const REX2: u16 = 256;
+const FSIB: u16 = 512;
+const A16: u16 = 1024;
+
+// ---- 解析 ----
 
 /// Instruction 列里可写死的操作数（`<cl>`、`<xmm0>`、`<1>` …）
 const LITS: [&str; 15] = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st", "es", "cs", "ss", "ds", "fs", "gs"];
-
 
 /// Instruction 列的一行
 struct AsmRow {
@@ -536,34 +643,33 @@ fn cc_alias(r: &Line, mnemonic: &str) -> Option<(Cc, &'static str, Vec<&'static 
     None
 }
 
-
-/// 一个 op 的 SDM 编码串（[`MCParse::VARLEN`](crate::MCParse::VARLEN)）
-#[derive(Debug, Clone, Copy)]
-pub struct SdmSrc {
-    /// op 全名（报错用）
-    op: &'static str,
-    /// `|` 分隔的 Opcode 列，每行末尾 `(Op/En)`
-    mc: &'static str,
-    /// Instruction 列；没有时汇编由 op 自己读写
-    asm: Option<&'static str>,
+/// 解析好的一行，字段同 `sdm::Row`
+#[derive(Debug)]
+struct Row {
+    size: u8,
+    prefix: Vec<u8>,
+    w: bool,
+    opcode: Vec<u8>,
+    plus: Plus,
+    reg: RegField,
+    imm: ImmKind,
+    en: Vec<Slot>,
+    vx: Vx,
+    mnemonic: String,
+    ops: Vec<Opnd>,
+    deco: u16,
+    osz: u8,
+    n: u8,
+    cc: Cc,
+    suffix: Option<u8>,
+    group: u8,
 }
 
-/// 解析好的编码表（第一次用到这个 op 时解析，存在 [`Dialects`](crate::Dialects) 里、读写时经游标 / 打印器取用）：op 名、各行、
-/// 机器码匹配模式（去重、按行序）、汇编助记符（含比较谓词别名；没有 Instruction 列时为空）。解引用即各行
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SdmTable {
-    pub(super) op: &'static str,
-    pub(super) rows: Vec<Row>,
-    pub(crate) patterns: Vec<(u64, u64)>,
-    pub(crate) mnemonics: Vec<String>,
-}
-
-impl core::ops::Deref for SdmTable {
-    type Target = [Row];
-
-    fn deref(&self) -> &[Row] {
-        &self.rows
-    }
+/// 一个 op 的编码表：各行、机器码匹配模式（去重、按行序）、汇编助记符（含比较谓词别名；没有 Instruction 列时为空）
+pub struct Table {
+    rows: Vec<Row>,
+    patterns: Vec<(u64, u64)>,
+    mnemonics: Vec<String>,
 }
 
 fn row_buf(r: &Line, asm: Option<&AsmRow>) -> Row {
@@ -591,61 +697,220 @@ fn row_buf(r: &Line, asm: Option<&AsmRow>) -> Row {
     }
 }
 
-impl SdmSrc {
-    /// op `op` 的 Opcode 列 `mc` 与 Instruction 列 `asm`（写法见 `sdm_parse.rs`）
-    pub const fn new(op: &'static str, mc: &'static str, asm: Option<&'static str>) -> Self {
-        Self { op, mc, asm }
+impl Table {
+    /// op `op` 的 Opcode 列 `mc` 与 Instruction 列 `asm`；报错带 op 名
+    pub fn parse(op: &str, mc: &str, asm: Option<&str>) -> Result<Self, String> {
+    let mut lines = mc.split('|').map(row).collect::<Result<Vec<_>, _>>().map_err(|m| format!("{op}: {m}"))?;
+    let asm_rows = match asm {
+        Some(a) => {
+            let v = a.split('|').map(asm_row).collect::<Result<Vec<_>, _>>().map_err(|m| format!("{op}: {m}"))?;
+            if v.len() != lines.len() {
+                return Err(format!("{op}: asmfmt 有 {} 行，mcfmt 有 {} 行", v.len(), lines.len()));
+            }
+            for (r, x) in lines.iter_mut().zip(&v) {
+                // Instruction 列只有一个立即数（`push imm32`、`int imm8`）时 Op/En 的 `I` 就是这个立即数，不带累加器
+                if r.en == [Slot::Acc, Slot::Imm] && x.ops.len() == 1 {
+                    r.en = vec![Slot::Imm];
+                }
+                if r.en.len() != x.ops.len() {
+                    return Err(format!("{op}: `{}` 有 {} 个操作数，Op/En 有 {} 个", x.mnemonic, x.ops.len(), r.en.len()));
+                }
+            }
+            Some(v)
+        }
+        None => None,
+    };
+    let asm_of = |i: usize| asm_rows.as_ref().map(|v| &v[i]);
+    let mut pats: Vec<(u64, u64)> = Vec::new();
+    for (i, r) in lines.iter().enumerate() {
+        for p in patterns(r, asm_of(i)) {
+            if !pats.contains(&p) {
+                pats.push(p);
+            }
+        }
+    }
+    let mut mnemonics: Vec<String> = Vec::new();
+    if let Some(asm_rows) = &asm_rows {
+        for (r, a) in lines.iter().zip(asm_rows) {
+            // 汇编按第一个词（`rep`）查 op
+            let mut names = vec![String::from(a.mnemonic.split(' ').next().unwrap_or(""))];
+            if let Some((_, pre, cc)) = cc_alias(r, &a.mnemonic) {
+                let sfx = &a.mnemonic[pre.len()..];
+                names.extend(cc.iter().map(|c| format!("{pre}{c}{sfx}")));
+            }
+            for m in names {
+                if !mnemonics.contains(&m) {
+                    mnemonics.push(m);
+                }
+            }
+        }
+    }
+        let rows = lines.iter().enumerate().map(|(i, r)| row_buf(r, asm_of(i))).collect();
+        Ok(Self { rows, patterns: pats, mnemonics })
     }
 
-    /// 解析（第一次用到时一次）；报错带 op 名
-    pub(crate) fn parse(&self) -> Result<SdmTable, String> {
-        let op = self.op;
-        let mut lines = self.mc.split('|').map(row).collect::<Result<Vec<_>, _>>().map_err(|m| format!("{op}: {m}"))?;
-        let asm_rows = match self.asm {
-            Some(a) => {
-                let v = a.split('|').map(asm_row).collect::<Result<Vec<_>, _>>().map_err(|m| format!("{op}: {m}"))?;
-                if v.len() != lines.len() {
-                    return Err(format!("{op}: asmfmt 有 {} 行，mcfmt 有 {} 行", v.len(), lines.len()));
-                }
-                for (r, x) in lines.iter_mut().zip(&v) {
-                    // Instruction 列只有一个立即数（`push imm32`、`int imm8`）时 Op/En 的 `I` 就是这个立即数，不带累加器
-                    if r.en == [Slot::Acc, Slot::Imm] && x.ops.len() == 1 {
-                        r.en = vec![Slot::Imm];
-                    }
-                    if r.en.len() != x.ops.len() {
-                        return Err(format!("{op}: `{}` 有 {} 个操作数，Op/En 有 {} 个", x.mnemonic, x.ops.len(), r.en.len()));
-                    }
-                }
-                Some(v)
-            }
-            None => None,
-        };
-        let asm_of = |i: usize| asm_rows.as_ref().map(|v| &v[i]);
-        let mut pats: Vec<(u64, u64)> = Vec::new();
-        for (i, r) in lines.iter().enumerate() {
-            for p in patterns(r, asm_of(i)) {
-                if !pats.contains(&p) {
-                    pats.push(p);
-                }
+    /// 匹配模式的常量：`&[(掩码, 固定位), ..]`
+    pub fn patterns(&self) -> TokenStream {
+        let (m, v): (Vec<u64>, Vec<u64>) = self.patterns.iter().copied().unzip();
+        quote!(&[#((#m, #v)),*])
+    }
+
+    /// 助记符的常量
+    pub fn mnemonics(&self) -> TokenStream {
+        let m = &self.mnemonics;
+        quote!(&[#(#m),*])
+    }
+
+    /// 各行的常量 `&[sdm::Row { .. }, ..]`：只写与 `Row::EMPTY` 不同的字段。`sdm` 是 x86 方言的 `sdm` 模块，由用的地方引入
+    pub fn rows(&self) -> TokenStream {
+        let rows = self.rows.iter().map(Row::tokens);
+        quote!(&[#(#rows),*])
+    }
+}
+
+impl Row {
+    fn tokens(&self) -> TokenStream {
+        let mut f = TokenStream::new();
+        let (size, deco, osz, n, group) = (self.size, self.deco, self.osz, self.n, self.group);
+        for (name, v) in [("size", size), ("osz", osz), ("n", n), ("group", group)] {
+            if v != 0 {
+                let name = format_ident!("{name}");
+                f.extend(quote!(#name: #v,));
             }
         }
-        let mut mnemonics: Vec<String> = Vec::new();
-        if let Some(asm_rows) = &asm_rows {
-            for (r, a) in lines.iter().zip(asm_rows) {
-                // 汇编按第一个词（`rep`）查 op
-                let mut names = vec![String::from(a.mnemonic.split(' ').next().unwrap_or(""))];
-                if let Some((_, pre, cc)) = cc_alias(r, &a.mnemonic) {
-                    let sfx = &a.mnemonic[pre.len()..];
-                    names.extend(cc.iter().map(|c| format!("{pre}{c}{sfx}")));
-                }
-                for m in names {
-                    if !mnemonics.contains(&m) {
-                        mnemonics.push(m);
-                    }
-                }
+        if deco != 0 {
+            f.extend(quote!(deco: #deco,));
+        }
+        if self.w {
+            f.extend(quote!(w: true,));
+        }
+        let (prefix, opcode) = (&self.prefix, &self.opcode);
+        if !prefix.is_empty() {
+            f.extend(quote!(prefix: &[#(#prefix),*],));
+        }
+        f.extend(quote!(opcode: &[#(#opcode),*],));
+        if self.plus != Plus::None {
+            let v = variant(self.plus);
+            f.extend(quote!(plus: sdm::Plus::#v,));
+        }
+        match self.reg {
+            RegField::None => {}
+            RegField::R => f.extend(quote!(reg: sdm::RegField::R,)),
+            RegField::Digit(d) => f.extend(quote!(reg: sdm::RegField::Digit(#d),)),
+        }
+        if self.imm != ImmKind::None {
+            let v = variant(self.imm);
+            f.extend(quote!(imm: sdm::ImmKind::#v,));
+        }
+        if !self.en.is_empty() {
+            let v = self.en.iter().map(|s| variant(s));
+            f.extend(quote!(en: &[#(sdm::Slot::#v),*],));
+        }
+        if self.vx != LEGACY {
+            f.extend(self.vx.tokens());
+        }
+        if !self.mnemonic.is_empty() {
+            let m = &self.mnemonic;
+            f.extend(quote!(mnemonic: #m,));
+        }
+        if !self.ops.is_empty() {
+            let v = self.ops.iter().map(|o| o.tokens());
+            f.extend(quote!(ops: &[#(#v),*],));
+        }
+        if self.cc != Cc::None {
+            let v = variant(self.cc);
+            f.extend(quote!(cc: sdm::Cc::#v,));
+        }
+        if let Some(b) = self.suffix {
+            f.extend(quote!(suffix: ::core::option::Option::Some(#b),));
+        }
+        quote!(sdm::Row { #f ..sdm::Row::EMPTY })
+    }
+}
+
+/// 不带数据的变体的名字
+fn variant(x: impl core::fmt::Debug) -> Ident {
+    format_ident!("{}", format!("{x:?}"))
+}
+
+/// `Some(x)` / `None` 的写法
+fn option<T: quote::ToTokens>(x: Option<T>) -> TokenStream {
+    match x {
+        Some(x) => quote!(::core::option::Option::Some(#x)),
+        None => quote!(::core::option::Option::None),
+    }
+}
+
+impl Vx {
+    fn tokens(&self) -> TokenStream {
+        let esc = variant(self.esc);
+        let (l, w, scc) = (option(self.l), option(self.w), option(self.scc));
+        let (pp, map, nd, nf, u0) = (self.pp, self.map, self.nd, self.nf, self.u0);
+        quote!(vx: sdm::Vx { esc: sdm::Esc::#esc, l: #l, pp: #pp, map: #map, w: #w, nd: #nd, nf: #nf, scc: #scc, u0: #u0 },)
+    }
+}
+
+impl Opnd {
+    fn tokens(&self) -> TokenStream {
+        match *self {
+            Opnd::V(a) => quote!(sdm::Opnd::V(#a)),
+            Opnd::R(a) => quote!(sdm::Opnd::R(#a)),
+            Opnd::I(a) => quote!(sdm::Opnd::I(#a)),
+            Opnd::Sys(a) => quote!(sdm::Opnd::Sys(#a)),
+            Opnd::M(a) => quote!(sdm::Opnd::M(#a)),
+            Opnd::MB(a, b) => quote!(sdm::Opnd::MB(#a, #b)),
+            Opnd::VM(a, b) => quote!(sdm::Opnd::VM(#a, #b)),
+            Opnd::Str(a, b) => quote!(sdm::Opnd::Str(#a, #b)),
+            Opnd::Lit(a) => quote!(sdm::Opnd::Lit(#a)),
+            o => {
+                let v = variant(o);
+                quote!(sdm::Opnd::#v)
             }
         }
-        let rows = lines.iter().enumerate().map(|(i, r)| row_buf(r, asm_of(i))).collect();
-        Ok(SdmTable { op, rows, patterns: pats, mnemonics })
+    }
+}
+
+pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
+    let args = Punctuated::<LitStr, Token![,]>::parse_terminated.parse2(input)?;
+    let (Some(op), Some(mc), 2) = (args.first(), args.last(), args.len()) else {
+        return Err(Error::new(proc_macro2::Span::call_site(), "写法：x86_table!(\"op 全名\", \"编码串\")"));
+    };
+    let t = Table::parse(&op.value(), &mc.value(), None).map_err(|m| Error::new(mc.span(), m))?;
+    let (rows, patterns) = (t.rows(), t.patterns());
+    Ok(quote!(sdm::Table { op: #op, rows: #rows, patterns: #patterns }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Table;
+
+    fn parse(mc: &str, asm: Option<&str>) -> Result<Table, String> {
+        Table::parse("x86.t", mc, asm)
+    }
+
+    /// 同一个编码串得出匹配模式与助记符：不带 / 带 REX 各一个，比较谓词的别名也算助记符
+    #[test]
+    fn patterns_and_mnemonics() {
+        let t = parse("01 /r (MR)", Some("add r32, r32")).unwrap();
+        assert_eq!((t.patterns, t.mnemonics), (vec![(0xC0FF, 0xC001), (0xC0FFF8, 0xC00140)], vec!["add".to_string()]));
+        let t = parse("0F C2 /r ib (RMI)", Some("cmpps xmm1, xmm2, imm8")).unwrap();
+        assert!(t.mnemonics.contains(&"cmpps".into()) && t.mnemonics.contains(&"cmpeqps".into()) && !t.mnemonics.contains(&"cmpeq_uqps".into()));
+    }
+
+    /// 写错的编码串报错，带 op 名
+    #[test]
+    fn bad_encodings() {
+        for (mc, asm) in [
+            ("01 /r", None),
+            ("01 /r (M)", None),
+            ("0F ZZ (ZO)", None),
+            ("VEX.128.66 58 /r (RM)", None),
+            ("B9+rd (O)", None),
+            ("01 /r (MR)", Some("add r32")),
+            ("01 /r (MR)", Some("add r32, foo")),
+            ("01 /r (MR) | 03 /r (RM)", Some("add r32, r32")),
+        ] {
+            assert!(parse(mc, asm).err().is_some_and(|e| e.starts_with("x86.t: ")), "{mc} {asm:?}");
+        }
     }
 }

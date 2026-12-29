@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, Interners, ShapedKind, Ty, TypeData};
 
 use super::{DistributeLayout, LayoutAttr, MemDesc, TensorDesc};
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::{Body, Const, Constraint, Printer, VerifyMsg};
 
 /// `!xegpu.tensor_desc<形状x元素, 属性..>` 的信息
@@ -679,7 +679,7 @@ pub struct XeGPU_Nbarrier;
 
 impl crate::TypeConstraint for XeGPU_Nbarrier {
     fn holds(itn: &Interners, ty: Ty) -> bool {
-        dialect_type(itn, ty) == Some("xegpu.nbarrier")
+        Body::name_ty(itn, ty) == Some("xegpu.nbarrier")
     }
     fn summary() -> String {
         String::from("!xegpu.nbarrier a custom XeGPU type representing a barrier.")

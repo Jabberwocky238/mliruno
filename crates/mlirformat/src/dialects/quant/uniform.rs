@@ -7,7 +7,6 @@ use alloc::vec::Vec;
 use mlircontext::{Interners, Signedness, Ty, TypeData};
 
 use crate::Body;
-use crate::cursor::split_top;
 
 /// 量化参数的排布
 pub enum QuantParams {
@@ -33,7 +32,7 @@ impl UniformQuantized {
     /// 读 `!quant.uniform<..>`；不是这种类型、或写法不认识时为 `None`
     pub fn of(t: Ty, itn: &Interners) -> Option<Self> {
         let inner = Body::of_ty(itn, t, "quant.uniform")?.strip_prefix('<')?.strip_suffix('>')?.trim();
-        let (head, params) = split_top(inner)?;
+        let (head, params) = Body::split_top(inner)?;
         let end = head.find([':', '<'])?;
         let (storage, mut rest) = head.split_at(end);
         let signed = storage.starts_with('i');
@@ -71,7 +70,7 @@ impl UniformQuantized {
             (rest, QuantParams::Layer(s, z))
         };
         // 表达类型是浮点（上游 `UniformQuantizedType::verifyInvariants`：expressed type must be floating point）
-        let expressed = crate::parse_type(itn, expressed.trim()).ok().filter(|t| matches!(itn.ty_data(*t), TypeData::Float(_)))?;
+        let expressed = crate::Cursor::parse_type(itn, expressed.trim()).ok().filter(|t| matches!(itn.ty_data(*t), TypeData::Float(_)))?;
         Some(Self { signed, width, bounds, expressed, params })
     }
 
@@ -91,7 +90,7 @@ fn nested<'s>(s: &'s str, depth: usize, shape: &mut Vec<i64>, leaves: &mut Vec<&
     let inner = inner.strip_suffix('}')?;
     let mut parts = Vec::new();
     let mut rest = inner;
-    while let Some((a, b)) = split_top(rest) {
+    while let Some((a, b)) = Body::split_top(rest) {
         parts.push(a);
         rest = b;
     }

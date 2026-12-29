@@ -8,14 +8,6 @@ use mlircontext::{Attr, AttrTrait, Dim, Interners, ShapedKind, Signedness, Ty, T
 
 use crate::{AffineBin, AffineExpr, AffineMap, Body, StridedLayout};
 
-/// 方言类型 `!方言.名字<..>` 的名字（带方言前缀）；不是方言类型为 `None`
-pub(crate) fn dialect_type(itn: &Interners, t: Ty) -> Option<&str> {
-    match itn.ty_data(t) {
-        TypeData::Extended { name, .. } => Some(itn.sym_str(*name)),
-        _ => None,
-    }
-}
-
 /// 一个有形状的类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shaped<'t> {
@@ -153,7 +145,7 @@ impl<'t> Shaped<'t> {
                 return None;
             }
             let (mut strides, mut offset) = (vec![0; shape.len()], 0);
-            linear_terms(&e.simplify(map.dims, map.syms), &mut strides, &mut offset)?;
+            Shaped::linear_terms(&e.simplify(map.dims, map.syms), &mut strides, &mut offset)?;
             return Some((strides, offset));
         }
         let mut strides = vec![0; shape.len()];
@@ -174,30 +166,32 @@ impl<'t> Shaped<'t> {
     }
 }
 
-/// 线性布局表达式的各项累加进步长与偏移：`d_i`、`d_i * c`、`d_i * s_j`（动态）、常量、符号（动态偏移）；其它形式为 `None`
-fn linear_terms(e: &AffineExpr, strides: &mut [i64], offset: &mut i64) -> Option<()> {
-    let add = |acc: &mut i64, v: i64| *acc = if *acc == Shaped::DYNAMIC || v == Shaped::DYNAMIC { Shaped::DYNAMIC } else { *acc + v };
-    let factor = |x: &AffineExpr| match x {
-        AffineExpr::Const(c) => Some(*c),
-        AffineExpr::Sym(_) => Some(Shaped::DYNAMIC),
-        _ => None,
-    };
-    match e {
-        AffineExpr::Bin(AffineBin::Add, l, r) => {
-            linear_terms(l, strides, offset)?;
-            linear_terms(r, strides, offset)
-        }
-        AffineExpr::Dim(d) => Some(add(strides.get_mut(*d as usize)?, 1)),
-        AffineExpr::Const(c) => Some(add(offset, *c)),
-        AffineExpr::Sym(_) => Some(add(offset, Shaped::DYNAMIC)),
-        AffineExpr::Bin(AffineBin::Mul, l, r) => match (&**l, &**r) {
-            (AffineExpr::Dim(d), f) | (f, AffineExpr::Dim(d)) => Some(add(strides.get_mut(*d as usize)?, factor(f)?)),
-            (a, b) => {
-                factor(a)?;
-                factor(b)?;
-                Some(add(offset, Shaped::DYNAMIC))
+impl Shaped<'_> {
+    /// 线性布局表达式的各项累加进步长与偏移：`d_i`、`d_i * c`、`d_i * s_j`（动态）、常量、符号（动态偏移）；其它形式为 `None`
+    fn linear_terms(e: &AffineExpr, strides: &mut [i64], offset: &mut i64) -> Option<()> {
+        let add = |acc: &mut i64, v: i64| *acc = if *acc == Shaped::DYNAMIC || v == Shaped::DYNAMIC { Shaped::DYNAMIC } else { *acc + v };
+        let factor = |x: &AffineExpr| match x {
+            AffineExpr::Const(c) => Some(*c),
+            AffineExpr::Sym(_) => Some(Shaped::DYNAMIC),
+            _ => None,
+        };
+        match e {
+            AffineExpr::Bin(AffineBin::Add, l, r) => {
+                Shaped::linear_terms(l, strides, offset)?;
+                Shaped::linear_terms(r, strides, offset)
             }
-        },
-        _ => None,
+            AffineExpr::Dim(d) => Some(add(strides.get_mut(*d as usize)?, 1)),
+            AffineExpr::Const(c) => Some(add(offset, *c)),
+            AffineExpr::Sym(_) => Some(add(offset, Shaped::DYNAMIC)),
+            AffineExpr::Bin(AffineBin::Mul, l, r) => match (&**l, &**r) {
+                (AffineExpr::Dim(d), f) | (f, AffineExpr::Dim(d)) => Some(add(strides.get_mut(*d as usize)?, factor(f)?)),
+                (a, b) => {
+                    factor(a)?;
+                    factor(b)?;
+                    Some(add(offset, Shaped::DYNAMIC))
+                }
+            },
+            _ => None,
+        }
     }
 }

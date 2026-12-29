@@ -110,13 +110,13 @@ impl MCPrint for TileMulFOp {
 
 #[cfg(test)]
 mod tests {
-    use crate::dialects::x86::test_util::{check_asm_mc_plain, rejects_asm_plain};
+    use crate::dialects::x86::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc_plain::<TileMulFOp>(&[
+        check_asm_mc::<TileMulFOp>(&[
             ("tdpbf16ps tmm0, tmm1, tmm2", &[0xC4, 0xE2, 0x6A, 0x5C, 0xC1]),
             ("tdpfp16ps tmm3, tmm4, tmm5", &[0xC4, 0xE2, 0x53, 0x5C, 0xDC]),
         ]);
@@ -124,6 +124,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm_plain::<TileMulFOp>(&["tdpbf16ps tmm0, tmm1", "tdpbf16ps tmm0, tmm1, ymm2"]);
+        rejects_asm::<TileMulFOp>(&["tdpbf16ps tmm0, tmm1", "tdpbf16ps tmm0, tmm1, ymm2"]);
     }
 }

@@ -11,7 +11,7 @@ use super::jump::{Form, JCC_MNEMONICS, JumpInsn, Kind};
 #[allow(unused_imports)]
 use super::reg::Eflags;
 use super::sdm;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// J<cc>：条件跳转（rel8）
 #[mlir::op(
@@ -67,18 +67,19 @@ impl JumpInsn for JccRel8 {
     }
 }
 
+const TABLE: sdm::Table = mlir::x86_table!("x86.jcc_rel8", "70+cc cb (D)");
+
 impl MCPrint for JccRel8 {
     fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        sdm::write_mc(&self.jump_args(ssa)?, out)
+        sdm::write_mc(&TABLE, &self.jump_args(ssa)?, out)
     }
 }
 
 impl<'a> MCParse<'a> for JccRel8 {
-    const MATCH: &'static [(u64, u64)] = &[];
-    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.jcc_rel8", "70+cc cb (D)", None));
+    const MATCH: &'static [(u64, u64)] = TABLE.patterns;
 
     fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        let d = sdm::read_mc(p)?;
+        let d = sdm::read_mc(&TABLE, p)?;
         Self::jump_from_sdm(d, ssa, p)
     }
 }

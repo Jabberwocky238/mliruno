@@ -82,13 +82,13 @@ impl MCPrint for DotInt8Op {
 
 #[cfg(test)]
 mod tests {
-    use crate::dialects::x86::test_util::{check_asm_mc_plain, rejects_asm_plain};
+    use crate::dialects::x86::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc_plain::<DotInt8Op>(&[
+        check_asm_mc::<DotInt8Op>(&[
             ("vpdpbssd xmm0, xmm1, xmm2", &[0xC4, 0xE2, 0x73, 0x50, 0xC2]),
             ("vpdpbssd ymm8, ymm9, ymm10", &[0xC4, 0x42, 0x37, 0x50, 0xC2]),
         ]);
@@ -96,6 +96,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm_plain::<DotInt8Op>(&["vpdpbssd zmm0, zmm1, zmm2", "vpdpbssd xmm0, ymm1, ymm2"]);
+        rejects_asm::<DotInt8Op>(&["vpdpbssd zmm0, zmm1, zmm2", "vpdpbssd xmm0, ymm1, ymm2"]);
     }
 }

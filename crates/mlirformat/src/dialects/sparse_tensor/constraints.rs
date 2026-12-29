@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrTrait, Context, Interners, OpId, RegionId, StaticSingleAssignment, Traits, Ty, TypeData, ValueId};
 
 use super::{CrdTransDirection, LevelFormat, LevelType, SparseEncoding, StorageSpecifierKind, YieldOp};
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::dialects::arith;
 use crate::{AffineBin as Bin, AffineExpr, AffineMap, Body, Constraint, ContextConstraint, Printer, VerifyMsg};
 
@@ -659,7 +659,7 @@ pub struct SparseTensorStorageSpecifier;
 
 impl crate::TypeConstraint for SparseTensorStorageSpecifier {
     fn holds(itn: &Interners, ty: Ty) -> bool {
-        dialect_type(itn, ty) == Some("sparse_tensor.storage_specifier")
+        Body::name_ty(itn, ty) == Some("sparse_tensor.storage_specifier")
     }
 
     fn summary() -> String {

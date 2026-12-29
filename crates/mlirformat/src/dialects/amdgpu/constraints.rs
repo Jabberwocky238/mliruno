@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Dim, FloatKind, Interners, ShapedKind, Ty, TypeData};
 
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::{Body, Const, Constraint, Cursor, Printer};
 
 /// 整数属性的值
@@ -787,7 +787,7 @@ pub struct AMDGPU_DsBarrierStateType;
 
 impl crate::TypeConstraint for AMDGPU_DsBarrierStateType {
     fn holds(itn: &Interners, ty: Ty) -> bool {
-        dialect_type(itn, ty) == Some("amdgpu.ds_barrier_state")
+        Body::name_ty(itn, ty) == Some("amdgpu.ds_barrier_state")
     }
 
     fn summary() -> String {
@@ -801,7 +801,7 @@ pub struct AMDGPU_TDMBaseType;
 
 impl crate::TypeConstraint for AMDGPU_TDMBaseType {
     fn holds(itn: &Interners, ty: Ty) -> bool {
-        dialect_type(itn, ty) == Some("amdgpu.tdm_base")
+        Body::name_ty(itn, ty) == Some("amdgpu.tdm_base")
     }
 
     fn summary() -> String {
@@ -815,7 +815,7 @@ pub struct AMDGPU_TDMGatherBaseType;
 
 impl crate::TypeConstraint for AMDGPU_TDMGatherBaseType {
     fn holds(itn: &Interners, ty: Ty) -> bool {
-        dialect_type(itn, ty) == Some("amdgpu.tdm_gather_base")
+        Body::name_ty(itn, ty) == Some("amdgpu.tdm_gather_base")
     }
 
     fn summary() -> String {
@@ -829,7 +829,7 @@ pub struct AMDGPU_TDMDescriptorType;
 
 impl crate::TypeConstraint for AMDGPU_TDMDescriptorType {
     fn holds(itn: &Interners, ty: Ty) -> bool {
-        dialect_type(itn, ty) == Some("amdgpu.tdm_descriptor")
+        Body::name_ty(itn, ty) == Some("amdgpu.tdm_descriptor")
     }
 
     fn summary() -> String {

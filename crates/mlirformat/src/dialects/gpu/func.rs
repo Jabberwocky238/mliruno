@@ -56,7 +56,7 @@ fn print_attributions(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &st
         return String::new();
     }
     let itn = ssa.cfg().interners();
-    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), Printer::type_text(itn, ssa.value(*v).ty()), dict_text(itn, dict_at(itn, dicts, i)))).collect();
+    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), Printer::type_text(itn, ssa.value(*v).ty()), Args::dict_text(itn, Args::dict_at(itn, dicts, i)))).collect();
     format!(" {kw}({})", parts.join(", "))
 }
 
@@ -65,8 +65,8 @@ impl<'a> IRParse<'a> for Func {
         let itn = ssa.cfg().interners().clone();
         p.ws();
         let sym_name = Body::str_attr(&itn, &p.symbol_name()?);
-        let args = parse_args(p)?;
-        let (results, res_dicts) = parse_results(p)?;
+        let args = Args::parse(p)?;
+        let (results, res_dicts) = Args::parse_results(p)?;
         let (workgroup, workgroup_dicts) = parse_attributions(p, "workgroup")?;
         let (private, private_dicts) = parse_attributions(p, "private")?;
         let kernel = p.eat_kw("kernel");
@@ -89,10 +89,10 @@ impl<'a> IRParse<'a> for Func {
         entry.extend(private);
         f.body = p.region_with_entry(ctx, ssa, entry)?;
         f.function_type = itn.ty(TypeData::Function { inputs: args.types.into(), results: results.into() });
-        f.arg_attrs = per_value(&itn, args.attrs);
-        f.res_attrs = per_value(&itn, res_dicts);
-        f.workgroup_attrib_attrs = per_value(&itn, workgroup_dicts);
-        f.private_attrib_attrs = per_value(&itn, private_dicts);
+        f.arg_attrs = Args::per_value(&itn, args.attrs);
+        f.res_attrs = Args::per_value(&itn, res_dicts);
+        f.workgroup_attrib_attrs = Args::per_value(&itn, workgroup_dicts);
+        f.private_attrib_attrs = Args::per_value(&itn, private_dicts);
         f.workgroup_attributions = (count != 0).then(|| Body::int_attr(&itn, count as i64, Ty::I64));
         Ok(f)
     }
@@ -108,8 +108,8 @@ impl IRPrint for Func {
         let name = self.attrs.iter().find(|a| itn.sym_str(a.0) == "sym_name").and_then(|a| Body::str(itn, a.1)).unwrap_or("");
         let entry = ssa.region(self.body).blocks().first().copied();
         let mut out = format!(" {}", Printer::symbol_text(name));
-        out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&print_results(itn, results, &self.res_attrs));
+        out.push_str(&Args::print(p, ssa, entry, inputs, &self.arg_attrs));
+        out.push_str(&Args::print_results(itn, results, &self.res_attrs));
         let extra: Vec<ValueId> = entry.map(|b| ssa.block(b).args().iter().skip(inputs.len()).copied().collect()).unwrap_or_default();
         let workgroups = self.workgroup_attributions.and_then(|a| itn.attr_data(a).as_i64()).and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
         let (workgroup, private) = extra.split_at(workgroups.min(extra.len()));

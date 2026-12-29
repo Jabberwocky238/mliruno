@@ -37,7 +37,7 @@ fn split(p: &Cursor<'_, '_>, itn: &Interners, t: Ty) -> Result<(Attr, Attr), Par
         [first, rest @ ..] if rest.iter().all(|d| d == first) => format!("{first}"),
         ds => format!("[{}]", ds.iter().map(|d| format!("{d}")).collect::<Vec<_>>().join(", ")),
     };
-    let shape = crate::parse_attr(itn, &format!("dense<{body}> : tensor<{}xindex>", dims.len()))?;
+    let shape = crate::Cursor::parse_attr(itn, &format!("dense<{body}> : tensor<{}xindex>", dims.len()))?;
     Ok((shape, itn.attr(AttrData::Type(s.elem))))
 }
 

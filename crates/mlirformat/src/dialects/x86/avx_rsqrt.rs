@@ -80,13 +80,13 @@ impl MCPrint for RsqrtOp {
 
 #[cfg(test)]
 mod tests {
-    use crate::dialects::x86::test_util::{check_asm_mc_plain, rejects_asm_plain};
+    use crate::dialects::x86::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc_plain::<RsqrtOp>(&[
+        check_asm_mc::<RsqrtOp>(&[
             ("vrsqrtps ymm0, ymm1", &[0xC5, 0xFC, 0x52, 0xC1]),
             ("vrsqrtps ymm8, ymm15", &[0xC4, 0x41, 0x7C, 0x52, 0xC7]),
             ("vrsqrtps ymm1, ymm9", &[0xC4, 0xC1, 0x7C, 0x52, 0xC9]),
@@ -95,6 +95,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm_plain::<RsqrtOp>(&["vrsqrtps xmm0, xmm1", "vrsqrtps ymm0, ymm16", "vrsqrtps ymm0"]);
+        rejects_asm::<RsqrtOp>(&["vrsqrtps xmm0, xmm1", "vrsqrtps ymm0, ymm16", "vrsqrtps ymm0"]);
     }
 }

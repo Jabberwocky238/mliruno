@@ -62,34 +62,24 @@ fn registered() {
     assert!(cands.contains(&ri) && cands.contains(&mi), "{cands:?}");
 }
 
-/// 编码串都写得对（第一次用到才解析，平时只会碰到用得着的那些），三种模式都查
+/// 每个机器 op 都有编码（编码串写错编译不过），三种模式都查；没有固定编码的伪 op 由代码直接给出字节，一个不多一个不少
 #[test]
-fn every_encoding_parses() {
+fn every_op_has_an_encoding() {
     fn check<M: sdm::X86Mode>() {
         let mut ds = Dialects::new();
         ds.add(X86::<M>::default());
-        // 没有固定编码的伪 op，由代码直接给出字节
-        let mut pseudo = ["asm_blob", "cfi", "fallthrough", "imm", "invoke", "landing_pad", "lea_tpoff"].to_vec();
-        let mut n = 0;
-        for k in (0u32..).take_while(|&k| ds.op(k).is_some()) {
-            // 取表就是解析，写错在这里报错退出；判定模式常量为空的机器码 op 除了伪 op 都得有编码串，一个不漏
-            if ds.sdm(k).is_some() {
-                n += 1;
-            } else if ds.mc(k).is_some_and(|m| m.patterns.is_empty()) {
-                let name = ds.op(k).unwrap().name;
-                let at = pseudo.iter().position(|p| *p == name);
-                pseudo.remove(at.unwrap_or_else(|| panic!("{name} 没有编码串")));
-            }
-        }
-        assert!(pseudo.is_empty(), "{pseudo:?}");
-        assert!(n > 4000, "只查到 {n} 条");
+        let (some, none): (Vec<_>, Vec<_>) = (0u32..).map_while(|k| ds.op(k).map(|r| (k, r.name))).filter_map(|(k, n)| Some((n, ds.mc(k)?))).partition(|(_, m)| !m.patterns.is_empty());
+        let mut none: Vec<_> = none.into_iter().map(|(n, _)| n).collect();
+        none.sort_unstable();
+        assert_eq!(none, ["asm_blob", "cfi", "fallthrough", "imm", "invoke", "landing_pad", "lea_tpoff"]);
+        assert!(some.len() > 4000, "只查到 {} 条", some.len());
     }
     check::<Bits64>();
     check::<Bits32>();
     check::<Bits16>();
 }
 
-/// 几个线程同时第一次读汇编、编码、反汇编：查找表与编码表抢着建，结果都对
+/// 几个线程同时第一次读汇编、编码、反汇编：查找表抢着建，结果都对
 #[test]
 fn first_use_from_threads() {
     for _ in 0..3 {

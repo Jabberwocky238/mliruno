@@ -12,7 +12,7 @@ use mlircontext::{Context, StaticSingleAssignment, Ty, ValueId};
 use super::symbol::PcRel;
 use super::common::at_gpr;
 use super::sdm::{self, Arg, Args, Rel};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// CALL：直接调用
 #[mlir::op(
@@ -37,23 +37,24 @@ impl crate::IRPrint for Call {
     const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
+const TABLE: sdm::Table = mlir::x86_table!("x86.call", "E8 cd o32 (D)");
+
 impl MCPrint for Call {
     fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let target = match &self.target {
             PcRel::Symbol(s) => Rel::Symbol(s.clone()),
             PcRel::Offset(o) => Rel::Offset(*o),
         };
-        sdm::write_mc(&Args { size: 0, ops: vec![Arg::Rel(target)], ..Args::default() }, out)
+        sdm::write_mc(&TABLE, &Args { size: 0, ops: vec![Arg::Rel(target)], ..Args::default() }, out)
     }
 }
 
 impl<'a> MCParse<'a> for Call {
-    const MATCH: &'static [(u64, u64)] = &[];
-    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.call", "E8 cd o32 (D)", None));
+    const MATCH: &'static [(u64, u64)] = TABLE.patterns;
 
     /// 由解码结果建：目标是已知位移
     fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        let d = sdm::read_mc(p)?;
+        let d = sdm::read_mc(&TABLE, p)?;
         match d.ops.as_slice() {
             [Arg::Rel(Rel::Offset(o))] => Ok(Self { target: PcRel::Offset(*o), ..Self::default() }),
             _ => p.err(format!("不是 x86.call 的编码")),

@@ -82,13 +82,13 @@ impl MCPrint for AVX10DotInt8Op {
 
 #[cfg(test)]
 mod tests {
-    use crate::dialects::x86::test_util::{check_asm_mc_plain, rejects_asm_plain};
+    use crate::dialects::x86::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc_plain::<AVX10DotInt8Op>(&[
+        check_asm_mc::<AVX10DotInt8Op>(&[
             ("vpdpbssd zmm0, zmm1, zmm2", &[0x62, 0xF2, 0x77, 0x48, 0x50, 0xC2]),
             ("vpdpbssd zmm16, zmm17, zmm31", &[0x62, 0x82, 0x77, 0x40, 0x50, 0xC7]),
         ]);
@@ -96,6 +96,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm_plain::<AVX10DotInt8Op>(&["vpdpbssd ymm0, ymm1, ymm2", "vpdpbssd zmm0, zmm1, zmm32"]);
+        rejects_asm::<AVX10DotInt8Op>(&["vpdpbssd ymm0, ymm1, ymm2", "vpdpbssd zmm0, zmm1, zmm32"]);
     }
 }

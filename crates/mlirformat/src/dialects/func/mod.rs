@@ -4,7 +4,7 @@
 use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::ir::{parse_args, parse_results, per_value, print_args, print_results};
+use crate::ir::Args;
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 

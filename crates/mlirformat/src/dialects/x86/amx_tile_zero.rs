@@ -77,13 +77,13 @@ impl MCPrint for TileZeroOp {
 
 #[cfg(test)]
 mod tests {
-    use crate::dialects::x86::test_util::{check_asm_mc_plain, rejects_asm_plain};
+    use crate::dialects::x86::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc_plain::<TileZeroOp>(&[
+        check_asm_mc::<TileZeroOp>(&[
             ("tilezero tmm0", &[0xC4, 0xE2, 0x7B, 0x49, 0xC0]),
             ("tilezero tmm7", &[0xC4, 0xE2, 0x7B, 0x49, 0xF8]),
         ]);
@@ -91,6 +91,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm_plain::<TileZeroOp>(&["tilezero tmm8", "tilezero xmm0"]);
+        rejects_asm::<TileZeroOp>(&["tilezero tmm8", "tilezero xmm0"]);
     }
 }

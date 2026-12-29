@@ -676,7 +676,7 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
             }
         } else {
             // 组数编译期已知：定长数组，不分配
-            quote!(let #ranges = #root::field_groups::<#n>(op, itn, #root::Part::#part, <Self as #root::Op>::SLOTS, #seg)?;)
+            quote!(let #ranges = #root::OpField::groups_of::<#n>(op, itn, #root::Part::#part, <Self as #root::Op>::SLOTS, #seg)?;)
         };
         let inits = fs
             .iter()
@@ -984,8 +984,8 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
             // 绝大多数字段只有名字、个数、类型：写成一行调用，不展开成十几行的字面量
             if !symbol && [dialect, default, int, dense].iter().all(|x| x.is_none()) {
                 return match group {
-                    Some(part) => quote!(#root::group_slot(#root::Part::#part, #name, #arity, #rust)),
-                    None => quote!(#root::attr_slot(#name, #arity, #rust)),
+                    Some(part) => quote!(#root::OpField::group_slot(#root::Part::#part, #name, #arity, #rust)),
+                    None => quote!(#root::OpField::attr_slot(#name, #arity, #rust)),
                 };
             }
             let part = match group {

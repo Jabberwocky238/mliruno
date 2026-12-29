@@ -8,13 +8,12 @@ use alloc::vec::Vec;
 use mlircontext::{Context, Interners, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
 use super::await_::unwrapped;
-use crate::shaped::dialect_type;
 use super::FuncOp;
-use crate::{Constraint, ContextConstraint, Printer};
+use crate::{Body, Constraint, ContextConstraint, Printer};
 
 /// 名为 `name` 的方言类型（`!async.token` 等）
 fn is_ext(itn: &Interners, t: Ty, name: &str) -> bool {
-    dialect_type(itn, t) == Some(name)
+    Body::name_ty(itn, t) == Some(name)
 }
 
 fn is_token(itn: &Interners, t: Ty) -> bool {

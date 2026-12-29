@@ -9,7 +9,7 @@ use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
 use super::jump::{Form, JumpInsn, Kind};
 use super::sdm;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// XBEGIN：开始事务，中止时转到目标
 #[mlir::op(
@@ -51,18 +51,19 @@ impl JumpInsn for Xbegin {
     }
 }
 
+const TABLE: sdm::Table = mlir::x86_table!("x86.xbegin", "C7 F8 cd (D)");
+
 impl MCPrint for Xbegin {
     fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        sdm::write_mc(&self.jump_args(ssa)?, out)
+        sdm::write_mc(&TABLE, &self.jump_args(ssa)?, out)
     }
 }
 
 impl<'a> MCParse<'a> for Xbegin {
-    const MATCH: &'static [(u64, u64)] = &[];
-    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.xbegin", "C7 F8 cd (D)", None));
+    const MATCH: &'static [(u64, u64)] = TABLE.patterns;
 
     fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        let d = sdm::read_mc(p)?;
+        let d = sdm::read_mc(&TABLE, p)?;
         Self::jump_from_sdm(d, ssa, p)
     }
 }

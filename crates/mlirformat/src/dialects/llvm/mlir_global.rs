@@ -73,7 +73,7 @@ impl<'a> IRParse<'a> for GlobalOp {
             let r = if p.peek() == Some(b'{') { p.region(ctx, ssa)? } else { p.empty_region(ssa) };
             (t, r)
         } else if let Some(text) = value.and_then(|v| Body::str(ssa.cfg().interners(), v)) {
-            (crate::parse_type(ssa.cfg().interners(), &alloc::format!("!llvm.array<{} x i8>", str_len(text)))?, p.empty_region(ssa))
+            (crate::Cursor::parse_type(ssa.cfg().interners(), &alloc::format!("!llvm.array<{} x i8>", str_len(text)))?, p.empty_region(ssa))
         } else {
             return p.err("type can only be omitted for string globals");
         };

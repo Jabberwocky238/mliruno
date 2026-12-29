@@ -14,8 +14,6 @@ use core::fmt::Write;
 use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{Attr, BlockId, Context, Def, Id, IdMap, IdSet, Interners, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 use smallvec::SmallVec;
-
-use crate::write::{write_attr, write_named};
 use crate::{Dialects, Location};
 
 impl Dialects {
@@ -42,7 +40,7 @@ impl Dialects {
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.cfg().top(), None, &mut body);
         let rules = if flags.local_scope { &[][..] } else { self.aliases() };
-        let mut out = realias(rules, body, exec);
+        let mut out = Printer::realias(rules, body, exec);
         for r in ssa.cfg().resources() {
             if (r.dialect, r.key) == (Sym::EMPTY, Sym::EMPTY) {
                 let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -58,7 +56,7 @@ impl Dialects {
         let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", exec, par: false, loc: Locs::OFF, skip_regions: true };
         let mut out = String::new();
         p.op_into(ctx, ssa, op, &mut out);
-        String::from(realias(&[], out, exec).trim_end())
+        String::from(Printer::realias(&[], out, exec).trim_end())
     }
 
     /// `values` 在 custom 形式打印时的名字（`%0`、`%arg1`、`%5#1`；MLIR 配 `AsmState` 的 `Value::printAsOperand`）
@@ -79,353 +77,355 @@ const VISIT_ONLY_END: char = '\u{4}';
 /// 先试 `printAlias`），否则去掉 `<` 前的前缀
 const STRIPPED: u8 = 8;
 
-/// `t[i]` 是 [`STRIPPED`] 时它后面前缀结束（`<`）的位置
-fn stripped_end(t: &[u8], i: usize) -> usize {
-    t[i + 1..].iter().position(|&c| c == b'<').map_or(i + 1, |k| i + 1 + k)
-}
+impl Printer<'_> {
+    /// `t[i]` 是 [`STRIPPED`] 时它后面前缀结束（`<`）的位置
+    fn stripped_end(t: &[u8], i: usize) -> usize {
+        t[i + 1..].iter().position(|&c| c == b'<').map_or(i + 1, |k| i + 1 + k)
+    }
 
-/// 去掉打印器内部的标记：不计入统计的标记本身，与只计入统计的整段
-fn clean(t: &str) -> String {
-    // 标记都是单字节（\u{1}..\u{4}），不会出现在多字节字符中间：按字节找标记，其间整段拷贝
-    let mut out = String::with_capacity(t.len());
-    let mut hidden = false;
-    let mut from = 0;
-    for (i, &c) in t.as_bytes().iter().enumerate() {
-        if !(1..=4).contains(&c) && c != STRIPPED {
-            continue;
+    /// 去掉打印器内部的标记：不计入统计的标记本身，与只计入统计的整段
+    fn clean(t: &str) -> String {
+        // 标记都是单字节（\u{1}..\u{4}），不会出现在多字节字符中间：按字节找标记，其间整段拷贝
+        let mut out = String::with_capacity(t.len());
+        let mut hidden = false;
+        let mut from = 0;
+        for (i, &c) in t.as_bytes().iter().enumerate() {
+            if !(1..=4).contains(&c) && c != STRIPPED {
+                continue;
+            }
+            if !hidden {
+                out.push_str(&t[from..i]);
+            }
+            match c {
+                3 => hidden = true,
+                4 => hidden = false,
+                _ => {}
+            }
+            from = if c == STRIPPED { Printer::stripped_end(t.as_bytes(), i) } else { i + 1 };
         }
         if !hidden {
-            out.push_str(&t[from..i]);
-        }
-        match c {
-            3 => hidden = true,
-            4 => hidden = false,
-            _ => {}
-        }
-        from = if c == STRIPPED { stripped_end(t.as_bytes(), i) } else { i + 1 };
-    }
-    if !hidden {
-        out.push_str(&t[from..]);
-    }
-    out
-}
-
-/// 同 [`clean`]，原地去掉（输出只会变短）
-fn clean_owned(t: String) -> String {
-    let mut b = t.into_bytes();
-    let (mut w, mut from, mut hidden) = (0, 0, false);
-    for i in 0..b.len() {
-        let c = b[i];
-        if !(1..=4).contains(&c) && c != STRIPPED {
-            continue;
-        }
-        if !hidden {
-            b.copy_within(from..i, w);
-            w += i - from;
-        }
-        match c {
-            3 => hidden = true,
-            4 => hidden = false,
-            _ => {}
-        }
-        from = if c == STRIPPED { stripped_end(&b, i) } else { i + 1 };
-    }
-    if !hidden {
-        let n = b.len() - from;
-        b.copy_within(from.., w);
-        w += n;
-    }
-    b.truncate(w);
-    // 去掉的只是单字节的 ASCII 控制符与它们围起的整段，剩下的仍是合法 UTF-8
-    String::from_utf8(b).expect("去掉标记后仍是 UTF-8")
-}
-
-/// `text[i..]` 处可取别名的片段（按方言给出的规则 `rules`）：（结束位置，基础名）
-fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> Option<(usize, &'static str)> {
-    // 先查前一个字符（逐字节等价于原来的按字符判断：非 ASCII 字节不是字母数字），再按首字节筛规则：
-    // 每个字节都要调一次，这两步挡掉绝大多数位置
-    let bytes = text.as_bytes();
-    if i > 0 && matches!(bytes[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'$' | b'#') {
-        return None;
-    }
-    let b0 = bytes[i];
-    let rest = &text[i..];
-    let (prefix, base) = rules.iter().find(|(p, _)| p.as_bytes().first() == Some(&b0) && rest.starts_with(p))?;
-    if *prefix == "loc(" && !text[..i].trim_end().ends_with(['=', '[', ',']) {
-        return None;
-    }
-    if !prefix.ends_with(['<', '(']) {
-        // 无参数的形式（`#llvm.di_null_type`）：后面不能再接名字字符或 `<`
-        let after = &rest[prefix.len()..];
-        return (!after.starts_with(|c: char| c.is_ascii_alphanumeric() || "_.$<".contains(c))).then_some((i + prefix.len(), base));
-    }
-    let b = text.as_bytes();
-    let (mut j, mut depth) = (i + prefix.len() - 1, 0i32);
-    while j < b.len() {
-        match b[j] {
-            b'"' => {
-                j += 1;
-                while j < b.len() && b[j] != b'"' {
-                    j += if b[j] == b'\\' { 2 } else { 1 };
-                }
-            }
-            b'-' if b.get(j + 1) == Some(&b'>') => j += 1,
-            // 比较符（`affine_set` 里的 `>=`）不是括号
-            b'>' | b'<' if b.get(j + 1) == Some(&b'=') => j += 1,
-            b'<' | b'(' | b'[' | b'{' => depth += 1,
-            b'>' | b')' | b']' | b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((j + 1, base));
-                }
-            }
-            _ => {}
-        }
-        j += 1;
-    }
-    None
-}
-
-/// 文本中可取别名的片段（含嵌套的），按出现顺序：（起，止，基础名，是否计入统计）
-fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usize, usize, &'static str, bool)> {
-    aliased_spans_in(rules, text, 0, text.len())
-}
-
-/// 同 [`aliased_spans`]，但只找从 `[from, to)` 中开始的片段（片段可以延伸到 `to` 之后）；`from` 须是行首或 0：
-/// 片段与标记、引号都不跨行，行首的扫描状态总是“在引号外、计入统计”
-fn aliased_spans_in(rules: &[(&'static str, &'static str)], text: &str, from: usize, to: usize) -> Vec<(usize, usize, &'static str, bool)> {
-    let b = &text.as_bytes()[..to];
-    // 各规则的首字节：其它字节处不可能开始一个片段，不必调 `aliased_at`
-    let mut first = [false; 256];
-    for (p, _) in rules {
-        if let Some(&c) = p.as_bytes().first() {
-            first[c as usize] = true;
-        }
-    }
-    let (mut out, mut i, mut visited) = (Vec::new(), from, true);
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                i += 1;
-                while i < b.len() && b[i] != b'"' {
-                    i += if b[i] == b'\\' { 2 } else { 1 };
-                }
-                i += 1;
-                continue;
-            }
-            1 => visited = false,
-            2..=4 => visited = true,
-            c if !first[c as usize] => {}
-            // 前一个字符是名字的一部分：不可能在这里开始一个片段（同 `aliased_at` 开头的判断，提前做，省掉调用）
-            _ if i > 0 && matches!(b[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'$' | b'#') => {}
-            _ => {
-                if let Some((end, base)) = aliased_at(rules, text, i) {
-                    out.push((i, end, base, visited));
-                }
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-/// 同 [`aliased_spans`]；输出大且执行器多线程时在换行处切段并行扫描，再按顺序拼接
-fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &MultiThreadExecutor) -> Vec<(usize, usize, &'static str, bool)> {
-    const MIN: usize = 1 << 20;
-    let threads = exec.threads();
-    if threads <= 1 || text.len() < MIN || rules.is_empty() {
-        return aliased_spans(rules, text);
-    }
-    // 段的起点：大致等分后挪到下一个行首
-    let n = threads * 4;
-    let mut starts = vec![0usize];
-    for k in 1..n {
-        let at = text.len() * k / n;
-        if let Some(nl) = text.as_bytes()[at..].iter().position(|&c| c == b'\n') {
-            let s = at + nl + 1;
-            if s > *starts.last().unwrap_or(&0) && s < text.len() {
-                starts.push(s);
-            }
-        }
-    }
-    let mut parts: Vec<Vec<(usize, usize, &'static str, bool)>> = starts.iter().map(|_| Vec::new()).collect();
-    exec.scope(|s| {
-        for (k, part) in parts.iter_mut().enumerate() {
-            let (from, to) = (starts[k], starts.get(k + 1).copied().unwrap_or(text.len()));
-            s.execute(move || *part = aliased_spans_in(rules, text, from, to), None);
-        }
-    });
-    parts.concat()
-}
-
-/// 照 mlir-opt 重新取别名：统计可取别名的片段（不计标记区间内的），按（嵌套深度、基础名、首次出现）排序，
-/// 同名依次编号 `map`、`map1`、..；正文与定义中的片段换成别名，定义写在最前。
-///
-/// 打印位置时（正文里有 [`LOC_START`]..[`LOC_END`] 标记的 op 位置），位置连同其中嵌套的位置也取别名（`#loc`、`#loc1`、..），
-/// 与属性别名一起排序；位置别名与只在位置里用到的属性别名推迟到末尾定义（同 mlir-opt 推迟打印的别名）。
-fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &MultiThreadExecutor) -> String {
-    let spans = aliased_spans_par(rules, &body, exec);
-    let has_locs = body.contains(LOC_START);
-    // 没有可取别名的片段、也没有内部标记时原样交回，免得把整个输出再复制一遍
-    if spans.is_empty() && !has_locs && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c) || c == STRIPPED) {
-        return body;
-    }
-    let owned = body;
-    let body = owned.as_str();
-    // 去重：每段文字的首次（计入统计的）出现
-    let mut order: Vec<(&str, &'static str, usize)> = Vec::new();
-    let mut seen: IdSet<&str> = IdSet::default();
-    for &(s, e, base, visited) in &spans {
-        let t = &body[s..e];
-        if visited && seen.insert(t) {
-            order.push((t, base, s));
-        }
-    }
-    if order.is_empty() && !has_locs {
-        // 没有要取的别名：原地去掉标记，不复制整个输出
-        return clean_owned(owned);
-    }
-    // 嵌套深度：里面有其它可取别名的片段时比它们深一层
-    fn depth_of(rules: &[(&'static str, &'static str)], t: &str) -> usize {
-        let inner = aliased_spans(rules, t);
-        inner.iter().filter(|(s, e, ..)| !(*s == 0 && *e == t.len())).map(|(s, e, ..)| 1 + depth_of(rules, &t[*s..*e])).max().unwrap_or(0)
-    }
-    // 位置区间与其中的位置（连同嵌套的）
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let mut locs = LocTable::default();
-    let mut tops: Vec<usize> = Vec::new();
-    // op 的起点标记与位置成对（嵌套的 op 用栈配对）：位置按所属 op 的起点排先后
-    let mut opened: Vec<usize> = Vec::new();
-    let mut from = 0;
-    while let Some(i) = body[from..].find([OP_START, LOC_START]).map(|i| from + i) {
-        if body[i..].starts_with(OP_START) {
-            opened.push(i);
-            from = i + OP_START.len_utf8();
-            continue;
-        }
-        let start = i + LOC_START.len_utf8();
-        let end = body[start..].find(LOC_END).map_or(body.len(), |j| start + j);
-        ranges.push((i, end));
-        let first = opened.pop().unwrap_or(i);
-        tops.push(locs.intern(rules, &Location::parse(&body[start..end]), first, &depth_of));
-        from = end;
-    }
-    // 每段文字是否每次出现都在位置区间里（位置区间按出现先后、互不重叠：二分查）
-    let mut all_in_locs: IdMap<&str, bool> = IdMap::default();
-    if !ranges.is_empty() {
-        for &(s, e, ..) in &spans {
-            let k = ranges.partition_point(|(a, _)| *a < s);
-            let inside = k > 0 && s < ranges[k - 1].1;
-            *all_in_locs.entry(&body[s..e]).or_insert(true) &= inside;
-        }
-    }
-    let deferred = |t: &str| -> bool { !ranges.is_empty() && all_in_locs.get(t).copied().unwrap_or(true) };
-    // 排序：属性片段与位置一起
-    let mut ranked: Vec<(usize, &'static str, usize, Item<'_>)> = order.iter().map(|&(t, base, at)| (depth_of(rules, t), base, at, Item::Attr(t))).collect();
-    ranked.extend(locs.entries.iter().enumerate().map(|(k, e)| (e.depth, "loc", e.first, Item::Loc(k))));
-    ranked.sort_by(|x, y| (x.0, x.1, x.2).cmp(&(y.0, y.1, y.2)));
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut names: Vec<(&str, String)> = Vec::new();
-    let mut loc_names: Vec<String> = vec![String::new(); locs.entries.len()];
-    for (_, base, _, item) in &ranked {
-        let n = counts.entry(base).or_insert(0);
-        let name = if *n == 0 { format!("#{base}") } else { format!("#{base}{n}") };
-        *n += 1;
-        match item {
-            Item::Attr(t) => names.push((t, name)),
-            Item::Loc(k) => loc_names[*k] = name,
-        }
-    }
-    // 片段文字 → 在 `names` 中的下标
-    let index: IdMap<&str, usize> = names.iter().enumerate().map(|(k, (t, _))| (*t, k)).collect();
-    // 片段 `x` 的别名：同按 `names` 的先后找第一个"原文或去掉标记后等于它"的（两种各查一次，取先的）
-    let lookup = |x: &str| -> Option<&String> {
-        let raw = index.get(x).copied();
-        let cleaned = if x.as_bytes().iter().any(|&c| (1..=4).contains(&c) || c == STRIPPED) { index.get(clean(x).as_str()).copied() } else { None };
-        let k = match (raw, cleaned) {
-            (Some(a), Some(b)) => a.min(b),
-            (a, b) => a.or(b)?,
-        };
-        Some(&names[k].1)
-    };
-    // 替换：最外层先匹配；整段 `skip` 处不换（定义自身）
-    let replace = |text: &str, skip: bool| -> String {
-        let mut out = String::new();
-        let (b, mut i) = (text.as_bytes(), 0);
-        while i < b.len() {
-            if b[i] == b'"' {
-                let start = i;
-                i += 1;
-                while i < b.len() && b[i] != b'"' {
-                    i += if b[i] == b'\\' { 2 } else { 1 };
-                }
-                i = (i + 1).min(b.len());
-                out.push_str(&text[start..i]);
-                continue;
-            }
-            if b[i] == STRIPPED {
-                // 去前缀的属性：有别名就换成别名，否则只留 `<..>`（里面的片段照常替换）
-                match aliased_at(rules, text, i + 1).and_then(|(end, _)| Some((end, lookup(&text[i + 1..end])?))) {
-                    Some((end, name)) => {
-                        out.push_str(name);
-                        i = end;
-                    }
-                    None => i = stripped_end(b, i),
-                }
-                continue;
-            }
-            if !(skip && i == 0)
-                && let Some((end, _)) = aliased_at(rules, text, i)
-                && let Some(name) = lookup(&text[i..end])
-            {
-                out.push_str(name);
-                i = end;
-                continue;
-            }
-            let ch = text[i..].chars().next().unwrap_or(' ');
-            out.push(ch);
-            i += ch.len_utf8();
+            out.push_str(&t[from..]);
         }
         out
-    };
-    // 正文里的位置换成别名
-    let text: alloc::borrow::Cow<'_, str> = if ranges.is_empty() {
-        alloc::borrow::Cow::Borrowed(body)
-    } else {
-        let mut t = String::with_capacity(body.len());
-        let mut last = 0;
-        for ((a, b), k) in ranges.iter().zip(&tops) {
-            t.push_str(&body[last..*a]);
-            t.push_str(&loc_names[*k]);
-            last = (*b + LOC_END.len_utf8()).min(body.len());
-        }
-        t.push_str(&body[last..]);
-        t.retain(|c| c != OP_START);
-        alloc::borrow::Cow::Owned(t)
-    };
-    let mut out = String::new();
-    let mut tail = String::new();
-    for (_, _, _, item) in &ranked {
-        match item {
-            Item::Attr(t) => {
-                let name = index.get(t).map_or("", |&k| names[k].1.as_str());
-                let target = if deferred(t) { &mut tail } else { &mut out };
-                let _ = writeln!(target, "{name} = {}", clean(&replace(t, true)));
-            }
-            Item::Loc(k) => {
-                let shown = locs.entries[*k].loc.with_children(&|c| Location::Other(loc_names[locs.find(c)].clone()));
-                let _ = writeln!(tail, "{} = loc({})", loc_names[*k], clean(&replace(&shown.to_string(), false)));
-            }
-        }
     }
-    out.push_str(&clean(&replace(&text, false)));
-    if !tail.is_empty() {
-        if !out.ends_with('\n') {
-            out.push('\n');
+
+    /// 同 [`Printer::clean`]，原地去掉（输出只会变短）
+    fn clean_owned(t: String) -> String {
+        let mut b = t.into_bytes();
+        let (mut w, mut from, mut hidden) = (0, 0, false);
+        for i in 0..b.len() {
+            let c = b[i];
+            if !(1..=4).contains(&c) && c != STRIPPED {
+                continue;
+            }
+            if !hidden {
+                b.copy_within(from..i, w);
+                w += i - from;
+            }
+            match c {
+                3 => hidden = true,
+                4 => hidden = false,
+                _ => {}
+            }
+            from = if c == STRIPPED { Printer::stripped_end(&b, i) } else { i + 1 };
         }
-        out.push_str(&tail);
+        if !hidden {
+            let n = b.len() - from;
+            b.copy_within(from.., w);
+            w += n;
+        }
+        b.truncate(w);
+        // 去掉的只是单字节的 ASCII 控制符与它们围起的整段，剩下的仍是合法 UTF-8
+        String::from_utf8(b).expect("去掉标记后仍是 UTF-8")
     }
-    out
+
+    /// `text[i..]` 处可取别名的片段（按方言给出的规则 `rules`）：（结束位置，基础名）
+    fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> Option<(usize, &'static str)> {
+        // 先查前一个字符（逐字节等价于原来的按字符判断：非 ASCII 字节不是字母数字），再按首字节筛规则：
+        // 每个字节都要调一次，这两步挡掉绝大多数位置
+        let bytes = text.as_bytes();
+        if i > 0 && matches!(bytes[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'$' | b'#') {
+            return None;
+        }
+        let b0 = bytes[i];
+        let rest = &text[i..];
+        let (prefix, base) = rules.iter().find(|(p, _)| p.as_bytes().first() == Some(&b0) && rest.starts_with(p))?;
+        if *prefix == "loc(" && !text[..i].trim_end().ends_with(['=', '[', ',']) {
+            return None;
+        }
+        if !prefix.ends_with(['<', '(']) {
+            // 无参数的形式（`#llvm.di_null_type`）：后面不能再接名字字符或 `<`
+            let after = &rest[prefix.len()..];
+            return (!after.starts_with(|c: char| c.is_ascii_alphanumeric() || "_.$<".contains(c))).then_some((i + prefix.len(), base));
+        }
+        let b = text.as_bytes();
+        let (mut j, mut depth) = (i + prefix.len() - 1, 0i32);
+        while j < b.len() {
+            match b[j] {
+                b'"' => {
+                    j += 1;
+                    while j < b.len() && b[j] != b'"' {
+                        j += if b[j] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                b'-' if b.get(j + 1) == Some(&b'>') => j += 1,
+                // 比较符（`affine_set` 里的 `>=`）不是括号
+                b'>' | b'<' if b.get(j + 1) == Some(&b'=') => j += 1,
+                b'<' | b'(' | b'[' | b'{' => depth += 1,
+                b'>' | b')' | b']' | b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((j + 1, base));
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        None
+    }
+
+    /// 文本中可取别名的片段（含嵌套的），按出现顺序：（起，止，基础名，是否计入统计）
+    fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usize, usize, &'static str, bool)> {
+        Printer::aliased_spans_in(rules, text, 0, text.len())
+    }
+
+    /// 同 [`Printer::aliased_spans`]，但只找从 `[from, to)` 中开始的片段（片段可以延伸到 `to` 之后）；`from` 须是行首或 0：
+    /// 片段与标记、引号都不跨行，行首的扫描状态总是“在引号外、计入统计”
+    fn aliased_spans_in(rules: &[(&'static str, &'static str)], text: &str, from: usize, to: usize) -> Vec<(usize, usize, &'static str, bool)> {
+        let b = &text.as_bytes()[..to];
+        // 各规则的首字节：其它字节处不可能开始一个片段，不必调 `aliased_at`
+        let mut first = [false; 256];
+        for (p, _) in rules {
+            if let Some(&c) = p.as_bytes().first() {
+                first[c as usize] = true;
+            }
+        }
+        let (mut out, mut i, mut visited) = (Vec::new(), from, true);
+        while i < b.len() {
+            match b[i] {
+                b'"' => {
+                    i += 1;
+                    while i < b.len() && b[i] != b'"' {
+                        i += if b[i] == b'\\' { 2 } else { 1 };
+                    }
+                    i += 1;
+                    continue;
+                }
+                1 => visited = false,
+                2..=4 => visited = true,
+                c if !first[c as usize] => {}
+                // 前一个字符是名字的一部分：不可能在这里开始一个片段（同 `aliased_at` 开头的判断，提前做，省掉调用）
+                _ if i > 0 && matches!(b[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'$' | b'#') => {}
+                _ => {
+                    if let Some((end, base)) = Printer::aliased_at(rules, text, i) {
+                        out.push((i, end, base, visited));
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// 同 [`Printer::aliased_spans`]；输出大且执行器多线程时在换行处切段并行扫描，再按顺序拼接
+    fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &MultiThreadExecutor) -> Vec<(usize, usize, &'static str, bool)> {
+        const MIN: usize = 1 << 20;
+        let threads = exec.threads();
+        if threads <= 1 || text.len() < MIN || rules.is_empty() {
+            return Printer::aliased_spans(rules, text);
+        }
+        // 段的起点：大致等分后挪到下一个行首
+        let n = threads * 4;
+        let mut starts = vec![0usize];
+        for k in 1..n {
+            let at = text.len() * k / n;
+            if let Some(nl) = text.as_bytes()[at..].iter().position(|&c| c == b'\n') {
+                let s = at + nl + 1;
+                if s > *starts.last().unwrap_or(&0) && s < text.len() {
+                    starts.push(s);
+                }
+            }
+        }
+        let mut parts: Vec<Vec<(usize, usize, &'static str, bool)>> = starts.iter().map(|_| Vec::new()).collect();
+        exec.scope(|s| {
+            for (k, part) in parts.iter_mut().enumerate() {
+                let (from, to) = (starts[k], starts.get(k + 1).copied().unwrap_or(text.len()));
+                s.execute(move || *part = Printer::aliased_spans_in(rules, text, from, to), None);
+            }
+        });
+        parts.concat()
+    }
+
+    /// 照 mlir-opt 重新取别名：统计可取别名的片段（不计标记区间内的），按（嵌套深度、基础名、首次出现）排序，
+    /// 同名依次编号 `map`、`map1`、..；正文与定义中的片段换成别名，定义写在最前。
+    ///
+    /// 打印位置时（正文里有 [`LOC_START`]..[`LOC_END`] 标记的 op 位置），位置连同其中嵌套的位置也取别名（`#loc`、`#loc1`、..），
+    /// 与属性别名一起排序；位置别名与只在位置里用到的属性别名推迟到末尾定义（同 mlir-opt 推迟打印的别名）。
+    fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &MultiThreadExecutor) -> String {
+        let spans = Printer::aliased_spans_par(rules, &body, exec);
+        let has_locs = body.contains(LOC_START);
+        // 没有可取别名的片段、也没有内部标记时原样交回，免得把整个输出再复制一遍
+        if spans.is_empty() && !has_locs && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c) || c == STRIPPED) {
+            return body;
+        }
+        let owned = body;
+        let body = owned.as_str();
+        // 去重：每段文字的首次（计入统计的）出现
+        let mut order: Vec<(&str, &'static str, usize)> = Vec::new();
+        let mut seen: IdSet<&str> = IdSet::default();
+        for &(s, e, base, visited) in &spans {
+            let t = &body[s..e];
+            if visited && seen.insert(t) {
+                order.push((t, base, s));
+            }
+        }
+        if order.is_empty() && !has_locs {
+            // 没有要取的别名：原地去掉标记，不复制整个输出
+            return Printer::clean_owned(owned);
+        }
+        // 嵌套深度：里面有其它可取别名的片段时比它们深一层
+        fn depth_of(rules: &[(&'static str, &'static str)], t: &str) -> usize {
+            let inner = Printer::aliased_spans(rules, t);
+            inner.iter().filter(|(s, e, ..)| !(*s == 0 && *e == t.len())).map(|(s, e, ..)| 1 + depth_of(rules, &t[*s..*e])).max().unwrap_or(0)
+        }
+        // 位置区间与其中的位置（连同嵌套的）
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        let mut locs = LocTable::default();
+        let mut tops: Vec<usize> = Vec::new();
+        // op 的起点标记与位置成对（嵌套的 op 用栈配对）：位置按所属 op 的起点排先后
+        let mut opened: Vec<usize> = Vec::new();
+        let mut from = 0;
+        while let Some(i) = body[from..].find([OP_START, LOC_START]).map(|i| from + i) {
+            if body[i..].starts_with(OP_START) {
+                opened.push(i);
+                from = i + OP_START.len_utf8();
+                continue;
+            }
+            let start = i + LOC_START.len_utf8();
+            let end = body[start..].find(LOC_END).map_or(body.len(), |j| start + j);
+            ranges.push((i, end));
+            let first = opened.pop().unwrap_or(i);
+            tops.push(locs.intern(rules, &Location::parse(&body[start..end]), first, &depth_of));
+            from = end;
+        }
+        // 每段文字是否每次出现都在位置区间里（位置区间按出现先后、互不重叠：二分查）
+        let mut all_in_locs: IdMap<&str, bool> = IdMap::default();
+        if !ranges.is_empty() {
+            for &(s, e, ..) in &spans {
+                let k = ranges.partition_point(|(a, _)| *a < s);
+                let inside = k > 0 && s < ranges[k - 1].1;
+                *all_in_locs.entry(&body[s..e]).or_insert(true) &= inside;
+            }
+        }
+        let deferred = |t: &str| -> bool { !ranges.is_empty() && all_in_locs.get(t).copied().unwrap_or(true) };
+        // 排序：属性片段与位置一起
+        let mut ranked: Vec<(usize, &'static str, usize, Item<'_>)> = order.iter().map(|&(t, base, at)| (depth_of(rules, t), base, at, Item::Attr(t))).collect();
+        ranked.extend(locs.entries.iter().enumerate().map(|(k, e)| (e.depth, "loc", e.first, Item::Loc(k))));
+        ranked.sort_by(|x, y| (x.0, x.1, x.2).cmp(&(y.0, y.1, y.2)));
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut names: Vec<(&str, String)> = Vec::new();
+        let mut loc_names: Vec<String> = vec![String::new(); locs.entries.len()];
+        for (_, base, _, item) in &ranked {
+            let n = counts.entry(base).or_insert(0);
+            let name = if *n == 0 { format!("#{base}") } else { format!("#{base}{n}") };
+            *n += 1;
+            match item {
+                Item::Attr(t) => names.push((t, name)),
+                Item::Loc(k) => loc_names[*k] = name,
+            }
+        }
+        // 片段文字 → 在 `names` 中的下标
+        let index: IdMap<&str, usize> = names.iter().enumerate().map(|(k, (t, _))| (*t, k)).collect();
+        // 片段 `x` 的别名：同按 `names` 的先后找第一个"原文或去掉标记后等于它"的（两种各查一次，取先的）
+        let lookup = |x: &str| -> Option<&String> {
+            let raw = index.get(x).copied();
+            let cleaned = if x.as_bytes().iter().any(|&c| (1..=4).contains(&c) || c == STRIPPED) { index.get(Printer::clean(x).as_str()).copied() } else { None };
+            let k = match (raw, cleaned) {
+                (Some(a), Some(b)) => a.min(b),
+                (a, b) => a.or(b)?,
+            };
+            Some(&names[k].1)
+        };
+        // 替换：最外层先匹配；整段 `skip` 处不换（定义自身）
+        let replace = |text: &str, skip: bool| -> String {
+            let mut out = String::new();
+            let (b, mut i) = (text.as_bytes(), 0);
+            while i < b.len() {
+                if b[i] == b'"' {
+                    let start = i;
+                    i += 1;
+                    while i < b.len() && b[i] != b'"' {
+                        i += if b[i] == b'\\' { 2 } else { 1 };
+                    }
+                    i = (i + 1).min(b.len());
+                    out.push_str(&text[start..i]);
+                    continue;
+                }
+                if b[i] == STRIPPED {
+                    // 去前缀的属性：有别名就换成别名，否则只留 `<..>`（里面的片段照常替换）
+                    match Printer::aliased_at(rules, text, i + 1).and_then(|(end, _)| Some((end, lookup(&text[i + 1..end])?))) {
+                        Some((end, name)) => {
+                            out.push_str(name);
+                            i = end;
+                        }
+                        None => i = Printer::stripped_end(b, i),
+                    }
+                    continue;
+                }
+                if !(skip && i == 0)
+                    && let Some((end, _)) = Printer::aliased_at(rules, text, i)
+                    && let Some(name) = lookup(&text[i..end])
+                {
+                    out.push_str(name);
+                    i = end;
+                    continue;
+                }
+                let ch = text[i..].chars().next().unwrap_or(' ');
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+            out
+        };
+        // 正文里的位置换成别名
+        let text: alloc::borrow::Cow<'_, str> = if ranges.is_empty() {
+            alloc::borrow::Cow::Borrowed(body)
+        } else {
+            let mut t = String::with_capacity(body.len());
+            let mut last = 0;
+            for ((a, b), k) in ranges.iter().zip(&tops) {
+                t.push_str(&body[last..*a]);
+                t.push_str(&loc_names[*k]);
+                last = (*b + LOC_END.len_utf8()).min(body.len());
+            }
+            t.push_str(&body[last..]);
+            t.retain(|c| c != OP_START);
+            alloc::borrow::Cow::Owned(t)
+        };
+        let mut out = String::new();
+        let mut tail = String::new();
+        for (_, _, _, item) in &ranked {
+            match item {
+                Item::Attr(t) => {
+                    let name = index.get(t).map_or("", |&k| names[k].1.as_str());
+                    let target = if deferred(t) { &mut tail } else { &mut out };
+                    let _ = writeln!(target, "{name} = {}", Printer::clean(&replace(t, true)));
+                }
+                Item::Loc(k) => {
+                    let shown = locs.entries[*k].loc.with_children(&|c| Location::Other(loc_names[locs.find(c)].clone()));
+                    let _ = writeln!(tail, "{} = loc({})", loc_names[*k], Printer::clean(&replace(&shown.to_string(), false)));
+                }
+            }
+        }
+        out.push_str(&Printer::clean(&replace(&text, false)));
+        if !tail.is_empty() {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&tail);
+        }
+        out
+    }
 }
 
 /// 参与排序的别名：属性片段，或位置表里的一项
@@ -468,7 +468,7 @@ impl LocTable {
             _ => None,
         };
         if let Some(t) = attrs {
-            let whole = aliased_at(rules, t, 0).is_some_and(|(e, _)| e == t.len());
+            let whole = Printer::aliased_at(rules, t, 0).is_some_and(|(e, _)| e == t.len());
             depth = depth.max(depth_of(rules, t) + usize::from(whole));
         }
         self.keys.insert(key, self.entries.len());
@@ -482,35 +482,37 @@ impl LocTable {
     }
 }
 
-/// 十进制写 `n`（不经格式化机制）
-fn push_u32(out: &mut String, mut n: u32) {
-    let mut buf = [0u8; 10];
-    let mut i = buf.len();
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
+impl Printer<'_> {
+    /// 十进制写 `n`（不经格式化机制）
+    fn push_u32(out: &mut String, mut n: u32) {
+        let mut buf = [0u8; 10];
+        let mut i = buf.len();
+        loop {
+            i -= 1;
+            buf[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
         }
+        out.push_str(core::str::from_utf8(&buf[i..]).unwrap_or(""));
     }
-    out.push_str(core::str::from_utf8(&buf[i..]).unwrap_or(""));
-}
 
-/// `name` 作值名时按 MLIR 的 `sanitizeIdentifier` 处理：开头是数字加 `_`，字母、数字、`$._-` 之外的字符变 `_`（连续的合成一个）
-fn sanitize(name: &str) -> String {
-    let mut out = String::new();
-    if name.starts_with(|c: char| c.is_ascii_digit()) {
-        out.push('_');
-    }
-    for c in name.chars() {
-        if c.is_ascii_alphanumeric() || "$._-".contains(c) {
-            out.push(c);
-        } else if !out.ends_with('_') {
+    /// `name` 作值名时按 MLIR 的 `sanitizeIdentifier` 处理：开头是数字加 `_`，字母、数字、`$._-` 之外的字符变 `_`（连续的合成一个）
+    fn sanitize(name: &str) -> String {
+        let mut out = String::new();
+        if name.starts_with(|c: char| c.is_ascii_digit()) {
             out.push('_');
         }
+        for c in name.chars() {
+            if c.is_ascii_alphanumeric() || "$._-".contains(c) {
+                out.push(c);
+            } else if !out.ends_with('_') {
+                out.push('_');
+            }
+        }
+        out
     }
-    out
 }
 
 /// 打印选项（mlir-opt 的 `OpPrintingFlags` 中支持的几项）
@@ -544,27 +546,29 @@ impl Locs<'_> {
     const OFF: Locs<'static> = Locs { on: false, file: None, lines: &[] };
 }
 
-/// op 的位置在打印中途的起止标记：打印完再换成别名（[`realias`]）
+/// op 的位置在打印中途的起止标记：打印完再换成别名（[`Printer::realias`]）
 const LOC_START: char = '\u{5}';
 const LOC_END: char = '\u{6}';
 /// 打印位置时 op 的起点标记：位置别名按 op 的起点排先后（mlir-opt 先访问 op 自己的位置、再访问 region 里的）
 const OP_START: char = '\u{7}';
 
-/// 位置里的名字：`"name"` 或 `"name"(子位置)`（MLIR 的 `NameLoc`）；`"file":行:列` 等不是
-fn name_loc(loc: &str) -> Option<&str> {
-    let body = loc.strip_prefix('"')?;
-    let mut escaped = false;
-    for (i, c) in body.char_indices() {
-        match c {
-            '\\' if !escaped => escaped = true,
-            '"' if !escaped => {
-                let rest = &body[i + 1..];
-                return (rest.is_empty() || rest.starts_with('(')).then_some(&body[..i]);
+impl Printer<'_> {
+    /// 位置里的名字：`"name"` 或 `"name"(子位置)`（MLIR 的 `NameLoc`）；`"file":行:列` 等不是
+    fn name_loc(loc: &str) -> Option<&str> {
+        let body = loc.strip_prefix('"')?;
+        let mut escaped = false;
+        for (i, c) in body.char_indices() {
+            match c {
+                '\\' if !escaped => escaped = true,
+                '"' if !escaped => {
+                    let rest = &body[i + 1..];
+                    return (rest.is_empty() || rest.starts_with('(')).then_some(&body[..i]);
+                }
+                _ => escaped = false,
             }
-            _ => escaped = false,
         }
+        None
     }
-    None
 }
 
 /// 值与块的名字（MLIR 的 `SSANameState`）：region 在父 region 编完号后编号；通用格式下计数器一路递增，
@@ -604,7 +608,7 @@ impl Name {
     /// `names`：这个名字所属的命名表
     fn push(self, names: &Names, out: &mut String) {
         match self {
-            Name::Num(n) => push_u32(out, n),
+            Name::Num(n) => Printer::push_u32(out, n),
             Name::Text(i) => out.push_str(&names.texts[i as usize]),
         }
     }
@@ -667,13 +671,15 @@ struct Seed {
     used: Vec<String>,
 }
 
-/// custom 形式下 op 给出的第 `i` 个 region 的入口块参数名与遮蔽的值
-fn arg_names(dialects: &Dialects, ssa: &StaticSingleAssignment<'_>, generic: bool, op: OpId, i: usize) -> EntryNames {
-    if generic {
-        return (Vec::new(), Vec::new());
+impl Printer<'_> {
+    /// custom 形式下 op 给出的第 `i` 个 region 的入口块参数名与遮蔽的值
+    fn arg_names(dialects: &Dialects, ssa: &StaticSingleAssignment<'_>, generic: bool, op: OpId, i: usize) -> EntryNames {
+        if generic {
+            return (Vec::new(), Vec::new());
+        }
+        let o = ssa.op(op).data();
+        dialects.entry(ssa.cfg().interners(), o).map(|e| (e.arg_names(o, ssa, i), e.shadow_args(o, ssa, i))).unwrap_or_default()
     }
-    let o = ssa.op(op).data();
-    dialects.entry(ssa.cfg().interners(), o).map(|e| (e.arg_names(o, ssa, i), e.shadow_args(o, ssa, i))).unwrap_or_default()
 }
 
 impl Names {
@@ -711,7 +717,7 @@ impl Names {
         } else {
             for op in ssa.block(top).ops() {
                 for (i, r) in ssa.op(op).regions().iter().enumerate() {
-                    stack.push((*r, arg_names(dialects, ssa, generic, op, i), (0, 0, 0), 0));
+                    stack.push((*r, Printer::arg_names(dialects, ssa, generic, op, i), (0, 0, 0), 0));
                 }
             }
         }
@@ -728,7 +734,7 @@ impl Names {
         let mut stack: Vec<Pending> = Vec::new();
         for &op in ops {
             for (i, r) in ssa.op(op).regions().iter().enumerate() {
-                stack.push((*r, arg_names(dialects, ssa, generic, op, i), seed.counters, 0));
+                stack.push((*r, Printer::arg_names(dialects, ssa, generic, op, i), seed.counters, 0));
             }
         }
         c.walk(dialects, ssa, generic, false, stack);
@@ -760,7 +766,7 @@ impl Names {
                 }
                 for op in ssa.block(b).ops() {
                     for (i, r) in ssa.op(op).regions().iter().enumerate() {
-                        stack.push((*r, arg_names(dialects, ssa, generic, op, i), now, depth));
+                        stack.push((*r, Printer::arg_names(dialects, ssa, generic, op, i), now, depth));
                     }
                 }
             }
@@ -783,11 +789,11 @@ impl Names {
                     continue;
                 }
                 let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
-                let from_loc = if self.nameloc { ssa.block(*b).arg_loc(j).and_then(|l| name_loc(itn.sym_str(l))) } else { None };
+                let from_loc = if self.nameloc { ssa.block(*b).arg_loc(j).and_then(|l| Printer::name_loc(itn.sym_str(l))) } else { None };
                 let name = if let Some(n) = from_loc {
-                    self.text(sanitize(n))
+                    self.text(Printer::sanitize(n))
                 } else if let Some(own) = own {
-                    if own.is_empty() { self.number() } else { self.text(sanitize(&own)) }
+                    if own.is_empty() { self.number() } else { self.text(Printer::sanitize(&own)) }
                 } else if k == 0 {
                     let name = format!("arg{}", self.next_arg);
                     self.next_arg += 1;
@@ -827,7 +833,7 @@ impl Names {
         }
         let mut own = if generic { Vec::new() } else { dialects.entry(itn, o).map(|e| e.result_names(o, ssa)).unwrap_or_default() };
         // 位置里的名字顶替 op 给的名字；op 没给名字时用作第一个结果的名字（MLIR `numberValuesInOp`）
-        if let Some(n) = if self.nameloc { o.loc().and_then(|l| name_loc(itn.sym_str(l))) } else { None } {
+        if let Some(n) = if self.nameloc { o.loc().and_then(|l| Printer::name_loc(itn.sym_str(l))) } else { None } {
             if own.iter().all(Option::is_none) {
                 own = vec![Some(String::from(n))];
             } else {
@@ -848,7 +854,7 @@ impl Names {
         let mut heads: Vec<Option<Name>> = vec![None; n];
         for (k, name) in own.into_iter().enumerate().take(n) {
             let Some(name) = name else { continue };
-            heads[k] = Some(if name.is_empty() { self.number() } else { self.text(sanitize(&name)) });
+            heads[k] = Some(if name.is_empty() { self.number() } else { self.text(Printer::sanitize(&name)) });
             if k > 0 {
                 starts.push(k);
             }
@@ -975,7 +981,7 @@ impl<'p> Printer<'p> {
                 name.push(names, out);
                 if k != NO_INDEX {
                     out.push('#');
-                    push_u32(out, k);
+                    Printer::push_u32(out, k);
                 }
             }
             None => out.push_str("%<<UNKNOWN SSA VALUE>>"),
@@ -1033,7 +1039,7 @@ impl<'p> Printer<'p> {
             return String::new();
         }
         let mut out = String::from(" {");
-        write_named(&mut out, itn, kept);
+        Printer::write_named(&mut out, itn, kept);
         out.push('}');
         out
     }
@@ -1277,7 +1283,7 @@ impl<'p> Printer<'p> {
         props.sort_by(|a, b| a.0.cmp(b.0));
         if !props.is_empty() {
             let _ = write!(out, " {UNVISITED_START}<{{");
-            write_named(out, itn, props.iter().copied());
+            Printer::write_named(out, itn, props.iter().copied());
             let _ = write!(out, "}}>{UNVISITED_END}");
         }
         if !o.regions().is_empty() {
@@ -1294,7 +1300,7 @@ impl<'p> Printer<'p> {
         }
         if !o.attrs().is_empty() {
             let _ = write!(out, " {UNVISITED_START}{{");
-            write_named(out, itn, o.attr_list(itn));
+            Printer::write_named(out, itn, o.attr_list(itn));
             let _ = write!(out, "}}{UNVISITED_END}");
         }
         let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value(*v).ty()).collect();
@@ -1308,7 +1314,7 @@ impl<'p> Printer<'p> {
         for (_, v) in all {
             if v != Attr::UNIT {
                 out.push_str(" = ");
-                write_attr(out, itn, v);
+                Printer::write_attr(out, itn, v);
             }
         }
         out.push(VISIT_ONLY_END);

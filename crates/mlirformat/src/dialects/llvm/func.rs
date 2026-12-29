@@ -3,7 +3,7 @@ use super::*;
 use mlircontext::{Attr, AttrData, Interners};
 
 use super::common::{dialect_attr, dialect_word, llvm_func_parts, llvm_func_type, parse_func_keywords};
-use crate::ir::parse_args_variadic;
+use crate::ir::Args;
 use crate::{Body, Cases};
 
 /// `llvm.func linkage? visibility? unnamed_addr? cconv? @name(args, ...?) -> res? vscale_range(a, b)? comdat(@c)? attributes {..}? body?`。
@@ -109,8 +109,8 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
         let k = parse_func_keywords(p)?;
         p.ws();
         let name = p.symbol_name()?;
-        let (args, variadic) = parse_args_variadic(p, true)?;
-        let (results, res_attrs) = parse_results(p)?;
+        let (args, variadic) = Args::parse_variadic(p, true)?;
+        let (results, res_attrs) = Args::parse_results(p)?;
         if results.len() > 1 {
             return p.err("failed to construct function type: expected zero or one function result");
         }
@@ -144,8 +144,8 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
             linkage: Some(k.linkage),
             c_conv: Some(k.cconv),
             comdat,
-            arg_attrs: per_value(itn, args.attrs),
-            res_attrs: per_value(itn, res_attrs),
+            arg_attrs: Args::per_value(itn, args.attrs),
+            res_attrs: Args::per_value(itn, res_attrs),
             visibility_: Some(k.visibility),
             unnamed_addr: Some(k.unnamed_addr),
             vscale_range,
@@ -185,13 +185,13 @@ impl IRPrint for LLVMFuncOp {
         };
         let (inputs, result, variadic) = ty.unwrap_or_default();
         let entry = ssa.region(self.body).blocks().first().copied();
-        let mut args = print_args(p, ssa, entry, &inputs, &self.arg_attrs);
+        let mut args = Args::print(p, ssa, entry, &inputs, &self.arg_attrs);
         if variadic {
             args.pop();
             args.push_str(if inputs.is_empty() { "...)" } else { ", ...)" });
         }
         out.push_str(&args);
-        out.push_str(&print_results(itn, result.as_slice(), &self.res_attrs));
+        out.push_str(&Args::print_results(itn, result.as_slice(), &self.res_attrs));
         if let Some(r) = self.vscale_range.and_then(|a| vscale_bounds(itn, a)) {
             out.push_str(&alloc::format!(" vscale_range({}, {})", r.0, r.1));
         }

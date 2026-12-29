@@ -65,7 +65,6 @@ mod prefix;
 mod push;
 mod reg;
 mod sdm;
-mod sdm_parse;
 mod simd;
 // 机器 op 按类分的其余子模块与它们的注册
 mod apx;
@@ -181,7 +180,7 @@ pub use xbegin::Xbegin;
 pub struct X86<M: X86Mode = Bits64> {
     ops: OpTable,
     mode: PhantomData<M>,
-    /// 登记机器码读写并解析编码串（[`X86::ir`] 不登记：只读写 IR 文字时不付解析五千多个编码串的钱）
+    /// 登记机器码读写（[`X86::ir`] 不登记）
     codec: bool,
 }
 
@@ -211,12 +210,9 @@ impl<M: X86Mode> Dialect for X86<M> {
     }
 }
 
-pub use sdm_parse::SdmSrc;
-pub(crate) use sdm_parse::SdmTable;
 
 impl<M: X86Mode> X86<M> {
-    /// 注册机器 op `T`：IR 文字、汇编，带编解码时再加机器码。编码串（[`MCParse::VARLEN`](crate::MCParse::VARLEN)）第一次读写
-    /// `T` 时才解析成编码表（四千多个 op 全解析要几十毫秒，编一个小函数只用到几十个），写错时在那时报错退出
+    /// 注册机器 op `T`：IR 文字、汇编，带编解码时再加机器码
     fn insn<T>(&mut self)
     where
         T: for<'a> crate::OpUNO<'a> + for<'a> crate::AsmParse<'a> + crate::AsmPrint + for<'a> crate::MCParse<'a> + crate::MCPrint,
@@ -272,15 +268,14 @@ fn prebuilt_of<M: X86Mode>() -> Prebuilt<M> {
 }
 
 impl<M: X86Mode> Default for X86<M> {
-    /// 全部 op，带汇编与机器码读写（解析各 op 的编码串）
+    /// 全部 op，带汇编与机器码读写
     fn default() -> Self {
         Self::with_codec(true)
     }
 }
 
 impl<M: X86Mode> X86<M> {
-    /// 全部 op，只为读写 IR 文字：SDM 形式的 op 不登记机器码读写、不解析编码串（注册快一个数量级）；它们的汇编
-    /// 打印也用不了。要出汇编 / 机器码用 [`Default::default`]
+    /// 全部 op，不登记机器码读写：只读写 IR 文字与汇编时用。要出机器码用 [`Default::default`]
     pub fn ir() -> Self {
         Self::with_codec(false)
     }

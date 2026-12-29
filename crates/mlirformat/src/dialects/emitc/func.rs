@@ -31,8 +31,8 @@ impl<'a> IRParse<'a> for FuncOp {
         }
         p.ws();
         let sym_name = String::from(p.symbol_name()?);
-        let args = parse_args(p)?;
-        let (results, out_attrs) = parse_results(p)?;
+        let args = Args::parse(p)?;
+        let (results, out_attrs) = Args::parse_results(p)?;
         let mut specifiers = None;
         let mut attrs = Vec::new();
         for (n, a) in p.opt_attributes()? {
@@ -48,8 +48,8 @@ impl<'a> IRParse<'a> for FuncOp {
             sym_name,
             function_type: ssa.cfg().interners().ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
             specifiers,
-            arg_attrs: per_value(ssa.cfg().interners(), args.attrs),
-            res_attrs: per_value(ssa.cfg().interners(), out_attrs),
+            arg_attrs: Args::per_value(ssa.cfg().interners(), args.attrs),
+            res_attrs: Args::per_value(ssa.cfg().interners(), out_attrs),
             sym_visibility,
             body,
             attrs,
@@ -70,8 +70,8 @@ impl IRPrint for FuncOp {
         }
         out.push_str(&Printer::symbol_text(&self.sym_name));
         let entry = ssa.region(self.body).blocks().first().copied();
-        out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&print_results(ssa.cfg().interners(), results, &self.res_attrs));
+        out.push_str(&Args::print(p, ssa, entry, inputs, &self.arg_attrs));
+        out.push_str(&Args::print_results(ssa.cfg().interners(), results, &self.res_attrs));
         let itn = ssa.cfg().interners();
         let mut attrs = self.attrs.clone();
         if let Some(s) = self.specifiers {

@@ -411,7 +411,7 @@ fn op_to_operation_and_back() {
 #[test]
 fn default_values_are_not_present() {
     let itn = Interners::default();
-    let attr = |text| crate::parse_attr(&itn, text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    let attr = |text| crate::Cursor::parse_attr(&itn, text).unwrap_or_else(|e| panic!("{text}: {e}"));
     let (flags, mode) = (&AddI::SLOTS[2], &Two::SLOTS[2]);
     for (slot, same, others) in [(flags, "#t.overflow<none>", ["#t.overflow<nsw>", "#u.overflow<none>", "#t.overflow<none> : i32"]), (mode, "#t<mode fast>", ["#t<mode slow>", "#t<fast>", "1 : i32"])] {
         assert_eq!(<Attr as PropValue>::absent(&itn, slot), attr(same));

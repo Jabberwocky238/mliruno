@@ -5,9 +5,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, Interners, Ty};
 
-use crate::Body;
-use crate::cursor::split_top;
-use crate::{parse_attr, parse_type};
+use crate::{Body, Cursor};
 
 /// `#dlti.dl_spec<键 = 值, ..>`：键是字符串（`"dlti.stack_alignment"`）或类型（`!llvm.ptr<3>`、`i64`）；
 /// 旧写法 `#dlti.dl_entry<键, 值>` 也认
@@ -21,10 +19,10 @@ impl<'s> DlSpec<'s> {
         let mut rest = Body::of(itn, a, "dlti.dl_spec")?.strip_prefix('<')?.strip_suffix('>')?.trim();
         let mut entries = Vec::new();
         while !rest.is_empty() {
-            let (item, after) = split_top(rest).unwrap_or((rest, ""));
+            let (item, after) = Body::split_top(rest).unwrap_or((rest, ""));
             let item = item.trim();
             let kv = match item.strip_prefix("#dlti.dl_entry<").and_then(|b| b.strip_suffix('>')) {
-                Some(b) => split_top(b),
+                Some(b) => Body::split_top(b),
                 None => item.split_once('='),
             };
             if let Some((k, v)) = kv {
@@ -38,12 +36,12 @@ impl<'s> DlSpec<'s> {
     /// 字符串键 `"key"` 的值
     pub fn string_entry(&self, itn: &Interners, key: &str) -> Option<Attr> {
         let (_, v) = self.entries.iter().find(|(k, _)| k.strip_prefix('"').and_then(|k| k.strip_suffix('"')) == Some(key))?;
-        parse_attr(itn, v).ok()
+        Cursor::parse_attr(itn, v).ok()
     }
 
     /// 类型键 `ty` 的值（键按类型比，不比写法）
     pub fn type_entry(&self, itn: &Interners, ty: Ty) -> Option<Attr> {
-        let (_, v) = self.entries.iter().find(|(k, _)| !k.starts_with('"') && parse_type(itn, k).is_ok_and(|t| t == ty))?;
-        parse_attr(itn, v).ok()
+        let (_, v) = self.entries.iter().find(|(k, _)| !k.starts_with('"') && Cursor::parse_type(itn, k).is_ok_and(|t| t == ty))?;
+        Cursor::parse_attr(itn, v).ok()
     }
 }

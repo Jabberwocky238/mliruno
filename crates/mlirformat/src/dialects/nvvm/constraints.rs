@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, FloatKind, Interners, Ty, TypeData};
 
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::{Body, Constraint, LLVM_PointerInAddressSpace, Printer, StructParams, TypeConstraint, VerifyMsg};
 
 /// 枚举属性的取值名（小写；`#nvvm.tma_store_mode<im2col>`、`#nvvm<load_cache_modifier cg>` 都取最后一个词），没写时取 `default`
@@ -1659,7 +1659,7 @@ pub struct LLVMStructType;
 
 impl TypeConstraint for LLVMStructType {
     fn holds(itn: &Interners, ty: Ty) -> bool {
-        dialect_type(itn, ty) == Some("llvm.struct")
+        Body::name_ty(itn, ty) == Some("llvm.struct")
     }
 
     fn summary() -> String {

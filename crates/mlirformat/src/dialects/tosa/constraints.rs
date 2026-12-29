@@ -1,6 +1,6 @@
 //! tosa 方言自己的类型 / 属性约束（`TosaTypesBase.td`），写在各 op 的 `traits(..)` 里（SPEC 6.4）。summary 逐字照上游。
 
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::traits::type_constraint;
 use alloc::string::String;
 
@@ -19,7 +19,7 @@ fn int_w(itn: &Interners, t: Ty, w: u32) -> bool {
 /// `Tosa_MXFPValue`：微缩放格式的数据元素（fp8 / fp6 / fp4、mxint8）
 fn mxfp_value(itn: &Interners, t: Ty) -> bool {
     matches!(itn.ty_data(t), TypeData::Float(FloatKind::F8E4M3FN | FloatKind::F8E5M2 | FloatKind::F6E2M3FN | FloatKind::F6E3M2FN | FloatKind::F4E2M1FN))
-        || dialect_type(itn, t) == Some("tosa.mxint8")
+        || Body::name_ty(itn, t) == Some("tosa.mxint8")
 }
 
 /// `Tosa_MXFPScale`：微缩放格式的缩放元素（`f8E8M0FNU`）
@@ -29,7 +29,7 @@ fn mxfp_scale(itn: &Interners, t: Ty) -> bool {
 
 /// `Tosa_AnyNumber`：整数、量化整数、浮点、mxint8、块缩放格式
 fn number(itn: &Interners, t: Ty) -> bool {
-    int(itn, t) || matches!(itn.ty_data(t), TypeData::Float(_)) || dialect_type(itn, t).is_some_and(|n| n.starts_with("quant.") || n.starts_with("tosa."))
+    int(itn, t) || matches!(itn.ty_data(t), TypeData::Float(_)) || Body::name_ty(itn, t).is_some_and(|n| n.starts_with("quant.") || n.starts_with("tosa."))
 }
 
 /// 有秩且没有 0 维
@@ -211,7 +211,7 @@ fn same_elem(itn: &Interners, a: Ty, b: Ty, an: &str, bn: &str) -> Result<(), St
         return Err(format!("expect shaped tensor for{bn}, got{b}", b = Printer::type_text(itn, b)));
     }
     let (Some(x), Some(y)) = (elem_of(itn, a), elem_of(itn, b)) else { return Ok(()) };
-    let checkable = |t: Ty| matches!(itn.ty_data(t), TypeData::Integer { .. } | TypeData::Index | TypeData::Float(_)) || dialect_type(itn, t).is_some_and(|n| n.starts_with("quant.uniform"));
+    let checkable = |t: Ty| matches!(itn.ty_data(t), TypeData::Integer { .. } | TypeData::Index | TypeData::Float(_)) || Body::name_ty(itn, t).is_some_and(|n| n.starts_with("quant.uniform"));
     if checkable(x) && checkable(y) && x != y {
         return Err(format!("expect {an} and {bn} to have same element type, got {x} and {y}", x = Printer::type_text(itn, x), y = Printer::type_text(itn, y)));
     }

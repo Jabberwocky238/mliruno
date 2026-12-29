@@ -15,7 +15,7 @@
 //! - 两串里都没出现的寄存器字段是隐式读写的：字段名就是寄存器名（写的加 `_out`；条件标志读 `flags`、写 `eflags`；
 //!   改写后的写掩码 `mask_out`）。名字对不上时在行里写明 `rax=ax`，写了就以写的为准。
 //!
-//! 编码本身在 x86 方言的 `sdm` 模块，这里只认出字段在哪个位置、把字段收拢成 `vinsn::Vals` 再拆回来。
+//! 编码表在编译期解析成常量（`x86_table.rs`），编解码在 x86 方言的 `sdm` 模块，这里只认出字段在哪个位置、把字段收拢成 `vinsn::Vals` 再拆回来。
 
 use std::collections::BTreeMap;
 
@@ -24,6 +24,7 @@ use quote::{format_ident, quote};
 use syn::{Error, LitStr};
 
 use super::{Arity, Field, Role, Schema, arity_of};
+use crate::x86_table::Table;
 
 /// `mcfmt` 是不是这种写法：有 `/r`、`/digit`，或有不全是 0 / 1 的两位十六进制（定长写法只有二进制位与 `f:n`）
 pub fn is_varlen(mc: &str) -> bool {
@@ -496,6 +497,8 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
     }
     let (put, take) = g.plain();
     let (src_mc, src_asm) = (rows.iter().map(|r| &*r.mc).collect::<Vec<_>>().join(" | "), rows.iter().map(|r| &*r.asm).collect::<Vec<_>>().join(" | "));
+    let table = Table::parse(op, &src_mc, Some(&src_asm)).map_err(err)?;
+    let (table_rows, patterns, mnemonics) = (table.rows(), table.patterns(), table.mnemonics());
     let width_of = |w: u8| format_ident!("W{w}");
     let row_width: Vec<_> = widths.iter().flatten().map(|w| width_of(*w)).collect();
     let optional = g.has("width") && arity_of(&g.field("width")?.ty).0 == Arity::Optional;
@@ -526,7 +529,7 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
                     const FLAGS: vinsn::Flags = #flags;
                 },
                 quote! {
-                    let v = vinsn::bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, #op)?;
+                    let v = vinsn::bind(TABLE.rows, ROLES, FLAGS, d, ssa, p, #op)?;
                     let (mut u, mut t) = (v.uses.iter().copied(), v.defs.iter().copied());
                     let mut op = Self::default();
                     #width
@@ -572,7 +575,7 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
                     let ::core::option::Option::Some((roles, flags)) = spec(width) else {
                         return ::core::result::Result::Err(#root::ParseError::new(0, ::std::format!("{}：没有 {} 位的形式", #op, width.bits())));
                     };
-                    let v = vinsn::bind(&p.sdm_rows(), roles, flags, d, ssa, p, #op)?;
+                    let v = vinsn::bind(TABLE.rows, roles, flags, d, ssa, p, #op)?;
                     let (mut u, mut t) = (v.uses.iter().copied(), v.defs.iter().copied());
                     let mut op = Self::default();
                     op.width = width;
@@ -587,6 +590,8 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
         const _: () = {
             #[allow(unused_imports)]
             use crate::dialects::x86::{mem, reg, sdm, vinsn};
+
+            const TABLE: sdm::Table = sdm::Table { op: #op, rows: #table_rows, patterns: #patterns };
 
             #items
 
@@ -606,33 +611,32 @@ pub fn expand(s: &Schema, mc: &LitStr, asm: Option<&LitStr>) -> syn::Result<Toke
             }
 
             impl<'a> #root::AsmParse<'a> for #ident {
-                const MNEMONICS: &'static [&'static str] = &[];
+                const MNEMONICS: &'static [&'static str] = #mnemonics;
 
                 fn asm_parse(_: &#root::Context, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::AsmCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
-                    let d = sdm::read_asm(p)?;
+                    let d = sdm::read_asm(&TABLE, p)?;
                     Self::__bind(d, ssa, p)
                 }
             }
 
             impl #root::AsmPrint for #ident {
                 fn asm_print(&self, _: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, p: &#root::AsmPrinter) -> ::core::result::Result<::std::string::String, #root::PrintError> {
-                    sdm::write_asm(&self.__args(ssa)?, p)
+                    sdm::write_asm(&TABLE, &self.__args(ssa)?, p)
                 }
             }
 
             impl<'a> #root::MCParse<'a> for #ident {
-                const MATCH: &'static [(u64, u64)] = &[];
-                const VARLEN: ::core::option::Option<#root::SdmSrc> = ::core::option::Option::Some(#root::SdmSrc::new(#op, #src_mc, ::core::option::Option::Some(#src_asm)));
+                const MATCH: &'static [(u64, u64)] = TABLE.patterns;
 
                 fn mc_parse(_: &#root::Context, ssa: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::McCursor<'_>) -> ::core::result::Result<Self, #root::ParseError> {
-                    let d = sdm::read_mc(p)?;
+                    let d = sdm::read_mc(&TABLE, p)?;
                     Self::__bind(d, ssa, p)
                 }
             }
 
             impl #root::MCPrint for #ident {
                 fn mc_print(&self, _: &#root::Context, ssa: &#root::StaticSingleAssignment<'_>, out: &mut #root::McOut) -> ::core::result::Result<(), #root::PrintError> {
-                    sdm::write_mc(&self.__args(ssa)?, out)
+                    sdm::write_mc(&TABLE, &self.__args(ssa)?, out)
                 }
             }
         };

@@ -35,19 +35,21 @@ pub enum AffineExpr {
 
 use AffineExpr::{Const, Dim, Sym};
 
-fn floor_div(a: i64, b: i64) -> i64 {
-    let q = a / b;
-    if (a % b != 0) && ((a < 0) != (b < 0)) { q - 1 } else { q }
-}
+impl AffineBin {
+    fn floor_div(a: i64, b: i64) -> i64 {
+        let q = a / b;
+        if (a % b != 0) && ((a < 0) != (b < 0)) { q - 1 } else { q }
+    }
 
-fn ceil_div(a: i64, b: i64) -> i64 {
-    let q = a / b;
-    if (a % b != 0) && ((a < 0) == (b < 0)) { q + 1 } else { q }
-}
+    fn ceil_div(a: i64, b: i64) -> i64 {
+        let q = a / b;
+        if (a % b != 0) && ((a < 0) == (b < 0)) { q + 1 } else { q }
+    }
 
-fn modulo(a: i64, b: i64) -> i64 {
-    let r = a % b;
-    if r < 0 { r + b } else { r }
+    fn modulo(a: i64, b: i64) -> i64 {
+        let r = a % b;
+        if r < 0 { r + b } else { r }
+    }
 }
 
 impl AffineExpr {
@@ -273,7 +275,7 @@ impl AffineExpr {
     }
 
     fn simplify_floor_div(lhs: &AffineExpr, rhs: &AffineExpr) -> Option<AffineExpr> {
-        if let Some(s) = Self::simplify_div(lhs, rhs, floor_div) {
+        if let Some(s) = Self::simplify_div(lhs, rhs, AffineBin::floor_div) {
             return Some(s);
         }
         let r = rhs.as_const().filter(|c| *c != 0)?;
@@ -307,7 +309,7 @@ impl AffineExpr {
     }
 
     pub fn ceil_div(self, o: AffineExpr) -> Self {
-        if let Some(s) = Self::simplify_div(&self, &o, ceil_div) {
+        if let Some(s) = Self::simplify_div(&self, &o, AffineBin::ceil_div) {
             return s;
         }
         Self::raw(AffineBin::CeilDiv, self, o)
@@ -327,7 +329,7 @@ impl AffineExpr {
         }
         let r = rhs.as_const().filter(|c| *c >= 1)?;
         if let Some(l) = lhs.as_const() {
-            return Some(Const(modulo(l, r)));
+            return Some(Const(AffineBin::modulo(l, r)));
         }
         if lhs.largest_known_divisor() % r == 0 {
             return Some(Const(0));
@@ -343,7 +345,7 @@ impl AffineExpr {
         if let Some((ll, lr)) = lhs.bin_of(AffineBin::Mod)
             && let Some(i) = lr.as_const()
             && i >= 1
-            && modulo(i, r) == 0
+            && AffineBin::modulo(i, r) == 0
         {
             return Some(ll.clone().modulo(Const(r)));
         }
@@ -862,19 +864,21 @@ pub struct AffineMap {
     pub results: Vec<AffineExpr>,
 }
 
-/// `(d0, d1)[s0]`
-fn write_header(f: &mut fmt::Formatter<'_>, dims: u32, syms: u32) -> fmt::Result {
-    let names = |c: char, n: u32| (0..n).map(|i| format!("{c}{i}")).collect::<Vec<_>>().join(", ");
-    write!(f, "({})", names('d', dims))?;
-    if syms != 0 {
-        write!(f, "[{}]", names('s', syms))?;
+impl AffineMap {
+    /// `(d0, d1)[s0]`
+    fn write_header(f: &mut fmt::Formatter<'_>, dims: u32, syms: u32) -> fmt::Result {
+        let names = |c: char, n: u32| (0..n).map(|i| format!("{c}{i}")).collect::<Vec<_>>().join(", ");
+        write!(f, "({})", names('d', dims))?;
+        if syms != 0 {
+            write!(f, "[{}]", names('s', syms))?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 impl fmt::Display for AffineMap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_header(f, self.dims, self.syms)?;
+        AffineMap::write_header(f, self.dims, self.syms)?;
         let results: Vec<String> = self.results.iter().map(|r| format!("{r}")).collect();
         write!(f, " -> ({})", results.join(", "))
     }
@@ -891,7 +895,7 @@ pub struct AffineSet {
 
 impl fmt::Display for AffineSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_header(f, self.dims, self.syms)?;
+        AffineMap::write_header(f, self.dims, self.syms)?;
         let cs: Vec<String> = self.constraints.iter().map(|(e, eq)| format!("{e} {}", if *eq { "== 0" } else { ">= 0" })).collect();
         // 同 MLIR：没有约束写成恒真的一条
         if cs.is_empty() {

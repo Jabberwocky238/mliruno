@@ -1,6 +1,6 @@
 //! gpu 方言自己的类型约束（`GPUBase.td` / `GPUOps.td`），写在各 op 的 `traits(..)` 里（SPEC 6.4）。summary 照上游。
 
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::traits::type_constraint;
 use alloc::string::String;
 
@@ -8,7 +8,7 @@ use mlircontext::{Attr, AttrData, AttrTrait, Interners, StaticSingleAssignment, 
 
 /// 类型是 `!gpu.<name>`（`gpu.mma_matrix` 带参数，只看名字）
 fn is_gpu(itn: &Interners, ty: Ty, name: &str) -> bool {
-    dialect_type(itn, ty).and_then(|n| n.strip_prefix("gpu.")) == Some(name)
+    Body::name_ty(itn, ty).and_then(|n| n.strip_prefix("gpu.")) == Some(name)
 }
 
 /// 元素是 i8 / i32 / f16 / f32 / f64（`GPU_MMAMemRef` 与 `gpu.subgroup_mma_store_matrix` 的源用）

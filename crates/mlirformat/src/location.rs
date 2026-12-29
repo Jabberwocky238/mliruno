@@ -7,8 +7,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-
-use crate::cursor::{string_len, top_level};
+use crate::Body;
 
 /// 一个位置
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,58 +39,60 @@ pub enum Location {
     Other(String),
 }
 
-/// `s` 开头的括号组（`open` 起、配对的 `close` 止）的长度
-fn group_len(s: &str, open: u8, close: u8) -> Option<usize> {
-    let b = s.as_bytes();
-    if b.first() != Some(&open) {
-        return None;
-    }
-    let (mut depth, mut i) = (0i32, 0);
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                i += string_len(&s[i..]).unwrap_or(b.len() - i);
-                continue;
-            }
-            c if c == open => depth += 1,
-            c if c == close => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i + 1);
+impl Location {
+    /// `s` 开头的括号组（`open` 起、配对的 `close` 止）的长度
+    fn group_len(s: &str, open: u8, close: u8) -> Option<usize> {
+        let b = s.as_bytes();
+        if b.first() != Some(&open) {
+            return None;
+        }
+        let (mut depth, mut i) = (0i32, 0);
+        while i < b.len() {
+            match b[i] {
+                b'"' => {
+                    i += Body::string_len(&s[i..]).unwrap_or(b.len() - i);
+                    continue;
                 }
+                c if c == open => depth += 1,
+                c if c == close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
+            i += 1;
         }
-        i += 1;
+        None
     }
-    None
-}
 
-fn unquote(s: &str) -> String {
-    let inner = &s[1..s.len() - 1];
-    let mut out = String::new();
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            if let Some(n) = chars.next() {
-                out.push(n);
+    fn unquote(s: &str) -> String {
+        let inner = &s[1..s.len() - 1];
+        let mut out = String::new();
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                if let Some(n) = chars.next() {
+                    out.push(n);
+                }
+            } else {
+                out.push(c);
             }
-        } else {
-            out.push(c);
         }
+        out
     }
-    out
-}
 
-fn quote(s: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str("\"")?;
-    for c in s.chars() {
-        if c == '"' || c == '\\' {
-            f.write_str("\\")?;
+    fn quote(s: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("\"")?;
+        for c in s.chars() {
+            if c == '"' || c == '\\' {
+                f.write_str("\\")?;
+            }
+            write!(f, "{c}")?;
         }
-        write!(f, "{c}")?;
+        f.write_str("\"")
     }
-    f.write_str("\"")
 }
 
 impl Location {
@@ -101,7 +102,7 @@ impl Location {
         if t == "unknown" {
             return Location::Unknown;
         }
-        if let Some(n) = string_len(t) {
+        if let Some(n) = Body::string_len(t) {
             let (head, rest) = t.split_at(n);
             if let Some(r) = rest.strip_prefix(':') {
                 let line = r
@@ -110,19 +111,19 @@ impl Location {
                     .and_then(|d| d.parse().ok());
                 if let Some(line) = line {
                     return Location::File {
-                        file: unquote(head),
+                        file: Location::unquote(head),
                         line,
                         rest: String::from(rest),
                     };
                 }
             } else if rest.is_empty() {
                 return Location::Name {
-                    name: unquote(head),
+                    name: Location::unquote(head),
                     child: None,
                 };
-            } else if group_len(rest, b'(', b')') == Some(rest.len()) {
+            } else if Location::group_len(rest, b'(', b')') == Some(rest.len()) {
                 return Location::Name {
-                    name: unquote(head),
+                    name: Location::unquote(head),
                     child: Some(Box::new(Location::parse(&rest[1..rest.len() - 1]))),
                 };
             }
@@ -131,7 +132,7 @@ impl Location {
             .strip_prefix("callsite(")
             .and_then(|b| b.strip_suffix(')'))
         {
-            if let Some(at) = top_level(body, " at ") {
+            if let Some(at) = Body::top_level(body, " at ") {
                 return Location::CallSite {
                     callee: Box::new(Location::parse(&body[..at])),
                     caller: Box::new(Location::parse(&body[at + 4..])),
@@ -139,15 +140,15 @@ impl Location {
             }
         }
         if let Some(rest) = t.strip_prefix("fused") {
-            let (metadata, rest) = match group_len(rest, b'<', b'>') {
+            let (metadata, rest) = match Location::group_len(rest, b'<', b'>') {
                 Some(n) => (Some(String::from(&rest[1..n - 1])), &rest[n..]),
                 None => (None, rest),
             };
-            if group_len(rest, b'[', b']') == Some(rest.len()) {
+            if Location::group_len(rest, b'[', b']') == Some(rest.len()) {
                 let mut locs = Vec::new();
                 let mut body = &rest[1..rest.len() - 1];
                 while !body.trim().is_empty() {
-                    let end = top_level(body, ",").unwrap_or(body.len());
+                    let end = Body::top_level(body, ",").unwrap_or(body.len());
                     locs.push(Location::parse(&body[..end]));
                     body = body.get(end + 1..).unwrap_or("");
                 }
@@ -222,11 +223,11 @@ impl fmt::Display for Location {
         match self {
             Location::Unknown => f.write_str("unknown"),
             Location::File { file, rest, .. } => {
-                quote(file, f)?;
+                Location::quote(file, f)?;
                 f.write_str(rest)
             }
             Location::Name { name, child } => {
-                quote(name, f)?;
+                Location::quote(name, f)?;
                 match child {
                     Some(c) => write!(f, "({c})"),
                     None => Ok(()),

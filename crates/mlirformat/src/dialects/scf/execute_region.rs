@@ -28,7 +28,7 @@ impl<'a> IRParse<'a> for ExecuteRegion {
 
 impl IRPrint for ExecuteRegion {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let mut out = crate::ir::print_results(ssa.cfg().interners(), &self.result, &None);
+        let mut out = crate::ir::Args::print_results(ssa.cfg().interners(), &self.result, &None);
         out.push(' ');
         if self.no_inline {
             out.push_str("no_inline ");

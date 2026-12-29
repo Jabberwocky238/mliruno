@@ -50,7 +50,7 @@ impl LlvmArray {
     pub fn ty(&self, itn: &Interners) -> Ty {
         let e = Printer::type_text(itn, self.elem);
         let e = e.strip_prefix("!llvm.").unwrap_or(&e);
-        crate::parse_type(itn, &alloc::format!("!llvm.array<{} x {e}>", self.len)).unwrap_or(Ty::NONE)
+        crate::Cursor::parse_type(itn, &alloc::format!("!llvm.array<{} x {e}>", self.len)).unwrap_or(Ty::NONE)
     }
 }
 
@@ -99,7 +99,7 @@ impl LlvmStruct {
             None if self.opaque => body.push_str(", opaque"),
             None => {}
         }
-        crate::parse_type(itn, &alloc::format!("!llvm.struct<{body}>")).unwrap_or(Ty::NONE)
+        crate::Cursor::parse_type(itn, &alloc::format!("!llvm.struct<{body}>")).unwrap_or(Ty::NONE)
     }
 }
 

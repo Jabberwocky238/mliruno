@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 #[allow(unused_imports)]
 use mlircontext::{Attr, AttrData, BlockId, Context, Interners, RegionId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
-use crate::ir::{parse_args, parse_results, per_value, print_args, print_results};
+use crate::ir::Args;
 #[allow(unused_imports)]
 use crate::{Body, Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
@@ -201,7 +201,7 @@ pub enum ClassType {
 /// `!emitc.lvalue<T>` 的 `T`（`emitc.load` 的结果类型，上游 `LValueType::getValueType`）；不是左值类型时为它本身
 fn lvalue_value_type(itn: &Interners, t: Ty) -> Ty {
     if let Some(inner) = Body::of_ty(itn, t, "emitc.lvalue").and_then(|b| b.strip_prefix('<')?.strip_suffix('>'))
-        && let Ok(t) = crate::parse_type(itn, inner)
+        && let Ok(t) = crate::Cursor::parse_type(itn, inner)
     {
         return t;
     }
@@ -211,7 +211,7 @@ fn lvalue_value_type(itn: &Interners, t: Ty) -> Ty {
 /// 初值按什么类型读（上游 `getInitializerTypeForGlobal`）：`!emitc.array<..>` 按同形状的 tensor，其余按它本身
 fn initializer_type(itn: &Interners, t: Ty) -> Ty {
     if let Some(body) = Body::of_ty(itn, t, "emitc.array")
-        && let Ok(t) = crate::parse_type(itn, &format!("tensor{body}"))
+        && let Ok(t) = crate::Cursor::parse_type(itn, &format!("tensor{body}"))
     {
         return t;
     }

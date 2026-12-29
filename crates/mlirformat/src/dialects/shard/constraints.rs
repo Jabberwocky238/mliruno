@@ -74,7 +74,7 @@ pub struct Shard_Sharding;
 
 impl crate::TypeConstraint for Shard_Sharding {
     fn holds(itn: &Interners, ty: Ty) -> bool {
-        crate::shaped::dialect_type(itn, ty) == Some("shard.sharding")
+        crate::Body::name_ty(itn, ty) == Some("shard.sharding")
     }
 
     fn summary() -> String {

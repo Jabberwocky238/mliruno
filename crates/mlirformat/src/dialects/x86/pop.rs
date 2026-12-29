@@ -11,7 +11,7 @@ use super::reg::Gpr;
 use super::sdm::{self, Track};
 use super::common::name;
 use super::stack::{SP, args, asm_reg, check_rsp, decoded_reg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg, SdmSrc};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg};
 
 /// POP：出栈
 #[mlir::op(
@@ -58,18 +58,19 @@ impl Pop {
     }
 }
 
+const TABLE: sdm::Table = mlir::x86_table!("x86.pop", "64: 58+rd (O)");
+
 impl MCPrint for Pop {
     fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        sdm::write_mc(&args(self.reg(ssa)?, OP)?, out)
+        sdm::write_mc(&TABLE, &args(self.reg(ssa)?, OP)?, out)
     }
 }
 
 impl<'a> MCParse<'a> for Pop {
-    const MATCH: &'static [(u64, u64)] = &[];
-    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.pop", "64: 58+rd (O)", None));
+    const MATCH: &'static [(u64, u64)] = TABLE.patterns;
 
     fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        let d = sdm::read_mc(p)?;
+        let d = sdm::read_mc(&TABLE, p)?;
         let r = decoded_reg(&d, p, OP, true)?;
         Ok(Self::read(r, ssa, p))
     }

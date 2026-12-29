@@ -11,12 +11,11 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use mlircontext::{At, BlockId, Context, Op, OpId, RegionId, StaticSingleAssignment, Traits};
 
-use crate::machine::{Flow, SdmTable};
+use crate::reg::Flow;
 use crate::{Dialects, ParseError, PrintError, Reg};
 
 /// 机器码 / 字节码模式的解析：从游标读出一条指令。
@@ -25,9 +24,6 @@ use crate::{Dialects, ParseError, PrintError, Reg};
 pub trait MCParse<'a> {
     /// 匹配模式 `(掩码, 固定位)`：对开头至多 8 字节按小端读成的 `u64`。整段读入时按它分桶查出候选，再逐个试
     const MATCH: &'static [(u64, u64)];
-    /// 不定长编码（x86）的编码串：判定模式、助记符在它解析出的编码表里（第一次用到时解析，读写时设到游标 / 打印器上）；
-    /// 定长编码的为 `None`
-    const VARLEN: Option<crate::SdmSrc> = None;
 
     fn mc_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError>
     where
@@ -70,7 +66,7 @@ pub trait McBits: Sized {
 
     /// 解码：覆盖到位 `hi` 的原始位 `raw` 还原成字段
     fn from_raw(raw: u64, hi: u32) -> Option<Self> {
-        Self::from_bits(if Self::SIGNED { sext(raw, hi) } else { raw as i64 })
+        Self::from_bits(if Self::SIGNED { McCursor::sext(raw, hi) } else { raw as i64 })
     }
 }
 
@@ -86,10 +82,12 @@ impl McBits for bool {
     }
 }
 
-/// `raw` 在位 `hi` 处符号扩展
-fn sext(raw: u64, hi: u32) -> i64 {
-    let shift = 63 - hi;
-    ((raw << shift) as i64) >> shift
+impl McCursor<'_> {
+    /// `raw` 在位 `hi` 处符号扩展
+    fn sext(raw: u64, hi: u32) -> i64 {
+        let shift = 63 - hi;
+        ((raw << shift) as i64) >> shift
+    }
 }
 
 /// 跳转目标怎么变成块
@@ -114,16 +112,14 @@ pub struct McCursor<'s> {
     targets: Targets,
     /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
     mode: u32,
-    /// 当前 op 的 x86 编码表（[`Dialects`](crate::Dialects) 分派时设上）
-    sdm: Option<Arc<SdmTable>>,
 }
 
-crate::machine::flow_cursor!(McCursor);
+crate::reg::flow_cursor!(McCursor);
 
 impl<'s> McCursor<'s> {
     /// 读 `src` 里的单条指令，落在块 `block`
     pub fn new(src: &'s [u8], block: BlockId) -> Self {
-        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()), mode: 0, sdm: None }
+        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()), mode: 0 }
     }
 
     /// 同 [`new`](Self::new)，按机器模式 `mode` 读
@@ -198,36 +194,37 @@ impl<'s> McCursor<'s> {
 
     /// 跳转目标：原始位 `raw` 在位 `hi` 处符号扩展得到相对本条指令的字节位移
     pub fn target_raw(&mut self, ssa: &mut StaticSingleAssignment<'_>, raw: u64, hi: u32) -> Result<mlircontext::BlockId, ParseError> {
-        self.target(ssa, sext(raw, hi))
+        self.target(ssa, McCursor::sext(raw, hi))
     }
 }
 
-/// 解码一条指令并建进当前块：按判定表查出候选 op，逐个试，第一个读得通的为准
-fn decode_one(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<OpId, ParseError> {
-    let start = p.pos();
-    let word = dialects.mc_word(ns, p.peek_bytes());
-    let mut last = None;
-    for kind in dialects.by_word(ns, word) {
-        p.reset(start);
-        let mc = dialects.mc(kind).expect("判定表只收有机器码读写的 op");
-        p.set_sdm(dialects.sdm(kind));
-        match (mc.parse)(ctx, ssa, p) {
-            Ok(mut state) => {
-                dialects.stamp_as(ssa.cfg().interners(), &mut state, Some(kind));
-                let op = ssa.create(state);
-                ssa.op_mut(op).insert(At::End(p.flow.block()));
-                p.commit(ssa, op);
-                return Ok(op);
+impl Dialects {
+    /// 解码一条指令并建进当前块：按判定表查出候选 op，逐个试，第一个读得通的为准
+    fn decode_one(&self, ns: &str, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<OpId, ParseError> {
+        let start = p.pos();
+        let word = self.mc_word(ns, p.peek_bytes());
+        let mut last = None;
+        for kind in self.by_word(ns, word) {
+            p.reset(start);
+            let mc = self.mc(kind).expect("判定表只收有机器码读写的 op");
+            match (mc.parse)(ctx, ssa, p) {
+                Ok(mut state) => {
+                    self.stamp_as(ssa.cfg().interners(), &mut state, Some(kind));
+                    let op = ssa.create(state);
+                    ssa.op_mut(op).insert(At::End(p.flow.block()));
+                    p.commit(ssa, op);
+                    return Ok(op);
+                }
+                Err(e) => last = Some(e),
             }
-            Err(e) => last = Some(e),
         }
+        p.reset(start);
+        Err(last.unwrap_or_else(|| ParseError::new(start, format!("方言 {ns} 没有匹配 {word:#010x} 的指令"))))
     }
-    p.reset(start);
-    Err(last.unwrap_or_else(|| ParseError::new(start, format!("方言 {ns} 没有匹配 {word:#010x} 的指令"))))
-}
 
-fn is_terminator(dialects: &Dialects, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
-    dialects.entry(ssa.cfg().interners(), ssa.op(op).data()).is_some_and(|e| e.traits.contains(&Traits::IS_TERMINATOR))
+    fn ends_block(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
+        self.entry(ssa.cfg().interners(), ssa.op(op).data()).is_some_and(|e| e.traits.contains(&Traits::IS_TERMINATOR))
+    }
 }
 
 impl Dialects {
@@ -242,13 +239,13 @@ impl Dialects {
         let sr = scratch.create_region();
         let sb = scratch.region_mut(sr).add_block();
         let mode = self.mode(ns);
-        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), mode, sdm: None };
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), mode };
         let mut starts = BTreeSet::new();
         let mut cuts = BTreeSet::new();
         while !p.done() {
             starts.insert(p.pos());
-            let op = decode_one(self, ns, ctx, &mut scratch, &mut p)?;
-            if is_terminator(self, &scratch, op) && !p.done() {
+            let op = self.decode_one(ns, ctx, &mut scratch, &mut p)?;
+            if self.ends_block(&scratch, op) && !p.done() {
                 cuts.insert(p.pos());
             }
         }
@@ -266,7 +263,7 @@ impl Dialects {
         };
         let mut blocks: BTreeMap<usize, BlockId> = cuts.iter().map(|&c| (c, ssa.create_block())).collect();
         blocks.insert(0, entry);
-        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), mode, sdm: None };
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), mode };
         let mut ops = Vec::new();
         while !p.done() {
             let start = p.pos();
@@ -275,7 +272,7 @@ impl Dialects {
             {
                 p.flow.enter(ssa, self, ns, b).map_err(|e| ParseError::new(start, e))?;
             }
-            ops.push(decode_one(self, ns, ctx, ssa, &mut p)?);
+            ops.push(self.decode_one(ns, ctx, ssa, &mut p)?);
         }
         // 跳到末尾的目标：末尾一个空块
         if let Some(&b) = blocks.get(&src.len())
@@ -299,7 +296,7 @@ impl Dialects {
         let blocks = ssa.region(region).blocks();
         let mut out = McOut::with_dialects(self);
         let mut addr = BTreeMap::new();
-        let heads = if loop_align > 1 { inner_loop_heads(ssa, blocks) } else { Vec::new() };
+        let heads = if loop_align > 1 { Dialects::inner_loop_heads(ssa, blocks) } else { Vec::new() };
         for (i, &b) in blocks.iter().enumerate() {
             if heads.get(i) == Some(&true)
                 && let Some(op) = ssa.block(b).ops().next()
@@ -318,7 +315,6 @@ impl Dialects {
                 let o = ssa.op(op).data();
                 let kind = self.kind_of_op(ssa.cfg().interners(), o);
                 let mc = kind.and_then(|k| self.mc(k)).ok_or_else(|| PrintError::new(format!("`{}` 没有机器码形式", ssa.op(op).name())))?;
-                out.set_sdm(kind.and_then(|k| self.sdm(k)));
                 out.begin(op);
                 (mc.print)(o, ctx, ssa, &mut out)?;
                 falls = out.end();
@@ -342,23 +338,25 @@ impl Dialects {
     }
 }
 
-/// 布局次序下各块是不是最内层环的环头：块 `j` 有布局上不在它前面的块 `i`（`i ≥ j`）跳回来，且 `j` 之后到最后一处
-/// 回边之间没有别的环头
-fn inner_loop_heads(ssa: &StaticSingleAssignment<'_>, blocks: &[mlircontext::BlockId]) -> Vec<bool> {
-    let index: BTreeMap<mlircontext::BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-    // 环头 → 最后一处回边所在块
-    let mut latch: Vec<Option<usize>> = alloc::vec![None; blocks.len()];
-    for (i, &b) in blocks.iter().enumerate() {
-        let Some(t) = ssa.block(b).ops().last() else { continue };
-        for s in ssa.op(t).successors() {
-            if let Some(&j) = index.get(s)
-                && j <= i
-            {
-                latch[j] = Some(latch[j].map_or(i, |l| l.max(i)));
+impl Dialects {
+    /// 布局次序下各块是不是最内层环的环头：块 `j` 有布局上不在它前面的块 `i`（`i ≥ j`）跳回来，且 `j` 之后到最后一处
+    /// 回边之间没有别的环头
+    fn inner_loop_heads(ssa: &StaticSingleAssignment<'_>, blocks: &[mlircontext::BlockId]) -> Vec<bool> {
+        let index: BTreeMap<mlircontext::BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+        // 环头 → 最后一处回边所在块
+        let mut latch: Vec<Option<usize>> = alloc::vec![None; blocks.len()];
+        for (i, &b) in blocks.iter().enumerate() {
+            let Some(t) = ssa.block(b).ops().last() else { continue };
+            for s in ssa.op(t).successors() {
+                if let Some(&j) = index.get(s)
+                    && j <= i
+                {
+                    latch[j] = Some(latch[j].map_or(i, |l| l.max(i)));
+                }
             }
         }
+        (0..blocks.len()).map(|j| latch[j].is_some_and(|l| j > 0 && !(j + 1..=l).any(|k| latch[k].is_some()))).collect()
     }
-    (0..blocks.len()).map(|j| latch[j].is_some_and(|l| j > 0 && !(j + 1..=l).any(|k| latch[k].is_some()))).collect()
 }
 
 // ---- 机器码输出与 fixup ----
@@ -423,8 +421,6 @@ pub struct McOut<'d> {
     falls_to: Option<BlockId>,
     /// 编码所用的方言集合：op 据此查别的 op 是否注册（如 riscv 的压缩形式）
     dialects: Option<&'d crate::Dialects>,
-    /// 当前 op 的 x86 编码表（[`Dialects`](crate::Dialects) 分派时设上）
-    sdm: Option<Arc<SdmTable>>,
     /// 各 op 的开头（整段编码时登记，换算 [`Target::Op`] 用）
     starts: Vec<(OpId, usize)>,
 }
@@ -438,17 +434,6 @@ impl<'d> McOut<'d> {
     /// 按方言集合 `ds` 编码
     pub fn with_dialects(ds: &'d crate::Dialects) -> Self {
         Self { dialects: Some(ds), ..Self::default() }
-    }
-
-    /// 当前 op 的 x86 编码表
-    #[cfg(feature = "dialect-x86")]
-    pub(crate) fn sdm(&self) -> Option<Arc<SdmTable>> {
-        self.sdm.clone()
-    }
-
-    /// 设当前 op 的 x86 编码表（分派时；单测取注册的表设上）
-    pub(crate) fn set_sdm(&mut self, t: Option<Arc<SdmTable>>) {
-        self.sdm = t;
     }
 
     /// 方言 `ns` 的机器模式（[`Dialect::mode`](crate::Dialect::mode)；不知道方言集合时为 0）

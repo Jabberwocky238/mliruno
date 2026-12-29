@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, Interners, StaticSingleAssignment, Sym, Ty, ValueId};
 
 use super::{UnnamedAddr, Visibility};
-use crate::shaped::dialect_type;
 use crate::{Body, Cases, Cursor, ParseError, Printer};
 
 /// `#llvm.linkage<..>` 的取值
@@ -162,7 +161,7 @@ pub(super) fn print_position(itn: &Interners, a: Attr) -> String {
 pub(super) fn element_type(itn: &Interners, ty: Ty, pos: &[i64]) -> Option<Ty> {
     let mut t = ty;
     for &i in pos {
-        let name = dialect_type(itn, t)?;
+        let name = Body::name_ty(itn, t)?;
         let body = Body::of_ty(itn, t, name)?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
         let elem = match name {
             "llvm.array" => {
@@ -192,9 +191,9 @@ pub(super) fn llvm_nested_type(itn: &Interners, s: &str) -> Option<Ty> {
     let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
     if LLVM_TYPES.contains(&head) {
         // `array <500 x i32>` 这类类型名和 `<` 之间带空格的写法也收
-        return crate::parse_type(itn, &alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())).ok();
+        return crate::Cursor::parse_type(itn, &alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())).ok();
     }
-    crate::parse_type(itn, s).ok()
+    crate::Cursor::parse_type(itn, s).ok()
 }
 
 /// 按最外层逗号切开（括号、尖括号、方括号、花括号、字符串里的逗号不算）
@@ -371,8 +370,8 @@ pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleA
         p.typed(ssa, f, t);
         p.expect(",")?;
     }
-    let a = crate::ir::parse_args(p)?;
-    let (results, res_attrs) = crate::ir::parse_results(p)?;
+    let a = crate::ir::Args::parse(p)?;
+    let (results, res_attrs) = crate::ir::Args::parse_results(p)?;
     if a.types.len() != args.len() {
         return p.err(alloc::format!("{} operands present, but expected {}", args.len(), a.types.len()));
     }
@@ -383,7 +382,7 @@ pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleA
         p.typed(ssa, *v, *t);
     }
     let itn = p.interners();
-    Ok((results, crate::ir::per_value(itn, a.attrs), crate::ir::per_value(itn, res_attrs)))
+    Ok((results, crate::ir::Args::per_value(itn, a.attrs), crate::ir::Args::per_value(itn, res_attrs)))
 }
 
 /// ` : (fnptr-type, )?(args {attrs}) -> results`（没有结果写 `-> ()`）
@@ -394,9 +393,9 @@ pub(super) fn print_call_sig(ssa: &StaticSingleAssignment<'_>, fnptr: Option<Val
     if let Some(f) = fnptr {
         out.push_str(&alloc::format!("{}, ", ty(f)));
     }
-    let ins: Vec<String> = args.iter().enumerate().map(|(i, &v)| alloc::format!("{}{}", ty(v), crate::ir::dict_text(itn, crate::ir::dict_at(itn, &arg_attrs, i)))).collect();
+    let ins: Vec<String> = args.iter().enumerate().map(|(i, &v)| alloc::format!("{}{}", ty(v), crate::ir::Args::dict_text(itn, crate::ir::Args::dict_at(itn, &arg_attrs, i)))).collect();
     out.push_str(&alloc::format!("({})", ins.join(", ")));
-    let rs = crate::ir::print_results(itn, results, &res_attrs);
+    let rs = crate::ir::Args::print_results(itn, results, &res_attrs);
     out.push_str(if rs.is_empty() { " -> ()" } else { &rs });
     out
 }

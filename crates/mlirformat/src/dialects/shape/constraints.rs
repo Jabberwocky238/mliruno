@@ -1,16 +1,16 @@
 //! shape 方言自己的结构约束（`Shape.cpp` 的手写校验），写在各 op 的 `traits(..)` 里（SPEC 6.4）。报错同上游。
 
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::traits::type_constraint;
 use alloc::string::String;
 
 use mlircontext::{Attr, AttrData, Context, Interners, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
-use crate::{Constraint, ContextConstraint};
+use crate::{Body, Constraint, ContextConstraint};
 
 /// 类型是 `!shape.<name>`
 fn is_shape_type(itn: &Interners, t: Ty, name: &str) -> bool {
-    dialect_type(itn, t).and_then(|n| n.strip_prefix("shape.")) == Some(name)
+    Body::name_ty(itn, t).and_then(|n| n.strip_prefix("shape.")) == Some(name)
 }
 
 /// 有操作数能带错误值（`!shape.size` / `!shape.shape` / `!shape.value_shape`，上游 `isErrorPropagationPossible`）

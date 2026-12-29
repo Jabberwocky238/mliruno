@@ -2,7 +2,7 @@ use super::*;
 
 use mlircontext::{Attr, Interners, TypeData};
 
-use crate::ir::{parse_args, parse_results, per_value, print_args, print_results};
+use crate::ir::Args;
 
 /// `transform.named_sequence [private] @name(%arg0: t {attrs}, ..) [-> (r, ..)] [attributes {..}] [{ body }]`
 ///
@@ -33,8 +33,8 @@ impl<'a> IRParse<'a> for NamedSequenceOp {
         }
         p.ws();
         let sym_name = p.symbol_name()?;
-        let args = parse_args(p)?;
-        let (results, out_attrs) = parse_results(p)?;
+        let args = Args::parse(p)?;
+        let (results, out_attrs) = Args::parse_results(p)?;
         let attrs = p.opt_attributes()?;
         p.ws();
         let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
@@ -43,8 +43,8 @@ impl<'a> IRParse<'a> for NamedSequenceOp {
             sym_name,
             function_type: itn.ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
             sym_visibility,
-            arg_attrs: per_value(itn, args.attrs),
-            res_attrs: per_value(itn, out_attrs),
+            arg_attrs: Args::per_value(itn, args.attrs),
+            res_attrs: Args::per_value(itn, out_attrs),
             body,
             attrs,
         })
@@ -65,8 +65,8 @@ impl IRPrint for NamedSequenceOp {
         }
         out.push_str(&Printer::symbol_text(&self.sym_name));
         let entry = ssa.region(self.body).blocks().first().copied();
-        out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&print_results(itn, results, &self.res_attrs));
+        out.push_str(&Args::print(p, ssa, entry, inputs, &self.arg_attrs));
+        out.push_str(&Args::print_results(itn, results, &self.res_attrs));
         out.push_str(&p.attributes(itn, &self.attrs, &[]));
         if entry.is_some() {
             out.push(' ');

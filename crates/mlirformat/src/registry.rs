@@ -32,7 +32,6 @@
 
 use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr;
 use core::marker::PhantomData;
@@ -46,7 +45,6 @@ use smallvec::SmallVec;
 
 use crate::{Access, AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, MemAccess, MemItem, ParseError, PrintError, Printer, PropsFn, VerifyMsg};
 use crate::traits::DeadClass;
-use crate::machine::{SdmSrc, SdmTable};
 
 /// 能注册进方言的 op（IR 文字模式）：`Op + IRParse + IRPrint + IRVerify` 的组合，自动实现，没有方法。
 /// 注册表里存的是它的 [`OpRecord`]。
@@ -92,74 +90,76 @@ impl FnSet for IrFns {
     type Threads = Local;
 }
 
-fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Operation, ParseError> {
-    let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
-    Ok(t.to_op(ssa.cfg().interners()))
-}
+impl IrFns {
+    fn parse_op<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Operation, ParseError> {
+        let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
+        Ok(t.to_op(ssa.cfg().interners()))
+    }
 
-fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> Option<String> {
-    let f = <T as IRPrint>::PRINT?;
-    T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ctx, ssa, p))
-}
+    fn print_op<T: for<'b> OpUNO<'b>>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> Option<String> {
+        let f = <T as IRPrint>::PRINT?;
+        T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ctx, ssa, p))
+    }
 
-fn ir_result_names<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-    let Some(f) = <T as IRPrint>::RESULT_NAMES else { return Vec::new() };
-    T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa)).unwrap_or_default()
-}
+    fn result_names_of<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+        let Some(f) = <T as IRPrint>::RESULT_NAMES else { return Vec::new() };
+        T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa)).unwrap_or_default()
+    }
 
-fn ir_arg_names<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<Option<String>> {
-    let Some(f) = <T as IRPrint>::ARG_NAMES else { return Vec::new() };
-    T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
-}
+    fn arg_names_of<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<Option<String>> {
+        let Some(f) = <T as IRPrint>::ARG_NAMES else { return Vec::new() };
+        T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
+    }
 
-fn ir_shadow_args<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<ValueId> {
-    let Some(f) = <T as IRPrint>::SHADOW_ARGS else { return Vec::new() };
-    T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
-}
+    fn shadow_args_of<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<ValueId> {
+        let Some(f) = <T as IRPrint>::SHADOW_ARGS else { return Vec::new() };
+        T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
+    }
 
-fn ir_accepts<T: for<'b> OpUNO<'b>>(op: &Operation, itn: &Interners) -> bool {
-    T::from_op(op, itn).is_some()
-}
+    fn accepts_op<T: for<'b> OpUNO<'b>>(op: &Operation, itn: &Interners) -> bool {
+        T::from_op(op, itn).is_some()
+    }
 
-fn ir_restate<T: for<'b> OpUNO<'b>>(op: &Operation, itn: &Interners) -> Option<Operation> {
-    T::from_op(op, itn).map(|t| t.to_op(itn))
-}
+    fn restate_op<T: for<'b> OpUNO<'b>>(op: &Operation, itn: &Interners) -> Option<Operation> {
+        T::from_op(op, itn).map(|t| t.to_op(itn))
+    }
 
-fn ir_default_state<T: for<'b> OpUNO<'b>>(itn: &Interners) -> Operation {
-    T::default().to_op(itn)
-}
+    fn default_state_of<T: for<'b> OpUNO<'b>>(itn: &Interners) -> Operation {
+        T::default().to_op(itn)
+    }
 
-fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), VerifyMsg> {
-    let itn = ssa.cfg().interners();
-    let o = ssa.op(op).data();
-    T::from_op(o, itn).ok_or_else(|| invalid_op(itn, o))?.ir_verify(ctx, ssa, op)
-}
+    fn verify_op<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), VerifyMsg> {
+        let itn = ssa.cfg().interners();
+        let o = ssa.op(op).data();
+        T::from_op(o, itn).ok_or_else(|| IrFns::invalid(itn, o))?.ir_verify(ctx, ssa, op)
+    }
 
-/// 转不成结构体时 `verify` 的报错
-fn invalid_op(itn: &Interners, op: &Operation) -> VerifyMsg {
-    VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", itn.sym_str(op.name())))
-}
+    /// 转不成结构体时 `verify` 的报错
+    fn invalid(itn: &Interners, op: &Operation) -> VerifyMsg {
+        VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", itn.sym_str(op.name())))
+    }
 
-fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Access>> {
-    T::from_op(ssa.op(op).data(), ssa.cfg().interners())?.mem_access(ssa, op)
+    fn mem_access_of<T: for<'b> OpUNO<'b>>(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Access>> {
+        T::from_op(ssa.op(op).data(), ssa.cfg().interners())?.mem_access(ssa, op)
+    }
 }
 
 impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
     const VTABLE: &'static Self = &Self {
-        parse: ir_parse::<T>,
+        parse: IrFns::parse_op::<T>,
         // 钩子为 `None` 的不实例化包装
-        print: if <T as IRPrint>::PRINT.is_some() { Some(ir_print::<T>) } else { None },
-        result_names: if <T as IRPrint>::RESULT_NAMES.is_some() { Some(ir_result_names::<T>) } else { None },
-        arg_names: if <T as IRPrint>::ARG_NAMES.is_some() { Some(ir_arg_names::<T>) } else { None },
-        shadow_args: if <T as IRPrint>::SHADOW_ARGS.is_some() { Some(ir_shadow_args::<T>) } else { None },
-        accepts: ir_accepts::<T>,
-        restate: ir_restate::<T>,
-        default_state: ir_default_state::<T>,
-        verify: if <T as IRVerify>::VERIFY.is_some() { Some(ir_verify::<T>) } else { None },
+        print: if <T as IRPrint>::PRINT.is_some() { Some(IrFns::print_op::<T>) } else { None },
+        result_names: if <T as IRPrint>::RESULT_NAMES.is_some() { Some(IrFns::result_names_of::<T>) } else { None },
+        arg_names: if <T as IRPrint>::ARG_NAMES.is_some() { Some(IrFns::arg_names_of::<T>) } else { None },
+        shadow_args: if <T as IRPrint>::SHADOW_ARGS.is_some() { Some(IrFns::shadow_args_of::<T>) } else { None },
+        accepts: IrFns::accepts_op::<T>,
+        restate: IrFns::restate_op::<T>,
+        default_state: IrFns::default_state_of::<T>,
+        verify: if <T as IRVerify>::VERIFY.is_some() { Some(IrFns::verify_op::<T>) } else { None },
         props: <T as IRVerify>::PROPS,
         mem_items: <T as MemAccess>::ITEMS,
         mem_dead: const { MemItem::dead_class(<T as MemAccess>::ITEMS) },
-        mem_access: if <T as MemAccess>::ACCESS.is_some() { Some(ir_mem_access::<T>) } else { None },
+        mem_access: if <T as MemAccess>::ACCESS.is_some() { Some(IrFns::mem_access_of::<T>) } else { None },
     };
 }
 
@@ -178,23 +178,25 @@ impl FnSet for AsmFns {
     type Threads = Local;
 }
 
-/// `op` 转不成结构体：IR 不合法
-fn invalid(itn: &Interners, op: &Operation) -> PrintError {
-    PrintError::new(alloc::format!("`{}` 的属性或类型不合法", itn.sym_str(op.name())))
-}
+impl AsmFns {
+    /// `op` 转不成结构体：IR 不合法
+    fn invalid(itn: &Interners, op: &Operation) -> PrintError {
+        PrintError::new(alloc::format!("`{}` 的属性或类型不合法", itn.sym_str(op.name())))
+    }
 
-fn asm_parse<'a, T: Op + for<'b> AsmParse<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Operation, ParseError> {
-    let t = <T as AsmParse<'a>>::asm_parse(ctx, ssa, p)?;
-    Ok(t.to_op(ssa.cfg().interners()))
-}
+    fn parse_op<'a, T: Op + for<'b> AsmParse<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Operation, ParseError> {
+        let t = <T as AsmParse<'a>>::asm_parse(ctx, ssa, p)?;
+        Ok(t.to_op(ssa.cfg().interners()))
+    }
 
-fn asm_print<T: Op + AsmPrint>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-    let itn = ssa.cfg().interners();
-    T::from_op(op, itn).ok_or_else(|| invalid(itn, op))?.asm_print(ctx, ssa, p)
+    fn print_op<T: Op + AsmPrint>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+        let itn = ssa.cfg().interners();
+        T::from_op(op, itn).ok_or_else(|| AsmFns::invalid(itn, op))?.asm_print(ctx, ssa, p)
+    }
 }
 
 impl<T: Op + for<'b> AsmParse<'b> + AsmPrint> FnSetOf<T> for AsmFns {
-    const VTABLE: &'static Self = &Self { mnemonics: <T as AsmParse<'static>>::MNEMONICS, parse: asm_parse::<T>, print: asm_print::<T> };
+    const VTABLE: &'static Self = &Self { mnemonics: <T as AsmParse<'static>>::MNEMONICS, parse: AsmFns::parse_op::<T>, print: AsmFns::print_op::<T> };
 }
 
 /// 机器码读写的函数指针组（实现了 [`MCParse`] / [`MCPrint`] 的 op）
@@ -212,18 +214,20 @@ impl FnSet for McFns {
     type Threads = Local;
 }
 
-fn mc_parse<'a, T: Op + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Operation, ParseError> {
-    let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
-    Ok(t.to_op(ssa.cfg().interners()))
-}
+impl McFns {
+    fn parse_op<'a, T: Op + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Operation, ParseError> {
+        let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
+        Ok(t.to_op(ssa.cfg().interners()))
+    }
 
-fn mc_print<T: Op + MCPrint>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-    let itn = ssa.cfg().interners();
-    T::from_op(op, itn).ok_or_else(|| invalid(itn, op))?.mc_print(ctx, ssa, out)
+    fn print_op<T: Op + MCPrint>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let itn = ssa.cfg().interners();
+        T::from_op(op, itn).ok_or_else(|| AsmFns::invalid(itn, op))?.mc_print(ctx, ssa, out)
+    }
 }
 
 impl<T: Op + for<'b> MCParse<'b> + MCPrint> FnSetOf<T> for McFns {
-    const VTABLE: &'static Self = &Self { patterns: <T as MCParse<'static>>::MATCH, parse: mc_parse::<T>, print: mc_print::<T> };
+    const VTABLE: &'static Self = &Self { patterns: <T as MCParse<'static>>::MATCH, parse: McFns::parse_op::<T>, print: McFns::print_op::<T> };
 }
 
 /// 注册表里的一个 op：`Op` 的常量，IR 读写的函数指针（必有），汇编 / 机器码的（可选）。只放 `&'static` 数据与函数指针
@@ -287,7 +291,7 @@ impl OpRecord {
             return f(ctx, ssa, op);
         }
         let (itn, o) = (ssa.cfg().interners(), ssa.op(op).data());
-        if self.accepts(o, itn) { Ok(()) } else { Err(invalid_op(itn, o)) }
+        if self.accepts(o, itn) { Ok(()) } else { Err(IrFns::invalid(itn, o)) }
     }
 
     /// op 声明的访存事实（[`MemAccess`]）：`traits(..)` 里声明的照数据直接从 op 读（不必建结构体），手写的经结构体，
@@ -354,8 +358,6 @@ struct OpEntry {
 #[derive(Default)]
 pub struct OpTable {
     table: FnTable<&'static str, OpEntry>,
-    /// 不定长编码的 op 的编码串（[`MCParse::VARLEN`]），按 op 名
-    sdm: HashMap<&'static str, SdmSrc>,
 }
 
 impl OpTable {
@@ -384,7 +386,6 @@ impl OpTable {
                 self.table.insert(k, e);
             }
         }
-        self.sdm.retain(|k, _| keep(k));
     }
 
     /// 改已注册的 `name` 的记录（位置不变）
@@ -486,7 +487,6 @@ pub trait Dialect {
             assert_eq!(old, new, "op {}.{} 已由另一个类型注册", r.dialect, r.name);
         }
         self.ops_mut().table.insert(r.name, OpEntry { ir: r, asm: None, mc: None });
-        self.ops_mut().sdm.remove(r.name);
     }
 
     /// 给已注册的 op `T` 加上汇编读写。
@@ -511,9 +511,6 @@ pub trait Dialect {
         T: Op + for<'a> MCParse<'a> + MCPrint,
     {
         self.ops_mut().update(<T as Op>::NAME, |e| e.mc = Some(<McFns as FnSetOf<T>>::VTABLE));
-        if let Some(src) = <T as MCParse<'_>>::VARLEN {
-            self.ops_mut().sdm.insert(<T as Op>::NAME, src);
-        }
     }
 
     /// 注册机器指令 `T`：op、汇编、机器码一起
@@ -694,8 +691,6 @@ pub struct Dialects {
     homes: HashMap<&'static str, &'static str>,
     /// 有 [`Dialect::GENERIC`] 钩子的方言
     generic: HashMap<&'static str, GenericFn>,
-    /// 不定长编码的 op 的编码串与第一次用到时解析好的编码表，按编号（读写时设到游标 / 打印器上）
-    sdm: IdMap<u32, (SdmSrc, Lazy<Arc<SdmTable>>)>,
 }
 
 impl core::fmt::Debug for Dialects {
@@ -704,9 +699,11 @@ impl core::fmt::Debug for Dialects {
     }
 }
 
-/// 完整 op 名在第一个 `.` 处切开（方言名不含点）
-fn split(name: &str) -> Option<(&str, &str)> {
-    name.split_once('.')
+impl Dialects {
+    /// 完整 op 名在第一个 `.` 处切开（方言名不含点）
+    fn split_name(name: &str) -> Option<(&str, &str)> {
+        name.split_once('.')
+    }
 }
 
 impl Dialects {
@@ -721,7 +718,7 @@ impl Dialects {
         if let Some(f) = D::GENERIC {
             self.generic.insert(D::NAMESPACE, f);
         }
-        let mut table = core::mem::take(d.ops_mut());
+        let table = core::mem::take(d.ops_mut());
         let fixups = d.fixups();
         let home = D::machine();
         if home != D::NAMESPACE {
@@ -742,29 +739,20 @@ impl Dialects {
             if e.asm.is_some() || e.mc.is_some() {
                 machine.kinds.push(kind);
             }
-            match table.sdm.remove(e.ir.name) {
-                Some(src) => {
-                    self.sdm.insert(kind, (src, Lazy::default()));
-                }
-                None => {
-                    self.sdm.remove(&kind);
-                }
-            }
         }
         // 已经建过的表不含这次加入的 op
         machine.mnemonics = Lazy::default();
         machine.decoder = Lazy::default();
     }
 
-    /// 方言 `ns` 的助记符表。x86 SDM 形式的 op 的助记符在编码表里（常量为空）
+    /// 方言 `ns` 的助记符表
     fn mnemonics(&self, ns: &str) -> Option<&Mnemonics> {
         let machine = self.machines.get(ns)?;
         Some(machine.mnemonics.get_or(|| {
             let mut all = Mnemonics::new();
             for &kind in &machine.kinds {
                 let Some(asm) = self.asm(kind) else { continue };
-                let own = self.sdm_table(kind);
-                for m in asm.mnemonics.iter().copied().chain(own.iter().flat_map(|t| t.mnemonics.iter().map(String::as_str))) {
+                for m in asm.mnemonics.iter().copied() {
                     all.entry(Box::from(m)).or_default().push(kind);
                 }
             }
@@ -772,15 +760,14 @@ impl Dialects {
         }))
     }
 
-    /// 方言 `ns` 的判定表。x86 SDM 形式的 op 的判定模式在编码表里（常量为空）
+    /// 方言 `ns` 的判定表
     fn decoder(&self, ns: &str) -> Option<&Decoder> {
         let machine = self.machines.get(ns)?;
         Some(machine.decoder.get_or(|| {
             let mut patterns = Vec::new();
             for &kind in &machine.kinds {
                 let Some(mc) = self.mc(kind) else { continue };
-                let own = self.sdm_table(kind);
-                patterns.extend(mc.patterns.iter().chain(own.iter().flat_map(|t| t.patterns.iter())).map(|&(mask, bits)| (mask, bits, kind)));
+                patterns.extend(mc.patterns.iter().map(|&(mask, bits)| (mask, bits, kind)));
             }
             Decoder::build(&patterns)
         }))
@@ -831,7 +818,7 @@ impl Dialects {
 
     /// 完整 op 名（`dialect.op`）的编号
     pub fn kind_of(&self, name: &str) -> Option<u32> {
-        let (d, n) = split(name)?;
+        let (d, n) = Dialects::split_name(name)?;
         // 键的 `'static` 借用缩短成查询名字的生命周期（协变），查找时不分配
         let index: &IdMap<(&str, &str), u32> = &self.index;
         index.get(&(d, n)).copied()
@@ -871,7 +858,7 @@ impl Dialects {
     pub fn kind_of_op(&self, itn: &Interners, op: &Operation) -> Option<u32> {
         let name = itn.sym_str(op.name());
         match op.kind() {
-            Some(k) if self.op(k).is_some_and(|r| split(name) == Some((r.dialect, r.name))) => Some(k),
+            Some(k) if self.op(k).is_some_and(|r| Dialects::split_name(name) == Some((r.dialect, r.name))) => Some(k),
             _ => self.kind_of(name),
         }
     }
@@ -954,16 +941,6 @@ impl Dialects {
     /// 编号 `kind` 的机器码读写
     pub fn mc(&self, kind: u32) -> Option<&'static McFns> {
         self.ops.get(kind as usize)?.mc
-    }
-
-    /// 编号 `kind` 的 x86 编码表（SDM 形式的 op；读写时设到游标 / 打印器上）
-    pub(crate) fn sdm(&self, kind: u32) -> Option<Arc<SdmTable>> {
-        self.sdm_table(kind).cloned()
-    }
-
-    fn sdm_table(&self, kind: u32) -> Option<&Arc<SdmTable>> {
-        let (src, table) = self.sdm.get(&kind)?;
-        Some(table.get_or(|| Arc::new(src.parse().unwrap_or_else(|e| panic!("{e}")))))
     }
 
     /// 方言 `ns`（的宿主）一条空操作指令的机器码（[`Dialect::mc_nop`]）；没有时为空

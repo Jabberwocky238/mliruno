@@ -9,14 +9,13 @@ use mlircontext::{Attr, Context, Interners, OpId, StaticSingleAssignment, Ty, Ty
 
 use super::{FuncOp, SubgraphOp};
 use crate::traits::type_constraint;
-use crate::shaped::dialect_type;
-use crate::{Constraint, ContextConstraint, Printer, VerifyMsg};
+use crate::{Body, Constraint, ContextConstraint, Printer, VerifyMsg};
 
 type_constraint!(
     #[doc = "`MLProgram_TokenType`：`!ml_program.token`"]
     MLProgram_TokenType,
     "Token for establishing execution ordering in a graph",
-    |itn, ty| dialect_type(itn, ty) == Some("ml_program.token")
+    |itn, ty| Body::name_ty(itn, ty) == Some("ml_program.token")
 );
 
 /// `ml_program.global`：不可变的全局量要有初值（`GlobalOp::verify`）

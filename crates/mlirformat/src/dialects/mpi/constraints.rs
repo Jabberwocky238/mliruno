@@ -4,7 +4,7 @@ use alloc::string::String;
 
 use mlircontext::{Attr, Interners, Ty};
 
-use crate::shaped::{Shaped, dialect_type};
+use crate::shaped::Shaped;
 use crate::{Body, Constraint};
 
 /// `SameBufferElementType(sendbuf, recvbuf)`：两个缓冲区元素类型相同（`ReduceScatterBlockOp::verify`）
@@ -22,7 +22,7 @@ impl Constraint<(Ty, Ty)> for SameBufferElementType {
 
 /// 类型是 `!mpi.<name>`
 fn is_mpi(itn: &Interners, ty: Ty, name: &str) -> bool {
-    dialect_type(itn, ty).and_then(|n| n.strip_prefix("mpi.")) == Some(name)
+    Body::name_ty(itn, ty).and_then(|n| n.strip_prefix("mpi.")) == Some(name)
 }
 
 /// `MPI_Comm`：`!mpi.comm`

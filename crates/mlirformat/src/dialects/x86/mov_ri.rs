@@ -10,7 +10,7 @@ use super::mem::Mem;
 use super::mov::{Form, MovInsn, Shape};
 use super::reg::{Gpr, Size};
 use super::sdm::{self, EncVariant};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// MOV：传送（寄存器、立即数）
 #[mlir::op(
@@ -63,18 +63,19 @@ impl MovInsn for MovRi {
     }
 }
 
+const TABLE: sdm::Table = mlir::x86_table!("x86.mov_ri", "8: B0+rb ib (OI) | 16: 66 B8+rw iw (OI) | 32: B8+rd id (OI) | 64: REX.W B8+ro io (OI) | 8: C6 /0 ib (MI) | 16: 66 C7 /0 iw (MI) | 32: C7 /0 id (MI) | 64: REX.W C7 /0 id (MI)");
+
 impl MCPrint for MovRi {
     fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        sdm::write_mc(&self.mov_args(ssa)?, out)
+        sdm::write_mc(&TABLE, &self.mov_args(ssa)?, out)
     }
 }
 
 impl<'a> MCParse<'a> for MovRi {
-    const MATCH: &'static [(u64, u64)] = &[];
-    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.mov_ri", "8: B0+rb ib (OI) | 16: 66 B8+rw iw (OI) | 32: B8+rd id (OI) | 64: REX.W B8+ro io (OI) | 8: C6 /0 ib (MI) | 16: 66 C7 /0 iw (MI) | 32: C7 /0 id (MI) | 64: REX.W C7 /0 id (MI)", None));
+    const MATCH: &'static [(u64, u64)] = TABLE.patterns;
 
     fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        let d = sdm::read_mc(p)?;
+        let d = sdm::read_mc(&TABLE, p)?;
         Self::mov_from_sdm(d, ssa, p)
     }
 }
@@ -83,14 +84,13 @@ impl<'a> AsmParse<'a> for MovRi {
     const MNEMONICS: &'static [&'static str] = &["mov", "movabs"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        let rows = p.sdm_rows();
-        Self::mov_asm_parse(ssa, p, &rows)
+        Self::mov_asm_parse(ssa, p, TABLE.rows)
     }
 }
 
 impl AsmPrint for MovRi {
-    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        self.mov_asm_print(ssa, &p.sdm_rows())
+    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        self.mov_asm_print(ssa, TABLE.rows)
     }
 }
 

@@ -209,7 +209,7 @@ impl SparseEncoding {
 
     /// 数值属性按属性的打印规整（`1.0 : f32` → `1.000000e+00 : f32`）；读不了时只规整空白
     fn value_text(itn: &Interners, value: &str) -> String {
-        match crate::parse_attr(itn, value) {
+        match crate::Cursor::parse_attr(itn, value) {
             Ok(a) => Printer::attr_text(itn, a),
             Err(_) => value.split_whitespace().collect::<Vec<_>>().join(" "),
         }

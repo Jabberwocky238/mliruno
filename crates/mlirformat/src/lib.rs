@@ -18,14 +18,15 @@ mod cursor;
 // 方言层特批用 pub mod：路径为 mlirformat::dialects::<方言>::<Op>（SPEC 6.6）
 pub mod dialects;
 mod error;
+mod imm;
 mod ir;
 mod location;
-mod machine;
 mod mc;
 #[allow(clippy::should_implement_trait, clippy::needless_range_loop)]
 mod num;
 mod printer;
 mod prop;
+mod reg;
 mod registry;
 mod scan;
 mod shaped;
@@ -43,11 +44,9 @@ pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter, AsmValue};
 pub use body::{Body, FastMathFlags, StructParams};
 pub use constant::{Const, Scalar};
 pub use constant::{ConstQuery, ConstantLike};
-pub use cursor::{Cursor, parse_attr, parse_type};
+pub use cursor::Cursor;
 pub use error::{ParseError, PrintError};
-pub use machine::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc, ImmIn, ImpliesReg, PairOff, RShift, Reg, UImm};
-#[doc(hidden)]
-pub use machine::SdmSrc;
+pub use imm::{ImmIn, PairOff, RShift, UImm};
 pub use mc::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{ArgNamesFn, IRParse, IRPrint, IRVerify, PrintFn, PropsFn, ResultNamesFn, ShadowArgsFn, VerifyFn};
 pub use location::Location;
@@ -57,11 +56,12 @@ pub use mlirformat_macros as mlir;
 #[doc(hidden)]
 pub use mlircontext::{Attr, AttrData, BlockId, Context, Interners, Op, OpId, Operation, Part, RegionId, Slot, SlotArity, StaticSingleAssignment, Sym, Traits, Ty, ValueId};
 #[doc(hidden)]
-pub use prop::{OperandField, attr_field, attr_slot, field_groups, flag_field, group_slot};
+pub use prop::OpField;
 pub use printer::{PrintFlags, Printer};
 pub use prop::{Cases, OverflowFlags, PropValue};
 pub use mc::{MC, MCParse, MCPrint, McBits, McCursor};
 pub use num::{ApFloat, ApInt, WideFloat};
+pub use reg::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc, ImpliesReg, Reg};
 pub use registry::{AsmFns, Dialect, Dialects, GenericFn, IrFns, McFns, McPrefixes, OpRecord, OpTable, OpUNO};
 #[doc(hidden)]
 pub use shaped::Shaped;

@@ -97,7 +97,7 @@ impl<'a> IRParse<'a> for Switch {
         op.case_operand_segments = itn.attr(AttrData::DenseArray { elem: Ty::I32, values: segments.into() });
         if !values.is_empty() {
             let body = if values.iter().all(|v| *v == values[0]) { format!("<{}>", values[0]) } else { format!("<[{}]>", values.join(", ")) };
-            let ty = crate::parse_type(itn, &format!("vector<{}x{}>", values.len(), Printer::type_text(itn, flag_ty)))?;
+            let ty = crate::Cursor::parse_type(itn, &format!("vector<{}x{}>", values.len(), Printer::type_text(itn, flag_ty)))?;
             op.case_values = Some(crate::Body::builtin_attr(itn, "dense", &body, Some(ty)));
         }
         op.attrs = p.opt_dict()?;

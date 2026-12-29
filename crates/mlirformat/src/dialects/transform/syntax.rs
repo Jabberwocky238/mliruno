@@ -179,7 +179,7 @@ pub(super) fn dict<T: Op>(p: &Printer<'_>, itn: &Interners, s: &Operation, elide
             return false;
         }
         match defaults.iter().find(|(d, _)| *d == n) {
-            Some((_, text)) => crate::parse_attr(itn, text).ok() != Some(a),
+            Some((_, text)) => crate::Cursor::parse_attr(itn, text).ok() != Some(a),
             None => true,
         }
     };

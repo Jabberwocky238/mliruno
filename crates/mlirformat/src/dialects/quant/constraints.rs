@@ -9,14 +9,14 @@ use alloc::vec::Vec;
 
 use mlircontext::{Interners, ShapedKind, Signedness, Ty, TypeData};
 
-use crate::shaped::{Shaped, dialect_type};
-use crate::{Constraint, TypeConstraint, VerifyMsg};
+use crate::shaped::Shaped;
+use crate::{Body, Constraint, TypeConstraint, VerifyMsg};
 
 use super::uniform::{QuantParams, UniformQuantized};
 
 /// 量化类型（`!quant.uniform` / `!quant.any` / `!quant.quantile`）
 fn quantized(itn: &Interners, ty: Ty) -> bool {
-    matches!(dialect_type(itn, ty), Some("quant.uniform" | "quant.any" | "quant.quantile"))
+    matches!(Body::name_ty(itn, ty), Some("quant.uniform" | "quant.any" | "quant.quantile"))
 }
 
 fn signless_int(itn: &Interners, ty: Ty) -> bool {
@@ -101,7 +101,7 @@ impl Constraint<(Ty, Ty)> for IntegerAndQuantizedCombination {
 /// `!quant.uniform` 读成结构；别的量化类型（`!quant.any` / `!quant.quantile`）为 `None`。名字是 `quant.uniform` 却读不出时报错
 /// （上游在读类型时就报：存储类型、表达类型、轴、块、参数表形状不合法）
 fn uniform(itn: &Interners, ty: Ty) -> Result<Option<UniformQuantized>, crate::VerifyMsg> {
-    if dialect_type(itn, ty) != Some("quant.uniform") {
+    if Body::name_ty(itn, ty) != Some("quant.uniform") {
         return Ok(None);
     }
     UniformQuantized::of(ty, itn).map(Some).ok_or_else(|| format!("invalid quantized type '{}'", crate::Printer::type_text(itn, ty)).into())

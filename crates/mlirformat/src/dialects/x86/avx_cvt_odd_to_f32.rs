@@ -111,13 +111,13 @@ impl MCPrint for CvtPackedOddIndexedToF32Op {
 
 #[cfg(test)]
 mod tests {
-    use crate::dialects::x86::test_util::{check_asm_mc_plain, rejects_asm_plain};
+    use crate::dialects::x86::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc_plain::<CvtPackedOddIndexedToF32Op>(&[
+        check_asm_mc::<CvtPackedOddIndexedToF32Op>(&[
             ("vcvtneobf162ps ymm0, ymmword ptr [rdx]", &[0xC4, 0xE2, 0x7F, 0xB0, 0x02]),
             ("vcvtneoph2ps ymm0, ymmword ptr [r10]", &[0xC4, 0xC2, 0x7C, 0xB0, 0x02]),
         ]);
@@ -125,6 +125,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm_plain::<CvtPackedOddIndexedToF32Op>(&["vcvtneobf162ps ymm0, ymmword ptr [rdx + 8]"]);
+        rejects_asm::<CvtPackedOddIndexedToF32Op>(&["vcvtneobf162ps ymm0, ymmword ptr [rdx + 8]"]);
     }
 }
