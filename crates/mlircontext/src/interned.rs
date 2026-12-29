@@ -105,6 +105,29 @@ pub enum TypeData {
     Extended { name: Sym, body: Option<Sym>, params: Box<[Attr]> },
 }
 
+impl TypeData {
+    /// 宽度为 `w` 的整数（不论符号；`index` 不算）
+    #[inline]
+    pub fn is_int(&self, w: u32) -> bool {
+        matches!(self, TypeData::Integer { width, .. } if *width == w)
+    }
+
+    /// 浮点的种类
+    #[inline]
+    pub fn float(&self) -> Option<FloatKind> {
+        match self {
+            TypeData::Float(k) => Some(*k),
+            _ => None,
+        }
+    }
+
+    /// 有形状（tensor / memref / vector）
+    #[inline]
+    pub fn is_shaped(&self) -> bool {
+        matches!(self, TypeData::Shaped { .. })
+    }
+}
+
 impl Eq for Dim {}
 
 impl Hash for Dim {
@@ -409,6 +432,34 @@ mod tests {
         let ft = Type::Function(Box::new(crate::FunctionType { inputs: alloc::vec![Type::int(64), ptr.clone()], results: alloc::vec![Type::I1] }));
         assert_eq!(t.legacy_type(f), &ft);
         assert_eq!(t.legacy_ty(&ft), f);
+    }
+
+    /// 元素、位宽、个数的查询与旧结构化类型的同名方法一致：标量、向量、可伸缩、动态、无秩、没有位宽的
+    #[test]
+    fn queries_agree_with_legacy() {
+        let t = crate::Interners::default();
+        let shaped = |kind, shape: Option<&[Dim]>, elem| t.ty(TypeData::Shaped { kind, shape: shape.map(Box::from), elem, extras: Box::from([]) });
+        let all = [
+            Ty::I32,
+            t.int(7),
+            Ty::INDEX,
+            Ty::BF16,
+            Ty::NONE,
+            t.vector(&[2, 3], Ty::F64),
+            shaped(ShapedKind::Vector, Some(&[Dim::Scalable(4)]), Ty::I8),
+            shaped(ShapedKind::Tensor, Some(&[Dim::Static(2), Dim::Dynamic]), Ty::F32),
+            shaped(ShapedKind::MemRef, None, Ty::INDEX),
+            t.ty(TypeData::Complex(Ty::F32)),
+        ];
+        for ty in all {
+            let old = t.legacy_type(ty);
+            assert_eq!(t.legacy_type(t.elem(ty)), old.element_type(), "{old}");
+            assert_eq!(t.bit_width(ty), old.bit_width(), "{old}");
+            assert_eq!(t.element_count(ty), old.element_count(), "{old}");
+            assert_eq!(t.ty_data(ty).is_shaped(), old.shaped().is_some(), "{old}");
+            assert_eq!(t.ty_data(ty).is_int(32), old.is_int(32), "{old}");
+        }
+        assert_eq!(t.legacy_ty(&Type::vector(&[2, 3], &[], Type::Float(FloatKind::F64))), t.vector(&[2, 3], Ty::F64));
     }
 
     #[test]

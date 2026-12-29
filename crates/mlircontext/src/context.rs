@@ -59,6 +59,34 @@ impl Interners {
         self.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape, elem, extras: Box::from([]) })
     }
 
+    /// 元素类型（没有形状的就是它自己）
+    #[inline]
+    pub fn elem(&self, t: Ty) -> Ty {
+        match self.ty_data(t) {
+            TypeData::Shaped { elem, .. } => *elem,
+            _ => t,
+        }
+    }
+
+    /// 元素的位宽（`index` 按 64）；元素不是整数、浮点为 `None`
+    pub fn bit_width(&self, t: Ty) -> Option<u32> {
+        match self.ty_data(self.elem(t)) {
+            TypeData::Integer { width, .. } => Some(*width),
+            TypeData::Index => Some(64),
+            TypeData::Float(k) => Some(k.bits()),
+            _ => None,
+        }
+    }
+
+    /// 元素个数（没有形状的为 1，可伸缩维按最小长度）；有动态维、无秩、放不下为 `None`
+    pub fn element_count(&self, t: Ty) -> Option<usize> {
+        let TypeData::Shaped { shape, .. } = self.ty_data(t) else { return Some(1) };
+        shape.as_deref()?.iter().try_fold(1usize, |n, d| match d {
+            Dim::Static(k) | Dim::Scalable(k) => n.checked_mul(usize::try_from(*k).ok()?),
+            Dim::Dynamic => None,
+        })
+    }
+
     /// S4a 过渡（S4b 删）：由 `TypeData` 拼出旧结构化类型，作驻留表里的缓存
     fn legacy_of(&self, data: &TypeData) -> Type<'static> {
         let ty = |t: &Ty| self.legacy_type(*t).clone();
