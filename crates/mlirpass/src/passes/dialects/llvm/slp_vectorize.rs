@@ -16,9 +16,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Traits, Type, ValueId};
+use mlircontext::{OpId, Traits, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use super::loop_vectorize::vector_ty;
@@ -73,7 +73,7 @@ impl Pass for SlpVectorize {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -93,21 +93,21 @@ impl Pass for SlpVectorize {
 }
 
 /// 值 `v` 的道宽与是否浮点（整数 / f32 / f64）
-fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
+fn lane_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(u32, bool)> {
     match ssa.value(v).ty() {
-        Type::Integer { width, .. } => Some((*width, false)),
-        Type::Float(mlircontext::FloatKind::F32) => Some((32, true)),
-        Type::Float(mlircontext::FloatKind::F64) => Some((64, true)),
+        TypeData::Integer { width, .. } => Some((*width, false)),
+        TypeData::Float(mlircontext::FloatKind::F32) => Some((32, true)),
+        TypeData::Float(mlircontext::FloatKind::F64) => Some((64, true)),
         _ => None,
     }
 }
 
 /// 地址 `p` 的（基址，常量字节偏移）与基址是不是栈上的（经 gep 追到 `llvm.alloca`）
-fn place(ssa: &SsaCfg<'_>, p: ValueId) -> (ValueId, i64) {
+fn place(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> (ValueId, i64) {
     decompose(ssa, p)
 }
 
-fn on_stack(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<OpId> {
+fn on_stack(ssa: &StaticSingleAssignment<'_>, mut p: ValueId) -> Option<OpId> {
     for _ in 0..16 {
         let d = ssa.value(p).defining_op()?;
         if ssa.op(d).is::<llvm::AllocaOp>() {
@@ -119,7 +119,7 @@ fn on_stack(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<OpId> {
 }
 
 /// 区间 [a0, a0 + an) 与 [b0, b0 + bn)（各自基址）一定不重叠
-fn disjoint(ssa: &SsaCfg<'_>, (ab, a0, an): (ValueId, i64, i64), (bb, b0, bn): (ValueId, i64, i64)) -> bool {
+fn disjoint(ssa: &StaticSingleAssignment<'_>, (ab, a0, an): (ValueId, i64, i64), (bb, b0, bn): (ValueId, i64, i64)) -> bool {
     if ab == bb {
         return a0 + an <= b0 || b0 + bn <= a0;
     }
@@ -127,7 +127,7 @@ fn disjoint(ssa: &SsaCfg<'_>, (ab, a0, an): (ValueId, i64, i64), (bb, b0, bn): (
 }
 
 /// op `o` 访问的内存（基址，偏移，字节数）；读写以外可能碰内存的为 `Err(())`，不碰的为 `Ok(None)`
-fn access(ssa: &SsaCfg<'_>, o: OpId) -> Result<Option<(ValueId, i64, i64)>, ()> {
+fn access(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Result<Option<(ValueId, i64, i64)>, ()> {
     let x = ssa.op(o);
     if let Some(l) = x.get::<llvm::LoadOp>() {
         let n = lane_of(ssa, x.result(0)).map_or(16, |(w, _)| i64::from(w / 8));
@@ -178,7 +178,7 @@ struct Tree<'w, T> {
 
 impl<'w, T: ISelTarget> Tree<'w, T> {
     /// 为各道值 `vs` 建节点，给出下标
-    fn build(&mut self, ssa: &SsaCfg<'_>, block: mlircontext::BlockId, vs: &[ValueId], depth: u32) -> usize {
+    fn build(&mut self, ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, vs: &[ValueId], depth: u32) -> usize {
         if self.dag {
             let lanes = |o: &[OpId]| o.iter().map(|&x| ssa.op(x).result(0)).eq(vs.iter().copied());
             let hit = self.nodes.iter().position(|n| match n {
@@ -194,7 +194,7 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
         self.nodes.len() - 1
     }
 
-    fn node(&mut self, ssa: &SsaCfg<'_>, block: mlircontext::BlockId, vs: &[ValueId], depth: u32) -> Node {
+    fn node(&mut self, ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, vs: &[ValueId], depth: u32) -> Node {
         let Some((w, float)) = lane_of(ssa, vs[0]) else { return Node::Gather(vs.to_vec()) };
         if vs.iter().all(|&v| v == vs[0]) {
             return Node::Splat(vs[0]);
@@ -265,7 +265,7 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
     }
 
     /// 向量化后的指令数 与 原来的标量指令数（不含种子写 `seeds`）
-    fn cost(&self, ssa: &SsaCfg<'_>, seeds: &[OpId]) -> (u64, u64) {
+    fn cost(&self, ssa: &StaticSingleAssignment<'_>, seeds: &[OpId]) -> (u64, u64) {
         let (mut vector, mut scalar) = (0u64, 0u64);
         let outside = |o: OpId| ssa.value(ssa.op(o).result(0)).uses().iter().any(|u| !self.members.contains(&u.op) && !seeds.contains(&u.op));
         for n in &self.nodes {
@@ -298,12 +298,12 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
             Node::Gather(vs) => {
                 let ty = b.ssa.value(vs[0]).ty();
                 let vt = vector_ty(ty, vs.len() as u64);
-                let h_res = b.ssa.interners().legacy_ty(&vt);
+                let h_res = b.ssa.cfg().interners().legacy_ty(&vt);
                 let mut v = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
                 for (j, &x) in vs.iter().enumerate() {
                     let h_res = mlircontext::Ty::I64;
-                    let pos = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: h_res, ..Default::default() }, at);
-                    v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at);
+                    let pos = b.value(&llvm::ConstantOp { value: Attribute::of_int(j as i128, Ty::I64), res: h_res, ..Default::default() }, at);
+                    v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: b.ssa.cfg().interners().legacy_ty(&vt), ..Default::default() }, at);
                 }
                 v
             }
@@ -313,8 +313,8 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
                 let l0 = b.ssa.op(lanes[0]).get::<llvm::LoadOp>().expect("读");
                 let ty = b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty();
                 let vt = vector_ty(ty, lanes.len() as u64);
-                let align = l0.alignment.clone().or_else(|| lane_of(b.ssa, b.ssa.op(lanes[0]).result(0)).map(|(w, _)| mlircontext::Attribute::of_int((w / 8) as i128, Type::int(64))));
-                b.value(&llvm::LoadOp { addr: l0.addr, res: b.ssa.interners().legacy_ty(&vt), alignment: align, ..Default::default() }, At::Before(last))
+                let align = l0.alignment.clone().or_else(|| lane_of(b.ssa, b.ssa.op(lanes[0]).result(0)).map(|(w, _)| Attribute::of_int((w / 8) as i128, Ty::I64)));
+                b.value(&llvm::LoadOp { addr: l0.addr, res: b.ssa.cfg().interners().legacy_ty(&vt), alignment: align, ..Default::default() }, At::Before(last))
             }
             Node::Phi(_) => unreachable!("块参数组的向量值建树前就填好"),
             Node::Cast { lanes, kid } => {
@@ -322,9 +322,9 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
                 let ty = b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty();
                 let vt = vector_ty(ty, lanes.len() as u64);
                 if b.ssa.op(lanes[0]).is::<llvm::ZExtOp>() {
-                    b.value(&llvm::ZExtOp { arg: x, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at)
+                    b.value(&llvm::ZExtOp { arg: x, res: b.ssa.cfg().interners().legacy_ty(&vt), ..Default::default() }, at)
                 } else {
-                    b.value(&llvm::SExtOp { arg: x, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at)
+                    b.value(&llvm::SExtOp { arg: x, res: b.ssa.cfg().interners().legacy_ty(&vt), ..Default::default() }, at)
                 }
             }
             Node::Op { lanes, kids } => {
@@ -340,13 +340,13 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
 }
 
 /// op 在所在块里的序号
-fn position(ssa: &SsaCfg<'_>, o: OpId) -> usize {
+fn position(ssa: &StaticSingleAssignment<'_>, o: OpId) -> usize {
     let Some(b) = ssa.op(o).parent_block() else { return 0 };
     ssa.block(b).ops().position(|x| x == o).unwrap_or(0)
 }
 
 /// 各道的读合并到最后一道的位置：第一道到最后一道之间没有可能重叠的写 / 调用
-fn loads_movable(ssa: &SsaCfg<'_>, block: mlircontext::BlockId, lanes: &[OpId]) -> bool {
+fn loads_movable(ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, lanes: &[OpId]) -> bool {
     let ops: Vec<OpId> = ssa.block(block).ops().collect();
     let pos: Vec<usize> = lanes.iter().filter_map(|&o| ops.iter().position(|&x| x == o)).collect();
     let (Some(&lo), Some(&hi)) = (pos.iter().min(), pos.iter().max()) else { return false };
@@ -367,7 +367,7 @@ fn loads_movable(ssa: &SsaCfg<'_>, block: mlircontext::BlockId, lanes: &[OpId]) 
 }
 
 /// 种子写合并到最后一个的位置：第一个到最后一个之间没有别的可能与种子区间重叠的读写 / 调用
-fn stores_movable(ssa: &SsaCfg<'_>, ops: &[OpId], seeds: &[OpId], range: (ValueId, i64, i64)) -> bool {
+fn stores_movable(ssa: &StaticSingleAssignment<'_>, ops: &[OpId], seeds: &[OpId], range: (ValueId, i64, i64)) -> bool {
     let pos: Vec<usize> = seeds.iter().filter_map(|&o| ops.iter().position(|&x| x == o)).collect();
     let (Some(&lo), Some(&hi)) = (pos.iter().min(), pos.iter().max()) else { return false };
     for &o in &ops[lo..=hi] {
@@ -384,7 +384,7 @@ fn stores_movable(ssa: &SsaCfg<'_>, ops: &[OpId], seeds: &[OpId], range: (ValueI
 }
 
 /// 函数里各块找种子组试向量化
-fn vectorize_func<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, widen: &WidenTable) {
+fn vectorize_func<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, widen: &WidenTable) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -401,7 +401,7 @@ fn vectorize_func<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpI
 }
 
 /// 块 `blk` 里找一组种子写并向量化；做了返回真
-fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
     let ops: Vec<OpId> = ssa.block(blk).ops().collect();
     // （基址，偏移，道宽，浮点，写）
     let mut stores: Vec<(ValueId, i64, u32, bool, OpId)> = Vec::new();
@@ -455,7 +455,7 @@ fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlirc
         let mut b = Build::new(ssa, cx.dialects());
         let mut done = vec![None; tree.nodes.len()];
         let v = tree.emit(&mut b, root, at, &mut done);
-        let align = s0.alignment.clone().or_else(|| Some(mlircontext::Attribute::of_int(size as i128, Type::int(64))));
+        let align = s0.alignment.clone().or_else(|| Some(Attribute::of_int(size as i128, Ty::I64)));
         b.op(&llvm::StoreOp { value: v, addr: s0.addr, alignment: align, ..Default::default() }, at);
         for o in seeds {
             ssa.op_mut(o).erase();
@@ -481,7 +481,7 @@ fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlirc
 /// （`h` 的第 i..i+VF 个块参数，同类）各组一起建树，树叶可以是这些块参数组本身（[`Node::Phi`]）。做的话 `h` 每组添一个
 /// 向量块参数：回边传树根的向量，别的前驱逐道拼好初值传进来；原来的标量块参数在树外的用处换成逐道取，之后没人用，
 /// 由区域化简删掉。adler2 的 U32X4：a[i] += byte[i]、b[i] += a[i] 两组 4 路 → 每圈一次 <4 x i8> 读 + zext + 两个向量加
-fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
     let Some(term) = ssa.block(blk).last_op() else { return false };
     let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
     let h = br.dest;
@@ -558,10 +558,10 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlir
     if vector + outside.len() as u64 >= scalar {
         return false;
     }
-    let ety: Vec<Type<'static>> = groups.iter().map(|&g| mlircontext::IntoStatic::into_static(ssa.value(hargs[g]).ty().clone())).collect();
-    let vts: Vec<Type<'static>> = ety.iter().map(|t| vector_ty(t, vf as u64)).collect();
+    let ety: Vec<Ty> = groups.iter().map(|&g| IntoStatic::into_static(ssa.value(hargs[g]).ty().clone())).collect();
+    let vts: Vec<Ty> = ety.iter().map(|t| vector_ty(t, vf as u64)).collect();
     // h 的向量块参数
-    let vargs: Vec<ValueId> = vts.iter().map(|vt| { let h_ty = ssa.interners().legacy_ty(&vt); ssa.block_mut(h).add_arg(h_ty, None) }).collect();
+    let vargs: Vec<ValueId> = vts.iter().map(|vt| { let h_ty = ssa.cfg().interners().legacy_ty(&vt); ssa.block_mut(h).add_arg(h_ty, None) }).collect();
     let mut done = vec![None; tree.nodes.len()];
     for (k, n) in tree.nodes.iter().enumerate() {
         if let Node::Phi(g) = n {
@@ -572,12 +572,12 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlir
     let mut b = Build::new(ssa, cx.dialects());
     let rootv: Vec<ValueId> = roots.iter().map(|&r| tree.emit(&mut b, r, at, &mut done)).collect();
     let h_res = mlircontext::Ty::I64;
-    let lane = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: h_res, ..Default::default() }, at);
+    let lane = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: Attribute::of_int(j as i128, Ty::I64), res: h_res, ..Default::default() }, at);
     // 树外用处：逐道取（放在用处前）
     for (gi, j, user) in outside {
         let at = At::Before(user);
         let k = lane(&mut b, j, at);
-        let h_res = b.ssa.interners().legacy_ty(&ety[gi]);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&ety[gi]);
         let x = b.value(&llvm::ExtractElementOp { vector: vargs[gi], position: k, res: h_res, ..Default::default() }, at);
         let old = hargs[groups[gi] + j];
         let n = b.ssa.op(user).operands().len();
@@ -598,11 +598,11 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlir
                 .iter()
                 .enumerate()
                 .map(|(gi, &g)| {
-                    let h_res = b.ssa.interners().legacy_ty(&vts[gi]);
+                    let h_res = b.ssa.cfg().interners().legacy_ty(&vts[gi]);
                     let mut v = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
                     for j in 0..vf {
                         let k = lane(&mut b, j, at);
-                        v = b.value(&llvm::InsertElementOp { vector: v, value: ops[g + j], position: k, res: b.ssa.interners().legacy_ty(&vts[gi]), ..Default::default() }, at);
+                        v = b.value(&llvm::InsertElementOp { vector: v, value: ops[g + j], position: k, res: b.ssa.cfg().interners().legacy_ty(&vts[gi]), ..Default::default() }, at);
                     }
                     v
                 })
@@ -644,7 +644,7 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlir
 }
 
 /// 终结符 `p` 传给后继 `h` 的实参
-fn edge_values(ssa: &SsaCfg<'_>, p: OpId, h: mlircontext::BlockId) -> Vec<ValueId> {
+fn edge_values(ssa: &StaticSingleAssignment<'_>, p: OpId, h: mlircontext::BlockId) -> Vec<ValueId> {
     if let Some(br) = ssa.op(p).get::<llvm::BrOp>() {
         return br.dest_operands;
     }
@@ -654,7 +654,7 @@ fn edge_values(ssa: &SsaCfg<'_>, p: OpId, h: mlircontext::BlockId) -> Vec<ValueI
 
 /// 第二种种子：块尾 `llvm.br` 传给后继的连续 VF 个同类标量实参（循环携带的值，如 matmul4 展开后每圈的 m[i][0..4]——
 /// 种子写没有，m 已在寄存器里；同 LLVM SLP 从 phi 出发）。树照常建，向量值建在跳转前，实参换成逐道 extractelement。
-fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
     let Some(term) = ssa.block(blk).last_op() else { return false };
     let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
     let args = br.dest_operands.clone();
@@ -702,8 +702,8 @@ fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, bl
             let ety = b.ty(vals[0]);
             for (j, _) in vals.iter().enumerate() {
                 let h_res = mlircontext::Ty::I64;
-                let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: h_res, ..Default::default() }, at);
-                let h_res = b.ssa.interners().legacy_ty(&ety);
+                let k = b.value(&llvm::ConstantOp { value: Attribute::of_int(j as i128, Ty::I64), res: h_res, ..Default::default() }, at);
+                let h_res = b.ssa.cfg().interners().legacy_ty(&ety);
                 let x = b.value(&llvm::ExtractElementOp { vector: v, position: k, res: h_res, ..Default::default() }, at);
                 b.ssa.op_mut(term).set_operand(i + j, x);
             }
@@ -726,7 +726,7 @@ fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, bl
 
 /// 块 `dest` 的第 `i`..`i + vf` 个块参数换成一个向量块参数：`latch` 这条边传 `v`，别的前驱在跳转前逐道拼；块里原来的用处改用
 /// 块首的逐道 extractelement（随后 instcombine 把"取一道再铺满"合成按道铺满）。有前驱的跳转改不了实参返回假（IR 没动）
-fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlircontext::BlockId, i: usize, vf: usize, v: ValueId) -> bool {
+fn vectorize_phi(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, latch: OpId, dest: mlircontext::BlockId, i: usize, vf: usize, v: ValueId) -> bool {
     let branches = crate::BranchTable::upstream();
     // 各前驱的（跳转, 第几个后继）
     let mut edges: Vec<(OpId, usize)> = Vec::new();
@@ -751,10 +751,10 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlirco
     let vt = b.ty(v);
     let args: Vec<ValueId> = b.ssa.block(dest).args()[i..i + vf].to_vec();
     let ety = b.ty(args[0]);
-    let h_ty = b.ssa.interners().legacy_ty(&vt);
+    let h_ty = b.ssa.cfg().interners().legacy_ty(&vt);
     let nv = b.ssa.block_mut(dest).add_arg(h_ty, None);
     let h_res = mlircontext::Ty::I64;
-    let k64 = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: h_res, ..Default::default() }, at);
+    let k64 = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: Attribute::of_int(j as i128, Ty::I64), res: h_res, ..Default::default() }, at);
     // 每道的 extractelement 放在用到它的块里、第一个用处前（不放块首：matmul4 的 m 只在循环后的出口块里逐道用，放块首就每圈都取）
     for (j, &a) in args.iter().enumerate() {
         let users: Vec<OpId> = b.ssa.value(a).uses().iter().map(|u| u.op).collect();
@@ -769,7 +769,7 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlirco
             let Some(first) = first else { continue };
             let at = At::Before(first);
             let k = k64(&mut b, j, at);
-            let h_res = b.ssa.interners().legacy_ty(&ety);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&ety);
             let e = b.value(&llvm::ExtractElementOp { vector: nv, position: k, res: h_res, ..Default::default() }, at);
             let here: Vec<(OpId, usize)> = b.ssa.value(a).uses().iter().filter(|u| b.ssa.op(u.op).parent_block() == Some(blk)).map(|u| (u.op, u.index as usize)).collect();
             for (o, idx) in here {
@@ -783,11 +783,11 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlirco
             v
         } else {
             let pat = At::Before(p);
-            let h_res = b.ssa.interners().legacy_ty(&vt);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&vt);
             let mut acc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, pat);
             for j in 0..vf {
                 let k = k64(&mut b, j, pat);
-                acc = b.value(&llvm::InsertElementOp { vector: acc, value: ops[i + j], position: k, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, pat);
+                acc = b.value(&llvm::InsertElementOp { vector: acc, value: ops[i + j], position: k, res: b.ssa.cfg().interners().legacy_ty(&vt), ..Default::default() }, pat);
             }
             acc
         };

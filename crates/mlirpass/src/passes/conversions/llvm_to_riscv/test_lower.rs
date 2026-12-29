@@ -21,7 +21,7 @@ fn setup() -> (Context, Dialects) {
 fn lower(src: &str) -> String {
     let (ctx, ds) = setup();
     let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    let top = ssa.block(ssa.top()).first_op().unwrap();
+    let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     LlvmToRiscv::new().run(PassCx::new(&ctx, &ds), &mut ssa, top, &crate::test_exec()).unwrap();
     ds.print(&ctx, &ssa, false, &crate::test_exec())
 }

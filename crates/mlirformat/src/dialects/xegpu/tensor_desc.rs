@@ -1,22 +1,20 @@
-//! `!xegpu.tensor_desc<..>` 的结构化读法（上游 `TensorDescType`）：类型在 mlircontext 里只是方言类型（名字 + 尖括号正文），
-//! 正文的含义只有 xegpu 方言知道，读写正文的逻辑放在这里。
-//!
-//! 打印同上游 `TensorDescType::print`：`<` 各维（动态维为 `?`）后跟 `x`，元素类型；encoding（`#xegpu.block_tdesc_attr<..>`，
-//! `struct(params)`、默认值不写）全是默认值时不写；有布局时最后写布局；`>`。
+//! `!xegpu.tensor_desc<..>` 与它的编码 `#xegpu.block_tdesc_attr<..>`（上游 `TensorDescType`、`BlockTensorDescAttr`）。
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Ty, TypeData};
+use mlircontext::{AttrTrait, Context, Ty};
 
-use crate::Shaped;
+use super::{DistributeLayout, MemorySpace};
+use crate::{Cases, Cursor, ParseError, Printer, Shaped, mlir};
 
-use super::DistributeLayout;
-use crate::Body;
-
-/// `!xegpu.tensor_desc<形状x元素, #xegpu.block_tdesc_attr<..>, 布局>`
-#[derive(Clone, Debug, PartialEq)]
+/// `!xegpu.tensor_desc<形状x元素, #xegpu.block_tdesc_attr<..>, 布局>`；编码全是缺省值时不写
+#[mlir::ty(
+    "xegpu.tensor_desc",
+    format = custom
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TensorDesc {
     /// 各维；动态维为 [`Shaped::DYNAMIC`]
     pub shape: Vec<i64>,
@@ -30,111 +28,102 @@ pub struct TensorDesc {
     pub layout: Option<DistributeLayout>,
 }
 
-impl TensorDesc {
-    /// 类型是 `!xegpu.tensor_desc` 时读出来；写法不认识时为 `None`
-    pub fn of(ty: Ty, ctx: &Context) -> Option<Self> {
-        let body = Body::of_ty(ctx, ty, "xegpu.tensor_desc")?.trim().strip_prefix('<')?.strip_suffix('>')?;
-        let mut parts = Vec::new();
-        let mut rest = body;
-        while let Some((a, b)) = Body::split_top(rest) {
-            parts.push(a.trim());
-            rest = b;
-        }
-        parts.push(rest.trim());
-        let (head, attrs) = parts.split_first()?;
-        let mut shape = Vec::new();
-        let mut s = *head;
-        loop {
-            let n = s.bytes().take_while(|c| c.is_ascii_digit() || *c == b'?').count();
-            if n == 0 || s.as_bytes().get(n) != Some(&b'x') {
-                break;
+/// `#xegpu.block_tdesc_attr<array_length = 2 : i64>`；各项等于缺省值时不写
+#[mlir::attr(
+    "xegpu.block_tdesc_attr",
+    format = custom
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockTensorDesc {
+    pub memory_space: MemorySpace,
+    pub array_length: i64,
+    pub boundary_check: bool,
+}
+
+impl Default for BlockTensorDesc {
+    fn default() -> Self {
+        Self { memory_space: MemorySpace::global, array_length: 1, boundary_check: true }
+    }
+}
+
+impl BlockTensorDesc {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        p.expect("<")?;
+        let mut b = Self::default();
+        p.list(">", |p| {
+            let key = p.ident()?;
+            p.expect("=")?;
+            match key {
+                "memory_space" => b.memory_space = Cursor::parse_case(p, false)?,
+                "array_length" => {
+                    let a = p.attr()?;
+                    let Some(n) = p.ctx().attr_data(a).as_i64() else { return p.err("expected integer") };
+                    b.array_length = n;
+                }
+                "boundary_check" => b.boundary_check = p.bool_word()?,
+                _ => return p.err(format!("unknown parameter `{key}`")),
             }
-            shape.push(if &s[..n] == "?" { Shaped::DYNAMIC } else { s[..n].parse().ok()? });
-            s = &s[n + 1..];
-        }
-        let elem = crate::Cursor::parse_type(ctx, s).ok()?;
-        let mut desc = Self { shape, elem, slm: false, array_length: 1, boundary_check: true, layout: None };
-        for p in attrs {
-            if let Some(b) = p.strip_prefix("#xegpu.block_tdesc_attr<").and_then(|b| b.strip_suffix('>')) {
-                desc.block_attr(b)?;
-            } else {
-                desc.layout = Some(DistributeLayout::parse(p)?);
-            }
-        }
-        Some(desc)
+            Ok(())
+        })?;
+        Ok(b)
     }
 
-    /// `#xegpu.block_tdesc_attr<..>` 的各项
-    fn block_attr(&mut self, body: &str) -> Option<()> {
-        let mut rest = body.trim();
-        while !rest.is_empty() {
-            let (item, after) = Body::split_top(rest).unwrap_or((rest, ""));
-            let (k, v) = item.split_once('=')?;
-            let v = v.trim();
-            match k.trim() {
-                "memory_space" => {
-                    self.slm = match v {
-                        "slm" => true,
-                        "global" => false,
-                        _ => return None,
-                    }
-                }
-                // 整数可带类型后缀（`2 : i64`）
-                "array_length" => self.array_length = v.split(':').next()?.trim().parse().ok()?,
-                "boundary_check" => {
-                    self.boundary_check = match v {
-                        "true" => true,
-                        "false" => false,
-                        _ => return None,
-                    }
-                }
-                _ => return None,
-            }
-            rest = after.trim();
+    fn print(&self, _: &Context, out: &mut String) {
+        let d = Self::default();
+        let mut xs = Vec::new();
+        if self.memory_space != d.memory_space {
+            xs.push(format!("memory_space = {}", self.memory_space.word()));
         }
-        Some(())
-    }
-
-    /// 写成类型
-    pub fn ty(&self, ctx: &Context) -> Ty {
-        let mut body = String::from("<");
-        for &d in &self.shape {
-            if d == Shaped::DYNAMIC {
-                body.push('?');
-            } else {
-                body.push_str(&format!("{d}"));
-            }
-            body.push('x');
-        }
-        body.push_str(&crate::Printer::type_text(ctx, self.elem));
-        let mut enc = Vec::new();
-        if self.slm {
-            enc.push(String::from("memory_space = slm"));
-        }
-        if self.array_length != 1 {
-            enc.push(format!("array_length = {} : i64", self.array_length));
+        if self.array_length != d.array_length {
+            xs.push(format!("array_length = {} : i64", self.array_length));
         }
         if !self.boundary_check {
-            enc.push(String::from("boundary_check = false"));
+            xs.push(String::from("boundary_check = false"));
         }
-        if !enc.is_empty() {
-            body.push_str(&format!(", #xegpu.block_tdesc_attr<{}>", enc.join(", ")));
+        out.push_str(&format!("<{}>", xs.join(", ")));
+    }
+}
+
+impl TensorDesc {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        p.expect("<")?;
+        let (shape, elem) = p.shape_and_elem()?;
+        let (mut block, mut layout) = (BlockTensorDesc::default(), None);
+        while p.eat(",") {
+            let a = p.attr()?;
+            if let Some(b) = BlockTensorDesc::of(a, p.ctx()) {
+                block = b;
+            } else if let Some(l) = DistributeLayout::of(a, p.ctx()) {
+                layout = Some(l);
+            } else {
+                return p.err("expected `#xegpu.block_tdesc_attr` or a layout");
+            }
+        }
+        p.expect(">")?;
+        Ok(Self { shape, elem, slm: block.memory_space == MemorySpace::slm, array_length: block.array_length, boundary_check: block.boundary_check, layout })
+    }
+
+    fn print(&self, ctx: &Context, out: &mut String) {
+        out.push_str(&format!("<{}", Printer::shape_and_elem(ctx, &self.shape, self.elem)));
+        let memory_space = if self.slm { MemorySpace::slm } else { MemorySpace::global };
+        let block = BlockTensorDesc { memory_space, array_length: self.array_length, boundary_check: self.boundary_check };
+        if block != BlockTensorDesc::default() {
+            out.push_str(&format!(", {}", Printer::attr_text(ctx, block.attr(ctx))));
         }
         if let Some(l) = &self.layout {
-            body.push_str(&format!(", {}", l.text()));
+            out.push_str(&format!(", {}", Printer::attr_text(ctx, l.attr(ctx))));
         }
-        body.push('>');
-        Body::ty(ctx, "xegpu.tensor_desc", &body)
+        out.push('>');
     }
 
     /// 元素位宽（`index` 为 64）
     pub fn elem_bits(&self, ctx: &Context) -> Option<u32> {
-        crate::Shaped::bit_width_of(self.elem, ctx)
+        Shaped::bit_width_of(self.elem, ctx)
     }
 
     /// 换成 `bits` 位整数元素
     pub fn with_int_elem(mut self, bits: u32, ctx: &Context) -> Self {
-        self.elem = ctx.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: bits });
+        self.elem = ctx.int(bits);
         self
     }
 }

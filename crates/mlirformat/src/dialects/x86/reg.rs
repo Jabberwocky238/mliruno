@@ -10,7 +10,8 @@ use alloc::string::String;
 
 use mlircontext::{Attr, Context, Ty};
 
-use crate::{Body, Cursor, ParseError, PropValue, Reg};
+use crate::{Cursor, ParseError, PropValue, Reg};
+use crate::reg::RegType;
 use mlircontext::Slot;
 
 /// 条件标志 EFLAGS 的单元
@@ -245,11 +246,11 @@ pub struct Eflags;
 
 impl Reg for Eflags {
     fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
-        Body::of_ty(ctx, t, EFLAGS).filter(|b| b.is_empty()).map(|_| Self).ok_or(())
+        RegType::named(ctx, t, EFLAGS).map(|_| Self).ok_or(())
     }
 
     fn ty(self, ctx: &Context) -> Ty {
-        Body::ty(ctx, EFLAGS, "")
+        RegType::default().ty(ctx, EFLAGS)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -283,11 +284,11 @@ pub struct X87;
 
 impl Reg for X87 {
     fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
-        Body::of_ty(ctx, t, X87_STATE).filter(|b| b.is_empty()).map(|_| Self).ok_or(())
+        RegType::named(ctx, t, X87_STATE).map(|_| Self).ok_or(())
     }
 
     fn ty(self, ctx: &Context) -> Ty {
-        Body::ty(ctx, X87_STATE, "")
+        RegType::default().ty(ctx, X87_STATE)
     }
 
     fn asm_name(&self) -> Option<String> {

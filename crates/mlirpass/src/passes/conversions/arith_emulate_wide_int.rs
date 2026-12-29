@@ -12,10 +12,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApFloat, ApInt, Attribute, Const, OpId, Scalar, ShapedKind, Signedness, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ShapedKind, Signedness, Ty, TypeData, ValueId};
+use mlirformat::{ApFloat, ApInt, Const, Scalar};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{builtin, func, memref, vector};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -50,7 +51,7 @@ impl Pass for ArithEmulateWideInt {
         if self.memref { "memref-emulate-wide-int" } else { "arith-emulate-wide-int" }
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !self.widest.is_power_of_two() || self.widest < 2 {
             return Err(PassError::new(self.name(), "widest-int-supported must be a power of two, at least 2"));
         }
@@ -96,28 +97,28 @@ enum Done {
     Updated,
 }
 
-fn int_ty(w: u32) -> Type<'static> {
-    Type::Integer { signedness: Signedness::Signless, width: w }
+fn int_ty(w: u32) -> Ty {
+    TypeData::Integer { signedness: Signedness::Signless, width: w }
 }
 
 /// 向量的形状（不是向量时 `None`）
-fn vshape(t: &Type<'_>) -> Option<Vec<i64>> {
+fn vshape(t: Ty) -> Option<Vec<i64>> {
     match t {
-        Type::Shaped(s) if s.kind == ShapedKind::Vector => t.dims(),
+        TypeData::Shaped(s) if s.kind == ShapedKind::Vector => t.dims(),
         _ => None,
     }
 }
 
 /// 与 `t` 同形状的 `i1`
-fn i1_like(t: &Type<'_>) -> Type<'static> {
+fn i1_like(t: Ty) -> Ty {
     match vshape(t) {
-        Some(s) => Type::vector(&s, &[], Type::I1),
-        None => Type::I1,
+        Some(s) => Type::vector(&s, &[], Ty::I1),
+        None => Ty::I1,
     }
 }
 
 /// 两半中的一半的类型：`vector<2xiN>` → `iN`，`vector<...x2xiN>` → `vector<...x1xiN>`（上游 `reduceInnermostDim`）
-fn half_ty(t: &Type<'_>) -> Type<'static> {
+fn half_ty(t: Ty) -> Ty {
     let s = vshape(t).unwrap_or_default();
     let elem = t.element_type().owned();
     if s.len() <= 1 {
@@ -138,14 +139,14 @@ struct Emu<'r, 's, 'a> {
     /// 旧值 → 改写后的值
     map: BTreeMap<ValueId, ValueId>,
     /// 原地改了类型的块参数的原类型
-    orig: BTreeMap<ValueId, Type<'static>>,
+    orig: BTreeMap<ValueId, Ty>,
 }
 
 impl Emu<'_, '_, '_> {
     /// 类型转换（上游 `WideIntEmulationConverter`）；转不了时 `None`
-    fn conv(&self, t: &Type<'_>) -> Option<Type<'static>> {
+    fn conv(&self, t: Ty) -> Option<Ty> {
         match t {
-            Type::Integer { width, .. } => {
+            TypeData::Integer { width, .. } => {
                 if *width <= self.w {
                     Some(t.owned())
                 } else if *width == 2 * self.w {
@@ -154,16 +155,16 @@ impl Emu<'_, '_, '_> {
                     None
                 }
             }
-            Type::Shaped(s) if s.kind == ShapedKind::MemRef && self.memref => {
-                let Type::Integer { width, .. } = &*s.elem else { return Some(t.owned()) };
+            TypeData::Shaped(s) if s.kind == ShapedKind::MemRef && self.memref => {
+                let TypeData::Integer { width, .. } = &*s.elem else { return Some(t.owned()) };
                 if *width <= self.w {
                     return Some(t.owned());
                 }
                 let e = self.conv(&s.elem)?;
                 Some(t.owned().with_element(e))
             }
-            Type::Shaped(s) if s.kind == ShapedKind::Vector => {
-                let Type::Integer { width, .. } = &*s.elem else { return Some(t.owned()) };
+            TypeData::Shaped(s) if s.kind == ShapedKind::Vector => {
+                let TypeData::Integer { width, .. } = &*s.elem else { return Some(t.owned()) };
                 if *width <= self.w {
                     return Some(t.owned());
                 }
@@ -174,25 +175,25 @@ impl Emu<'_, '_, '_> {
                 shape.push(2);
                 Some(Type::vector(&shape, &[], int_ty(self.w)))
             }
-            Type::Function(f) => {
+            TypeData::Function(f) => {
                 let mut g = (**f).clone();
                 g.inputs = f.inputs.iter().map(|x| self.conv(x)).collect::<Option<_>>()?;
                 g.results = f.results.iter().map(|x| self.conv(x)).collect::<Option<_>>()?;
-                Some(Type::Function(alloc::boxed::Box::new(g)).owned())
+                Some(TypeData::Function(alloc::boxed::Box::new(g)).owned())
             }
             _ => Some(t.owned()),
         }
     }
 
-    fn legal(&self, t: &Type<'_>) -> bool {
+    fn legal(&self, t: Ty) -> bool {
         self.conv(t).is_some_and(|c| c == t.owned())
     }
 
-    fn ty(&self, v: ValueId) -> Type<'static> {
+    fn ty(&self, v: ValueId) -> Ty {
         self.rw.ssa().value(v).ty().owned()
     }
 
-    fn orig_ty(&self, v: ValueId) -> Type<'static> {
+    fn orig_ty(&self, v: ValueId) -> Ty {
         self.orig.get(&v).cloned().unwrap_or_else(|| self.ty(v))
     }
 
@@ -210,7 +211,7 @@ impl Emu<'_, '_, '_> {
             return v;
         }
         let Some(n) = self.conv(&t) else { return v };
-        let h_outputs = alloc::vec![self.rw.ssa().interners().legacy_ty(&n)];
+        let h_outputs = alloc::vec![self.rw.ssa().cfg().interners().legacy_ty(&n)];
         let c = self.rw.create_at(&builtin::UnrealizedConversionCast { inputs: vec![v], outputs: h_outputs, ..Default::default() }, self.at);
         self.r(c)
     }
@@ -241,7 +242,7 @@ impl Emu<'_, '_, '_> {
                     && c != t
                 {
                     self.orig.insert(a, t);
-                    self.rw.set_arg_type(a, self.rw.ssa().interners().legacy_ty(&c));
+                    self.rw.set_arg_type(a, self.rw.ssa().cfg().interners().legacy_ty(&c));
                 }
             }
         }
@@ -263,7 +264,7 @@ impl Emu<'_, '_, '_> {
                 let n = if self.ty(m) == t {
                     m
                 } else {
-                    let h_outputs = alloc::vec![self.rw.ssa().interners().legacy_ty(&t)];
+                    let h_outputs = alloc::vec![self.rw.ssa().cfg().interners().legacy_ty(&t)];
                     let c = self.rw.create_at(&builtin::UnrealizedConversionCast { inputs: vec![m], outputs: h_outputs, ..Default::default() }, At::Before(o));
                     self.r(c)
                 };
@@ -283,7 +284,7 @@ impl Emu<'_, '_, '_> {
         let shape = vshape(&t).unwrap_or_default();
         let elem = t.element_type().owned();
         if shape.len() <= 1 {
-            let result_ty = self.rw.ssa().interners().legacy_ty(&elem);
+            let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&elem);
             let o = self.rw.create_at(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[off]), result: result_ty, ..Default::default() }, self.at);
             return self.r(o);
         }
@@ -293,7 +294,7 @@ impl Emu<'_, '_, '_> {
         sizes[shape.len() - 1] = 1;
         let strides = vec![1i64; shape.len()];
         let result = Type::vector(&sizes, &[], elem);
-        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&result);
         let o = self.rw.create_at(&vector::ExtractStridedSliceOp { source: v, offsets: Attribute::int_array(&offsets), sizes: Attribute::int_array(&sizes), strides: Attribute::int_array(&strides), result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
@@ -308,7 +309,7 @@ impl Emu<'_, '_, '_> {
         let Some(mut s) = vshape(&t) else { return v };
         s.pop();
         let result = Type::vector(&s, &[], t.element_type().owned());
-        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&result);
         let o = self.rw.create_at(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
@@ -319,7 +320,7 @@ impl Emu<'_, '_, '_> {
         let Some(mut s) = vshape(&t) else { return v };
         s.push(1);
         let result = Type::vector(&s, &[], t.element_type().owned());
-        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&result);
         let o = self.rw.create_at(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
@@ -328,30 +329,30 @@ impl Emu<'_, '_, '_> {
     fn insert(&mut self, src: ValueId, dest: ValueId, off: i64) -> ValueId {
         let dt = self.ty(dest);
         let rank = vshape(&dt).map_or(1, |s| s.len());
-        let o = if matches!(self.ty(src), Type::Integer { .. }) {
-            self.rw.create_at(&vector::InsertOp { value_to_store: src, dest, static_position: Attribute::dense_i64(&[off]), result: self.rw.ssa().interners().legacy_ty(&dt), ..Default::default() }, self.at)
+        let o = if matches!(self.ty(src), TypeData::Integer { .. }) {
+            self.rw.create_at(&vector::InsertOp { value_to_store: src, dest, static_position: Attribute::dense_i64(&[off]), result: self.rw.ssa().cfg().interners().legacy_ty(&dt), ..Default::default() }, self.at)
         } else {
             let mut offsets = vec![0i64; rank];
             offsets[rank - 1] = off;
             let strides = vec![1i64; rank];
-            self.rw.create_at(&vector::InsertStridedSliceOp { value_to_store: src, dest, offsets: Attribute::int_array(&offsets), strides: Attribute::int_array(&strides), result: self.rw.ssa().interners().legacy_ty(&dt), ..Default::default() }, self.at)
+            self.rw.create_at(&vector::InsertStridedSliceOp { value_to_store: src, dest, offsets: Attribute::int_array(&offsets), strides: Attribute::int_array(&strides), result: self.rw.ssa().cfg().interners().legacy_ty(&dt), ..Default::default() }, self.at)
         };
         self.r(o)
     }
 
     /// 整数（或整数向量）的常量 `k`（上游 `createScalarOrSplatConstant`）
-    fn splat(&mut self, t: &Type<'_>, k: i128) -> ValueId {
+    fn splat(&mut self, t: Ty, k: i128) -> ValueId {
         let w = t.element_type().int_width().map_or(64, |(w, _)| w);
         let v = Scalar::Int(ApInt::new(w, k));
         let value = if vshape(t).is_some() { Attribute::from(Const::splat(v, t.owned())) } else { Attribute::from(Const::scalar(v, t.owned())) };
-        let h_result = self.rw.ssa().interners().legacy_ty(&t);
+        let h_result = self.rw.ssa().cfg().interners().legacy_ty(&t);
         let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
         self.r(o)
     }
 
     /// 浮点（或浮点向量）的常量 `x`
-    fn float(&mut self, t: &Type<'_>, x: f64) -> ValueId {
-        let Type::Float(kind) = t.element_type() else { return self.splat(t, 0) };
+    fn float(&mut self, t: Ty, x: f64) -> ValueId {
+        let TypeData::Float(kind) = t.element_type() else { return self.splat(t, 0) };
         let mut f = ApFloat::from_f64(*kind, x);
         // 不能精确表示时用无穷（同上游）
         if f.is_some_and(|y| y.to_f64() != x) {
@@ -359,13 +360,13 @@ impl Emu<'_, '_, '_> {
         }
         let v = Scalar::Float(f.unwrap_or_else(|| ApFloat::from_f64(mlircontext::FloatKind::F64, x).unwrap_or_else(|| unreachable!())));
         let value = if vshape(t).is_some() { Attribute::from(Const::splat(v, t.owned())) } else { Attribute::from(Const::scalar(v, t.owned())) };
-        let h_result = self.rw.ssa().interners().legacy_ty(&t);
+        let h_result = self.rw.ssa().cfg().interners().legacy_ty(&t);
         let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
         self.r(o)
     }
 
     /// 由各半组成结果（上游 `constructResultVector`）
-    fn construct(&mut self, t: &Type<'_>, parts: &[ValueId]) -> ValueId {
+    fn construct(&mut self, t: Ty, parts: &[ValueId]) -> ValueId {
         let mut v = self.splat(t, 0);
         for (i, &p) in parts.iter().enumerate() {
             v = self.insert(p, v, i as i64);
@@ -375,14 +376,14 @@ impl Emu<'_, '_, '_> {
 
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = i1_like(&self.ty(lhs));
-        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&result);
         let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&result);
         let o = self.rw.create_at(&arith::Select { condition, true_value, false_value, result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
@@ -391,27 +392,27 @@ impl Emu<'_, '_, '_> {
         let result = self.ty(lhs);
         let at = self.at;
         let o = match k {
-            Bin::Add => self.rw.create_at(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
-            Bin::Sub => self.rw.create_at(&arith::SubI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
-            Bin::Mul => self.rw.create_at(&arith::MulI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
-            Bin::And => self.rw.create_at(&arith::AndI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
-            Bin::Or => self.rw.create_at(&arith::OrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
-            Bin::Xor => self.rw.create_at(&arith::XOrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
-            Bin::Shl => self.rw.create_at(&arith::ShLI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
-            Bin::Shru => self.rw.create_at(&arith::ShRUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Add => self.rw.create_at(&arith::AddI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Sub => self.rw.create_at(&arith::SubI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Mul => self.rw.create_at(&arith::MulI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::And => self.rw.create_at(&arith::AndI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Or => self.rw.create_at(&arith::OrI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Xor => self.rw.create_at(&arith::XOrI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Shl => self.rw.create_at(&arith::ShLI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Shru => self.rw.create_at(&arith::ShRUI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, at),
         };
         self.r(o)
     }
 
     /// 窄类型的扩展（同类型时原样，同上游 `createOrFold`）
-    fn ext(&mut self, signed: bool, input: ValueId, out: Type<'static>) -> ValueId {
+    fn ext(&mut self, signed: bool, input: ValueId, out: Ty) -> ValueId {
         if self.ty(input) == out {
             return input;
         }
         let o = if signed {
-            self.rw.create_at(&arith::ExtSI { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+            self.rw.create_at(&arith::ExtSI { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
         } else {
-            self.rw.create_at(&arith::ExtUI { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+            self.rw.create_at(&arith::ExtUI { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
         };
         self.r(o)
     }
@@ -419,7 +420,7 @@ impl Emu<'_, '_, '_> {
     // ------------------------------------------------------------ 各 op 的展开（操作数是改写后的值，`old` 是原类型）
 
     /// 宽整数常量
-    fn wide_const(&mut self, old: &Type<'_>, values: &[ApInt]) -> Option<ValueId> {
+    fn wide_const(&mut self, old: Ty, values: &[ApInt]) -> Option<ValueId> {
         let new = self.conv(old)?;
         let mut parts = Vec::with_capacity(values.len() * 2);
         for &a in values {
@@ -430,24 +431,24 @@ impl Emu<'_, '_, '_> {
             parts.truncate(1);
         }
         let value = Attribute::from(Const { ty: new.clone(), values: parts, elements: true });
-        let h_result = self.rw.ssa().interners().legacy_ty(&new);
+        let h_result = self.rw.ssa().cfg().interners().legacy_ty(&new);
         let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
         Some(self.r(o))
     }
 
-    fn wide_zero(&mut self, old: &Type<'_>) -> Option<ValueId> {
+    fn wide_zero(&mut self, old: Ty) -> Option<ValueId> {
         let n = old.element_count().filter(|_| vshape(old).is_some()).unwrap_or(1);
         self.wide_const(old, &vec![ApInt::zero(2 * self.w); n])
     }
 
-    fn addi(&mut self, l: ValueId, r: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn addi(&mut self, l: ValueId, r: ValueId, old: Ty) -> Option<ValueId> {
         let new = self.conv(old)?;
         let elem = half_ty(&new);
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let sum_ty = self.rw.ssa().interners().legacy_ty(&t);
-        let overflow_ty = self.rw.ssa().interners().legacy_ty(&i1_like(&t));
+        let sum_ty = self.rw.ssa().cfg().interners().legacy_ty(&t);
+        let overflow_ty = self.rw.ssa().cfg().interners().legacy_ty(&i1_like(&t));
         let o = self.rw.create_at(&arith::AddUIExtended { lhs: l0, rhs: r0, sum: sum_ty, overflow: overflow_ty, ..Default::default() }, self.at);
         let (sum, ov) = (self.rw.ssa().op(o).result(0), self.rw.ssa().op(o).result(1));
         let ov = self.ext(false, ov, elem);
@@ -456,14 +457,14 @@ impl Emu<'_, '_, '_> {
         Some(self.construct(&new, &[sum, h]))
     }
 
-    fn subi(&mut self, l: ValueId, r: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn subi(&mut self, l: ValueId, r: ValueId, old: Ty) -> Option<ValueId> {
         let new = self.conv(old)?;
         let elem = half_ty(&new);
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let diff_ty = self.rw.ssa().interners().legacy_ty(&t);
-        let borrow_ty = self.rw.ssa().interners().legacy_ty(&i1_like(&t));
+        let diff_ty = self.rw.ssa().cfg().interners().legacy_ty(&t);
+        let borrow_ty = self.rw.ssa().cfg().interners().legacy_ty(&i1_like(&t));
         let o = self.rw.create_at(&arith::SubUIExtended { lhs: l0, rhs: r0, diff: diff_ty, borrow: borrow_ty, ..Default::default() }, self.at);
         let (diff, b) = (self.rw.ssa().op(o).result(0), self.rw.ssa().op(o).result(1));
         let b = self.ext(false, b, elem);
@@ -472,13 +473,13 @@ impl Emu<'_, '_, '_> {
         Some(self.construct(&new, &[diff, h]))
     }
 
-    fn muli(&mut self, l: ValueId, r: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn muli(&mut self, l: ValueId, r: ValueId, old: Ty) -> Option<ValueId> {
         let new = self.conv(old)?;
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let low_ty = self.rw.ssa().interners().legacy_ty(&t);
-        let high_ty = self.rw.ssa().interners().legacy_ty(&t);
+        let low_ty = self.rw.ssa().cfg().interners().legacy_ty(&t);
+        let high_ty = self.rw.ssa().cfg().interners().legacy_ty(&t);
         let o = self.rw.create_at(&arith::MulUIExtended { lhs: l0, rhs: r0, low: low_ty, high: high_ty, ..Default::default() }, self.at);
         let (low, high) = (self.rw.ssa().op(o).result(0), self.rw.ssa().op(o).result(1));
         let lh = self.bin(Bin::Mul, l0, r1);
@@ -488,7 +489,7 @@ impl Emu<'_, '_, '_> {
         Some(self.construct(&new, &[low, h]))
     }
 
-    fn bitwise(&mut self, k: Bin, l: ValueId, r: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn bitwise(&mut self, k: Bin, l: ValueId, r: ValueId, old: Ty) -> Option<ValueId> {
         let new = self.conv(old)?;
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
@@ -497,7 +498,7 @@ impl Emu<'_, '_, '_> {
         Some(self.construct(&new, &[a, b]))
     }
 
-    fn cmp(&mut self, pred: CmpIPredicate, l: ValueId, r: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn cmp(&mut self, pred: CmpIPredicate, l: ValueId, r: ValueId, old: Ty) -> Option<ValueId> {
         self.conv(old)?;
         let low_pred = match pred {
             CmpIPredicate::sge => CmpIPredicate::uge,
@@ -521,7 +522,7 @@ impl Emu<'_, '_, '_> {
         Some(self.drop_x1(res))
     }
 
-    fn sel(&mut self, c: ValueId, t: ValueId, f: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn sel(&mut self, c: ValueId, t: ValueId, f: ValueId, old: Ty) -> Option<ValueId> {
         let new = self.conv(old)?;
         let (t0, t1) = self.halves(t);
         let (f0, f1) = self.halves(f);
@@ -532,7 +533,7 @@ impl Emu<'_, '_, '_> {
     }
 
     /// `shli` / `shrui`
-    fn shift(&mut self, left: bool, l: ValueId, r: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn shift(&mut self, left: bool, l: ValueId, r: ValueId, old: Ty) -> Option<ValueId> {
         let new = self.conv(old)?;
         let half = half_ty(&new);
         let w = i128::from(self.w);
@@ -570,7 +571,7 @@ impl Emu<'_, '_, '_> {
         }
     }
 
-    fn shrsi(&mut self, l: ValueId, r: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn shrsi(&mut self, l: ValueId, r: ValueId, old: Ty) -> Option<ValueId> {
         self.conv(old)?;
         let l1 = self.slice(l, 1);
         let r0 = self.slice(r, 0);
@@ -592,7 +593,7 @@ impl Emu<'_, '_, '_> {
     }
 
     /// `extsi` / `extui` 到宽类型
-    fn extend(&mut self, signed: bool, input: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn extend(&mut self, signed: bool, input: ValueId, old: Ty) -> Option<ValueId> {
         let new = self.conv(old)?;
         let comp = half_ty(&new);
         let operand = self.append_x1(input);
@@ -600,7 +601,7 @@ impl Emu<'_, '_, '_> {
         if signed {
             let zero = self.splat(&comp, 0);
             let sign = self.cmpi(CmpIPredicate::slt, extended, zero);
-            let out_ty = self.rw.ssa().interners().legacy_ty(&comp);
+            let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&comp);
             let o = self.rw.create_at(&arith::ExtSI { input: sign, out: out_ty, ..Default::default() }, self.at);
             let sv = self.r(o);
             Some(self.construct(&new, &[extended, sv]))
@@ -610,7 +611,7 @@ impl Emu<'_, '_, '_> {
         }
     }
 
-    fn trunci(&mut self, input: ValueId, out: &Type<'static>) -> Option<ValueId> {
+    fn trunci(&mut self, input: ValueId, out: Ty) -> Option<ValueId> {
         if !self.legal(out) {
             return None;
         }
@@ -619,12 +620,12 @@ impl Emu<'_, '_, '_> {
         if self.ty(e) == *out {
             return Some(e);
         }
-        let out_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&out);
         let o = self.rw.create_at(&arith::TruncI { input: e, out: out_ty, ..Default::default() }, self.at);
         Some(self.r(o))
     }
 
-    fn uitofp(&mut self, input: ValueId, old: &Type<'_>, out: &Type<'static>) -> Option<ValueId> {
+    fn uitofp(&mut self, input: ValueId, old: Ty, out: Ty) -> Option<ValueId> {
         self.conv(old)?;
         let (lo, hi) = self.halves(input);
         let lo = self.drop_x1(lo);
@@ -632,35 +633,35 @@ impl Emu<'_, '_, '_> {
         let ht = self.ty(hi);
         let zero = self.splat(&ht, 0);
         let hi_zero = self.cmpi(CmpIPredicate::eq, hi, zero);
-        let out_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&out);
         let lo_fp = self.rw.create_at(&arith::UIToFP { input: lo, out: out_ty, ..Default::default() }, self.at);
         let lo_fp = self.r(lo_fp);
-        let out_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&out);
         let hi_fp = self.rw.create_at(&arith::UIToFP { input: hi, out: out_ty, ..Default::default() }, self.at);
         let hi_fp = self.r(hi_fp);
         let pow = self.float(out, 2f64.powi(self.w as i32));
-        let result_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&out);
         let m = self.rw.create_at(&arith::MulF { lhs: hi_fp, rhs: pow, result: result_ty, ..Default::default() }, self.at);
         let m = self.r(m);
-        let result_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&out);
         let a = self.rw.create_at(&arith::AddF { lhs: lo_fp, rhs: m, result: result_ty, ..Default::default() }, self.at);
         let a = self.r(a);
         Some(self.select(hi_zero, lo_fp, a))
     }
 
-    fn sitofp(&mut self, input: ValueId, old: &Type<'_>, out: &Type<'static>) -> Option<ValueId> {
+    fn sitofp(&mut self, input: ValueId, old: Ty, out: Ty) -> Option<ValueId> {
         let zero = self.wide_zero(old)?;
         let neg_c = self.cmp(CmpIPredicate::slt, input, zero, old)?;
         let neg = self.subi(zero, input, old)?;
         let abs = self.sel(neg_c, neg, input, old)?;
         let abs_fp = self.uitofp(abs, old, out)?;
-        let result_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&out);
         let n = self.rw.create_at(&arith::NegF { operand: abs_fp, result: result_ty, ..Default::default() }, self.at);
         let n = self.r(n);
         Some(self.select(neg_c, n, abs_fp))
     }
 
-    fn fptoui(&mut self, input: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn fptoui(&mut self, input: ValueId, old: Ty) -> Option<ValueId> {
         let new = self.conv(old)?;
         let fp = self.ty(input);
         let half = match vshape(&fp) {
@@ -668,16 +669,16 @@ impl Emu<'_, '_, '_> {
             None => int_ty(self.w),
         };
         let pow = self.float(&fp, 2f64.powi(self.w as i32));
-        let result_ty = self.rw.ssa().interners().legacy_ty(&fp);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&fp);
         let d = self.rw.create_at(&arith::DivF { lhs: input, rhs: pow, result: result_ty, ..Default::default() }, self.at);
         let d = self.r(d);
-        let out_ty = self.rw.ssa().interners().legacy_ty(&half);
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&half);
         let hi = self.rw.create_at(&arith::FPToUI { input: d, out: out_ty, ..Default::default() }, self.at);
         let hi = self.r(hi);
-        let result_ty = self.rw.ssa().interners().legacy_ty(&fp);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&fp);
         let rem = self.rw.create_at(&arith::RemF { lhs: input, rhs: pow, result: result_ty, ..Default::default() }, self.at);
         let rem = self.r(rem);
-        let out_ty = self.rw.ssa().interners().legacy_ty(&half);
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&half);
         let lo = self.rw.create_at(&arith::FPToUI { input: rem, out: out_ty, ..Default::default() }, self.at);
         let lo = self.r(lo);
         let hi = self.append_x1(hi);
@@ -685,16 +686,16 @@ impl Emu<'_, '_, '_> {
         Some(self.construct(&new, &[lo, hi]))
     }
 
-    fn fptosi(&mut self, input: ValueId, old: &Type<'_>) -> Option<ValueId> {
+    fn fptosi(&mut self, input: ValueId, old: Ty) -> Option<ValueId> {
         self.conv(old)?;
         let fp = self.ty(input);
         let zero = self.float(&fp, 0.0);
         let zero_int = self.wide_zero(old)?;
         let result = i1_like(&fp);
-        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&result);
         let neg = self.rw.create_at(&arith::CmpF { predicate: CmpFPredicate::olt, lhs: input, rhs: zero, result: result_ty, ..Default::default() }, self.at);
         let neg = self.r(neg);
-        let result_ty = self.rw.ssa().interners().legacy_ty(&fp);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&fp);
         let n = self.rw.create_at(&arith::NegF { operand: input, result: result_ty, ..Default::default() }, self.at);
         let n = self.r(n);
         let abs = self.select(neg, n, input);
@@ -717,24 +718,24 @@ impl Emu<'_, '_, '_> {
         }
         if let Some(c) = op.get::<func::Call>() {
             let operands: Vec<ValueId> = c.operands.iter().map(|&v| self.adapt(v)).collect();
-            let results: Vec<Type<'static>> = c.results.iter().map(|t| self.conv(self.rw.ssa().interners().legacy_type(*t))).collect::<Option<_>>()?;
-            let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+            let results: Vec<Ty> = c.results.iter().map(|t| self.conv(self.rw.ssa().cfg().interners().legacy_type(*t))).collect::<Option<_>>()?;
+            let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
             let n = self.rw.create_at(&func::Call { operands, results: results_ty, ..c }, self.at);
             return Some(Done::Replace(self.rw.ssa().op(n).results().to_vec()));
         }
         if let Some(x) = op.get::<memref::AllocOp>() {
-            let memref = self.conv(self.rw.ssa().interners().legacy_type(x.memref))?;
+            let memref = self.conv(self.rw.ssa().cfg().interners().legacy_type(x.memref))?;
             let dynamic_sizes: Vec<ValueId> = x.dynamic_sizes.iter().map(|&v| self.adapt(v)).collect();
             let symbol_operands: Vec<ValueId> = x.symbol_operands.iter().map(|&v| self.adapt(v)).collect();
-            let memref_ty = self.rw.ssa().interners().legacy_ty(&memref);
+            let memref_ty = self.rw.ssa().cfg().interners().legacy_ty(&memref);
             let n = self.rw.create_at(&memref::AllocOp { dynamic_sizes, symbol_operands, memref: memref_ty, ..x }, self.at);
             return Some(Done::Replace(vec![self.r(n)]));
         }
         if let Some(x) = op.get::<memref::LoadOp>() {
-            let result = self.conv(self.rw.ssa().interners().legacy_type(x.result))?;
+            let result = self.conv(self.rw.ssa().cfg().interners().legacy_type(x.result))?;
             let m = self.adapt(x.memref);
             let indices: Vec<ValueId> = x.indices.iter().map(|&v| self.adapt(v)).collect();
-            let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+            let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&result);
             let n = self.rw.create_at(&memref::LoadOp { memref: m, indices, result: result_ty, ..x }, self.at);
             return Some(Done::Replace(vec![self.r(n)]));
         }
@@ -761,7 +762,7 @@ impl Emu<'_, '_, '_> {
                     let n = if k.is_splat() { res.element_count().unwrap_or(1) } else { k.values.len() };
                     (0..n).map(|i| k.at(i).int()).collect::<Option<_>>()?
                 }
-                None => vec![c.value.int_at(&mlircontext::Type::int(2 * self.w))?],
+                None => vec![c.value.int_at(&Type::int(2 * self.w))?],
             };
             self.wide_const(&res, &vals)?
         } else if op.is::<arith::AddI>() {
@@ -798,26 +799,26 @@ impl Emu<'_, '_, '_> {
         } else if op.is::<arith::IndexCast>() || op.is::<arith::IndexCastUI>() {
             let unsigned = op.is::<arith::IndexCastUI>();
             let in_ty = old_in?;
-            if matches!(res.element_type(), Type::Index) {
+            if matches!(res.element_type(), Ty::INDEX) {
                 self.conv(&in_ty)?;
                 let e = self.slice(a[0], 0);
                 let e = self.drop_x1(e);
                 let n = if unsigned {
-                    self.rw.create_at(&arith::IndexCastUI { input: e, out: self.rw.ssa().interners().legacy_ty(&res), ..Default::default() }, self.at)
+                    self.rw.create_at(&arith::IndexCastUI { input: e, out: self.rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
                 } else {
-                    self.rw.create_at(&arith::IndexCast { input: e, out: self.rw.ssa().interners().legacy_ty(&res), ..Default::default() }, self.at)
+                    self.rw.create_at(&arith::IndexCast { input: e, out: self.rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
                 };
                 self.r(n)
-            } else if matches!(in_ty.element_type(), Type::Index) {
+            } else if matches!(in_ty.element_type(), Ty::INDEX) {
                 self.conv(&res)?;
                 let narrow = match vshape(&res) {
                     Some(s) => Type::vector(&s, &[], int_ty(self.w)),
                     None => int_ty(self.w),
                 };
                 let n = if unsigned {
-                    self.rw.create_at(&arith::IndexCastUI { input: a[0], out: self.rw.ssa().interners().legacy_ty(&narrow), ..Default::default() }, self.at)
+                    self.rw.create_at(&arith::IndexCastUI { input: a[0], out: self.rw.ssa().cfg().interners().legacy_ty(&narrow), ..Default::default() }, self.at)
                 } else {
-                    self.rw.create_at(&arith::IndexCast { input: a[0], out: self.rw.ssa().interners().legacy_ty(&narrow), ..Default::default() }, self.at)
+                    self.rw.create_at(&arith::IndexCast { input: a[0], out: self.rw.ssa().cfg().interners().legacy_ty(&narrow), ..Default::default() }, self.at)
                 };
                 let n = self.r(n);
                 self.extend(!unsigned, n, &res)?
@@ -840,7 +841,7 @@ impl Emu<'_, '_, '_> {
 }
 
 /// max / min 对应的比较
-fn minmax(ssa: &SsaCfg<'_>, o: OpId) -> Option<CmpIPredicate> {
+fn minmax(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<CmpIPredicate> {
     let op = ssa.op(o);
     if op.is::<arith::MaxUI>() {
         Some(CmpIPredicate::ugt)

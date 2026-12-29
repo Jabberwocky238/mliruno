@@ -4,14 +4,15 @@
 
 use alloc::boxed::Box;
 
-use mlircontext::{Op, OpId, Type, ValueId};
-use mlirformat::{Entry, OpRef, SsaCfg, Table, Typed};
+use mlircontext::{Op, OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpRef, StaticSingleAssignment};
+use mlirformat::{Entry, Table, Typed};
 
 /// op 在寄存器分配里的角色：由具体 op 结构体实现，登记进 [`Roles`]。
 ///
 /// 这种指令固有的事实按类型答（没有 `self`）；要看这一条的字段才知道的是可选的行为（`const .. : Option<fn(&Self) -> ..>`），
 /// 没有这个行为的 op 不用从属性还原结构体就能答
-pub(crate) trait MachineOp<'a>: Op<'a> {
+pub(crate) trait MachineOp<'a>: Op {
     /// 寄存器拷贝的源
     const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = None;
     /// 第 0 个结果与第几个 operand 必须同一个寄存器（读改写，如 aarch64 `movk`）
@@ -50,7 +51,7 @@ pub(crate) trait MachineOp<'a>: Op<'a> {
         None
     }
     /// 用到 `sp`（值 `sp`）的访存 / 加法相对 `sp` 的常量偏移；不认识为 `None`
-    fn sp_offset(&self, _ssa: &SsaCfg<'_>, _sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _ssa: &StaticSingleAssignment<'_>, _sp: ValueId) -> Option<i64> {
         None
     }
     /// 只装常量、可以在用处重做（rematerialize）：没有 operand，或 operand 也是这样的、且只给它用
@@ -68,23 +69,23 @@ pub(crate) trait MachineOp<'a>: Op<'a> {
 
 /// [`Roles`] 的表项：知道具体类型
 pub(crate) trait Role {
-    fn copy_src(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId>;
+    fn copy_src(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<ValueId>;
     fn tied_def(&self) -> Option<(usize, usize)>;
     fn is_call(&self) -> bool;
     fn is_ret(&self) -> bool;
     fn ra_operand(&self) -> usize;
     fn jumps_away(&self) -> bool;
     fn fall(&self) -> Option<usize>;
-    fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool;
-    fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64>;
-    fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
-    fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
+    fn invert(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool;
+    fn sp_offset(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, sp: ValueId) -> Option<i64>;
+    fn remat(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> bool;
+    fn adds_const(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> bool;
     fn plain_operands(&self) -> bool;
-    fn stored_value(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId>;
+    fn stored_value(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<ValueId>;
 }
 
 impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
-    fn copy_src(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId> {
+    fn copy_src(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<ValueId> {
         T::COPY_SRC?(&op.get::<T>()?)
     }
 
@@ -112,20 +113,20 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
         T::fall()
     }
 
-    fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
+    fn invert(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool {
         let Some(t) = ssa.op(op).get::<T>().and_then(|t| t.inverted()) else { return false };
         ssa.op_mut(op).update(&t).is_ok()
     }
 
-    fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, sp: ValueId) -> Option<i64> {
         ssa.op(op).get::<T>()?.sp_offset(ssa, sp)
     }
 
-    fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
+    fn remat(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> bool {
         T::REMAT.is_some_and(|f| op.get::<T>().is_some_and(|t| f(&t)))
     }
 
-    fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
+    fn adds_const(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> bool {
         T::ADDS_CONST.is_some_and(|f| op.get::<T>().is_some_and(|t| f(&t)))
     }
 
@@ -133,7 +134,7 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
         T::plain_operands()
     }
 
-    fn stored_value(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId> {
+    fn stored_value(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<ValueId> {
         T::STORED_VALUE?(&op.get::<T>()?)
     }
 }
@@ -157,70 +158,70 @@ impl Roles {
         self
     }
 
-    pub(crate) fn copy_src(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+    pub(crate) fn copy_src(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId> {
         self.table.handler(ssa, op)?.copy_src(ssa.op(op))
     }
 
     /// 第 0 个结果 tied 到的 operand（结果下标为 0 的 [`Roles::tied_def`]）
-    pub(crate) fn tied(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<usize> {
+    pub(crate) fn tied(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<usize> {
         self.tied_def(ssa, op).filter(|&(r, _)| r == 0).map(|(_, o)| o)
     }
 
     /// （结果下标, operand 下标）必须同一个寄存器的一对，见 [`MachineOp::tied_def`]
-    pub(crate) fn tied_def(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(usize, usize)> {
+    pub(crate) fn tied_def(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(usize, usize)> {
         self.table.handler(ssa, op)?.tied_def()
     }
 
-    pub(crate) fn is_call(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn is_call(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.table.handler(ssa, op).is_some_and(|h| h.is_call())
     }
 
-    pub(crate) fn is_ret(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn is_ret(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.table.handler(ssa, op).is_some_and(|h| h.is_ret())
     }
 
     /// 返回 `op` 的返回地址是第几个 operand
-    pub(crate) fn ra_operand(&self, ssa: &SsaCfg<'_>, op: OpId) -> usize {
+    pub(crate) fn ra_operand(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> usize {
         self.table.handler(ssa, op).map_or(0, |h| h.ra_operand())
     }
 
     /// 见 [`MachineOp::jumps_away`]
-    pub(crate) fn jumps_away(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn jumps_away(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.table.handler(ssa, op).is_some_and(|h| h.jumps_away())
     }
 
-    pub(crate) fn fall(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<usize> {
+    pub(crate) fn fall(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<usize> {
         self.table.handler(ssa, op)?.fall()
     }
 
     /// 条件跳转取反、两个目标对调（见 [`MachineOp::inverted`]）；不是条件跳转时什么也不做、为 `false`
-    pub(crate) fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn invert(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool {
         match self.table.handler(ssa, op) {
             Some(h) => h.invert(ssa, op),
             None => false,
         }
     }
 
-    pub(crate) fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
+    pub(crate) fn sp_offset(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, sp: ValueId) -> Option<i64> {
         self.table.handler(ssa, op)?.sp_offset(ssa, op, sp)
     }
 
     /// 存数 `op` 存进内存的值（见 [`MachineOp::stored_value`]）
-    pub(crate) fn stored_value(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+    pub(crate) fn stored_value(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId> {
         self.table.handler(ssa, op)?.stored_value(ssa.op(op))
     }
 
     /// `op` 的 operand 寄存器可任意换（见 [`MachineOp::plain_operands`]）
-    pub(crate) fn plain_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn plain_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.table.handler(ssa, op).is_some_and(|h| h.plain_operands())
     }
 
-    pub(crate) fn adds_const(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn adds_const(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.table.handler(ssa, op).is_some_and(|h| h.adds_const(ssa.op(op)))
     }
 
     /// `op` 只装常量：它自己可重做，operand 都由可重做、只给它用的 op 定义
-    pub(crate) fn remat(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn remat(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         if !self.table.handler(ssa, op).is_some_and(|h| h.remat(ssa.op(op))) || ssa.op(op).results().len() != 1 {
             return false;
         }
@@ -233,7 +234,7 @@ impl Roles {
 
 /// 值的类型是定死的寄存器：条件标志（aarch64 `nzcv`、x86 `eflags`）或带编号的物理寄存器。这样的值只在写它之后、
 /// 下一个写同一寄存器的 op 之前有效，不是普通的 SSA 值：定义它的 op 不能合并（CSE）也不能挪动（LICM）
-pub(crate) fn fixed_register(t: &Type<'_>) -> bool {
+pub(crate) fn fixed_register(t: Ty) -> bool {
     #[cfg(feature = "dialect-aarch64")]
     {
         use mlirformat::dialects::aarch64::{Fpr, Gpr, Nzcv};
@@ -259,9 +260,9 @@ pub(crate) fn fixed_register(t: &Type<'_>) -> bool {
 }
 
 /// 两个寄存器类型是同一种（同宽，只差编号）：扩展类型比名字（`aarch64.x` / `aarch64.w`），其它比整个类型
-pub(crate) fn same_kind(a: &Type<'_>, b: &Type<'_>) -> bool {
+pub(crate) fn same_kind(a: Ty, b: Ty) -> bool {
     match (a, b) {
-        (Type::Extended(x), Type::Extended(y)) => x.name == y.name,
+        (TypeData::Extended(x), TypeData::Extended(y)) => x.name == y.name,
         _ => a == b,
     }
 }

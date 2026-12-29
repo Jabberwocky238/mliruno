@@ -29,12 +29,8 @@ pub struct Slot {
     pub part: Option<Part>,
     pub name: &'static str,
     pub arity: SlotArity,
-    /// 方言属性（`arith.fastmath`）：custom 形式只写 `<..>` 部分
-    pub dialect: Option<&'static str>,
-    /// 缺省值：方言属性写 `<..>` 部分（枚举可只写关键字），整数写数字
+    /// 缺省值的写法：整数写数字，枚举写关键字，别的写完整的属性
     pub default: Option<&'static str>,
-    /// 方言属性缺省值的完整 `<..>` 体（宏按 `dialect` 与 `default` 预先拼好）
-    pub default_body: Option<&'static str>,
     /// 枚举 / 整数属性在通用格式里的整数类型（`i32`、`i64`）
     pub int: Option<&'static str>,
     /// 符号名：custom 形式写 `@name`，通用格式里是字符串
@@ -63,7 +59,7 @@ impl Slot {
 
     /// 只有名字的属性槽（手写的读写用）
     pub const fn prop(name: &'static str) -> Self {
-        Self { part: None, name, arity: SlotArity::One, dialect: None, default: None, default_body: None, int: None, symbol: false, dense: None, rust: "" }
+        Self { part: None, name, arity: SlotArity::One, default: None, int: None, symbol: false, dense: None, rust: "" }
     }
 
     /// `int` 的类型（`i32`、`ui8`、`index`）；没有或写法不对为 `None`

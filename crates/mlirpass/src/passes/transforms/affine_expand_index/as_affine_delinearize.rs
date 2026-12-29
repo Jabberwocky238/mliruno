@@ -3,7 +3,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ValueId, VectorType};
+use mlircontext::{OpId, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::affine;
 
 use super::VectorUnroll;
@@ -30,7 +31,7 @@ impl<'a> Rule<'a> for DelinearizeAsAffine {
     fn rewrite(&self, x: &affine::DelinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let basis = Self::effective_basis(x);
         let ty = rw.ssa().value(x.linear_index).ty().owned();
-        let Ok(vty) = VectorType::try_from(&ty) else {
+        let Ok(vty) = Shaped::vector(&ty) else {
             let results = ComposedApply::new(rw, op).delinearize(x.linear_index, &basis, false);
             rw.replace(op, &results);
             return true;

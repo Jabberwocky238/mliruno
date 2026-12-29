@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "arith.subf",
     format = "$lhs `,` $rhs ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
@@ -10,8 +8,8 @@ use mlircontext::Attr;
 pub struct SubF {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath: Option<FastMathFlags>,
     pub roundingmode: Option<RoundingMode>,
     pub result: Ty,
 }

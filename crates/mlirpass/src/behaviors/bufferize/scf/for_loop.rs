@@ -4,9 +4,9 @@ use crate::BufferizeError;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{bufferization, scf};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use crate::behaviors::bufferize::{Alias, BufferAnalysis, Bufferize, Bufferizer, Relation, Slice, SliceDim, TensorCopies};
 use super::LoopArg;
@@ -18,24 +18,24 @@ struct ForLoop<'f> {
 
 impl ForLoop<'_> {
     /// 第 `j` 个迭代参数（循环体入口块的第 `j + 1` 个参数）
-    fn iter_arg(&self, ssa: &SsaCfg<'_>, j: usize) -> Option<ValueId> {
+    fn iter_arg(&self, ssa: &StaticSingleAssignment<'_>, j: usize) -> Option<ValueId> {
         let &b = ssa.region(self.f.region).blocks().first()?;
         ssa.block(b).args().get(j + 1).copied()
     }
 
     /// 循环体的 `scf.yield`
-    fn yield_op(&self, ssa: &SsaCfg<'_>) -> Option<OpId> {
+    fn yield_op(&self, ssa: &StaticSingleAssignment<'_>) -> Option<OpId> {
         let &b = ssa.region(self.f.region).blocks().first()?;
         ssa.block(b).last_op()
     }
 
     /// yield 的第 `j` 个值
-    fn yielded(&self, ssa: &SsaCfg<'_>, j: usize) -> Option<ValueId> {
+    fn yielded(&self, ssa: &StaticSingleAssignment<'_>, j: usize) -> Option<ValueId> {
         ssa.op(self.yield_op(ssa)?).operands().get(j).copied()
     }
 
     /// 可能一次也不迭代：上下界不都是常量，或上界不大于下界
-    fn may_have_zero_iterations(&self, ssa: &SsaCfg<'_>) -> bool {
+    fn may_have_zero_iterations(&self, ssa: &StaticSingleAssignment<'_>) -> bool {
         match (Slice::constant(ssa, SliceDim::Value(self.f.lower_bound)), Slice::constant(ssa, SliceDim::Value(self.f.upper_bound))) {
             (Some(lb), Some(ub)) => ub <= lb,
             _ => true,
@@ -52,7 +52,7 @@ impl ForLoop<'_> {
     }
 
     /// 迭代参数的缓冲区类型：按初值与 yield 的值
-    fn iter_arg_type(&self, a: &BufferAnalysis<'_, '_>, j: usize, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn iter_arg_type(&self, a: &BufferAnalysis<'_, '_>, j: usize, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let ssa = a.ssa();
         let arg = self.iter_arg(ssa, j).ok_or_else(|| BufferizeError::from("'scf.for' 没有迭代参数"))?;
         let yielded = self.yielded(ssa, j).ok_or_else(|| BufferizeError::from("'scf.for' 没有 yield"))?;
@@ -100,7 +100,7 @@ impl<'a> Bufferize<'a> for scf::For {
     }
 
     /// 结果取对应迭代参数的类型；迭代参数按初值与 yield 的值求
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let l = ForLoop { f: self };
         match a.ssa().value(v).def() {
             Def::Result(_, j) => {
@@ -167,7 +167,7 @@ impl<'a> Bufferize<'a> for scf::For {
             init_args.push(if b.ssa().value(buffer).ty() == &ty { buffer } else { b.cast(ty.clone(), buffer, op) });
             types.push(ty);
         }
-        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().cfg().interners().legacy_ty(t)).collect();
         let new = b.rw().create(&scf::For { init_args, results: results_ty, region: Default::default(), ..self.clone() }, op);
         let dst = b.ssa().op(new).region(0);
         b.rw().inline_region(self.region, dst);
@@ -176,13 +176,13 @@ impl<'a> Bufferize<'a> for scf::For {
         let mut at = At::Start(body);
         for (j, ty) in types.into_iter().enumerate() {
             let Some(&v) = args.get(j + 1) else { break };
-            let tensor_id = b.ssa().value(v).ty_id();
+            let tensor_id = b.ssa().value(v).ty();
             let tensor = b.ssa().value(v).ty().owned();
             if !BufferAnalysis::is_tensor(&tensor) {
                 continue;
             }
             let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            let h1 = b.ssa().interners().legacy_ty(&ty);
+            let h1 = b.ssa().cfg().interners().legacy_ty(&ty);
             b.rw().set_arg_type(v, h1);
             let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, at);
             at = At::After(t);

@@ -1,9 +1,10 @@
 //! 整数值最多用到几位（同 LLVM 的 `ComputeMaxSignificantBits` 与 `KnownBits::countMaxActiveBits`）：按值怎么算出来的往回看，
 //! 不要求字面上是一条扩展。看不出来的就是类型的位宽。
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{ConstQuery, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::ConstQuery;
 
 /// 往回看几层（同 LLVM `MaxAnalysisRecursionDepth`）
 const DEPTH: u32 = 6;
@@ -18,20 +19,20 @@ pub(super) enum Sign {
 }
 
 /// 标量整数的位宽
-pub(super) fn int_width(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
+pub(super) fn int_width(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<u32> {
     match ssa.value(v).ty() {
-        Type::Integer { width, .. } => Some(*width),
+        TypeData::Integer { width, .. } => Some(*width),
         _ => None,
     }
 }
 
 impl Sign {
     /// `v` 最多用到几位；不是标量整数时 `None`
-    pub(super) fn bits(self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
+    pub(super) fn bits(self, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<u32> {
         self.at(ssa, v, DEPTH)
     }
 
-    fn at(self, ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u32> {
+    fn at(self, ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32) -> Option<u32> {
         let w = int_width(ssa, v)?;
         if let Some(k) = ssa.const_int(v) {
             let k = k.as_i64();
@@ -49,11 +50,11 @@ impl Sign {
         Some(known.map_or(w, |n| n.min(w)))
     }
 
-    fn shift(ssa: &SsaCfg<'_>, by: ValueId, w: u32) -> Option<u32> {
+    fn shift(ssa: &StaticSingleAssignment<'_>, by: ValueId, w: u32) -> Option<u32> {
         ssa.const_int(by).and_then(|k| k.as_i64()).and_then(|k| u32::try_from(k).ok()).filter(|&k| k < w)
     }
 
-    fn signed(ssa: &SsaCfg<'_>, v: ValueId, w: u32, d: u32) -> Option<u32> {
+    fn signed(ssa: &StaticSingleAssignment<'_>, v: ValueId, w: u32, d: u32) -> Option<u32> {
         let s = |x: ValueId| Self::Signed.at(ssa, x, d);
         let max = |a: ValueId, b: ValueId| Some(s(a)?.max(s(b)?));
         let o = ssa.op(ssa.value(v).defining_op()?);
@@ -94,7 +95,7 @@ impl Sign {
         }
     }
 
-    fn unsigned(ssa: &SsaCfg<'_>, v: ValueId, d: u32) -> Option<u32> {
+    fn unsigned(ssa: &StaticSingleAssignment<'_>, v: ValueId, d: u32) -> Option<u32> {
         let u = |x: ValueId| Self::Unsigned.at(ssa, x, d);
         let max = |a: ValueId, b: ValueId| Some(u(a)?.max(u(b)?));
         let o = ssa.op(ssa.value(v).defining_op()?);

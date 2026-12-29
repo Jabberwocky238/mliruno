@@ -16,8 +16,9 @@ use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, ValueId};
-use mlirformat::{SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
+use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, IdSet, OpId, Traits, ValueId};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::attr_refs;
 use crate::{Behaviors, BranchCx, Folded, Point, Successor};
@@ -34,7 +35,7 @@ pub(crate) struct Reach {
 
 impl Reach {
     /// 求 `root` 之下的可达性（不改 IR）
-    pub(crate) fn solve(ctx: &Context, b: &Behaviors, ssa: &SsaCfg<'_>, root: OpId) -> Self {
+    pub(crate) fn solve(ctx: &Context, b: &Behaviors, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Self {
         let mut s = ConstProp::new(ctx, b, ssa);
         s.run(root);
         let calls: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::Call>()).collect();
@@ -47,12 +48,12 @@ impl Reach {
 #[derive(Clone, PartialEq)]
 pub(crate) enum Lat {
     /// 常量：值，折出它的方言
-    Const(Attribute<'static>, String),
+    Const(Attr, String),
     /// 不定
     Over,
 }
 
-fn dialect_of(ssa: &SsaCfg<'_>, op: OpId) -> String {
+fn dialect_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> String {
     let name = ssa.op(op).name();
     String::from(name.split_once('.').map_or(name, |(d, _)| d))
 }
@@ -61,7 +62,7 @@ fn dialect_of(ssa: &SsaCfg<'_>, op: OpId) -> String {
 pub(crate) struct ConstProp<'s, 'a> {
     ctx: &'s Context,
     b: &'s Behaviors,
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'_>,
     pub(crate) lat: IdMap<ValueId, Lat>,
     /// 活块
     live: IdSet<BlockId>,
@@ -78,7 +79,7 @@ pub(crate) struct ConstProp<'s, 'a> {
 }
 
 impl<'s, 'a> ConstProp<'s, 'a> {
-    pub(crate) fn new(ctx: &'s Context, b: &'s Behaviors, ssa: &'s SsaCfg<'a>) -> Self {
+    pub(crate) fn new(ctx: &'s Context, b: &'s Behaviors, ssa: &'s StaticSingleAssignment<'_>) -> Self {
         Self { ctx, b, ssa, lat: IdMap::default(), live: IdSet::default(), work: Vec::new(), known: IdSet::default(), root: None, callers: IdMap::default(), symbols: Table::symbols(), tables: SymbolTables::new() }
     }
 
@@ -100,7 +101,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
         }
     }
 
-    fn konst(&self, v: ValueId) -> Option<Attribute<'static>> {
+    fn konst(&self, v: ValueId) -> Option<Attr> {
         match self.lat.get(&v)? {
             Lat::Const(a, _) => Some(a.clone()),
             Lat::Over => None,
@@ -171,8 +172,8 @@ impl<'s, 'a> ConstProp<'s, 'a> {
         if ssa.op(o).results().is_empty() || !self.known(o) {
             return;
         }
-        let held: Vec<Option<Attribute<'static>>> = ssa.op(o).operands().iter().map(|&v| self.konst(v)).collect();
-        let consts: Vec<Option<&Attribute<'_>>> = held.iter().map(Option::as_ref).collect();
+        let held: Vec<Option<Attr>> = ssa.op(o).operands().iter().map(|&v| self.konst(v)).collect();
+        let consts: Vec<Option<Attr>> = held.iter().map(Option::as_ref).collect();
         let results = ssa.op(o).results();
         match self.b.fold().fold_with(self.ctx, ssa, o, &consts) {
             Some(rs) if rs.len() == results.len() => {
@@ -230,7 +231,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
     fn callee(&mut self, call: OpId) -> Option<OpId> {
         let ssa = self.ssa;
         let o = ssa.op(call).data();
-        let Some(Attribute::SymbolRef(path)) = o.prop_or_attr(ssa.interners(), "callee") else { return None };
+        let Some(AttrData::SymbolRef(path)) = o.prop_or_attr(ssa.cfg().interners(), "callee") else { return None };
         let [name] = path.as_slice() else { return None };
         let f = self.tables.lookup_near(self.ctx, &self.symbols, ssa, call, name)?;
         let body = ssa.op(f).regions().first().is_some_and(|&r| !ssa.region(r).blocks().is_empty());
@@ -350,13 +351,13 @@ impl<'s, 'a> ConstProp<'s, 'a> {
 /// 调用点都已知的函数（MLIR `DeadCodeAnalysis::initializeSymbolCallables` + `SymbolTable::walkSymbolTables`）：
 /// 各符号表里带函数体、不是 public 的 `func.func`，所在符号表的符号用处都看得见，且它的符号除了 `func.call` 以外没人引用。
 /// 用处看得见：pass 所在 op 是最外层；或者某层外层（含自身）符号表没有名字或是 private；或者某层外层不是符号表
-fn known_callables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, root: OpId) -> IdSet<OpId> {
+fn known_callables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &StaticSingleAssignment<'_>, root: OpId) -> IdSet<OpId> {
     let mut out = IdSet::default();
     walk_tables(ctx, symbols, ssa, root, ssa.op(root).parent_op().is_none(), &mut out);
     out
 }
 
-fn walk_tables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, op: OpId, mut visible: bool, out: &mut IdSet<OpId>) {
+fn walk_tables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &StaticSingleAssignment<'_>, op: OpId, mut visible: bool, out: &mut IdSet<OpId>) {
     let o = ssa.op(op).data();
     let table = ctx.has_trait(o, Traits::SYMBOL_TABLE);
     if table {
@@ -378,7 +379,7 @@ fn walk_tables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, o
 }
 
 /// 符号表 `table` 里调用点都已知的函数
-fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, table: OpId, out: &mut IdSet<OpId>) {
+fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &StaticSingleAssignment<'_>, table: OpId, out: &mut IdSet<OpId>) {
     let Some(&r) = ssa.op(table).regions().first() else { return };
     let mut by_name: Vec<(String, OpId)> = Vec::new();
     for &b in ssa.region(r).blocks() {
@@ -401,10 +402,10 @@ fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, table: OpId,
             continue;
         }
         let op = ssa.op(o).data();
-        for (_, v) in op.prop_list(ssa.interners()) {
+        for (_, v) in op.prop_list(ssa.cfg().interners()) {
             attr_refs(v, &mut refs);
         }
-        for (_, v) in op.attr_list(ssa.interners()) {
+        for (_, v) in op.attr_list(ssa.cfg().interners()) {
             attr_refs(v, &mut refs);
         }
     }

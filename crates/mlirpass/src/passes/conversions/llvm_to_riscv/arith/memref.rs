@@ -17,7 +17,7 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, FloatKind, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{memref, riscv};
 use mlirformat::dialects::riscv::Lo12;
 
@@ -28,7 +28,7 @@ use crate::behaviors::strides_and_offset;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 元素的字节数与寄存器类：`i1`、`i8` 为 1 字节；`index` 与 XLEN 等宽；放不进寄存器的为 `None`
-fn element<X: Xlen>(t: &Type<'_>) -> Option<(u64, Class)> {
+fn element<X: Xlen>(t: Ty) -> Option<(u64, Class)> {
     let el = t.element_type();
     // 两倍 XLEN 宽的整数（RV32 的 `i64`）：一对寄存器，低半在低地址
     if let Some(w) = wide::<X>(el) {
@@ -36,8 +36,8 @@ fn element<X: Xlen>(t: &Type<'_>) -> Option<(u64, Class)> {
     }
     let c = Class::of_xlen::<X>(el)?;
     let bytes = match (el, c) {
-        (Type::Float(FloatKind::F32), _) => 4,
-        (Type::Float(FloatKind::F64), _) => 8,
+        (Ty::F32, _) => 4,
+        (Ty::F64, _) => 8,
         (_, Class::X(w)) => u64::from(w.div_ceil(8).next_power_of_two()),
         _ => return None,
     };
@@ -60,7 +60,7 @@ fn pair_offsets<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, rs1: ValueId, off: i64) 
 }
 
 /// memref 类型 `t` 的静态步长与偏移（偏移可能是动态的）；步长有动态的为 `None`
-fn layout(t: &Type<'_>) -> Option<(Vec<i64>, i64)> {
+fn layout(t: Ty) -> Option<(Vec<i64>, i64)> {
     let (strides, offset) = strides_and_offset(t)?;
     strides.iter().all(|&s| s != Dim::DYNAMIC).then_some((strides, offset))
 }
@@ -73,7 +73,7 @@ enum Ix {
 }
 
 /// 混合的静态 / 动态列表：`statics` 里为 [`Dim::DYNAMIC`] 的依次取 `dynamics`
-fn mixed(statics: &Attribute<'_>, dynamics: &[ValueId]) -> Option<Vec<Ix>> {
+fn mixed(statics: Attr, dynamics: &[ValueId]) -> Option<Vec<Ix>> {
     let mut ds = dynamics.iter();
     statics.ints()?.into_iter().map(|s| if s == Dim::DYNAMIC { ds.next().map(|&v| Ix::Val(v)) } else { Some(Ix::Const(s)) }).collect()
 }
@@ -214,14 +214,14 @@ pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
     let mut off = 0u64;
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<memref::AllocaOp>() else { continue };
-        if !a.dynamic_sizes.is_empty() || !a.symbol_operands.is_empty() || layout(rw.ssa().interners().legacy_type(a.memref)).is_none() {
+        if !a.dynamic_sizes.is_empty() || !a.symbol_operands.is_empty() || layout(rw.ssa().cfg().interners().legacy_type(a.memref)).is_none() {
             continue;
         }
-        let Some((bytes, _)) = element::<X>(rw.ssa().interners().legacy_type(a.memref)) else { continue };
-        let Some(dims) = rw.ssa().interners().legacy_type(a.memref).dims() else { continue };
+        let Some((bytes, _)) = element::<X>(rw.ssa().cfg().interners().legacy_type(a.memref)) else { continue };
+        let Some(dims) = rw.ssa().cfg().interners().legacy_type(a.memref).dims() else { continue };
         let Some(count) = dims.iter().try_fold(1u64, |n, &d| n.checked_mul(u64::try_from(d).ok()?)) else { continue };
         let align = match &a.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(bytes),
+            Some(a @ AttrData::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(bytes),
             _ => bytes,
         };
         let mut e = Emit::<X>::new(rw, op);
@@ -241,7 +241,7 @@ impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.source);
         let (Some((strides, _)), Some((bytes, _))) = (layout(ty), element::<X>(ty)) else { return false };
-        if layout(rw.ssa().interners().legacy_type(r.result)).is_none() {
+        if layout(rw.ssa().cfg().interners().legacy_type(r.result)).is_none() {
             return false;
         }
         let Some(ix) = mixed(&r.static_offsets, &r.offsets) else { return false };
@@ -278,7 +278,7 @@ impl<'a, X: RvXlen> Rule<'a> for ReinterpretCast<X> {
     type Root = memref::ReinterpretCastOp;
 
     fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if layout(rw.ssa().interners().legacy_type(r.result)).is_none() {
+        if layout(rw.ssa().cfg().interners().legacy_type(r.result)).is_none() {
             return false;
         }
         let Some([to]) = r.static_offsets.ints().and_then(|v| <[i64; 1]>::try_from(v).ok()) else { return false };
@@ -303,7 +303,7 @@ impl<'a, X: RvXlen> Rule<'a> for ExtractAlignedPointer<X> {
 }
 
 /// 同一个地址：`cast`、`memory_space_cast`、`assume_alignment`
-fn same<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, res: &Type<'_>) -> bool {
+fn same<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, res: Ty) -> bool {
     if Class::of_xlen::<X>(res).is_none() {
         return false;
     }
@@ -322,7 +322,7 @@ impl<'a, X: RvXlen> Rule<'a> for CastOp<X> {
     type Root = memref::CastOp;
 
     fn rewrite(&self, r: &memref::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h3 = rw.ssa().interners().legacy_type(r.dest).clone();
+        let h3 = rw.ssa().cfg().interners().legacy_type(r.dest).clone();
         same::<X>(rw, op, r.source, &h3)
     }
 }
@@ -336,7 +336,7 @@ impl<'a, X: RvXlen> Rule<'a> for MemorySpaceCast<X> {
     type Root = memref::MemorySpaceCastOp;
 
     fn rewrite(&self, r: &memref::MemorySpaceCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = rw.ssa().interners().legacy_type(r.dest).clone();
+        let h2 = rw.ssa().cfg().interners().legacy_type(r.dest).clone();
         same::<X>(rw, op, r.source, &h2)
     }
 }
@@ -350,7 +350,7 @@ impl<'a, X: RvXlen> Rule<'a> for AssumeAlignment<X> {
     type Root = memref::AssumeAlignmentOp;
 
     fn rewrite(&self, r: &memref::AssumeAlignmentOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h1 = rw.ssa().interners().legacy_type(r.result).clone();
+        let h1 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         same::<X>(rw, op, r.memref, &h1)
     }
 }
@@ -364,9 +364,9 @@ impl<'a, X: RvXlen> Rule<'a> for GetGlobal<X> {
     type Root = memref::GetGlobalOp;
 
     fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::SymbolRef(path) = &r.name else { return false };
+        let AttrData::SymbolRef(path) = &r.name else { return false };
         let Some(name) = path.last() else { return false };
-        let (Some((_, off)), Some((bytes, _))) = (layout(rw.ssa().interners().legacy_type(r.result)), element::<X>(rw.ssa().interners().legacy_type(r.result))) else { return false };
+        let (Some((_, off)), Some((bytes, _))) = (layout(rw.ssa().cfg().interners().legacy_type(r.result)), element::<X>(rw.ssa().cfg().interners().legacy_type(r.result))) else { return false };
         if off == Dim::DYNAMIC {
             return false;
         }

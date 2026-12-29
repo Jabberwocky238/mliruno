@@ -10,7 +10,7 @@
 
 use functable::MultiThreadExecutor;
 use mlircontext::{IdSet, OpId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::simplify_regions::erase_unreachable_blocks;
 use crate::behaviors::MemEffects;
@@ -52,10 +52,10 @@ impl Pass for TrivialDeadCodeElimination {
         "trivial-dce"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let regions = ssa.op(op).regions().to_vec();
         // 不递归时只看直接的 region：它们块里的 op 都不再往里走
-        let direct = |ssa: &SsaCfg<'a>| -> Vec<OpId> {
+        let direct = |ssa: &StaticSingleAssignment<'_>| -> Vec<OpId> {
             regions.iter().flat_map(|&r| ssa.region(r).blocks().to_vec()).flat_map(|b| ssa.block(b).ops().collect::<Vec<_>>()).collect()
         };
         if self.remove_blocks {
@@ -64,7 +64,7 @@ impl Pass for TrivialDeadCodeElimination {
         }
         // 先序收集后从尾部弹出：块内自下而上，使用者先于定义者被看到
         let mut work: Vec<OpId> = if self.recursive { ssa.op(op).preorder().skip(1).collect() } else { direct(ssa) };
-        let in_scope = |ssa: &SsaCfg<'a>, d: OpId| self.recursive || ssa.op(d).parent_block().and_then(|b| ssa.block(b).parent()).is_some_and(|r| regions.contains(&r));
+        let in_scope = |ssa: &StaticSingleAssignment<'_>, d: OpId| self.recursive || ssa.op(d).parent_block().and_then(|b| ssa.block(b).parent()).is_some_and(|r| regions.contains(&r));
         while let Some(o) = work.pop() {
             if !ssa.op(o).exists() || !cx.dialects().trivially_dead(cx.ctx(), ssa, o) {
                 continue;

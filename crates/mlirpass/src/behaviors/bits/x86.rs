@@ -6,7 +6,7 @@
 //! `movzx r32, r8 | r16` 与 `movsx r64, r8 | r16` 的源宽按编码变体选的行（按宽度合并后的绝对行号，见 [`src_bits`]；没选行的不当扩展）。
 
 use mlirformat::dialects::x86::{self, Gpr, Size};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::{Bits, BitsTable, Ext, Known, KnownMap};
 
@@ -37,7 +37,7 @@ fn full(w: x86::OpWidth) -> bool {
 }
 
 impl<'a> Bits<'a> for x86::MovRr {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         match self.rd.size {
             Size::Q => k.get(self.src),
             _ => Known::UNKNOWN,
@@ -51,7 +51,7 @@ impl<'a> Bits<'a> for x86::MovRr {
 }
 
 impl<'a> Bits<'a> for x86::MovRi {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         match self.rd.size {
             Size::Q => Known::constant(self.imm as u64),
             Size::D => Known::constant(u64::from(self.imm as u32)),
@@ -61,7 +61,7 @@ impl<'a> Bits<'a> for x86::MovRi {
 }
 
 impl<'a> Bits<'a> for x86::MovzxRr {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         if !full(self.width) {
             return Known::UNKNOWN;
         }
@@ -76,7 +76,7 @@ impl<'a> Bits<'a> for x86::MovzxRr {
 }
 
 impl<'a> Bits<'a> for x86::MovzxRm {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         if !full(self.width) {
             return Known::UNKNOWN;
         }
@@ -85,7 +85,7 @@ impl<'a> Bits<'a> for x86::MovzxRm {
 }
 
 impl<'a> Bits<'a> for x86::MovsxRr {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         if self.width != x86::OpWidth::W64 {
             return Known::UNKNOWN;
         }
@@ -100,7 +100,7 @@ impl<'a> Bits<'a> for x86::MovsxRr {
 }
 
 impl<'a> Bits<'a> for x86::MovsxRm {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         if self.width != x86::OpWidth::W64 {
             return Known::UNKNOWN;
         }
@@ -109,7 +109,7 @@ impl<'a> Bits<'a> for x86::MovsxRm {
 }
 
 impl<'a> Bits<'a> for x86::MovsxdRr {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::sext(32)
     }
 
@@ -119,7 +119,7 @@ impl<'a> Bits<'a> for x86::MovsxdRr {
 }
 
 impl<'a> Bits<'a> for x86::MovsxdRm {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::sext(32)
     }
 }

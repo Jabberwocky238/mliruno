@@ -13,9 +13,9 @@
 
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, Traits};
+use mlircontext::{Attr, AttrData, OpId, Traits};
 use mlirformat::dialects::llvm::{self};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::decide_by_constraints;
 use crate::passes::conversions::Build;
@@ -44,7 +44,7 @@ impl Pass for ConstraintElimination {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -56,7 +56,7 @@ impl Pass for ConstraintElimination {
             let decided = decide_by_constraints(ssa, &cfg, &rng);
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(o));
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: AttrData::Bool(k), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(o));
                 ssa.value_mut(res).replace_all_uses(c);
                 ssa.op_mut(o).erase();
             }

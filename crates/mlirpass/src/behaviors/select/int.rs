@@ -18,11 +18,11 @@ use crate::{Rewriter, RuleTable};
 /// 乘法 `mul` 的结果只被同一块里的一个 `add`（任一边）或 `sub`（右边）用一次：返回那个使用者（乘加 / 乘减合成一条，
 /// 同 LLVM 的 `madd` / `msub`）
 /// `v` 是 `i1` 常量时的值
-fn bool_const(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<bool> {
+fn bool_const(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<bool> {
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
     match &c.value {
-        mlircontext::Attribute::Bool(b) => Some(*b),
-        a @ mlircontext::Attribute::Int { .. } => Some(a.as_bool().unwrap_or(false)),
+        AttrData::Bool(b) => Some(*b),
+        a @ AttrData::Int { .. } => Some(a.as_bool().unwrap_or(false)),
         _ => None,
     }
 }
@@ -33,13 +33,13 @@ pub(crate) fn logic_of<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: Va
     let d = ssa.value(v).defining_op()?;
     let o = ssa.op(d);
     if let Some(x) = o.get::<llvm::AndOp>() {
-        return (E::width_of(ssa.interners().legacy_type(x.res)) == Some(1)).then_some((true, x.lhs, x.rhs));
+        return (E::width_of(ssa.cfg().interners().legacy_type(x.res)) == Some(1)).then_some((true, x.lhs, x.rhs));
     }
     if let Some(x) = o.get::<llvm::OrOp>() {
-        return (E::width_of(ssa.interners().legacy_type(x.res)) == Some(1)).then_some((false, x.lhs, x.rhs));
+        return (E::width_of(ssa.cfg().interners().legacy_type(x.res)) == Some(1)).then_some((false, x.lhs, x.rhs));
     }
     let s = o.get::<llvm::SelectOp>()?;
-    if E::width_of(ssa.interners().legacy_type(s.res)) != Some(1) {
+    if E::width_of(ssa.cfg().interners().legacy_type(s.res)) != Some(1) {
         return None;
     }
     match (bool_const(ssa, s.true_value), bool_const(ssa, s.false_value)) {
@@ -148,8 +148,8 @@ pub(crate) fn not_of(rw: &Rewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
     let n = ssa.value(x).defining::<llvm::XOrOp>()?;
     let is_true = |v: ValueId| {
         ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
-            mlircontext::Attribute::Bool(b) => *b,
-            a @ mlircontext::Attribute::Int { .. } => a.as_bool().unwrap_or(false),
+            AttrData::Bool(b) => *b,
+            a @ AttrData::Int { .. } => a.as_bool().unwrap_or(false),
             _ => false,
         })
     };
@@ -202,7 +202,7 @@ pub(crate) fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool) -> O
 
 /// 整数二元运算这一类 op（`llvm.add` … `llvm.urem`）的共有语义：每个 op 只给自己的指令（寄存器形式、立即数形式、`i1`、`i128`）
 /// 与两个特性常量，补符号扩展 / 先零扩展的约定在 [`int_op`] 里写一次；只属于某个 op 的合成（乘加、`umull`）在它的 [`IntBinary::fuse`]
-pub(super) trait IntBinary<'a>: mlircontext::Op<'a> {
+pub(super) trait IntBinary<'a>: mlircontext::Op {
     /// 窄整数的结果要补符号扩展：回绕的（加、减、乘、左移）与无符号的（无符号除余、逻辑右移）
     const EXTEND: bool;
     /// 窄整数先零扩展左边（无符号除余、逻辑右移）
@@ -488,7 +488,7 @@ fn minus_const<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp, k: i64, w: u32) -
     let r = ssa.op(cmp).result(0);
     let at_branch = matches!(ssa.value(r).uses(), [u] if ssa.op(u.op).parent_block() == Some(b) && cond_branch_condition(ssa, u.op) == Some(r));
     let neg = crate::passes::normalize(k.wrapping_neg(), w);
-    let before = |ssa: &mlirformat::SsaCfg<'a>, o: OpId| {
+    let before = |ssa: &StaticSingleAssignment<'_>, o: OpId| {
         ssa.op(o).parent_block() == Some(b) && (at_branch || ssa.block(b).ops().position(|p| p == o) < ssa.block(b).ops().position(|p| p == cmp))
     };
     let llvm_d = ssa.value(x).uses().iter().map(|u| u.op).find(|&o| {
@@ -639,7 +639,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
 }
 
 fn select<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<ValueId> {
-    let w = E::width_of(e.ir().interners().legacy_type(r.res))?;
+    let w = E::width_of(e.ir().cfg().interners().legacy_type(r.res))?;
     let (c, a, b) = (e.get(r.condition)?, e.get(r.true_value)?, e.get(r.false_value)?);
     let flags = e.test(c);
     let v = if E::HighBits::anyext(w) { e.w32().select(flags, E::NE, a, b) } else { e.select(flags, E::NE, a, b) };
@@ -648,7 +648,7 @@ fn select<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<Valu
 
 /// `o` 是某条夹紧链（见 [`saturating_cast`]）里外层 select 以外的部分：内两层 select、三个 fcmp、转换，且都只被链里用。
 /// 这些要等外层 select 认过链之后再转（选指令的第 1 轮倒着做、没人用就删），不然先转掉的比较 / select 让外层认不出链
-pub(crate) fn saturating_inner(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
+pub(crate) fn saturating_inner(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let single_user = |v: ValueId| match ssa.value(v).uses() {
         [u] => Some(u.op),
         _ => None,
@@ -683,10 +683,10 @@ pub(crate) fn saturating_inner(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
 /// `select(uno x x, 0, select(oge x hi, MAX, select(olt x lo, MIN, fptosi/fptoui x)))`，结果 32 / 64 位，
 /// 界限是有符号 `∓2^(w-1)` / 无符号 `0、2^w`、MIN / MAX 是该类型的极值——是时给出转换的结果
 /// `v` 是前端 / 向量化的铺满（`shufflevector (insertelement _, s, k), _, [k, k, …]`，不定的道随它）时的标量 `s`
-pub(crate) fn splat_scalar(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
+pub(crate) fn splat_scalar(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ValueId> {
     use crate::consts::ConstQuery;
     let sh = ssa.value(v).defining::<llvm::ShuffleVectorOp>()?;
-    let mlircontext::Attribute::DenseArray { values, .. } = &sh.mask else { return None };
+    let AttrData::DenseArray { values, .. } = &sh.mask else { return None };
     let ks: Vec<i64> = values.to_vec();
     let &k = ks.iter().find(|&&k| k >= 0)?;
     if ks.iter().any(|&x| x >= 0 && x != k) {
@@ -698,22 +698,22 @@ pub(crate) fn splat_scalar(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<V
 
 /// 向量的（循环向量化出的同一条链，各道一样）也认：界限与极值是铺满的常量；只认浮点与整数道同宽的（`fcvtz* .4s / .2d`
 /// 本身饱和；变窄的要先转再 `xtn` 截断，截断不饱和）
-pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Option<ValueId> {
+pub(crate) fn saturating_cast(ssa: &StaticSingleAssignment<'_>, outer: &llvm::SelectOp) -> Option<ValueId> {
     use crate::consts::ConstQuery;
     use llvm::FCmpPredicate as F;
-    let w = match *ssa.interners().legacy_type(outer.res).element_type() {
-        mlircontext::Type::Integer { width: w @ (32 | 64), .. } => w,
+    let w = match *ssa.cfg().interners().legacy_type(outer.res).element_type() {
+        TypeData::Integer { width: w @ (32 | 64), .. } => w,
         _ => return None,
     };
     let fcmp = |v: ValueId, p: F| ssa.value(v).defining::<llvm::FCmpOp>().filter(|c| c.predicate == p);
     let int = |v: ValueId| {
         let v = splat_scalar(ssa, v).unwrap_or(v);
-        ssa.const_int(v).or_else(|| mlircontext::Const::try_from(&ssa.const_attr(v)?).ok()?.splat_value()?.int())
+        ssa.const_int(v).or_else(|| mlirformat::Const::try_from(&ssa.const_attr(v)?).ok()?.splat_value()?.int())
     };
     // f32 常量的十进制字面量（`4.2949673E+9`）按 f64 读出来要舍入回 f32 才是它的值（2^32）
     let flt = |v: ValueId| {
         let v = splat_scalar(ssa, v).unwrap_or(v);
-        let x = mlircontext::Const::try_from(&ssa.const_attr(v)?).ok()?.as_float().map(mlircontext::ApFloat::to_f64)?;
+        let x = mlirformat::Const::try_from(&ssa.const_attr(v)?).ok()?.as_float().map(mlirformat::ApFloat::to_f64)?;
         Some(if FpWidth::of(ssa.value(v).ty().element_type()) == Some(FpWidth::F32) { f64::from(x as f32) } else { x })
     };
     // NaN → 0
@@ -740,7 +740,7 @@ pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::Select
     let d = ssa.value(conv).defining_op()?;
     let op = ssa.op(d);
     let ok = if let Some(c) = op.get::<llvm::FPToSIOp>() {
-        c.arg == x && lo == -two(w - 1) && hi == two(w - 1) && kmin.is_signed_min() && kmax == mlircontext::ApInt::signed_max(w)
+        c.arg == x && lo == -two(w - 1) && hi == two(w - 1) && kmin.is_signed_min() && kmax == mlirformat::ApInt::signed_max(w)
     } else if let Some(c) = op.get::<llvm::FPToUIOp>() {
         c.arg == x && lo == 0.0 && hi == two(w) && kmin.is_zero() && kmax.is_all_ones()
     } else {
@@ -751,7 +751,7 @@ pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::Select
 
 /// `llvm::SelectOp`（`i128`）
 fn wide_select<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
-    if !wide_of::<E>(e.ir().interners().legacy_type(r.res)) {
+    if !wide_of::<E>(e.ir().cfg().interners().legacy_type(r.res)) {
         return false;
     }
     let Some((lo, hi)) = wide::halves(e, r) else { return false };
@@ -778,7 +778,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
                 return true;
             }
         }
-        if FpWidth::of(e.ir().interners().legacy_type(r.res)).is_some() {
+        if FpWidth::of(e.ir().cfg().interners().legacy_type(r.res)).is_some() {
             return fselect(e, op, r);
         }
         let rw = &*e.rw();
@@ -788,7 +788,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
             // 两个值先取好（不改标志），比较紧挨着条件选择
             let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
             let Some((flags, cond)) = icmp(e, &c) else { return false };
-            let v = if E::width_of(e.ir().interners().legacy_type(r.res)).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
+            let v = if E::width_of(e.ir().cfg().interners().legacy_type(r.res)).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
             e.replace(op, &[v]);
             e.rw().erase(d);
             return true;
@@ -799,7 +799,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
         {
             let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
             let Some((flags, cond)) = cond_flags(e, d) else { return false };
-            let v = if E::width_of(e.ir().interners().legacy_type(r.res)).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
+            let v = if E::width_of(e.ir().cfg().interners().legacy_type(r.res)).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
             e.replace(op, &[v]);
             erase_if_dead(e, d);
             return true;
@@ -814,7 +814,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
 
 fn zext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId> {
     let from = value_width(e, r.arg)?;
-    let to = E::width_of(e.ir().interners().legacy_type(r.res))?;
+    let to = E::width_of(e.ir().cfg().interners().legacy_type(r.res))?;
     let a = e.get(r.arg)?;
     // i1 本来就是 0 / 1；更宽的零扩展后在目标位宽的正数范围里（目标总比源宽），符号扩展的约定不破；
     // 零扩展的取数已经是零扩展的
@@ -867,7 +867,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
 
 fn sext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId> {
     let from = value_width(e, r.arg)?;
-    E::width_of(e.ir().interners().legacy_type(r.res))?;
+    E::width_of(e.ir().cfg().interners().legacy_type(r.res))?;
     let a = e.get(r.arg)?;
     Some(match from {
         1 => e.neg(a),
@@ -909,7 +909,7 @@ fn narrow<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, arg: ValueId, to: u32) -> Option<V
 }
 
 fn trunc<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueId> {
-    let to = E::width_of(e.ir().interners().legacy_type(r.res))?;
+    let to = E::width_of(e.ir().cfg().interners().legacy_type(r.res))?;
     value_width(e, r.arg)?;
     narrow(e, r.arg, to)
 }
@@ -917,7 +917,7 @@ fn trunc<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueI
 /// 从 `i128` 截断：取低半，按约定扩展
 /// `llvm::TruncOp`（`i128`）
 fn wide_trunc<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncOp) -> bool {
-    let Some(w) = E::width_of(e.ir().interners().legacy_type(r.res)) else { return false };
+    let Some(w) = E::width_of(e.ir().cfg().interners().legacy_type(r.res)) else { return false };
     let Some((lo, _)) = e.pair(r.arg) else { return false };
     let v = match w {
         1 => e.and_imm(lo, 1),
@@ -951,7 +951,7 @@ impl<'a> Select<'a> for llvm::PtrToIntOp {
         'a: 's,
     {
         let r = self;
-        let Some(to) = E::width_of(e.ir().interners().legacy_type(r.res)) else { return false };
+        let Some(to) = E::width_of(e.ir().cfg().interners().legacy_type(r.res)) else { return false };
         let Some(v) = narrow(e, r.arg, to) else { return false };
         e.replace(op, &[v]);
         true
@@ -996,7 +996,7 @@ impl<'a> Select<'a> for llvm::ConstantOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if E::width_of(rw.ssa().interners().legacy_type(r.res)).is_none() {
+        if E::width_of(rw.ssa().cfg().interners().legacy_type(r.res)).is_none() {
             return fconst(e, op, r);
         }
         let res = rw.ssa().op(op).result(0);
@@ -1021,7 +1021,7 @@ fn zero<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, ty: Ty) -> bool {
     if wide_zero(e, op) {
         return true;
     }
-    let ty = &e.ir().interners().legacy_type(ty).clone();
+    let ty = &e.ir().cfg().interners().legacy_type(ty).clone();
     if E::width_of(ty).is_none() {
         return fzero(e, op, ty);
     }
@@ -2011,7 +2011,7 @@ impl<'a> Select<'a> for arith::Select {
 /// arith / index 的整数位宽转换（含 `index`）：变宽扩展（`signed` 为符号扩展），变窄截断（同 llvm.sext / zext / trunc 的选法），
 /// 等宽不用指令
 fn resize<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, out: Ty) -> bool {
-    let (Some(from), Some(to)) = (value_width(e, arg), E::width_of(e.ir().interners().legacy_type(out))) else { return false };
+    let (Some(from), Some(to)) = (value_width(e, arg), E::width_of(e.ir().cfg().interners().legacy_type(out))) else { return false };
     if from > to {
         return llvm::TruncOp { arg, res: out, ..Default::default() }.select(op, e);
     }

@@ -3,7 +3,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::bufferization;
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, LayoutMap};
@@ -28,8 +28,8 @@ impl<'a> Bufferize<'a> for bufferization::AllocTensorOp {
     }
 
     /// 恒等布局；内存空间取属性，否则取 `copy` 的，否则默认
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
-        let result = a.ssa().interners().legacy_type(self.result).clone();
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+        let result = a.ssa().cfg().interners().legacy_type(self.result).clone();
         let space = if let Some(s) = &self.memory_space {
             Some(s.clone())
         } else if let Some(c) = self.copy {
@@ -98,7 +98,7 @@ impl<'a> Bufferize<'a> for bufferization::ToTensorOp {
         Vec::new()
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, _: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, _: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         Ok(a.ssa().value(self.buffer).ty().owned())
     }
 
@@ -176,7 +176,7 @@ impl<'a> Bufferize<'a> for bufferization::MaterializeInDestinationOp {
             return None;
         }
         b.rw().update(op, &bufferization::MaterializeInDestinationOp { restrict: false, ..self.clone() });
-        let t = bufferization::ToTensorOp { buffer: self.dest, restrict: true, writable: self.writable, result: b.ssa().interners().legacy_ty(&BufferAnalysis::tensor_of(&ty)), ..Default::default() };
+        let t = bufferization::ToTensorOp { buffer: self.dest, restrict: true, writable: self.writable, result: b.ssa().cfg().interners().legacy_ty(&BufferAnalysis::tensor_of(&ty)), ..Default::default() };
         Some(b.rw().create_value(&t, before))
     }
 

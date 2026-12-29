@@ -5,18 +5,18 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, IdMap, OpId, Part, RegionId, Traits, ValueId};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 /// 结构等价的比较，记着左右值、块的对应
 pub(crate) struct RegionEquivalence<'r, 'a> {
     ctx: &'r Context,
-    ssa: &'r SsaCfg<'a>,
+    ssa: &'r StaticSingleAssignment<'_>,
     values: IdMap<ValueId, ValueId>,
     blocks: IdMap<BlockId, BlockId>,
 }
 
 impl<'r, 'a> RegionEquivalence<'r, 'a> {
-    pub(crate) fn new(ctx: &'r Context, ssa: &'r SsaCfg<'a>) -> Self {
+    pub(crate) fn new(ctx: &'r Context, ssa: &'r StaticSingleAssignment<'_>) -> Self {
         Self { ctx, ssa, values: IdMap::default(), blocks: IdMap::default() }
     }
 
@@ -28,7 +28,7 @@ impl<'r, 'a> RegionEquivalence<'r, 'a> {
         // 先对上块与块参数（后继可能指向后面的块）
         for (&x, &y) in lb.iter().zip(&rb) {
             let (xa, ya) = (self.ssa.block(x).args(), self.ssa.block(y).args());
-            if xa.len() != ya.len() || xa.iter().zip(ya).any(|(&p, &q)| self.ssa.value(p).ty_id() != self.ssa.value(q).ty_id()) {
+            if xa.len() != ya.len() || xa.iter().zip(ya).any(|(&p, &q)| self.ssa.value(p).ty() != self.ssa.value(q).ty()) {
                 return false;
             }
             self.blocks.insert(x, y);
@@ -51,7 +51,7 @@ impl<'r, 'a> RegionEquivalence<'r, 'a> {
             return false;
         }
         let (lr, rr) = (self.ssa.op(l).results(), self.ssa.op(r).results());
-        if lr.len() != rr.len() || lr.iter().zip(rr).any(|(&p, &q)| self.ssa.value(p).ty_id() != self.ssa.value(q).ty_id()) {
+        if lr.len() != rr.len() || lr.iter().zip(rr).any(|(&p, &q)| self.ssa.value(p).ty() != self.ssa.value(q).ty()) {
             return false;
         }
         let (lo, ro) = (self.ssa.op(l).operands(), self.ssa.op(r).operands());
@@ -90,7 +90,7 @@ pub(crate) struct BlockNumbering {
 }
 
 impl BlockNumbering {
-    pub(crate) fn new(ssa: &SsaCfg<'_>, block: BlockId) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, block: BlockId) -> Self {
         let mut at = ssa.block(block).args().len();
         let mut order = IdMap::default();
         for (o, d) in ssa.block(block).op_data() {
@@ -103,7 +103,7 @@ impl BlockNumbering {
         Self { block, order }
     }
 
-    pub(crate) fn order_of(&self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<usize> {
+    pub(crate) fn order_of(&self, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<usize> {
         match ssa.value(v).def() {
             Def::Arg(_, i) => Some(i as usize),
             Def::Result(o, k) => Some(self.order.get(&o)? + k as usize),
@@ -114,7 +114,7 @@ impl BlockNumbering {
 
 /// 不看操作数的值，两个 op 等价（MLIR `OperationEquivalence::isEquivalentTo` 配 `ignoreValueEquivalence`、
 /// 忽略位置）
-pub(crate) fn ops_equivalent(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
+pub(crate) fn ops_equivalent(ssa: &StaticSingleAssignment<'_>, l: OpId, r: OpId) -> bool {
     let (a, b) = (ssa.op(l).data(), ssa.op(r).data());
     let parts = [Part::Operands, Part::Results, Part::Successors, Part::Regions];
     if a.name() != b.name()
@@ -128,8 +128,8 @@ pub(crate) fn ops_equivalent(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
     {
         return false;
     }
-    if a.operands().iter().zip(b.operands()).any(|(&x, &y)| x != y && ssa.value(x).ty_id() != ssa.value(y).ty_id()) {
+    if a.operands().iter().zip(b.operands()).any(|(&x, &y)| x != y && ssa.value(x).ty() != ssa.value(y).ty()) {
         return false;
     }
-    a.results().iter().zip(b.results()).all(|(&x, &y)| ssa.value(x).ty_id() == ssa.value(y).ty_id())
+    a.results().iter().zip(b.results()).all(|(&x, &y)| ssa.value(x).ty() == ssa.value(y).ty())
 }

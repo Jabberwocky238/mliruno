@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::tensor;
 
 use super::Bufferizer;
@@ -14,12 +14,12 @@ pub(super) struct SliceExtraction<'s> {
     pub(super) offsets: &'s [ValueId],
     pub(super) sizes: &'s [ValueId],
     pub(super) strides: &'s [ValueId],
-    pub(super) statics: [&'s Attribute<'static>; 3],
+    pub(super) statics: [Attr; 3],
 }
 
 impl SliceExtraction<'_> {
     /// 在 `before` 前建提取，结果类型 `ty`（插入的源的类型）
-    pub(super) fn build(&self, b: &mut Bufferizer<'_, '_, '_>, ty: Type<'static>, before: OpId) -> ValueId {
+    pub(super) fn build(&self, b: &mut Bufferizer<'_, '_, '_>, ty: Ty, before: OpId) -> ValueId {
         let e = tensor::ExtractSliceOp {
             source: self.dest,
             offsets: self.offsets.to_vec(),
@@ -28,7 +28,7 @@ impl SliceExtraction<'_> {
             static_offsets: self.statics[0].clone(),
             static_sizes: self.statics[1].clone(),
             static_strides: self.statics[2].clone(),
-            result: b.ssa().interners().legacy_ty(&ty),
+            result: b.ssa().cfg().interners().legacy_ty(&ty),
             ..Default::default()
         };
         b.rw().create_value(&e, before)

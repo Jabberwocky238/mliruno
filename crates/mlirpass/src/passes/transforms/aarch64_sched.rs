@@ -7,8 +7,8 @@
 
 use functable::MultiThreadExecutor;
 use mlirformat::dialects::aarch64;
-use mlirformat::SsaCfg;
-use mlircontext::{OpId, Type};
+use StaticSingleAssignment;
+use mlircontext::{OpId, Ty, TypeData};
 use unoalloc::RegClass;
 
 use super::sched::{self, Kind, Model, Sched, SchedOp, Target};
@@ -40,7 +40,7 @@ impl Pass for Aarch64Sched {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
     }
 }
@@ -50,7 +50,7 @@ impl Target for Aarch64Sched {
         &self.model
     }
 
-    fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
         super::aarch64_regalloc::reg_of(t)
     }
 

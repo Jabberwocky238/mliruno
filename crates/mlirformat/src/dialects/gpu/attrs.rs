@@ -27,7 +27,7 @@ pub enum Dimension {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
 pub enum AddressSpace {
-    global,
+    global = 1,
     workgroup,
     private,
     constant,
@@ -41,8 +41,8 @@ pub enum AddressSpace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
 pub enum BarrierScope {
+    subgroup = 1,
     workgroup,
-    subgroup,
     cluster,
 }
 
@@ -92,7 +92,6 @@ pub enum ShuffleMode {
 #[allow(non_camel_case_types)]
 pub enum BroadcastType {
     first_active_lane,
-    any_lane,
     specific_lane,
 }
 
@@ -103,7 +102,7 @@ pub enum BroadcastType {
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
-pub enum MmaElementwiseOp {
+pub enum MMAElementwiseOp {
     addf,
     mulf,
     subf,
@@ -177,7 +176,7 @@ pub enum Processor {
     "gpu.loop_dim_map",
     format = "`<` struct(params) `>`"
 )]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParallelLoopDimMapping {
     pub processor: Processor,
     pub map: AffineMap,
@@ -208,7 +207,7 @@ pub enum MappingId {
     "gpu.block",
     format = "`<` $id `>`"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GPUBlockMapping {
     pub id: MappingId,
 }
@@ -218,7 +217,7 @@ pub struct GPUBlockMapping {
     "gpu.warpgroup",
     format = "`<` $id `>`"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GPUWarpgroupMapping {
     pub id: MappingId,
 }
@@ -228,7 +227,7 @@ pub struct GPUWarpgroupMapping {
     "gpu.warp",
     format = "`<` $id `>`"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GPUWarpMapping {
     pub id: MappingId,
 }
@@ -238,7 +237,7 @@ pub struct GPUWarpMapping {
     "gpu.thread",
     format = "`<` $id `>`"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GPUThreadMapping {
     pub id: MappingId,
 }
@@ -248,7 +247,7 @@ pub struct GPUThreadMapping {
     "gpu.lane",
     format = "`<` $id `>`"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GPULaneMapping {
     pub id: MappingId,
 }
@@ -258,7 +257,7 @@ pub struct GPULaneMapping {
     "gpu.mask",
     format = "`<` $mask `>`"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GPUMappingMask {
     pub mask: i64,
 }
@@ -268,7 +267,7 @@ pub struct GPUMappingMask {
     "gpu.memory_space",
     format = "$address_space"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GPUMemorySpaceMapping {
     pub address_space: AddressSpace,
 }
@@ -278,7 +277,7 @@ pub struct GPUMemorySpaceMapping {
     "gpu.select_object",
     format = "(`<` $target^ `>`)?"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SelectObject {
     pub target: Option<Attr>,
 }
@@ -298,7 +297,7 @@ pub enum CompilationTarget {
     "gpu.object",
     format = custom
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Object {
     pub target: Attr,
     pub format: CompilationTarget,

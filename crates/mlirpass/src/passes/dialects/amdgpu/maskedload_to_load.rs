@@ -11,9 +11,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Dim, NamedAttr, OpId, Str, Ty, Type, ValueId};
+use mlircontext::{Dim, Attr, Sym, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{arith, scf, vector};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::strides_and_offset;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
@@ -49,13 +50,13 @@ impl Pass for AmdgpuMaskedloadToLoad {
         "amdgpu-maskedload-to-load"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
 
 /// memref 在 fat raw buffer 地址空间里（MLIR `hasBufferAddressSpace`）
-fn in_buffer(ty: &Type<'_>) -> bool {
+fn in_buffer(ty: Ty) -> bool {
     let Some(s) = ty.shaped().filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
     s.memory_space().is_some_and(|a| a.case_of("amdgpu.address_space") == Some("fat_raw_buffer"))
 }
@@ -85,9 +86,9 @@ fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: A
 }
 
 /// `scf.if cond` 的两个块（`results` 为结果类型）；返回 if 与 then / else 块（无结果时 else 不建块）
-fn if_op(rw: &mut Rewriter<'_, '_>, cond: ValueId, results: Vec<Type<'static>>, before: OpId) -> (OpId, mlircontext::BlockId, Option<mlircontext::BlockId>) {
+fn if_op(rw: &mut Rewriter<'_, '_>, cond: ValueId, results: Vec<Ty>, before: OpId) -> (OpId, mlircontext::BlockId, Option<mlircontext::BlockId>) {
     let with_else = !results.is_empty();
-    let results_ty: Vec<Ty> = (&results).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+    let results_ty: Vec<Ty> = (&results).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
     let o = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, before);
     let regions = rw.ssa().op(o).regions().to_vec();
     let t = rw.add_block(regions[0]);
@@ -119,8 +120,8 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
             return true;
         }
         let (Some((meta, rank)), Some((static_strides, _)), Some(shape)) = (StridedMetadata::op(rw.ssa(), r.base, base_ty), strides_and_offset(base_ty), base_ty.dims()) else { return false };
-        let n = rw.ssa().interners().legacy_type(r.result).element_count().unwrap_or(1) as i64;
-        let bits = i64::from(rw.ssa().interners().legacy_type(r.result).element_type().bit_width().unwrap_or(32));
+        let n = rw.ssa().cfg().interners().legacy_type(r.result).element_count().unwrap_or(1) as i64;
+        let bits = i64::from(rw.ssa().cfg().interners().legacy_type(r.result).element_type().bit_width().unwrap_or(32));
         let m = rw.create(&meta, op);
         let res = rw.ssa().op(m).results().to_vec();
         let pick = |s: i64, v: ValueId| if s == Dim::DYNAMIC { Ofr::V(v) } else { Ofr::C(s) };
@@ -160,7 +161,7 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
         let unaligned = value(rw, unaligned);
         let cond = rw.create_at(&arith::AndI { lhs: oob, rhs: unaligned, result: Ty::I1, ..Default::default() }, at);
         let cond = value(rw, cond);
-        let (iff, t, e) = if_op(rw, cond, vec![rw.ssa().interners().legacy_type(r.result).clone()], op);
+        let (iff, t, e) = if_op(rw, cond, vec![rw.ssa().cfg().interners().legacy_type(r.result).clone()], op);
         let mut attrs = r.attrs.clone();
         attrs.push(NamedAttr { name: Str::from(String::from(NEEDS_MASK)), value: None });
         let keep = rw.create_at(&vector::MaskedLoadOp { attrs, ..r.clone() }, At::End(t));
@@ -186,7 +187,7 @@ impl<'a> Rule<'a> for FullMaskedLoad {
             return false;
         }
         let Some(cond) = full_mask(rw, r.mask) else { return false };
-        let (iff, t, e) = if_op(rw, cond, vec![rw.ssa().interners().legacy_type(r.result).clone()], op);
+        let (iff, t, e) = if_op(rw, cond, vec![rw.ssa().cfg().interners().legacy_type(r.result).clone()], op);
         let l = load(rw, r, false, At::End(t));
         yield_(rw, vec![l], t);
         yield_(rw, vec![r.pass_thru], e.expect("有结果时建了 else 块"));

@@ -18,9 +18,10 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, Dim, OpId, Shaped, ShapedKind, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Shaped};
 use mlirformat::dialects::{llvm, memref};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use crate::layout::{agg, ext, is_llvm_ptr, size_align, size_of, struct_layout, Agg, MlirDefaultLayout};
@@ -41,7 +42,7 @@ impl Pass for Sroa {
         "sroa"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut work: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>() || ssa.op(o).is::<memref::AllocaOp>()).collect();
         loop {
             let mut changed = false;
@@ -79,13 +80,13 @@ enum Index {
 /// 可拆的槽：指针、元素类型、子元素
 struct Slot {
     ptr: ValueId,
-    elem: Type<'static>,
-    subs: BTreeMap<Index, Type<'static>>,
+    elem: Ty,
+    subs: BTreeMap<Index, Ty>,
 }
 
 /// 类型的子元素（上游 `DestructurableTypeInterface::getSubelementIndexMap`）
-fn subelements(t: &Type<'_>) -> Option<BTreeMap<Index, Type<'static>>> {
-    if let Type::Shaped(s) = t {
+fn subelements(t: Ty) -> Option<BTreeMap<Index, Ty>> {
+    if let TypeData::Shaped(s) = t {
         if s.kind != ShapedKind::MemRef {
             return None;
         }
@@ -105,7 +106,7 @@ fn subelements(t: &Type<'_>) -> Option<BTreeMap<Index, Type<'static>>> {
                 c[i] = r % d;
                 r /= d;
             }
-            out.insert(Index::Coords(c), mlircontext::IntoStatic::into_static((*s.elem).clone()));
+            out.insert(Index::Coords(c), IntoStatic::into_static((*s.elem).clone()));
         }
         return Some(out);
     }
@@ -120,14 +121,14 @@ fn subelements(t: &Type<'_>) -> Option<BTreeMap<Index, Type<'static>>> {
 
 /// `getelementptr` 的常量下标（有动态下标为 `None`）
 fn gep_indices(g: &llvm::GEPOp) -> Option<Vec<i64>> {
-    let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
+    let AttrData::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
     let v: Vec<i64> = values.to_vec();
     (!v.contains(&(i64::from(i32::MIN)))).then_some(v)
 }
 
 /// `getelementptr` 相对基址的字节偏移（MLIR 缺省布局，别名层统一算）：同上游只认原始常量下标（有动态下标不算，即使值是常量），
 /// 负的不要
-fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<u64> {
+fn gep_offset(ssa: &StaticSingleAssignment<'_>, g: &llvm::GEPOp) -> Option<u64> {
     if !g.dynamic_indices.is_empty() {
         return None;
     }
@@ -177,27 +178,27 @@ struct Info {
     accessors: Vec<OpId>,
 }
 
-fn slot_of(ssa: &SsaCfg<'_>, a: OpId) -> Option<Slot> {
+fn slot_of(ssa: &StaticSingleAssignment<'_>, a: OpId) -> Option<Slot> {
     if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
         if !ssa.const_int(x.array_size).is_some_and(ApInt::is_one) {
             return None;
         }
-        let Attribute::Type(elem) = &x.elem_type else { return None };
+        let AttrData::Type(elem) = &x.elem_type else { return None };
         let subs = subelements(elem)?;
         return Some(Slot { ptr: ssa.op(a).results()[0], elem: elem.clone(), subs });
     }
     let x = ssa.op(a).get::<memref::AllocaOp>()?;
-    let subs = subelements(ssa.interners().legacy_type(x.memref))?;
-    Some(Slot { ptr: ssa.op(a).results()[0], elem: ssa.interners().legacy_type(x.memref).clone(), subs })
+    let subs = subelements(ssa.cfg().interners().legacy_type(x.memref))?;
+    Some(Slot { ptr: ssa.op(a).results()[0], elem: ssa.cfg().interners().legacy_type(x.memref).clone(), subs })
 }
 
 /// memset / memcpy 一类：写的范围一定在槽里（上游 `definitelyWritesOnlyWithinSlot`）
-fn writes_within(ssa: &SsaCfg<'_>, dst: ValueId, len: Option<u64>, ptr: ValueId, size: u64) -> bool {
+fn writes_within(ssa: &StaticSingleAssignment<'_>, dst: ValueId, len: Option<u64>, ptr: ValueId, size: u64) -> bool {
     is_llvm_ptr(ssa.value(ptr).ty()) && dst == ptr && len.is_some_and(|l| l <= size)
 }
 
 /// 内存内建的（目的，源，长度，volatile）；不是为 `None`
-fn mem_intr(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, Option<ValueId>, Option<u64>, bool)> {
+fn mem_intr(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(ValueId, Option<ValueId>, Option<u64>, bool)> {
     let op = ssa.op(o);
     let len = |v: ValueId| ssa.const_int(v).and_then(ApInt::as_u64);
     if let Some(x) = op.get::<llvm::MemsetOp>() {
@@ -216,8 +217,8 @@ fn mem_intr(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, Option<ValueId>, Opti
 }
 
 /// memref 访问的常量下标；越界或不是常量为 `None`
-fn memref_index(ssa: &SsaCfg<'_>, mem: ValueId, indices: &[ValueId]) -> Option<Index> {
-    let Type::Shaped(s) = ssa.value(mem).ty() else { return None };
+fn memref_index(ssa: &StaticSingleAssignment<'_>, mem: ValueId, indices: &[ValueId]) -> Option<Index> {
+    let TypeData::Shaped(s) = ssa.value(mem).ty() else { return None };
     let shape = s.shape.as_deref()?;
     if shape.len() != indices.len() {
         return None;
@@ -235,7 +236,7 @@ fn memref_index(ssa: &SsaCfg<'_>, mem: ValueId, indices: &[ValueId]) -> Option<I
 }
 
 /// accessor 能否改接到子槽（上游 `canRewire`）
-fn can_rewire(ssa: &SsaCfg<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>, safe: &mut Vec<Safe>) -> bool {
+fn can_rewire(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>, safe: &mut Vec<Safe>) -> bool {
     let op = ssa.op(o);
     let sub0 = || slot.subs.get(&Index::Field(0)).and_then(|t| size_of(&MlirDefaultLayout, t));
     if let Some(g) = op.get::<llvm::GEPOp>() {
@@ -307,7 +308,7 @@ fn can_rewire(ssa: &SsaCfg<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>
 }
 
 /// 对必须界内访问的指针 `slot`，使用者 `o` 的访问是否安全（上游 `ensureOnlySafeAccesses`）
-fn only_safe(ssa: &SsaCfg<'_>, o: OpId, slot: &Safe, safe: &mut Vec<Safe>) -> bool {
+fn only_safe(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Safe, safe: &mut Vec<Safe>) -> bool {
     let op = ssa.op(o);
     if let Some(l) = op.get::<llvm::LoadOp>() {
         return l.addr != slot.ptr || size_of(&MlirDefaultLayout, ssa.value(op.results()[0]).ty()).is_some_and(|a| a <= slot.size);
@@ -333,7 +334,7 @@ fn only_safe(ssa: &SsaCfg<'_>, o: OpId, slot: &Safe, safe: &mut Vec<Safe>) -> bo
 }
 
 /// 挡路的 op 能否把这些使用去掉；能时把要连带去掉的使用（结果的使用）放进 `more`（上游 `canUsesBeRemoved`）
-fn can_remove(ssa: &SsaCfg<'_>, o: OpId, blocking: &BTreeSet<usize>, more: &mut Vec<(OpId, usize)>) -> bool {
+fn can_remove(ssa: &StaticSingleAssignment<'_>, o: OpId, blocking: &BTreeSet<usize>, more: &mut Vec<(OpId, usize)>) -> bool {
     let op = ssa.op(o);
     let forward = |more: &mut Vec<(OpId, usize)>| {
         for &r in op.results() {
@@ -357,7 +358,7 @@ fn can_remove(ssa: &SsaCfg<'_>, o: OpId, blocking: &BTreeSet<usize>, more: &mut 
 }
 
 /// 从 `ptr` 出发经结果的使用能到的 op，按拓扑序（定义在前）
-fn forward_slice(ssa: &SsaCfg<'_>, ptr: ValueId) -> Vec<OpId> {
+fn forward_slice(ssa: &StaticSingleAssignment<'_>, ptr: ValueId) -> Vec<OpId> {
     let mut seen = BTreeSet::new();
     let mut stack: Vec<OpId> = ssa.value(ptr).uses().iter().map(|u| u.op).collect();
     while let Some(o) = stack.pop() {
@@ -372,7 +373,7 @@ fn forward_slice(ssa: &SsaCfg<'_>, ptr: ValueId) -> Vec<OpId> {
 }
 
 /// 按依赖排序（操作数由集合里别的 op 定义的排在它们后面），其余按程序顺序
-fn topo(ssa: &SsaCfg<'_>, ops: Vec<OpId>) -> Vec<OpId> {
+fn topo(ssa: &StaticSingleAssignment<'_>, ops: Vec<OpId>) -> Vec<OpId> {
     let set: BTreeSet<OpId> = ops.iter().copied().collect();
     let mut done = BTreeSet::new();
     let mut out = Vec::new();
@@ -395,7 +396,7 @@ fn topo(ssa: &SsaCfg<'_>, ops: Vec<OpId>) -> Vec<OpId> {
 }
 
 /// 拆槽前的分析（上游 `computeDestructuringInfo`）
-fn info(ssa: &SsaCfg<'_>, slot: &Slot) -> Option<Info> {
+fn info(ssa: &StaticSingleAssignment<'_>, slot: &Slot) -> Option<Info> {
     if ssa.value(slot.ptr).uses().is_empty() {
         return None;
     }
@@ -434,24 +435,24 @@ fn info(ssa: &SsaCfg<'_>, slot: &Slot) -> Option<Info> {
 
 // ---------------------------------------------------------------- 改写
 
-fn i32_indices(v: &[i64]) -> Attribute<'static> {
+fn i32_indices(v: &[i64]) -> Attr {
     Attribute::dense_array(32, &v[..])
 }
 
 /// 拆一个槽（上游 `destructureSlot`）：返回新的分配
-fn destructure(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, a: OpId, slot: &Slot, info: &Info) -> Vec<OpId> {
+fn destructure(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, a: OpId, slot: &Slot, info: &Info) -> Vec<OpId> {
     // 子槽：按下标顺序建在原分配之后
-    let mut subs: BTreeMap<Index, (ValueId, Type<'static>)> = BTreeMap::new();
+    let mut subs: BTreeMap<Index, (ValueId, Ty)> = BTreeMap::new();
     let mut news = Vec::new();
     let mut at = a;
     for i in &info.used {
         let Some(ty) = slot.subs.get(i).cloned() else { continue };
         let o = if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
-            let res_id = ssa.value(slot.ptr).ty_id();
-            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: Attribute::Type(ty.clone()), res: res_id, ..Default::default() }, At::After(at))
+            let res_id = ssa.value(slot.ptr).ty();
+            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: AttrData::Type(ty.clone()), res: res_id, ..Default::default() }, At::After(at))
         } else {
-            let mt = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: alloc::boxed::Box::new(ty.clone()), extras: Vec::new() }));
-            let h1 = ssa.interners().legacy_ty(&mt);
+            let mt = TypeData::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: alloc::boxed::Box::new(ty.clone()), extras: Vec::new() }));
+            let h1 = ssa.cfg().interners().legacy_ty(&mt);
             Build::new(ssa, cx.dialects()).op(&memref::AllocaOp { memref: h1, ..Default::default() }, At::After(at))
         };
         at = o;
@@ -478,9 +479,9 @@ fn destructure(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, a: OpId, slot: &Slot, info:
 }
 
 /// 去掉挡路的使用；返回要不要删这个 op（上游 `removeBlockingUses`）
-fn remove_blocking(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId) -> bool {
+fn remove_blocking(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId) -> bool {
     if let Some(d) = ssa.op(o).get::<llvm::DbgValueOp>() {
-        let ty = ssa.value(d.value).ty_id();
+        let ty = ssa.value(d.value).ty();
         let u = Build::new(ssa, cx.dialects()).value(&llvm::UndefOp { res: ty, ..Default::default() }, At::Before(o));
         ssa.op_mut(o).set_operand(0, u);
         return false;
@@ -489,7 +490,7 @@ fn remove_blocking(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 改接到子槽；返回要不要删这个 op（上游 `rewire`）
-fn rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Type<'static>)>) -> bool {
+fn rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Ty)>) -> bool {
     if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
         let (i, off) = gep_offset(ssa, &g).and_then(|off| subslot_access(slot, off)).expect("checked in can_rewire");
         let (ptr, _) = subs[&Index::Field(i)];
@@ -498,7 +499,7 @@ fn rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTr
             ptr
         } else {
             let h_res = g.res;
-            let gep = llvm::GEPOp { base: ptr, raw_constant_indices: i32_indices(&[off as i64]), elem_type: Attribute::Type(Type::int(8)), no_wrap_flags: g.no_wrap_flags.clone(), res: h_res, ..Default::default() };
+            let gep = llvm::GEPOp { base: ptr, raw_constant_indices: i32_indices(&[off as i64]), elem_type: AttrData::Type(Ty::I8), no_wrap_flags: g.no_wrap_flags.clone(), res: h_res, ..Default::default() };
             Build::new(ssa, cx.dialects()).value(&gep, At::Before(o))
         };
         ssa.value_mut(res).replace_all_uses(new);
@@ -536,7 +537,7 @@ fn rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTr
 }
 
 /// memset 按子槽切开（上游 `memsetRewire`）
-fn memset_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Type<'static>)>, len: u64) {
+fn memset_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Ty)>, len: u64) {
     let packed = matches!(agg(&slot.elem), Some(Agg::Struct { packed: true, .. }));
     let mut covered = 0u64;
     for (i, ty) in &slot.subs {
@@ -550,14 +551,14 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
         if let Some(&(ptr, _)) = subs.get(i) {
             let n = (len - covered).min(size);
             if let Some(m) = ssa.op(o).get::<llvm::MemsetOp>() {
-                let lt_id = ssa.value(m.len).ty_id();
-                let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
+                let lt_id = ssa.value(m.len).ty();
+                let lt = IntoStatic::into_static(ssa.value(m.len).ty().clone());
                 let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt_id, ..Default::default() }, At::Before(o));
                 Build::new(ssa, cx.dialects()).op(&llvm::MemsetOp { dst: ptr, len: c, ..m.clone() }, At::Before(o));
             } else if let Some(m) = ssa.op(o).get::<llvm::MemsetInlineOp>() {
                 let lt = match &m.len {
-                    Attribute::Int { ty: Some(t), .. } => t.clone(),
-                    _ => Type::int(64),
+                    AttrData::Int { ty: Some(t), .. } => t.clone(),
+                    _ => Ty::I64,
                 };
                 Build::new(ssa, cx.dialects()).op(&llvm::MemsetInlineOp { dst: ptr, len: Attribute::of_int(i128::from(n), lt), ..m.clone() }, At::Before(o));
             }
@@ -567,30 +568,30 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
 }
 
 /// memcpy / memmove 按子槽切开（只处理整个槽的复制；上游 `memcpyRewire`）
-fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Type<'static>)>, dst: ValueId, src: ValueId) {
+fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Ty)>, dst: ValueId, src: ValueId) {
     let is_dst = dst == slot.ptr;
     let other = if is_dst { src } else { dst };
-    let ptr_ty = ssa.value(slot.ptr).ty_id();
+    let ptr_ty = ssa.value(slot.ptr).ty();
     for (i, (sub, ty)) in subs {
         let Index::Field(k) = i else { continue };
-        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(&[0, i64::from(*k)]), elem_type: Attribute::Type(slot.elem.clone()), res: ptr_ty, ..Default::default() };
+        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(&[0, i64::from(*k)]), elem_type: AttrData::Type(slot.elem.clone()), res: ptr_ty, ..Default::default() };
         let p = Build::new(ssa, cx.dialects()).value(&gep, At::Before(o));
         let (d, s) = if is_dst { (*sub, p) } else { (p, *sub) };
         let n = size_of(&MlirDefaultLayout, ty).unwrap_or(0);
         if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
-            let lt_id = ssa.value(m.len).ty_id();
-            let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
+            let lt_id = ssa.value(m.len).ty();
+            let lt = IntoStatic::into_static(ssa.value(m.len).ty().clone());
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: lt_id, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemcpyOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemmoveOp>() {
-            let lt_id = ssa.value(m.len).ty_id();
-            let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
+            let lt_id = ssa.value(m.len).ty();
+            let lt = IntoStatic::into_static(ssa.value(m.len).ty().clone());
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: lt_id, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemmoveOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemcpyInlineOp>() {
             let lt = match &m.len {
-                Attribute::Int { ty: Some(t), .. } => t.clone(),
-                _ => Type::int(64),
+                AttrData::Int { ty: Some(t), .. } => t.clone(),
+                _ => Ty::I64,
             };
             Build::new(ssa, cx.dialects()).op(&llvm::MemcpyInlineOp { dst: d, src: s, len: Attribute::of_int(i128::from(n), lt), ..m.clone() }, At::Before(o));
         }

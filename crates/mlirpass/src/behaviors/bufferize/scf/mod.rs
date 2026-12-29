@@ -21,9 +21,9 @@ mod while_loop;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{OpId, RegionId, Ty, TypeData, ValueId};
 use mlirformat::dialects::scf;
-use mlirformat::Def;
+use mlircontext::Def;
 
 use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, Relation};
 use loop_arg::LoopArg;
@@ -53,7 +53,7 @@ impl<'a> Bufferize<'a> for scf::If {
     }
 
     /// 两个分支 yield 的值的缓冲区类型，不同时取全动态布局
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let Def::Result(_, j) = a.ssa().value(v).def() else { return Err(BufferizeError::from("'scf.if' 没有块参数")) };
         let ssa = a.ssa();
         let mut types = Vec::with_capacity(2);
@@ -76,7 +76,7 @@ impl<'a> Bufferize<'a> for scf::If {
             let ty = b.ssa().value(r).ty();
             types.push(if BufferAnalysis::is_tensor(ty) { b.buffer_type(r)? } else { ty.owned() });
         }
-        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().cfg().interners().legacy_ty(t)).collect();
         let new = b.rw().create(&scf::If { condition: self.condition, results: results_ty, ..Default::default() }, op);
         let (t, e) = (b.ssa().op(new).region(0), b.ssa().op(new).region(1));
         b.rw().inline_region(self.then_region, t);
@@ -177,7 +177,7 @@ impl<'a> Bufferize<'a> for scf::IndexSwitch {
     }
 
     /// 默认分支起，依次与各分支 yield 的值的缓冲区类型合并
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let Def::Result(_, j) = a.ssa().value(v).def() else { return Err(BufferizeError::from("'scf.index_switch' 没有块参数")) };
         let ssa = a.ssa();
         let yielded = |r: RegionId, stack: &mut Vec<ValueId>| {
@@ -205,7 +205,7 @@ impl<'a> Bufferize<'a> for scf::IndexSwitch {
         let t = scf::IndexSwitch {
             arg: self.arg,
             cases: self.cases.clone(),
-            results: types.iter().map(|t| b.ssa().interners().legacy_ty(t)).collect(),
+            results: types.iter().map(|t| b.ssa().cfg().interners().legacy_ty(t)).collect(),
             case_regions: alloc::vec![RegionId::default(); self.case_regions.len()],
             ..Default::default()
         };

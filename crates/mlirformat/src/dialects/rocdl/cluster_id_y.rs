@@ -1,6 +1,5 @@
+use crate::dialects::llvm::ConstantRange;
 use super::*;
-
-use mlircontext::Attr;
 
 #[mlir::op(
     "rocdl.cluster.id.y",
@@ -8,7 +7,6 @@ use mlircontext::Attr;
     traits(Pure, LLVM_Type(res))
 )]
 pub struct ClusterIdYOp {
-    #[attr(dialect = "llvm.constant_range")]
-    pub range: Option<Attr>,
+    pub range: Option<ConstantRange>,
     pub res: Ty,
 }

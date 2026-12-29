@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Performs weight stationary convolution MMA with sparse A matrix on 5th-gen tensor cores
 #[mlir::op(
     "nvvm.tcgen05.mma.ws.sp",
@@ -9,14 +7,13 @@ use mlircontext::Attr;
     traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), LLVM_PointerInAddressSpace<6>(sparse_metadata), I64(zero_col_mask))
 )]
 pub struct Tcgen05MMAWsSparseOp {
-    #[attr(dialect = "nvvm.tcgen05_mma_kind")]
-    pub kind: Attr,
+    pub kind: Tcgen05MMAKind,
     #[name = "collectorBBuffer"]
-    #[attr(dialect = "nvvm.tcgen05_mma_collectorb", default = "<B0>")]
-    pub collector_b_buffer: Option<Attr>,
+    #[attr(default = "b0")]
+    pub collector_b_buffer: Option<Tcgen05MMACollectorBBuffer>,
     #[name = "collectorOp"]
-    #[attr(dialect = "nvvm.tcgen05_mma_collectorop", default = "<DISCARD>")]
-    pub collector_op: Option<Attr>,
+    #[attr(default = "discard")]
+    pub collector_op: Option<Tcgen05MMACollectorOp>,
     #[name = "matrixD"]
     pub matrix_d: ValueId,
     #[name = "matrixA"]

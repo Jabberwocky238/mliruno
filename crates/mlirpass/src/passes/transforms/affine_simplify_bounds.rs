@@ -14,16 +14,17 @@
 //! 的规则（要用值的上下界比较），这里没做。
 
 use functable::MultiThreadExecutor;
-use mlirformat::At;
+use mlircontext::At;
 use crate::consts::IrBuild;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, OpId, Ty, ValueId};
-use mlirformat::Def;
+use mlircontext::{OpId, Ty, ValueId};
+use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap};
+use mlircontext::Def;
 use mlirformat::dialects::{affine, arith};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
@@ -55,7 +56,7 @@ impl Pass for AffineSimplifyWithBounds {
         "affine-simplify-with-bounds"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

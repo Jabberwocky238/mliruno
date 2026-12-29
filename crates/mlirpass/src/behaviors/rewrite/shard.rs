@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
 use mlirformat::dialects::shard;
 
 use crate::behaviors::region_branch::Bound;
@@ -33,11 +33,11 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// `grid_axes` 为空（没写或空数组）且结果类型同输入：结果换成输入，删掉 `op`
-fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<&Attribute<'_>>, input: ValueId, result: &Ty) -> bool {
+fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<Attr>, input: ValueId, result: &Ty) -> bool {
     if axes.and_then(Attribute::ints).is_some_and(|v| !v.is_empty()) {
         return false;
     }
-    if rw.ssa().value(input).ty_id() != *result {
+    if rw.ssa().value(input).ty() != *result {
         return false;
     }
     rw.replace(op, &[input]);
@@ -247,7 +247,7 @@ fn same_sharding(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
     }
     let ssa = rw.ssa();
     let (Some(x), Some(y)) = (ssa.value(a).defining::<shard::ShardingOp>(), ssa.value(b).defining::<shard::ShardingOp>()) else { return false };
-    let norm = |s: &Option<Attribute<'_>>| s.as_ref().and_then(Attribute::ints).unwrap_or_default();
+    let norm = |s: &Option<Attr>| s.as_ref().and_then(Attribute::ints).unwrap_or_default();
     x.grid == y.grid
         && split_axes(&x.split_axes) == split_axes(&y.split_axes)
         && norm(&x.static_halo_sizes) == norm(&y.static_halo_sizes)
@@ -257,7 +257,7 @@ fn same_sharding(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
 }
 
 /// 切分轴 `[[0], [1, 2], []]` 的文本去掉末尾的空组后比较
-fn split_axes(a: &Attribute<'_>) -> alloc::string::String {
+fn split_axes(a: Attr) -> alloc::string::String {
     let mut s = alloc::format!("{a}").replace(' ', "");
     while let Some(t) = s.strip_suffix(",[]]") {
         s = alloc::format!("{t}]");

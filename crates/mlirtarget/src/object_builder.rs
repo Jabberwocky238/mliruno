@@ -7,6 +7,7 @@
 //! - 其他 op 报错。
 
 use functable::{Executor, MultiThreadExecutor};
+use mlircontext::{AttrData, BlockId, OpId, OpRef, StaticSingleAssignment};
 use mlirformat::FixupKind;
 use alloc::format;
 use alloc::string::String;
@@ -20,9 +21,9 @@ use mlirformat::dialects::riscv;
 use mlirformat::dialects::x86;
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
-use mlirformat::{Linkage, OpRef, SsaCfg, Symbol, Target as FixupTarget};
+use mlirformat::{Linkage, Symbol, Target as FixupTarget};
 
-use crate::data::{DataTable, Global, Init};
+use crate::data::{DataTable, Global, Init, symbol_of};
 use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolKind};
 use crate::unwind::{self, CallSite, Frame, Lsda, Row, Rule};
 use crate::{Module, TargetError};
@@ -150,14 +151,15 @@ impl ObjectBuilder {
         mut place: impl FnMut(&mut Object, &str, &[u8]) -> Result<(SectionId, u64), TargetError>,
     ) -> Result<(), TargetError> {
         let ssa = input.ssa;
+        let ctx = ssa.ctx();
         let mut funcs = Vec::new();
         // 别名：（名字，指向的符号，绑定），都放好之后再定义
         let mut aliases = Vec::new();
         // 模块里的 op（嵌套的 `builtin.module` 已展开）；模块级的元数据（`llvm.module_flags` 等）不出东西
-        let ops = input.ops().into_iter().filter(|&op| match &**ssa.op(op).data().name() {
+        let ops = input.ops().into_iter().filter(|&op| match ssa.op(op).name() {
             "llvm.module_flags" | "llvm.mlir.ident" | "llvm.linker_options" => false,
             // `llvm.metadata` 节里的全局（`llvm.used`、`llvm.compiler.used`）只给 LLVM 自己看，不出东西
-            "llvm.mlir.global" => !ssa.op(op).get::<GlobalOp>().is_some_and(|g| matches!(&g.section, Some(mlircontext::Attribute::Str { lit, .. }) if &**lit == "llvm.metadata")),
+            "llvm.mlir.global" => !ssa.op(op).get::<GlobalOp>().is_some_and(|g| g.section.is_some_and(|a| matches!(ctx.attr_data(a), AttrData::Str { text, .. } if ctx.sym_str(*text) == "llvm.metadata"))),
             _ => true,
         });
         for op in ops {
@@ -170,9 +172,11 @@ impl ObjectBuilder {
             } else if let Some(g) = self.data.global(ssa, op, layout) {
                 global(g?, obj, layout, self.own_sections, self.pic);
             } else if let Some(a) = ssa.op(op).get::<AliasOp>() {
-                aliases.push((String::from(a.name()), alias_target(ssa, &a).ok_or_else(|| TargetError::new(format!("llvm.mlir.alias @{}：初值不是一个符号的地址", a.name())))?, Binding::of(a.linkage())));
+                let name = a.name(ctx);
+                let target = alias_target(ssa, &a).ok_or_else(|| TargetError::new(format!("llvm.mlir.alias @{name}：初值不是一个符号的地址")))?;
+                aliases.push((String::from(name), target, Binding::of(a.linkage(ctx))));
             } else {
-                return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op(op).data().name())));
+                return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op(op).name())));
             }
         }
         let mut frames = Vec::new();
@@ -192,7 +196,7 @@ impl ObjectBuilder {
             unwind::eh_frame(obj, layout, cf, &frames);
         }
         for (name, target, binding) in aliases {
-            if !obj.alias(&name, &target, binding) {
+            if !obj.alias(&name, target, binding) {
                 return Err(TargetError::new(format!("llvm.mlir.alias @{name}：指向的 @{target} 不在本模块里")));
             }
         }
@@ -201,14 +205,9 @@ impl ObjectBuilder {
 }
 
 /// 别名指向的符号：initializer 里返回的 `llvm.mlir.addressof`
-fn alias_target(ssa: &SsaCfg<'_>, a: &AliasOp) -> Option<String> {
+fn alias_target<'s>(ssa: &'s StaticSingleAssignment<'_>, a: &AliasOp) -> Option<&'s str> {
     let &entry = ssa.region(a.initializer).blocks().first()?;
-    ssa.block(entry).ops().find_map(|o| {
-        let x = ssa.op(o).get::<AddressOfOp>()?;
-        let mlircontext::Attribute::SymbolRef(path) = &x.global_name else { return None };
-        let s = path.last()?;
-        Some(String::from(s.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(s)))
-    })
+    ssa.block(entry).ops().find_map(|o| symbol_of(ssa.ctx(), &ssa.op(o).get::<AddressOfOp>()?))
 }
 
 /// 一批编多少个函数：每个线程这么多
@@ -230,13 +229,13 @@ fn encode(input: Module<'_, '_>, f: &FuncOp, loop_align: usize, loop_max_pad: us
         };
         relocs.push((x.insn as u64, x.len as u32, x.at as u32, x.kind, dest, x.addend));
     }
-    Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs, cfi, lsda })
+    Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(ssa.ctx()), bytes, relocs, cfi, lsda })
 }
 
 /// 函数的异常处理表（有 `aarch64.invoke` / `x86.invoke` 时）：每个调用（`bl` / `blr` / `call` / `invoke`）一个调用点，invoke 的落地点是
 /// 它的 `unwind` 块的开头（`starts` 为各 op 的偏移，`len` 为函数的字节数）
-fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Option<Lsda> {
-    let at: alloc::collections::BTreeMap<mlircontext::OpId, u64> = starts.iter().map(|&(o, k)| (o, k as u64)).collect();
+fn lsda(ssa: &StaticSingleAssignment<'_>, starts: &[(OpId, usize)], len: u64) -> Option<Lsda> {
+    let at: alloc::collections::BTreeMap<OpId, u64> = starts.iter().map(|&(o, k)| (o, k as u64)).collect();
     let mut personality = None;
     let mut sites = Vec::new();
     let mut any = false;
@@ -246,7 +245,7 @@ fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Op
         // 各目标的 invoke：落地块，与那里的落地标记（personality、是否捕获一切）
         let landing = if let Some(u) = unwind_block(&o) {
             any = true;
-            let marker = |b: mlircontext::BlockId| {
+            let marker = |b: BlockId| {
                 ssa.block(b).ops().find_map(|x| landing_pad(&ssa.op(x)))
             };
             // 展开边拆出的中间块（分配器在里面把 x0 / x1 搬进落地块的块参数）没有标记：沿它唯一的后继找到落地块的标记
@@ -277,7 +276,7 @@ fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Op
 }
 
 /// 各目标的 `invoke` 展开时去的落地块；不是 `invoke` 为 `None`
-fn unwind_block(o: &OpRef<&SsaCfg<'_>>) -> Option<mlircontext::BlockId> {
+fn unwind_block(o: &OpRef<&StaticSingleAssignment<'_>>) -> Option<BlockId> {
     #[cfg(feature = "dialect-aarch64")]
     if let Some(i) = o.get::<aarch64::Invoke>() {
         return Some(i.unwind);
@@ -294,7 +293,7 @@ fn unwind_block(o: &OpRef<&SsaCfg<'_>>) -> Option<mlircontext::BlockId> {
 }
 
 /// 各目标的落地标记：（personality，是否捕获一切）
-fn landing_pad(o: &OpRef<&SsaCfg<'_>>) -> Option<(String, bool)> {
+fn landing_pad(o: &OpRef<&StaticSingleAssignment<'_>>) -> Option<(String, bool)> {
     #[cfg(feature = "dialect-aarch64")]
     if let Some(p) = o.get::<aarch64::LandingPad>() {
         return Some((p.personality, p.catch_all));
@@ -311,7 +310,7 @@ fn landing_pad(o: &OpRef<&SsaCfg<'_>>) -> Option<(String, bool)> {
 }
 
 /// 各目标的调用指令（不含 `invoke`）
-fn is_call(o: &OpRef<&SsaCfg<'_>>) -> bool {
+fn is_call(o: &OpRef<&StaticSingleAssignment<'_>>) -> bool {
     #[cfg(feature = "dialect-aarch64")]
     if o.is::<aarch64::Bl>() || o.is::<aarch64::Blr>() {
         return true;
@@ -328,7 +327,7 @@ fn is_call(o: &OpRef<&SsaCfg<'_>>) -> bool {
 }
 
 /// 各目标的调用帧信息伪 op 换成的规则
-fn cfi_rule(o: &OpRef<&SsaCfg<'_>>) -> Option<Rule> {
+fn cfi_rule(o: &OpRef<&StaticSingleAssignment<'_>>) -> Option<Rule> {
     #[cfg(feature = "dialect-aarch64")]
     if let Some(c) = o.get::<aarch64::Cfi>() {
         return Some(match c.kind {
@@ -357,7 +356,7 @@ fn cfi_rule(o: &OpRef<&SsaCfg<'_>>) -> Option<Rule> {
 }
 
 /// 函数里的调用帧信息伪 op（按编码次序，`starts` 为各 op 的偏移）换成 FDE 的行
-fn cfi_rows(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)]) -> Vec<Row> {
+fn cfi_rows(ssa: &StaticSingleAssignment<'_>, starts: &[(OpId, usize)]) -> Vec<Row> {
     starts
         .iter()
         .filter_map(|&(op, at)| {

@@ -22,9 +22,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{arith, memref, scf};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::ViewTypes;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -53,7 +53,7 @@ impl Pass for ExpandRealloc {
         "expand-realloc"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<memref::ReallocOp>()).collect();
         for op in work {
             let Some(r) = ssa.op(op).get::<memref::ReallocOp>() else { continue };
@@ -84,13 +84,13 @@ impl Expansion<'_, '_, '_> {
 
     fn expand(&mut self, r: &memref::ReallocOp) -> Result<(), String> {
         let at = At::Before(self.op);
-        let dim0 = |t: &Type<'_>| match t.shape().and_then(|s| s.first().cloned()) {
+        let dim0 = |t: Ty| match t.shape().and_then(|s| s.first().cloned()) {
             Some(Dim::Static(n)) => Some(Some(n)),
             Some(_) => Some(None),
             None => None,
         };
         let src_ty = self.rw.ssa().value(r.source).ty();
-        let (Some(in_size), Some(out_size)) = (dim0(src_ty), dim0(self.rw.ssa().interners().legacy_type(r.result))) else {
+        let (Some(in_size), Some(out_size)) = (dim0(src_ty), dim0(self.rw.ssa().cfg().interners().legacy_type(r.result))) else {
             return Err(String::from("'memref.realloc' 的源与结果须是一维 memref"));
         };
         // 旧大小：静态的建常量，动态的取 `memref.dim`
@@ -118,7 +118,7 @@ impl Expansion<'_, '_, '_> {
             Some(n) => (Vec::new(), n),
             None => (alloc::vec![curr], i64::MIN),
         };
-        let sub_ty = ViewTypes::subview(self.rw.ssa().interners().legacy_type(r.result), &[0], &[static_size], &[1], &[static_size]).ok_or_else(|| String::from("'memref.realloc' 的结果不是恒等布局"))?;
+        let sub_ty = ViewTypes::subview(self.rw.ssa().cfg().interners().legacy_type(r.result), &[0], &[static_size], &[1], &[static_size]).ok_or_else(|| String::from("'memref.realloc' 的结果不是恒等布局"))?;
         let sub = { let o = self.rw.create_at(
             &memref::SubViewOp {
                 source: new,
@@ -126,7 +126,7 @@ impl Expansion<'_, '_, '_> {
                 static_offsets: Attribute::dense_i64(&[0]),
                 static_sizes: Attribute::dense_i64(&[static_size]),
                 static_strides: Attribute::dense_i64(&[1]),
-                result: self.rw.ssa().interners().legacy_ty(&sub_ty),
+                result: self.rw.ssa().cfg().interners().legacy_ty(&sub_ty),
                 ..Default::default()
             },
             t,

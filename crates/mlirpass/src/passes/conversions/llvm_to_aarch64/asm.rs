@@ -11,7 +11,7 @@
 use crate::behaviors::{AsmTemplate};
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Fpr, Gpr, Nzcv};
 use mlirformat::dialects::llvm;
 
@@ -54,7 +54,7 @@ impl<'a> Rule<'a> for InlineAsm {
 
     fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(AsmTemplate { src, outs, ins }) = AsmTemplate::of(r, reg_key) else { return false };
-        let Some(classes) = r.res.iter().map(|&t| Class::of(rw.ssa().interners().legacy_type(t))).collect::<Option<Vec<_>>>() else { return false };
+        let Some(classes) = r.res.iter().map(|&t| Class::of(rw.ssa().cfg().interners().legacy_type(t))).collect::<Option<Vec<_>>>() else { return false };
         // 整段编码：读不通、引用段外符号就不转换（留给"没能转换"报错）
         let Ok((code, live_in, written)) = rw.assemble_asm("aarch64", &src) else { return false };
         let mut e = Emit::new(rw, op);
@@ -78,7 +78,7 @@ impl<'a> Rule<'a> for InlineAsm {
             }
         }
         // 写：约束给的输出在前（按结果的值类），段内另外写到的寄存器、标志在后
-        let mut defs: Vec<Type<'static>> = Vec::with_capacity(outs.len() + written.len() + 1);
+        let mut defs: Vec<Ty> = Vec::with_capacity(outs.len() + written.len() + 1);
         for (&(f, n), c) in outs.iter().zip(&classes) {
             defs.push(if f { Fpr { size: c.fp_reg().unwrap_or(FpSize::Q), num: Some(n) }.into() } else { Gpr { wide: true, num: Some(n) }.into() });
         }
@@ -95,7 +95,7 @@ impl<'a> Rule<'a> for InlineAsm {
         defs.push(Nzcv.into());
         // 结果类型存驻留句柄（T45 S3b）
         let defs: Vec<mlircontext::Ty> = {
-            let itn = e.rw.ssa().interners();
+            let itn = e.rw.ssa().cfg().interners();
             defs.iter().map(|t| itn.legacy_ty(t)).collect()
         };
         let blob = aarch64::AsmBlob { code: aarch64::AsmBlob::code_attr(&code), implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };

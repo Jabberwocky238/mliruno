@@ -14,10 +14,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, IntoStatic, OpId, ShapedType, Str, Ty, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, OpId, Sym, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{llvm, vector};
 use mlirformat::dialects::llvm::LlvmType;
-use mlirformat::{OverflowFlags, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::OverflowFlags;
 
 use super::positions;
 use super::memref_to_llvm::Layout;
@@ -109,7 +111,7 @@ impl Pass for VectorToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if let Some(pre) = &self.pre {
             pre.run(cx, ssa, op, exec)?;
         }
@@ -123,8 +125,8 @@ impl Pass for VectorToLlvm {
 /// 模块里所有 `vector.print`（同 MLIR `VectorPrintOpConversion`）：标量按类型调 `printI64` / `printU64` / `printF32` /
 /// `printF64` / `printF16` / `printBF16`，再按标点调 `printNewline` 等；`str` 建私有常量全局量后调 `printString`。
 /// 用到的函数声明（与全局量）插在模块最前面，后建的在前（同 MLIR `lookupOrCreateFn`）。转不了的（向量、其它类型）原样留下
-fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmTypes) {
-    use mlirformat::At;
+fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: OpId, t: &LlvmTypes) {
+    use mlircontext::At;
     let Some(&r) = ssa.op(module).regions().first() else { return };
     let Some(&top) = ssa.region(r).blocks().first() else { return };
     let prints: Vec<OpId> = super::Split::ops_within(ssa, module, &[]).into_iter().filter(|&o| ssa.op(o).is::<vector::PrintOp>()).collect();
@@ -142,19 +144,19 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
             }
             // (函数名, 换算)：换算 0 无、1 零扩展、2 符号扩展、3 按位转 i16
             let (name, conv) = match &ty {
-                Type::Float(mlircontext::FloatKind::F32) => ("printF32", 0),
-                Type::Float(mlircontext::FloatKind::F64) => ("printF64", 0),
-                Type::Float(mlircontext::FloatKind::F16) => ("printF16", 3),
-                Type::Float(mlircontext::FloatKind::BF16) => ("printBF16", 3),
-                Type::Index => ("printU64", 0),
-                Type::Integer { signedness: mlircontext::Signedness::Unsigned, width } if *width <= 64 => ("printU64", if *width < 64 { 1 } else { 0 }),
-                Type::Integer { width, .. } if *width <= 64 => ("printI64", if *width == 1 { 1 } else if *width < 64 { 2 } else { 0 }),
+                TypeData::Float(mlircontext::FloatKind::F32) => ("printF32", 0),
+                TypeData::Float(mlircontext::FloatKind::F64) => ("printF64", 0),
+                TypeData::Float(mlircontext::FloatKind::F16) => ("printF16", 3),
+                TypeData::Float(mlircontext::FloatKind::BF16) => ("printBF16", 3),
+                Ty::INDEX => ("printU64", 0),
+                TypeData::Integer { signedness: mlircontext::Signedness::Unsigned, width } if *width <= 64 => ("printU64", if *width < 64 { 1 } else { 0 }),
+                TypeData::Integer { width, .. } if *width <= 64 => ("printI64", if *width == 1 { 1 } else if *width < 64 { 2 } else { 0 }),
                 _ => continue,
             };
             let arg_ty = match (conv, name) {
-                (3, _) => Type::int(16),
+                (3, _) => Ty::I16,
                 (_, "printF32" | "printF64") => ty.clone(),
-                _ => Type::int(64),
+                _ => Ty::I64,
             };
             declare(&mut b, t, top, name, &[arg_ty]);
             let conv_ty = t.convert(&ty);
@@ -167,35 +169,35 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
             };
             call(&mut b, name, &[v], at);
         }
-        if let Some(Attribute::Str { lit, .. }) = &x.string_literal {
+        if let Some(AttrData::Str { lit, .. }) = &x.string_literal {
             let mut bytes = unescape(lit);
             bytes.push(0);
             let gname = unique_symbol(b.ssa, top, "vector_print_str");
             let arr = mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{} x i8>", bytes.len()));
             let body: Vec<String> = bytes.iter().map(|c| alloc::format!("{c}")).collect();
             let tensor = mlirformat::Cursor::fixed_type(&alloc::format!("tensor<{}xi8>", bytes.len()));
-            let value = Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", body.join(", "))), ty: Some(tensor) };
+            let value = AttrData::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", body.join(", "))), ty: Some(tensor) };
             b.op(
                 &llvm::GlobalOp {
                     global_type: arr.clone(),
                     constant: true,
                     sym_name: gname.clone(),
-                    linkage: Attribute::Extended { ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
+                    linkage: AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
                     value: Some(value),
-                    addr_space: Some(Attribute::of_int(i128::from(0), Type::int(32))),
+                    addr_space: Some(Attribute::of_int(i128::from(0), Ty::I32)),
                     ..Default::default()
                 },
                 At::Start(top),
             );
-            let h_res = b.ssa.interners().legacy_ty(&t.ptr());
-            let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(gname)]), res: h_res, ..Default::default() }, at);
-            let h_res = b.ssa.interners().legacy_ty(&t.ptr());
+            let h_res = b.ssa.cfg().interners().legacy_ty(&t.ptr());
+            let addr = b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(alloc::vec![Str::from(gname)]), res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&t.ptr());
             let g = b.value(
                 &llvm::GEPOp {
                     base: addr,
                     dynamic_indices: Vec::new(),
                     raw_constant_indices: Attribute::dense_array(32, &[0]),
-                    elem_type: Attribute::Type(arr),
+                    elem_type: AttrData::Type(arr),
                     res: h_res,
                     ..Default::default()
                 },
@@ -205,7 +207,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
             call(&mut b, "printString", &[g], at);
         } else {
             let punct = match &x.punctuation {
-                Some(Attribute::Extended { ext, .. }) => String::from(ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').trim()),
+                Some(AttrData::Extended { ext, .. }) => String::from(ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').trim()),
                 _ => String::from("newline"),
             };
             let name = match punct.as_str() {
@@ -225,12 +227,12 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
 }
 
 /// 模块顶层已有的符号名
-fn symbol_names(ssa: &SsaCfg<'_>, top: mlircontext::BlockId) -> Vec<String> {
+fn symbol_names(ssa: &StaticSingleAssignment<'_>, top: mlircontext::BlockId) -> Vec<String> {
     ssa.block(top).ops()
         .filter_map(|o| {
             let op = ssa.op(o).data();
-            match op.prop_or_attr(ssa.interners(), "sym_name")? {
-                Attribute::Str { lit, .. } => Some(String::from(&**lit)),
+            match op.prop_or_attr(ssa.cfg().interners(), "sym_name")? {
+                AttrData::Str { lit, .. } => Some(String::from(&**lit)),
                 _ => None,
             }
         })
@@ -238,7 +240,7 @@ fn symbol_names(ssa: &SsaCfg<'_>, top: mlircontext::BlockId) -> Vec<String> {
 }
 
 /// 不与模块里已有符号重名的名字（同 MLIR `ensureSymbolNameIsUnique`：重名时加 `_0`、`_1`…）
-fn unique_symbol(ssa: &SsaCfg<'_>, top: mlircontext::BlockId, base: &str) -> String {
+fn unique_symbol(ssa: &StaticSingleAssignment<'_>, top: mlircontext::BlockId, base: &str) -> String {
     let names = symbol_names(ssa, top);
     let mut name = String::from(base);
     let mut k = 0;
@@ -250,19 +252,19 @@ fn unique_symbol(ssa: &SsaCfg<'_>, top: mlircontext::BlockId, base: &str) -> Str
 }
 
 /// 没有就在模块最前面加 `llvm.func @name(args)`（无返回值）
-fn declare(b: &mut super::Build<'_, '_>, t: &LlvmTypes, top: mlircontext::BlockId, name: &str, args: &[Type<'static>]) {
+fn declare(b: &mut super::Build<'_, '_>, t: &LlvmTypes, top: mlircontext::BlockId, name: &str, args: &[Ty]) {
     if symbol_names(b.ssa, top).iter().any(|n| n == name) {
         return;
     }
     let ty = t.func_type(args, &[]);
-    b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(String::from(name)), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, mlirformat::At::Start(top));
+    b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from(String::from(name)), ty: None }, function_type: AttrData::Type(ty), ..Default::default() }, mlircontext::At::Start(top));
 }
 
-fn call(b: &mut super::Build<'_, '_>, name: &str, args: &[ValueId], at: mlirformat::At) {
+fn call(b: &mut super::Build<'_, '_>, name: &str, args: &[ValueId], at: mlircontext::At) {
     b.op(
         &llvm::CallOp {
             callee_operands: args.to_vec(),
-            callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(String::from(name))])),
+            callee: Some(AttrData::SymbolRef(alloc::vec![Str::from(String::from(name))])),
             op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
             ..Default::default()
         },
@@ -302,8 +304,8 @@ fn unescape(s: &str) -> Vec<u8> {
 // ---------------------------------------------------------------- 小工具
 
 /// 向量类型的形状（全部维大小，可伸缩维取基数）与是否可伸缩；不是向量为 `None`
-fn vshape(ty: &Type<'_>) -> Option<(Vec<i64>, bool)> {
-    let s = VectorType::try_from(ty).ok()?.shaped();
+fn vshape(ty: Ty) -> Option<(Vec<i64>, bool)> {
+    let s = Shaped::vector(ty).ok()?.shaped();
     let mut scalable = false;
     let dims = s
         .shape
@@ -321,49 +323,49 @@ fn vshape(ty: &Type<'_>) -> Option<(Vec<i64>, bool)> {
     Some((dims, scalable))
 }
 
-fn rank(ty: &Type<'_>) -> Option<usize> {
+fn rank(ty: Ty) -> Option<usize> {
     vshape(ty).map(|(d, _)| d.len())
 }
 
 /// `DenseArray` 属性的各项
-fn dense_values(a: &Attribute<'_>) -> Vec<i64> {
+fn dense_values(a: Attr) -> Vec<i64> {
     match a {
-        Attribute::DenseArray { values, .. } => values.to_vec(),
+        AttrData::DenseArray { values, .. } => values.to_vec(),
         _ => Vec::new(),
     }
 }
 
 /// 下标常量（同 MLIR `insertOne` / `extractOne`：`index` 属性、转换后的 `index` 类型）
-fn extract_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: &Type<'static>, rank: usize, pos: i64, op: OpId) -> ValueId {
+fn extract_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, rank: usize, pos: i64, op: OpId) -> ValueId {
     if rank <= 1 {
         let c = LlvmConst::new(rw, op).index(t, pos);
-        let h_res = rw.ssa().interners().legacy_ty(&elem);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&elem);
         return Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: c, res: h_res, ..Default::default() });
     }
-    let h_res = rw.ssa().interners().legacy_ty(&elem);
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&elem);
     Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(&[pos]), res: h_res, ..Default::default() })
 }
 
-fn insert_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, into: ValueId, v: ValueId, ty: &Type<'static>, rank: usize, pos: i64, op: OpId) -> ValueId {
+fn insert_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, into: ValueId, v: ValueId, ty: Ty, rank: usize, pos: i64, op: OpId) -> ValueId {
     if rank == 1 {
         let c = LlvmConst::new(rw, op).index(t, pos);
-        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
         return Cast::make(rw, op, &llvm::InsertElementOp { vector: into, value: v, position: c, res: h_res, ..Default::default() });
     }
-    let h_res = rw.ssa().interners().legacy_ty(&ty);
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
     Cast::make(rw, op, &llvm::InsertValueOp { container: into, value: v, position: positions(&[pos]), res: h_res, ..Default::default() })
 }
 
-fn is_array(ty: &Type<'_>) -> bool {
+fn is_array(ty: Ty) -> bool {
     ty.llvm_array_len().is_some()
 }
 
 /// 标量类型的字节数与首选对齐（同 LLVM 缺省数据布局：整数、浮点按大小向上取 2 的幂；向量按整个向量的大小）
-fn pref_align(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
+fn pref_align(t: &LlvmTypes, ty: Ty) -> Option<u64> {
     let bits: u64 = match ty {
-        Type::Integer { width, .. } => u64::from(*width),
-        Type::Index => u64::from(t.index_bits()),
-        Type::Float(k) => {
+        TypeData::Integer { width, .. } => u64::from(*width),
+        Ty::INDEX => u64::from(t.index_bits()),
+        TypeData::Float(k) => {
             use mlircontext::FloatKind as F;
             match k {
                 F::BF16 | F::F16 => 16,
@@ -373,24 +375,24 @@ fn pref_align(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
                 _ => 8,
             }
         }
-        Type::Shaped(s) if VectorType::try_from(ty).is_ok() => {
+        TypeData::Shaped(s) if Shaped::vector(ty).is_ok() => {
             let (dims, _) = vshape(ty)?;
             let n: i64 = dims.iter().product();
             let eb = match &*s.elem {
-                Type::Integer { width, .. } => u64::from(*width),
+                TypeData::Integer { width, .. } => u64::from(*width),
                 e => pref_align(t, e)? * 8,
             };
             return Some(((n as u64 * eb).div_ceil(8)).next_power_of_two().max(1));
         }
-        Type::Extended(e) if e.name == "llvm.ptr" => u64::from(t.pointer_bytes() as u32) * 8,
+        TypeData::Extended(e) if e.name == "llvm.ptr" => u64::from(t.pointer_bytes() as u32) * 8,
         _ => return None,
     };
     Some(bits.div_ceil(8).next_power_of_two().max(1))
 }
 
 /// 对齐：显式给了用它，否则（同 MLIR `getVectorToLLVMAlignment`）用向量类型或 memref 元素类型的首选对齐
-fn alignment(t: &LlvmTypes, explicit: &Option<Attribute<'_>>, vty: &Type<'_>, mty: &Type<'_>, use_vector: bool) -> Option<u64> {
-    if let Some(x @ Attribute::Int { .. }) = explicit
+fn alignment(t: &LlvmTypes, explicit: &Option<Attr>, vty: Ty, mty: Ty, use_vector: bool) -> Option<u64> {
+    if let Some(x @ AttrData::Int { .. }) = explicit
         && let Some(a) = x.as_i64().and_then(|v| u64::try_from(v).ok())
         && a != 0
     {
@@ -399,7 +401,7 @@ fn alignment(t: &LlvmTypes, explicit: &Option<Attribute<'_>>, vty: &Type<'_>, mt
     if use_vector {
         return pref_align(t, vty);
     }
-    let Type::Shaped(s) = mty else { return None };
+    let TypeData::Shaped(s) = mty else { return None };
     pref_align(t, &s.elem)
 }
 
@@ -417,13 +419,13 @@ pub(super) fn element_ptr(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, mem: Val
 pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> ValueId {
     let elem = lay.elem.clone();
     let ptr = lay.ptr.clone();
-    let h_res = rw.ssa().interners().legacy_ty(&ptr);
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&ptr);
     let mut base = Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(&[1]), res: h_res, ..Default::default() });
     if lay.offset != Some(0) {
         let off = match lay.offset {
             Some(o) => LlvmConst::new(rw, op).index(t, o),
             None => {
-                let h_res = rw.ssa().interners().legacy_ty(&t.index());
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&t.index());
                 Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(&[2]), res: h_res, ..Default::default() })
             }
         };
@@ -439,16 +441,16 @@ pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout
             let s = match lay.strides[i] {
                 Some(n) => LlvmConst::new(rw, op).index(t, n),
                 None => {
-                    let h_res = rw.ssa().interners().legacy_ty(&t.index());
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&t.index());
                     Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(&[4, i as i64]), res: h_res, ..Default::default() })
                 }
             };
-            let h_res = rw.ssa().interners().legacy_ty(&t.index());
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&t.index());
             Cast::make(rw, op, &llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res: h_res, ..Default::default() })
         };
         acc = Some(match acc {
             Some(a) => {
-                let h_res = rw.ssa().interners().legacy_ty(&t.index());
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&t.index());
                 Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res: h_res, ..Default::default() })
             }
             None => term,
@@ -461,8 +463,8 @@ pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout
 }
 
 /// `getelementptr base[idx]`（元素 `elem`，结果 `res`）
-pub(super) fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: &Type<'static>, res: &Type<'static>, nw: u32, op: OpId) -> ValueId {
-    let no_wrap_flags = (nw != 0).then(|| Attribute::of_int(i128::from(i64::from(nw)), Type::int(32)));
+pub(super) fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: Ty, res: Ty, nw: u32, op: OpId) -> ValueId {
+    let no_wrap_flags = (nw != 0).then(|| Attribute::of_int(i128::from(i64::from(nw)), Ty::I32));
     Cast::make(
         rw,
         op,
@@ -470,16 +472,16 @@ pub(super) fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: 
             base,
             dynamic_indices: alloc::vec![idx],
             raw_constant_indices: Attribute::dense_array(32, &[-2147483648]),
-            elem_type: Attribute::Type(elem.clone()),
+            elem_type: AttrData::Type(elem.clone()),
             no_wrap_flags,
-            res: rw.ssa().interners().legacy_ty(&res),
+            res: rw.ssa().cfg().interners().legacy_ty(&res),
             ..Default::default()
         },
     )
 }
 
 /// memref 是否支持（同 MLIR `isMemRefTypeSupported`：最内维步长为 1，地址空间是整数）
-fn memref_layout(t: &LlvmTypes, ty: &Type<'_>) -> Option<Layout> {
+fn memref_layout(t: &LlvmTypes, ty: Ty) -> Option<Layout> {
     let lay = Layout::of(t, ty)?;
     if lay.strides.last().is_some_and(|s| *s != Some(1)) {
         return None;
@@ -493,11 +495,11 @@ struct BitCast(LlvmTypes);
 impl<'a> Rule<'a> for BitCast {
     type Root = vector::BitCastOp;
     fn rewrite(&self, r: &vector::BitCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if rank(rw.ssa().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
+        if rank(rw.ssa().cfg().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
             return false;
         }
         let arg = Cast::operand(rw, &self.0, r.source, op);
-        Cast::replace_with(rw, op, &llvm::BitcastOp { arg, res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.result))), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::BitcastOp { arg, res: rw.ssa().cfg().interners().legacy_ty(&self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result))), ..Default::default() })
     }
 }
 
@@ -508,19 +510,19 @@ impl<'a> Rule<'a> for Shuffle {
         let t = &self.0;
         let v1_ty = rw.ty_of(r.v1);
         let v2_ty = rw.ty_of(r.v2);
-        let Some(rk) = rank(rw.ssa().interners().legacy_type(r.vector)) else { return false };
-        let llvm_ty = t.convert(rw.ssa().interners().legacy_type(r.vector));
+        let Some(rk) = rank(rw.ssa().cfg().interners().legacy_type(r.vector)) else { return false };
+        let llvm_ty = t.convert(rw.ssa().cfg().interners().legacy_type(r.vector));
         let mask = dense_values(&r.mask);
         let v1 = Cast::operand(rw, t, r.v1, op);
         let v2 = Cast::operand(rw, t, r.v2, op);
         if rk <= 1 && *v1_ty == *v2_ty {
             let mask = Attribute::dense_array(32, &mask[..]);
-            let h_res = rw.ssa().interners().legacy_ty(&llvm_ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&llvm_ty);
             return Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1, v2, mask, res: h_res, ..Default::default() });
         }
         let Some(v1_dim) = vshape(v1_ty).and_then(|(d, _)| d.first().copied()) else { return false };
-        let Some(elem) = sub_type(t, rw.ssa().interners().legacy_type(r.vector), 1) else { return false };
-        let mut ins = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() });
+        let Some(elem) = sub_type(t, rw.ssa().cfg().interners().legacy_type(r.vector), 1) else { return false };
+        let mut ins = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&llvm_ty), ..Default::default() });
         for (k, &m) in mask.iter().enumerate() {
             let (src, p) = if m >= v1_dim { (v2, m - v1_dim) } else { (v1, m) };
             let e = extract_one(rw, t, src, &elem, rk, p, op);
@@ -532,7 +534,7 @@ impl<'a> Rule<'a> for Shuffle {
 }
 
 /// 下标：静态的为 `Ok(值)`，动态的为 `Err(转换后的值)`
-fn mixed_positions(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, stat: &Attribute<'_>, dynamic: &[ValueId], op: OpId) -> Vec<Result<i64, ValueId>> {
+fn mixed_positions(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, stat: Attr, dynamic: &[ValueId], op: OpId) -> Vec<Result<i64, ValueId>> {
     let dyns: Vec<ValueId> = dynamic.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
     let mut k = 0;
     dense_values(stat)
@@ -551,7 +553,7 @@ fn mixed_positions(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, stat: &Attribute<'_
 /// 下标值（同 MLIR `getAsLLVMValue`：静态的建 `i64` 常量）
 fn position_value(rw: &mut Rewriter<'_, '_>, p: Result<i64, ValueId>, op: OpId) -> ValueId {
     match p {
-        Ok(n) => LlvmConst::new(rw, op).int(&Type::int(64), n),
+        Ok(n) => LlvmConst::new(rw, op).int(Ty::I64, n),
         Err(v) => v,
     }
 }
@@ -563,7 +565,7 @@ impl<'a> Rule<'a> for Extract {
         let t = &self.0;
         let src_ty = rw.ty_of(r.source);
         let Some(src_rank) = rank(src_ty) else { return false };
-        let res_ty = t.convert(rw.ssa().interners().legacy_type(r.result));
+        let res_ty = t.convert(rw.ssa().cfg().interners().legacy_type(r.result));
         let source = Cast::operand(rw, t, r.source, op);
         let mut pos = mixed_positions(rw, t, &r.static_position, &r.dynamic_position, op);
         let aggregate = src_rank >= 2;
@@ -578,13 +580,13 @@ impl<'a> Rule<'a> for Extract {
             let Some(stat) = agg.iter().map(|p| p.ok()).collect::<Option<Vec<i64>>>() else { return false };
             let ty = if scalar { sub_type(t, src_ty, stat.len()) } else { Some(res_ty.clone()) };
             let Some(ty) = ty else { return false };
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             v = Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(&stat), res: h_res, ..Default::default() });
         }
         if scalar {
             let last = *pos.last().expect("至少一个下标");
             let p = if src_rank == 0 { index_const_typed(rw, t, 0, op) } else { position_value(rw, last, op) };
-            let h_res = rw.ssa().interners().legacy_ty(&res_ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res_ty);
             v = Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: p, res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[v]);
@@ -598,8 +600,8 @@ fn index_const_typed(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: i64, op: OpId)
 }
 
 /// 向量类型去掉前 `n` 维后转换的类型（n 维向量的嵌套数组剥 `n` 层）；剩 0 维时是元素类型
-fn sub_type(t: &LlvmTypes, vty: &Type<'_>, n: usize) -> Option<Type<'static>> {
-    let Type::Shaped(s) = vty else { return None };
+fn sub_type(t: &LlvmTypes, vty: Ty, n: usize) -> Option<Ty> {
+    let TypeData::Shaped(s) = vty else { return None };
     let shape = s.shape.as_ref()?;
     if n > shape.len() {
         return None;
@@ -609,7 +611,7 @@ fn sub_type(t: &LlvmTypes, vty: &Type<'_>, n: usize) -> Option<Type<'static>> {
     }
     let mut sub = s.clone().into_static();
     sub.shape = Some(shape[n..].iter().cloned().collect());
-    Some(t.convert(&Type::Shaped(alloc::boxed::Box::new(*sub))))
+    Some(t.convert(&TypeData::Shaped(alloc::boxed::Box::new(*sub))))
 }
 
 struct Insert(LlvmTypes);
@@ -632,19 +634,19 @@ impl<'a> Rule<'a> for Insert {
             let into = if nested {
                 let Some(stat) = agg_static.clone() else { return false };
                 let Some(ty) = sub_type(t, dest_ty, stat.len()) else { return false };
-                let h_res = rw.ssa().interners().legacy_ty(&ty);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
                 Cast::make(rw, op, &llvm::ExtractValueOp { container: dest, position: positions(&stat), res: h_res, ..Default::default() })
             } else {
                 dest
             };
             let p = if dest_rank == 0 { index_const_typed(rw, t, 0, op) } else { position_value(rw, *pos.last().expect("至少一个下标"), op) };
-            let ty = rw.ssa().value(into).ty_id();
+            let ty = rw.ssa().value(into).ty();
             src = Cast::make(rw, op, &llvm::InsertElementOp { vector: into, value, position: p, res: ty, ..Default::default() });
         }
         let mut result = src;
         if nested {
             let Some(stat) = agg_static else { return false };
-            let h_res = rw.ssa().interners().legacy_ty(&res_ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res_ty);
             result = Cast::make(rw, op, &llvm::InsertValueOp { container: dest, value: src, position: positions(&stat), res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[result]);
@@ -656,13 +658,13 @@ struct Fma(LlvmTypes);
 impl<'a> Rule<'a> for Fma {
     type Root = vector::FMAOp;
     fn rewrite(&self, r: &vector::FMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if rank(rw.ssa().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
+        if rank(rw.ssa().cfg().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
             return false;
         }
         let a = Cast::operand(rw, &self.0, r.lhs, op);
         let b = Cast::operand(rw, &self.0, r.rhs, op);
         let c = Cast::operand(rw, &self.0, r.acc, op);
-        Cast::replace_with(rw, op, &llvm::FMulAddOp { a, b, c, res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.result))), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FMulAddOp { a, b, c, res: rw.ssa().cfg().interners().legacy_ty(&self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result))), ..Default::default() })
     }
 }
 
@@ -672,9 +674,9 @@ impl<'a> Rule<'a> for ScalableInsert {
     fn rewrite(&self, r: &vector::ScalableInsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let srcvec = Cast::operand(rw, &self.0, r.value_to_store, op);
         let dstvec = Cast::operand(rw, &self.0, r.dest, op);
-        let res_id = rw.ssa().value(dstvec).ty_id();
+        let res_id = rw.ssa().value(dstvec).ty();
         let pos = match &r.pos {
-            Attribute::Int { .. } => Attribute::of_int(i128::from(r.pos.as_i64().unwrap_or(0)), Type::int(64)),
+            AttrData::Int { .. } => Attribute::of_int(i128::from(r.pos.as_i64().unwrap_or(0)), Ty::I64),
             a => a.clone(),
         };
         Cast::replace_with(rw, op, &llvm::VectorInsertOp { dstvec, srcvec, pos, res: res_id, ..Default::default() })
@@ -687,10 +689,10 @@ impl<'a> Rule<'a> for ScalableExtract {
     fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let srcvec = Cast::operand(rw, &self.0, r.source, op);
         let pos = match &r.pos {
-            Attribute::Int { .. } => Attribute::of_int(i128::from(r.pos.as_i64().unwrap_or(0)), Type::int(64)),
+            AttrData::Int { .. } => Attribute::of_int(i128::from(r.pos.as_i64().unwrap_or(0)), Ty::I64),
             a => a.clone(),
         };
-        Cast::replace_with(rw, op, &llvm::VectorExtractOp { srcvec, pos, res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.result))), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::VectorExtractOp { srcvec, pos, res: rw.ssa().cfg().interners().legacy_ty(&self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result))), ..Default::default() })
     }
 }
 
@@ -698,7 +700,7 @@ struct VScale(LlvmTypes);
 impl<'a> Rule<'a> for VScale {
     type Root = vector::VectorScaleOp;
     fn rewrite(&self, r: &vector::VectorScaleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::VScaleOp { res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.res))), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::VScaleOp { res: rw.ssa().cfg().interners().legacy_ty(&self.0.convert(rw.ssa().cfg().interners().legacy_type(r.res))), ..Default::default() })
     }
 }
 
@@ -706,7 +708,7 @@ struct Step(LlvmTypes);
 impl<'a> Rule<'a> for Step {
     type Root = vector::StepOp;
     fn rewrite(&self, r: &vector::StepOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::StepVectorOp { res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.result))), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::StepVectorOp { res: rw.ssa().cfg().interners().legacy_ty(&self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result))), ..Default::default() })
     }
 }
 
@@ -718,14 +720,14 @@ impl<'a> Rule<'a> for Broadcast {
         if rank(rw.ssa().value(r.source).ty()).is_some() {
             return false;
         }
-        let Some((dims, _)) = vshape(rw.ssa().interners().legacy_type(r.vector)) else { return false };
+        let Some((dims, _)) = vshape(rw.ssa().cfg().interners().legacy_type(r.vector)) else { return false };
         let source = Cast::operand(rw, t, r.source, op);
-        let llvm_ty = t.convert(rw.ssa().interners().legacy_type(r.vector));
-        let zero_mask = |w: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..w).map(|_| 0).collect() };
+        let llvm_ty = t.convert(rw.ssa().cfg().interners().legacy_type(r.vector));
+        let zero_mask = |w: i64| AttrData::DenseArray { ty: Ty::I32, values: (0..w).map(|_| 0).collect() };
         if dims.len() <= 1 {
-            let poison = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() });
-            let zero = LlvmConst::new(rw, op).int(&Type::int(32), 0);
-            let h_res = rw.ssa().interners().legacy_ty(&llvm_ty);
+            let poison = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&llvm_ty), ..Default::default() });
+            let zero = LlvmConst::new(rw, op).int(Ty::I32, 0);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&llvm_ty);
             let v = Cast::make(rw, op, &llvm::InsertElementOp { vector: poison, value: source, position: zero, res: h_res, ..Default::default() });
             if dims.is_empty() {
                 Cast::replace(rw, op, &[v]);
@@ -736,20 +738,20 @@ impl<'a> Rule<'a> for Broadcast {
             let s = if w == 1 {
                 v
             } else {
-                let h_res = rw.ssa().interners().legacy_ty(&llvm_ty);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&llvm_ty);
                 Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: v, v2: poison, mask: zero_mask(w), res: h_res, ..Default::default() })
             };
             Cast::replace(rw, op, &[s]);
             return true;
         }
-        let Some(row) = sub_type(t, rw.ssa().interners().legacy_type(r.vector), dims.len() - 1) else { return false };
-        let mut desc = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() });
-        let vdesc = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&row), ..Default::default() });
-        let zero = LlvmConst::new(rw, op).int(&Type::int(32), 0);
-        let h_res = rw.ssa().interners().legacy_ty(&row);
+        let Some(row) = sub_type(t, rw.ssa().cfg().interners().legacy_type(r.vector), dims.len() - 1) else { return false };
+        let mut desc = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&llvm_ty), ..Default::default() });
+        let vdesc = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&row), ..Default::default() });
+        let zero = LlvmConst::new(rw, op).int(Ty::I32, 0);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&row);
         let mut v = Cast::make(rw, op, &llvm::InsertElementOp { vector: vdesc, value: source, position: zero, res: h_res, ..Default::default() });
         let w = *dims.last().expect("至少两维");
-        let h_res = rw.ssa().interners().legacy_ty(&row);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&row);
         v = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask: zero_mask(w), res: h_res, ..Default::default() });
         let lead = &dims[..dims.len() - 1];
         let total: i64 = lead.iter().product();
@@ -760,7 +762,7 @@ impl<'a> Rule<'a> for Broadcast {
                 *p = rem % n;
                 rem /= n;
             }
-            let h_res = rw.ssa().interners().legacy_ty(&llvm_ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&llvm_ty);
             desc = Cast::make(rw, op, &llvm::InsertValueOp { container: desc, value: v, position: positions(&pos), res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[desc]);
@@ -772,21 +774,21 @@ struct Interleave(LlvmTypes);
 impl<'a> Rule<'a> for Interleave {
     type Root = vector::InterleaveOp;
     fn rewrite(&self, r: &vector::InterleaveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((dims, scalable)) = vshape(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        let Some((dims, scalable)) = vshape(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
         if dims.len() != 1 {
             return false;
         }
         let vec1 = Cast::operand(rw, &self.0, r.lhs, op);
         let vec2 = Cast::operand(rw, &self.0, r.rhs, op);
-        let res = self.0.convert(rw.ssa().interners().legacy_type(r.result));
+        let res = self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result));
         if scalable {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             return Cast::replace_with(rw, op, &llvm::VectorInterleave2Op { vec1, vec2, res: h_res, ..Default::default() });
         }
         let n = dims[0];
         let mask: Vec<i64> = (0..n / 2).flat_map(|i| [i, n / 2 + i]).collect();
-        let mask = Attribute::DenseArray { ty: Type::int(32), values: mask.into_boxed_slice() };
-        let h_res = rw.ssa().interners().legacy_ty(&res);
+        let mask = AttrData::DenseArray { ty: Ty::I32, values: mask.into_boxed_slice() };
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
         Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1: vec1, v2: vec2, mask, res: h_res, ..Default::default() })
     }
 }
@@ -796,33 +798,33 @@ impl<'a> Rule<'a> for Deinterleave {
     type Root = vector::DeinterleaveOp;
     fn rewrite(&self, r: &vector::DeinterleaveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let Some((dims, scalable)) = vshape(rw.ssa().interners().legacy_type(r.res1)) else { return false };
+        let Some((dims, scalable)) = vshape(rw.ssa().cfg().interners().legacy_type(r.res1)) else { return false };
         if dims.len() != 1 {
             return false;
         }
-        let src_ty_id = rw.ssa().value(r.source).ty_id();
+        let src_ty_id = rw.ssa().value(r.source).ty();
         let src_ty = rw.ty_of(r.source);
         let source = Cast::operand(rw, t, r.source, op);
-        let res = t.convert(rw.ssa().interners().legacy_type(r.res1));
+        let res = t.convert(rw.ssa().cfg().interners().legacy_type(r.res1));
         if scalable {
-            let Some(packed) = t.packed(&[res.clone(), t.convert(rw.ssa().interners().legacy_type(r.res2))]) else { return false };
-            let h_res = rw.ssa().interners().legacy_ty(&packed);
+            let Some(packed) = t.packed(&[res.clone(), t.convert(rw.ssa().cfg().interners().legacy_type(r.res2))]) else { return false };
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&packed);
             let i = Cast::make(rw, op, &llvm::VectorDeinterleave2Op { vec: source, res: h_res, ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             let even = Cast::make(rw, op, &llvm::ExtractValueOp { container: i, position: positions(&[0]), res: h_res, ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             let odd = Cast::make(rw, op, &llvm::ExtractValueOp { container: i, position: positions(&[1]), res: h_res, ..Default::default() });
             Cast::replace(rw, op, &[even, odd]);
             return true;
         }
         let Some((src_dims, _)) = vshape(src_ty) else { return false };
         let n = src_dims[0];
-        let mk = |odd: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..n).filter(|i| i % 2 == odd).collect() };
+        let mk = |odd: i64| AttrData::DenseArray { ty: Ty::I32, values: (0..n).filter(|i| i % 2 == odd).collect() };
         // 同 MLIR：poison 用原（未转换的）源类型；一维向量转换前后相同
         let poison = Cast::make(rw, op, &llvm::PoisonOp { res: src_ty_id, ..Default::default() });
-        let h_res = rw.ssa().interners().legacy_ty(&res);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
         let even = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: mk(0), res: h_res, ..Default::default() });
-        let h_res = rw.ssa().interners().legacy_ty(&res);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
         let odd = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: mk(1), res: h_res, ..Default::default() });
         Cast::replace(rw, op, &[even, odd]);
         true
@@ -834,16 +836,16 @@ impl<'a> Rule<'a> for FromElements {
     type Root = vector::FromElementsOp;
     fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        if rank(rw.ssa().interners().legacy_type(r.dest)).is_none_or(|n| n > 1) {
+        if rank(rw.ssa().cfg().interners().legacy_type(r.dest)).is_none_or(|n| n > 1) {
             return false;
         }
         let elems: Vec<ValueId> = r.elements.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
-        let ty = t.convert(rw.ssa().interners().legacy_type(r.dest));
-        let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+        let ty = t.convert(rw.ssa().cfg().interners().legacy_type(r.dest));
+        let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
         for (i, &e) in elems.iter().enumerate() {
             // 同 MLIR：`LLVM::ConstantOp::create(.., llvmIndexType, idx)` 是 `iN` 类型的整数属性
             let c = LlvmConst::new(rw, op).int(&t.index(), i as i64);
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: c, res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[v]);
@@ -865,8 +867,8 @@ impl<'a> Rule<'a> for ToElements {
                 continue;
             }
             let c = LlvmConst::new(rw, op).int(&t.index(), i as i64);
-            let ty = t.convert(rw.ssa().interners().legacy_type(r.elements[i]));
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let ty = t.convert(rw.ssa().cfg().interners().legacy_type(r.elements[i]));
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: source, position: c, res: h_res, ..Default::default() }));
         }
         Cast::replace(rw, op, &out);
@@ -880,37 +882,37 @@ impl<'a> Rule<'a> for TypeCast {
     fn rewrite(&self, r: &vector::TypeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
         let src_ty = rw.ssa().value(r.memref).ty();
-        let (Some(src), Some(dst)) = (Layout::of(t, src_ty), Layout::of(t, rw.ssa().interners().legacy_type(r.result))) else { return false };
+        let (Some(src), Some(dst)) = (Layout::of(t, src_ty), Layout::of(t, rw.ssa().cfg().interners().legacy_type(r.result))) else { return false };
         if src.sizes.iter().any(Option::is_none) || dst.sizes.iter().any(Option::is_none) {
             return false;
         }
         let (Some(_), Some(dst_strides)) = (contiguous_strides(&src), contiguous_strides(&dst)) else { return false };
         let Some(dst_strides) = dst_strides.into_iter().collect::<Option<Vec<i64>>>() else { return false };
         let d = Cast::operand(rw, t, r.memref, op);
-        let ty = t.convert(rw.ssa().interners().legacy_type(r.result));
-        let i64t = Type::int(64);
-        let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
-        let h_res = rw.ssa().interners().legacy_ty(&src.ptr);
+        let ty = t.convert(rw.ssa().cfg().interners().legacy_type(r.result));
+        let i64t = Ty::I64;
+        let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&src.ptr);
         let allocated = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(&[0]), res: h_res, ..Default::default() });
-        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
         v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: allocated, position: positions(&[0]), res: h_res, ..Default::default() });
-        let h_res = rw.ssa().interners().legacy_ty(&src.ptr);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&src.ptr);
         let aligned = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(&[1]), res: h_res, ..Default::default() });
-        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
         v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: aligned, position: positions(&[1]), res: h_res, ..Default::default() });
         let idx = |rw: &mut Rewriter<'_, '_>, n: i64| {
-            let value = Attribute::of_int(n as i128, Type::Index);
-            Cast::make(rw, op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_ty(&i64t), ..Default::default() })
+            let value = Attribute::of_int(n as i128, Ty::INDEX);
+            Cast::make(rw, op, &llvm::ConstantOp { value, res: rw.ssa().cfg().interners().legacy_ty(&i64t), ..Default::default() })
         };
         let zero = idx(rw, 0);
-        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
         v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: zero, position: positions(&[2]), res: h_res, ..Default::default() });
         for (i, size) in dst.sizes.iter().enumerate() {
             let s = idx(rw, size.unwrap_or(0));
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: s, position: positions(&[3, i as i64]), res: h_res, ..Default::default() });
             let st = idx(rw, dst_strides[i]);
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: st, position: positions(&[4, i as i64]), res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[v]);
@@ -943,31 +945,31 @@ impl<'a> Rule<'a> for CreateMask {
     type Root = vector::CreateMaskOp;
     fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         use mlirformat::dialects::arith;
-        let Some((dims, scalable)) = vshape(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        let Some((dims, scalable)) = vshape(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
         if dims.len() != 1 || !scalable || r.mask_dim_sizes.len() != 1 {
             return false;
         }
         let bits = if self.force_32bit { 32 } else { 64 };
         let idx_ty = Type::int(bits);
         let vty = mlirformat::Cursor::fixed_type(&alloc::format!("vector<[{}]x{idx_ty}>", dims[0]));
-        let h_res = rw.ssa().interners().legacy_ty(&vty);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&vty);
         let indices = Cast::make(rw, op, &llvm::StepVectorOp { res: h_res, ..Default::default() });
         // 同 MLIR：这条规则没有类型转换器，适配器给的是原值（`index`）
         let mut bound = r.mask_dim_sizes[0];
-        let bound_ty_id = rw.ssa().value(bound).ty_id();
+        let bound_ty_id = rw.ssa().value(bound).ty();
         let bound_ty = rw.ty_of(bound);
         if self.force_32bit {
-            let max = Cast::make(rw, op, &arith::Constant { value: Attribute::of_int(2147483647, Type::Index), result: Ty::INDEX, ..Default::default() });
+            let max = Cast::make(rw, op, &arith::Constant { value: Attribute::of_int(2147483647, Ty::INDEX), result: Ty::INDEX, ..Default::default() });
             bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: bound_ty_id, ..Default::default() });
         }
         // `getValueOrCreateCastToIndexLike`：类型不同时 `arith.index_cast`
         if *bound_ty != idx_ty {
-            let h = rw.ssa().interners().legacy_ty(&idx_ty);
+            let h = rw.ssa().cfg().interners().legacy_ty(&idx_ty);
             bound = Cast::make(rw, op, &arith::IndexCast { input: bound, out: h, ..Default::default() });
         }
-        let bounds = Cast::make(rw, op, &vector::BroadcastOp { source: bound, vector: rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
+        let bounds = Cast::make(rw, op, &vector::BroadcastOp { source: bound, vector: rw.ssa().cfg().interners().legacy_ty(&vty), ..Default::default() });
         let i1v = mlirformat::Cursor::fixed_type(&alloc::format!("vector<[{}]xi1>", dims[0]));
-        let h = rw.ssa().interners().legacy_ty(&i1v);
+        let h = rw.ssa().cfg().interners().legacy_ty(&i1v);
         Cast::replace_with(rw, op, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: indices, rhs: bounds, result: h, ..Default::default() })
     }
 }
@@ -977,20 +979,20 @@ impl<'a> Rule<'a> for Load {
     type Root = vector::LoadOp;
     fn rewrite(&self, r: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        if rank(rw.ssa().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
+        if rank(rw.ssa().cfg().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
             return false;
         }
         let mty = rw.ssa().value(r.base).ty();
-        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
+        let Some(align) = alignment(t, &r.alignment, rw.ssa().cfg().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
         let Some(lay) = Layout::of(t, mty) else { return false };
         let nw = if self.1.enable_gep_inbounds_nuw { 7 } else { 0 };
-        let vty = t.convert(rw.ssa().interners().legacy_type(r.result));
+        let vty = t.convert(rw.ssa().cfg().interners().legacy_type(r.result));
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let p = strided_ptr(rw, t, &lay, base, &idx, nw, op);
-        let nontemporal = matches!(r.nontemporal, Some(Attribute::Bool(true)));
-        let h_res = rw.ssa().interners().legacy_ty(&vty);
-        Cast::replace_with(rw, op, &llvm::LoadOp { addr: p, alignment: Some(Attribute::of_int(i128::from(align as i64), Type::int(64))), nontemporal, res: h_res, ..Default::default() })
+        let nontemporal = matches!(r.nontemporal, Some(AttrData::Bool(true)));
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&vty);
+        Cast::replace_with(rw, op, &llvm::LoadOp { addr: p, alignment: Some(Attribute::of_int(i128::from(align as i64), Ty::I64)), nontemporal, res: h_res, ..Default::default() })
     }
 }
 
@@ -1011,8 +1013,8 @@ impl<'a> Rule<'a> for Store {
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let p = strided_ptr(rw, t, &lay, base, &idx, nw, op);
-        let nontemporal = matches!(r.nontemporal, Some(Attribute::Bool(true)));
-        rw.create(&llvm::StoreOp { value, addr: p, alignment: Some(Attribute::of_int(i128::from(align as i64), Type::int(64))), nontemporal, ..Default::default() }, op);
+        let nontemporal = matches!(r.nontemporal, Some(AttrData::Bool(true)));
+        rw.create(&llvm::StoreOp { value, addr: p, alignment: Some(Attribute::of_int(i128::from(align as i64), Ty::I64)), nontemporal, ..Default::default() }, op);
         rw.replace(op, &[]);
         true
     }
@@ -1023,20 +1025,20 @@ impl<'a> Rule<'a> for MaskedLoad {
     type Root = vector::MaskedLoadOp;
     fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        if rank(rw.ssa().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
+        if rank(rw.ssa().cfg().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
             return false;
         }
         let mty = rw.ssa().value(r.base).ty();
-        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
+        let Some(align) = alignment(t, &r.alignment, rw.ssa().cfg().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
         let Some(lay) = Layout::of(t, mty) else { return false };
-        let vty = t.convert(rw.ssa().interners().legacy_type(r.result));
+        let vty = t.convert(rw.ssa().cfg().interners().legacy_type(r.result));
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let mask = Cast::operand(rw, t, r.mask, op);
         let pass = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
-        let h_res = rw.ssa().interners().legacy_ty(&vty);
-        Cast::replace_with(rw, op, &llvm::MaskedLoadOp { data: p, mask, pass_thru: alloc::vec![pass], alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), res: h_res, ..Default::default() })
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&vty);
+        Cast::replace_with(rw, op, &llvm::MaskedLoadOp { data: p, mask, pass_thru: alloc::vec![pass], alignment: Attribute::of_int(i128::from(align as i64), Ty::I32), res: h_res, ..Default::default() })
     }
 }
 
@@ -1057,14 +1059,14 @@ impl<'a> Rule<'a> for MaskedStore {
         let mask = Cast::operand(rw, t, r.mask, op);
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
-        rw.create(&llvm::MaskedStoreOp { value, data: p, mask, alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), ..Default::default() }, op);
+        rw.create(&llvm::MaskedStoreOp { value, data: p, mask, alignment: Attribute::of_int(i128::from(align as i64), Ty::I32), ..Default::default() }, op);
         rw.replace(op, &[]);
         true
     }
 }
 
 /// `ptr + index 向量` 的指针向量（同 MLIR `getIndexedPtrs`）
-fn indexed_ptrs(rw: &mut Rewriter<'_, '_>, lay: &Layout, base: ValueId, index: ValueId, vty: &Type<'_>, op: OpId) -> Option<ValueId> {
+fn indexed_ptrs(rw: &mut Rewriter<'_, '_>, lay: &Layout, base: ValueId, index: ValueId, vty: Ty, op: OpId) -> Option<ValueId> {
     let (dims, scalable) = vshape(vty)?;
     if dims.len() != 1 {
         return None;
@@ -1081,21 +1083,21 @@ impl<'a> Rule<'a> for Gather {
         let t = &self.0;
         let mty = rw.ssa().value(r.base).ty();
         let Some(lay) = memref_layout(t, mty) else { return false };
-        if rank(rw.ssa().interners().legacy_type(r.result)) != Some(1) {
+        if rank(rw.ssa().cfg().interners().legacy_type(r.result)) != Some(1) {
             return false;
         }
-        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
+        let Some(align) = alignment(t, &r.alignment, rw.ssa().cfg().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
         let base = Cast::operand(rw, t, r.base, op);
         let offs: Vec<ValueId> = r.offsets.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let indices = Cast::operand(rw, t, r.indices, op);
         let mask = Cast::operand(rw, t, r.mask, op);
         let pass = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &offs, 0, op);
-        let res_ty = rw.ssa().interners().legacy_type(r.result).clone();
+        let res_ty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, &res_ty, op) else { return false };
-        let gathered = t.convert(rw.ssa().interners().legacy_type(r.result));
-        let h_res = rw.ssa().interners().legacy_ty(&gathered);
-        Cast::replace_with(rw, op, &llvm::MaskedGatherOp { ptrs, mask, pass_thru: alloc::vec![pass], alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), res: h_res, ..Default::default() })
+        let gathered = t.convert(rw.ssa().cfg().interners().legacy_type(r.result));
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&gathered);
+        Cast::replace_with(rw, op, &llvm::MaskedGatherOp { ptrs, mask, pass_thru: alloc::vec![pass], alignment: Attribute::of_int(i128::from(align as i64), Ty::I32), res: h_res, ..Default::default() })
     }
 }
 
@@ -1118,14 +1120,14 @@ impl<'a> Rule<'a> for Scatter {
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let p = strided_ptr(rw, t, &lay, base, &offs, 0, op);
         let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, vty, op) else { return false };
-        rw.create(&llvm::MaskedScatterOp { value, ptrs, mask, alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), ..Default::default() }, op);
+        rw.create(&llvm::MaskedScatterOp { value, ptrs, mask, alignment: Attribute::of_int(i128::from(align as i64), Ty::I32), ..Default::default() }, op);
         rw.replace(op, &[]);
         true
     }
 }
 
 /// 参数属性 `[{llvm.align = N : i64}, {}, {}]`（同 MLIR 的 `masked_expandload` / `masked_compressstore` 构造器：对齐挂在指针参数上）
-fn ptr_align_attrs(align: i64, ptr_pos: usize, n: usize) -> Option<Attribute<'static>> {
+fn ptr_align_attrs(align: i64, ptr_pos: usize, n: usize) -> Option<Attr> {
     // 对齐缺省就是 1，不写（同 MLIR `getLLVMAlignParamForCompressExpand`）
     if align == 1 {
         return None;
@@ -1133,13 +1135,13 @@ fn ptr_align_attrs(align: i64, ptr_pos: usize, n: usize) -> Option<Attribute<'st
     let dicts = (0..n)
         .map(|i| {
             if i == ptr_pos {
-                Attribute::Dict(alloc::vec![mlircontext::NamedAttr { name: Str::from("llvm.align"), value: Some(Attribute::of_int(i128::from(align), Type::int(64))) }])
+                AttrData::Dict(alloc::vec![NamedAttr { name: Str::from("llvm.align"), value: Some(Attribute::of_int(i128::from(align), Ty::I64)) }])
             } else {
-                Attribute::Dict(Vec::new())
+                AttrData::Dict(Vec::new())
             }
         })
         .collect();
-    Some(Attribute::Array(dicts))
+    Some(AttrData::Array(dicts))
 }
 
 struct ExpandLoad(LlvmTypes);
@@ -1149,14 +1151,14 @@ impl<'a> Rule<'a> for ExpandLoad {
         let t = &self.0;
         let mty = rw.ssa().value(r.base).ty();
         let Some(lay) = Layout::of(t, mty) else { return false };
-        let vty = t.convert(rw.ssa().interners().legacy_type(r.result));
+        let vty = t.convert(rw.ssa().cfg().interners().legacy_type(r.result));
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let mask = Cast::operand(rw, t, r.mask, op);
         let passthru = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
         let align = explicit_align(&r.alignment).unwrap_or(1);
-        let h_res = rw.ssa().interners().legacy_ty(&vty);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&vty);
         Cast::replace_with(rw, op, &llvm::MaskedExpandLoadOp { ptr: p, mask, passthru, arg_attrs: ptr_align_attrs(align, 0, 3), res: h_res, ..Default::default() })
     }
 }
@@ -1180,9 +1182,9 @@ impl<'a> Rule<'a> for CompressStore {
     }
 }
 
-fn explicit_align(a: &Option<Attribute<'_>>) -> Option<i64> {
+fn explicit_align(a: &Option<Attr>) -> Option<i64> {
     match a {
-        Some(a @ Attribute::Int { .. }) => a.as_i64(),
+        Some(a @ AttrData::Int { .. }) => a.as_i64(),
         _ => None,
     }
 }
@@ -1190,39 +1192,39 @@ fn explicit_align(a: &Option<Attribute<'_>>) -> Option<i64> {
 // ---------------------------------------------------------------- 归约
 
 /// `#vector.kind<add>` 的名字
-fn kind_name(a: &Attribute<'_>) -> String {
+fn kind_name(a: Attr) -> String {
     match a {
-        Attribute::Extended { ext, .. } => String::from(ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').trim()),
+        AttrData::Extended { ext, .. } => String::from(ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').trim()),
         _ => String::new(),
     }
 }
 
 /// 快速数学标志转成 llvm 的（规范顺序由 `rename_flags` 定），`reassoc` 为真时再加上 `reassoc`
-fn fmf(a: &Option<Attribute<'_>>, reassoc: bool) -> Option<Attribute<'static>> {
+fn fmf(a: &Option<Attr>, reassoc: bool) -> Option<Attr> {
     if !reassoc {
         return rename_flags(a, "llvm.fastmath");
     }
     let body = match a {
-        Some(Attribute::Extended { ext, .. }) => ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').to_owned(),
+        Some(AttrData::Extended { ext, .. }) => ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').to_owned(),
         _ => String::new(),
     };
-    let with = Attribute::Extended {
-        ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("arith.fastmath"), body: Some(Str::from(alloc::format!("<{body},reassoc>"))), params: Vec::new() }),
+    let with = AttrData::Extended {
+        ext: alloc::boxed::Box::new(Extended { name: Str::from("arith.fastmath"), body: Some(Str::from(alloc::format!("<{body},reassoc>"))), params: Vec::new() }),
         ty: None,
     };
     rename_flags(&Some(with), "llvm.fastmath")
 }
 
 /// 安静 NaN（正 / 负）的位模式
-fn qnan(ty: &Type<'_>, neg: bool) -> &'static str {
+fn qnan(ty: Ty, neg: bool) -> &'static str {
     use mlircontext::FloatKind as F;
     match (ty, neg) {
-        (Type::Float(F::F16), false) => "0x7E00",
-        (Type::Float(F::F16), true) => "0xFE00",
-        (Type::Float(F::BF16), false) => "0x7FC0",
-        (Type::Float(F::BF16), true) => "0xFFC0",
-        (Type::Float(F::F64), false) => "0x7FF8000000000000",
-        (Type::Float(F::F64), true) => "0xFFF8000000000000",
+        (TypeData::Float(F::F16), false) => "0x7E00",
+        (TypeData::Float(F::F16), true) => "0xFE00",
+        (TypeData::Float(F::BF16), false) => "0x7FC0",
+        (TypeData::Float(F::BF16), true) => "0xFFC0",
+        (TypeData::Float(F::F64), false) => "0x7FF8000000000000",
+        (TypeData::Float(F::F64), true) => "0xFFF8000000000000",
         (_, false) => "0x7FC00000",
         (_, true) => "0xFFC00000",
     }
@@ -1243,9 +1245,9 @@ enum Neutral {
     FpMax,
 }
 
-fn neutral(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, n: Neutral, op: OpId) -> ValueId {
+fn neutral(rw: &mut Rewriter<'_, '_>, ty: Ty, n: Neutral, op: OpId) -> ValueId {
     let bits = match ty {
-        Type::Integer { width, .. } => *width,
+        TypeData::Integer { width, .. } => *width,
         _ => ty.bit_width().unwrap_or(32),
     };
     let int = |rw: &mut Rewriter<'_, '_>, v: i128| int_const_wide(rw, ty, v, op);
@@ -1263,9 +1265,9 @@ fn neutral(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, n: Neutral, op: OpId) 
     }
 }
 
-fn int_const_wide(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, v: i128, op: OpId) -> ValueId {
+fn int_const_wide(rw: &mut Rewriter<'_, '_>, ty: Ty, v: i128, op: OpId) -> ValueId {
     let value = Attribute::of_int(v as i128, ty.clone());
-    Cast::make(rw, op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
+    Cast::make(rw, op, &llvm::ConstantOp { value, res: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
 }
 
 struct Reduction(LlvmTypes, bool);
@@ -1275,10 +1277,10 @@ impl<'a> Rule<'a> for Reduction {
         use llvm::ICmpPredicate as P;
         let t = &self.0;
         let kind = kind_name(&r.kind);
-        let res = t.convert(rw.ssa().interners().legacy_type(r.dest));
+        let res = t.convert(rw.ssa().cfg().interners().legacy_type(r.dest));
         let v = Cast::operand(rw, t, r.vector, op);
         let acc = r.acc.first().map(|&a| Cast::operand(rw, t, a, op));
-        if rw.ssa().interners().legacy_type(r.dest).int_width().is_some() {
+        if rw.ssa().cfg().interners().legacy_type(r.dest).int_width().is_some() {
             let arith = |rw: &mut Rewriter<'_, '_>, red: ValueId, mk: &dyn Fn(&mut Rewriter<'_, '_>, ValueId, ValueId) -> ValueId| match acc {
                 Some(a) => mk(rw, a, red),
                 None => red,
@@ -1286,7 +1288,7 @@ impl<'a> Rule<'a> for Reduction {
             let cmp = |rw: &mut Rewriter<'_, '_>, red: ValueId, p: P| match acc {
                 Some(a) => {
                     let c = Cast::make(rw, op, &llvm::ICmpOp { lhs: a, rhs: red, predicate: p, res: mlircontext::Ty::I1, ..Default::default() });
-                    let h_res = rw.ssa().interners().legacy_ty(&res);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                     Cast::make(rw, op, &llvm::SelectOp { condition: c, true_value: a, false_value: red, res: h_res, ..Default::default() })
                 }
                 None => red,
@@ -1294,53 +1296,53 @@ impl<'a> Rule<'a> for Reduction {
             let rt = res.clone();
             let out = match kind.as_str() {
                 "add" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceAddOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
                 "mul" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceMulOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::MulOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
                 "minui" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceUMinOp { in_: v, res: h_res, ..Default::default() });
                     cmp(rw, red, P::Ule)
                 }
                 "minsi" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceSMinOp { in_: v, res: h_res, ..Default::default() });
                     cmp(rw, red, P::Sle)
                 }
                 "maxui" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceUMaxOp { in_: v, res: h_res, ..Default::default() });
                     cmp(rw, red, P::Uge)
                 }
                 "maxsi" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceSMaxOp { in_: v, res: h_res, ..Default::default() });
                     cmp(rw, red, P::Sge)
                 }
                 "and" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceAndOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AndOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
                 "or" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceOrOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::OrOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
                 "xor" => {
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     let red = Cast::make(rw, op, &llvm::VectorReduceXorOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rw.ssa().interners().legacy_ty(&rt);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&rt);
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::XOrOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
                 _ => return false,
@@ -1348,38 +1350,38 @@ impl<'a> Rule<'a> for Reduction {
             Cast::replace(rw, op, &[out]);
             return true;
         }
-        if !matches!(rw.ssa().interners().legacy_type(r.dest), Type::Float(_)) {
+        if !matches!(rw.ssa().cfg().interners().legacy_type(r.dest), TypeData::Float(_)) {
             return false;
         }
         let fm = fmf(&r.fastmath, self.1);
         let out = match kind.as_str() {
             "add" => {
                 let start = acc.unwrap_or_else(|| neutral(rw, &res, Neutral::Zero, op));
-                let h_res = rw.ssa().interners().legacy_ty(&res);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                 Cast::make(rw, op, &llvm::VectorReduceFAddOp { start_value: start, input: v, fastmath_flags: fm, res: h_res, ..Default::default() })
             }
             "mul" => {
                 let start = acc.unwrap_or_else(|| neutral(rw, &res, Neutral::FpOne, op));
-                let h_res = rw.ssa().interners().legacy_ty(&res);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                 Cast::make(rw, op, &llvm::VectorReduceFMulOp { start_value: start, input: v, fastmath_flags: fm, res: h_res, ..Default::default() })
             }
             "minimumf" => {
-                let h_res = rw.ssa().interners().legacy_ty(&res);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                 let red = Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
                 fp_cmp_acc(rw, &kind, red, acc, &res, op)
             }
             "maximumf" => {
-                let h_res = rw.ssa().interners().legacy_ty(&res);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                 let red = Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
                 fp_cmp_acc(rw, &kind, red, acc, &res, op)
             }
             "minnumf" => {
-                let h_res = rw.ssa().interners().legacy_ty(&res);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                 let red = Cast::make(rw, op, &llvm::VectorReduceFMinOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
                 fp_cmp_acc(rw, &kind, red, acc, &res, op)
             }
             "maxnumf" => {
-                let h_res = rw.ssa().interners().legacy_ty(&res);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                 let red = Cast::make(rw, op, &llvm::VectorReduceFMaxOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
                 fp_cmp_acc(rw, &kind, red, acc, &res, op)
             }
@@ -1391,24 +1393,24 @@ impl<'a> Rule<'a> for Reduction {
 }
 
 /// 有累加值时与归约结果再比一次（同 MLIR `VectorToScalarMapper`：maximum / minimum / maxnum / minnum，不带快速数学标志）
-fn fp_cmp_acc(rw: &mut Rewriter<'_, '_>, kind: &str, red: ValueId, acc: Option<ValueId>, res: &Type<'static>, op: OpId) -> ValueId {
+fn fp_cmp_acc(rw: &mut Rewriter<'_, '_>, kind: &str, red: ValueId, acc: Option<ValueId>, res: Ty, op: OpId) -> ValueId {
     let Some(a) = acc else { return red };
     let res = res.clone();
     match kind {
         "minimumf" => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::MinimumOp { a: red, b: a, res: h_res, ..Default::default() })
         }
         "maximumf" => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::MaximumOp { a: red, b: a, res: h_res, ..Default::default() })
         }
         "minnumf" => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::MinNumOp { a: red, b: a, res: h_res, ..Default::default() })
         }
         _ => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::MaxNumOp { a: red, b: a, res: h_res, ..Default::default() })
         }
     }
@@ -1424,19 +1426,19 @@ impl<'a> Rule<'a> for MaskedReduction {
         let Some(inner) = rw.ssa().block(blk).ops().next() else { return false };
         let Some(red) = rw.ssa().op(inner).get::<vector::ReductionOp>() else { return false };
         let kind = kind_name(&red.kind);
-        let res = t.convert(rw.ssa().interners().legacy_type(red.dest));
+        let res = t.convert(rw.ssa().cfg().interners().legacy_type(red.dest));
         // 同 MLIR：用被包的 op 原来的操作数（不经适配器）
         let v = red.vector;
         let acc = red.acc.first().copied();
         let mask = r.mask;
-        let vty_id = rw.ssa().value(v).ty_id();
+        let vty_id = rw.ssa().value(v).ty();
         let vty = rw.ssa().value(v).ty().clone().into_static();
-        let int = rw.ssa().interners().legacy_type(red.dest).int_width().is_some();
+        let int = rw.ssa().cfg().interners().legacy_type(red.dest).int_width().is_some();
         let fm = fmf(&red.fastmath, false);
         let out = match kind.as_str() {
             "maximumf" | "minimumf" => {
                 // 被掩掉的位置换成中性值：maximum 用最小的负数（-次正规最小值），minimum 用最大的有限值；写法同上游打印（6 位有效数字）
-                let lit = match (kind.as_str(), rw.ssa().interners().legacy_type(red.dest).bit_width().unwrap_or(32)) {
+                let lit = match (kind.as_str(), rw.ssa().cfg().interners().legacy_type(red.dest).bit_width().unwrap_or(32)) {
                     ("maximumf", 64) => "-4.940660e-324",
                     ("maximumf", 16) => "-5.960460e-08",
                     ("maximumf", _) => "-1.401300e-45",
@@ -1444,14 +1446,14 @@ impl<'a> Rule<'a> for MaskedReduction {
                     (_, 16) => "6.550400e+04",
                     _ => "3.40282347E+38",
                 };
-                let value = Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{lit}>")), ty: Some(vty.clone()) };
+                let value = AttrData::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{lit}>")), ty: Some(vty.clone()) };
                 let n = Cast::make(rw, op, &llvm::ConstantOp { value, res: vty_id, ..Default::default() });
                 let sel = Cast::make(rw, op, &llvm::SelectOp { condition: mask, true_value: v, false_value: n, res: vty_id, ..Default::default() });
                 let red_v = if kind == "maximumf" {
-                    let h_res = rw.ssa().interners().legacy_ty(&res);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                     Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: sel, fastmath_flags: fm, res: h_res, ..Default::default() })
                 } else {
-                    let h_res = rw.ssa().interners().legacy_ty(&res);
+                    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
                     Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: sel, fastmath_flags: fm, res: h_res, ..Default::default() })
                 };
                 fp_cmp_acc(rw, &kind, red_v, acc, &res, op)
@@ -1477,7 +1479,7 @@ impl<'a> Rule<'a> for MaskedReduction {
                 };
                 // 向量长度（同 MLIR `createVectorLengthValue`）
                 let Some((dims, scalable)) = vshape(&vty) else { return false };
-                let mut evl = LlvmConst::new(rw, op).int(&Type::int(32), dims[0]);
+                let mut evl = LlvmConst::new(rw, op).int(Ty::I32, dims[0]);
                 if scalable {
                     use mlirformat::dialects::arith;
                     let vs = Cast::make(rw, op, &vector::VectorScaleOp { res: Ty::INDEX, ..Default::default() });
@@ -1495,58 +1497,58 @@ impl<'a> Rule<'a> for MaskedReduction {
 
 /// 按归约种类建 `llvm.intr.vp.reduce.*`
 #[allow(clippy::too_many_arguments)]
-fn vp_reduce(rw: &mut Rewriter<'_, '_>, kind: &str, int: bool, s: ValueId, val: ValueId, mask: ValueId, evl: ValueId, res: Type<'static>, op: OpId) -> ValueId {
+fn vp_reduce(rw: &mut Rewriter<'_, '_>, kind: &str, int: bool, s: ValueId, val: ValueId, mask: ValueId, evl: ValueId, res: Ty, op: OpId) -> ValueId {
     match (kind, int) {
         ("add", true) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceAddOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("add", false) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceFAddOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("mul", true) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceMulOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("mul", false) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceFMulOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("minui", _) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceUMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("minsi", _) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceSMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("maxui", _) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceUMaxOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("maxsi", _) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceSMaxOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("and", _) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceAndOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("or", _) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceOrOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("xor", _) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceXorOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         ("minnumf", _) => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceFMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
         _ => {
-            let h_res = rw.ssa().interners().legacy_ty(&res);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
             Cast::make(rw, op, &llvm::VPReduceFMaxOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
     }

@@ -25,7 +25,8 @@ fn dialects() -> Dialects {
 /// custom 读入再打印不变；返回通用格式
 fn round_trip(text: &str) -> String {
     let ds = dialects();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, text, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), text);

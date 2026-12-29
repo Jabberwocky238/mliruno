@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::dialects::llvm::LlvmPtr;
+
 use mlircontext::Attr;
 
 #[mlir::op(
@@ -8,7 +10,7 @@ use mlircontext::Attr;
     traits(LLVM_PointerInAddressSpace<3>(ptr), LLVM_Type(res), Reads(ptr))
 )]
 pub struct DsReadTr4B64Op {
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub ptr: ValueId,
     pub alias_scopes: Option<Attr>,
     pub noalias_scopes: Option<Attr>,

@@ -10,9 +10,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, Const, FunctionType, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, func, tensor};
-use mlirformat::{At, SsaCfg, SymbolVisibility};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::SymbolVisibility;
 
 use crate::behaviors::Folded;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -37,7 +39,7 @@ impl Pass for ScalarizeSingleElementTensorReturn {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut a = Analysis::new(ssa, op);
         let funcs = a.funcs.clone();
         for &f in &funcs {
@@ -67,7 +69,7 @@ struct Analysis {
     /// 模块顶层的函数
     funcs: Vec<OpId>,
     /// 候选：（张量类型, 各 `func.return`）
-    candidates: BTreeMap<OpId, (Type<'static>, Vec<OpId>)>,
+    candidates: BTreeMap<OpId, (Ty, Vec<OpId>)>,
     calls: BTreeMap<OpId, Vec<OpId>>,
     states: BTreeMap<OpId, State>,
     /// 先能改的在前
@@ -79,7 +81,7 @@ fn is_public(f: &func::FuncOp) -> bool {
 }
 
 impl Analysis {
-    fn new(ssa: &SsaCfg<'_>, module: OpId) -> Self {
+    fn new(ssa: &StaticSingleAssignment<'_>, module: OpId) -> Self {
         let mut funcs = Vec::new();
         for &r in ssa.op(module).regions() {
             for &b in ssa.region(r).blocks() {
@@ -96,20 +98,20 @@ impl Analysis {
     }
 
     /// 引用符号 `name` 的 op（上游 `SymbolUserMap::getUsers`）
-    fn users(&self, ssa: &SsaCfg<'_>, name: &str) -> Vec<OpId> {
-        let refers = |a: &Attribute<'_>| matches!(a, Attribute::SymbolRef(p) if p.len() == 1 && &*p[0] == name);
+    fn users(&self, ssa: &StaticSingleAssignment<'_>, name: &str) -> Vec<OpId> {
+        let refers = |a: Attr| matches!(a, AttrData::SymbolRef(p) if p.len() == 1 && &*p[0] == name);
         ssa.op(self.module)
             .preorder()
             .into_iter()
             .filter(|&o| o != self.module)
             .filter(|&o| {
                 let d = ssa.op(o).data();
-                d.attr_list(ssa.interners()).chain(d.prop_list(ssa.interners())).any(|(_, v)| refers(v))
+                d.attr_list(ssa.cfg().interners()).chain(d.prop_list(ssa.cfg().interners())).any(|(_, v)| refers(v))
             })
             .collect()
     }
 
-    fn state(&mut self, ssa: &SsaCfg<'_>, f: OpId) -> State {
+    fn state(&mut self, ssa: &StaticSingleAssignment<'_>, f: OpId) -> State {
         if let Some(&s) = self.states.get(&f) {
             return if s == State::Visiting { State::Blocked } else { s };
         }
@@ -144,7 +146,7 @@ impl Analysis {
 }
 
 /// 候选函数的（张量类型, 各 `func.return`）
-fn candidate(ssa: &SsaCfg<'_>, f: OpId) -> Option<(Type<'static>, Vec<OpId>)> {
+fn candidate(ssa: &StaticSingleAssignment<'_>, f: OpId) -> Option<(Ty, Vec<OpId>)> {
     let fo = ssa.op(f).get::<func::FuncOp>()?;
     let blocks = ssa.region(fo.body).blocks().to_vec();
     if blocks.is_empty() || is_public(&fo) {
@@ -153,7 +155,7 @@ fn candidate(ssa: &SsaCfg<'_>, f: OpId) -> Option<(Type<'static>, Vec<OpId>)> {
     let ft = fo.function_type.function()?;
     let [ty] = &ft.results[..] else { return None };
     let shape = ty.dims()?;
-    if !matches!(ty, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor) || shape.iter().any(|&d| d != 1) {
+    if !matches!(ty, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor) || shape.iter().any(|&d| d != 1) {
         return None;
     }
     let returns: Vec<OpId> = blocks.iter().filter_map(|&b| ssa.block(b).last_op()).filter(|&o| ssa.op(o).is::<func::Return>()).collect();
@@ -161,12 +163,12 @@ fn candidate(ssa: &SsaCfg<'_>, f: OpId) -> Option<(Type<'static>, Vec<OpId>)> {
 }
 
 /// 建 `tensor.extract` 并试着折叠（上游 `createOrFold`）
-fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, indices: Vec<ValueId>, elem: Type<'static>, before: OpId) -> ValueId {
-    let result_ty = rw.ssa().interners().legacy_ty(&elem);
+fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, indices: Vec<ValueId>, elem: Ty, before: OpId) -> ValueId {
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&elem);
     let e = rw.create(&tensor::ExtractOp { tensor, indices, result: result_ty, ..Default::default() }, before);
     let v = rw.ssa().op(e).result(0);
-    let consts: Vec<Option<Attribute<'static>>> = rw.ssa().op(e).operands().iter().map(|&x| behaviors.fold().constant_attr(rw.ctx(), rw.ssa(), x)).collect();
-    let refs: Vec<Option<&Attribute<'_>>> = consts.iter().map(Option::as_ref).collect();
+    let consts: Vec<Option<Attr>> = rw.ssa().op(e).operands().iter().map(|&x| behaviors.fold().constant_attr(rw.ctx(), rw.ssa(), x)).collect();
+    let refs: Vec<Option<Attr>> = consts.iter().map(Option::as_ref).collect();
     let Some(folded) = behaviors.fold().fold_with(rw.ctx(), rw.ssa(), e, &refs) else { return v };
     let new = match folded.first() {
         Some(Folded::Value(x)) => *x,
@@ -181,14 +183,14 @@ fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, in
     new
 }
 
-fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: &Type<'static>, returns: &[OpId], calls: &[OpId]) {
+fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, returns: &[OpId], calls: &[OpId]) {
     let Some(mut fo) = rw.ssa().op(f).get::<func::FuncOp>() else { return };
     let rank = ty.dims().map_or(0, |d| d.len());
     let elem = ty.element_type().clone();
     let mut indices = Vec::new();
     if rank != 0 {
         let Some(&entry) = rw.ssa().region(fo.body).blocks().first() else { return };
-        let value = Attribute::from(Const::int(ApInt::new(64, 0), Type::Index));
+        let value = Attribute::from(Const::int(ApInt::new(64, 0), Ty::INDEX));
         let zero = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, At::Start(entry));
         let z = rw.ssa().op(zero).result(0);
         indices = vec![z; rank];
@@ -200,16 +202,16 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: &Type<
         rw.update(r, &func::Return { operands: vec![s], ..ret });
     }
     let Some(ft) = fo.function_type.function().cloned() else { return };
-    fo.function_type = Type::Function(alloc::boxed::Box::new(FunctionType { inputs: ft.inputs.clone(), results: vec![elem.clone()] }));
+    fo.function_type = TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs: ft.inputs.clone(), results: vec![elem.clone()] }));
     rw.update(f, &fo);
     for &c in calls {
         let Some(call) = rw.ssa().op(c).get::<func::Call>() else { continue };
-        let results_ty: Vec<Ty> = vec![rw.ssa().interners().legacy_ty(&elem)];
+        let results_ty: Vec<Ty> = vec![rw.ssa().cfg().interners().legacy_ty(&elem)];
         let new = rw.create(&func::Call { results: results_ty, ..call }, c);
         let old = rw.ssa().op(c).result(0);
         if rw.ssa().value(old).has_uses() {
             let s = rw.ssa().op(new).result(0);
-            let result_ty = rw.ssa().interners().legacy_ty(&ty);
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
             let boxed = rw.create_value(&tensor::FromElementsOp { elements: vec![s], result: result_ty, ..Default::default() }, c);
             rw.replace(c, &[boxed]);
         } else {

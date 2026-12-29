@@ -3,8 +3,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::At;
 use mlirformat::dialects::{arith, llvm, xegpu, xevm};
 
 use crate::passes::conversions::Build;
@@ -20,7 +20,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
         return true;
     }
     let (desc, offsets, data, res, block_io) = if let Some(r) = b.ssa.op(o).get::<xegpu::LoadMatrixOp>() {
-        (r.mem_desc, mixed(Some(&r.const_offsets), &r.offsets), None, Some(b.ssa.interners().legacy_type(r.res).clone()), r.subgroup_block_io)
+        (r.mem_desc, mixed(Some(&r.const_offsets), &r.offsets), None, Some(b.ssa.cfg().interners().legacy_type(r.res).clone()), r.subgroup_block_io)
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::StoreMatrixOp>() {
         (r.mem_desc, mixed(Some(&r.const_offsets), &r.offsets), Some(r.data), None, r.subgroup_block_io)
     } else {
@@ -47,12 +47,12 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     let out_ty = mlircontext::Ty::I32;
     let lin = b.value(&arith::IndexCastUI { input: lin, out: out_ty, ..Default::default() }, at);
     let h_result = mlircontext::Ty::I32;
-    let size = b.value(&arith::Constant { value: Attribute::of_int((eb / 8).into(), Type::int(32)), result: h_result, ..Default::default() }, at);
+    let size = b.value(&arith::Constant { value: Attribute::of_int((eb / 8).into(), Ty::I32), result: h_result, ..Default::default() }, at);
     let result_ty = mlircontext::Ty::I32;
     let off = b.value(&arith::MulI { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, at);
     let result_ty = mlircontext::Ty::I32;
     let addr = b.value(&arith::AddI { lhs: base, rhs: off, result: result_ty, ..Default::default() }, at);
-    let h_res = b.ssa.interners().legacy_ty(&mlirformat::Cursor::fixed_type("!llvm.ptr<3>"));
+    let h_res = b.ssa.cfg().interners().legacy_ty(&mlirformat::Cursor::fixed_type("!llvm.ptr<3>"));
     let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
     if block_io {
         let n = data_ty.shape().map_or(1, |_| super::lanes(&data_ty));
@@ -60,14 +60,14 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
         let vec_ty = if data_ty.shape().is_some() { data_ty.clone() } else { vec_of(1, data_ty.clone()) };
         match data {
             None => {
-                let mut v = b.value(&xevm::BlockLoadOp { ptr, res: b.ssa.interners().legacy_ty(&int_ty), ..Default::default() }, at);
+                let mut v = b.value(&xevm::BlockLoadOp { ptr, res: b.ssa.cfg().interners().legacy_ty(&int_ty), ..Default::default() }, at);
                 if int_ty != vec_ty {
-                    v = b.value(&mlirformat::dialects::vector::BitCastOp { source: v, result: b.ssa.interners().legacy_ty(&vec_ty), ..Default::default() }, at);
+                    v = b.value(&mlirformat::dialects::vector::BitCastOp { source: v, result: b.ssa.cfg().interners().legacy_ty(&vec_ty), ..Default::default() }, at);
                 }
                 Conv::replace(b, o, v);
             }
             Some(d) => {
-                let result_ty = b.ssa.interners().legacy_ty(&int_ty);
+                let result_ty = b.ssa.cfg().interners().legacy_ty(&int_ty);
                 let d = if vec_ty != int_ty { b.value(&mlirformat::dialects::vector::BitCastOp { source: d, result: result_ty, ..Default::default() }, at) } else { d };
                 b.op(&xevm::BlockStoreOp { ptr, val: d, ..Default::default() }, at);
                 b.ssa.op_mut(o).erase();
@@ -81,7 +81,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     match (data, res) {
         (None, Some(t)) => {
             let lt = c.convert(&t).unwrap_or(t);
-            let h_res = b.ssa.interners().legacy_ty(&lt);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&lt);
             let v = b.value(&llvm::LoadOp { addr: ptr, res: h_res, ..Default::default() }, at);
             Conv::replace(b, o, v);
         }
@@ -103,7 +103,7 @@ struct MemStrides {
 
 impl MemStrides {
     /// 读 `!xegpu.mem_desc`（形状须是静态的）；没写 `stride` / `block` 时取行主序步长 / 整块
-    fn of(t: &Type<'_>) -> Option<Self> {
+    fn of(t: Ty) -> Option<Self> {
         let d = xegpu::MemDesc::of(t).filter(|d| !d.shape.contains(&mlircontext::Dim::DYNAMIC))?;
         let strides = d.layout_ints("stride").unwrap_or_else(|| d.shape[1..].iter().copied().chain([1]).collect());
         let block = d.layout_ints("block").unwrap_or_else(|| d.shape.clone());

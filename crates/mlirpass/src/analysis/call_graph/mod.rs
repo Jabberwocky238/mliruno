@@ -4,14 +4,15 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, IdMap, IdSet, OpId, RegionId};
+use mlircontext::{Attr, AttrData, Context, IdMap, IdSet, OpId, RegionId};
 use mlirformat::dialects::{func, llvm};
-use mlirformat::{SsaCfg, SymbolOp, SymbolTables, Table};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{SymbolOp, SymbolTables, Table};
 
 /// 可调用 op（`func.func` / `llvm.func`）的函数体
 /// （只按名字认 op、取它唯一的 region，不 `get` 出整个结构体：`llvm.func` 属性多，原来每次都克隆一遍——统筹采样 regex_lite
 /// release 的 inline 里 callable_body 累计 7.7%、LLVMFuncOp::from_op 10.5%）
-pub(crate) fn callable_body(ssa: &SsaCfg<'_>, o: OpId) -> Option<RegionId> {
+pub(crate) fn callable_body(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<RegionId> {
     let op = ssa.op(o);
     if op.is::<func::FuncOp>() || op.is::<llvm::LLVMFuncOp>() {
         return op.regions().first().copied();
@@ -20,18 +21,18 @@ pub(crate) fn callable_body(ssa: &SsaCfg<'_>, o: OpId) -> Option<RegionId> {
 }
 
 /// 调用图的节点：有函数体的 `func.func` / `llvm.func`
-pub(crate) fn is_node(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+pub(crate) fn is_node(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     callable_body(ssa, o).is_some_and(|b| !ssa.region(b).blocks().is_empty())
 }
 
-pub(crate) fn callee_name(ssa: &SsaCfg<'_>, o: OpId) -> Option<String> {
+pub(crate) fn callee_name(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<String> {
     let op = ssa.op(o);
     if !(op.is::<func::Call>() || op.is::<llvm::CallOp>()) {
         return None;
     }
     let d = op.data();
-    match d.prop_or_attr(ssa.interners(), "callee")? {
-        Attribute::SymbolRef(path) if path.len() == 1 => Some(path[0].to_string()),
+    match d.prop_or_attr(ssa.cfg().interners(), "callee")? {
+        AttrData::SymbolRef(path) if path.len() == 1 => Some(path[0].to_string()),
         _ => None,
     }
 }
@@ -57,12 +58,12 @@ impl CallGraph {
     }
 
     /// 在离 `at` 最近的符号表里找函数 `name`（按符号表缓存）
-    pub(crate) fn resolve(&mut self, ctx: &Context, ssa: &SsaCfg<'_>, at: OpId, name: &str) -> Option<OpId> {
+    pub(crate) fn resolve(&mut self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, at: OpId, name: &str) -> Option<OpId> {
         self.tables.lookup_near(ctx, &self.symbols, ssa, at, name)
     }
 
     /// 函数 `f` 体里调到的节点（按函数缓存）
-    pub(crate) fn callees_of(&mut self, ctx: &Context, ssa: &SsaCfg<'_>, f: OpId) -> Vec<OpId> {
+    pub(crate) fn callees_of(&mut self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, f: OpId) -> Vec<OpId> {
         if let Some(v) = self.callees.get(&f) {
             return v.clone();
         }
@@ -72,7 +73,7 @@ impl CallGraph {
     }
 
     /// `node` 函数体里（不进入嵌套的函数）的调用：（调用，被调的节点）
-    pub(crate) fn calls_in(&mut self, ctx: &Context, ssa: &SsaCfg<'_>, node: OpId) -> Vec<(OpId, OpId)> {
+    pub(crate) fn calls_in(&mut self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, node: OpId) -> Vec<(OpId, OpId)> {
         let mut out = Vec::new();
         let mut work: Vec<OpId> = Vec::new();
         for &r in ssa.op(node).regions() {
@@ -106,7 +107,7 @@ impl CallGraph {
     }
 
     /// 强连通分量，按被调者在前的顺序（Tarjan；节点按出现顺序出发）
-    pub(crate) fn sccs(&mut self, ctx: &Context, ssa: &SsaCfg<'_>, nodes: &[OpId]) -> Vec<Vec<OpId>> {
+    pub(crate) fn sccs(&mut self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, nodes: &[OpId]) -> Vec<Vec<OpId>> {
         let edges: IdMap<OpId, Vec<OpId>> = nodes.iter().map(|&n| (n, self.calls_in(ctx, ssa, n).into_iter().map(|(_, t)| t).collect())).collect();
         let mut index: IdMap<OpId, (usize, usize)> = IdMap::default();
         let mut on_stack: IdSet<OpId> = IdSet::default();

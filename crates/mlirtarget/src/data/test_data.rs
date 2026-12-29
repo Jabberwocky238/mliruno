@@ -1,6 +1,6 @@
 //! 全局数据：`memref.global` 经 [`ObjectBuilder`] 进各数据节；字节与 LLVM 对同样初值的编码一致。
 
-use mlircontext::Context;
+use mlircontext::{Context, StaticSingleAssignment};
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
 use mlirformat::{Dialect, Dialects};
 
@@ -14,8 +14,9 @@ fn build(src: &str, layout: &Layout) -> crate::Object {
     m.register_op::<GlobalOp>();
     ds.add(m);
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, layout).unwrap()
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, layout).unwrap()
 }
 
 fn sym<'o>(o: &'o crate::Object, name: &str) -> &'o crate::object::Symbol {
@@ -75,8 +76,9 @@ fn bad_globals() {
     ds.add(m);
     let ctx = Context::new();
     for src in ["memref.global @a : memref<?xi32> = uninitialized", "memref.global @a : memref<3xi32> = dense<[1, 2]>"] {
-        let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        assert!(ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).is_err(), "{src}");
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let ssa = StaticSingleAssignment::new(&mut cfg);
+        assert!(ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).is_err(), "{src}");
     }
 }
 
@@ -94,8 +96,9 @@ llvm.mlir.global private @p(dense<3> : tensor<1xi32>) : !llvm.array<1 x i32>
 llvm.mlir.global weak @w(dense<4> : tensor<1xi32>) : !llvm.array<1 x i32>
 llvm.mlir.global linkonce_odr @o(dense<5> : tensor<1xi32>) : !llvm.array<1 x i32>
 "#;
-    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
     let b: Vec<_> = ["e", "i", "p", "w", "o"].iter().map(|n| sym(&o, n).binding).collect();
     assert_eq!(b, [Binding::Global, Binding::Local, Binding::Local, Binding::Weak, Binding::Weak]);
     // 可合并的（weak、linkonce_odr）各自单独成节，以符号名为签名成 COMDAT 节组
@@ -133,8 +136,9 @@ llvm.mlir.global private constant @named() {section = ".mine"} : !llvm.ptr {
     let mut ds = Dialects::new();
     ds.add(LlvmDialect::all());
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    let make = |b: ObjectBuilder| b.build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let make = |b: ObjectBuilder| b.build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
     let at = |o: &crate::Object, n: &str, want: &str, kind| {
         assert!(sym(o, n).section.is_some() && sym(o, n).section == o.section(want), "{n} 应在 {want}");
         assert_eq!(o.sections.iter().find(|s| s.name == want).unwrap().kind, kind, "{n}");
@@ -171,8 +175,9 @@ fn long_initializer_on_a_small_stack() {
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
-    let build = || ObjectBuilder::new().build(&crate::one_thread(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let build = || ObjectBuilder::new().build(&crate::one_thread(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
     let o = std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, build).unwrap().join().unwrap());
     let want: Vec<u8> = (0..N as u32).flat_map(|i| (i * 3).to_le_bytes()).collect();
     assert!(o.sections.iter().find(|s| s.name == ".rodata").unwrap().data == want);
@@ -203,8 +208,9 @@ llvm.mlir.global private constant @a() : !llvm.struct<(i32, struct<(i32, ptr)>, 
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
     let s = o.sections.iter().find(|s| s.name == ".rodata").unwrap();
     let mut want = [0u8; 32];
     (want[0], want[8]) = (1, 3);
@@ -225,8 +231,9 @@ fn relative_offset_table() {
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
-    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
     let s = o.sections.iter().find(|s| s.relocs.len() == 2).unwrap();
     assert!(s.name.starts_with(".rodata"), "{}", s.name);
     let base = s.relocs[0].insn;
@@ -240,6 +247,59 @@ fn relative_offset_to_other_base_rejected() {
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    assert!(ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).is_err());
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    assert!(ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).is_err());
+}
+
+/// 只有 `llvm.mlir.global` 的模块编出的 `.rodata`；编不出为 `None`
+fn llvm_rodata(src: &str, layout: &Layout) -> Option<Vec<u8>> {
+    let mut ds = Dialects::new();
+    ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
+    let ctx = Context::new();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, layout).ok()?;
+    o.sections.into_iter().find(|s| s.name == ".rodata").map(|s| s.data)
+}
+
+/// 字符串按字节写出：转义、引号、不合 UTF-8 的字节、多字节字符都原样；长度与类型不符时报错
+#[test]
+fn string_bytes() {
+    let global = |n: usize| std::format!(r#"llvm.mlir.global private constant @s("a\22\5C\0A\00\FF\80é\22") : !llvm.array<{n} x i8>"#);
+    assert_eq!(llvm_rodata(&global(10), &LE64).unwrap(), b"a\"\\\n\0\xFF\x80\xC3\xA9\"");
+    assert!(llvm_rodata(&global(9), &LE64).is_none());
+}
+
+/// 标量初值按类型的格式与字节序编码
+#[test]
+fn scalar_bytes() {
+    let be = Layout { big_endian: true, ..LE64 };
+    for (init, ty, want) in [
+        ("1.0 : bf16", "bf16", &[0x80, 0x3F][..]),
+        ("1.0 : f16", "f16", &[0x00, 0x3C]),
+        ("-2.5 : f32", "f32", &(-2.5f32).to_le_bytes()),
+        ("0.1 : f64", "f64", &0.1f64.to_le_bytes()),
+        ("true", "i1", &[1]),
+        ("-2 : i16", "i16", &[0xFE, 0xFF]),
+        ("-3 : i128", "i128", &(-3i128).to_le_bytes()),
+        ("170141183460469231731687303715884105727 : i128", "i128", &i128::MAX.to_le_bytes()),
+    ] {
+        let src = std::format!("llvm.mlir.global private constant @x({init}) : {ty}");
+        assert_eq!(llvm_rodata(&src, &LE64).unwrap(), want, "{src}");
+        assert_eq!(llvm_rodata(&src, &be).unwrap(), want.iter().rev().copied().collect::<Vec<_>>(), "{src}");
+    }
+}
+
+/// `i1` 每个元素一字节，多到存成十六进制块时也一样；`index` 按目标的指针宽，与块里的 8 字节无关
+#[test]
+fn bool_and_index_elements() {
+    let le32 = Layout { ptr_bytes: 4, ..LE64 };
+    let many = |n: usize, f: &dyn Fn(usize) -> std::string::String| (0..n).map(f).collect::<Vec<_>>().join(", ");
+    for n in [4, 200] {
+        let bools = std::format!("memref.global constant @b : memref<{n}xi1> = dense<[{}]>", many(n, &|i| (i % 3 == 0).to_string()));
+        assert_eq!(build(&bools, &LE64).sections[1].data, (0..n).map(|i| u8::from(i % 3 == 0)).collect::<Vec<_>>());
+        let index = std::format!("memref.global constant @i : memref<{n}xindex> = dense<[{}]>", many(n, &|i| i.to_string()));
+        assert_eq!(build(&index, &le32).sections[1].data, (0..n as u32).flat_map(u32::to_le_bytes).collect::<Vec<_>>());
+    }
 }

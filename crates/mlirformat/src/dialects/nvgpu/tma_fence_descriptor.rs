@@ -8,6 +8,6 @@ use super::*;
 )]
 pub struct TmaFenceOp {
     #[name = "tensorMapDescriptor"]
-    #[dtype(stripped = "!nvgpu.tensormap.descriptor")]
+    #[dtype(stripped = TensorMapDescriptorType)]
     pub tensor_map_descriptor: ValueId,
 }

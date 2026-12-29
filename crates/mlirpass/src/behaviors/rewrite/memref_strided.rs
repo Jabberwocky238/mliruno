@@ -8,7 +8,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, MemRefType, OpId, Shaped, ShapedKind, StridedLayout, Ty, Type};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData};
+use mlirformat::{Shaped, StridedLayout};
 use mlirformat::dialects::{arith, memref};
 
 use crate::behaviors::fold::strides_and_offset;
@@ -45,7 +46,7 @@ impl Constified {
     }
 
     /// 按类型 `ty`（形状、步长、偏移）常量化 `offset` / `sizes` / `strides`
-    fn of(rw: &Rewriter<'_, '_>, ty: &Type<'_>, offset: Bound, sizes: &[Bound], strides: &[Bound]) -> Option<Self> {
+    fn of(rw: &Rewriter<'_, '_>, ty: Ty, offset: Bound, sizes: &[Bound], strides: &[Bound]) -> Option<Self> {
         let shape: Vec<i64> = ty.shape()?.iter().map(|d| if let Dim::Static(n) = d { *n } else { DYNAMIC }).collect();
         let (st, off) = strides_and_offset(ty)?;
         if shape.len() != sizes.len() || st.len() != strides.len() {
@@ -73,14 +74,14 @@ impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
         let Some(meta) = Constified::of(rw, src_ty, results[1], &results[2..2 + rank], &results[2 + rank..]) else { return false };
         let offsets = mixed(&r.static_offsets, &r.offsets);
         let Some(&offset) = offsets.first() else { return false };
-        let Some(cast) = Constified::of(rw, rw.ssa().interners().legacy_type(r.result), offset, &mixed(&r.static_sizes, &r.sizes), &mixed(&r.static_strides, &r.strides)) else { return false };
+        let Some(cast) = Constified::of(rw, rw.ssa().cfg().interners().legacy_type(r.result), offset, &mixed(&r.static_sizes, &r.sizes), &mixed(&r.static_strides, &r.strides)) else { return false };
         let noop = meta.strides == cast.strides && meta.sizes == cast.sizes && meta.offset == cast.offset;
         if !noop {
             rw.update(op, &memref::ReinterpretCastOp { source: em.source, ..r.clone() });
             return true;
         }
         let dest_ty = r.result;
-        let v = if *src_ty == *rw.ssa().interners().legacy_type(r.result) { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
+        let v = if *src_ty == *rw.ssa().cfg().interners().legacy_type(r.result) { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -97,7 +98,7 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
         let strides = mixed(&r.static_strides, &r.strides);
         let Some(&offset) = offsets.first() else { return false };
         let before = core::iter::once(&offset).chain(&sizes).chain(&strides).filter(|b| matches!(b, Bound::Index(_))).count();
-        let Some(mut c) = Constified::of(rw, rw.ssa().interners().legacy_type(r.result), offset, &sizes, &strides) else { return false };
+        let Some(mut c) = Constified::of(rw, rw.ssa().cfg().interners().legacy_type(r.result), offset, &sizes, &strides) else { return false };
         if matches!(c.offset, Bound::Index(n) if n < 0) {
             c.offset = offset;
         }
@@ -111,17 +112,17 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
         }
         // 推断的结果类型：静态大小、`strided<步长, offset>` 布局、源的内存空间（上游 `ReinterpretCastOp::build`）
         let stat = |b: &Bound| if let Bound::Index(n) = b { *n } else { DYNAMIC };
-        let Ok(src) = MemRefType::try_from(rw.ssa().value(r.source).ty()) else { return false };
+        let Ok(src) = Shaped::memref(rw.ssa().value(r.source).ty()) else { return false };
         let space = src.memory_space().map(Attribute::owned);
         let layout = StridedLayout { strides: c.strides.iter().map(stat).collect(), offset: stat(&c.offset) };
         let shape = c.sizes.iter().map(|b| if let Bound::Index(n) = b { Dim::Static(*n) } else { Dim::Dynamic }).collect();
-        let mut extras: Vec<Attribute<'static>> = alloc::vec![layout.into()];
+        let mut extras: Vec<Attr> = alloc::vec![layout.into()];
         extras.extend(space);
-        let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(shape), elem: alloc::boxed::Box::new(rw.ssa().interners().legacy_type(r.result).element_type().owned()), extras }));
+        let ty = TypeData::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(shape), elem: alloc::boxed::Box::new(rw.ssa().cfg().interners().legacy_type(r.result).element_type().owned()), extras }));
         let (offsets, static_offsets) = split(&[c.offset]);
         let (sizes, static_sizes) = split(&c.sizes);
         let (strides, static_strides) = split(&c.strides);
-        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let n = rw.create_value(&memref::ReinterpretCastOp { source: r.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: result_ty, ..Default::default() }, op);
         let dest_ty = r.result;
         let v = rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
@@ -148,7 +149,7 @@ impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
             if !rw.ssa().value(v).has_uses() {
                 continue;
             }
-            let k = rw.create_value(&arith::Constant { value: Attribute::of_int(n as i128, Type::Index), result: Ty::INDEX, ..Default::default() }, op);
+            let k = rw.create_value(&arith::Constant { value: Attribute::of_int(n as i128, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, op);
             rw.replace_all_uses(v, k);
             changed = true;
         }

@@ -7,12 +7,25 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{BlockId, RegionId, Ty, ValueId};
+use mlircontext::{BlockId, RegionId, Ty, ValueId, TypeTrait};
 
 #[allow(unused_imports)]
 use crate::mlir;
 
-#[mlir::dialect("async")]
+mod types;
+pub use types::{CoroHandleType, CoroIdType, CoroStateType, GroupType, TokenType, ValueType};
+
+#[mlir::dialect(
+    "async",
+    types(
+        CoroHandleType,
+        CoroIdType,
+        CoroStateType,
+        GroupType,
+        TokenType,
+        ValueType
+    )
+)]
 pub struct AsyncDialect;
 
 impl AsyncDialect {

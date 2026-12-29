@@ -106,10 +106,11 @@ fn s_barrier_signal_id_i32() {
 
 #[test]
 fn sched_barrier_mask() {
-    err::<rocdl::SchedBarrierOp>(r#"llvm.func @f() {
-  "rocdl.sched.barrier"() <{mask = 3 : i32}> : () -> ()
-  llvm.return
-}"#, r#"attribute 'mask' failed to satisfy constraint: instruction type mask for scheduling barriers"#);
+    let d = dialects();
+    let mut ctx = Context::new();
+    d.declare(&mut ctx);
+    let e = d.parse(&ctx, r#""rocdl.sched.barrier"() <{mask = 3 : i32}> : () -> ()"#, &crate::test_exec()).map(|_| ()).unwrap_err();
+    assert!(e.message().contains("Invalid attribute `mask` in property conversion: 3 : i32"), "{e}");
 }
 
 #[test]

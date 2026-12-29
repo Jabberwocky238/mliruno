@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId};
 use mlirformat::dialects::llvm;
 
 use super::{ISel, ISelTarget, Select, SelectRule};
@@ -22,7 +22,7 @@ impl<'a> Select<'a> for llvm::GEPOp {
         'a: 's,
     {
         let r = self;
-        let Attribute::Type(t) = &r.elem_type else { return false };
+        let AttrData::Type(t) = &r.elem_type else { return false };
         let Some(elem) = E::layout_ty(t) else { return false };
         let Some(raw) = r.raw_constant_indices.dense_ints().and_then(|xs| xs.into_iter().map(|x| x.as_i64()).collect::<Option<Vec<i64>>>()) else { return false };
 
@@ -84,7 +84,7 @@ impl<'a> Select<'a> for llvm::LoadOp {
         if super::wide::wide_load(e, op, r) {
             return true;
         }
-        let Some(k) = E::mem_kind(e.ir().interners().legacy_type(r.res), true) else { return false };
+        let Some(k) = E::mem_kind(e.ir().cfg().interners().legacy_type(r.res), true) else { return false };
         let sext = e.load_sext_only(op);
         let Some(p) = e.get(r.addr) else { return false };
         if let Some(v) = e.load_ordered(k, p, r.ordering, sext) {
@@ -131,7 +131,7 @@ impl<'a> Select<'a> for llvm::AddressOfOp {
     where
         'a: 's,
     {
-        let Attribute::SymbolRef(path) = &self.global_name else { return false };
+        let AttrData::SymbolRef(path) = &self.global_name else { return false };
         let Some(name) = path.last() else { return false };
         if e.addr_of_skip(op) {
             return false;
@@ -148,7 +148,7 @@ impl<'a> Select<'a> for llvm::FenceOp {
     where
         'a: 's,
     {
-        let single = matches!(&self.syncscope, Some(Attribute::Str { lit, .. }) if &**lit == "singlethread");
+        let single = matches!(&self.syncscope, Some(AttrData::Str { lit, .. }) if &**lit == "singlethread");
         if !single {
             e.atomic_fence(self.ordering);
         }

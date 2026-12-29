@@ -10,8 +10,7 @@ use mlircontext::Attr;
 )]
 pub struct ReduxOp {
     pub val: ValueId,
-    #[attr(dialect = "nvvm<reduction_kind")]
-    pub kind: Attr,
+    pub kind: ReductionKind,
     #[dtype(is = i32)]
     pub mask_and_clamp: ValueId,
     #[attr(default = "false")]

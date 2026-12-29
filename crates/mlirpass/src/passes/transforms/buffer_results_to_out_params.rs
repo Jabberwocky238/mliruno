@@ -14,9 +14,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, FunctionType, MemRefType, NamedAttr, OpId, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, TypeData, Sym, OpId, Ty, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{func, memref};
-use mlirformat::{Def, SsaCfg, SymbolVisibility};
+use mlircontext::{Def, StaticSingleAssignment};
+use mlirformat::SymbolVisibility;
 
 use crate::{BufferAnalysis, Behaviors, LayoutMap, Pass, PassCx, PassError, Rewriter};
 
@@ -48,7 +50,7 @@ impl Pass for BufferResultsToOutParams {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(op).map_err(|(o, m)| PassError::new(self.name(), m).at(o))
     }
@@ -62,7 +64,7 @@ struct OutParams<'p, 'r, 's, 'a> {
 }
 
 impl<'a> OutParams<'_, '_, '_, 'a> {
-    fn ssa(&self) -> &SsaCfg<'a> {
+    fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.rw.ssa()
     }
 
@@ -73,8 +75,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
     }
 
     /// 恒等布局
-    fn identity(ty: &Type<'_>) -> bool {
-        let Ok(m) = MemRefType::try_from(ty) else { return false };
+    fn identity(ty: Ty) -> bool {
+        let Ok(m) = Shaped::memref(ty) else { return false };
         match m.layout() {
             None => true,
             Some(l) => l.is_identity_map() || m.strided().is_some_and(|s| s.offset == 0 && s.strides.len() <= 1 && s.strides.iter().all(|&x| x == 1)),
@@ -82,8 +84,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
     }
 
     /// 全动态布局：步长、偏移都是 `?`
-    fn fully_dynamic(ty: &Type<'_>) -> bool {
-        MemRefType::try_from(ty).ok().and_then(|m| m.strided()).is_some_and(|s| s.offset == Dim::DYNAMIC && s.strides.iter().all(|&x| x == Dim::DYNAMIC))
+    fn fully_dynamic(ty: Ty) -> bool {
+        Shaped::memref(ty).ok().and_then(|m| m.strided()).is_some_and(|s| s.offset == Dim::DYNAMIC && s.strides.iter().all(|&x| x == Dim::DYNAMIC))
     }
 
     /// 分配类 op（上游 `AllocationOpInterface`）
@@ -112,7 +114,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let calls: Vec<OpId> = self.ssa().op(module).preorder().filter(|&c| self.ssa().op(c).is::<func::Call>()).collect();
         for c in calls {
             let Some(call) = self.ssa().op(c).get::<func::Call>() else { continue };
-            let Attribute::SymbolRef(path) = &call.callee else { continue };
+            let AttrData::SymbolRef(path) = &call.callee else { continue };
             let name = path.last().map(|n| String::from(&**n)).unwrap_or_default();
             let Some(&f) = by_name.get(&name) else { return Err((c, format!("cannot find callee '{name}' in symbol table"))) };
             if changed.contains(&f) {
@@ -128,7 +130,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let Some(ft) = fo.function_type.function().cloned() else { return Ok(()) };
         let mut erased = Vec::new();
         for (i, t) in ft.results.iter().enumerate() {
-            if MemRefType::try_from(t).is_err() {
+            if Shaped::memref(t).is_err() {
                 continue;
             }
             if !Self::identity(t) && !Self::fully_dynamic(t) {
@@ -139,32 +141,32 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let n_in = ft.inputs.len();
         let mut inputs = ft.inputs.clone();
         inputs.extend(erased.iter().map(|&i| ft.results[i].clone()));
-        let results: Vec<Type<'static>> = ft.results.iter().enumerate().filter(|(i, _)| !erased.contains(i)).map(|(_, t)| t.clone()).collect();
-        fo.function_type = Type::Function(Box::new(FunctionType { inputs: inputs.clone(), results }));
+        let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| !erased.contains(i)).map(|(_, t)| t.clone()).collect();
+        fo.function_type = TypeData::Function(Box::new(FunctionType { inputs: inputs.clone(), results }));
         // 参数属性：出参取原返回值的属性（可再加 `bufferize.result`）；返回值属性去掉挪走的
-        let dict = |a: &Option<Attribute<'static>>, i: usize| match a.as_ref().and_then(|x| x.dict_at(i)) {
-            Some(Attribute::Dict(d)) => d.clone(),
+        let dict = |a: &Option<Attr>, i: usize| match a.as_ref().and_then(|x| x.dict_at(i)) {
+            Some(AttrData::Dict(d)) => d.clone(),
             _ => Vec::new(),
         };
-        let mut args: Vec<Vec<NamedAttr<'static>>> = (0..n_in).map(|i| dict(&fo.arg_attrs, i)).collect();
+        let mut args: Vec<Vec<(Sym, Attr)>> = (0..n_in).map(|i| dict(&fo.arg_attrs, i)).collect();
         for &i in &erased {
             let mut d = dict(&fo.res_attrs, i);
             if self.pass.add_result_attribute {
-                d.push(NamedAttr { name: Str::from("bufferize.result"), value: Some(Attribute::Unit) });
+                d.push(NamedAttr { name: Str::from("bufferize.result"), value: Some(AttrData::Unit) });
             }
             args.push(d);
         }
-        let res: Vec<Vec<NamedAttr<'static>>> = (0..ft.results.len()).filter(|i| !erased.contains(i)).map(|i| dict(&fo.res_attrs, i)).collect();
+        let res: Vec<Vec<(Sym, Attr)>> = (0..ft.results.len()).filter(|i| !erased.contains(i)).map(|i| dict(&fo.res_attrs, i)).collect();
         fo.arg_attrs = Attribute::dicts(args);
         fo.res_attrs = Attribute::dicts(res);
         self.rw.update(f, &fo);
         let Some(&entry) = self.ssa().region(fo.body).blocks().first() else { return Ok(()) };
-        let outs: Vec<ValueId> = erased.iter().map(|&i| { let h_ty = self.rw.ssa().interners().legacy_ty(&ft.results[i]); self.rw.add_arg(entry, h_ty) }).collect();
+        let outs: Vec<ValueId> = erased.iter().map(|&i| { let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&ft.results[i]); self.rw.add_arg(entry, h_ty) }).collect();
         let args_now = self.ssa().block(entry).args().to_vec();
         let returns: Vec<OpId> = self.ssa().op(f).preorder().filter(|&o| self.ssa().op(o).is::<func::Return>()).collect();
         for r in returns {
             let operands = self.ssa().op(r).operands().to_vec();
-            let (copy, keep): (Vec<ValueId>, Vec<ValueId>) = operands.into_iter().partition(|&v| MemRefType::try_from(self.ssa().value(v).ty()).is_ok());
+            let (copy, keep): (Vec<ValueId>, Vec<ValueId>) = operands.into_iter().partition(|&v| Shaped::memref(self.ssa().value(v).ty()).is_ok());
             let mut dynamic = Vec::new();
             for (&orig, &out) in copy.iter().zip(&outs) {
                 let static_shape = self.ssa().value(orig).ty().shape().is_some_and(|s| s.iter().all(|d| matches!(d, Dim::Static(_))));
@@ -175,7 +177,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
                             // 分配用到的大小都是函数参数时记下参数序号（上游 `getDynamicSize`）
                             let mut sizes = Vec::new();
                             for &s in self.ssa().op(d).operands() {
-                                if self.ssa().value(s).ty_id() != mlircontext::Ty::INDEX {
+                                if self.ssa().value(s).ty() != mlircontext::Ty::INDEX {
                                     continue;
                                 }
                                 match (self.ssa().value(s).def(), args_now.iter().position(|&a| a == s)) {
@@ -211,9 +213,9 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let mut outs = Vec::new();
         let mut kept = Vec::new();
         for &r in &olds {
-            let ty_id = self.ssa().value(r).ty_id();
+            let ty_id = self.ssa().value(r).ty();
             let ty = self.ssa().value(r).ty().owned();
-            if MemRefType::try_from(&ty).is_err() {
+            if Shaped::memref(&ty).is_err() {
                 kept.push(r);
                 continue;
             }
@@ -226,7 +228,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
             }
             let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
             let alloc_ty = BufferAnalysis::memref_of(&ty, LayoutMap::Identity, space);
-            let memref_ty = self.rw.ssa().interners().legacy_ty(&alloc_ty);
+            let memref_ty = self.rw.ssa().cfg().interners().legacy_ty(&alloc_ty);
             let mut out = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, memref: memref_ty, ..Default::default() }, c);
             if !Self::identity(&ty) {
                 out = self.rw.create_value(&memref::CastOp { source: out, dest: ty_id, ..Default::default() }, c);
@@ -236,8 +238,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         }
         let mut operands = call.operands.clone();
         operands.extend(outs);
-        let results: Vec<Type<'static>> = kept.iter().map(|&r| self.ssa().value(r).ty().owned()).collect();
-        let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+        let results: Vec<Ty> = kept.iter().map(|&r| self.ssa().value(r).ty().owned()).collect();
+        let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
         let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands, results: results_ty, ..Default::default() }, c);
         let news = self.ssa().op(new).results().to_vec();
         for (&o, &n) in kept.iter().zip(&news) {

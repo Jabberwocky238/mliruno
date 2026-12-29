@@ -2,19 +2,19 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::Attribute;
+use Attribute;
 
 pub(crate) struct Reassociation {
     groups: Vec<Vec<usize>>,
 }
 
 impl Reassociation {
-    pub(crate) fn parse(a: &Attribute<'_>) -> Option<Self> {
-        let Attribute::Array(groups) = a else { return None };
+    pub(crate) fn parse(a: Attr) -> Option<Self> {
+        let AttrData::Array(groups) = a else { return None };
         let groups = groups
             .iter()
             .map(|g| match g {
-                Attribute::Array(xs) => xs.iter().map(|x| x.as_i64().and_then(|v| v.try_into().ok())).collect(),
+                AttrData::Array(xs) => xs.iter().map(|x| x.as_i64().and_then(|v| v.try_into().ok())).collect(),
                 _ => None,
             })
             .collect::<Option<Vec<Vec<usize>>>>()?;

@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use std::collections::HashMap;
 
 use mlircontext::{Context, IdSet, OpId, RegionId, Traits, ValueId};
-use mlirformat::{Def, Dialects, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
+use mlirformat::Dialects;
 
 use crate::analysis::post_order;
 use crate::behaviors::MemEffects;
@@ -18,7 +19,7 @@ pub(crate) struct RegionLive {
 }
 
 impl RegionLive {
-    pub(crate) fn has(&self, ssa: &SsaCfg<'_>, v: ValueId) -> bool {
+    pub(crate) fn has(&self, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
         match ssa.value(v).def() {
             Def::Result(o, _) => self.ops.contains(&o),
             _ => self.values.contains(&v),
@@ -30,13 +31,13 @@ impl RegionLive {
     /// 后继块参数都活。只看各 region 从入口走得到的块（不进 `skip` 里 op 的 region）。
     /// 编译速度：原来整遍扫各 region、直到一遍下来没有新活的为止，遍数随沿回边往回传的深度涨，每遍每个 op 都再看一次；
     /// 这里用工作表，每个 op / 值只在变活时处理一次。规则单调，最小不动点唯一，活性与原来一样
-    pub(crate) fn solve(ctx: &Context, dialects: &Dialects, behaviors: &Behaviors, skip: &IdSet<OpId>, ssa: &SsaCfg<'_>, regions: &[RegionId]) -> Self {
+    pub(crate) fn solve(ctx: &Context, dialects: &Dialects, behaviors: &Behaviors, skip: &IdSet<OpId>, ssa: &StaticSingleAssignment<'_>, regions: &[RegionId]) -> Self {
         let mut live = RegionLive::default();
         // 块参数 → 前驱分支传给它的值（块参数活了，这些值才算被活着用到）
         let mut incoming: HashMap<ValueId, Vec<ValueId>> = HashMap::new();
         let mut work: Vec<OpId> = Vec::new();
         // 活的值：结果则定义它的 op 入表；块参数则记下并把传给它的值也标活
-        fn mark(ssa: &SsaCfg<'_>, live: &mut RegionLive, incoming: &HashMap<ValueId, Vec<ValueId>>, work: &mut Vec<OpId>, v: ValueId) {
+        fn mark(ssa: &StaticSingleAssignment<'_>, live: &mut RegionLive, incoming: &HashMap<ValueId, Vec<ValueId>>, work: &mut Vec<OpId>, v: ValueId) {
             // 多数值是 op 的结果，一步就完：先看 `v` 自己，要顺着块参数往回走时才用栈（空 `Vec` 不分配；次序同原来先压 `v` 再弹）
             let mut stack: Vec<ValueId> = Vec::new();
             let mut first = Some(v);

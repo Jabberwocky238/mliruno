@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, Op, OpId};
 use mlirformat::dialects;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::memref::MemRefCastFold;
 use super::{FoldHandler, FoldOutcome, FoldTable, Folded};
@@ -14,12 +14,12 @@ use super::{FoldHandler, FoldOutcome, FoldTable, Folded};
 /// 表项：op `T` 的折叠只换掉可并的 `memref.cast` 操作数（原地）
 struct CastOperands<T>(core::marker::PhantomData<fn() -> T>);
 
-impl<T: for<'a> Op<'a> + 'static> FoldHandler for CastOperands<T> {
-    fn fold_alone(&self, _: &SsaCfg<'_>, _: OpId) -> Option<Vec<Folded>> {
+impl<T: Op + 'static> FoldHandler for CastOperands<T> {
+    fn fold_alone(&self, _: &StaticSingleAssignment<'_>, _: OpId) -> Option<Vec<Folded>> {
         None
     }
 
-    fn fold_or_in_place(&self, _: &FoldTable, _: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
+    fn fold_or_in_place(&self, _: &FoldTable, _: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome {
         if !ssa.op(op).is::<T>() {
             return FoldOutcome::None;
         }
@@ -34,15 +34,15 @@ impl<T: for<'a> Op<'a> + 'static> FoldHandler for CastOperands<T> {
         FoldOutcome::InPlace
     }
 
-    fn fold_with<'a>(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&mlircontext::Attribute<'a>>]) -> Option<Vec<Folded>> {
+    fn fold_with<'a>(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         None
     }
 }
 
 impl FoldTable {
     /// 登记 `T` 的折叠为"吞掉 memref.cast 操作数"
-    fn cast_operands<T: for<'a> Op<'a> + 'static>(&mut self) -> &mut Self {
-        self.folds.push(alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME), Box::new(CastOperands::<T>(core::marker::PhantomData)));
+    fn cast_operands<T: Op + 'static>(&mut self) -> &mut Self {
+        self.folds.push(alloc::format!("{}.{}", <T as Op>::DIALECT, <T as Op>::NAME), Box::new(CastOperands::<T>(core::marker::PhantomData)));
         self
     }
 

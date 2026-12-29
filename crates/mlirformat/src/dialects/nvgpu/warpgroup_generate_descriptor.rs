@@ -9,8 +9,8 @@ use super::*;
 pub struct WarpgroupGenerateDescriptorOp {
     pub tensor: ValueId,
     #[name = "tensorMap"]
-    #[dtype(stripped = "!nvgpu.tensormap.descriptor")]
+    #[dtype(stripped = TensorMapDescriptorType)]
     pub tensor_map: ValueId,
-    #[dtype(stripped = "!nvgpu.warpgroup.descriptor")]
+    #[dtype(stripped = WarpgroupMatrixDescriptorType)]
     pub descriptor: Ty,
 }

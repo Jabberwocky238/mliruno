@@ -20,8 +20,9 @@
 use core::hash::{BuildHasher, BuildHasherDefault};
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Type};
-use mlirformat::{At, Dialects, SsaCfg};
+use mlircontext::{Attr, AttrData, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Ty, TypeData};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::Dialects;
 
 use super::cse::eliminate;
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
@@ -119,7 +120,7 @@ impl Pass for Canonicalize {
         "canonicalize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出、并行规范化；它们互不影响（常量只在各自的隔离作用域里合并，
         // 改写只碰本函数里的 op），之后在这里跑的驱动不再进入它们
         // 单线程也同样逐个借出、各自一个驱动（各自的迭代预算），不看线程数：任何线程数产物逐字节相同
@@ -213,7 +214,7 @@ impl Worklist {
 /// 本轮登记的常量：按所在入口块与值、类型的散列分桶（只按块分时，常量上万就是平方级地逐个比），另记全部已登记的常量 op
 #[derive(Default)]
 struct Known<'a> {
-    by_value: IdMap<(BlockId, u64), Vec<(Attribute<'a>, Type<'a>, OpId)>>,
+    by_value: IdMap<(BlockId, u64), Vec<(Attr, Ty, OpId)>>,
     ops: IdSet<OpId>,
 }
 
@@ -250,7 +251,7 @@ struct Driver<'p, 'a> {
 impl<'a> Driver<'_, 'a> {
     /// 一轮；有改动返回 `true`。一轮里改动的次数超过 [`REWRITE_BUDGET`] 倍于开始时的 op 数（再加一个常数）时报错：
     /// 多半是两条规则互相改回去，任它跑会无限涨内存（变更日志、工作表）
-    fn iteration(&mut self, ssa: &mut SsaCfg<'a>) -> Result<bool, alloc::string::String> {
+    fn iteration(&mut self, ssa: &mut StaticSingleAssignment<'_>) -> Result<bool, alloc::string::String> {
         self.work.clear();
         self.known.clear();
         self.touched = false;
@@ -355,7 +356,7 @@ impl<'a> Driver<'_, 'a> {
     }
 
     /// 预扫描时登记常量 `o`：与已登记的同值常量重复就并过去、删掉，返回 `false`；否则必要时挪到入口块开头
-    fn insert_known(&mut self, ssa: &mut SsaCfg<'a>, o: OpId) -> bool {
+    fn insert_known(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId) -> bool {
         if !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
             return true;
         }
@@ -383,7 +384,7 @@ impl<'a> Driver<'_, 'a> {
                     _ => false,
                 };
                 if !same {
-                    ssa.op_mut(keep).set_loc(Some(mlircontext::Str::from("unknown")));
+                    ssa.op_mut(keep).set_loc(Some(Str::from("unknown")));
                 }
                 self.replace_uses(ssa, o, &[ssa.op(keep).result(0)]);
                 self.erase(ssa, o);
@@ -403,7 +404,7 @@ impl<'a> Driver<'_, 'a> {
     }
 
     /// 按记录的先后把改动的 op 入表
-    fn apply(&mut self, ssa: &SsaCfg<'a>, log: Vec<Change>) {
+    fn apply(&mut self, ssa: &StaticSingleAssignment<'_>, log: Vec<Change>) {
         for c in log {
             match c {
                 Change::Inserted(o) | Change::Modified(o) => self.push(ssa, o),
@@ -421,7 +422,7 @@ impl<'a> Driver<'_, 'a> {
 
     /// `o` 连同它在 pass 所在 op 之内的各层外层 op 依次入表（同 MLIR 驱动的 `addToWorklist`）；处理了也不会做什么的 op
     /// 不入表（见 [`Self::inert`]）
-    fn push(&mut self, ssa: &SsaCfg<'a>, o: OpId) {
+    fn push(&mut self, ssa: &StaticSingleAssignment<'_>, o: OpId) {
         if !ssa.op(o).exists() {
             self.work.push(o);
             return;
@@ -452,7 +453,7 @@ impl<'a> Driver<'_, 'a> {
 
     /// 处理 `o` 什么也不会做：不是常量，没有折叠（含 `IsIdempotent`、`IsCommutative`）与改写规则，副作用也无从知道
     /// （所以不会因为没人用而删掉）。这样的 op 不入表，弹出它本来也不改任何东西，其余 op 的处理顺序不变。按 op 编号记下
-    fn inert(&mut self, ssa: &SsaCfg<'a>, o: OpId) -> bool {
+    fn inert(&mut self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         let data = ssa.op(o).data();
         let Some(k) = data.kind() else { return false };
         let k = k as usize;
@@ -478,7 +479,7 @@ impl<'a> Driver<'_, 'a> {
     }
 
     /// 删掉 `o`
-    fn erase(&mut self, ssa: &mut SsaCfg<'a>, o: OpId) {
+    fn erase(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId) {
         // 没有 region 的 op（多数）：不经 Rewriter、不分配日志，效果同 `Rewriter::erase` 再 `apply`
         if ssa.op(o).regions().is_empty() {
             let mut revisit: [Option<OpId>; 4] = [None; 4];
@@ -507,7 +508,7 @@ impl<'a> Driver<'_, 'a> {
     }
 
     /// `o` 的各结果改用 `with`
-    fn replace_uses(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, with: &[mlircontext::ValueId]) {
+    fn replace_uses(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId, with: &[mlircontext::ValueId]) {
         // 不经 Rewriter、不分配：使用者按原先的顺序入表（效果同 `Rewriter::replace_all_uses` 再 `apply`）
         for (i, &new) in with.iter().enumerate().take(ssa.op(o).results().len()) {
             let old = ssa.op(o).results()[i];
@@ -520,7 +521,7 @@ impl<'a> Driver<'_, 'a> {
     }
 
     /// 用 `rs` 替换 `o` 的各个结果（常量物化在 `o` 之前），再删掉 `o`；物化不了时撤销、保留 `o`
-    fn replace(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, rs: Vec<Folded>) -> bool {
+    fn replace(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId, rs: Vec<Folded>) -> bool {
         // 折成一个已有的值（最常见）：不用物化，不经 Rewriter、不分配
         if let [Folded::Value(v)] = *rs.as_slice() {
             self.replace_uses(ssa, o, &[v]);
@@ -538,7 +539,7 @@ impl<'a> Driver<'_, 'a> {
                     // 只有要物化常量时才取方言名
                     let dialect = rw.ssa().op(o).name().split('.').next().unwrap_or("").to_owned();
                     let ty = rw.ssa().op(o).data().result_types()[i];
-                    let materialized = pass.behaviors.fold().materialize(rw.ssa(), &dialect, &a, ty).map(|(name, st)| rw.create_state(name, st, mlirformat::At::Before(o)));
+                    let materialized = pass.behaviors.fold().materialize(rw.ssa(), &dialect, &a, ty).map(|(name, st)| rw.create_state(name, st, mlircontext::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
                     let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c).data(), Traits::CONSTANT_LIKE)) else {
                         if let Some(c) = materialized {
@@ -565,7 +566,7 @@ impl<'a> Driver<'_, 'a> {
     }
 
     /// `o` 外面最近的隔离 op（或 pass 所在的 op）第一个 region 的入口块
-    fn insertion_block(&self, ssa: &SsaCfg<'_>, o: OpId) -> Option<BlockId> {
+    fn insertion_block(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<BlockId> {
         let scope = ssa.op(o).ancestors().find(|&p| p == self.root || self.ctx.has_trait(ssa.op(p).data(), Traits::IS_ISOLATED_FROM_ABOVE))?;
         let r = *ssa.op(scope).regions().first()?;
         ssa.region(r).blocks().first().copied()

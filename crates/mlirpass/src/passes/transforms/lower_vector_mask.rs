@@ -7,9 +7,9 @@
 use alloc::vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, Str, Type};
+use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeData};
 use mlirformat::dialects::{arith, vector};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::behaviors::register_mask_folds;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -41,7 +41,7 @@ impl Pass for LowerVectorMask {
         "lower-vector-mask"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -104,10 +104,10 @@ impl<'a> Rule<'a> for MaskedGather {
         let pass_thru = match m.passthru.first() {
             Some(&p) => p,
             None => {
-                let ty = rw.ssa().interners().legacy_type(g.result).clone();
-                let zero = if matches!(ty.element_type(), Type::Float(_)) { "0.000000e+00" } else { "0" };
-                let value = Attribute::Builtin { name: Str::from("dense"), body: Str::Owned(alloc::format!("<{zero}>")), ty: Some(ty.clone()) };
-                rw.create_value(&arith::Constant { value, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, op)
+                let ty = rw.ssa().cfg().interners().legacy_type(g.result).clone();
+                let zero = if matches!(ty.element_type(), TypeData::Float(_)) { "0.000000e+00" } else { "0" };
+                let value = AttrData::Builtin { name: Str::from("dense"), body: Str::Owned(alloc::format!("<{zero}>")), ty: Some(ty.clone()) };
+                rw.create_value(&arith::Constant { value, result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, op)
             }
         };
         let v = rw.create_value(&vector::GatherOp { mask: m.mask, pass_thru, ..g }, op);

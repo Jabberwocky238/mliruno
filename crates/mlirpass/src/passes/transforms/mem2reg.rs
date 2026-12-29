@@ -18,8 +18,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Type, ValueId};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::Frontiers;
 use crate::behaviors::Access;
@@ -63,7 +63,7 @@ impl Pass for Mem2Reg {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 各 region 的控制流只算一次，各槽共用（提升只加块参数、改分支实参，不改块与后继）
         let mut cfgs = Cfgs::new();
         loop {
@@ -88,7 +88,7 @@ struct Cfgs(BTreeMap<RegionId, Frontiers>, IdMap<OpId, u32>);
 /// `ops`（都在块 `b` 里）按块里的次序排好、去重。次序一次运行里每块只编一次、各槽共用（op 的 id 不复用，提升只删 op、
 /// 不挪 op，已编的次序一直对）；有缓存里没有的（新建的）op 时重编这一块。编译速度：原来每个槽都把它出现的块从头扫到尾，
 /// 全展开的 sha256 / sha512_digest_block 一个块上万条 op、上百个槽，mem2reg 一个函数 0.1 s（dev 逐 pass 计时，统筹 12-16）
-fn in_block_order(ssa: &SsaCfg<'_>, b: BlockId, order: &mut IdMap<OpId, u32>, ops: &mut Vec<OpId>) {
+fn in_block_order(ssa: &StaticSingleAssignment<'_>, b: BlockId, order: &mut IdMap<OpId, u32>, ops: &mut Vec<OpId>) {
     if ops.iter().any(|o| !order.contains_key(o)) {
         for (k, o) in ssa.block(b).ops().enumerate() {
             order.insert(o, k as u32);
@@ -103,7 +103,7 @@ impl Cfgs {
         Self::default()
     }
 
-    fn get(&mut self, ssa: &SsaCfg<'_>, region: RegionId) -> &Frontiers {
+    fn get(&mut self, ssa: &StaticSingleAssignment<'_>, region: RegionId) -> &Frontiers {
         let blocks = ssa.region(region).blocks();
         let stale = self.0.get(&region).is_none_or(|c| c.blocks.len() != blocks.len() || c.blocks.first() != blocks.first());
         if stale {
@@ -128,7 +128,7 @@ struct RegionPlan {
 struct Plan {
     alloc: OpId,
     slot: ValueId,
-    elem: Type<'static>,
+    elem: Ty,
     /// 分配所在的 region
     root: RegionId,
     /// 要处理的各 region（含 `root`）
@@ -147,7 +147,7 @@ struct Plan {
 /// 从 `o` 所在的块起能走到的每个块都不离开函数（终结符没有后继的必须是 llvm.unreachable，没有 return / resume / invoke），
 /// 这些块里（含 `o` 所在的块）也没有槽的别的读写——逃逸之后不会再回到读写这个槽的地方，提升之后在逃逸前补写一次当前值即可
 /// （Rust 越界 / 断言失败时格式化报错信息，把局部变量的地址放进 fmt::Arguments；epsilon_closure 的状态号、sparse set 的 len）
-fn cold_escape(ssa: &SsaCfg<'_>, o: OpId, slot: ValueId, root: RegionId) -> bool {
+fn cold_escape(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: ValueId, root: RegionId) -> bool {
     use mlirformat::dialects::llvm;
     let op = ssa.op(o);
     let escapes = op.get::<llvm::StoreOp>().is_some_and(|st| st.value == slot && st.addr != slot) || op.get::<llvm::CallOp>().is_some_and(|c| c.callee_operands.contains(&slot));
@@ -193,7 +193,7 @@ fn cold_escape(ssa: &SsaCfg<'_>, o: OpId, slot: ValueId, root: RegionId) -> bool
 
 impl Mem2Reg {
     /// 提升分配 op `alloc` 的槽；不可提升时什么都不改，返回 `false`
-    fn promote_one(&self, ssa: &mut SsaCfg<'_>, alloc: OpId, cfgs: &mut Cfgs, dialects: &mlirformat::Dialects) -> bool {
+    fn promote_one(&self, ssa: &mut StaticSingleAssignment<'_>, alloc: OpId, cfgs: &mut Cfgs, dialects: &mlirformat::Dialects) -> bool {
         let Some(plan) = self.plan(ssa, alloc, cfgs) else { return false };
         let entry = cfgs.0[&plan.root].blocks[0];
         let Some(init) = self.promote.default_value(ssa, alloc, At::Start(entry), &plan.elem) else { return false };
@@ -244,7 +244,7 @@ impl Mem2Reg {
     }
 
     /// 地址别名 `v` 的使用者都可删（别名的别名也算），收进 `out`（使用者在前）；有别的用法为 `None`
-    fn forwards(&self, ssa: &SsaCfg<'_>, v: ValueId, out: &mut Vec<OpId>) -> Option<()> {
+    fn forwards(&self, ssa: &StaticSingleAssignment<'_>, v: ValueId, out: &mut Vec<OpId>) -> Option<()> {
         // 别名可以一个接一个很长：先按定义在前收，末尾倒过来
         let from = out.len();
         let mut todo: Vec<(OpId, ValueId)> = ssa.value(v).uses().iter().map(|u| (u.op, v)).collect();
@@ -262,7 +262,7 @@ impl Mem2Reg {
 
     /// 槽在子 region 里被读写时：从各子 region 沿父链往上，经过的 region 都得由可提升区域的 op 持有、且可提升，
     /// 直到分配所在的 region（上游 `computeBlockingUses` 的区域部分）；有写的先传播，各 region 记下里面有没有写
-    fn nested_regions(&self, ssa: &SsaCfg<'_>, root: RegionId, stores: &[RegionId], uses: &[RegionId]) -> Option<BTreeMap<RegionId, bool>> {
+    fn nested_regions(&self, ssa: &StaticSingleAssignment<'_>, root: RegionId, stores: &[RegionId], uses: &[RegionId]) -> Option<BTreeMap<RegionId, bool>> {
         let mut nested = BTreeMap::new();
         for (from, has_stores) in [(stores, true), (uses, false)] {
             let mut work: Vec<RegionId> = from.to_vec();
@@ -282,7 +282,7 @@ impl Mem2Reg {
         Some(nested)
     }
 
-    fn plan(&self, ssa: &SsaCfg<'_>, alloc: OpId, cfgs: &mut Cfgs) -> Option<Plan> {
+    fn plan(&self, ssa: &StaticSingleAssignment<'_>, alloc: OpId, cfgs: &mut Cfgs) -> Option<Plan> {
         let (slot, elem) = self.promote.slot(ssa, alloc)?;
         let home = ssa.op(alloc).parent_block()?;
         let root = ssa.block(home).parent()?;
@@ -329,7 +329,7 @@ impl Mem2Reg {
     }
 
     /// `op` 的子 region 里有要处理的：给出里面有没有写
-    fn region_op(&self, ssa: &SsaCfg<'_>, op: OpId, nested: &BTreeMap<RegionId, bool>) -> Option<bool> {
+    fn region_op(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, nested: &BTreeMap<RegionId, bool>) -> Option<bool> {
         let mut found = None;
         for r in ssa.op(op).regions() {
             if let Some(&s) = nested.get(r) {
@@ -342,7 +342,7 @@ impl Mem2Reg {
     /// 一个 region 的合流点（剪枝的 SSA）。只扫有槽的读写、分配或要处理的区域 op 的块（由槽的使用者等找出），其余块不看
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
-    fn plan_region(&self, ssa: &SsaCfg<'_>, cfg: &Frontiers, order: &mut IdMap<OpId, u32>, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
+    fn plan_region(&self, ssa: &StaticSingleAssignment<'_>, cfg: &Frontiers, order: &mut IdMap<OpId, u32>, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
         let blocks = &cfg.blocks;
         let n = blocks.len();
         // 要扫的块：槽的使用者、分配、持有要处理的子 region 的 op 所在的（本 region 的）块；连同块里这些 op 本身
@@ -447,11 +447,11 @@ impl Mem2Reg {
     /// 处理完子 region 再取出之后的值（上游 `promoteInRegion` / `promoteInBlock`）。`entry` 是进入 region 时
     /// 槽里的值（分配所在的 region 为 `None`），`init` 是槽的初值；`at_end` 记下各块出口处的值，`args` 记下各 region 加的块参数
     #[allow(clippy::too_many_arguments)]
-    fn promote_region(&self, ssa: &mut SsaCfg<'_>, plan: &Plan, cfgs: &Cfgs, r: RegionId, entry: Option<ValueId>, init: ValueId, at_end: &mut BTreeMap<BlockId, ValueId>, args_out: &mut Vec<(RegionId, Vec<Option<ValueId>>)>, dialects: &mlirformat::Dialects) {
+    fn promote_region(&self, ssa: &mut StaticSingleAssignment<'_>, plan: &Plan, cfgs: &Cfgs, r: RegionId, entry: Option<ValueId>, init: ValueId, at_end: &mut BTreeMap<BlockId, ValueId>, args_out: &mut Vec<(RegionId, Vec<Option<ValueId>>)>, dialects: &mlirformat::Dialects) {
         let rp = &plan.regions[&r];
         let cfg = &cfgs.0[&r];
         let n = cfg.blocks.len();
-        let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| { let h_ty = ssa.interners().legacy_ty(&plan.elem); ssa.block_mut(cfg.blocks[i]).add_arg(h_ty, None) })).collect();
+        let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| { let h_ty = ssa.cfg().interners().legacy_ty(&plan.elem); ssa.block_mut(cfg.blocks[i]).add_arg(h_ty, None) })).collect();
         let children = &cfg.children;
         // 只走"有关"的块（编译速度：原来每个槽都沿整棵支配树走一遍、逐块看终结符，代价是槽数 × 块数——rust-analyzer 的
         // symbols::prefill 8 万 op 上 mem2reg 要 491 s）：槽的使用者 / 分配 / 区域 op 所在的块、加参数的块、给加参数的块传参的
@@ -563,11 +563,11 @@ impl Mem2Reg {
 
     /// 删掉没用的合流参数（MLIR `MemorySlotPromoter::removeUnusedItems`）：参数只被传给别的同样没用的合流参数
     /// （前驱分支的最后一个实参）、或根本没人用时，连同各前驱传来的实参一起删；"没用"沿分支传播，取最大不动点
-    fn prune(&self, ssa: &mut SsaCfg<'_>, plan: &Frontiers, args: &[Option<ValueId>]) {
+    fn prune(&self, ssa: &mut StaticSingleAssignment<'_>, plan: &Frontiers, args: &[Option<ValueId>]) {
         let n = plan.blocks.len();
         let mut dead: Vec<bool> = args.iter().map(Option::is_some).collect();
         // 块 `i` 的终结符传给各个加了参数的后继的最后一个实参：（后继序号，实参）
-        let forwards = |ssa: &SsaCfg<'_>, i: usize| -> Vec<(usize, ValueId)> {
+        let forwards = |ssa: &StaticSingleAssignment<'_>, i: usize| -> Vec<(usize, ValueId)> {
             let Some(t) = ssa.block(plan.blocks[i]).last_op() else { return Vec::new() };
             let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
             targets

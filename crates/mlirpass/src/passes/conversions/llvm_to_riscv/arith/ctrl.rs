@@ -10,8 +10,8 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData};
+use mlircontext::At;
 use mlirformat::dialects::{cf, func, riscv};
 
 use crate::passes::conversions::Cast;
@@ -57,7 +57,7 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
 }
 
 /// 调用：`target` 为符号名（`Ok`）或被调地址（`Err`），结果类型 `results`；转换并替换 `op`
-fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[mlircontext::Type<'_>]) -> bool {
+fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[Ty]) -> bool {
     let mut rets = Vec::with_capacity(results.len());
     for t in results {
         let Some(c) = Class::parts::<X>(t) else { return false };
@@ -87,9 +87,9 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
     type Root = func::Call;
 
     fn rewrite(&self, r: &func::Call, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::SymbolRef(path) = &r.callee else { return false };
+        let AttrData::SymbolRef(path) = &r.callee else { return false };
         let Some(name) = path.last() else { return false };
-        let results: Vec<Type<'static>> = r.results.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        let results: Vec<Ty> = r.results.iter().map(|&t| rw.ssa().cfg().interners().legacy_type(t).clone()).collect();
         lower_call(rw, op, self.cc, Ok(String::from(&**name)), &r.operands, &results)
     }
 }
@@ -103,7 +103,7 @@ impl<'a, X: RvXlen> Rule<'a> for CallIndirect<X> {
     type Root = func::CallIndirect;
 
     fn rewrite(&self, r: &func::CallIndirect, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let results: Vec<Type<'static>> = r.results.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        let results: Vec<Ty> = r.results.iter().map(|&t| rw.ssa().cfg().interners().legacy_type(t).clone()).collect();
         lower_call(rw, op, self.cc, Err(r.callee), &r.callee_operands, &results)
     }
 }
@@ -117,7 +117,7 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = func::Constant;
 
     fn rewrite(&self, r: &func::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::SymbolRef(path) = &r.value else { return false };
+        let AttrData::SymbolRef(path) = &r.value else { return false };
         let Some(name) = path.last() else { return false };
         let name = String::from(&**name);
         let mut e = Emit::<X>::new(rw, op);

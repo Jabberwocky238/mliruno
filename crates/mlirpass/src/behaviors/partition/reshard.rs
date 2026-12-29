@@ -11,7 +11,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, Dim, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, Sym, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{shard, tensor};
 
 use super::{Partitioner, Sharding};
@@ -29,17 +30,17 @@ fn shard_dim(d: i64, n: i64) -> i64 {
     if d == Dim::DYNAMIC || n == Dim::DYNAMIC || n == 0 { Dim::DYNAMIC } else { d / n }
 }
 
-fn index_attr(x: i64) -> Attribute<'static> {
-    Attribute::from(Const::int(ApInt::new(64, i128::from(x)), Type::Index))
+fn index_attr(x: i64) -> Attr {
+    Attribute::from(Const::int(ApInt::new(64, i128::from(x)), Ty::INDEX))
 }
 
-fn grid_attr(name: &str) -> Attribute<'static> {
-    Attribute::SymbolRef(vec![Str::from(String::from(name))])
+fn grid_attr(name: &str) -> Attr {
+    AttrData::SymbolRef(vec![Str::from(String::from(name))])
 }
 
 /// `[[0], [], [1, 2]]` 形式的网格轴组属性（上游 `GridAxesArrayAttr`）
-fn axes_attr(groups: &[Vec<i64>]) -> Attribute<'static> {
-    Attribute::Array(groups.iter().map(|g| Attribute::Array(g.iter().map(|&x| Attribute::bare_int(x)).collect())).collect())
+fn axes_attr(groups: &[Vec<i64>]) -> Attr {
+    AttrData::Array(groups.iter().map(|g| AttrData::Array(g.iter().map(|&x| Attribute::bare_int(x)).collect())).collect())
 }
 
 /// 网格第 `axis` 维的大小
@@ -47,8 +48,8 @@ fn grid_size(grid: &[i64], axis: i64) -> i64 {
     usize::try_from(axis).ok().and_then(|a| grid.get(a)).copied().unwrap_or(Dim::DYNAMIC)
 }
 
-fn tensor_of(dims: &[i64], elem: &Type<'_>) -> Type<'static> {
-    use mlircontext::IntoStatic;
+fn tensor_of(dims: &[i64], elem: Ty) -> Ty {
+    use IntoStatic;
     Type::tensor(dims, elem.clone()).into_static()
 }
 
@@ -86,7 +87,7 @@ fn has_offsets_or_halos(a: &Sharding, b: &Sharding) -> bool {
 
 impl<'a> Partitioner<'_, 'a> {
     /// 把已按 `from` 切好的 `sharded`（原值类型为 `unsharded`）重分片成 `to`（上游 `reshard`）
-    pub fn reshard(&mut self, sharded: ValueId, unsharded: &Type<'_>, from: &Sharding, to: &Sharding) -> Result<ValueId, String> {
+    pub fn reshard(&mut self, sharded: ValueId, unsharded: Ty, from: &Sharding, to: &Sharding) -> Result<ValueId, String> {
         if from == to || (from.is_full_replication() && to.is_full_replication()) {
             return Ok(sharded);
         }
@@ -117,14 +118,14 @@ impl<'a> Partitioner<'_, 'a> {
     }
 
     /// 当前值 `v` 的形状与元素类型
-    fn shape_of(&self, v: ValueId) -> (Vec<i64>, Type<'static>) {
-        use mlircontext::IntoStatic;
+    fn shape_of(&self, v: ValueId) -> (Vec<i64>, Ty) {
+        use IntoStatic;
         let ty = self.ssa.value(v).ty();
         (ty.dims().unwrap_or_default(), ty.element_type().clone().into_static())
     }
 
     /// 新建 op `t`，返回它的第一个结果
-    fn create_value<T: mlircontext::Op<'a>>(&mut self, t: &T) -> ValueId {
+    fn create_value<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         let o = self.create(t);
         self.ssa.op(o).result(0)
     }
@@ -156,13 +157,13 @@ impl<'a> Partitioner<'_, 'a> {
         let strides = vec![1i64; rank];
         let out_ty = tensor_of(&out, &elem);
         let core_ty = tensor_of(&core, &elem);
-        let init = self.create_value(&tensor::EmptyOp { dynamic_sizes: Vec::new(), result: self.ssa.interners().legacy_ty(&out_ty), ..Default::default() });
+        let init = self.create_value(&tensor::EmptyOp { dynamic_sizes: Vec::new(), result: self.ssa.cfg().interners().legacy_ty(&out_ty), ..Default::default() });
         let piece = self.create_value(&tensor::ExtractSliceOp {
             source: cur,
             static_offsets: Attribute::dense_i64(&src_offs),
             static_sizes: Attribute::dense_i64(&core),
             static_strides: Attribute::dense_i64(&strides),
-            result: self.ssa().interners().legacy_ty(&core_ty),
+            result: self.ssa().cfg().interners().legacy_ty(&core_ty),
             ..Default::default()
         });
         let ins = self.create_value(&tensor::InsertSliceOp {
@@ -171,7 +172,7 @@ impl<'a> Partitioner<'_, 'a> {
             static_offsets: Attribute::dense_i64(&tgt_offs),
             static_sizes: Attribute::dense_i64(&core),
             static_strides: Attribute::dense_i64(&strides),
-            result: self.ssa().interners().legacy_ty(&out_ty),
+            result: self.ssa().cfg().interners().legacy_ty(&out_ty),
             ..Default::default()
         });
         let halo_sizes: Vec<ValueId> = tgt.dynamic_halo_sizes.iter().map(|&v| self.mapped(v)).collect();
@@ -181,7 +182,7 @@ impl<'a> Partitioner<'_, 'a> {
             split_axes: axes_attr(&src.split_axes),
             halo_sizes,
             static_halo_sizes: Some(Attribute::dense_i64(th)),
-            result: self.ssa().interners().legacy_ty(&out_ty),
+            result: self.ssa().cfg().interners().legacy_ty(&out_ty),
             ..Default::default()
         });
         Some((res, tgt.clone()))
@@ -189,7 +190,7 @@ impl<'a> Partitioner<'_, 'a> {
 
     /// 上游 `MoveLastSplitAxisPattern`：第 `dim` 维的最后一根网格轴挪到另一维最前（`shard.all_to_all`）
     #[allow(clippy::too_many_arguments)]
-    fn move_last_split_axis(&mut self, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, unsharded: &Type<'_>, cur: ValueId) -> Option<Step> {
+    fn move_last_split_axis(&mut self, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, unsharded: Ty, cur: ValueId) -> Option<Step> {
         if has_offsets_or_halos(src, tgt) || dim >= src.split_axes.len() || dim >= tgt.split_axes.len() {
             return None;
         }
@@ -219,11 +220,11 @@ impl<'a> Partitioner<'_, 'a> {
             input: cur,
             split_axis: index_attr(to_dim as i64),
             concat_axis: index_attr(dim as i64),
-            result: self.ssa().interners().legacy_ty(&tensor_of(&shape, &elem)),
+            result: self.ssa().cfg().interners().legacy_ty(&tensor_of(&shape, &elem)),
             ..Default::default()
         });
         let dest = result.shard_type(unsharded, grid);
-        let c = self.create_value(&tensor::CastOp { source: a2a, dest: self.ssa.interners().legacy_ty(&dest), ..Default::default() });
+        let c = self.create_value(&tensor::CastOp { source: a2a, dest: self.ssa.cfg().interners().legacy_ty(&dest), ..Default::default() });
         Some((c, result))
     }
 
@@ -255,7 +256,7 @@ impl<'a> Partitioner<'_, 'a> {
             grid_axes: Some(Attribute::dense_array(16, &[axis])),
             input: cur,
             slice_axis: index_attr(dim as i64),
-            result: self.ssa().interners().legacy_ty(&tensor_of(&shape, &elem)),
+            result: self.ssa().cfg().interners().legacy_ty(&tensor_of(&shape, &elem)),
             ..Default::default()
         });
         Some((v, result))
@@ -263,7 +264,7 @@ impl<'a> Partitioner<'_, 'a> {
 
     /// 上游 `UnsplitLastAxesPattern`：第 `dim` 维去掉末尾几根网格轴（`shard.all_gather`）
     #[allow(clippy::too_many_arguments)]
-    fn unsplit_last_axes(&mut self, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, unsharded: &Type<'_>, cur: ValueId) -> Option<Step> {
+    fn unsplit_last_axes(&mut self, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, unsharded: Ty, cur: ValueId) -> Option<Step> {
         if has_offsets_or_halos(src, tgt) || dim >= src.split_axes.len() {
             return None;
         }
@@ -293,11 +294,11 @@ impl<'a> Partitioner<'_, 'a> {
             grid_axes: Some(Attribute::dense_array(16, &unsplit)),
             input: cur,
             gather_axis: index_attr(dim as i64),
-            result: self.ssa().interners().legacy_ty(&tensor_of(&shape, &elem)),
+            result: self.ssa().cfg().interners().legacy_ty(&tensor_of(&shape, &elem)),
             ..Default::default()
         });
         let dest = result.shard_type(unsharded, grid);
-        let c = self.create_value(&tensor::CastOp { source: ag, dest: self.ssa.interners().legacy_ty(&dest), ..Default::default() });
+        let c = self.create_value(&tensor::CastOp { source: ag, dest: self.ssa.cfg().interners().legacy_ty(&dest), ..Default::default() });
         Some((c, result))
     }
 }

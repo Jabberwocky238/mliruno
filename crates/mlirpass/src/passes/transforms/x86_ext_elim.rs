@@ -11,7 +11,7 @@
 
 use functable::MultiThreadExecutor;
 use mlirformat::dialects::x86::Gpr;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlircontext::{OpId, ValueId};
 
 use crate::behaviors::BitsTable;
@@ -44,14 +44,14 @@ impl Pass for X86ExtElim {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.table.eliminate_funcs(ssa, op, &self.branches, replaceable);
         Ok(())
     }
 }
 
 /// 扩展的结果能直接换成源值：都是虚拟的通用寄存器，结果是 32 / 64 位（源宽由已知位保证）
-fn replaceable(ssa: &SsaCfg<'_>, r: ValueId, src: ValueId) -> bool {
+fn replaceable(ssa: &StaticSingleAssignment<'_>, r: ValueId, src: ValueId) -> bool {
     let (Ok(a), Ok(b)) = (Gpr::try_from(ssa.value(r).ty()), Gpr::try_from(ssa.value(src).ty())) else { return false };
     a.num.is_none() && b.num.is_none() && matches!(a.size, mlirformat::dialects::x86::Size::D | mlirformat::dialects::x86::Size::Q)
 }

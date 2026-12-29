@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, AttrData, Context};
+use mlircontext::{Attr, AttrData, Context, AttrTrait};
 
 use crate::dialects::transform::syntax;
 
@@ -81,15 +81,15 @@ fn option_value(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, dy
     }
     if p.at(b'%') {
         dynamic.push(p.value(ssa)?);
-        return Ok(Body::attr(p.ctx(), "transform.param_operand", &format!("<index = {} : i64>", dynamic.len() - 1)));
+        let index = Body::int_attr(p.ctx(), dynamic.len() as i64 - 1, Ty::I64);
+        return Ok(ParamOperand { index }.attr(p.ctx()));
     }
     p.attr()
 }
 
 /// `#transform.param_operand<index = N : i64>` 的 N
 fn param_index(ctx: &Context, a: Attr) -> Option<usize> {
-    let body = Body::of(ctx, a, "transform.param_operand")?;
-    body.trim_start_matches("<index = ").split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    usize::try_from(ctx.attr_data(ParamOperand::of(a, ctx)?.index).as_i64()?).ok()
 }
 
 fn show_option(p: &Printer<'_>, ctx: &Context, a: Attr, dynamic: &[ValueId]) -> String {

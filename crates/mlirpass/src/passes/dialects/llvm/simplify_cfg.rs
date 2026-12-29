@@ -15,9 +15,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::consts::IrBuild;
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, BlockId, IntoStatic, Op, OpId, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Op, OpId, ValueId};
+use mlirformat::ApInt;
 use mlirformat::dialects::llvm;
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use crate::passes::conversions::case_values;
 use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
@@ -80,8 +81,8 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
         if a.1.len() != b.1.len() {
             return false;
         }
-        let ty = mlircontext::Type::int(1);
-        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let ty = Ty::I1;
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
         let c1 = rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: lone_pred, res: h_res, ..Default::default() }, op);
         let mut args = Vec::with_capacity(a.1.len());
         let mut c2 = None;
@@ -90,9 +91,9 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
                 args.push(va);
                 continue;
             }
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             let c = *c2.get_or_insert_with(|| rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: pick_pred, res: h_res, ..Default::default() }, op));
-            let res_id = rw.ssa().value(va).ty_id();
+            let res_id = rw.ssa().value(va).ty();
             args.push(rw.create_value(&llvm::SelectOp { condition: c, true_value: va, false_value: vb, res: res_id, ..Default::default() }, op));
         }
         let n = llvm::CondBrOp { condition: c1, true_dest: lone.0, true_dest_operands: lone.1, false_dest: a.0, false_dest_operands: args, ..Default::default() };
@@ -103,13 +104,13 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
 }
 
 /// 块 `b` 末尾的 `llvm.br`
-fn br_of(ssa: &SsaCfg<'_>, b: BlockId) -> Option<(OpId, llvm::BrOp)> {
+fn br_of(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Option<(OpId, llvm::BrOp)> {
     let t = ssa.block(b).last_op()?;
     Some((t, ssa.op(t).get::<llvm::BrOp>()?))
 }
 
 /// 后继 `succ` 只有一个无条件跳转时越过它：新的后继与传给它的操作数（MLIR 的 `collapseBranch`）
-fn collapse(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(BlockId, Vec<ValueId>)> {
+fn collapse(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(BlockId, Vec<ValueId>)> {
     if ssa.block(succ).len() != 1 {
         return None;
     }
@@ -150,7 +151,7 @@ fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_op
 
 /// 各分支 `cs` 跳同一块，每个参数位置上要么各分支传同一个值、要么各分支传等于自己分支值的常量（类型同 `value`）：
 /// 合成的参数（后一种位置换成 `value`）
-fn forwarded(ssa: &SsaCfg<'_>, value: ValueId, cs: &[Case]) -> Option<Vec<ValueId>> {
+fn forwarded(ssa: &StaticSingleAssignment<'_>, value: ValueId, cs: &[Case]) -> Option<Vec<ValueId>> {
     let first = cs.first()?;
     if cs.iter().any(|c| c.dest != first.dest || c.operands.len() != first.operands.len()) {
         return None;
@@ -173,7 +174,7 @@ fn forwarded(ssa: &SsaCfg<'_>, value: ValueId, cs: &[Case]) -> Option<Vec<ValueI
 }
 
 /// 块里只有 `llvm.unreachable`
-fn is_unreachable(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
+fn is_unreachable(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> bool {
     ssa.block(b).len() == 1 && ssa.block(b).last_op().is_some_and(|t| ssa.op(t).is::<llvm::UnreachableOp>())
 }
 
@@ -213,12 +214,12 @@ fn signed(w: u32, x: u64) -> i64 {
 }
 
 /// 值的整数宽度
-fn width(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
+fn width(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<u32> {
     ssa.value(v).ty().int_width().map(|(w, _)| w)
 }
 
 /// `v`（在后继 `succ` 里）代入 `operands` 后的值；算不出返回 `None`
-fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Option<Known> {
+fn eval(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Option<Known> {
     let mut memo = HashMap::new();
     eval_at(ssa, succ, operands, v, 0, &mut memo)
 }
@@ -227,7 +228,7 @@ fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Op
 const MAX_EVAL_DEPTH: u32 = 64;
 
 /// [`eval`] 的递归：`memo` 记下块里每个值算过的结果，共用子表达式（x = a + a; y = x + x …）只算一次
-fn eval_at(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, depth: u32, memo: &mut HashMap<ValueId, Option<Known>>) -> Option<Known> {
+fn eval_at(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, depth: u32, memo: &mut HashMap<ValueId, Option<Known>>) -> Option<Known> {
     if depth > MAX_EVAL_DEPTH {
         return None;
     }
@@ -239,7 +240,7 @@ fn eval_at(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
     k
 }
 
-fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, depth: u32, memo: &mut HashMap<ValueId, Option<Known>>) -> Option<Known> {
+fn eval_op(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, depth: u32, memo: &mut HashMap<ValueId, Option<Known>>) -> Option<Known> {
     // `llvm.mlir.zero`（空指针 / 全 0）当常量 0
     let outside = |x: ValueId| match ssa.const_int(x).and_then(ApInt::as_u64) {
         Some(c) => Some(Known::Const(c)),
@@ -254,7 +255,7 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
     };
     let w = width(ssa, v)?;
     // 依次试十几种 op：节点只取一次，各类型的 from_op 直接对着它判（原来每试一次都按 id 重新取节点）
-    let (op, itn) = (ssa.op(o).data(), ssa.interners());
+    let (op, itn) = (ssa.op(o).data(), ssa.cfg().interners());
     if let Some(t) = llvm::TruncOp::from_op(op, itn).ok() {
         return match eval_at(ssa, succ, operands, t.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, c))),
@@ -360,7 +361,7 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
 /// 后继 `succ` 只由"从块参数算条件"的纯运算（`trunc` / `zext` / `xor` / `icmp`）加 `llvm.cond_br` 组成、块里定义的值
 /// 只在块里用时，代入前驱传来的 `operands` 算条件：条件，以及为真 / 为假的去向（后继的块参数换成传入的值；
 /// 去向的操作数用到块里算的值时为 `None`）
-fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Known, Option<Edge>, Option<Edge>)> {
+fn thread(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Known, Option<Edge>, Option<Edge>)> {
     let t = ssa.block(succ).last_op()?;
     let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
     // 块参数与块里算的值都只在块里用（a5f6ef6d6 曾放宽到与 thread_switch 相同——在循环里会绕着循环反复线程化，
@@ -396,7 +397,7 @@ fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Know
 }
 
 /// 块 `succ` 在终结符 `t` 之前只有纯运算时，它定义的值（块参数与各 op 的结果）；有别的 op 为 `None`
-fn pure_defs(ssa: &SsaCfg<'_>, succ: BlockId, t: OpId) -> Option<Vec<ValueId>> {
+fn pure_defs(ssa: &StaticSingleAssignment<'_>, succ: BlockId, t: OpId) -> Option<Vec<ValueId>> {
     let mut defined: Vec<ValueId> = ssa.block(succ).args().to_vec();
     for o in ssa.block(succ).ops() {
         if o == t {
@@ -429,12 +430,12 @@ fn pure_defs(ssa: &SsaCfg<'_>, succ: BlockId, t: OpId) -> Option<Vec<ValueId>> {
 /// regex PikeVM::epsilon_closure 里 `^bb(%f: i8): trunc; lifetime.end; cond_br`，两个前驱各传常量 0 / 1：标记挡着，八次
 /// instcombine 都没线程化，到栈着色删掉标记以后已没有 instcombine，留成每圈 `mov x13,#0 … and x0,x13,#1; cbz`（同 LLVM
 /// JumpThreading 把 lifetime 标记当作可以复制 / 绕过的指令，见 jump_threading.rs 的 JTLIFE 开关）
-fn skippable_marker(op: mlirformat::OpRef<&SsaCfg<'_>>) -> bool {
+fn skippable_marker(op: mlircontext::OpRef<&StaticSingleAssignment<'_>>) -> bool {
     op.is::<llvm::LifetimeEndOp>()
 }
 
 /// `succ` 定义的值 `defined` 在 `succ` 外的某个用处，从 `dest` 出发（不经过 `succ`）走得到（或走太远判不了）
-fn reaches_users(ssa: &SsaCfg<'_>, succ: BlockId, defined: &[ValueId], dest: BlockId) -> bool {
+fn reaches_users(ssa: &StaticSingleAssignment<'_>, succ: BlockId, defined: &[ValueId], dest: BlockId) -> bool {
     let users: HashSet<BlockId> = defined
         .iter()
         .flat_map(|&v| ssa.value(v).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()))
@@ -459,7 +460,7 @@ fn reaches_users(ssa: &SsaCfg<'_>, succ: BlockId, defined: &[ValueId], dest: Blo
     false
 }
 
-fn thread_const(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+fn thread_const(ssa: &StaticSingleAssignment<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     if let Some((Known::Const(c), t, f)) = thread(ssa, succ, operands) {
         return if c & 1 == 1 { t } else { f };
     }
@@ -470,7 +471,7 @@ fn thread_const(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operand
 /// 那些用处，见 [`reaches_users`]）——Option<&T> 的空指针判别（sha1 的 iter_mut().enumerate()：到头时传空指针给下一块判空，
 /// 另一路还用这个指针）。只用于条件定为常量的线程化，且同 LLVM JumpThreading 不跨循环头：本块或新去向是循环头时不做
 /// （否则带常量的边能绕着循环反复改道，a5f6ef6d6 不带这条守卫时编 probe sort.rs 吃到 150G）
-fn thread_const_wide(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+fn thread_const_wide(ssa: &StaticSingleAssignment<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let t = ssa.block(succ).last_op()?;
     let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
     // 先求条件（只沿条件的定义链走，多数时候算不出常量就停），再扫整块看是不是都是纯运算：两个都是纯判断、都得成立，
@@ -540,7 +541,7 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
         .map(|&a| (a, ssa.value(a).uses().iter().filter(|u| ssa.op(u.op).parent_block() == Some(dest)).map(|u| (u.op, u.index as usize)).collect()))
         .collect();
     for (a, us) in uses {
-        let ty = rw.ssa().value(a).ty_id();
+        let ty = rw.ssa().value(a).ty();
         let n = rw.add_arg(dest, ty);
         for (o, i) in us {
             rw.set_operand(o, i, n);
@@ -703,7 +704,7 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) 
             rw.move_before(o, op);
         }
         // 走到 Y 的条件：side 真时 c1 && (f_is_true ? !c2 : c2)；side 假时 !c1 && (…)，即 F 一侧
-        let t1 = rw.llvm_const_bits(1, u64::from(true), mlirformat::At::Before(op));
+        let t1 = rw.llvm_const_bits(1, u64::from(true), mlircontext::At::Before(op));
         let h_res = mlircontext::Ty::I1;
         let c2y = if f_is_true { rw.create_value(&llvm::XOrOp { lhs: c2, rhs: t1, res: h_res, ..Default::default() }, op) } else { c2 };
         let h_res = mlircontext::Ty::I1;
@@ -750,21 +751,21 @@ fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) ->
     let r = ssa.block(succ).parent()?;
     let ops: Vec<OpId> = ssa.block(succ).ops().filter(|&o| o != t).collect();
     let nb = rw.add_block(r);
-    let mut map = mlirformat::Mapping::new();
+    let mut map = mlircontext::Mapping::new();
     for (&a, &v) in args.iter().zip(operands) {
         map.map_value(a, v);
     }
     for o in ops {
-        rw.clone(o, &mut map, mlirformat::At::End(nb));
+        rw.clone(o, &mut map, mlircontext::At::End(nb));
     }
     let mapped: Vec<ValueId> = dops.iter().map(|&v| map.value(v)).collect();
-    rw.create_at(&llvm::BrOp { dest, dest_operands: mapped, ..Default::default() }, mlirformat::At::End(nb));
+    rw.create_at(&llvm::BrOp { dest, dest_operands: mapped, ..Default::default() }, mlircontext::At::End(nb));
     Some((nb, Vec::new()))
 }
 
 /// `b` 是循环头：有驱动给的支配关系缓存时按它判（见 [`DomFacts::loop_header`]）；没有时（不在 canonicalize 驱动里的
 /// Rewriter）从入口做一遍有上限的遍历，不现建整份支配关系
-fn loop_header(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
+fn loop_header(ssa: &StaticSingleAssignment<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
     if let Some(m) = memo
         && let Some(r) = ssa.block(b).parent()
         && let Some(f) = m.get(ssa, r)
@@ -801,7 +802,7 @@ fn loop_header(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
 /// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
 /// （同 LLVM JumpThreading 对 phi 常量入值的处理）。`succ` 定义的值可以在别的块用，只要从去向出发不经过 `succ`
 /// 走不到那些块（改道后 `succ` 不再支配去向，但仍支配那些块）；去向的操作数不能用块里算的值
-fn thread_switch(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+fn thread_switch(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let t = ssa.block(succ).last_op()?;
     let sw = ssa.op(t).get::<llvm::SwitchOp>()?;
     let defined = pure_defs(ssa, succ, t)?;
@@ -845,13 +846,13 @@ struct SinkCommonTail;
 /// `o` 能下沉：不是终结符、没有 region、结果没人用；`llvm.landingpad` 不沉：它必须是展开出口块的第一条（落地块里存异常的
 /// 两次写被删掉以后结果没人用，几个落地块的 landingpad 一模一样，沉到公共后继就只剩跳转，invoke 选不了指令——
 /// MLIRUNO_UNWIND=1 编 serde 的 core::intrinsics::fabs）
-fn sinkable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn sinkable(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let x = ssa.op(o);
     x.regions().is_empty() && x.successors().is_empty() && !x.is::<llvm::LandingpadOp>() && x.results().iter().all(|&r| !ssa.value(r).has_uses())
 }
 
 /// 两个 op 完全相同（操作数是同一批值）
-fn same_op(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
+fn same_op(ssa: &StaticSingleAssignment<'_>, l: OpId, r: OpId) -> bool {
     let (a, b) = (ssa.op(l).data(), ssa.op(r).data());
     a.name() == b.name() && a.same_attrs(b) && a.operands() == b.operands() && a.results().len() == b.results().len()
 }
@@ -900,7 +901,7 @@ impl<'a> Rule<'a> for SinkCommonTail {
         let Some(region) = ssa.block(dest).parent() else { return false };
         let ops = r.dest_operands.clone();
         let n = rw.add_block(region);
-        let jump = rw.create_at(&llvm::BrOp { dest, dest_operands: ops, ..Default::default() }, mlirformat::At::End(n));
+        let jump = rw.create_at(&llvm::BrOp { dest, dest_operands: ops, ..Default::default() }, mlircontext::At::End(n));
         let (_, keep) = group[0];
         rw.move_before(keep, jump);
         for &(t, y) in &group {
@@ -1015,7 +1016,7 @@ impl<'a> Rule<'a> for CondBr {
                         merged.push(t);
                         continue;
                     }
-                    let res_id = rw.ssa().value(t).ty_id();
+                    let res_id = rw.ssa().value(t).ty();
                     merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: t, false_value: f, res: res_id, ..Default::default() }, op));
                 }
                 return replace_with_br(rw, op, r.true_dest, merged);
@@ -1097,7 +1098,7 @@ fn single_pred_args(rw: &mut Rewriter<'_, '_>, op: OpId, dest: BlockId, operands
 }
 
 /// `v` 是 `op` 所在块的块参数，或在本块里（几步之内）由块参数算出来；入口块（没有前驱可线程化）不算
-fn on_own_args(ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> bool {
+fn on_own_args(ssa: &StaticSingleAssignment<'_>, op: OpId, v: ValueId) -> bool {
     let Some(here) = ssa.op(op).parent_block() else { return false };
     if ssa.block(here).preds().is_empty() {
         return false;
@@ -1208,7 +1209,7 @@ fn fold_arms(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
         return false;
     }
     // 臂传给汇合块的值：臂自己的块参数换成传进臂的值（先算好再改 IR）
-    let through = |ssa: &SsaCfg<'_>, arm: BlockId, operands: &[ValueId], vals: &[ValueId]| -> Vec<ValueId> {
+    let through = |ssa: &StaticSingleAssignment<'_>, arm: BlockId, operands: &[ValueId], vals: &[ValueId]| -> Vec<ValueId> {
         let args = ssa.block(arm).args();
         vals.iter().map(|v| args.iter().position(|a| a == v).and_then(|i| operands.get(i).copied()).unwrap_or(*v)).collect()
     };
@@ -1258,7 +1259,7 @@ fn fold_arms(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
             merged.push(a);
             continue;
         }
-        let res_id = rw.ssa().value(a).ty_id();
+        let res_id = rw.ssa().value(a).ty();
         merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: a, false_value: b, res: res_id, ..Default::default() }, op));
     }
     replace_with_br(rw, op, merge, merged)
@@ -1276,15 +1277,15 @@ struct Case {
 }
 
 /// `branch_weights` 的各项
-fn weights_of(a: &Option<Attribute<'static>>) -> Option<Vec<i64>> {
+fn weights_of(a: &Option<Attr>) -> Option<Vec<i64>> {
     a.as_ref()?.ints()
 }
 
 /// 各项都知道时建 `branch_weights`（同 LLVM MD_prof；有一项不知道就不带，宁缺勿错）
-fn make_weights(ws: &[Option<i64>]) -> Option<Attribute<'static>> {
+fn make_weights(ws: &[Option<i64>]) -> Option<Attr> {
     let ws: Option<Vec<i64>> = ws.iter().copied().collect();
     let ws = ws?;
-    mlircontext::NamedAttr::of("branch_weights", Attribute::dense_i32(&ws)).value
+    NamedAttr::of("branch_weights", Attribute::dense_i32(&ws)).value
 }
 
 fn cases(s: &llvm::SwitchOp) -> Option<Vec<Case>> {
@@ -1313,7 +1314,7 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (
     }
     let ty = rw.ssa().value(s.value).ty().clone().into_static();
     let vs: Vec<alloc::string::String> = cs.iter().map(|c| alloc::format!("{}", c.value)).collect();
-    let case_values = Some(Attribute::Builtin {
+    let case_values = Some(AttrData::Builtin {
         name: "dense".into(),
         body: alloc::format!("<[{}]>", vs.join(", ")).into(),
         ty: Some(mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}x{}>", vs.len(), ty))),
@@ -1327,7 +1328,7 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (
         default_destination: default.0,
         default_operands: default.1,
         case_values,
-        case_operand_segments: mlircontext::NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array"),
+        case_operand_segments: NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array"),
         ..Default::default()
     };
     for c in cs {
@@ -1430,7 +1431,7 @@ impl<'a> Rule<'a> for Switch {
         if let [c] = &kept[..]
             && !on_own_args(ssa, op, r.value)
         {
-            let ty_id = ssa.value(r.value).ty_id();
+            let ty_id = ssa.value(r.value).ty();
             let ty = ssa.value(r.value).ty().clone().into_static();
             let k = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((c.value) as i128, ty.clone()), res: ty_id, ..Default::default() }, op);
             let h_res = mlircontext::Ty::I1;
@@ -1491,7 +1492,7 @@ fn forward_tag_args(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> 
             .map(|&a| (a, ssa.value(a).uses().iter().filter(|u| ssa.op(u.op).parent_block() == Some(d)).map(|u| (u.op, u.index as usize)).collect()))
             .collect();
         for (a, us) in uses {
-            let ty = rw.ssa().value(a).ty_id();
+            let ty = rw.ssa().value(a).ty();
             let n = rw.add_arg(d, ty);
             for (o, i) in us {
                 rw.set_operand(o, i, n);
@@ -2085,7 +2086,7 @@ llvm.func @f(%c: i1, %p: !llvm.ptr, %x: i64, %y: i64) -> i64 {
 }
 
 /// 条件跳转 `t` 的条件、真去向与实参、假去向与实参：按字段直接读，不转整个结构体（分支权重、循环标注等属性不用拷）
-fn cond_br<'s>(ssa: &'s SsaCfg<'_>, t: OpId) -> Option<(ValueId, BlockId, &'s [ValueId], BlockId, &'s [ValueId])> {
+fn cond_br<'s>(ssa: &'s StaticSingleAssignment<'_>, t: OpId) -> Option<(ValueId, BlockId, &'s [ValueId], BlockId, &'s [ValueId])> {
     use llvm::CondBrOp as C;
     Some((C::condition_of(ssa, t)?, C::true_dest_of(ssa, t)?, C::true_dest_operands_of(ssa, t)?, C::false_dest_of(ssa, t)?, C::false_dest_operands_of(ssa, t)?))
 }

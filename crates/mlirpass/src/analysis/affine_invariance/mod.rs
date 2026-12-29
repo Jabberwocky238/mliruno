@@ -4,7 +4,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlirformat::dialects::affine;
 
 use crate::behaviors::MemEffects;
@@ -13,7 +13,7 @@ use mlirformat::AccessKind;
 pub(crate) struct AffineInvariance<'c, 's, 'a> {
     ctx: &'c Context,
     dialects: &'c mlirformat::Dialects,
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'_>,
     /// 被外提的循环
     lp: OpId,
     iv: ValueId,
@@ -24,7 +24,7 @@ pub(crate) struct AffineInvariance<'c, 's, 'a> {
 }
 
 impl<'c, 's, 'a> AffineInvariance<'c, 's, 'a> {
-    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s SsaCfg<'a>, lp: OpId, body: RegionId) -> Self {
+    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s StaticSingleAssignment<'_>, lp: OpId, body: RegionId) -> Self {
         let args = ssa.region(body).blocks().first().map(|&b| ssa.block(b).args().to_vec()).unwrap_or_default();
         let (iv, iter_args) = match args.split_first() {
             Some((&iv, rest)) => (iv, rest.to_vec()),

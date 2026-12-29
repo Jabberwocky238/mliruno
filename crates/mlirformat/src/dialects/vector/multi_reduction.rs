@@ -10,8 +10,7 @@ use mlircontext::Attr;
 pub struct MultiDimReductionOp {
     pub source: ValueId,
     pub acc: ValueId,
-    #[attr(dialect = "vector.kind")]
-    pub kind: Attr,
+    pub kind: CombiningKind,
     #[attr(dense = "i64")]
     pub reduction_dims: Attr,
     pub dest: Ty,

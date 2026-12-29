@@ -7,7 +7,17 @@ use mlircontext::{AttrData, Context, RegionId, StaticSingleAssignment, Ty, Value
 #[allow(unused_imports)]
 use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-#[mlir::dialect("vector")]
+mod attrs;
+pub use attrs::{CombiningKind, IteratorType, PrintPunctuation};
+
+#[mlir::dialect(
+    "vector",
+    attrs(
+        CombiningKind,
+        IteratorType,
+        PrintPunctuation
+    )
+)]
 pub struct VectorDialect;
 
 impl VectorDialect {

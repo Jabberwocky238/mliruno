@@ -7,7 +7,7 @@ use super::*;
 )]
 pub struct WarpgroupMmaStoreOp {
     #[name = "matrixD"]
-    #[dtype(stripped = "!nvgpu.warpgroup.accumulator")]
+    #[dtype(stripped = WarpgroupAccumulatorType)]
     pub matrix_d: ValueId,
     #[name = "dstMemref"]
     pub dst_memref: ValueId,

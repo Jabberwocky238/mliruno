@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "llvm.intr.fmuladd",
     format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)",
@@ -12,7 +10,7 @@ pub struct FMulAddOp {
     pub b: ValueId,
     pub c: ValueId,
     #[name = "fastmathFlags"]
-    #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath_flags: Option<FastmathFlags>,
     pub res: Ty,
 }

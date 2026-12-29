@@ -14,8 +14,8 @@ pub struct CallIntrinsicOp {
     pub op_bundle_operands: Vec<ValueId>,
     pub intrin: Attr,
     #[name = "fastmathFlags"]
-    #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath_flags: Option<FastmathFlags>,
     #[attr(dense = "i32")]
     pub op_bundle_sizes: Attr,
     pub op_bundle_tags: Option<Attr>,

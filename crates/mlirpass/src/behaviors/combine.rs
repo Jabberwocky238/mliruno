@@ -7,9 +7,10 @@
 
 use alloc::boxed::Box;
 
-use mlircontext::{ApFloat, ApInt, Attribute, IntoStatic, Op, OpId, Scalar, Type};
+use mlircontext::{Attr, AttrData, Op, OpId, Ty, TypeData};
+use mlirformat::{ApFloat, ApInt, Scalar};
 use mlirformat::dialects::arith;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::{Entry, Table, Typed};
 
@@ -29,7 +30,7 @@ impl<T: Combine> CombineHandler for Typed<T> {
     }
 }
 
-impl<T: Combine + Op<'static> + 'static> Entry<T> for dyn CombineHandler {
+impl<T: Combine + Op + 'static> Entry<T> for dyn CombineHandler {
     fn entry() -> Box<Self> {
         Box::new(Typed::<T>::new())
     }
@@ -48,7 +49,7 @@ impl CombineTable {
     }
 
     /// 登记组合运算 op `T`（同名的旧登记被替换）
-    pub fn add<T: Combine + Op<'static> + 'static>(&mut self) -> &mut Self {
+    pub fn add<T: Combine + Op + 'static>(&mut self) -> &mut Self {
         self.table.add::<T>();
         self
     }
@@ -64,7 +65,7 @@ impl CombineTable {
     }
 
     /// `op` 是哪种组合运算；不是（没登记）为 `None`
-    pub fn of(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Combiner> {
+    pub fn of(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Combiner> {
         self.table.handler(ssa, op).map(|h| h.kind())
     }
 }
@@ -175,7 +176,7 @@ impl Combiner {
     }
 
     /// 单位元做成类型为 `ty` 的标量常量属性；没有时为 `None`
-    pub(crate) fn identity_attr(self, ty: &Type<'_>) -> Option<Attribute<'static>> {
+    pub(crate) fn identity_attr(self, ty: Ty) -> Option<Attr> {
         Some(self.identity(ty)?.into_attr(ty.clone()).into_static())
     }
 
@@ -213,8 +214,8 @@ impl Combiner {
     }
 
     /// 单位元（MLIR `getIdentityValueAttr`）
-    pub(crate) fn identity(self, ty: &Type<'_>) -> Option<Scalar> {
-        if let Type::Float(k) = ty {
+    pub(crate) fn identity(self, ty: Ty) -> Option<Scalar> {
+        if let TypeData::Float(k) = ty {
             let f = |x: f64| ApFloat::from_f64(*k, x).map(Scalar::Float);
             return match self {
                 Combiner::AddF => Scalar::zero(ty),

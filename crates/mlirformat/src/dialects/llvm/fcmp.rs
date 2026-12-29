@@ -1,10 +1,8 @@
+use mlircontext::AttrTrait;
 use super::*;
-
-use mlircontext::Attr;
 
 use super::common::{parse_cmp, print_cmp, take, with_props};
 use crate::Cases;
-use crate::traits::LlvmTy;
 
 /// `llvm.fcmp "pred" %lhs, %rhs attr-dict : type`（结果是同形状的 i1）。手写，照 MLIR `parseCmpOp` / `printFCmpOp`：
 /// `fastmathFlags` 写在 attr-dict 里，取缺省值 `#llvm.fastmath<none>` 时不写。
@@ -17,8 +15,8 @@ pub struct FCmpOp {
     pub rhs: ValueId,
     pub predicate: FCmpPredicate,
     #[name = "fastmathFlags"]
-    #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath_flags: Option<FastmathFlags>,
     #[dtype(i1 = lhs)]
     pub res: Ty,
 }
@@ -27,14 +25,14 @@ impl<'a> IRParse<'a> for FCmpOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (pred, lhs, rhs, mut attrs, res) = parse_cmp(ssa, p)?;
         let Some(predicate) = FCmpPredicate::from_word(&pred) else { return p.err(alloc::format!("unknown fcmp predicate \"{pred}\"")) };
-        let fastmath_flags = take(ssa.ctx(), &mut attrs, "fastmathFlags");
+        let fastmath_flags = take(ssa.ctx(), &mut attrs, "fastmathFlags").and_then(|a| FastmathFlags::of(a, ssa.ctx()));
         Ok(FCmpOp { lhs, rhs, predicate, fastmath_flags, res, attrs })
     }
 }
 
 impl IRPrint for FCmpOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let fmf = self.fastmath_flags.filter(|&a| LlvmTy::dialect_word(ssa.ctx(), a, "llvm.fastmath") != Some("none"));
+        let fmf = self.fastmath_flags.filter(|f| !f.is_empty()).map(|f| f.attr(ssa.ctx()));
         print_cmp(ssa, p, self.predicate.word(), self.lhs, self.rhs, &with_props(ssa.ctx(), &self.attrs, &[("fastmathFlags", fmf)]))
     }
 }

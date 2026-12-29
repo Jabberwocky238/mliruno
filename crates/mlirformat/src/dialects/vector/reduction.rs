@@ -1,6 +1,5 @@
+use crate::dialects::arith::FastMathFlags;
 use super::*;
-
-use mlircontext::Attr;
 
 #[mlir::op(
     "vector.reduction",
@@ -10,9 +9,8 @@ use mlircontext::Attr;
 pub struct ReductionOp {
     pub vector: ValueId,
     pub acc: Vec<ValueId>,
-    #[attr(dialect = "vector.kind")]
-    pub kind: Attr,
-    #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attr>,
+    pub kind: CombiningKind,
+    #[attr(default = "none")]
+    pub fastmath: Option<FastMathFlags>,
     pub dest: Ty,
 }

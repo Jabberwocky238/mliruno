@@ -1,7 +1,7 @@
 //! 从 llvm 方言选指令（`llvm_to_riscv`、`llvm_to_aarch64`）共用的部分，不是 pass：
 //!
 //! - llvm 类型在 64 位目标（LP64，RV64 与 AArch64 相同）上的布局（自然对齐，同 `e-m:e-p:64:64-i64:64-i128:128-n32:64-S128`）：
-//!   大小、对齐、结构体字段偏移，供 `getelementptr` 算偏移。llvm 的数组 / 结构体类型在 [`Type::Extended`] 里存的是原文
+//!   大小、对齐、结构体字段偏移，供 `getelementptr` 算偏移。llvm 的数组 / 结构体类型在 [`TypeData::Extended`] 里存的是原文
 //!   （`<4 x i32>`、`<(i32, ptr)>`），这里自己读。
 //! - 整数常量的读法与按位宽规范化、`switch` 的分支值、沿 `insertvalue` 链取结构体字段。
 //! - 函数头：有函数体的 `llvm.func` 换成 `func.func`（返回值走寄存器，签名只有参数），声明删掉。
@@ -11,9 +11,9 @@ use alloc::vec::Vec;
 
 use alloc::string::String;
 
-use mlircontext::{Attribute, BlockId, FunctionType, IntoStatic, OpId, RegionId, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, RegionId, Ty, ValueId};
 use mlirformat::dialects::{func, llvm};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::RegionDom;
 use crate::layout::LlvmTy as Ty;
@@ -31,7 +31,7 @@ pub(super) enum NarrowExt {
 
 impl NarrowExt {
     /// 参数属性 `attrs`（`arg_attrs` / `res_attrs`）里第 `i` 个的
-    pub(super) fn of(attrs: Option<&Attribute<'_>>, i: usize) -> Self {
+    pub(super) fn of(attrs: Option<Attr>, i: usize) -> Self {
         if has_attr(attrs, i, "llvm.zeroext") {
             Self::Zero
         } else if has_attr(attrs, i, "llvm.signext") {
@@ -42,21 +42,21 @@ impl NarrowExt {
     }
 
     /// 前 `n` 个参数的
-    pub(super) fn all(attrs: Option<&Attribute<'_>>, n: usize) -> Vec<Self> {
+    pub(super) fn all(attrs: Option<Attr>, n: usize) -> Vec<Self> {
         (0..n).map(|i| Self::of(attrs, i)).collect()
     }
 
     /// `llvm.return`（`op`）所在函数的返回值的
-    pub(super) fn of_return(ssa: &SsaCfg<'_>, op: OpId) -> Self {
+    pub(super) fn of_return(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Self {
         let f = ssa.op(op).parent_op().and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>());
         Self::of(f.and_then(|f| f.res_attrs).as_ref(), 0)
     }
 }
 
 /// 参数属性 `attrs` 里第 `i` 个带属性 `name`
-pub(super) fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
-    let Some(Attribute::Array(dicts)) = attrs else { return false };
-    matches!(dicts.get(i), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
+pub(super) fn has_attr(attrs: Option<Attr>, i: usize, name: &str) -> bool {
+    let Some(AttrData::Array(dicts)) = attrs else { return false };
+    matches!(dicts.get(i), Some(AttrData::Dict(d)) if d.iter().any(|a| a.name == name))
 }
 
 /// 把 `v` 截到 `w` 位再按有符号解释（`i1` 按无符号：0 / 1）
@@ -84,7 +84,7 @@ fn parse_int(lit: &str) -> Option<i64> {
 
 /// 选指令前的准备：删掉代码生成时什么也不做的 op（`llvm.intr.experimental.noalias.scope.decl`，只给别名分析用，
 /// 同 LLVM 选指令时丢掉），再排块（[`layout_blocks`]）
-pub(super) fn prepare(ssa: &mut SsaCfg<'_>, region: RegionId) {
+pub(super) fn prepare(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
     let blocks = ssa.region(region).blocks().to_vec();
     let dead: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::NoAliasScopeDeclOp>()).collect();
     for o in dead {
@@ -99,7 +99,7 @@ pub(super) fn prepare(ssa: &mut SsaCfg<'_>, region: RegionId) {
 /// 出 csinc + csinc + and + cbz）。每个别的块里的使用者在该块第一个使用者之前复制一份比较、改用它；原来的没人用了就删。
 /// 只下沉给能直接吃标志的使用者（条件跳转 / select 的条件、i1 的与 / 或），其余的不下沉（见函数内说明）。
 /// 用处所在的块被定义块支配，比较的操作数在那里一定可用
-fn sink_cmps(ssa: &mut SsaCfg<'_>, region: RegionId) {
+fn sink_cmps(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
     let blocks = ssa.region(region).blocks().to_vec();
     let cmps: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::ICmpOp>()).collect();
     for c in cmps {
@@ -130,7 +130,7 @@ fn sink_cmps(ssa: &mut SsaCfg<'_>, region: RegionId) {
         }
         for (b, us) in by_block {
             let Some(first) = ssa.block(b).ops().find(|o| us.iter().any(|&(x, _)| x == *o)) else { continue };
-            let mut map = mlirformat::Mapping::new();
+            let mut map = mlircontext::Mapping::new();
             let n = ssa.op_mut(c).clone_op(&mut map);
             ssa.op_mut(n).insert(At::Before(first));
             let nv = ssa.op(n).result(0);
@@ -147,7 +147,7 @@ fn sink_cmps(ssa: &mut SsaCfg<'_>, region: RegionId) {
 /// 选指令前排块（选指令按"下一块"决定落空，见各目标的 `branch` / `jump`）：从入口起贪心地把一个后继接在后面——
 /// 优先当前块为头的循环里的（循环体，让循环出口去跳；按支配树判断），其次原来的次序；以 `llvm.unreachable` 结尾的冷块（panic 等）放到最后。
 /// 链断了就接原来次序里下一个还没排的块
-pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
+pub(super) fn layout_blocks(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
     let blocks = ssa.region(region).blocks().to_vec();
     let n = blocks.len();
     if n < 3 {
@@ -208,17 +208,17 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
 }
 
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`；元素多时常量层写成 `dense<"0x..">`，各元素的小端字节）里的整数
-pub(crate) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
+pub(crate) fn case_values(a: &Option<Attr>) -> Option<Vec<i64>> {
     let Some(a) = a else { return Some(Vec::new()) };
     // 带类型的稠密常量（十进制列表与十六进制）都由常量层读，同它写出时的约定。只读不宽于 64 位的元素：`ints` 把每个元素
     // 截成 i64，i128 的 case 会被截错（probe switch128 回归）；宽的照旧（十进制超出 i64 时读不出，留给 `case_values_wide`）
-    let narrow = matches!(a, Attribute::Builtin { ty: Some(t), .. } if t.element_type().int_width().is_some_and(|(w, _)| w <= 64));
-    if narrow && let Ok(c) = mlircontext::Const::try_from(a) {
+    let narrow = matches!(a, AttrData::Builtin { ty: Some(t), .. } if t.element_type().int_width().is_some_and(|(w, _)| w <= 64));
+    if narrow && let Ok(c) = mlirformat::Const::try_from(a) {
         return c.ints();
     }
     let body = match a {
-        Attribute::Builtin { body, .. } => &**body,
-        Attribute::DenseArray { .. } => return a.dense_ints()?.into_iter().map(|x| x.as_i64()).collect(),
+        AttrData::Builtin { body, .. } => &**body,
+        AttrData::DenseArray { .. } => return a.dense_ints()?.into_iter().map(|x| x.as_i64()).collect(),
         _ => return None,
     };
     body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
@@ -228,8 +228,8 @@ pub(crate) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
 }
 
 /// `i128` 的 `case_values`（`dense<[...]>` 里的十进制，超出 64 位）
-pub(crate) fn case_values_wide(a: &Option<Attribute<'_>>) -> Option<Vec<i128>> {
-    let Some(Attribute::Builtin { body, .. }) = a else { return a.is_none().then(Vec::new) };
+pub(crate) fn case_values_wide(a: &Option<Attr>) -> Option<Vec<i128>> {
+    let Some(AttrData::Builtin { body, .. }) = a else { return a.is_none().then(Vec::new) };
     body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         .filter(|s| !s.is_empty() && *s != "dense")
         .map(|s| s.parse::<i128>().ok())
@@ -268,7 +268,7 @@ pub(super) fn leaves(t: &Ty) -> Vec<Leaf> {
 
 /// 沿 `insertvalue` 链找出聚合值 `v` 里下标路径 `path` 处的叶子：`Some(None)` 为没填过（链的起点是 undef /
 /// poison）；聚合不是这样拼出来的为 `None`
-pub(super) fn leaf_value(ssa: &SsaCfg<'_>, mut v: ValueId, mut path: &[i64]) -> Option<Option<ValueId>> {
+pub(super) fn leaf_value(ssa: &StaticSingleAssignment<'_>, mut v: ValueId, mut path: &[i64]) -> Option<Option<ValueId>> {
     loop {
         if path.is_empty() {
             return Some(Some(v));
@@ -290,24 +290,24 @@ pub(super) fn leaf_value(ssa: &SsaCfg<'_>, mut v: ValueId, mut path: &[i64]) -> 
 }
 
 /// 函数头：有函数体的 `llvm.func` → `func.func`（签名取入口块参数），声明删掉
-pub(super) fn header(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
+pub(super) fn header(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
     let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return };
     let Some(&entry) = ssa.region(f.body).blocks().first() else {
         ssa.op_mut(op).erase();
         return;
     };
-    let inputs: Vec<Type<'static>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
+    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
     let sym_name = match &f.sym_name {
-        Attribute::Str { lit, .. } => String::from(&**lit),
+        AttrData::Str { lit, .. } => String::from(&**lit),
         _ => return,
     };
     // 模块内部的（`internal` / `private` 链接）记成 private
-    let local = matches!(&f.linkage, Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("internal") || b.contains("private")));
+    let local = matches!(&f.linkage, Some(AttrData::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("internal") || b.contains("private")));
     let mut b = super::Build::new(ssa, cx.dialects());
     let n = b.op(
         &func::FuncOp {
             sym_name,
-            function_type: Type::Function(Box::new(FunctionType { inputs, results: Vec::new() })),
+            function_type: TypeData::Function(Box::new(FunctionType { inputs, results: Vec::new() })),
             sym_visibility: local.then(|| String::from("private")),
             ..Default::default()
         },

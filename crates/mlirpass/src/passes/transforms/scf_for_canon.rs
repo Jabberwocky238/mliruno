@@ -13,9 +13,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineMap, Attribute, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
+use mlirformat::AffineMap;
 use mlirformat::dialects::{affine, memref, scf, tensor};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
@@ -46,7 +47,7 @@ impl Pass for ScfForLoopCanonicalization {
         "scf-for-loop-canonicalization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }
@@ -169,7 +170,7 @@ impl<'a> Rule<'a> for MaxInLoop {
 }
 
 /// `scf.for` 第 `k` 个迭代参数保形状（上游 `isShapePreserving`）
-fn shape_preserving(ssa: &SsaCfg<'_>, f: OpId, k: usize) -> bool {
+fn shape_preserving(ssa: &StaticSingleAssignment<'_>, f: OpId, k: usize) -> bool {
     let Some(fo) = ssa.op(f).get::<scf::For>() else { return false };
     let Some(&body) = ssa.region(fo.region).blocks().first() else { return false };
     let Some(&iter_arg) = ssa.block(body).args().get(k + 1) else { return false };
@@ -197,7 +198,7 @@ fn shape_preserving(ssa: &SsaCfg<'_>, f: OpId, k: usize) -> bool {
 }
 
 /// `dim` 的源是 `scf.for` 保形状的迭代参数或结果时对应的 init（上游 `DimOfIterArgFolder` / `DimOfLoopResultFolder`）
-fn init_of(ssa: &SsaCfg<'_>, source: ValueId) -> Option<ValueId> {
+fn init_of(ssa: &StaticSingleAssignment<'_>, source: ValueId) -> Option<ValueId> {
     let (f, k) = match ssa.value(source).def() {
         Def::Arg(b, k) => {
             let f = ssa.block(b).parent_op()?;

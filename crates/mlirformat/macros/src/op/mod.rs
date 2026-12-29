@@ -174,7 +174,7 @@ pub enum Role {
     /// 宏按 traits 合成的类型变量（operand 的类型）：不是结构体字段，读 custom 形式时是局部变量
     TypeVar,
     /// 属性 / property
-    Prop { name: String, dialect: Option<String>, default: Option<String>, int: Option<String>, symbol: bool, dense: Option<String> },
+    Prop { name: String, default: Option<String>, int: Option<String>, symbol: bool, dense: Option<String> },
     Region,
     Successor,
 }
@@ -196,8 +196,8 @@ pub struct Field {
     pub when: Option<Ident>,
     /// 在 `Op::SLOTS` 里的下标（宏合成的类型变量不在表里，为 `usize::MAX`）
     pub slot: usize,
-    /// `#[dtype(stripped = "!llvm.ptr")]`：`type($x)` 省掉这个方言前缀（MLIR 里约束是具体方言类型时）
-    pub stripped: Option<String>,
+    /// `#[dtype(stripped = LlvmPtr)]`：`type($x)` 省掉这个类型的方言前缀（MLIR 里约束是具体方言类型时）
+    pub stripped: Option<Ident>,
 }
 
 /// op 的全部静态信息，交给各段格式的生成器
@@ -240,18 +240,6 @@ impl Schema {
 pub fn spec(root: &TokenStream, f: &Field) -> TokenStream {
     let i = f.slot;
     quote!(<Self as #root::Op>::SLOTS[#i])
-}
-
-/// 方言属性缺省值的 `<..>` 体在编译期拼好放进 `Slot::default_body`，读缺省值时直接借用、不再 format!
-fn default_body(dialect: &Option<String>, default: &Option<String>) -> Option<String> {
-    match (dialect, default) {
-        (Some(ns), Some(d)) if !d.starts_with('#') => Some(match ns.split_once('<') {
-            Some((_, mnemonic)) => format!("<{mnemonic} {d}>"),
-            None if d.starts_with('<') => d.clone(),
-            None => format!("<{d}>"),
-        }),
-        _ => None,
-    }
 }
 
 fn last_segment(ty: &Type) -> Option<String> {
@@ -302,7 +290,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     let ident = f.ident.clone().ok_or_else(|| Error::new_spanned(f, "#[mlir::op] 需要具名字段"))?;
     let mut name = ident.to_string().trim_start_matches("r#").to_string();
     let mut role = None;
-    let mut stripped: Option<String> = None;
+    let mut stripped: Option<Ident> = None;
     for a in &f.attrs {
         // `#[name = ".."]`：字段在格式里的名字（MLIR 的 `$asyncDependencies`；Rust 字段名用 snake_case）
         if a.path().is_ident("name") {
@@ -312,7 +300,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             continue;
         }
         let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
-        let (mut infer, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, false, None);
+        let (mut infer, mut default, mut int, mut symbol, mut dense) = (None, None, None, false, None);
         // `#[dtype(reg = Gpr)]`：寄存器 operand，寄存器类型
         let mut reg_class: Option<Ident> = None;
         let mut when: Option<Ident> = None;
@@ -323,7 +311,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 match (marker, key.as_str()) {
                     (_, "name") => return Err(m.error("名字写成字段上的 `#[name = \"..\"]`")),
                     ("dtype", "reg") => reg_class = Some(m.value()?.parse()?),
-                    ("dtype", "stripped") => stripped = Some(value(&m)?),
+                    ("dtype", "stripped") => stripped = Some(m.value()?.parse()?),
                     ("dtype", "when") => when = Some(m.value()?.parse()?),
                     ("dtype", "is") => {
                         let v = m.value()?;
@@ -351,7 +339,6 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                             _ => Infer::Of(x),
                         });
                     }
-                    ("attr", "dialect") => dialect = Some(value(&m)?),
                     ("attr", "default") => default = Some(value(&m)?),
                     ("attr", "int") => int = Some(value(&m)?),
                     ("attr", "symbol") => symbol = true,
@@ -389,7 +376,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
         }
         let r = match marker {
             "dtype" => Role::Result { infer },
-            "attr" => Role::Prop { name: name.clone(), dialect, default, int, symbol, dense },
+            "attr" => Role::Prop { name: name.clone(), default, int, symbol, dense },
             "region" => Role::Region,
             _ => Role::Successor,
         };
@@ -415,13 +402,13 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     }
     // 结果：`Ty` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
     let role = match role {
-        Some(Role::Prop { dialect, default, int, symbol, dense, .. }) => Role::Prop { name: name.clone(), dialect, default, int, symbol, dense },
+        Some(Role::Prop { default, int, symbol, dense, .. }) => Role::Prop { name: name.clone(), default, int, symbol, dense },
         Some(r) => r,
         None if results.contains(&ident) => Role::Result { infer: None },
         None => match last_segment(inner).as_deref() {
             Some("RegionId") => Role::Region,
             Some("BlockId") => Role::Successor,
-            _ => Role::Prop { name: name.clone(), dialect: None, default: None, int: None, symbol: false, dense: None },
+            _ => Role::Prop { name: name.clone(), default: None, int: None, symbol: false, dense: None },
         },
     };
     // 属性字段的个数由它自己的 PropValue 决定，不按 Option / Vec 拆
@@ -982,13 +969,13 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
             }
             .tokens(root);
             let none = None;
-            let (dialect, default, int, dense, symbol) = match &f.role {
-                Role::Prop { dialect, default, int, dense, symbol, .. } => (dialect, default, int, dense, *symbol),
-                _ => (&none, &none, &none, &none, false),
+            let (default, int, dense, symbol) = match &f.role {
+                Role::Prop { default, int, dense, symbol, .. } => (default, int, dense, *symbol),
+                _ => (&none, &none, &none, false),
             };
             let name = &f.name;
             // 绝大多数字段只有名字、个数、类型：写成一行调用，不展开成十几行的字面量
-            if !symbol && [dialect, default, int, dense].iter().all(|x| x.is_none()) {
+            if !symbol && [default, int, dense].iter().all(|x| x.is_none()) {
                 return match group {
                     Some(part) => quote!(#root::OpField::group_slot(#root::Part::#part, #name, #arity, #rust)),
                     None => quote!(#root::OpField::attr_slot(#name, #arity, #rust)),
@@ -998,16 +985,13 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
                 Some(part) => quote!(::core::option::Option::Some(#root::Part::#part)),
                 None => quote!(::core::option::Option::None),
             };
-            let body = opt(&default_body(dialect, default));
-            let (dialect, default, int, dense) = (opt(dialect), opt(default), opt(int), opt(dense));
+            let (default, int, dense) = (opt(default), opt(int), opt(dense));
             quote! {
                 #root::Slot {
                     part: #part,
                     name: #name,
                     arity: #arity,
-                    dialect: #dialect,
                     default: #default,
-                    default_body: #body,
                     int: #int,
                     symbol: #symbol,
                     dense: #dense,

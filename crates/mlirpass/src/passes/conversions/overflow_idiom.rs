@@ -12,9 +12,10 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{At, ConstQuery, Dialects, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
+use mlirformat::{ConstQuery, Dialects};
 
 use super::arith_to_llvm::llvm_struct;
 use super::significant::{int_width, Sign};
@@ -32,12 +33,12 @@ const fn has_flags(n: u32) -> bool {
     n == 32 || n == 64
 }
 
-fn cint(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
+fn cint(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
     ssa.const_int(v).and_then(|k| k.as_i64())
 }
 
 /// 同一个值，或相等的常量
-fn same(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> bool {
+fn same(ssa: &StaticSingleAssignment<'_>, a: ValueId, b: ValueId) -> bool {
     a == b || cint(ssa, a).is_some_and(|k| Some(k) == cint(ssa, b) && int_width(ssa, a) == int_width(ssa, b))
 }
 
@@ -47,7 +48,7 @@ fn log2(k: i64) -> Option<u32> {
 }
 
 /// 加减：两边、是不是减
-fn add_sub(ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, ValueId, bool)> {
+fn add_sub(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, ValueId, bool)> {
     let o = ssa.op(op);
     if let Some(x) = o.get::<llvm::AddOp>() {
         return Some((x.lhs, x.rhs, false));
@@ -70,7 +71,7 @@ struct Fits {
 
 impl Fits {
     /// `e` 是 `x` 的低 `n` 位再扩展回来：（n，怎么扩展，直接读 `x` 的 op）。截断再扩展时 `x` 的使用者是一条截断，不算在内
-    fn round_trip(ssa: &SsaCfg<'_>, e: ValueId, x: ValueId) -> Option<(u32, Sign, Option<OpId>)> {
+    fn round_trip(ssa: &StaticSingleAssignment<'_>, e: ValueId, x: ValueId) -> Option<(u32, Sign, Option<OpId>)> {
         let w = int_width(ssa, x)?;
         let d = ssa.value(e).defining_op()?;
         let o = ssa.op(d);
@@ -96,7 +97,7 @@ impl Fits {
         (l.lhs == x && cint(ssa, l.rhs) == Some(i64::from(c)) && ssa.value(y).uses().iter().all(|u| u.op == d)).then_some((w - c, sign, Some(shl)))
     }
 
-    fn of(ssa: &SsaCfg<'_>, cmp: OpId) -> Option<Self> {
+    fn of(ssa: &StaticSingleAssignment<'_>, cmp: OpId) -> Option<Self> {
         use ICmpPredicate as P;
         let c = ssa.op(cmp).get::<llvm::ICmpOp>()?;
         int_width(ssa, c.lhs)?;
@@ -133,7 +134,7 @@ impl Fits {
     }
 
     /// 宽的加减：两边都只用到 `n` 位，结果除了这个判断只取低 `n` 位（同 LLVM，别的用处要宽的结果）
-    fn wide_op(&self, ssa: &SsaCfg<'_>, cmp: OpId) -> Option<(OpId, ValueId, ValueId, bool)> {
+    fn wide_op(&self, ssa: &StaticSingleAssignment<'_>, cmp: OpId) -> Option<(OpId, ValueId, ValueId, bool)> {
         let w = int_width(ssa, self.x)?;
         if !has_flags(self.n) || w <= self.n {
             return None;
@@ -160,7 +161,7 @@ struct Carry {
 
 impl Carry {
     /// `borrow`：减法也合成（见 [`recognize`]）
-    fn of(ssa: &SsaCfg<'_>, cmp: OpId, borrow: bool) -> Option<Self> {
+    fn of(ssa: &StaticSingleAssignment<'_>, cmp: OpId, borrow: bool) -> Option<Self> {
         use ICmpPredicate as P;
         let c = ssa.op(cmp).get::<llvm::ICmpOp>()?;
         // 归成 `l <u r`（`not` 时取反）
@@ -202,7 +203,7 @@ impl Carry {
 
 /// 换了合算：加减 `op`、比较、比较的唯一使用者都在一块。溢出位是一次性的标志，别的块要用、或进与 / 或链就得物化；
 /// 原来的比较能在各用处重算（`sink_cmps`）、能进 `ccmp` 链，更便宜
-fn local(ssa: &SsaCfg<'_>, op: OpId, cmp: OpId) -> bool {
+fn local(ssa: &StaticSingleAssignment<'_>, op: OpId, cmp: OpId) -> bool {
     let [u] = ssa.value(ssa.op(cmp).result(0)).uses() else { return false };
     let (home, user) = (ssa.op(op).parent_block(), ssa.op(u.op));
     ssa.op(cmp).parent_block() == home && user.parent_block() == home && !(user.is::<llvm::AndOp>() || user.is::<llvm::OrOp>() || user.is::<llvm::XOrOp>())
@@ -218,14 +219,14 @@ impl Flagged {
     fn build(b: &mut Build<'_, '_>, (lhs, rhs): (ValueId, ValueId), sub: bool, sign: Sign, at: OpId) -> Self {
         let (operand0, operand1, at) = (lhs, rhs, At::Before(at));
         let ty = b.ty(lhs);
-        let res = b.ssa.interners().legacy_ty(&llvm_struct(&[ty.clone(), Type::int(1)]));
+        let res = b.ssa.cfg().interners().legacy_ty(&llvm_struct(&[ty.clone(), Ty::I1]));
         let p = match (sign, sub) {
             (Sign::Signed, false) => b.value(&llvm::SAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
             (Sign::Signed, true) => b.value(&llvm::SSubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
             (Sign::Unsigned, false) => b.value(&llvm::UAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
             (Sign::Unsigned, true) => b.value(&llvm::USubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
         };
-        let h = b.ssa.interners().legacy_ty(&ty);
+        let h = b.ssa.cfg().interners().legacy_ty(&ty);
         let value = b.value(&llvm::ExtractValueOp { container: p, position: positions(&[0]), res: h, ..Default::default() }, at);
         let bit = b.value(&llvm::ExtractValueOp { container: p, position: positions(&[1]), res: Ty::I1, ..Default::default() }, at);
         Self { value, bit }
@@ -235,7 +236,7 @@ impl Flagged {
 /// 只用到 `n` 位的 `v` 换成 `n` 位的值
 fn narrow(b: &mut Build<'_, '_>, v: ValueId, n: u32, sign: Sign, at: OpId) -> ValueId {
     let ty = Type::int(n);
-    let res = b.ssa.interners().legacy_ty(&ty);
+    let res = b.ssa.cfg().interners().legacy_ty(&ty);
     if let Some(k) = cint(b.ssa, v) {
         return b.value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(k), ty), res, ..Default::default() }, At::Before(at));
     }
@@ -258,7 +259,7 @@ fn extend(b: &mut Build<'_, '_>, arg: ValueId, res: Ty, sign: Sign, at: At) -> V
 }
 
 /// 结果没人用的 `op` 连同因此没人用的操作数一起删（只删这里会碰到的纯运算）
-fn prune(ssa: &mut SsaCfg<'_>, op: OpId) {
+fn prune(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
     let mut work = alloc::vec![op];
     while let Some(o) = work.pop() {
         // 删比较时可能已经连带删了
@@ -281,7 +282,7 @@ fn prune(ssa: &mut SsaCfg<'_>, op: OpId) {
 }
 
 /// 比较的结果换成溢出位（`not` 时取反）：只给一个 `cond_br` 当条件的，取反就是对调去向
-fn deliver(ssa: &mut SsaCfg<'_>, dialects: &Dialects, cmp: OpId, bit: ValueId, not: bool) {
+fn deliver(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId, bit: ValueId, not: bool) {
     let old = ssa.op(cmp).result(0);
     if !not {
         ssa.value_mut(old).replace_all_uses(bit);
@@ -302,13 +303,13 @@ fn deliver(ssa: &mut SsaCfg<'_>, dialects: &Dialects, cmp: OpId, bit: ValueId, n
         return;
     }
     let mut b = Build::new(ssa, dialects);
-    let one = b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Ty::I1, ..Default::default() }, At::Before(cmp));
+    let one = b.value(&llvm::ConstantOp { value: AttrData::Bool(true), res: Ty::I1, ..Default::default() }, At::Before(cmp));
     let x = b.value(&llvm::XOrOp { lhs: bit, rhs: one, res: Ty::I1, ..Default::default() }, At::Before(cmp));
     ssa.value_mut(old).replace_all_uses(x);
 }
 
 /// 换掉比较 `cmp` 问的那次宽加减；还有人用的扩展记进 `exts`
-fn narrow_check(ssa: &mut SsaCfg<'_>, dialects: &Dialects, cmp: OpId, exts: &mut Vec<OpId>) -> bool {
+fn narrow_check(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId, exts: &mut Vec<OpId>) -> bool {
     let Some(f) = Fits::of(ssa, cmp) else { return false };
     let Some((wide, lhs, rhs, sub)) = f.wide_op(ssa, cmp).filter(|m| local(ssa, m.0, cmp)) else { return false };
     let truncs: Vec<OpId> = ssa.value(f.x).uses().iter().map(|u| u.op).filter(|&u| ssa.op(u).is::<llvm::TruncOp>()).collect();
@@ -316,7 +317,7 @@ fn narrow_check(ssa: &mut SsaCfg<'_>, dialects: &Dialects, cmp: OpId, exts: &mut
     let sides = (narrow(&mut b, lhs, f.n, f.sign, wide), narrow(&mut b, rhs, f.n, f.sign, wide));
     let new = Flagged::build(&mut b, sides, sub, f.sign, wide);
     if let Some(e) = f.again.filter(|&e| b.ssa.value(e).uses().iter().any(|u| u.op != cmp)) {
-        let res = b.ssa.value(e).ty_id();
+        let res = b.ssa.value(e).ty();
         let x = extend(&mut b, new.value, res, f.sign, At::Before(wide));
         exts.extend(b.ssa.value(x).defining_op());
         b.ssa.value_mut(e).replace_uses_if(x, |u| u.op != cmp);
@@ -339,7 +340,7 @@ fn narrow_check(ssa: &mut SsaCfg<'_>, dialects: &Dialects, cmp: OpId, exts: &mut
 }
 
 /// 换掉同宽的无符号写法
-fn carry_check(ssa: &mut SsaCfg<'_>, dialects: &Dialects, cmp: OpId, borrow: bool) {
+fn carry_check(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId, borrow: bool) {
     let Some(c) = Carry::of(ssa, cmp, borrow).filter(|c| local(ssa, c.op, cmp)) else { return };
     // 两边在比较处、在加减处都有定义：放在先出现的那个
     let at = if ssa.op(c.op).is_before(cmp) { c.op } else { cmp };
@@ -352,7 +353,7 @@ fn carry_check(ssa: &mut SsaCfg<'_>, dialects: &Dialects, cmp: OpId, borrow: boo
 }
 
 /// 从 `u` 沿唯一前驱往回走几步到得了 `home`：中间没有汇合，`u` 不比 `home` 执行得多
-fn follows(ssa: &SsaCfg<'_>, home: BlockId, mut u: BlockId) -> bool {
+fn follows(ssa: &StaticSingleAssignment<'_>, home: BlockId, mut u: BlockId) -> bool {
     for _ in 0..STEPS {
         let [p] = ssa.block(u).preds() else { return false };
         match ssa.op(p.op).parent_block() {
@@ -365,7 +366,7 @@ fn follows(ssa: &SsaCfg<'_>, home: BlockId, mut u: BlockId) -> bool {
 }
 
 /// 扩展 `e` 的结果只在后面少数几个块里用（多半是冷出口存 64 位的值）：挪到那几个块里各算一份，主路上不算
-fn sink(ssa: &mut SsaCfg<'_>, e: OpId) {
+fn sink(ssa: &mut StaticSingleAssignment<'_>, e: OpId) {
     let Some(home) = ssa.op(e).parent_block() else { return };
     let v = ssa.op(e).result(0);
     let mut blocks: Vec<BlockId> = Vec::new();
@@ -392,7 +393,7 @@ fn sink(ssa: &mut SsaCfg<'_>, e: OpId) {
 }
 
 /// `region` 里的都换掉。`borrow`：同宽的 `a <u b` 与 `a - b` 也合成（同 LLVM `shouldFormOverflowOp`：x86 合，aarch64 不合）
-pub(super) fn recognize(ssa: &mut SsaCfg<'_>, dialects: &Dialects, region: RegionId, borrow: bool) {
+pub(super) fn recognize(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, region: RegionId, borrow: bool) {
     let blocks = ssa.region(region).blocks().to_vec();
     let cmps: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().filter(|&o| ssa.op(o).is::<llvm::ICmpOp>()).collect::<Vec<_>>()).collect();
     let mut exts = Vec::new();

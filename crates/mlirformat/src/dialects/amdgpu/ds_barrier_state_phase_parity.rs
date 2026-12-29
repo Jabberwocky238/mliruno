@@ -7,7 +7,7 @@ use super::*;
     traits(AnyTypeOf<AMDGPU_DsBarrierStateType>(state), I1(res), Pure)
 )]
 pub struct DsBarrierStatePhaseParityOp {
-    #[dtype(stripped = "!amdgpu.ds_barrier_state")]
+    #[dtype(stripped = DsBarrierStateType)]
     pub state: ValueId,
     pub res: Ty,
 }

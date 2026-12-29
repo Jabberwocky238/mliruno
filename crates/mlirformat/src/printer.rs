@@ -12,9 +12,9 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use functable::{Executor, MultiThreadExecutor};
-use mlircontext::{Attr, BlockId, Context, Def, Id, IdMap, IdSet, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
+use mlircontext::{Attr, BlockId, Context, Def, Id, IdMap, IdSet, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId, TypeTrait};
 use smallvec::SmallVec;
-use crate::{Dialects, Location};
+use crate::{Dialects, Location, Shaped};
 
 impl Dialects {
     /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。其余选项见 [`print_with`](Self::print_with)
@@ -939,14 +939,21 @@ impl<'p> Printer<'p> {
         format!("{}{full}", STRIPPED as char)
     }
 
-    /// 省掉方言前缀的类型（MLIR 的 `printStrippedAttrOrType`）：`!llvm.ptr<3>` 写成 `<3>`；
-    /// 去掉前缀后什么都不剩（或不是这个前缀）时写完整类型
-    pub fn type_stripped(ctx: &Context, t: Ty, prefix: &str) -> String {
+    /// 省掉方言前缀的类型 `T`（MLIR 的 `printStrippedAttrOrType`）：`!llvm.ptr<3>` 写成 `<3>`；
+    /// 去掉前缀后什么都不剩（或不是 `T`）时写完整类型
+    pub fn type_stripped<T: TypeTrait>(ctx: &Context, t: Ty) -> String {
         let s = Printer::type_text(ctx, t);
-        match s.strip_prefix(prefix) {
-            Some(rest) if rest.starts_with('<') => String::from(rest),
+        match s.find('<') {
+            Some(i) if s[1..i].split_once('.') == Some((T::DIALECT, T::NAME)) => String::from(&s[i..]),
             _ => s,
         }
+    }
+
+    /// `4x?xf32`，[`Cursor::shape_and_elem`] 的逆
+    pub(crate) fn shape_and_elem(ctx: &Context, shape: &[i64], elem: Ty) -> String {
+        let mut out: String = shape.iter().map(|&d| if d == Shaped::DYNAMIC { String::from("?x") } else { format!("{d}x") }).collect();
+        out.push_str(&Printer::type_text(ctx, elem));
+        out
     }
 
     fn pad(&self, out: &mut String, indent: usize) {

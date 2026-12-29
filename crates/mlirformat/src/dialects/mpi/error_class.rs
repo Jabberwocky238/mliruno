@@ -7,7 +7,7 @@ use super::*;
     traits(AnyTypeOf<MPI_Retval>(val, errclass))
 )]
 pub struct ErrorClassOp {
-    #[dtype(stripped = "!mpi.retval")]
+    #[dtype(stripped = RetvalType)]
     pub val: ValueId,
     pub errclass: Ty,
 }

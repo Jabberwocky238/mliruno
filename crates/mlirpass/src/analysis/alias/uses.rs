@@ -4,9 +4,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IdSet, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, IdSet, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::consts::ConstQuery;
 use crate::layout::{gep_offset_of, DataLayout};
@@ -15,9 +15,9 @@ use crate::layout::{gep_offset_of, DataLayout};
 #[derive(Debug, Clone)]
 pub(crate) enum UseKind {
     /// 作地址读出类型 `ty`
-    Load { ty: Type<'static>, volatile: bool },
+    Load { ty: Ty, volatile: bool },
     /// 作地址写进类型 `ty` 的值
-    Store { ty: Type<'static>, volatile: bool },
+    Store { ty: Ty, volatile: bool },
     /// 复制（`memcpy` / `memmove`，内建或调用同名库函数）：这一边是目的（`dst`）还是源，另一边 `other`，长度 `len`；
     /// `call` 为调用库函数且返回值有人用
     Copy { dst: bool, other: ValueId, len: ValueId, volatile: bool, moved: bool, call: bool },
@@ -42,25 +42,25 @@ pub(crate) struct PtrUse {
     pub(crate) kind: UseKind,
 }
 
-fn volatile(a: &Attribute<'_>) -> bool {
+fn volatile(a: Attr) -> bool {
     a.as_bool() != Some(false)
 }
 
 /// 调用名为 `name` 的库函数（不带 `nobuiltins` 等）时的实参
 pub(crate) fn libc_args<'s>(c: &'s llvm::CallOp, name: &str) -> Option<&'s [ValueId]> {
-    let Some(Attribute::SymbolRef(path)) = &c.callee else { return None };
+    let Some(AttrData::SymbolRef(path)) = &c.callee else { return None };
     let [n] = &path[..] else { return None };
     (&**n == name && c.nobuiltins.is_none() && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty()).then_some(&c.callee_operands[..])
 }
 
 /// `o` 对值 `v` 的用法
-fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
+fn kind_of(ssa: &StaticSingleAssignment<'_>, o: OpId, v: ValueId) -> UseKind {
     let op = ssa.op(o);
     let used = || op.results().iter().any(|&r| ssa.value(r).has_uses());
     if let Some(volatile) = ordered(ssa, o) {
         return match *op.operands() {
-            [_] => UseKind::Load { ty: mlircontext::IntoStatic::into_static(ssa.value(op.result(0)).ty().clone()), volatile },
-            [value, addr] if addr == v && value != v => UseKind::Store { ty: mlircontext::IntoStatic::into_static(ssa.value(value).ty().clone()), volatile },
+            [_] => UseKind::Load { ty: IntoStatic::into_static(ssa.value(op.result(0)).ty().clone()), volatile },
+            [value, addr] if addr == v && value != v => UseKind::Store { ty: IntoStatic::into_static(ssa.value(value).ty().clone()), volatile },
             _ => UseKind::Other,
         };
     }
@@ -92,7 +92,7 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
         }
     }
     // 只有调用这三个库函数时才要整个结构体（带的属性多，转一次很贵）
-    let libc = |a: &Attribute<'_>| matches!(a, Attribute::SymbolRef(p) if matches!(&p[..], [n] if matches!(&**n, "memcpy" | "memmove" | "memset")));
+    let libc = |a: Attr| matches!(a, AttrData::SymbolRef(p) if matches!(&p[..], [n] if matches!(&**n, "memcpy" | "memmove" | "memset")));
     if llvm::CallOp::callee_of(ssa, o).is_some_and(libc)
         && let Some(c) = op.get::<llvm::CallOp>()
     {
@@ -117,8 +117,8 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
 type PropSlot = (usize, usize);
 
 /// 读、写 op 的 `volatile_` 与 `ordering`（编译期从槽位表算好，用时不按名字找）
-const LOAD_FLAGS: (&[mlircontext::Slot], PropSlot, PropSlot) = flag_slots(<llvm::LoadOp as mlircontext::Op<'static>>::SLOTS);
-const STORE_FLAGS: (&[mlircontext::Slot], PropSlot, PropSlot) = flag_slots(<llvm::StoreOp as mlircontext::Op<'static>>::SLOTS);
+const LOAD_FLAGS: (&[mlircontext::Slot], PropSlot, PropSlot) = flag_slots(<llvm::LoadOp as mlircontext::Op>::SLOTS);
+const STORE_FLAGS: (&[mlircontext::Slot], PropSlot, PropSlot) = flag_slots(<llvm::StoreOp as mlircontext::Op>::SLOTS);
 
 const fn flag_slots(slots: &'static [mlircontext::Slot]) -> (&'static [mlircontext::Slot], PropSlot, PropSlot) {
     (slots, prop_slot(slots, "volatile_"), prop_slot(slots, "ordering"))
@@ -149,8 +149,8 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
 
 /// 读 / 写 `o` 是 volatile 或原子：按序号只读出这两个字段（读写到处要问，转整个结构体大半花在复制别名域等属性上）；
 /// 不是 `llvm.load` / `llvm.store` 时为 `None`
-pub(crate) fn ordered(ssa: &SsaCfg<'_>, o: OpId) -> Option<bool> {
-    let (op, itn) = (ssa.op(o), ssa.interners());
+pub(crate) fn ordered(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<bool> {
+    let (op, itn) = (ssa.op(o), ssa.cfg().interners());
     let (slots, vol, ord) = if op.is::<llvm::LoadOp>() {
         LOAD_FLAGS
     } else if op.is::<llvm::StoreOp>() {
@@ -167,13 +167,13 @@ pub(crate) fn ordered(ssa: &SsaCfg<'_>, o: OpId) -> Option<bool> {
 }
 
 /// `o` 是把 `v` 写到别处的普通写（不是 volatile、不是原子）：写到的地址
-pub(crate) fn plain_store_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> Option<ValueId> {
+pub(crate) fn plain_store_of(ssa: &StaticSingleAssignment<'_>, o: OpId, v: ValueId) -> Option<ValueId> {
     let addr = llvm::StoreOp::addr_of(ssa, o)?;
     (addr != v && llvm::StoreOp::value_of(ssa, o) == Some(v) && ordered(ssa, o) == Some(false)).then_some(addr)
 }
 
 /// 指针 `p` 派生出的全部用处（`getelementptr` 在它的用处之前出现）；偏移按布局 `l` 算
-pub(crate) fn uses_of(ssa: &SsaCfg<'_>, p: ValueId, l: &dyn DataLayout) -> Vec<PtrUse> {
+pub(crate) fn uses_of(ssa: &StaticSingleAssignment<'_>, p: ValueId, l: &dyn DataLayout) -> Vec<PtrUse> {
     let mut out = Vec::new();
     let mut work = vec![(p, Some(0i64))];
     // 走不到的块里的 `getelementptr` 环：每个派生地址只展开一次
@@ -195,7 +195,7 @@ pub(crate) fn uses_of(ssa: &SsaCfg<'_>, p: ValueId, l: &dyn DataLayout) -> Vec<P
 }
 
 /// `p` 落在哪个 `llvm.alloca` 上（往上越过下标全是常量的 `getelementptr`）
-pub(crate) fn root_alloca(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<OpId> {
+pub(crate) fn root_alloca(ssa: &StaticSingleAssignment<'_>, mut p: ValueId) -> Option<OpId> {
     for _ in 0..super::MAX_CHAIN {
         let d = ssa.value(p).defining_op()?;
         if ssa.op(d).is::<llvm::AllocaOp>() {

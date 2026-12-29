@@ -4,14 +4,14 @@
 use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId, ValueId};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use crate::analysis::BlockDominance;
 use crate::Behaviors;
 
 /// 挪动值定义的规划
 pub(super) struct DefinitionMover<'r, 'a> {
-    pub(super) ssa: &'r SsaCfg<'a>,
+    pub(super) ssa: &'r StaticSingleAssignment<'_>,
     pub(super) ctx: &'r Context,
     pub(super) dialects: &'r mlirformat::Dialects,
     pub(super) behaviors: &'r Behaviors,

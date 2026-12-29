@@ -6,7 +6,27 @@ use mlircontext::{Context, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-#[mlir::dialect("amdgpu")]
+mod attrs;
+pub use attrs::{AddressSpace, CacheScope, DPPPerm, LoadTemporalHint};
+
+mod types;
+pub use types::{DsBarrierStateType, TDMBaseType, TDMDescriptorType, TDMGatherBaseType};
+
+#[mlir::dialect(
+    "amdgpu",
+    types(
+        DsBarrierStateType,
+        TDMBaseType,
+        TDMDescriptorType,
+        TDMGatherBaseType
+    ),
+    attrs(
+        AddressSpace,
+        CacheScope,
+        DPPPerm,
+        LoadTemporalHint
+    )
+)]
 pub struct AmdgpuDialect;
 
 impl AmdgpuDialect {
@@ -161,7 +181,7 @@ pub use tensor_store_from_lds::TensorStoreFromLDSOp;
 pub use transpose_load::TransposeLoadOp;
 pub use wmma::WMMAOp;
 
-use crate::traits::{AMDGPU_DsBarrierStateType, AMDGPU_IntOrFloatOr1DVectorWidthLeq64, AMDGPU_TDMBaseType, AMDGPU_TDMDescriptorType, AMDGPU_TDMGatherBaseType, AmdgpuSchedGroupMaskAttr, AnyIntegerOrFloatOr1DVector, DmaBase, DmaDescriptor, Dot, Dpp, DsBarrier, ExistingMatches, FatRawBufferCast, GatherDmaDescriptor, GatherToLds, GlobalLoadAsyncToLds, GlobalPrefetch, GlobalTransposeLoad, Mfma, PermlaneSwap, RawBuffer, ScaledExtPackedMatrix, ScaledWmma, SparseMfma, SparseWmma, TransposeLoad, VectorOfMinMaxLengthAndType, Wmma};
+use crate::traits::{AMDGPU_DsBarrierStateType, AMDGPU_IntOrFloatOr1DVectorWidthLeq64, AMDGPU_TDMBaseType, AMDGPU_TDMDescriptorType, AMDGPU_TDMGatherBaseType, AnyIntegerOrFloatOr1DVector, DmaBase, DmaDescriptor, Dot, Dpp, DsBarrier, ExistingMatches, FatRawBufferCast, GatherDmaDescriptor, GatherToLds, GlobalLoadAsyncToLds, GlobalPrefetch, GlobalTransposeLoad, Mfma, PermlaneSwap, RawBuffer, ScaledExtPackedMatrix, ScaledWmma, SparseMfma, SparseWmma, TransposeLoad, VectorOfMinMaxLengthAndType, Wmma};
 #[allow(unused_imports)]
 #[cfg(test)]
 mod test_verify;

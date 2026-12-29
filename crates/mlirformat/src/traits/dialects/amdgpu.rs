@@ -6,11 +6,15 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, AttrTrait, Context, Dim, FloatKind, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Dim, FloatKind, ShapedKind, Ty, TypeData, TypeTrait};
 
+use crate::Cases;
+use crate::dialects::amdgpu::{CacheScope, DPPPerm, LoadTemporalHint};
+use crate::dialects::rocdl::MFMAPermB;
 use crate::dialects::gpu::AddressSpace;
 use crate::{Body, Const, Constraint, Cursor, Printer};
 use crate::shaped::Shaped;
+use crate::dialects::amdgpu::{DsBarrierStateType, TDMBaseType, TDMDescriptorType, TDMGatherBaseType};
 
 /// 整数属性的值
 fn int(ctx: &Context, a: Attr) -> Option<i64> {
@@ -19,19 +23,6 @@ fn int(ctx: &Context, a: Attr) -> Option<i64> {
 
 fn opt_int(ctx: &Context, a: Option<Attr>) -> i64 {
     a.and_then(|a| int(ctx, a)).unwrap_or(0)
-}
-
-/// 方言枚举属性 `#name<取值>` 的取值
-fn case_of<'t>(ctx: &'t Context, a: Attr, name: &str) -> Option<&'t str> {
-    Body::of(ctx, a, name)?.strip_prefix('<')?.strip_suffix('>')
-}
-
-/// 枚举属性的取值名（`#amdgpu<load_temporal_hint NT>`、`#amdgpu.cache_scope<wgp>`、`quad_perm` 都取最后一个词）
-fn case(ctx: &Context, a: Attr) -> String {
-    let inner = Body::text(ctx, a).and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>'));
-    let w = inner.and_then(|b| b.split_whitespace().last()).unwrap_or("");
-    let start = w.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
-    String::from(&w[start..])
 }
 
 /// 内存空间：上游 `isGlobalMemorySpace` / `isWorkgroupMemorySpace` / `isFatRawBufferMemorySpace`（整数写法也认）
@@ -55,7 +46,7 @@ fn space_is(ctx: &Context, ty: Ty, want: Space, allow_flat: bool) -> bool {
     match want {
         Space::Global => AddressSpace::of(a, ctx) == Some(AddressSpace::global),
         Space::Workgroup => AddressSpace::of(a, ctx) == Some(AddressSpace::workgroup),
-        Space::FatRawBuffer => case_of(ctx, a, "amdgpu.address_space") == Some("fat_raw_buffer"),
+        Space::FatRawBuffer => crate::dialects::amdgpu::AddressSpace::of(a, ctx) == Some(crate::dialects::amdgpu::AddressSpace::fat_raw_buffer),
     }
 }
 
@@ -306,7 +297,7 @@ impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
 /// `amdgpu.mfma`（`MFMAOp::verify`）
 pub struct Mfma;
 
-type MfmaArgs<'f> = (&'f Attr, &'f Attr, &'f Attr, &'f Option<Attr>, Ty, Ty, Ty, &'f Option<Attr>, &'f Option<Attr>, &'f Option<Attr>, &'f bool, &'f bool, &'f bool);
+type MfmaArgs<'f> = (&'f Attr, &'f Attr, &'f Attr, &'f Option<Attr>, Ty, Ty, Ty, &'f Option<Attr>, &'f Option<Attr>, &'f Option<MFMAPermB>, &'f bool, &'f bool, &'f bool);
 
 impl Constraint<MfmaArgs<'_>> for Mfma {
     fn check(ctx: &Context, (&m, &n, &k, &blocks, a, b, c, &cbsz, &abid, &blgp, na, nb, nc): MfmaArgs<'_>) -> Result<(), String> {
@@ -343,7 +334,7 @@ impl Constraint<MfmaArgs<'_>> for Mfma {
             return Err(format!("expected {want_dst} result values for this operation but got {dst_len}"));
         }
         let f64_ = is_kind(ctx, dst_elem, FloatKind::F64);
-        if f64_ && blgp.is_some_and(|b| case(ctx, b) != "none") {
+        if f64_ && blgp.is_some_and(|b| b != MFMAPermB::none) {
             return Err(String::from("double-precision ops do not support permuting lanes of B"));
         }
         let cbsz = opt_int(ctx, cbsz);
@@ -501,11 +492,10 @@ impl Constraint<(Ty, Ty, Ty, &bool, &bool, &bool)> for Dot {
 /// `amdgpu.dpp`（`DPPOp::verify`）
 pub struct Dpp;
 
-impl Constraint<(&Attr, &Option<Attr>)> for Dpp {
-    fn check(ctx: &Context, (&kind, &arg): (&Attr, &Option<Attr>)) -> Result<(), String> {
-        let kind = case(ctx, kind);
-        match kind.as_str() {
-            "quad_perm" => {
+impl Constraint<(&DPPPerm, &Option<Attr>)> for Dpp {
+    fn check(ctx: &Context, (&kind, &arg): (&DPPPerm, &Option<Attr>)) -> Result<(), String> {
+        match kind {
+            DPPPerm::quad_perm => {
                 let Some(AttrData::Array(xs)) = arg.map(|a| ctx.attr_data(a)) else { return Err(String::from("quad_perm attribute must have exactly 4 elements")) };
                 if xs.len() != 4 {
                     return Err(String::from("quad_perm attribute must have exactly 4 elements"));
@@ -514,8 +504,8 @@ impl Constraint<(&Attr, &Option<Attr>)> for Dpp {
                     return Err(String::from("Each element of quad_perm must be in the range [0, 3]"));
                 }
             }
-            "row_shl" | "row_shr" | "row_ror" => {
-                let Some(a) = arg else { return Err(format!("Attribute '{kind}' value not specified")) };
+            DPPPerm::row_shl | DPPPerm::row_shr | DPPPerm::row_ror => {
+                let Some(a) = arg else { return Err(format!("Attribute '{}' value not specified", kind.word())) };
                 if int(ctx, a).is_some_and(|n| !(1..=15).contains(&(n as u32))) {
                     return Err(String::from("Attribute value must be between 1 and 15"));
                 }
@@ -668,12 +658,6 @@ impl Constraint<(Ty, &[Ty], Ty, &[Ty])> for DmaBase {
     }
 }
 
-/// 方言类型的类型参数（`!amdgpu.tdm_base<i32>`、`!amdgpu.tdm_gather_base<i32, i16>`），按打印出的文字取 `<..>` 里逗号分开的各项
-fn type_params(ctx: &Context, t: Ty) -> Vec<Ty> {
-    let Some(body) = Body::text_ty(ctx, t).and_then(|b| b.strip_prefix('<')?.strip_suffix('>')) else { return Vec::new() };
-    body.split(',').map(str::trim).filter(|x| !x.is_empty()).map(|x| Cursor::fixed_type(ctx, x)).collect()
-}
-
 /// 稠密数组属性的值
 fn dense(ctx: &Context, a: Attr) -> Vec<i64> {
     Const::ints_of(ctx, a).unwrap_or_default()
@@ -703,7 +687,7 @@ impl Constraint<DescArgs<'_>> for DmaDescriptor {
         if rank != ssizes.len() {
             return Err(String::from("tensor must have same rank as tile."));
         }
-        let w = type_params(ctx, base).first().map_or(0, |&t| bits(ctx, t));
+        let w = TDMBaseType::of(base, ctx).map(|b| b.elementType).or_else(|| TDMGatherBaseType::of(base, ctx).map(|b| b.elementType)).map_or(0, |t| bits(ctx, t));
         if ![8, 16, 32, 64].contains(&w) {
             return Err(format!("element type width must be 1, 2, 4 or 8 bytes, but was {w} bits long"));
         }
@@ -732,7 +716,7 @@ impl Constraint<(Ty, Ty, &Attr)> for GatherDmaDescriptor {
         if dense(ctx, gsizes).len() > 2 {
             return Err(String::from("tensor and tile must be at most of rank two in gather mode."));
         }
-        let idx = type_params(ctx, base).get(1).copied();
+        let idx = TDMGatherBaseType::of(base, ctx).map(|b| b.indexType);
         if idx != Some(elem_of(ctx, indices)) {
             return Err(String::from("indices' element type must match base's element type."));
         }
@@ -757,8 +741,8 @@ impl Constraint<(Ty, &[Ty])> for DsBarrier {
 /// `amdgpu.global_prefetch`（`GlobalPrefetchOp::verify`）
 pub struct GlobalPrefetch;
 
-impl Constraint<(Ty, &[Ty], &Attr, &Attr, &bool)> for GlobalPrefetch {
-    fn check(ctx: &Context, (src, indices, &hint, &scope, speculative): (Ty, &[Ty], &Attr, &Attr, &bool)) -> Result<(), String> {
+impl Constraint<(Ty, &[Ty], &LoadTemporalHint, &CacheScope, &bool)> for GlobalPrefetch {
+    fn check(ctx: &Context, (src, indices, &hint, &scope, speculative): (Ty, &[Ty], &LoadTemporalHint, &CacheScope, &bool)) -> Result<(), String> {
         let t = src;
         index_count(ctx, t, "source", indices.len())?;
         if Shaped::memref(t, ctx).and_then(|m| m.memory_space(ctx)).is_none() {
@@ -767,14 +751,14 @@ impl Constraint<(Ty, &[Ty], &Attr, &Attr, &bool)> for GlobalPrefetch {
         if !space_is(ctx, t, Space::Global, false) {
             return Err(String::from("the source must reside in global address space"));
         }
-        let (hint, scope) = (case(ctx, hint), case(ctx, scope));
-        if *speculative && scope.eq_ignore_ascii_case("wgp") {
+        use LoadTemporalHint::{LU, NT, NT_HT, NT_RT, RT_NT};
+        if *speculative && scope == CacheScope::WGP {
             return Err(String::from("does not support speculative prefetch in WGP scope"));
         }
-        if ["NT", "LU"].contains(&hint.as_str()) {
+        if [NT, LU].contains(&hint) {
             return Err(String::from("does not support NT and LU modes"));
         }
-        if ["NT_RT", "RT_NT", "NT_HT"].contains(&hint.as_str()) && !*speculative {
+        if [NT_RT, RT_NT, NT_HT].contains(&hint) && !*speculative {
             return Err(String::from("operates only in the speculative mode"));
         }
         Ok(())
@@ -787,7 +771,7 @@ pub struct AMDGPU_DsBarrierStateType;
 
 impl crate::TypeConstraint for AMDGPU_DsBarrierStateType {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        Body::name_ty(ctx, ty) == Some("amdgpu.ds_barrier_state")
+        DsBarrierStateType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -801,7 +785,7 @@ pub struct AMDGPU_TDMBaseType;
 
 impl crate::TypeConstraint for AMDGPU_TDMBaseType {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        Body::name_ty(ctx, ty) == Some("amdgpu.tdm_base")
+        TDMBaseType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -815,7 +799,7 @@ pub struct AMDGPU_TDMGatherBaseType;
 
 impl crate::TypeConstraint for AMDGPU_TDMGatherBaseType {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        Body::name_ty(ctx, ty) == Some("amdgpu.tdm_gather_base")
+        TDMGatherBaseType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -829,7 +813,7 @@ pub struct AMDGPU_TDMDescriptorType;
 
 impl crate::TypeConstraint for AMDGPU_TDMDescriptorType {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        Body::name_ty(ctx, ty) == Some("amdgpu.tdm_descriptor")
+        TDMDescriptorType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -892,21 +876,5 @@ impl<const MIN: i64, const MAX: i64, T: crate::TypeConstraint> crate::TypeConstr
 
     fn summary() -> String {
         format!("vector of {} values of at least length {MIN} of at most length {MAX}", T::summary())
-    }
-}
-
-/// `AmdgpuSchedGroupMaskAttr`（`amdgpu.sched_barrier` 的 `opts`）：`#rocdl<sched_group_mask ..>` / `#amdgpu<sched_barrier_opt ..>`
-#[allow(non_camel_case_types)]
-pub struct AmdgpuSchedGroupMaskAttr;
-
-impl crate::AttrConstraint for AmdgpuSchedGroupMaskAttr {
-    fn holds(ctx: &Context, a: Attr) -> bool {
-        let Some(name) = Body::name(ctx, a) else { return false };
-        let inner = Body::text(ctx, a).and_then(|b| b.strip_prefix('<')?.strip_suffix('>')).unwrap_or("");
-        name.ends_with("sched_group_mask") || name.ends_with("sched_barrier_opt") || inner.starts_with("sched_group_mask") || inner.starts_with("sched_barrier_opt")
-    }
-
-    fn summary() -> String {
-        String::from("instruction type mask for scheduling barriers")
     }
 }

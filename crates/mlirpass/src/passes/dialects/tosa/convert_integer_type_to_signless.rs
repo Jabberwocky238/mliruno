@@ -6,9 +6,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Const, IntoStatic, OpId, ShapedKind, Signedness, Type};
+use mlircontext::{Attr, AttrData, OpId, ShapedKind, Signedness, Ty, TypeData};
+use mlirformat::Const;
 use mlirformat::dialects::{func, tosa};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -22,20 +23,20 @@ impl TosaConvertIntegerTypeToSignless {
 }
 
 /// 元素是有符号 / 无符号整数的张量换成无符号位；其余不变（`None`）
-fn signless(ty: &Type<'_>) -> Option<Type<'static>> {
-    let Type::Shaped(s) = ty else { return None };
+fn signless(ty: Ty) -> Option<Ty> {
+    let TypeData::Shaped(s) = ty else { return None };
     match (&s.kind, &*s.elem) {
-        (ShapedKind::Tensor, Type::Integer { signedness, width }) if *signedness != Signedness::Signless => Some(ty.with_element(Type::int(*width)).into_static()),
+        (ShapedKind::Tensor, TypeData::Integer { signedness, width }) if *signedness != Signedness::Signless => Some(ty.with_element(Type::int(*width)).into_static()),
         _ => None,
     }
 }
 
 /// 函数类型的各输入、结果都换
-fn signless_function(ty: &Type<'_>) -> Option<Type<'static>> {
-    let Type::Function(f) = ty else { return None };
-    let conv = |ts: &[Type<'_>]| ts.iter().map(|t| signless(t).unwrap_or_else(|| t.clone().into_static())).collect::<Vec<_>>();
+fn signless_function(ty: Ty) -> Option<Ty> {
+    let TypeData::Function(f) = ty else { return None };
+    let conv = |ts: &[Ty]| ts.iter().map(|t| signless(t).unwrap_or_else(|| t.clone().into_static())).collect::<Vec<_>>();
     let (inputs, results) = (conv(&f.inputs), conv(&f.results));
-    let new = Type::Function(alloc::boxed::Box::new(mlircontext::FunctionType { inputs, results }));
+    let new = TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs, results }));
     (new != ty.clone().into_static()).then_some(new)
 }
 
@@ -44,7 +45,7 @@ impl Pass for TosaConvertIntegerTypeToSignless {
         "tosa-convert-integer-type-to-signless"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         for op in ops {
             if let Some(f) = ssa.op(op).get::<func::FuncOp>()
@@ -53,7 +54,7 @@ impl Pass for TosaConvertIntegerTypeToSignless {
                 let _ = ssa.op_mut(op).update(&func::FuncOp { function_type, ..f });
             }
             if let Some(c) = ssa.op(op).get::<tosa::ConstOp>()
-                && let Some(ty) = signless(ssa.interners().legacy_type(c.output))
+                && let Some(ty) = signless(ssa.cfg().interners().legacy_type(c.output))
             {
                 let values = match Const::elements_attr(&c.values) {
                     Some(k) => match signless(&k.ty) {
@@ -62,7 +63,7 @@ impl Pass for TosaConvertIntegerTypeToSignless {
                     },
                     None => c.values.clone(),
                 };
-                let h1 = ssa.interners().legacy_ty(&ty);
+                let h1 = ssa.cfg().interners().legacy_ty(&ty);
                 let _ = ssa.op_mut(op).update(&tosa::ConstOp { values, output: h1, ..c });
             }
             let mut values: Vec<_> = ssa.op(op).results().to_vec();
@@ -73,7 +74,7 @@ impl Pass for TosaConvertIntegerTypeToSignless {
             }
             for v in values {
                 if let Some(ty) = signless(ssa.value(v).ty()) {
-                    let h_ty = ssa.interners().legacy_ty(&ty);
+                    let h_ty = ssa.cfg().interners().legacy_ty(&ty);
                     ssa.value_mut(v).set_ty(h_ty);
                 }
             }

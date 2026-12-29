@@ -8,7 +8,7 @@ use super::*;
 )]
 pub struct TmaPrefetchOp {
     #[name = "tensorMapDescriptor"]
-    #[dtype(stripped = "!nvgpu.tensormap.descriptor")]
+    #[dtype(stripped = TensorMapDescriptorType)]
     pub tensor_map_descriptor: ValueId,
     #[dtype(is = i1)]
     pub predicate: Option<ValueId>,

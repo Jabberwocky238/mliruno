@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size};
 
@@ -36,7 +36,7 @@ pub(super) fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
 
 /// 登记本文件的规则
 /// 读写的种类：1 / 8 / 16 / 32 / 64 位整数、单 / 双精度、xmm 里的向量（掩码不做）
-pub(super) fn mem_kind(t: &mlircontext::Type<'_>) -> Option<Class> {
+pub(super) fn mem_kind(t: Ty) -> Option<Class> {
     if is_mask(t) {
         return None;
     }
@@ -116,13 +116,13 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
     let mut off = 0u64;
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
-        let Attribute::Type(elem) = &a.elem_type else { continue };
+        let AttrData::Type(elem) = &a.elem_type else { continue };
         let Some((size, natural)) = Ty::slot::<crate::P64>(elem) else { continue };
         let mut e = Emit::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
+            Some(a @ AttrData::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
             _ => natural,
         }
         .max(1);

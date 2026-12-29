@@ -2,11 +2,11 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, Type, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, Ty, TypeData, ValueId};
+use StaticSingleAssignment;
 
 /// 每个块里穿过而不用的虚拟寄存器各类的个数（块进口活跃、块内没有使用）：占着寄存器，算进压力的底数
-pub(crate) fn live_through(ssa: &SsaCfg<'_>, region: RegionId, class: impl Fn(&Type<'_>) -> Option<usize>) -> IdMap<BlockId, [usize; 2]> {
+pub(crate) fn live_through(ssa: &StaticSingleAssignment<'_>, region: RegionId, class: impl Fn(Ty) -> Option<usize>) -> IdMap<BlockId, [usize; 2]> {
     let mut count: IdMap<BlockId, [usize; 2]> = IdMap::default();
     let block_of = |o: OpId| ssa.op(o).parent_block();
     for &b in ssa.region(region).blocks() {

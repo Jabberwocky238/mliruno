@@ -8,9 +8,10 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Dim, OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Dim, OpId, RegionId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, linalg, tensor};
-use mlirformat::At;
+use mlircontext::At;
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, LayoutMap, Slice, SliceDim};
 
@@ -25,11 +26,11 @@ impl GenerateBody {
         let ty = b.ssa().value(self.dest).ty().owned();
         let elem = ty.element_type().owned();
         let rank = ty.shape().map_or(0, <[Dim]>::len);
-        let result_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let result_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| b.rw().ssa().cfg().interners().legacy_ty(t)).collect();
         let map = b.rw().create(&linalg::Map { inputs: Vec::new(), init: self.dest, result: result_ty, ..Default::default() }, before);
         let r = b.ssa().op(map).region(0);
         let blk: BlockId = b.rw().add_block(r);
-        let h_ty = b.rw().ssa().interners().legacy_ty(&elem);
+        let h_ty = b.rw().ssa().cfg().interners().legacy_ty(&elem);
         b.rw().add_arg(blk, h_ty);
         match body {
             Some(src) => {
@@ -54,7 +55,7 @@ impl GenerateBody {
     }
 
     /// 默认内存空间不是空时不支持
-    fn check_space(b: &Bufferizer<'_, '_, '_>, ty: &Type<'_>) -> Result<(), BufferizeError> {
+    fn check_space(b: &Bufferizer<'_, '_, '_>, ty: Ty) -> Result<(), BufferizeError> {
         match b.analysis().default_memory_space(ty) {
             Some(None) => Ok(()),
             _ => Err(BufferizeError::from("memory space not implemented yet")),
@@ -80,7 +81,7 @@ impl<'a> Bufferize<'a> for tensor::GenerateOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        GenerateBody::check_space(b, b.ssa().interners().legacy_type(self.result))?;
+        GenerateBody::check_space(b, b.ssa().cfg().interners().legacy_type(self.result))?;
         let r = b.ssa().op(op).result(0);
         let dest = b.allocate_tensor_sized(r, self.dynamic_extents.clone(), op)?;
         let v = GenerateBody { dest }.build(b, Some(self.body), None, op)?;
@@ -109,7 +110,7 @@ impl<'a> Bufferize<'a> for tensor::SplatOp {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
         let dest = b.allocate_tensor_sized(r, self.dynamic_sizes.clone(), op)?;
-        GenerateBody::check_space(b, b.ssa().interners().legacy_type(self.aggregate))?;
+        GenerateBody::check_space(b, b.ssa().cfg().interners().legacy_type(self.aggregate))?;
         let v = GenerateBody { dest }.build(b, None, Some(self.input), op)?;
         b.rw().replace(op, &[v]);
         Ok(())
@@ -134,15 +135,15 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
     }
 
     /// 恒等布局，内存空间取源的
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let src = a.buffer_type_in(self.source, stack)?;
         let space = src.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-        Ok(BufferAnalysis::memref_of(a.ssa().interners().legacy_type(self.result), LayoutMap::Identity, space))
+        Ok(BufferAnalysis::memref_of(a.ssa().cfg().interners().legacy_type(self.result), LayoutMap::Identity, space))
     }
 
     /// 按结果形状分配，按填充体生成整块，再把源插到低端填充处
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let shape = b.ssa().interners().legacy_type(self.result).shape().map(<[Dim]>::to_vec).ok_or_else(|| BufferizeError::from("期望有秩张量"))?;
+        let shape = b.ssa().cfg().interners().legacy_type(self.result).shape().map(<[Dim]>::to_vec).ok_or_else(|| BufferizeError::from("期望有秩张量"))?;
         let src_shape = b.ssa().value(self.source).ty().shape().map(<[Dim]>::to_vec).unwrap_or_default();
         let (lows, highs) = (Slice::mixed(&self.static_low, &self.low), Slice::mixed(&self.static_high, &self.high));
         for (d, dim) in shape.iter().enumerate() {

@@ -11,8 +11,7 @@ use mlircontext::Attr;
 pub struct DPPOp {
     pub old: ValueId,
     pub src: ValueId,
-    #[attr(dialect = "amdgpu<dpp_perm")]
-    pub kind: Attr,
+    pub kind: DPPPerm,
     #[name = "permArgument"]
     pub perm_argument: Option<Attr>,
     #[attr(int = "i32", default = "0xf")]

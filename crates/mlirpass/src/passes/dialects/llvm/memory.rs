@@ -18,10 +18,10 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::analysis::{PtrUse, UseKind};
 use crate::layout::{LlvmLayout, P64};
@@ -64,17 +64,17 @@ struct HeapWriteOnly;
 
 /// 直接调用 `call`、被调者名字以 `suffix` 结尾（rustc 的 `__rust_alloc` 经 v0 修饰后是 `…___rust_alloc`）
 fn calls_named(c: &llvm::CallOp, suffix: &str) -> bool {
-    let Some(Attribute::SymbolRef(path)) = &c.callee else { return false };
+    let Some(AttrData::SymbolRef(path)) = &c.callee else { return false };
     let [n] = &path[..] else { return false };
     n.ends_with(suffix) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty()
 }
 
 /// 调用 `op` 的被调者是单段符号名且 `f(名字)` 成立：不转换出 CallOp 结构体，给 [`Rule::may_match`] 用（是 [`calls_named`] /
 /// `libc_args` 认名字那一半的必要条件）
-fn callee_named(ssa: &SsaCfg<'_>, op: OpId, f: impl Fn(&str) -> bool) -> bool {
+fn callee_named(ssa: &StaticSingleAssignment<'_>, op: OpId, f: impl Fn(&str) -> bool) -> bool {
     let d = ssa.op(op).data();
-    match d.prop_or_attr(ssa.interners(), "callee") {
-        Some(Attribute::SymbolRef(path)) if path.len() == 1 => f(&path[0]),
+    match d.prop_or_attr(ssa.cfg().interners(), "callee") {
+        Some(AttrData::SymbolRef(path)) if path.len() == 1 => f(&path[0]),
         _ => false,
     }
 }
@@ -82,7 +82,7 @@ fn callee_named(ssa: &SsaCfg<'_>, op: OpId, f: impl Fn(&str) -> bool) -> bool {
 impl<'a> Rule<'a> for HeapWriteOnly {
     type Root = llvm::CallOp;
 
-    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    fn may_match(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         callee_named(ssa, op, |n| n.ends_with("__rust_alloc") || n.ends_with("__rust_alloc_zeroed"))
     }
 
@@ -126,7 +126,7 @@ impl<'a> Rule<'a> for HeapWriteOnly {
         for (o, ne) in cmps {
             let res = rw.ssa().op(o).result(0);
             let h_res = mlircontext::Ty::I1;
-            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::Bool(ne), res: h_res, ..Default::default() }, o);
+            let k = rw.create_value(&llvm::ConstantOp { value: AttrData::Bool(ne), res: h_res, ..Default::default() }, o);
             rw.replace_all_uses(res, k);
             rw.erase(o);
         }
@@ -145,7 +145,7 @@ impl<'a> Rule<'a> for HeapWriteOnly {
 }
 
 /// 源对象从没写过（只被复制、`lifetime`）
-fn never_written(ssa: &SsaCfg<'_>, src: ValueId) -> bool {
+fn never_written(ssa: &StaticSingleAssignment<'_>, src: ValueId) -> bool {
     let Some(base) = analysis::root_alloca(ssa, src) else { return false };
     analysis::uses_of(ssa, ssa.op(base).result(0), &LlvmLayout::<P64>::new())
         .iter()
@@ -241,7 +241,7 @@ impl<'a> Rule<'a> for MemmoveForward {
 
 impl MemcpyForward {
     /// 第二次复制 `op`：`D ← T`（`dst ← t`，长 `len`）
-    fn forward(&self, op: OpId, dst0: ValueId, t: ValueId, len0: ValueId, vol: &Attribute<'_>, rw: &mut Rewriter<'_, '_>) -> bool {
+    fn forward(&self, op: OpId, dst0: ValueId, t: ValueId, len0: ValueId, vol: Attr, rw: &mut Rewriter<'_, '_>) -> bool {
         if vol.as_bool() != Some(false) {
             return false;
         }
@@ -353,7 +353,7 @@ impl MemcpyForward {
         let ssa = rw.ssa();
         let dst_root = analysis::root_alloca(ssa, dst0);
         let disjoint = matches!((dst_root, src_root), (Some(a), Some(b)) if a != b);
-        let (dst, len, is_volatile) = (dst0, len0, mlircontext::IntoStatic::into_static(vol.clone()));
+        let (dst, len, is_volatile) = (dst0, len0, IntoStatic::into_static(vol.clone()));
         if disjoint {
             rw.create(&llvm::MemcpyOp { dst, src, len, is_volatile, ..Default::default() }, op);
         } else {
@@ -411,11 +411,11 @@ enum Root {
     Unknown,
 }
 
-fn root_of(ssa: &SsaCfg<'_>, mut p: ValueId) -> Root {
+fn root_of(ssa: &StaticSingleAssignment<'_>, mut p: ValueId) -> Root {
     for _ in 0..16 {
         let Some(d) = ssa.value(p).defining_op() else {
             // 块参数：是函数入口块的参数（函数参数）才认
-            let mlirformat::Def::Arg(b, _) = ssa.value(p).def() else { return Root::Unknown };
+            let mlircontext::Def::Arg(b, _) = ssa.value(p).def() else { return Root::Unknown };
             let Some(r) = ssa.block(b).parent() else { return Root::Unknown };
             if ssa.region(r).blocks().first() != Some(&b) || ssa.region(r).parent().is_none_or(|f| !ssa.op(f).is::<llvm::LLVMFuncOp>()) {
                 return Root::Unknown;
@@ -437,8 +437,8 @@ fn root_of(ssa: &SsaCfg<'_>, mut p: ValueId) -> Root {
 
 /// 函数参数 `a` 带 llvm.noalias、地址不逃逸（只作读写地址、gep 基址、lifetime、不是调用的复制 / 填充）：函数执行期间只经它
 /// 自己派生的地址访问，别的指针、拿不到它的调用都碰不到它指向的内存
-fn noalias_unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
-    let mlirformat::Def::Arg(b, i) = ssa.value(a).def() else { return false };
+fn noalias_unescaped(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
+    let mlircontext::Def::Arg(b, i) = ssa.value(a).def() else { return false };
     let Some(f) = ssa.block(b).parent().and_then(|r| ssa.region(r).parent()) else { return false };
     let Some(func) = ssa.op(f).get::<llvm::LLVMFuncOp>() else { return false };
     if !analysis::arg_has(func.arg_attrs.as_ref(), i as usize, "llvm.noalias") {
@@ -448,22 +448,22 @@ fn noalias_unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
 }
 
 /// 地址 `a` 不逃逸：派生出的用处只有读写的地址、gep 的基址、lifetime、不是调用的复制 / 填充
-fn unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
+fn unescaped(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
     analysis::uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().all(|u| {
         matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. })
     })
 }
 
 /// 能换成一次整数访问的长度
-fn small_len(ssa: &SsaCfg<'_>, len: ValueId) -> Option<u64> {
+fn small_len(ssa: &StaticSingleAssignment<'_>, len: ValueId) -> Option<u64> {
     ssa.const_u64(len).filter(|n| matches!(n, 1 | 2 | 4 | 8))
 }
 
 /// 在 `op` 前建 `load iN src` + `store .., dst`
 fn copy_once(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n: u64) {
-    let one = || Some(Attribute::of_int(1, Type::int(64)));
+    let one = || Some(Attribute::of_int(1, Ty::I64));
     let ty = Type::int(8 * n as u32);
-    let h_res = rw.ssa().interners().legacy_ty(&ty);
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
     let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: h_res, ..Default::default() }, op);
     rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
 }
@@ -499,9 +499,9 @@ impl<'a> Rule<'a> for MemSwap {
         if !ssa.value(t).uses().iter().all(|u| u.op == op || u.op == o3 || lifetime(u.op)) {
             return false;
         }
-        let pty = ssa.value(a).ty_id();
-        let ity = ssa.interners().legacy_ty(&Type::int(64));
-        let one = || Some(Attribute::of_int(1, Type::int(64)));
+        let pty = ssa.value(a).ty();
+        let ity = ssa.cfg().interners().legacy_ty(Ty::I64);
+        let one = || Some(Attribute::of_int(1, Ty::I64));
         // 每 16 字节一组：先读 a 的两个字、再读 b 的两个字，再按同样次序交叉写回。同基址、偏移差 8 的两次读 / 写紧挨着，
         // 分配后的成对合并（aarch64 pair_ldst）合成 ldp / stp，每 16 字节 4 条（同 LLVM 的两读两写 q 寄存器）；原来逐 8 字节
         // "读 a、读 b、写 a、写 b"交错，一条也合不上，每 16 字节 8 条（regex search 交换 curr / next 每字节 48 条，LLVM 24 条）
@@ -509,7 +509,7 @@ impl<'a> Rule<'a> for MemSwap {
             if off == 0 {
                 return p;
             }
-            let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() };
+            let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: AttrData::Type(Ty::I8), res: pty, ..Default::default() };
             rw.create_value(&g, op)
         };
         let mut k = 0u64;
@@ -574,7 +574,7 @@ struct SmallCopyCall;
 impl<'a> Rule<'a> for SmallCopyCall {
     type Root = llvm::CallOp;
 
-    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    fn may_match(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         callee_named(ssa, op, |n| n == "memcpy" || n == "memmove")
     }
 
@@ -584,7 +584,7 @@ impl<'a> Rule<'a> for SmallCopyCall {
         let Some(n) = small_len(ssa, len) else { return false };
         copy_once(rw, op, dst, src, n);
         let results = rw.ssa().op(op).results().to_vec();
-        if results.len() == 1 && rw.ssa().value(results[0]).ty_id() == rw.ssa().value(dst).ty_id() {
+        if results.len() == 1 && rw.ssa().value(results[0]).ty() == rw.ssa().value(dst).ty() {
             rw.replace(op, &[dst]);
         } else if results.is_empty() {
             rw.erase(op);
@@ -607,7 +607,7 @@ struct SmallCompareCall;
 impl<'a> Rule<'a> for SmallCompareCall {
     type Root = llvm::CallOp;
 
-    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    fn may_match(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         callee_named(ssa, op, |n| n == "memcmp" || n == "bcmp")
     }
 
@@ -632,16 +632,16 @@ impl<'a> Rule<'a> for SmallCompareCall {
         // 一段的宽度：不超过 n 的最大的 1 / 2 / 4 / 8；不够时再读贴着末尾的一段
         let w = if n >= 8 { 8 } else { 1u64 << n.ilog2() };
         let ty = Type::int(8 * w as u32);
-        let h_res = ssa.interners().legacy_ty(&ty);
+        let h_res = ssa.cfg().interners().legacy_ty(&ty);
         let cmp_ty = Type::int(8 * w.max(4) as u32);
-        let h_cmp = ssa.interners().legacy_ty(&cmp_ty);
-        let pty = ssa.value(a).ty_id();
-        let one = || Some(Attribute::of_int(1, Type::int(64)));
+        let h_cmp = ssa.cfg().interners().legacy_ty(&cmp_ty);
+        let pty = ssa.value(a).ty();
+        let one = || Some(Attribute::of_int(1, Ty::I64));
         let read = |rw: &mut Rewriter<'_, 'a>, p: ValueId, off: u64| {
             let addr = if off == 0 {
                 p
             } else {
-                let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() };
+                let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: AttrData::Type(Ty::I8), res: pty, ..Default::default() };
                 rw.create_value(&g, op)
             };
             let v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: h_res, ..Default::default() }, op);
@@ -673,7 +673,7 @@ impl<'a> Rule<'a> for SmallCompareCall {
 struct LoadCombine;
 
 /// 根 `r` 的 `or` 树的叶子，从左到右（只穿过本身没有别处用到的内层 `or`）
-fn or_leaves(ssa: &SsaCfg<'_>, r: &llvm::OrOp) -> Vec<ValueId> {
+fn or_leaves(ssa: &StaticSingleAssignment<'_>, r: &llvm::OrOp) -> Vec<ValueId> {
     let mut out = Vec::new();
     let mut todo = alloc::vec![r.rhs, r.lhs];
     while let Some(v) = todo.pop() {
@@ -686,7 +686,7 @@ fn or_leaves(ssa: &SsaCfg<'_>, r: &llvm::OrOp) -> Vec<ValueId> {
 }
 
 /// 叶子 `zext(load i8 p) << s`（`s` 可为 0）：（读的 op，地址基址，偏移，移位）
-fn byte_leaf(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId, i64, u64)> {
+fn byte_leaf(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(OpId, ValueId, i64, u64)> {
     let (x, s) = match ssa.value(v).defining::<llvm::ShlOp>() {
         Some(sh) => (sh.lhs, ssa.const_u64(sh.rhs)?),
         None => (v, 0),
@@ -702,7 +702,7 @@ fn byte_leaf(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId, i64, u64)> 
 }
 
 /// `a` 是只经 `getelementptr` 当读写地址用、地址本身没被存出去也没传给别处的 `llvm.alloca`（别的指针不可能指进它）
-fn private_alloca(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
+fn private_alloca(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
     if ssa.value(a).defining::<llvm::AllocaOp>().is_none() {
         return false;
     }
@@ -732,7 +732,7 @@ fn private_alloca(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
 }
 
 /// 块里 `from` 到 `to`（都含）之间有没有可能写到基址 `base` 所指对象的 op（写进别的私有 `alloca` 的不算）
-fn writes_between(ssa: &SsaCfg<'_>, from: OpId, to: OpId, base: ValueId) -> bool {
+fn writes_between(ssa: &StaticSingleAssignment<'_>, from: OpId, to: OpId, base: ValueId) -> bool {
     let Some(b) = ssa.op(to).parent_block() else { return true };
     let mut on = false;
     for o in ssa.block(b).ops() {
@@ -769,7 +769,7 @@ impl<'a> Rule<'a> for LoadCombine {
         if ssa.value(res).uses().iter().any(|u| ssa.op(u.op).is::<llvm::OrOp>()) {
             return false;
         }
-        let Some(w) = rw.ssa().interners().legacy_type(r.res).int_width().map(|(w, _)| w) else { return false };
+        let Some(w) = rw.ssa().cfg().interners().legacy_type(r.res).int_width().map(|(w, _)| w) else { return false };
         let leaves = or_leaves(ssa, r);
         let n = leaves.len();
         if !matches!(n, 2 | 4 | 8) || u32::try_from(8 * n).unwrap_or(u32::MAX) > w {
@@ -809,12 +809,12 @@ impl<'a> Rule<'a> for LoadCombine {
         // 最低字节的地址
         let Some(lo_op) = bytes.iter().find(|b| b.2 == lo).map(|b| b.0) else { return false };
         let Some(addr) = ssa.op(lo_op).get::<llvm::LoadOp>().map(|l| l.addr) else { return false };
-        let one = || Some(Attribute::of_int(1, Type::int(64)));
+        let one = || Some(Attribute::of_int(1, Ty::I64));
         let nt = Type::int(u32::try_from(8 * n).unwrap_or(64));
-        let h_res = rw.ssa().interners().legacy_ty(&nt);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&nt);
         let mut v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: h_res, ..Default::default() }, op);
         if !le {
-            v = rw.create_value(&llvm::ByteSwapOp { in_: v, res: rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
+            v = rw.create_value(&llvm::ByteSwapOp { in_: v, res: rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op);
         }
         if u32::try_from(8 * n).unwrap_or(0) < w {
             v = rw.create_value(&llvm::ZExtOp { arg: v, res: r.res, ..Default::default() }, op);
@@ -842,7 +842,7 @@ impl<'a> Rule<'a> for LoadFromCopy {
             return false;
         }
         let ssa = rw.ssa();
-        let Some(size) = layout::size_of(&LlvmLayout::<P64>::new(), rw.ssa().interners().legacy_type(r.res)) else { return false };
+        let Some(size) = layout::size_of(&LlvmLayout::<P64>::new(), rw.ssa().cfg().interners().legacy_type(r.res)) else { return false };
         let (lb, lo) = analysis::decompose(ssa, r.addr);
         let mut at = ssa.op(op).prev();
         let mut between: Vec<OpId> = Vec::new();
@@ -876,19 +876,19 @@ impl<'a> Rule<'a> for LoadFromCopy {
         let addr = if off == 0 {
             src
         } else {
-            let res_id = rw.ssa().value(src).ty_id();
+            let res_id = rw.ssa().value(src).ty();
             rw.create_value(
                 &llvm::GEPOp {
                     base: src,
                     raw_constant_indices: Attribute::dense_array(32, &[off]),
-                    elem_type: Attribute::Type(Type::int(8)),
+                    elem_type: AttrData::Type(Ty::I8),
                     res: res_id,
                     ..Default::default()
                 },
                 op,
             )
         };
-        let one = Some(Attribute::of_int(1, Type::int(64)));
+        let one = Some(Attribute::of_int(1, Ty::I64));
         rw.replace_with(op, &llvm::LoadOp { addr, alignment: one, res: r.res, ..Default::default() })
     }
 }
@@ -904,7 +904,7 @@ impl<'a> Rule<'a> for StoreForward {
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(w) = ssa.interners().legacy_type(r.res).int_width().map(|(w, _)| w).filter(|&w| w % 8 == 0 && (16..=64).contains(&w)) else { return false };
+        let Some(w) = ssa.cfg().interners().legacy_type(r.res).int_width().map(|(w, _)| w).filter(|&w| w % 8 == 0 && (16..=64).contains(&w)) else { return false };
         if r.volatile_ || r.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
             return false;
         }
@@ -962,8 +962,8 @@ impl<'a> Rule<'a> for StoreForward {
                 x = rw.create_value(&llvm::ZExtOp { arg: x, res: ty, ..Default::default() }, op);
             }
             if off > 0 {
-                let h_res = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(ty));
-                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((off * 8) as i128, rw.ssa().interners().legacy_type(ty).clone()), res: h_res, ..Default::default() }, op);
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&rw.ssa().cfg().interners().legacy_type(ty));
+                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((off * 8) as i128, rw.ssa().cfg().interners().legacy_type(ty).clone()), res: h_res, ..Default::default() }, op);
                 x = rw.create_value(&llvm::ShlOp { lhs: x, rhs: sh, res: ty, ..Default::default() }, op);
             }
             acc = Some(match acc {
@@ -979,15 +979,15 @@ impl<'a> Rule<'a> for StoreForward {
 
 /// 登记到 instcombine
 /// 地址拆成（基址, 动态下标的 x, 字节偏移）：先剥常量偏移的 gep，再认一个动态下标的 gep（下标是 `x + c` 时 c 折进偏移）
-fn split_addr(ssa: &SsaCfg<'_>, p: ValueId) -> (ValueId, Option<ValueId>, i64) {
+fn split_addr(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> (ValueId, Option<ValueId>, i64) {
     let (b, off) = analysis::decompose(ssa, p);
     let Some(g) = ssa.value(b).defining::<llvm::GEPOp>() else { return (b, None, off) };
     let (Some(&d), 1) = (g.dynamic_indices.first(), g.dynamic_indices.len()) else { return (b, None, off) };
     let size = match &g.elem_type {
-        Attribute::Type(t) => layout::size_of(&LlvmLayout::<P64>::new(), t),
+        AttrData::Type(t) => layout::size_of(&LlvmLayout::<P64>::new(), t),
         _ => None,
     };
-    let (Some(size), Attribute::DenseArray { values, .. }) = (size, &g.raw_constant_indices) else { return (b, None, off) };
+    let (Some(size), AttrData::DenseArray { values, .. }) = (size, &g.raw_constant_indices) else { return (b, None, off) };
     if values.len() != 1 {
         return (b, None, off);
     }
@@ -1003,21 +1003,21 @@ fn split_addr(ssa: &SsaCfg<'_>, p: ValueId) -> (ValueId, Option<ValueId>, i64) {
 }
 
 /// 可识别的对象（同 LLVM isIdentifiedObject）：`alloca`、全局量的地址、带 `llvm.noalias` 的函数参数；两个不同的互不重叠
-fn identified(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
+fn identified(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
     match ssa.value(v).def() {
-        mlirformat::Def::Result(o, _) => ssa.op(o).is::<llvm::AllocaOp>() || ssa.op(o).is::<llvm::AddressOfOp>(),
-        mlirformat::Def::Arg(b, i) => {
+        mlircontext::Def::Result(o, _) => ssa.op(o).is::<llvm::AllocaOp>() || ssa.op(o).is::<llvm::AddressOfOp>(),
+        mlircontext::Def::Arg(b, i) => {
             let Some(f) = ssa.block(b).parent_op().and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>()) else { return false };
             let entry = ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied());
-            let Some(Attribute::Array(all)) = &f.arg_attrs else { return false };
-            entry == Some(b) && matches!(all.get(i as usize), Some(Attribute::Dict(d)) if d.iter().any(|n| &*n.name == "llvm.noalias"))
+            let Some(AttrData::Array(all)) = &f.arg_attrs else { return false };
+            entry == Some(b) && matches!(all.get(i as usize), Some(AttrData::Dict(d)) if d.iter().any(|n| &*n.name == "llvm.noalias"))
         }
         _ => false,
     }
 }
 
 /// 会写内存（或有别的副作用）的 op：不能跨过它挪读写
-fn writes_memory(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn writes_memory(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let x = ssa.op(o);
     let name = x.name();
     x.is::<llvm::StoreOp>() || name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem")
@@ -1087,9 +1087,9 @@ impl<'a> Rule<'a> for StoreMerge {
         if !apart {
             return false;
         }
-        let one = || Some(Attribute::of_int(1, Type::int(64)));
+        let one = || Some(Attribute::of_int(1, Ty::I64));
         let (src, dst) = (l1.addr, st1.addr);
-        let h_res = rw.ssa().interners().legacy_ty(&Type::int(2 * w));
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&Type::int(2 * w));
         let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: h_res, ..Default::default() }, l1op);
         rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
         rw.erase(op);
@@ -1137,7 +1137,7 @@ mod tests {
         ds.add(dialect!(Llvm));
         let ctx = Context::new();
         let ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
-        let f = ssa.block(ssa.top()).first_op().unwrap();
+        let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
         let ret = ssa.block(entry).last_op().unwrap();
         let root = ssa.value(ssa.op(ret).operand(0)).defining::<super::llvm::OrOp>().unwrap();

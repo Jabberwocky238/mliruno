@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use std::collections::HashMap;
 
 use mlircontext::BlockId;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use moremath::DomTree;
 
 /// 支配树（LLVM 的编号：先序 DFS，后继逆序入栈；子节点按编号）
@@ -19,7 +19,7 @@ pub(crate) struct DfsDom {
 
 impl DfsDom {
     /// `entry` 所在 region 的支配树
-    pub(crate) fn new(ssa: &SsaCfg<'_>, entry: BlockId) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, entry: BlockId) -> Self {
         let r = ssa.block(entry).parent().expect("块在 region 里");
         let blocks = ssa.region(r).blocks().to_vec();
         let pos: HashMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();

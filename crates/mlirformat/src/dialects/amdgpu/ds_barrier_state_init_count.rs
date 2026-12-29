@@ -7,7 +7,7 @@ use super::*;
     traits(AnyTypeOf<AMDGPU_DsBarrierStateType>(state), I32(res), Pure)
 )]
 pub struct DsBarrierStateInitCountOp {
-    #[dtype(stripped = "!amdgpu.ds_barrier_state")]
+    #[dtype(stripped = DsBarrierStateType)]
     pub state: ValueId,
     pub res: Ty,
 }

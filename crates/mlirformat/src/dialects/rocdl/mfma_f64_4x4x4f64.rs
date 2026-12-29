@@ -15,7 +15,6 @@ pub struct MfmaF644x4x4f64Op {
     pub cbsz: Attr,
     #[attr(int = "i32")]
     pub abid: Attr,
-    #[attr(dialect = "rocdl<mfma_neg_modifier")]
-    pub blgp: Attr,
+    pub blgp: MFMANegModifier,
     pub res: Ty,
 }

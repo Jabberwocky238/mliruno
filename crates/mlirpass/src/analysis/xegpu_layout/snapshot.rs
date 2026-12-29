@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::{LayoutOps, XeGpuLayouts};
 
@@ -17,7 +17,7 @@ pub(crate) struct LayoutSnapshot {
 }
 
 impl LayoutSnapshot {
-    pub(crate) fn collect(ssa: &SsaCfg<'_>, ops: &[OpId]) -> Self {
+    pub(crate) fn collect(ssa: &StaticSingleAssignment<'_>, ops: &[OpId]) -> Self {
         let mut ls = XeGpuLayouts::default();
         let mut info = Self::default();
         for &o in ops {

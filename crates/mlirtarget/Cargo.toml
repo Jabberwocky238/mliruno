@@ -12,8 +12,8 @@ dialect-aarch64 = ["mlirformat/dialect-aarch64"]
 dialect-riscv = ["mlirformat/dialect-riscv"]
 
 [dependencies]
-mlirformat = "=0.16.20"
-mlircontext = "=0.4.13"
+mlirformat = "=0.17.0-stage.1"
+mlircontext = "=0.6.0-stage.4"
 functable = { version = "=0.4.0", features = ["std"] }
 
 [[bench]]

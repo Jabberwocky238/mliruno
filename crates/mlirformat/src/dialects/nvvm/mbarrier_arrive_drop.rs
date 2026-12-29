@@ -12,8 +12,8 @@ pub struct MBarrierArriveDropOp {
     pub addr: ValueId,
     #[dtype(is = i32)]
     pub count: Option<ValueId>,
-    #[attr(dialect = "nvvm.mem_scope", default = "<CTA>")]
-    pub scope: Option<Attr>,
+    #[attr(default = "cta")]
+    pub scope: Option<MemScopeKind>,
     #[attr(default = "false")]
     pub relaxed: Option<Attr>,
     pub res: Option<Ty>,

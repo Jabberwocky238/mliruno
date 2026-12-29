@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId};
 use mlirformat::dialects::memref;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{BlockDominance, BufferAliases};
 use crate::{Behaviors, Pass, PassCx, PassError};
@@ -52,7 +52,7 @@ impl Pass for BufferHoisting {
         "buffer-hoisting"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         hoist(cx, ssa, op, &self.behaviors, Mode::Dominate);
         Ok(())
     }
@@ -68,7 +68,7 @@ enum Mode {
 }
 
 /// 对 `op` 里的各个函数，按 `mode` 挪分配
-fn hoist(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, behaviors: &Behaviors, mode: Mode) {
+fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, behaviors: &Behaviors, mode: Mode) {
     let allocs: Vec<OpId> = {
         // 同上游按 func.func 跑：给的是外层 op 时处理其中的各个函数
         let all: Vec<OpId> = ssa.op(op).preorder().filter(|&o| core::iter::once(o).chain(ssa.op(o).ancestors()).any(|p| ssa.op(p).is::<mlirformat::dialects::func::FuncOp>())).collect();
@@ -93,7 +93,7 @@ impl Pass for BufferLoopHoisting {
     }
 
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         hoist(cx, ssa, op, &self.behaviors, Mode::Loop);
         Ok(())
     }

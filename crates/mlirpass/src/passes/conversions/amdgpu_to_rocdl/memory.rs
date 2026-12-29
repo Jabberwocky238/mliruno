@@ -1,7 +1,7 @@
 //! 访存：`amdgpu.transpose_load`、`global_transpose_load`、`gather_to_lds`
 
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{amdgpu, rocdl};
 
 use super::{I32, bitcast, i32_attr, make};
@@ -18,7 +18,7 @@ const GFX1200: Chipset = Chipset::new(12, 0, 0);
 const GFX1250: Chipset = Chipset::new(12, 5, 0);
 
 /// 转置读的结果：16 位以下元素按 i32 向量返回，否则就是转换后的结果类型
-fn tr_result(types: &LlvmTypes, res: &Type<'_>, n: usize, w: u32) -> Type<'static> {
+fn tr_result(types: &LlvmTypes, res: Ty, n: usize, w: u32) -> Ty {
     if w < 16 {
         Type::vector(&[(n as i64 * i64::from(w)) / 32], &[], I32)
     } else {
@@ -27,7 +27,7 @@ fn tr_result(types: &LlvmTypes, res: &Type<'_>, n: usize, w: u32) -> Type<'stati
 }
 
 /// 结果不同型时 bitcast 回转换后的结果类型，再替换
-fn finish(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, v: ValueId, res: &Type<'_>) -> bool {
+fn finish(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, v: ValueId, res: Ty) -> bool {
     let rt = types.convert(res);
     let v = if *rw.ty_of(v) == rt { v } else { bitcast(rw, op, v, rt) };
     Cast::replace(rw, op, &[v]);
@@ -49,7 +49,7 @@ impl<'a> Rule<'a> for TransposeLoad {
         if mty.element_type().bit_width().is_none_or(|w| w < 8) {
             return false;
         }
-        let (Some(n), Some(w)) = (rw.ssa().interners().legacy_type(r.result).element_count(), rw.ssa().interners().legacy_type(r.result).element_type().bit_width()) else { return false };
+        let (Some(n), Some(w)) = (rw.ssa().cfg().interners().legacy_type(r.result).element_count(), rw.ssa().cfg().interners().legacy_type(r.result).element_type().bit_width()) else { return false };
         let new = c >= GFX1250;
         let expect = match (w, new) {
             (4 | 6, _) => 16,
@@ -62,18 +62,18 @@ impl<'a> Rule<'a> for TransposeLoad {
             return false;
         }
         let Some(ptr) = element_ptr(rw, &self.0, r.src, &r.src_indices, 0, op) else { return false };
-        let res = tr_result(&self.0, rw.ssa().interners().legacy_type(r.result), n, w);
+        let res = tr_result(&self.0, rw.ssa().cfg().interners().legacy_type(r.result), n, w);
         let v = match (w, new) {
-            (4, true) => make(rw, op, &rocdl::DsLoadTr4B64Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            (6, true) => make(rw, op, &rocdl::DsLoadTr6B96Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            (8, true) => make(rw, op, &rocdl::DsLoadTr8B64Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            (_, true) => make(rw, op, &rocdl::DsLoadTr16B128Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            (4, false) => make(rw, op, &rocdl::DsReadTr4B64Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            (6, false) => make(rw, op, &rocdl::DsReadTr6B96Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            (8, false) => make(rw, op, &rocdl::DsReadTr8B64Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            (_, false) => make(rw, op, &rocdl::DsReadTr16B64Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (4, true) => make(rw, op, &rocdl::DsLoadTr4B64Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            (6, true) => make(rw, op, &rocdl::DsLoadTr6B96Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            (8, true) => make(rw, op, &rocdl::DsLoadTr8B64Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            (_, true) => make(rw, op, &rocdl::DsLoadTr16B128Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            (4, false) => make(rw, op, &rocdl::DsReadTr4B64Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            (6, false) => make(rw, op, &rocdl::DsReadTr6B96Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            (8, false) => make(rw, op, &rocdl::DsReadTr8B64Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            (_, false) => make(rw, op, &rocdl::DsReadTr16B64Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
         };
-        let h2 = rw.ssa().interners().legacy_type(r.result).clone();
+        let h2 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         finish(rw, &self.0, op, v, &h2)
     }
 }
@@ -89,20 +89,20 @@ impl<'a> Rule<'a> for GlobalTransposeLoad {
         if c < GFX1200 {
             return false;
         }
-        let (Some(n), Some(w)) = (rw.ssa().interners().legacy_type(r.result).element_count(), rw.ssa().interners().legacy_type(r.result).element_type().bit_width()) else { return false };
+        let (Some(n), Some(w)) = (rw.ssa().cfg().interners().legacy_type(r.result).element_count(), rw.ssa().cfg().interners().legacy_type(r.result).element_type().bit_width()) else { return false };
         if matches!(w, 4 | 6) && c < GFX1250 || !matches!(w, 4 | 6 | 8 | 16) {
             return false;
         }
         // inbounds（3）| nuw（4）
         let Some(ptr) = element_ptr(rw, &self.0, r.src, &r.src_indices, 7, op) else { return false };
-        let res = tr_result(&self.0, rw.ssa().interners().legacy_type(r.result), n, w);
+        let res = tr_result(&self.0, rw.ssa().cfg().interners().legacy_type(r.result), n, w);
         let v = match w {
-            4 => make(rw, op, &rocdl::GlobalLoadTr4B64Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            6 => make(rw, op, &rocdl::GlobalLoadTr6B96Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            8 => make(rw, op, &rocdl::GlobalLoadTr8B64Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
-            _ => make(rw, op, &rocdl::GlobalLoadTr8B128Op { ptr, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            4 => make(rw, op, &rocdl::GlobalLoadTr4B64Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            6 => make(rw, op, &rocdl::GlobalLoadTr6B96Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            8 => make(rw, op, &rocdl::GlobalLoadTr8B64Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+            _ => make(rw, op, &rocdl::GlobalLoadTr8B128Op { ptr, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
         };
-        let h1 = rw.ssa().interners().legacy_type(r.result).clone();
+        let h1 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         finish(rw, &self.0, op, v, &h1)
     }
 }

@@ -97,6 +97,6 @@ pub(crate) fn verify(src: &str) -> Result<(), String> {
     let ds = dialects();
     let ctx = context(&ds);
     let ssa = ds.parse(&ctx, src, &exec()).map_err(|e| format!("{e:?}"))?;
-    let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
+    let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
     mlirpass::Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))
 }

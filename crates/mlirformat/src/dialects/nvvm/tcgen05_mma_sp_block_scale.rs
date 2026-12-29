@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Performs block scaled MMA operation with sparse A matrix on 5th-gen tensor cores
 #[mlir::op(
     "nvvm.tcgen05.mma.sp.block_scale",
@@ -9,17 +7,15 @@ use mlircontext::Attr;
     traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), LLVM_PointerInAddressSpace<6>(sparse_metadata, scale_a, scale_b), Tcgen05MmaBlockScale(kind, block_scale))
 )]
 pub struct Tcgen05MMASparseBlockScaleOp {
-    #[attr(dialect = "nvvm.tcgen05_mma_kind")]
-    pub kind: Attr,
+    pub kind: Tcgen05MMAKind,
     #[name = "ctaGroup"]
-    #[attr(dialect = "nvvm.cta_group")]
-    pub cta_group: Attr,
+    pub cta_group: CTAGroupKind,
     #[name = "blockScale"]
-    #[attr(dialect = "nvvm.tcgen05_mma_block_scale", default = "<DEFAULT>")]
-    pub block_scale: Option<Attr>,
+    #[attr(default = "default")]
+    pub block_scale: Option<Tcgen05MMABlockScale>,
     #[name = "collectorOp"]
-    #[attr(dialect = "nvvm.tcgen05_mma_collectorop", default = "<DISCARD>")]
-    pub collector_op: Option<Attr>,
+    #[attr(default = "discard")]
+    pub collector_op: Option<Tcgen05MMACollectorOp>,
     #[name = "matrixD"]
     pub matrix_d: ValueId,
     #[name = "matrixA"]

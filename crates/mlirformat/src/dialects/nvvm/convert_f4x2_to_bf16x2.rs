@@ -16,8 +16,8 @@ pub struct ConvertF4x2ToBF16x2Op {
     #[name = "srcType"]
     #[attr]
     pub src_type: Ty,
-    #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attr>,
+    #[attr(default = "none")]
+    pub sat: Option<SaturationMode>,
     #[attr(default = "false")]
     pub relu: Option<Attr>,
     pub dst: Ty,

@@ -6,7 +6,7 @@ use super::*;
     format = "$operand attr-dict `:` type($operand)"
 )]
 pub struct LoadOp {
-    #[dtype(stripped = "!emitc.lvalue")]
+    #[dtype(stripped = LValueType)]
     pub operand: ValueId,
     #[dtype(map(operand, lvalue_value_type))]
     pub result: Ty,

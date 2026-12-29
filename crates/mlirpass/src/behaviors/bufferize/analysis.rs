@@ -6,16 +6,17 @@ use crate::BufferizeError;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Shaped, ShapedKind, StridedLayout, TensorType, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlirformat::{Shaped, StridedLayout};
 use mlirformat::dialects::{bufferization, func, tensor};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use super::{Alias, AliasingOperand, ArgAttrs, BufferizeOptions, BufferizeTable, Handler, LayoutMap, MemorySpace, OneShotState, Relation, Traversal};
 use crate::Behaviors;
 
 /// 缓冲化的查询
 pub struct BufferAnalysis<'r, 'a> {
-    ssa: &'r SsaCfg<'a>,
+    ssa: &'r StaticSingleAssignment<'_>,
     options: &'r BufferizeOptions,
     table: &'r BufferizeTable,
     behaviors: &'r Behaviors,
@@ -23,7 +24,7 @@ pub struct BufferAnalysis<'r, 'a> {
 }
 
 impl<'r, 'a> BufferAnalysis<'r, 'a> {
-    pub fn new(ssa: &'r SsaCfg<'a>, options: &'r BufferizeOptions, table: &'r BufferizeTable, behaviors: &'r Behaviors) -> Self {
+    pub fn new(ssa: &'r StaticSingleAssignment<'_>, options: &'r BufferizeOptions, table: &'r BufferizeTable, behaviors: &'r Behaviors) -> Self {
         Self { ssa, options, table, behaviors, state: None }
     }
 
@@ -43,7 +44,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         self.behaviors.branch()
     }
 
-    pub fn ssa(&self) -> &'r SsaCfg<'a> {
+    pub fn ssa(&self) -> &'r StaticSingleAssignment<'_> {
         self.ssa
     }
 
@@ -52,8 +53,8 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 张量类型（有秩或无秩）
-    pub fn is_tensor(ty: &Type<'_>) -> bool {
-        TensorType::try_from(ty).is_ok()
+    pub fn is_tensor(ty: Ty) -> bool {
+        Shaped::tensor(ty).is_ok()
     }
 
     /// 选项允许缓冲化 `op`（上游 `isOpAllowed`：不缓冲化函数边界时跳过 func 方言；方言过滤）
@@ -76,7 +77,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     /// `func.call` 调用的 `func.func`：在最近的外层符号表（`builtin.module`）顶层按名字找
     pub fn callee(&self, call: OpId) -> Option<OpId> {
         let c = self.ssa.op(call).get::<func::Call>()?;
-        let Attribute::SymbolRef(path) = &c.callee else { return None };
+        let AttrData::SymbolRef(path) = &c.callee else { return None };
         let name = path.last()?;
         let table = self.ssa.op(call).ancestors().find(|&o| self.ssa.op(o).is::<mlirformat::dialects::builtin::ModuleOp>())?;
         let r = *self.ssa.op(table).regions().first()?;
@@ -97,14 +98,14 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 函数 `f` 第 `i` 个张量参数的缓冲区类型；`bufferization.buffer_layout` 指定布局（上游 `getBufferizedFunctionArgType`）
-    pub fn function_arg_type(&self, f: &func::FuncOp, i: usize) -> Type<'static> {
+    pub fn function_arg_type(&self, f: &func::FuncOp, i: usize) -> Ty {
         let ty = &f.function_type.function().expect("函数类型").inputs[i];
         let buffer = self.function_type_of(ty);
         let Some(layout) = ArgAttrs::get(f, i, "bufferization.buffer_layout") else { return buffer };
         let space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
         let mut out = Self::memref_of(ty, LayoutMap::Identity, space);
         // 恒等 affine_map 同上游 `MemRefType::get` 规范成不写布局
-        if let Type::Shaped(s) = &mut out
+        if let TypeData::Shaped(s) = &mut out
             && !layout.is_identity_map()
         {
             s.extras.insert(0, layout.clone());
@@ -113,7 +114,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 函数边界上张量类型 `ty` 的缓冲区类型（上游 `functionArgTypeConverterFn`：恒等布局或全动态布局，默认内存空间）
-    pub fn function_type_of(&self, ty: &Type<'_>) -> Type<'static> {
+    pub fn function_type_of(&self, ty: Ty) -> Ty {
         let layout = if self.options.function_layout == LayoutMap::Identity { LayoutMap::Identity } else { LayoutMap::FullyDynamic };
         let space = self.default_memory_space(ty).flatten();
         Self::memref_of(ty, layout, space)
@@ -327,7 +328,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
                 let stop = (cfg.follow_equivalent_only && a.relation != Relation::Equivalent)
                     || (cfg.follow_in_place_only && !self.in_place(a.op, a.index))
                     || (cfg.follow_same_type_or_casts_only
-                        && self.ssa.value(x).ty_id() != self.ssa.value(value).ty_id()
+                        && self.ssa.value(x).ty() != self.ssa.value(value).ty()
                         && self.ssa.value(value).defining::<tensor::CastOp>().is_none());
                 if stop {
                     if cfg.always_include_leaves {
@@ -419,12 +420,12 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 张量 `v` 缓冲化后的类型（上游 `getBufferType`）
-    pub fn buffer_type(&self, v: ValueId) -> Result<Type<'static>, BufferizeError> {
+    pub fn buffer_type(&self, v: ValueId) -> Result<Ty, BufferizeError> {
         self.buffer_type_in(v, &mut Vec::new())
     }
 
     /// 同 [`Self::buffer_type`]；`stack` 是正在求的值
-    pub fn buffer_type_in(&self, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    pub fn buffer_type_in(&self, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         stack.push(v);
         let op = self.owner(v);
         let out = match op.and_then(|o| Some((o, self.handler(o)?))) {
@@ -442,7 +443,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 上游 `defaultGetBufferType`：块参数按不知道布局处理；与某操作数等价的结果取该操作数的缓冲区类型
-    pub fn default_buffer_type(&self, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    pub fn default_buffer_type(&self, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let ty = self.ssa.value(v).ty();
         if let Def::Arg(..) = self.ssa.value(v).def() {
             return Ok(self.unknown_type(ty, None));
@@ -460,7 +461,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 默认内存空间：外层 `None` 为推不出；内层 `None` 为不写
-    pub fn default_memory_space(&self, ty: &Type<'_>) -> Option<Option<Attribute<'static>>> {
+    pub fn default_memory_space(&self, ty: Ty) -> Option<Option<Attr>> {
         match self.options.memory_space {
             MemorySpace::Default => Some(None),
             MemorySpace::MustInfer => None,
@@ -469,12 +470,12 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 不知道布局的张量的缓冲区类型（上游 `unknownTypeConverterFn`）
-    pub fn unknown_type(&self, ty: &Type<'_>, space: Option<Attribute<'static>>) -> Type<'static> {
+    pub fn unknown_type(&self, ty: Ty, space: Option<Attr>) -> Ty {
         Self::memref_of(ty, self.options.unknown_layout, space)
     }
 
     /// 张量类型 `ty` 对应的 memref 类型：布局按 `layout`（`Infer` 按恒等），内存空间 `space`；无秩张量对应无秩 memref
-    pub fn memref_of(ty: &Type<'_>, layout: LayoutMap, space: Option<Attribute<'static>>) -> Type<'static> {
+    pub fn memref_of(ty: Ty, layout: LayoutMap, space: Option<Attr>) -> Ty {
         let Some(s) = ty.shaped() else { return ty.owned() };
         let mut extras = Vec::new();
         if let Some(shape) = &s.shape
@@ -483,17 +484,17 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
             extras.push(Attribute::from(StridedLayout { strides: alloc::vec![Dim::DYNAMIC; shape.len()], offset: Dim::DYNAMIC }));
         }
         extras.extend(space);
-        Type::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: s.shape.clone(), elem: Box::new(s.elem.owned()), extras }))
+        TypeData::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: s.shape.clone(), elem: Box::new(s.elem.owned()), extras }))
     }
 
     /// memref 类型对应的张量类型（上游 `getTensorTypeFromMemRefType`）
-    pub fn tensor_of(ty: &Type<'_>) -> Type<'static> {
+    pub fn tensor_of(ty: Ty) -> Ty {
         let Some(s) = ty.shaped() else { return ty.owned() };
-        Type::Shaped(Box::new(Shaped { kind: ShapedKind::Tensor, shape: s.shape.clone(), elem: Box::new(s.elem.owned()), extras: Vec::new() }))
+        TypeData::Shaped(Box::new(Shaped { kind: ShapedKind::Tensor, shape: s.shape.clone(), elem: Box::new(s.elem.owned()), extras: Vec::new() }))
     }
 
     /// 两个不同的缓冲区类型取哪个（上游 `defaultReconcileBufferTypeMismatch`）：内存空间不同不行；无秩取前者；否则全动态布局
-    pub fn reconcile(x: &Type<'_>, y: &Type<'_>) -> Option<Type<'static>> {
+    pub fn reconcile(x: Ty, y: Ty) -> Option<Ty> {
         let (xs, ys) = (x.shaped()?, y.shaped()?);
         if xs.memory_space() != ys.memory_space() {
             return None;

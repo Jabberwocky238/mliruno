@@ -29,10 +29,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, Extended, IntoStatic, MemRefType, OpId, Scalar, ShapedType, Str, TensorType, Ty, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Sym, Ty, ValueId};
+use mlirformat::{Shaped, Scalar};
 use mlirformat::dialects::{llvm, memref};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
-use mlirformat::{At, OverflowFlags, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::OverflowFlags;
 
 use super::positions;
 use super::{Build, LlvmTypes, Split};
@@ -93,14 +95,14 @@ impl Pass for MemRefToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
         // `index` 位宽没指定时取数据布局里的（同 MLIR `dataLayoutAnalysis.getAtOrAbove(op)`）
         let this = Self { types: self.types.data_layout(ssa, op), ..*self };
         // 各任务可能在拆出去的函数上跑，看不到模块：模块里已有的 `func.func` 名先在这里取好
         let taken = user_funcs(ssa, op);
         let behaviors = Behaviors::upstream();
-        let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
+        let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
             let mut need = this.work(cx, &behaviors, ssa, root, skip, &taken);
             for k in kids {
                 need.extend(k);
@@ -118,16 +120,16 @@ pub(super) struct Layout {
     pub(super) sizes: Vec<Option<i64>>,
     pub(super) strides: Vec<Option<i64>>,
     pub(super) offset: Option<i64>,
-    pub(super) elem: Type<'static>,
+    pub(super) elem: Ty,
     pub(super) identity: bool,
     /// 地址空间与该空间的指针类型（`ptr<N>`）
     pub(super) space: u32,
-    pub(super) ptr: Type<'static>,
+    pub(super) ptr: Ty,
 }
 
 impl Layout {
-    pub(super) fn of(t: &LlvmTypes, ty: &Type<'_>) -> Option<Self> {
-        let s = MemRefType::try_from(ty).ok()?.shaped();
+    pub(super) fn of(t: &LlvmTypes, ty: Ty) -> Option<Self> {
+        let s = Shaped::memref(ty).ok()?.shaped();
         let known = |n: i64| (n != Dim::DYNAMIC).then_some(n);
         let sizes: Vec<Option<i64>> = s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect();
         let (strides, offset, identity) = match s.layout() {
@@ -150,7 +152,7 @@ impl Layout {
             }
         };
         // 元素是 memref / vector 时用转换后的类型（同上游类型转换）；tensor 元素不支持
-        if TensorType::try_from(&*s.elem).is_ok() {
+        if Shaped::tensor(&*s.elem).is_ok() {
             return None;
         }
         let space = t.memref_space(ty)?;
@@ -194,26 +196,26 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 同 MLIR `createIndexAttrConstant`：`llvm.mlir.constant(v : index) : iN`
     pub(super) fn int(&mut self, v: i64) -> ValueId {
         let res = self.t.index();
-        self.b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::Index), res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Ty::INDEX), res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
-    pub(super) fn get(&mut self, d: ValueId, pos: &[i64], res: Type<'static>) -> ValueId {
-        self.b.value(&llvm::ExtractValueOp { container: d, position: positions(pos), res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+    pub(super) fn get(&mut self, d: ValueId, pos: &[i64], res: Ty) -> ValueId {
+        self.b.value(&llvm::ExtractValueOp { container: d, position: positions(pos), res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     fn set(&mut self, d: ValueId, pos: &[i64], v: ValueId) -> ValueId {
         let res = self.b.ty(d);
-        self.b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(pos), res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(pos), res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.t.index();
-        self.b.value(&llvm::AddOp { lhs, rhs, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::AddOp { lhs, rhs, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     pub(super) fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.t.index();
-        self.b.value(&llvm::MulOp { lhs, rhs, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::MulOp { lhs, rhs, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     /// `index` 值转成 `iN`
@@ -283,19 +285,19 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     }
 
     /// `getelementptr base[常量下标..]`（元素类型 `elem`），结果与 `base` 同类型
-    fn gep_const(&mut self, base: ValueId, idx: &[i32], elem: &Type<'static>) -> ValueId {
+    fn gep_const(&mut self, base: ValueId, idx: &[i32], elem: Ty) -> ValueId {
         let res = self.b.ty(base);
         self.gep_const_as(base, idx, elem, res)
     }
 
     /// 同上，结果类型为 `res`
-    fn gep_const_as(&mut self, base: ValueId, idx: &[i32], elem: &Type<'static>, res: Type<'static>) -> ValueId {
-        let h_res = self.b.ssa.interners().legacy_ty(&res);
+    fn gep_const_as(&mut self, base: ValueId, idx: &[i32], elem: Ty, res: Ty) -> ValueId {
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&res);
         self.b.value(
             &llvm::GEPOp {
                 base,
                 raw_constant_indices: Attribute::dense_array(32, &idx[..]),
-                elem_type: Attribute::Type(elem.clone()),
+                elem_type: AttrData::Type(elem.clone()),
                 res: h_res,
                 ..Default::default()
             },
@@ -303,8 +305,8 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
         )
     }
 
-    fn load(&mut self, addr: ValueId, res: Type<'static>) -> ValueId {
-        self.b.value(&llvm::LoadOp { addr, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+    fn load(&mut self, addr: ValueId, res: Ty) -> ValueId {
+        self.b.value(&llvm::LoadOp { addr, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     fn store(&mut self, value: ValueId, addr: ValueId) {
@@ -313,11 +315,11 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.t.index();
-        self.b.value(&llvm::SubOp { lhs, rhs, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::SubOp { lhs, rhs, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
-    fn addrspacecast(&mut self, arg: ValueId, res: Type<'static>) -> ValueId {
-        self.b.value(&llvm::AddrSpaceCastOp { arg, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+    fn addrspacecast(&mut self, arg: ValueId, res: Ty) -> ValueId {
+        self.b.value(&llvm::AddrSpaceCastOp { arg, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     /// 秩为 `rank` 的有秩描述符在内存里占的字节数（同 MLIR `UnrankedMemRefDescriptor::computeSize`）：
@@ -339,7 +341,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 无秩描述符 `{rank, p}`
     fn pack_unranked(&mut self, rank: ValueId, p: ValueId) -> ValueId {
         let ty = self.t.unranked_descriptor();
-        let h_res = self.b.ssa.interners().legacy_ty(&ty);
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&ty);
         let mut u = self.b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, self.at);
         u = self.set(u, &[0], rank);
         self.set(u, &[1], p)
@@ -348,16 +350,16 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// `n` 字节的 `i8` 栈空间
     fn alloca_bytes(&mut self, n: ValueId) -> ValueId {
         let res = self.t.ptr();
-        self.b.value(&llvm::AllocaOp { array_size: n, elem_type: Attribute::Type(Type::int(8)), res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::AllocaOp { array_size: n, elem_type: AttrData::Type(Ty::I8), res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     fn memcpy(&mut self, dst: ValueId, src: ValueId, len: ValueId) {
-        self.b.op(&llvm::MemcpyOp { dst, src, len, is_volatile: Attribute::Bool(false), ..Default::default() }, self.at);
+        self.b.op(&llvm::MemcpyOp { dst, src, len, is_volatile: AttrData::Bool(false), ..Default::default() }, self.at);
     }
 
     /// memref 类型的元素类型（转换后）
-    fn elem_of(&self, ty: &Type<'_>) -> Option<Type<'static>> {
-        MemRefType::try_from(ty).ok().map(|m| self.t.convert(m.elem()))
+    fn elem_of(&self, ty: Ty) -> Option<Ty> {
+        Shaped::memref(ty).ok().map(|m| self.t.convert(m.elem()))
     }
 
     fn offset(&mut self, d: ValueId, lay: &Layout) -> ValueId {
@@ -382,20 +384,20 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     }
 
     /// `getelementptr base[idx]`（元素类型 `elem`）
-    pub(super) fn gep(&mut self, base: ValueId, idx: ValueId, elem: &Type<'static>) -> ValueId {
+    pub(super) fn gep(&mut self, base: ValueId, idx: ValueId, elem: Ty) -> ValueId {
         self.gep_nw(base, idx, elem, 0)
     }
 
     /// 同上，带 `noWrapFlags`（位：1 inbounds_flag、2 nusw、4 nuw；`inbounds` = 3）
-    fn gep_nw(&mut self, base: ValueId, idx: ValueId, elem: &Type<'static>, nw: u32) -> ValueId {
-        let no_wrap_flags = (nw != 0).then(|| Attribute::of_int(nw as i128, Type::int(32)));
-        let h_res = self.b.ssa.interners().legacy_ty(&self.b.ty(base));
+    fn gep_nw(&mut self, base: ValueId, idx: ValueId, elem: Ty, nw: u32) -> ValueId {
+        let no_wrap_flags = (nw != 0).then(|| Attribute::of_int(nw as i128, Ty::I32));
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&self.b.ty(base));
         self.b.value(
             &llvm::GEPOp {
                 base,
                 dynamic_indices: alloc::vec![idx],
                 raw_constant_indices: Attribute::dense_array(32, &[-2147483648]),
-                elem_type: Attribute::Type(elem.clone()),
+                elem_type: AttrData::Type(elem.clone()),
                 no_wrap_flags,
                 res: h_res,
                 ..Default::default()
@@ -433,12 +435,12 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
             } else {
                 let s = self.stride(d, lay, i);
                 let res = self.t.index();
-                self.b.value(&llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+                self.b.value(&llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
             };
             acc = Some(match acc {
                 Some(a) => {
                     let res = self.t.index();
-                    self.b.value(&llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+                    self.b.value(&llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
                 }
                 None => term,
             });
@@ -458,7 +460,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn build_with(&mut self, rank: usize, space: u32, allocated: ValueId, aligned: ValueId, offset: Option<ValueId>, sizes: &[ValueId], strides: &[ValueId]) -> ValueId {
         let ty = self.t.descriptor_in(rank, space);
-        let h_res = self.b.ssa.interners().legacy_ty(&ty);
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&ty);
         let mut d = self.b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, self.at);
         d = self.set(d, &[0], allocated);
         d = self.set(d, &[1], aligned);
@@ -526,7 +528,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     fn poison(&mut self) -> ValueId {
         let res = self.t.index();
-        self.b.value(&llvm::PoisonOp { res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::PoisonOp { res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     /// `getelementptr 对齐指针[偏移]`（偏移从描述符取）
@@ -541,8 +543,8 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     fn unranked(&mut self, d: ValueId, rank: usize) -> ValueId {
         // 同 MLIR `MemRefCopyOpLowering` 的 makeUnranked：秩常量的属性是 i64
         let res = self.t.index();
-        let h_res = self.b.ssa.interners().legacy_ty(&res);
-        let r = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(rank as i128, Type::int(64)), res: h_res, ..Default::default() }, self.at);
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&res);
+        let r = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(rank as i128, Ty::I64), res: h_res, ..Default::default() }, self.at);
         let ptr = self.promote_one(d);
         self.pack_unranked(r, ptr)
     }
@@ -550,54 +552,54 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 同 MLIR `promoteOneMemRefDescriptor`：`alloca`（个数为 `i64` 的 1）+ `store`
     fn promote_one(&mut self, v: ValueId) -> ValueId {
         let h_res = mlircontext::Ty::I64;
-        let one = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: h_res, ..Default::default() }, self.at);
+        let one = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Ty::INDEX), res: h_res, ..Default::default() }, self.at);
         self.promote(v, one)
     }
 
     /// 值存到栈上（`alloca` + `store`），返回地址
     fn promote(&mut self, v: ValueId, one: ValueId) -> ValueId {
         let ty = self.b.ty(v);
-        let h_res = self.b.ssa.interners().legacy_ty(&self.t.ptr());
-        let p = self.b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(ty), res: h_res, ..Default::default() }, self.at);
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&self.t.ptr());
+        let p = self.b.value(&llvm::AllocaOp { array_size: one, elem_type: AttrData::Type(ty), res: h_res, ..Default::default() }, self.at);
         self.b.op(&llvm::StoreOp { value: v, addr: p, ..Default::default() }, self.at);
         p
     }
 
     /// 一个 `elem` 的字节数，同 MLIR `getSizeInBytes`：`ptrtoint(getelementptr null[1])`
-    fn elem_bytes(&mut self, elem: &Type<'static>) -> ValueId {
-        let h_res = self.b.ssa.interners().legacy_ty(&self.t.ptr());
+    fn elem_bytes(&mut self, elem: Ty) -> ValueId {
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&self.t.ptr());
         let null = self.b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, self.at);
         let g = self.gep_const(null, &[1], elem);
         let res = self.t.index();
-        self.b.value(&llvm::PtrToIntOp { arg: g, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::PtrToIntOp { arg: g, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     /// `v` 向上对齐到 `a` 的倍数，同 MLIR `createAligned`：bumped = v + (a - 1)，bumped - bumped urem a
     fn round_up(&mut self, v: ValueId, a: ValueId) -> ValueId {
         let res = self.t.index();
         let one = self.int(1);
-        let h_res = self.b.ssa.interners().legacy_ty(&res);
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&res);
         let bump = self.b.value(&llvm::SubOp { lhs: a, rhs: one, res: h_res, ..Default::default() }, self.at);
         let bumped = self.add(v, bump);
-        let h_res = self.b.ssa.interners().legacy_ty(&res);
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&res);
         let m = self.b.value(&llvm::URemOp { lhs: bumped, rhs: a, res: h_res, ..Default::default() }, self.at);
-        self.b.value(&llvm::SubOp { lhs: bumped, rhs: m, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::SubOp { lhs: bumped, rhs: m, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     /// `n` 个 `elem` 的字节数：`ptrtoint(getelementptr null[n])`
-    pub(super) fn bytes(&mut self, n: ValueId, elem: &Type<'static>) -> ValueId {
+    pub(super) fn bytes(&mut self, n: ValueId, elem: Ty) -> ValueId {
         let ptr = self.t.ptr();
-        let h_res = self.b.ssa.interners().legacy_ty(&ptr);
+        let h_res = self.b.ssa.cfg().interners().legacy_ty(&ptr);
         let null = self.b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, self.at);
         let g = self.gep(null, n, elem);
         let res = self.t.index();
-        self.b.value(&llvm::PtrToIntOp { arg: g, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
+        self.b.value(&llvm::PtrToIntOp { arg: g, res: self.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 }
 
 impl MemRefToLlvm {
     /// 一个任务：`root` 内部（`skip` 的内部除外）的 memref op，交回用到的运行时函数
-    fn work(&self, cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], taken: &[String]) -> Needed {
+    fn work(&self, cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], taken: &[String]) -> Needed {
         let mut need = Needed::new();
         let before = super::casts_before(ssa, root, skip);
         // 同 MLIR 转换驱动：不合法（llvm 方言、func.func 之外）的 op 都先试折叠（见 `fold_first`）；折出的常量
@@ -642,7 +644,7 @@ impl MemRefToLlvm {
             let (alignment, nontemporal, invariant) = (x.alignment.clone(), is_true(&x.nontemporal), is_true(&x.invariant));
             let p = d.address_ls(m, &lay, &x.indices);
             let res = lay.elem.clone();
-            let v = d.b.value(&llvm::LoadOp { addr: p, res: d.b.ssa.interners().legacy_ty(&res), alignment, nontemporal, invariant, ..Default::default() }, d.at);
+            let v = d.b.value(&llvm::LoadOp { addr: p, res: d.b.ssa.cfg().interners().legacy_ty(&res), alignment, nontemporal, invariant, ..Default::default() }, d.at);
             self.finish(d, o, v);
             return Some(false);
         }
@@ -656,13 +658,13 @@ impl MemRefToLlvm {
             return Some(true);
         }
         if let Some(x) = d.b.ssa.op(o).get::<memref::AllocaOp>() {
-            let lay = Layout::of(&t, d.b.ssa.interners().legacy_type(x.memref))?;
+            let lay = Layout::of(&t, d.b.ssa.cfg().interners().legacy_type(x.memref))?;
             if !lay.identity {
                 return None;
             }
             let (sizes, strides, total) = d.shape(&lay, &x.dynamic_sizes);
             let res = lay.ptr.clone();
-            let p = d.b.value(&llvm::AllocaOp { array_size: total, alignment: x.alignment.clone(), elem_type: Attribute::Type(lay.elem.clone()), res: d.b.ssa.interners().legacy_ty(&res), ..Default::default() }, d.at);
+            let p = d.b.value(&llvm::AllocaOp { array_size: total, alignment: x.alignment.clone(), elem_type: AttrData::Type(lay.elem.clone()), res: d.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, d.at);
             let v = d.build_with(lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
             self.finish(d, o, v);
             return Some(false);
@@ -672,18 +674,18 @@ impl MemRefToLlvm {
             if taken.iter().any(|n| n == callee) {
                 return None;
             }
-            let lay = Layout::of(&t, d.b.ssa.interners().legacy_type(x.memref))?;
+            let lay = Layout::of(&t, d.b.ssa.cfg().interners().legacy_type(x.memref))?;
             if !lay.identity {
                 return None;
             }
             let attr_align = x.alignment.as_ref().and_then(|a| match a {
-                a @ Attribute::Int { .. } => a.as_i64(),
+                a @ AttrData::Int { .. } => a.as_i64(),
                 _ => None,
             });
             if self.aligned_alloc {
                 // 同 MLIR `AlignedAllocOpLowering`：对齐取属性，否则元素字节数向上取 2 的幂（至少 16）；
                 // 总字节数不是对齐的倍数时向上补齐
-                let Type::Shaped(s) = d.b.ssa.interners().legacy_type(x.memref) else { return None };
+                let TypeData::Shaped(s) = d.b.ssa.cfg().interners().legacy_type(x.memref) else { return None };
                 let eb = type_bytes(&t, &s.elem)?;
                 let align = attr_align.unwrap_or_else(|| 16.max(eb.next_power_of_two() as i64));
                 let static_bytes = lay.sizes.iter().flatten().fold(eb, |a, &n| a.wrapping_mul(n as u64));
@@ -694,12 +696,12 @@ impl MemRefToLlvm {
                     bytes = d.round_up(bytes, a);
                 }
                 let ptr = t.ptr();
-                let h_res = d.b.ssa.interners().legacy_ty(&ptr);
+                let h_res = d.b.ssa.cfg().interners().legacy_ty(&ptr);
                 let call = d.b.op(
                     &llvm::CallOp {
                         callee_operands: alloc::vec![a, bytes],
-                        callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(callee)])),
-                        op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
+                        callee: Some(AttrData::SymbolRef(alloc::vec![Str::from(callee)])),
+                        op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
                         result: alloc::vec![h_res],
                         ..Default::default()
                     },
@@ -717,7 +719,7 @@ impl MemRefToLlvm {
             let (sizes, strides, total) = d.shape(&lay, &x.dynamic_sizes);
             let mut bytes = d.bytes(total, &lay.elem);
             // 同 MLIR `AllocOpLowering::getAlignment`：有 alignment 属性用它；元素不是标量（如 memref）时用元素的字节数
-            let scalar = matches!(d.b.ssa.interners().legacy_type(x.memref), Type::Shaped(s) if matches!(&*s.elem, Type::Integer { .. } | Type::Index | Type::Float(_)));
+            let scalar = matches!(d.b.ssa.cfg().interners().legacy_type(x.memref), TypeData::Shaped(s) if matches!(&*s.elem, TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_)));
             let align = match attr_align {
                 Some(a) => Some(d.int(a)),
                 None if !scalar => Some(d.elem_bytes(&lay.elem)),
@@ -727,12 +729,12 @@ impl MemRefToLlvm {
                 bytes = d.add(bytes, a);
             }
             let ptr = t.ptr();
-            let h_res = d.b.ssa.interners().legacy_ty(&ptr);
+            let h_res = d.b.ssa.cfg().interners().legacy_ty(&ptr);
             let call = d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![bytes],
-                    callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(callee)])),
-                    op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
+                    callee: Some(AttrData::SymbolRef(alloc::vec![Str::from(callee)])),
+                    op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
                     result: alloc::vec![h_res],
                     ..Default::default()
                 },
@@ -749,9 +751,9 @@ impl MemRefToLlvm {
                 Some(a) => {
                     // 同 MLIR `createAligned`：bumped = p + (a - 1)，bumped - bumped urem a
                     let res = t.index();
-                    let pi = d.b.value(&llvm::PtrToIntOp { arg: allocated, res: d.b.ssa.interners().legacy_ty(&res), ..Default::default() }, d.at);
+                    let pi = d.b.value(&llvm::PtrToIntOp { arg: allocated, res: d.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, d.at);
                     let aligned = d.round_up(pi, a);
-                    d.b.value(&llvm::IntToPtrOp { arg: aligned, res: d.b.ssa.interners().legacy_ty(&ptr), ..Default::default() }, d.at)
+                    d.b.value(&llvm::IntToPtrOp { arg: aligned, res: d.b.ssa.cfg().interners().legacy_ty(&ptr), ..Default::default() }, d.at)
                 }
                 None => allocated,
             };
@@ -778,8 +780,8 @@ impl MemRefToLlvm {
             d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![p],
-                    callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(callee)])),
-                    op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
+                    callee: Some(AttrData::SymbolRef(alloc::vec![Str::from(callee)])),
+                    op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
                     ..Default::default()
                 },
                 d.at,
@@ -810,22 +812,22 @@ impl MemRefToLlvm {
                     let arr = mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{rank} x {}>", t.index()));
                     let one = d.int(1);
                     let sizes = d.get(m, &[3], arr.clone());
-                    let p = d.b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(arr.clone()), res: d.b.ssa.interners().legacy_ty(&t.ptr()), ..Default::default() }, d.at);
+                    let p = d.b.value(&llvm::AllocaOp { array_size: one, elem_type: AttrData::Type(arr.clone()), res: d.b.ssa.cfg().interners().legacy_ty(&t.ptr()), ..Default::default() }, d.at);
                     d.b.op(&llvm::StoreOp { value: sizes, addr: p, ..Default::default() }, d.at);
                     let idx = d.idx(x.index);
-                    let h_res = d.b.ssa.interners().legacy_ty(&t.ptr());
+                    let h_res = d.b.ssa.cfg().interners().legacy_ty(&t.ptr());
                     let g = d.b.value(
                         &llvm::GEPOp {
                             base: p,
                             dynamic_indices: alloc::vec![idx],
                             raw_constant_indices: Attribute::dense_array(32, &[0, -2147483648]),
-                            elem_type: Attribute::Type(arr),
+                            elem_type: AttrData::Type(arr),
                             res: h_res,
                             ..Default::default()
                         },
                         d.at,
                     );
-                    d.b.value(&llvm::LoadOp { addr: g, res: d.b.ssa.interners().legacy_ty(&t.index()), ..Default::default() }, d.at)
+                    d.b.value(&llvm::LoadOp { addr: g, res: d.b.ssa.cfg().interners().legacy_ty(&t.index()), ..Default::default() }, d.at)
                 }
             };
             self.finish(d, o, v);
@@ -856,7 +858,7 @@ impl MemRefToLlvm {
                 }
             };
             let res = t.index();
-            let v = d.b.value(&llvm::PtrToIntOp { arg: p, res: d.b.ssa.interners().legacy_ty(&res), ..Default::default() }, d.at);
+            let v = d.b.value(&llvm::PtrToIntOp { arg: p, res: d.b.ssa.cfg().interners().legacy_ty(&res), ..Default::default() }, d.at);
             self.finish(d, o, v);
             return Some(false);
         }
@@ -878,12 +880,12 @@ impl MemRefToLlvm {
         if let Some(x) = d.b.ssa.op(o).get::<memref::ReinterpretCastOp>() {
             // 同 MLIR `convertSourceMemRefToDescriptor` 的建 op 顺序：动态值（适配器里已转好）→ poison → 两个指针 →
             // 偏移 → 各维交替大小、步长，常量在用到时才建
-            let out = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
+            let out = Layout::of(&t, d.b.ssa.cfg().interners().legacy_type(x.result))?;
             let offsets = Lazy::new(d, &x.static_offsets, &x.offsets);
             let sizes = Lazy::new(d, &x.static_sizes, &x.sizes);
             let strides = Lazy::new(d, &x.static_strides, &x.strides);
             let ty = t.descriptor_in(out.sizes.len(), out.space);
-            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
+            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, d.at);
             let (allocated, aligned) = d.two_pointers(x.source)?;
             v = d.set(v, &[0], allocated);
             v = d.set(v, &[1], aligned);
@@ -901,10 +903,10 @@ impl MemRefToLlvm {
         // 同 MLIR `MemRefCastOpLowering`：有秩之间描述符不变；有秩 → 无秩把描述符存到栈上；无秩 → 有秩从指针读出描述符
         if let Some(x) = d.b.ssa.op(o).get::<memref::CastOp>() {
             let src = d.b.ty(x.source);
-            let (su, du) = (t.is_unranked_memref(&src), t.is_unranked_memref(d.b.ssa.interners().legacy_type(x.dest)));
+            let (su, du) = (t.is_unranked_memref(&src), t.is_unranked_memref(d.b.ssa.cfg().interners().legacy_type(x.dest)));
             let v = match (su, du) {
                 (false, false) => {
-                    if t.convert(&src) != t.convert(d.b.ssa.interners().legacy_type(x.dest)) {
+                    if t.convert(&src) != t.convert(d.b.ssa.cfg().interners().legacy_type(x.dest)) {
                         return None;
                     }
                     d.desc(x.source)?.0
@@ -918,7 +920,7 @@ impl MemRefToLlvm {
                 (true, false) => {
                     let (u, _) = d.udesc(x.source)?;
                     let p = d.get(u, &[1], t.ptr());
-                    let ty = t.memref_descriptor(d.b.ssa.interners().legacy_type(x.dest))?;
+                    let ty = t.memref_descriptor(d.b.ssa.cfg().interners().legacy_type(x.dest))?;
                     d.load(p, ty)
                 }
                 (true, true) => return None,
@@ -933,9 +935,9 @@ impl MemRefToLlvm {
         if let Some(x) = d.b.ssa.op(o).get::<memref::AssumeAlignmentOp>() {
             let (m, lay) = d.desc(x.memref)?;
             let ptr = d.address(m, &lay, &[]);
-            let cond = d.b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Ty::I1, ..Default::default() }, d.at);
+            let cond = d.b.value(&llvm::ConstantOp { value: AttrData::Bool(true), res: Ty::I1, ..Default::default() }, d.at);
             let align: i64 = match &x.alignment {
-                a @ Attribute::Int { .. } => a.as_i64()?,
+                a @ AttrData::Int { .. } => a.as_i64()?,
                 _ => return None,
             };
             let align = d.int(align);
@@ -943,8 +945,8 @@ impl MemRefToLlvm {
                 &llvm::AssumeOp {
                     cond,
                     op_bundle_operands: alloc::vec![ptr, align],
-                    op_bundle_sizes: mlircontext::NamedAttr::of("op_bundle_sizes", mlircontext::Attribute::dense_i32(&[2])).value.expect("一个 dense array"),
-                    op_bundle_tags: Some(Attribute::Array(alloc::vec![Attribute::Str { lit: Str::from("align"), ty: None }])),
+                    op_bundle_sizes: NamedAttr::of("op_bundle_sizes", Attribute::dense_i32(&[2])).value.expect("一个 dense array"),
+                    op_bundle_tags: Some(AttrData::Array(alloc::vec![AttrData::Str { lit: Str::from("align"), ty: None }])),
                     ..Default::default()
                 },
                 d.at,
@@ -977,7 +979,7 @@ impl MemRefToLlvm {
                 return Some(true);
             }
             let elem = d.elem_of(&src_ty)?;
-            let save = d.b.value(&llvm::StackSaveOp { res: d.b.ssa.interners().legacy_ty(&t.ptr()), ..Default::default() }, d.at);
+            let save = d.b.value(&llvm::StackSaveOp { res: d.b.ssa.cfg().interners().legacy_ty(&t.ptr()), ..Default::default() }, d.at);
             // 有秩的先包成无秩描述符，无秩的直接用
             let as_unranked = |d: &mut Desc<'_, '_, '_>, v: ValueId, lay: &Option<Layout>| -> Option<ValueId> {
                 match lay {
@@ -997,8 +999,8 @@ impl MemRefToLlvm {
             d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![elem_size, src, dst],
-                    callee: Some(Attribute::SymbolRef(alloc::vec![Str::from("memrefCopy")])),
-                    op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
+                    callee: Some(AttrData::SymbolRef(alloc::vec![Str::from("memrefCopy")])),
+                    op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
                     ..Default::default()
                 },
                 d.at,
@@ -1011,7 +1013,7 @@ impl MemRefToLlvm {
             let (m, lay) = d.desc(x.memref)?;
             let addr = d.address(m, &lay, &x.indices);
             // 整数照抄，true / false 为 1 / 0，别的为 0
-            let flag = |a: &Attribute<'_>| -> Attribute<'static> { Attribute::of_int(i128::from(a.as_i64().or_else(|| a.as_bool().map(i64::from)).unwrap_or(0)), Type::int(32)) };
+            let flag = |a: Attr| -> Attr { Attribute::of_int(i128::from(a.as_i64().or_else(|| a.as_bool().map(i64::from)).unwrap_or(0)), Ty::I32) };
             d.b.op(&llvm::Prefetch { addr, rw: flag(&x.is_write), hint: flag(&x.locality_hint), cache: flag(&x.is_data_cache), ..Default::default() }, d.at);
             return Some(true);
         }
@@ -1029,15 +1031,15 @@ impl MemRefToLlvm {
                     let (m, lay) = d.desc(v)?;
                     ptrs.push(d.address(m, &lay, &[]));
                 }
-                let cond = d.b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Ty::I1, ..Default::default() }, d.at);
+                let cond = d.b.value(&llvm::ConstantOp { value: AttrData::Bool(true), res: Ty::I1, ..Default::default() }, d.at);
                 for i in 0..ptrs.len() - 1 {
                     for j in i + 1..ptrs.len() {
                         d.b.op(
                             &llvm::AssumeOp {
                                 cond,
                                 op_bundle_operands: alloc::vec![ptrs[i], ptrs[j]],
-                                op_bundle_sizes: mlircontext::NamedAttr::of("op_bundle_sizes", mlircontext::Attribute::dense_i32(&[2])).value.expect("一个 dense array"),
-                                op_bundle_tags: Some(Attribute::Array(alloc::vec![Attribute::Str { lit: Str::from("separate_storage"), ty: None }])),
+                                op_bundle_sizes: NamedAttr::of("op_bundle_sizes", Attribute::dense_i32(&[2])).value.expect("一个 dense array"),
+                                op_bundle_tags: Some(AttrData::Array(alloc::vec![AttrData::Str { lit: Str::from("separate_storage"), ty: None }])),
                                 ..Default::default()
                             },
                             d.at,
@@ -1051,15 +1053,15 @@ impl MemRefToLlvm {
         // 同 MLIR `TransposeOpLowering`：大小、步长按置换重排
         if let Some(x) = d.b.ssa.op(o).get::<memref::TransposeOp>() {
             let (m, lay) = d.desc(x.in_)?;
-            let map = mlircontext::AffineMap::try_from(&x.permutation).ok()?;
-            let perm: Vec<usize> = map.results.iter().map(|e| if let mlircontext::AffineExpr::Dim(p) = e { Some(*p as usize) } else { None }).collect::<Option<_>>()?;
+            let map = mlirformat::AffineMap::try_from(&x.permutation).ok()?;
+            let perm: Vec<usize> = map.results.iter().map(|e| if let mlirformat::AffineExpr::Dim(p) = e { Some(*p as usize) } else { None }).collect::<Option<_>>()?;
             if perm.iter().enumerate().all(|(i, &p)| i == p) {
                 self.finish(d, o, m);
                 return Some(false);
             }
             // 建 op 顺序同上游：poison，再逐个取出、放入（各维交替大小、步长）
             let ty = t.descriptor_in(lay.sizes.len(), lay.space);
-            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
+            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, d.at);
             let allocated = d.get(m, &[0], lay.ptr.clone());
             v = d.set(v, &[0], allocated);
             let aligned = d.get(m, &[1], lay.ptr.clone());
@@ -1078,7 +1080,7 @@ impl MemRefToLlvm {
         // 同 MLIR `ViewOpLowering`：对齐指针按字节偏移前移，偏移 0，大小静态取常量、动态依次取，步长按行主序
         if let Some(x) = d.b.ssa.op(o).get::<memref::ViewOp>() {
             let (m, src) = d.desc(x.source)?;
-            let out = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
+            let out = Layout::of(&t, d.b.ssa.cfg().interners().legacy_type(x.result))?;
             if out.offset != Some(0) || out.strides.last().is_some_and(|s| *s != Some(1) && *s != Some(0)) {
                 return None;
             }
@@ -1087,7 +1089,7 @@ impl MemRefToLlvm {
             let dynamic: Vec<ValueId> = x.sizes.iter().map(|&v| d.idx(v)).collect();
             let rank = out.sizes.len();
             let ty = t.descriptor_in(rank, out.space);
-            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
+            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, d.at);
             let allocated = d.get(m, &[0], src.ptr.clone());
             v = d.set(v, &[0], allocated);
             let aligned = d.get(m, &[1], src.ptr.clone());
@@ -1131,9 +1133,9 @@ impl MemRefToLlvm {
             }
             // 建 op 顺序同上游 `convertSourceMemRefToDescriptor`：poison → 两个指针 → 偏移 → 各维从内到外大小、步长
             // （动态大小由 `memref.load` 从形状 memref 读，即按 load 的降级：gep 带 `inbounds|nuw`）
-            let out = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
+            let out = Layout::of(&t, d.b.ssa.cfg().interners().legacy_type(x.result))?;
             let ty = t.descriptor_in(out.sizes.len(), out.space);
-            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
+            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, d.at);
             let (allocated, aligned) = d.two_pointers(x.source)?;
             v = d.set(v, &[0], allocated);
             v = d.set(v, &[1], aligned);
@@ -1153,14 +1155,14 @@ impl MemRefToLlvm {
                         let k = d.int(i as i64);
                         let p = d.address_ls(sh, &shl, &[k]);
                         let elem = shl.elem.clone();
-                        let v = d.b.value(&llvm::LoadOp { addr: p, res: d.b.ssa.interners().legacy_ty(&elem), ..Default::default() }, d.at);
+                        let v = d.b.value(&llvm::LoadOp { addr: p, res: d.b.ssa.cfg().interners().legacy_ty(&elem), ..Default::default() }, d.at);
                         // 同上游：形状 memref 的元素是 index 时，load 出的 index 再 materialize 回 iN，留下一对转换
                         // （由 reconcile 消掉）
-                        if !matches!(d.b.ty(x.shape), Type::Shaped(s) if matches!(*s.elem, Type::Index)) {
+                        if !matches!(d.b.ty(x.shape), TypeData::Shaped(s) if matches!(*s.elem, Ty::INDEX)) {
                             v
                         } else {
                             let ix = d.b.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![Ty::INDEX], ..Default::default() }, d.at);
-                            d.b.value(&UnrealizedConversionCast { inputs: alloc::vec![ix], outputs: alloc::vec![d.b.ssa.interners().legacy_ty(&t.index())], ..Default::default() }, d.at)
+                            d.b.value(&UnrealizedConversionCast { inputs: alloc::vec![ix], outputs: alloc::vec![d.b.ssa.cfg().interners().legacy_ty(&t.index())], ..Default::default() }, d.at)
                         }
                     }
                 };
@@ -1195,24 +1197,24 @@ impl MemRefToLlvm {
             let ptr = d.address(m, &lay, &x.indices);
             let elem = lay.elem.clone();
             let val = d.b.cast_to(x.value, &elem, d.at);
-            let v = d.b.value(&llvm::AtomicRMWOp { ptr, val, bin_op, ordering: llvm::AtomicOrdering::AcqRel, res: d.b.ssa.interners().legacy_ty(&elem), ..Default::default() }, d.at);
+            let v = d.b.value(&llvm::AtomicRMWOp { ptr, val, bin_op, ordering: llvm::AtomicOrdering::AcqRel, res: d.b.ssa.cfg().interners().legacy_ty(&elem), ..Default::default() }, d.at);
             self.finish(d, o, v);
             return Some(false);
         }
         // 同 MLIR `GetGlobalMemrefOpLowering`：对齐指针 = `getelementptr @g[0, 0, ..]`（秩 + 1 个 0），分配的指针是
         // 不会被释放的标记值 `0xdeadbeef`
         if let Some(x) = d.b.ssa.op(o).get::<memref::GetGlobalOp>() {
-            let lay = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
+            let lay = Layout::of(&t, d.b.ssa.cfg().interners().legacy_type(x.result))?;
             // 同上游（AllocLike，sizeInBytes）：总字节数照样算出来，虽然用不上
             let (sizes, strides, total) = d.shape(&lay, &[]);
             d.bytes(total, &lay.elem);
             let array = global_type(&lay)?;
-            let p = d.b.value(&llvm::AddressOfOp { global_name: x.name.clone(), res: d.b.ssa.interners().legacy_ty(&lay.ptr), ..Default::default() }, d.at);
+            let p = d.b.value(&llvm::AddressOfOp { global_name: x.name.clone(), res: d.b.ssa.cfg().interners().legacy_ty(&lay.ptr), ..Default::default() }, d.at);
             let zeros: Vec<i32> = alloc::vec![0; lay.sizes.len() + 1];
             let aligned = d.gep_const(p, &zeros, &array);
             let int_ptr = Type::int(t.pointer_bytes() as u32 * 8);
-            let beef = d.b.value(&llvm::ConstantOp { value: Attribute::of_int(3735928559, Type::Index), res: d.b.ssa.interners().legacy_ty(&int_ptr), ..Default::default() }, d.at);
-            let allocated = d.b.value(&llvm::IntToPtrOp { arg: beef, res: d.b.ssa.interners().legacy_ty(&lay.ptr), ..Default::default() }, d.at);
+            let beef = d.b.value(&llvm::ConstantOp { value: Attribute::of_int(3735928559, Ty::INDEX), res: d.b.ssa.cfg().interners().legacy_ty(&int_ptr), ..Default::default() }, d.at);
+            let allocated = d.b.value(&llvm::IntToPtrOp { arg: beef, res: d.b.ssa.cfg().interners().legacy_ty(&lay.ptr), ..Default::default() }, d.at);
             let v = d.build_with(lay.sizes.len(), lay.space, allocated, aligned, None, &sizes, &strides);
             self.finish(d, o, v);
             return Some(false);
@@ -1220,21 +1222,21 @@ impl MemRefToLlvm {
         if let Some(x) = d.b.ssa.op(o).get::<memref::GlobalOp>() {
             let lay = Layout::of(&t, &x.type_)?;
             let global_type = global_type(&lay)?;
-            let uninitialized = matches!(x.initial_value, Some(Attribute::Unit));
+            let uninitialized = matches!(x.initial_value, Some(AttrData::Unit));
             let linkage = if x.sym_visibility.as_deref() == Some("private") { "private" } else { "external" };
             let value = match &x.initial_value {
-                None | Some(Attribute::Unit) => None,
+                None | Some(AttrData::Unit) => None,
                 // 0 维：全局是元素类型，取出唯一（splat）的值（同上游 `getSplatValue`）
-                Some(Attribute::Builtin { name, body, .. }) if lay.sizes.is_empty() && &**name == "dense" => {
+                Some(AttrData::Builtin { name, body, .. }) if lay.sizes.is_empty() && &**name == "dense" => {
                     let lit = body.trim().trim_start_matches('<').trim_end_matches('>').trim();
                     // 按元素类型读出再写回（i1 为 true / false）
                     Some(Scalar::parse(lit, &lay.elem)?.into_attr(lay.elem.clone()))
                 }
-                Some(Attribute::Builtin { name, body, ty }) => Some(Attribute::Builtin {
+                Some(AttrData::Builtin { name, body, ty }) => Some(AttrData::Builtin {
                     name: name.clone().into_static(),
                     body: body.clone().into_static(),
                     ty: ty.as_ref().map(|ty| match ty {
-                        Type::Shaped(s) => ty.with_element(t.convert(&s.elem)).into_static(),
+                        TypeData::Shaped(s) => ty.with_element(t.convert(&s.elem)).into_static(),
                         _ => t.convert(ty),
                     }),
                 }),
@@ -1245,13 +1247,13 @@ impl MemRefToLlvm {
                     global_type: global_type.clone(),
                     constant: x.constant,
                     sym_name: x.sym_name.clone(),
-                    linkage: Attribute::Extended {
+                    linkage: AttrData::Extended {
                         ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from(alloc::format!("<{linkage}>"))), params: Vec::new() }),
                         ty: None,
                     },
                     value,
                     alignment: x.alignment.clone(),
-                    addr_space: (lay.space != 0).then(|| Attribute::of_int((lay.space) as i128, Type::int(32))),
+                    addr_space: (lay.space != 0).then(|| Attribute::of_int((lay.space) as i128, Ty::I32)),
                     ..Default::default()
                 },
                 d.at,
@@ -1260,7 +1262,7 @@ impl MemRefToLlvm {
             if uninitialized {
                 let r = d.b.ssa.op(g).region(0);
                 let blk = d.b.ssa.region_mut(r).add_block();
-                let u = d.b.value(&llvm::UndefOp { res: d.b.ssa.interners().legacy_ty(&global_type), ..Default::default() }, At::End(blk));
+                let u = d.b.value(&llvm::UndefOp { res: d.b.ssa.cfg().interners().legacy_ty(&global_type), ..Default::default() }, At::End(blk));
                 d.b.op(&llvm::ReturnOp { arg: alloc::vec![u], ..Default::default() }, At::End(blk));
             }
             return Some(true);
@@ -1288,7 +1290,7 @@ impl MemRefToLlvm {
 }
 
 /// 常量 `index` 值（`arith.constant` / `llvm.mlir.constant` 定义的）
-fn const_index(ssa: &SsaCfg<'_>, v: ValueId) -> Option<usize> {
+fn const_index(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<usize> {
     let d = ssa.value(v).defining_op()?;
     let a = match (ssa.op(d).get::<mlirformat::dialects::arith::Constant>(), ssa.op(d).get::<llvm::ConstantOp>()) {
         (Some(c), _) => c.value.clone(),
@@ -1296,7 +1298,7 @@ fn const_index(ssa: &SsaCfg<'_>, v: ValueId) -> Option<usize> {
         _ => return None,
     };
     match &a {
-        a @ Attribute::Int { .. } => a.as_i64().and_then(|v| usize::try_from(v).ok()),
+        a @ AttrData::Int { .. } => a.as_i64().and_then(|v| usize::try_from(v).ok()),
         _ => None,
     }
 }
@@ -1308,7 +1310,7 @@ struct Lazy {
 }
 
 impl Lazy {
-    fn new(d: &mut Desc<'_, '_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Self {
+    fn new(d: &mut Desc<'_, '_, '_>, statics: Attr, dynamic: &[ValueId]) -> Self {
         let statics = statics.ints().unwrap_or_default();
         let mut dyn_it = dynamic.iter();
         let dynamic = statics.iter().map(|&s| if s == Dim::DYNAMIC { dyn_it.next().map(|&v| d.idx(v)) } else { None }).collect();
@@ -1339,14 +1341,14 @@ fn alloca_scope(d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::AllocaScopeOp) ->
         let c = b.ssa.region_mut(region).insert_block(k);
         for &r in &results {
             let ty = b.ty(r);
-            let h_ty = b.ssa.interners().legacy_ty(&ty);
+            let h_ty = b.ssa.cfg().interners().legacy_ty(&ty);
             b.ssa.block_mut(c).add_arg(h_ty, None);
         }
         b.op(&llvm::BrOp { dest: remaining, ..Default::default() }, At::End(c));
         c
     };
     let blocks = b.move_region_before(x.body_region, cont);
-    let h_res = b.ssa.interners().legacy_ty(&t.ptr());
+    let h_res = b.ssa.cfg().interners().legacy_ty(&t.ptr());
     let save = b.value(&llvm::StackSaveOp { res: h_res, ..Default::default() }, At::End(current));
     b.op(&llvm::BrOp { dest: blocks[0], ..Default::default() }, At::End(current));
     let last = *blocks.last().expect("作用域有块");
@@ -1371,9 +1373,9 @@ impl MemRefToLlvm {
     /// `cmpxchg acq_rel monotonic`，失败带着读回的值重来；浮点按同宽整数比较交换
     fn generic_atomic_rmw(&self, d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::GenericAtomicRMWOp) -> Option<bool> {
         let t = self.types;
-        let value_ty = t.convert(d.b.ssa.interners().legacy_type(x.result));
+        let value_ty = t.convert(d.b.ssa.cfg().interners().legacy_type(x.result));
         let cmp_ty = match &value_ty {
-            Type::Float(k) => Type::int(match k {
+            TypeData::Float(k) => Type::int(match k {
                 mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 => 16,
                 mlircontext::FloatKind::F32 => 32,
                 mlircontext::FloatKind::F64 => 64,
@@ -1386,16 +1388,16 @@ impl MemRefToLlvm {
         // 同 MLIR：产出的值不是区域里的 op 定义的、也不是当前值参数时报错（"result not defined in region"），op 原样留下
         let yielded = d.b.ssa.op(d.b.ssa.block(body).last_op()?).operands()[0];
         let inside = match d.b.ssa.value(yielded).def() {
-            mlirformat::Def::Result(p, _) => d.b.ssa.op(p).parent_block() == Some(body),
-            mlirformat::Def::Arg(blk, _) => blk == body,
-            mlirformat::Def::Forward => false,
+            mlircontext::Def::Result(p, _) => d.b.ssa.op(p).parent_block() == Some(body),
+            mlircontext::Def::Arg(blk, _) => blk == body,
+            mlircontext::Def::Forward => false,
         };
         if !inside {
             return None;
         }
         let init_block = d.b.ssa.op(o).parent_block().expect("op 在块里");
         let loop_block = d.b.ssa.op_mut(o).split_block();
-        let h_ty = d.b.ssa.interners().legacy_ty(&cmp_ty);
+        let h_ty = d.b.ssa.cfg().interners().legacy_ty(&cmp_ty);
         let loop_arg = d.b.ssa.block_mut(loop_block).add_arg(h_ty, None);
         let next = d.b.ssa.op(o).next().expect("块以终结 op 结尾");
         let end_block = d.b.ssa.op_mut(next).split_block();
@@ -1403,14 +1405,14 @@ impl MemRefToLlvm {
         d.at = At::End(init_block);
         let (m, lay) = d.desc(x.memref)?;
         let ptr = d.address(m, &lay, &x.indices);
-        let mut init = d.b.value(&llvm::LoadOp { addr: ptr, res: d.b.ssa.interners().legacy_ty(&lay.elem), ..Default::default() }, d.at);
+        let mut init = d.b.value(&llvm::LoadOp { addr: ptr, res: d.b.ssa.cfg().interners().legacy_ty(&lay.elem), ..Default::default() }, d.at);
         if bitcast {
-            init = d.b.value(&llvm::BitcastOp { arg: init, res: d.b.ssa.interners().legacy_ty(&cmp_ty), ..Default::default() }, d.at);
+            init = d.b.value(&llvm::BitcastOp { arg: init, res: d.b.ssa.cfg().interners().legacy_ty(&cmp_ty), ..Default::default() }, d.at);
         }
         d.b.op(&llvm::BrOp { dest: loop_block, dest_operands: alloc::vec![init], ..Default::default() }, d.at);
         // 循环：算新值（区域里的 op 挪过来），cmpxchg
         d.at = At::Before(o);
-        let cur = if bitcast { d.b.value(&llvm::BitcastOp { arg: loop_arg, res: d.b.ssa.interners().legacy_ty(&value_ty), ..Default::default() }, d.at) } else { loop_arg };
+        let cur = if bitcast { d.b.value(&llvm::BitcastOp { arg: loop_arg, res: d.b.ssa.cfg().interners().legacy_ty(&value_ty), ..Default::default() }, d.at) } else { loop_arg };
         let cur_arg = d.b.ssa.block(body).args()[0];
         let cur_old_ty = d.b.ty(cur_arg);
         let cur_back = d.b.cast_to(cur, &cur_old_ty, d.at);
@@ -1424,10 +1426,10 @@ impl MemRefToLlvm {
         }
         let mut result = d.b.cast_to(yielded, &value_ty, d.at);
         if bitcast {
-            result = d.b.value(&llvm::BitcastOp { arg: result, res: d.b.ssa.interners().legacy_ty(&cmp_ty), ..Default::default() }, d.at);
+            result = d.b.value(&llvm::BitcastOp { arg: result, res: d.b.ssa.cfg().interners().legacy_ty(&cmp_ty), ..Default::default() }, d.at);
         }
-        let pair = super::arith_to_llvm::llvm_struct(&[cmp_ty.clone(), Type::I1]);
-        let h_res = d.b.ssa.interners().legacy_ty(&pair);
+        let pair = super::arith_to_llvm::llvm_struct(&[cmp_ty.clone(), Ty::I1]);
+        let h_res = d.b.ssa.cfg().interners().legacy_ty(&pair);
         let cx = d.b.value(
             &llvm::AtomicCmpXchgOp {
                 ptr,
@@ -1441,10 +1443,10 @@ impl MemRefToLlvm {
             d.at,
         );
         let mut loaded = d.get(cx, &[0], cmp_ty);
-        let ok = d.get(cx, &[1], Type::I1);
+        let ok = d.get(cx, &[1], Ty::I1);
         d.b.op(&llvm::CondBrOp { condition: ok, true_dest: end_block, false_dest: loop_block, false_dest_operands: alloc::vec![loaded], ..Default::default() }, d.at);
         if bitcast {
-            loaded = d.b.value(&llvm::BitcastOp { arg: loaded, res: d.b.ssa.interners().legacy_ty(&value_ty), ..Default::default() }, At::Start(end_block));
+            loaded = d.b.value(&llvm::BitcastOp { arg: loaded, res: d.b.ssa.cfg().interners().legacy_ty(&value_ty), ..Default::default() }, At::Start(end_block));
         }
         let old = d.b.ssa.op(o).result(0);
         let old_ty = d.b.ty(old);
@@ -1457,7 +1459,7 @@ impl MemRefToLlvm {
 }
 
 /// `memref.global` 的 llvm 类型：元素类型按各维从内到外套 `!llvm.array`（形状须静态）
-fn global_type(lay: &Layout) -> Option<Type<'static>> {
+fn global_type(lay: &Layout) -> Option<Ty> {
     let mut ty = lay.elem.clone();
     for n in lay.sizes.iter().rev() {
         ty = mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{} x {ty}>", (*n)?));
@@ -1470,7 +1472,7 @@ impl MemRefToLlvm {
     /// 无秩时按秩在栈上开一块新的有秩描述符，指针 `addrspacecast` 后写进去，偏移、大小、步长整块 `memcpy`
     fn memory_space_cast(&self, d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::MemorySpaceCastOp) -> Option<bool> {
         let t = self.types;
-        if let Some(out) = Layout::of(&t, d.b.ssa.interners().legacy_type(x.dest)) {
+        if let Some(out) = Layout::of(&t, d.b.ssa.cfg().interners().legacy_type(x.dest)) {
             let (m, lay) = d.desc(x.source)?;
             let rank = lay.sizes.len();
             let allocated = d.get(m, &[0], lay.ptr.clone());
@@ -1484,15 +1486,15 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if !t.is_unranked_memref(d.b.ssa.interners().legacy_type(x.dest)) {
+        if !t.is_unranked_memref(d.b.ssa.cfg().interners().legacy_type(x.dest)) {
             return None;
         }
-        let to_space = t.memref_space(d.b.ssa.interners().legacy_type(x.dest))?;
+        let to_space = t.memref_space(d.b.ssa.cfg().interners().legacy_type(x.dest))?;
         let (u, from_space) = d.udesc(x.source)?;
         let rank = d.get(u, &[0], t.index());
         let src = d.get(u, &[1], t.ptr());
         let ty = t.unranked_descriptor();
-        let mut result = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
+        let mut result = d.b.value(&llvm::PoisonOp { res: d.b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, d.at);
         result = d.set(result, &[0], rank);
         let size = d.descriptor_bytes(result);
         let mem = d.alloca_bytes(size);
@@ -1521,13 +1523,13 @@ impl MemRefToLlvm {
     /// `init → cond(i = 秩 - 1, 步长 = 1)`；`cond`: `i >= 0` 进 `body` 否则到后续块；`body` 写第 `i` 维后回 `cond`
     fn reshape_unranked(&self, d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::ReshapeOp, sh: ValueId, shl: &Layout) -> Option<bool> {
         let t = self.types;
-        if !t.is_unranked_memref(d.b.ssa.interners().legacy_type(x.result)) {
+        if !t.is_unranked_memref(d.b.ssa.cfg().interners().legacy_type(x.result)) {
             return None;
         }
-        let space = t.memref_space(d.b.ssa.interners().legacy_type(x.result))?;
+        let space = t.memref_space(d.b.ssa.cfg().interners().legacy_type(x.result))?;
         let rank = d.get(sh, &[3, 0], t.index());
         let ty = t.unranked_descriptor();
-        let mut target = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
+        let mut target = d.b.value(&llvm::PoisonOp { res: d.b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, d.at);
         target = d.set(target, &[0], rank);
         let size = d.descriptor_bytes(target);
         let mem = d.alloca_bytes(size);
@@ -1552,9 +1554,9 @@ impl MemRefToLlvm {
         let k = d.b.index_of(rest);
         let cond = d.b.ssa.region_mut(region).insert_block(k);
         let body = d.b.ssa.region_mut(region).insert_block(k + 1);
-        let h_ty = d.b.ssa.interners().legacy_ty(&t.index());
+        let h_ty = d.b.ssa.cfg().interners().legacy_ty(&t.index());
         let i = d.b.ssa.block_mut(cond).add_arg(h_ty, None);
-        let h_ty = d.b.ssa.interners().legacy_ty(&t.index());
+        let h_ty = d.b.ssa.cfg().interners().legacy_ty(&t.index());
         let stride = d.b.ssa.block_mut(cond).add_arg(h_ty, None);
         d.b.op(&llvm::BrOp { dest: cond, dest_operands: alloc::vec![start, one], ..Default::default() }, At::End(init));
         d.at = At::End(cond);
@@ -1578,21 +1580,21 @@ impl MemRefToLlvm {
 }
 
 /// 可选布尔属性为真（`nontemporal` / `invariant`）
-fn is_true(a: &Option<Attribute<'_>>) -> bool {
-    matches!(a, Some(Attribute::Bool(true)) | Some(Attribute::Unit))
+fn is_true(a: &Option<Attr>) -> bool {
+    matches!(a, Some(AttrData::Bool(true)) | Some(AttrData::Unit))
 }
 
 /// 类型的字节数（同 MLIR 缺省数据布局 `getTypeSize`；memref 元素按描述符大小，同 `getMemRefEltSizeInBytes`）。
 /// 向量按最内维向上取 2 的幂的元素数算；不认识的类型为 `None`
-fn type_bytes(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
+fn type_bytes(t: &LlvmTypes, ty: Ty) -> Option<u64> {
     let ptr = t.pointer_bytes() as u64;
     let idx = t.index_bytes() as u64;
     match ty {
-        Type::Shaped(s) if MemRefType::try_from(ty).is_ok() => Some(match &s.shape {
+        TypeData::Shaped(s) if Shaped::memref(ty).is_ok() => Some(match &s.shape {
             Some(sh) => 2 * ptr + (1 + 2 * sh.len() as u64) * idx,
             None => idx + ptr,
         }),
-        Type::Shaped(s) if VectorType::try_from(ty).is_ok() => {
+        TypeData::Shaped(s) if Shaped::vector(ty).is_ok() => {
             let sh = s.shape.as_ref()?;
             let dims: Vec<u64> = sh.iter().map(|d| match d {
                 Dim::Static(n) | Dim::Scalable(n) => Some(*n as u64),
@@ -1602,20 +1604,20 @@ fn type_bytes(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
             let n = dims.iter().product::<u64>() / last.max(1) * last.next_power_of_two();
             Some((n * type_bits(t, &s.elem)?).div_ceil(8))
         }
-        Type::Extended(e) if e.name == "llvm.ptr" => Some(ptr),
+        TypeData::Extended(e) if e.name == "llvm.ptr" => Some(ptr),
         // 实部虚部同类型，按元素对齐后挨着放
-        Type::Complex(e) => Some(2 * type_bytes(t, e)?),
+        TypeData::Complex(e) => Some(2 * type_bytes(t, e)?),
         _ => Some(type_bits(t, ty)?.div_ceil(8)),
     }
 }
 
 /// 标量的位数（整数、`index`、浮点）
-fn type_bits(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
+fn type_bits(t: &LlvmTypes, ty: Ty) -> Option<u64> {
     use mlircontext::FloatKind as F;
     Some(match ty {
-        Type::Integer { width, .. } => u64::from(*width),
-        Type::Index => u64::from(t.index_bits()),
-        Type::Float(k) => match k {
+        TypeData::Integer { width, .. } => u64::from(*width),
+        Ty::INDEX => u64::from(t.index_bits()),
+        TypeData::Float(k) => match k {
             F::F4E2M1FN => 4,
             F::F6E2M3FN | F::F6E3M2FN => 6,
             F::BF16 | F::F16 => 16,
@@ -1632,7 +1634,7 @@ fn type_bits(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
 
 /// `root` 所在模块（`root` 本身是模块就是它）里的 `func.func` 名。运行时函数（`malloc` / `free`）与其中之一同名时，
 /// 同 MLIR `lookupOrCreateFn`：这回不转用到它的 op，等那个函数转成 `llvm.func` 后再转
-fn user_funcs(ssa: &SsaCfg<'_>, root: OpId) -> Vec<String> {
+fn user_funcs(ssa: &StaticSingleAssignment<'_>, root: OpId) -> Vec<String> {
     let m = core::iter::once(root).chain(ssa.op(root).ancestors()).find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>());
     let Some(r) = m.and_then(|m| ssa.op(m).regions().first().copied()) else { return Vec::new() };
     ssa.region(r).blocks().iter().flat_map(|&b| ssa.block(b).ops()).filter_map(|f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|f| f.sym_name)).collect()

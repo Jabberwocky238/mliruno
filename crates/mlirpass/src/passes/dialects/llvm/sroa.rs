@@ -22,9 +22,9 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use crate::analysis::{SlotUses, ordered, plain_store_of, uses_of, UseKind};
@@ -65,7 +65,7 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for _ in 0..MAX_ROUNDS {
             retype_copies::<P>(ssa, op);
             presplit(cx, ssa, op, 64);
@@ -91,12 +91,12 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
 ///
 /// 每个槽上的读写按槽缓存（[`SlotUses`]）：原来每条读都对它的槽 `uses_of` 一遍，槽上访问多时是读数 × 用处数
 /// （hir-ty 的 intern::symbol::prefill 8.8 万 op，SROA 一个函数 96 s，采样里 vector_at → uses_of 占三分之一）
-fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
+fn retype_copies<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
     let mut cache = SlotUses::default();
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
         let r = ssa.op(lo).result(0);
-        let Type::Integer { width, .. } = *ssa.value(r).ty() else { continue };
+        let TypeData::Integer { width, .. } = *ssa.value(r).ty() else { continue };
         if width % 8 != 0 || width < 64 || ordered(ssa, lo) != Some(false) {
             continue;
         }
@@ -114,7 +114,7 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
                 cache.slots.remove(&a);
             }
         }
-        let h_res = ssa.interners().legacy_ty(&vt);
+        let h_res = ssa.cfg().interners().legacy_ty(&vt);
         let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
         let new = llvm::LoadOp { res: h_res, ..l };
         ssa.op_mut(lo).update(&new).expect("同一个 op");
@@ -128,12 +128,12 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
 ///
 /// `min`：拆的最小位宽。sha1_smol 的 u32x4 按调用约定以两个 i64 传，内联后
 /// `store (load i64 %arg0), %slot` 一次写两个字，0..8 并成一个分区、整个槽按 i64 加宽，每轮多出取高半 / extr
-fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
+fn presplit(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, min: u32) {
     let mut cache = SlotUses::default();
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
         let r = ssa.op(lo).result(0);
-        let Type::Integer { width, .. } = *ssa.value(r).ty() else { continue };
+        let TypeData::Integer { width, .. } = *ssa.value(r).ty() else { continue };
         if width < min || width % 8 != 0 || ordered(ssa, lo) != Some(false) {
             continue;
         }
@@ -220,9 +220,9 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
         let mut b = Build::new(ssa, cx.dialects());
         let n = int64(&mut b, i64::from(width / 8), place);
         if both {
-            b.op(&llvm::MemcpyOp { dst: to, src: from, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, place);
+            b.op(&llvm::MemcpyOp { dst: to, src: from, len: n, is_volatile: AttrData::Bool(false), ..Default::default() }, place);
         } else {
-            b.op(&llvm::MemmoveOp { dst: to, src: from, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, place);
+            b.op(&llvm::MemmoveOp { dst: to, src: from, len: n, is_volatile: AttrData::Bool(false), ..Default::default() }, place);
         }
         ssa.op_mut(so).erase();
         ssa.op_mut(lo).erase();
@@ -237,9 +237,9 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
 #[derive(Debug, Clone)]
 enum Access {
     /// 读：`op` 在偏移 `off` 读出类型 `ty`
-    Load { op: OpId, off: u64, ty: Type<'static> },
+    Load { op: OpId, off: u64, ty: Ty },
     /// 写
-    Store { op: OpId, off: u64, ty: Type<'static> },
+    Store { op: OpId, off: u64, ty: Ty },
     /// 复制：槽里 `[off, off+len)` 是目的（`dst`）或源，另一边是 `other`
     Copy { op: OpId, off: u64, len: u64, dst: bool, other: ValueId },
     /// 填充：字节 `byte`（常量）或 `val`（`i8` 值）
@@ -284,7 +284,7 @@ struct Part {
     start: u64,
     end: u64,
     /// 有类型的分区：读写都按它（否则是字节数组）
-    ty: Option<Type<'static>>,
+    ty: Option<Ty>,
     /// 新的槽
     ptr: Option<ValueId>,
     /// 新槽的对齐
@@ -292,13 +292,13 @@ struct Part {
 }
 
 /// 对齐属性的值
-fn align_of(a: &Option<Attribute<'_>>) -> Option<u64> {
+fn align_of(a: &Option<Attr>) -> Option<u64> {
     a.as_ref().and_then(Attribute::as_i64).map(|x| x as u64)
 }
 
 /// 对齐属性
-fn align_attr(a: u64) -> Option<Attribute<'static>> {
-    Some(Attribute::of_int(a as i128, Type::int(64)))
+fn align_attr(a: u64) -> Option<Attr> {
+    Some(Attribute::of_int(a as i128, Ty::I64))
 }
 
 /// `x` 整除的最大 2 的幂（0 为无穷）
@@ -307,7 +307,7 @@ fn low_bit(x: u64) -> u64 {
 }
 
 /// `getelementptr` 带 `inbounds` 与 `nuw`：结果不出所在的分配、只比基址高（下标不是常量也到不了基址之前）
-fn gep_nuw_inbounds(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn gep_nuw_inbounds(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let bits = llvm::GEPOp::no_wrap_flags_of(ssa, o).and_then(Attribute::as_i64).unwrap_or(0);
     // 位：inbounds_flag = 1、nusw = 2、nuw = 4
     bits & 1 != 0 && bits & 4 != 0
@@ -323,11 +323,11 @@ enum Kind {
 }
 
 /// 读写的字节数（含固定长度向量）
-fn type_size<P: PtrWidth>(t: &Type<'_>) -> Option<u64> {
+fn type_size<P: PtrWidth>(t: Ty) -> Option<u64> {
     crate::layout::size_of(&LlvmLayout::<P>::new(), t)
 }
 
-fn kind<P: PtrWidth>(t: &Type<'_>) -> Option<Kind> {
+fn kind<P: PtrWidth>(t: Ty) -> Option<Kind> {
     if crate::layout::fixed_vector(t).is_some() {
         return type_size::<P>(t).map(|_| Kind::Vec);
     }
@@ -340,7 +340,7 @@ fn kind<P: PtrWidth>(t: &Type<'_>) -> Option<Kind> {
 }
 
 /// 类型 `t` 能当作 `len` 字节的分区类型（与别的同宽标量互转）
-fn fits<P: PtrWidth>(t: &Type<'_>, len: u64) -> bool {
+fn fits<P: PtrWidth>(t: Ty, len: u64) -> bool {
     match kind::<P>(t) {
         Some(Kind::Int(w)) => u64::from(w) == len * 8,
         Some(_) => type_size::<P>(t) == Some(len),
@@ -352,7 +352,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
     /// 收集槽 `slot`（`size` 字节）的全部使用与经过的 `getelementptr`；有不认识的使用为 `None`
     /// 槽的读写、要删的 gep、落在槽上的 `lifetime.start` / `lifetime.end`（不挡分区，同 LLVM SROA 的
     /// `isa<LifetimeIntrinsic>`；拆的时候删掉，拆不动的槽保留给栈着色 `llvm-stack-coloring`）
-    fn collect(&self, ssa: &SsaCfg<'_>, slot: ValueId, size: u64) -> Option<(Vec<Access>, Vec<OpId>, Vec<OpId>)> {
+    fn collect(&self, ssa: &StaticSingleAssignment<'_>, slot: ValueId, size: u64) -> Option<(Vec<Access>, Vec<OpId>, Vec<OpId>)> {
         let layout = LlvmLayout::<P>::new();
         let mut accs = Vec::new();
         let mut geps = Vec::new();
@@ -498,7 +498,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         // 分区的类型
         for p in &mut parts {
             let len = p.end - p.start;
-            let mut tys: Vec<&Type<'static>> = Vec::new();
+            let mut tys: Vec<Ty> = Vec::new();
             let mut exact = true;
             // 整数加宽（同 LLVM SROA）：分区 ≤ 8 字节、读写都是落在分区里的整数时整个分区当一个整数，窄的读写移位 / 掩码
             let mut widen = matches!(len, 2 | 4 | 8);
@@ -536,18 +536,18 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 // store vector<2xi32> 紧接着 load i64，四对共用一个 8 字节槽，原来提升不了，留到机器码成 stur / ldur 同槽，
                 // 摆放不同时在 0.35 与 1.3 两档间跳（同 LLVM SROA 插 bitcast）。更宽的（如 i128 与 128 位向量）：x86 选指令没有
                 // i128 ⇄ 向量的 bitcast，不定类型（同 21c15b8d3 之前）
-                let short = |t: &&Type<'_>| match crate::layout::fixed_vector(t) {
+                let short = |t: &Ty| match crate::layout::fixed_vector(t) {
                     Some((n, e)) => {
                         let w = match e {
-                            Type::Integer { width, .. } => *width,
-                            Type::Float(k) => k.bits(),
+                            TypeData::Integer { width, .. } => *width,
+                            TypeData::Float(k) => k.bits(),
                             _ => return false,
                         };
                         w >= 8 && u64::from(w) * n == 64
                     }
                     None => true,
                 };
-                (len == 8 && tys.iter().all(short)).then(|| Type::int(64))
+                (len == 8 && tys.iter().all(short)).then(|| Ty::I64)
             } else if let Some(pt) = tys.iter().find(|t| matches!(kind::<P>(t), Some(Kind::Ptr)))
                 && tys.iter().all(|t| matches!(kind::<P>(t), Some(Kind::Ptr)) || matches!(kind::<P>(t), Some(Kind::Int(w)) if u64::from(w) == len * 8))
             {
@@ -567,11 +567,11 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
     }
 
     /// 拆 `alloca`；动了 IR 为真
-    fn split(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, alloca: OpId) -> bool {
+    fn split(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, alloca: OpId) -> bool {
         if llvm::AllocaOp::inalloca_of(ssa, alloca) != Some(false) {
             return false;
         }
-        let (Some(Attribute::Type(elem)), Some(count)) = (llvm::AllocaOp::elem_type_of(ssa, alloca), llvm::AllocaOp::array_size_of(ssa, alloca)) else { return false };
+        let (Some(AttrData::Type(elem)), Some(count)) = (llvm::AllocaOp::elem_type_of(ssa, alloca), llvm::AllocaOp::array_size_of(ssa, alloca)) else { return false };
         let (Some(n), Some((esize, ealign))) = (ssa.const_int(count), crate::layout::size_align(&LlvmLayout::<P>::new(), elem)) else { return false };
         let Some(size) = n.as_i64().and_then(|n| u64::try_from(n).ok()).and_then(|n| n.checked_mul(esize)) else { return false };
         if size == 0 || size > MAX_BYTES {
@@ -600,16 +600,16 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         }
 
         let orig_align = llvm::AllocaOp::alignment_of(ssa, alloca).and_then(Attribute::as_i64).map(|x| x as u64).unwrap_or(ealign);
-        let ptr_ty = ssa.value(slot).ty_id();
+        let ptr_ty = ssa.value(slot).ty();
         let mut b = Build::new(ssa, cx.dialects());
         let here = At::Before(alloca);
         let h_res = mlircontext::Ty::I64;
-        let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::int(64)), res: h_res, ..Default::default() }, here);
+        let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Ty::I64), res: h_res, ..Default::default() }, here);
         for p in &mut parts {
             let len = p.end - p.start;
             let t = p.ty.clone().unwrap_or_else(|| mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{len} x i8>")));
             p.align = orig_align.min(low_bit(p.start));
-            p.ptr = Some(b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(t), alignment: align_attr(p.align), res: ptr_ty, ..Default::default() }, here));
+            p.ptr = Some(b.value(&llvm::AllocaOp { array_size: one, elem_type: AttrData::Type(t), alignment: align_attr(p.align), res: ptr_ty, ..Default::default() }, here));
         }
 
         for acc in &accs {
@@ -619,7 +619,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     let at = At::Before(*op);
                     let old = b.ssa.op(*op).get::<llvm::LoadOp>().expect("读");
                     if let Some(pt) = &p.ty {
-                        let h_res = b.ssa.interners().legacy_ty(&pt);
+                        let h_res = b.ssa.cfg().interners().legacy_ty(&pt);
                         let v = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), res: h_res, ..Default::default() }, at);
                         let n = type_size::<P>(ty).expect("收集时算过");
                         let v = if (*off, off + n) == (p.start, p.end) { convert::<P>(&mut b, v, pt, ty, at) } else { extract(&mut b, v, p, *off - p.start, n, at) };
@@ -660,7 +660,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             Some(pt) if (s, e) == (p.start, p.end) => {
                                 let ptr = p.ptr.expect("新槽");
                                 let (from, to, fa, ta) = if *dst { (q, ptr, 1, p.align) } else { (ptr, q, p.align, 1) };
-                                let h_res = b.ssa.interners().legacy_ty(&pt);
+                                let h_res = b.ssa.cfg().interners().legacy_ty(&pt);
                                 let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(fa), res: h_res, ..Default::default() }, at);
                                 b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ta), ..Default::default() }, at);
                             }
@@ -671,11 +671,11 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                                     let k = [4u64, 2, 1].into_iter().find(|&k| c + k <= e && (c - p.start) % k == 0).unwrap_or(1);
                                     let qc = offset(&mut b, *other, c - off, at);
                                     if *dst {
-                                        let h_res = b.ssa.interners().legacy_ty(&Type::int(k as u32 * 8));
+                                        let h_res = b.ssa.cfg().interners().legacy_ty(&Type::int(k as u32 * 8));
                                         let x = b.value(&llvm::LoadOp { addr: qc, alignment: align_attr(1), res: h_res, ..Default::default() }, at);
                                         insert(&mut b, x, p, c - p.start, k, at);
                                     } else {
-                                        let h_res = b.ssa.interners().legacy_ty(&pt);
+                                        let h_res = b.ssa.cfg().interners().legacy_ty(&pt);
                                         let whole = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), res: h_res, ..Default::default() }, at);
                                         let x = extract(&mut b, whole, p, c - p.start, k, at);
                                         b.op(&llvm::StoreOp { value: x, addr: qc, alignment: align_attr(1), ..Default::default() }, at);
@@ -687,7 +687,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                                 let (ours, _) = inside(&mut b, p, s, at);
                                 let n = int64(&mut b, (e - s) as i64, at);
                                 let (d, sr) = if *dst { (ours, q) } else { (q, ours) };
-                                b.op(&llvm::MemcpyOp { dst: d, src: sr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
+                                b.op(&llvm::MemcpyOp { dst: d, src: sr, len: n, is_volatile: AttrData::Bool(false), ..Default::default() }, at);
                             }
                         }
                     }
@@ -715,13 +715,13 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             let (from, to, fa, ta) = if before { (ptr, q, p.align, qa) } else { (q, ptr, qa, p.align) };
                             match &p.ty {
                                 Some(pt) => {
-                                    let h_res = b.ssa.interners().legacy_ty(&pt);
+                                    let h_res = b.ssa.cfg().interners().legacy_ty(&pt);
                                     let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(fa), res: h_res, ..Default::default() }, at);
                                     b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ta), ..Default::default() }, at);
                                 }
                                 None => {
                                     let n = int64(&mut b, len as i64, at);
-                                    b.op(&llvm::MemcpyOp { dst: to, src: from, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
+                                    b.op(&llvm::MemcpyOp { dst: to, src: from, len: n, is_volatile: AttrData::Bool(false), ..Default::default() }, at);
                                 }
                             }
                         }
@@ -743,10 +743,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                         let (ours, _) = inside(&mut b, p, s, at);
                         let n = int64(&mut b, (e - s) as i64, at);
                         let byte = match val {
-                            Fill::Const(c) => b.value(&llvm::ConstantOp { value: Attribute::of_int((*c as i8) as i128, Type::int(8)), res: mlircontext::Ty::I8, ..Default::default() }, at),
+                            Fill::Const(c) => b.value(&llvm::ConstantOp { value: Attribute::of_int((*c as i8) as i128, Ty::I8), res: mlircontext::Ty::I8, ..Default::default() }, at),
                             Fill::Value(x) => *x,
                         };
-                        b.op(&llvm::MemsetOp { dst: ours, val: byte, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
+                        b.op(&llvm::MemsetOp { dst: ours, val: byte, len: n, is_volatile: AttrData::Bool(false), ..Default::default() }, at);
                     }
                     b.ssa.op_mut(*op).erase();
                 }
@@ -775,21 +775,21 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
 /// `w` 位（≤ 128）整数常量，值按 `w` 位截断后按有符号写出
 fn iconst(b: &mut Build<'_, '_>, w: u32, v: u128, at: At) -> ValueId {
     let x = if w < 128 { ((v << (128 - w)) as i128) >> (128 - w) } else { v as i128 };
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(x as i128, Type::int(w)), res: b.ssa.interners().legacy_ty(&Type::int(w)), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(x as i128, Type::int(w)), res: b.ssa.cfg().interners().legacy_ty(&Type::int(w)), ..Default::default() }, at)
 }
 
 /// 加宽的整数分区值 `v` 里第 `at_byte` 字节起的 `n` 字节（小端：右移再截断）
 fn extract(b: &mut Build<'_, '_>, v: ValueId, p: &Part, at_byte: u64, n: u64, at: At) -> ValueId {
     if let Some((lane, ety)) = vector_lane(p, at_byte, n) {
         let k = int64(b, lane, at);
-        return b.value(&llvm::ExtractElementOp { vector: v, position: k, res: b.ssa.interners().legacy_ty(&ety), ..Default::default() }, at);
+        return b.value(&llvm::ExtractElementOp { vector: v, position: k, res: b.ssa.cfg().interners().legacy_ty(&ety), ..Default::default() }, at);
     }
     let w = ((p.end - p.start) * 8) as u32;
     let v = if at_byte == 0 { v } else {
         let sh = iconst(b, w, u128::from(at_byte * 8), at);
-        b.value(&llvm::LShrOp { lhs: v, rhs: sh, res: b.ssa.interners().legacy_ty(&Type::int(w)), ..Default::default() }, at)
+        b.value(&llvm::LShrOp { lhs: v, rhs: sh, res: b.ssa.cfg().interners().legacy_ty(&Type::int(w)), ..Default::default() }, at)
     };
-    if n * 8 == u64::from(w) { v } else { b.value(&llvm::TruncOp { arg: v, res: b.ssa.interners().legacy_ty(&Type::int(n as u32 * 8)), ..Default::default() }, at) }
+    if n * 8 == u64::from(w) { v } else { b.value(&llvm::TruncOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&Type::int(n as u32 * 8)), ..Default::default() }, at) }
 }
 
 /// 把 `n` 字节的整数 `x` 写进加宽的整数分区第 `at_byte` 字节起：读整块、清掉这几个字节、或进移好位的 `x`、写回
@@ -797,10 +797,10 @@ fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at:
     if let Some((lane, _)) = vector_lane(p, at_byte, n) {
         let vt = p.ty.clone().expect("向量分区");
         let ptr = p.ptr.expect("新槽");
-        let h_res = b.ssa.interners().legacy_ty(&vt);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&vt);
         let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: h_res, ..Default::default() }, at);
         let k = int64(b, lane, at);
-        let h_res = b.ssa.interners().legacy_ty(&vt);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&vt);
         let v = b.value(&llvm::InsertElementOp { vector: cur, value: x, position: k, res: h_res, ..Default::default() }, at);
         b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(p.align), ..Default::default() }, at);
         return;
@@ -808,37 +808,37 @@ fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at:
     let w = ((p.end - p.start) * 8) as u32;
     let wt = Type::int(w);
     let ptr = p.ptr.expect("新槽");
-    let h_res = b.ssa.interners().legacy_ty(&wt);
+    let h_res = b.ssa.cfg().interners().legacy_ty(&wt);
     let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: h_res, ..Default::default() }, at);
     // 掩码按 u128 算：分区可以是 i128（原来按 u64 算，w = 128 时 `1 << w` 溢出成 0，keep 成了 0，写一段就把整个分区清掉——
     // b64 的 Result 载荷按段拷进 i128 分区后其余字节全丢）
     let all = |bits: u64| if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
     let field = all(n * 8) << (at_byte * 8);
     let keep = iconst(b, w, !field & all(u64::from(w)), at);
-    let h_res = b.ssa.interners().legacy_ty(&wt);
+    let h_res = b.ssa.cfg().interners().legacy_ty(&wt);
     let cur = b.value(&llvm::AndOp { lhs: cur, rhs: keep, res: h_res, ..Default::default() }, at);
-    let h_res = b.ssa.interners().legacy_ty(&wt);
+    let h_res = b.ssa.cfg().interners().legacy_ty(&wt);
     let x = b.value(&llvm::ZExtOp { arg: x, res: h_res, ..Default::default() }, at);
     let x = if at_byte == 0 { x } else {
         let sh = iconst(b, w, u128::from(at_byte * 8), at);
-        b.value(&llvm::ShlOp { lhs: x, rhs: sh, res: b.ssa.interners().legacy_ty(&wt), ..Default::default() }, at)
+        b.value(&llvm::ShlOp { lhs: x, rhs: sh, res: b.ssa.cfg().interners().legacy_ty(&wt), ..Default::default() }, at)
     };
-    let h_res = b.ssa.interners().legacy_ty(&wt);
+    let h_res = b.ssa.cfg().interners().legacy_ty(&wt);
     let v = b.value(&llvm::OrOp { lhs: cur, rhs: x, res: h_res, ..Default::default() }, at);
     b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(p.align), ..Default::default() }, at);
 }
 
 /// 向量分区里按道对齐的 `n` 字节读写（道宽恰好 `n`）：（第几道，道类型）
-fn vector_lane(p: &Part, at_byte: u64, n: u64) -> Option<(i64, Type<'static>)> {
+fn vector_lane(p: &Part, at_byte: u64, n: u64) -> Option<(i64, Ty)> {
     let vt = p.ty.as_ref()?;
     let (lanes, ety) = crate::layout::fixed_vector(vt)?;
     let len = p.end - p.start;
     let lane_bytes = len / lanes;
-    (lane_bytes == n && at_byte % n == 0 && lanes * n == len).then(|| (i64::try_from(at_byte / n).unwrap_or(0), mlircontext::IntoStatic::into_static(ety.clone())))
+    (lane_bytes == n && at_byte % n == 0 && lanes * n == len).then(|| (i64::try_from(at_byte / n).unwrap_or(0), IntoStatic::into_static(ety.clone())))
 }
 
 /// 分区 `p` 里的读写要么是同一个整向量类型 `<N x T>`（`tys` 里的向量都是它），要么是按道对齐、类型恰为 `T` 的标量：给出这个向量类型
-fn lane_vector<P: PtrWidth>(accs: &[Access], p: &Part, tys: &[&Type<'static>]) -> Option<Type<'static>> {
+fn lane_vector<P: PtrWidth>(accs: &[Access], p: &Part, tys: &[Ty]) -> Option<Ty> {
     let v = tys.iter().find(|t| crate::layout::fixed_vector(t).is_some())?;
     let (lanes, ety) = crate::layout::fixed_vector(v)?;
     let len = p.end - p.start;
@@ -873,7 +873,7 @@ const MAX_CALL_COPIES: usize = 6;
 
 /// 经调用逃逸的槽值不值得拆（[`Access::Call`]）：槽在某个循环里的块中被直接读写、那个块里又没有这种调用——
 /// 只经调用访问的槽（迭代器每圈传给 next）拆了每次调用前后白白多一遍写回 / 读回；拆过一次留下的原槽，读写都紧挨着调用，不会再拆
-fn worth_call_split(ssa: &SsaCfg<'_>, accs: &[Access], calls: &[OpId]) -> bool {
+fn worth_call_split(ssa: &StaticSingleAssignment<'_>, accs: &[Access], calls: &[OpId]) -> bool {
     let call_blocks: Vec<_> = calls.iter().filter_map(|&c| ssa.op(c).parent_block()).collect();
     accs.iter().any(|a| {
         if !matches!(a, Access::Load { .. } | Access::Store { .. }) {
@@ -885,7 +885,7 @@ fn worth_call_split(ssa: &SsaCfg<'_>, accs: &[Access], calls: &[OpId]) -> bool {
 }
 
 /// 块 `b` 在某个环上（从它的后继走得回它，至多看 256 块）
-fn in_cycle(ssa: &SsaCfg<'_>, b: mlircontext::BlockId) -> bool {
+fn in_cycle(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId) -> bool {
     let mut seen = Vec::new();
     let mut work: Vec<mlircontext::BlockId> = ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().to_vec());
     while let Some(x) = work.pop() {
@@ -905,7 +905,7 @@ fn in_cycle(ssa: &SsaCfg<'_>, b: mlircontext::BlockId) -> bool {
 
 /// `i64` 常量
 fn int64(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: mlircontext::Ty::I64, ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Ty::I64), res: mlircontext::Ty::I64, ..Default::default() }, at)
 }
 
 /// 指针 `p` 加 `d` 字节
@@ -913,12 +913,12 @@ fn offset(b: &mut Build<'_, '_>, p: ValueId, d: u64, at: At) -> ValueId {
     if d == 0 {
         return p;
     }
-    let res = b.ssa.interners().legacy_ty(&b.ty(p));
+    let res = b.ssa.cfg().interners().legacy_ty(&b.ty(p));
     b.value(
         &llvm::GEPOp {
             base: p,
             raw_constant_indices: Attribute::dense_array(32, &[d]),
-            elem_type: Attribute::Type(Type::int(8)),
+            elem_type: AttrData::Type(Ty::I8),
             res,
             ..Default::default()
         },
@@ -933,7 +933,7 @@ fn inside(b: &mut Build<'_, '_>, p: &Part, off: u64, at: At) -> (ValueId, u64) {
 }
 
 /// 同宽标量之间的转换（整数 / 浮点 / 指针）
-fn convert<P: PtrWidth>(b: &mut Build<'_, '_>, v: ValueId, from: &Type<'static>, to: &Type<'static>, at: At) -> ValueId {
+fn convert<P: PtrWidth>(b: &mut Build<'_, '_>, v: ValueId, from: Ty, to: Ty, at: At) -> ValueId {
     if from == to {
         return v;
     }
@@ -941,27 +941,27 @@ fn convert<P: PtrWidth>(b: &mut Build<'_, '_>, v: ValueId, from: &Type<'static>,
     let size = type_size::<P>(from).unwrap_or(0);
     let int = Type::int(size as u32 * 8);
     match (kf, kt) {
-        (Kind::Ptr, Kind::Int(_)) => b.value(&llvm::PtrToIntOp { arg: v, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at),
-        (Kind::Int(_), Kind::Ptr) => b.value(&llvm::IntToPtrOp { arg: v, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at),
+        (Kind::Ptr, Kind::Int(_)) => b.value(&llvm::PtrToIntOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() }, at),
+        (Kind::Int(_), Kind::Ptr) => b.value(&llvm::IntToPtrOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() }, at),
         (Kind::Ptr, Kind::Float | Kind::Vec) => {
-            let h_res = b.ssa.interners().legacy_ty(&int);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&int);
             let i = b.value(&llvm::PtrToIntOp { arg: v, res: h_res, ..Default::default() }, at);
-            b.value(&llvm::BitcastOp { arg: i, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at)
+            b.value(&llvm::BitcastOp { arg: i, res: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() }, at)
         }
         (Kind::Float | Kind::Vec, Kind::Ptr) => {
-            let h_res = b.ssa.interners().legacy_ty(&int);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&int);
             let i = b.value(&llvm::BitcastOp { arg: v, res: h_res, ..Default::default() }, at);
-            b.value(&llvm::IntToPtrOp { arg: i, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at)
+            b.value(&llvm::IntToPtrOp { arg: i, res: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() }, at)
         }
-        _ => b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at),
+        _ => b.value(&llvm::BitcastOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() }, at),
     }
 }
 
 /// 全是字节 `c` 的 `t` 型常量；做不出（非零的指针等）为 `None`
-fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: &Type<'static>, c: u8, at: At) -> Option<ValueId> {
+fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: Ty, c: u8, at: At) -> Option<ValueId> {
     let size = type_size::<P>(t)?;
     match kind::<P>(t)? {
-        Kind::Ptr | Kind::Vec => (c == 0).then(|| b.value(&llvm::ZeroOp { res: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)),
+        Kind::Ptr | Kind::Vec => (c == 0).then(|| b.value(&llvm::ZeroOp { res: b.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at)),
         k => {
             if size > 8 && c != 0 && c != 0xff {
                 return None;
@@ -979,9 +979,9 @@ fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: &Type<'static>, c: u8, at: At) -
                 if w < 64 { ((x << (64 - w)) as i64) >> (64 - w) } else { x as i64 }
             };
             let int = Type::int(w);
-            let h_res = b.ssa.interners().legacy_ty(&int);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&int);
             let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(x), int.clone()), res: h_res, ..Default::default() }, at);
-            Some(if matches!(k, Kind::Int(_)) { v } else { b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at) })
+            Some(if matches!(k, Kind::Int(_)) { v } else { b.value(&llvm::BitcastOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at) })
         }
     }
 }
@@ -1214,7 +1214,7 @@ llvm.func @f(%a: i64, %b: i64, %q: !llvm.ptr) {
             let mut ctx = Context::new();
             ds.declare_traits(&mut ctx);
             let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-            let f = ssa.block(ssa.top()).first_op().unwrap();
+            let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
             presplit(PassCx::new(&ctx, &ds), &mut ssa, f, 64);
             let out = ds.print(&ctx, &ssa, false, &crate::test_exec());
             (out.matches("llvm.intr.memcpy").count(), out.matches("llvm.intr.memmove").count(), out.matches("i128").count() > 0)

@@ -1,8 +1,7 @@
 //! `#[derive(mlir::Cases)]`：枚举属性的取值表（关键字与整数），实现 `mlirformat::Cases` 与 `Default`（第一个取值）。
 //!
 //! 关键字默认是变体名，`#[case = "false"]` 改写；整数默认按声明顺序从 0 起，显式判别值（`= 4`）优先。
-//! 枚举上的 `#[cases(dialect = "tosa.nan_mode")]` / `#[cases(int = "i32")]` 是它作属性时的存法
-//! （方言属性 / 整数属性的类型），用到它的字段就不必各写一遍。`#[cases(attr = .., angle = ..)]` 由 `#[mlir::attr]` 写上。
+//! 枚举上的 `#[cases(int = "i32")]` 是它作整数属性时的类型，用到它的字段就不必各写一遍。`#[cases(attr = .., angle = ..)]` 由 `#[mlir::attr]` 写上。
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -13,7 +12,7 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
     let input: DeriveInput = syn::parse2(item)?;
     let Data::Enum(e) = &input.data else { return Err(Error::new_spanned(&input, "`Cases` 只用于枚举")) };
     let name = &input.ident;
-    let (mut dialect, mut int, mut attr, mut angle) = (None, None, None, false);
+    let (mut int, mut attr, mut angle) = (None, None, false);
     for a in input.attrs.iter().filter(|a| a.path().is_ident("cases")) {
         a.parse_nested_meta(|m| {
             if m.path.is_ident("angle") {
@@ -21,14 +20,12 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
                 return Ok(());
             }
             let v: syn::LitStr = m.value()?.parse()?;
-            if m.path.is_ident("dialect") {
-                dialect = Some(v.value());
-            } else if m.path.is_ident("int") {
+            if m.path.is_ident("int") {
                 int = Some(v.value());
             } else if m.path.is_ident("attr") {
                 attr = Some(v.value());
             } else {
-                return Err(m.error("`#[cases(..)]` 只有 `dialect`、`int`"));
+                return Err(m.error("`#[cases(..)]` 只有 `int`"));
             }
             Ok(())
         })?;
@@ -37,7 +34,7 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
         Some(s) => quote!(::core::option::Option::Some(#s)),
         None => quote!(::core::option::Option::None),
     };
-    let (dialect, int) = (opt(&dialect), opt(&int));
+    let int = opt(&int);
     let attr = match &attr {
         Some(name) => quote!(::core::option::Option::Some(#root::EnumAttr { name: #name, angle: #angle })),
         None => quote!(::core::option::Option::None),
@@ -58,16 +55,7 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
                 _ => return Err(Error::new_spanned(d, "判别值须为整数")),
             };
         }
-        let mut word = v.ident.to_string();
-        for a in &v.attrs {
-            if a.path().is_ident("case")
-                && let Meta::NameValue(nv) = &a.meta
-                && let Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) = &nv.value
-            {
-                word = s.value();
-            }
-        }
-        words.push(word);
+        words.push(word(v));
         values.push(next);
         idents.push(&v.ident);
         next += 1;
@@ -82,7 +70,6 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
 
         impl #root::Cases for #name {
             const CASES: &'static [(&'static str, i64)] = &[#((#words, #values)),*];
-            const DIALECT: ::core::option::Option<&'static str> = #dialect;
             const INT: ::core::option::Option<&'static str> = #int;
             const ATTR: ::core::option::Option<#root::EnumAttr> = #attr;
 
@@ -100,4 +87,17 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     })
+}
+
+/// 变体的关键字：`#[case = ".."]`，没写就是变体名
+pub(crate) fn word(v: &syn::Variant) -> String {
+    for a in &v.attrs {
+        if a.path().is_ident("case")
+            && let Meta::NameValue(nv) = &a.meta
+            && let Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) = &nv.value
+        {
+            return s.value();
+        }
+    }
+    v.ident.to_string()
 }

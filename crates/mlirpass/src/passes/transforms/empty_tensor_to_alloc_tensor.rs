@@ -4,7 +4,7 @@
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{bufferization, tensor};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -35,7 +35,7 @@ impl Pass for EmptyTensorToAllocTensor {
         "empty-tensor-to-alloc-tensor"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

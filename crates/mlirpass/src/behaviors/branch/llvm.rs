@@ -2,7 +2,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, ValueId};
+use mlircontext::{Attr, AttrData, ValueId};
+use mlirformat::Const;
 use mlirformat::dialects::llvm;
 
 use super::Branch;
@@ -16,7 +17,7 @@ impl<'a> Branch<'a> for llvm::BrOp {
         self.dest_operands = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }
@@ -39,7 +40,7 @@ impl<'a> Branch<'a> for llvm::CondBrOp {
     }
 
     /// 条件是常量时走真 / 假分支
-    fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         let k = Const::try_from(&konst(self.condition)?).ok()?;
         Some(if k.values.first()?.int()?.is_zero() { 1 } else { 0 })
     }
@@ -85,7 +86,7 @@ impl<'a> Branch<'a> for llvm::SwitchOp {
         let r = case_range(self, i - 1);
         sizes[i - 1] = vs.len();
         self.case_operands.splice(r, vs);
-        self.case_operand_segments = mlircontext::NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array");
+        self.case_operand_segments = NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array");
     }
 }
 

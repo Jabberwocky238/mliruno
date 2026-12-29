@@ -23,9 +23,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, IdSet, OpId, Traits, Ty, TypeData, ValueId};
 use mlirformat::dialects::{func, ub};
-use mlirformat::{Dialects, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::Dialects;
 
 use super::Sccp;
 use crate::analysis::{LiveValues, Reach};
@@ -67,7 +68,7 @@ impl Pass for RemoveDeadValues {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let reach = Reach::solve(ctx, self.sccp.behaviors(), ssa, root);
         let list = {
@@ -194,7 +195,7 @@ impl Collect<'_, '_, '_> {
         for &c in &users {
             self.list.calls.push((c, f));
         }
-        let n = ssa.op(f).get::<func::FuncOp>().and_then(|x| if let Type::Function(t) = &x.function_type { Some(t.results.len()) } else { None }).unwrap_or(0);
+        let n = ssa.op(f).get::<func::FuncOp>().and_then(|x| if let TypeData::Function(t) = &x.function_type { Some(t.results.len()) } else { None }).unwrap_or(0);
         let mut dead_rets = alloc::vec![true; n];
         for &c in &users {
             for (k, &r) in ssa.op(c).results().iter().enumerate() {
@@ -266,21 +267,21 @@ fn keep<T: Clone>(xs: &[T], mask: &[bool]) -> Vec<T> {
 
 impl Cleanup {
     /// 上游 `cleanUpDeadVals`
-    fn apply<'a>(self, ctx: &Context, dialects: &Dialects, b: &Behaviors, ssa: &mut SsaCfg<'a>) -> Vec<OpId> {
+    fn apply<'a>(self, ctx: &Context, dialects: &Dialects, b: &Behaviors, ssa: &mut StaticSingleAssignment<'_>) -> Vec<OpId> {
         let mut poisons: Vec<OpId> = Vec::new();
         // 还有使用的值换成新建的 `ub.poison`（放在 `before` 之前）
-        let poison = |ssa: &mut SsaCfg<'a>, poisons: &mut Vec<OpId>, v: ValueId, before: OpId| {
+        let poison = |ssa: &mut StaticSingleAssignment<'_>, poisons: &mut Vec<OpId>, v: ValueId, before: OpId| {
             if !ssa.value(v).has_uses() {
                 return;
             }
-            let ty = ssa.value(v).ty_id();
+            let ty = ssa.value(v).ty();
             let mut rw = Rewriter::new(ssa, ctx, dialects, b);
             let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, before);
             let pv = rw.ssa().op(p).result(0);
             rw.replace_all_uses(v, pv);
             poisons.push(p);
         };
-        let block_front = |ssa: &SsaCfg<'_>, blk: BlockId| ssa.block(blk).first_op();
+        let block_front = |ssa: &StaticSingleAssignment<'_>, blk: BlockId| ssa.block(blk).first_op();
         // 1. 换成 ub.poison 的操作数
         for (o, mask) in &self.poison {
             if !ssa.op(*o).exists() {
@@ -288,7 +289,7 @@ impl Cleanup {
             }
             for i in indices(mask) {
                 let v = ssa.op(*o).operands()[i];
-                let ty = ssa.value(v).ty_id();
+                let ty = ssa.value(v).ty();
                 let mut rw = Rewriter::new(ssa, ctx, dialects, b);
                 let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, *o);
                 let pv = rw.ssa().op(p).result(0);
@@ -330,12 +331,12 @@ impl Cleanup {
                     ssa.block_mut(entry).erase_arg(i);
                 }
             }
-            if let Type::Function(t) = &mut fo.function_type {
+            if let TypeData::Function(t) = &mut fo.function_type {
                 t.inputs = keep(&t.inputs, dead_args);
                 t.results = keep(&t.results, dead_rets);
             }
             for (attrs, mask) in [(&mut fo.arg_attrs, dead_args), (&mut fo.res_attrs, dead_rets)] {
-                if let Some(Attribute::Array(xs)) = attrs {
+                if let Some(AttrData::Array(xs)) = attrs {
                     *xs = keep(xs, mask);
                 }
             }
@@ -392,13 +393,13 @@ impl Cleanup {
 
 impl RemoveDeadValues {
     /// 常量不折叠（同规范化）
-    fn ctx_constant(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    fn ctx_constant(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE)
     }
 
     /// 各 region 分支 op 跑规范化规则（上游 `applyOpPatternsGreedily`，`ExistingAndNewOps`）：工作表起初是这些 op，
     /// 规则新建 / 挪进来的 op 也进表；表里的 op 死了就删，能折成已有值的折掉，否则试以它为根的规则
-    fn canonicalize_region_ops(&self, ctx: &Context, dialects: &Dialects, ssa: &mut SsaCfg<'_>, root: OpId) {
+    fn canonicalize_region_ops(&self, ctx: &Context, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
         let mut work: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| self.behaviors.region().is_branch_op(ssa, o)).collect();
         work.reverse();
         let mut allowed: IdSet<OpId> = work.iter().copied().collect();

@@ -1,6 +1,9 @@
+use crate::dialects::arith::FastMathFlags;
 use super::*;
 
-use mlircontext::Attr;
+use mlircontext::{Attr, AttrTrait};
+
+use crate::Cases;
 
 /// `vector.contract {indexing_maps = [..], iterator_types = ["parallel", ..], kind = #vector.kind<add>} %lhs, %rhs, %acc {attrs}
 ///  : vector<..>, vector<..> into t`
@@ -17,10 +20,10 @@ pub struct ContractionOp {
     pub acc: ValueId,
     pub indexing_maps: Attr,
     pub iterator_types: Attr,
-    #[attr(dialect = "vector.kind", default = "<add>")]
-    pub kind: Option<Attr>,
-    #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attr>,
+    #[attr(default = "add")]
+    pub kind: Option<CombiningKind>,
+    #[attr(default = "none")]
+    pub fastmath: Option<FastMathFlags>,
     pub result: Ty,
 }
 
@@ -43,21 +46,21 @@ impl<'a> IRParse<'a> for ContractionOp {
                     let names: Option<Box<[Attr]>> = xs
                         .iter()
                         .map(|&x| match ctx.attr_data(x) {
-                            AttrData::Str { text, ty: None } => Some(Body::attr(&ctx, "vector.iterator_type", &format!("<{}>", ctx.sym_str(*text)))),
+                            AttrData::Str { text, ty: None } => IteratorType::from_word(ctx.sym_str(*text)).map(|t| t.attr(&ctx)),
                             AttrData::Extended { .. } => Some(x),
                             _ => None,
                         })
                         .collect();
                     iters = names.map(|xs| ctx.attr(AttrData::Array(xs)));
                 }
-                ("kind", _) => op.kind = given,
-                ("fastmath", _) => op.fastmath = given,
+                ("kind", _) => op.kind = given.and_then(|a| CombiningKind::of(a, &ctx)),
+                ("fastmath", _) => op.fastmath = given.and_then(|a| FastMathFlags::of(a, &ctx)),
                 _ => op.attrs.push((name, value)),
             }
         }
         let Some(iters) = iters else { return p.err("expected iterator_types array attribute") };
         op.iterator_types = iters;
-        op.kind = op.kind.or_else(|| Some(Body::attr(&ctx, "vector.kind", "<add>")));
+        op.kind = op.kind.or(Some(CombiningKind::add));
         op.lhs = p.value(ssa)?;
         p.expect(",")?;
         op.rhs = p.value(ssa)?;
@@ -82,25 +85,20 @@ impl IRPrint for ContractionOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
         let mut head = Vec::new();
-        if let Some(f) = self.fastmath
-            && Body::of(ctx, f, "arith.fastmath") != Some("<none>")
-        {
-            head.push(format!("fastmath = {}", Printer::attr_text(ctx, f)));
+        if let Some(f) = self.fastmath.filter(|f| !f.is_empty()) {
+            head.push(format!("fastmath = {}", Printer::attr_text(ctx, f.attr(ctx))));
         }
         head.push(format!("indexing_maps = {}", Printer::attr_text(ctx, self.indexing_maps)));
         let iters: Vec<String> = match ctx.attr_data(self.iterator_types) {
             AttrData::Array(xs) => xs
                 .iter()
-                .map(|&x| {
-                    let case = Body::of(ctx, x, "vector.iterator_type").and_then(|b| b.strip_prefix('<')?.strip_suffix('>'));
-                    case.map_or_else(|| Printer::attr_text(ctx, x), |c| format!("\"{c}\""))
-                })
+                .map(|&x| IteratorType::of(x, ctx).map_or_else(|| Printer::attr_text(ctx, x), |t| format!("\"{}\"", t.word())))
                 .collect(),
             _ => vec![Printer::attr_text(ctx, self.iterator_types)],
         };
         head.push(format!("iterator_types = [{}]", iters.join(", ")));
         if let Some(k) = self.kind {
-            head.push(format!("kind = {}", Printer::attr_text(ctx, k)));
+            head.push(format!("kind = {}", Printer::attr_text(ctx, k.attr(ctx))));
         }
         let mut out = format!(" {{{}}} {}, {}, {}", head.join(", "), p.value(self.lhs), p.value(self.rhs), p.value(self.acc));
         out.push_str(&p.attr_dict(ctx, &self.attrs, &TRAIT));

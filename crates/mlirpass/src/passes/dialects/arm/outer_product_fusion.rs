@@ -14,9 +14,10 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, FloatKind, IntoStatic, OpId, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, arm, vector};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -46,7 +47,7 @@ impl Pass for ArmSmeOuterProductFusion {
         "arm-sme-outer-product-fusion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -61,7 +62,7 @@ enum Ext {
 
 impl Ext {
     /// `v` 由扩展定义时给出（种类, 扩展前的值）
-    fn of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(Self, ValueId)> {
+    fn of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(Self, ValueId)> {
         let val = ssa.value(v);
         if let Some(e) = val.defining::<arith::ExtF>() {
             return Some((Self::F, e.input));
@@ -73,29 +74,29 @@ impl Ext {
     }
 
     /// 在 `before` 前建一个这种扩展：`input` → `out`
-    fn create(self, rw: &mut Rewriter<'_, '_>, input: ValueId, out: Type<'static>, before: OpId) -> ValueId {
+    fn create(self, rw: &mut Rewriter<'_, '_>, input: ValueId, out: Ty, before: OpId) -> ValueId {
         let o = match self {
-            Self::F => rw.create(&arith::ExtF { input, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before),
-            Self::SI => rw.create(&arith::ExtSI { input, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before),
-            Self::UI => rw.create(&arith::ExtUI { input, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before),
+            Self::F => rw.create(&arith::ExtF { input, out: rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, before),
+            Self::SI => rw.create(&arith::ExtSI { input, out: rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, before),
+            Self::UI => rw.create(&arith::ExtUI { input, out: rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, before),
         };
         rw.ssa().op(o).result(0)
     }
 }
 
 /// `t`（向量）换成元素类型 `elem`
-fn with_elem(t: &Type<'_>, elem: &Type<'_>) -> Type<'static> {
+fn with_elem(t: Ty, elem: Ty) -> Ty {
     let mut t = t.clone().into_static();
-    if let Type::Shaped(s) = &mut t {
+    if let TypeData::Shaped(s) = &mut t {
         s.elem = Box::new(elem.clone().into_static());
     }
     t
 }
 
 /// `vector.interleave` 的结果类型：最后一维翻倍
-fn interleaved(t: &Type<'_>) -> Type<'static> {
+fn interleaved(t: Ty) -> Ty {
     let mut t = t.clone().into_static();
-    if let Type::Shaped(s) = &mut t
+    if let TypeData::Shaped(s) = &mut t
         && let Some(d) = s.shape.as_mut().and_then(|v| v.last_mut())
     {
         *d = match *d {
@@ -110,13 +111,13 @@ fn interleaved(t: &Type<'_>) -> Type<'static> {
 /// 在 `before` 前交错 `a`、`b`
 fn interleave(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
     let result = interleaved(rw.ssa().value(a).ty());
-    let result_ty = rw.ssa().interners().legacy_ty(&result);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&result);
     let o = rw.create(&vector::InterleaveOp { lhs: a, rhs: b, result: result_ty, ..Default::default() }, before);
     rw.ssa().op(o).result(0)
 }
 
 /// 外积是不是减（`kind<sub>`；缺省是加）
-fn is_sub(kind: &Option<Attribute<'_>>) -> bool {
+fn is_sub(kind: &Option<Attr>) -> bool {
     kind.as_ref().is_some_and(|k| k.enum_word() == Some("sub"))
 }
 
@@ -127,12 +128,12 @@ struct Part {
     masks: Option<(ValueId, ValueId)>,
     acc: Option<ValueId>,
     sub: bool,
-    result: Type<'static>,
+    result: Ty,
 }
 
 impl Part {
     /// 操作数都是扩展来的外积（不是返回 `None`）
-    fn of(ssa: &SsaCfg<'_>, op: OpId) -> Option<Self> {
+    fn of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Self> {
         let o = ssa.op(op).get::<arm::SmeOuterProductOp>()?;
         Some(Self {
             lhs: Ext::of(ssa, o.lhs)?,
@@ -140,17 +141,17 @@ impl Part {
             masks: o.lhs_mask.zip(o.rhs_mask),
             acc: o.acc,
             sub: is_sub(&o.kind),
-            result: ssa.interners().legacy_type(o.result).clone(),
+            result: ssa.cfg().interners().legacy_type(o.result).clone(),
         })
     }
 
     /// 结果是 `result`、两边扩展前都是 `input`，扩展是 (`l`, `r`)
-    fn fits(&self, ssa: &SsaCfg<'_>, result: &Type<'_>, input: &Type<'_>, l: Ext, r: Ext) -> bool {
+    fn fits(&self, ssa: &StaticSingleAssignment<'_>, result: Ty, input: Ty, l: Ext, r: Ext) -> bool {
         self.result == *result && self.lhs.0 == l && self.rhs.0 == r && ssa.value(self.lhs.1).ty() == input && ssa.value(self.rhs.1).ty() == input
     }
 
     /// 累加器由另一条只有这一个使用者、kind 与掩码情形相同的外积定义时给出它
-    fn previous(&self, ssa: &SsaCfg<'_>) -> Option<Self> {
+    fn previous(&self, ssa: &StaticSingleAssignment<'_>) -> Option<Self> {
         let acc = self.acc?;
         let prev = ssa.value(acc).defining_op()?;
         ssa.op(prev).get::<arm::SmeOuterProductOp>()?;
@@ -163,7 +164,7 @@ impl Part {
 }
 
 /// 各维都可伸缩的向量类型（`vector<[4]x[4]xf32>` 一类）
-fn scalable(dims: &[i64], elem: Type<'static>) -> Type<'static> {
+fn scalable(dims: &[i64], elem: Ty) -> Ty {
     Type::vector(dims, &[true, true][..dims.len()], elem)
 }
 
@@ -177,11 +178,11 @@ impl<'a> Rule<'a> for Fuse2Way {
         let ssa = rw.ssa();
         let Some(op2) = Part::of(ssa, op) else { return false };
         let Some(op1) = op2.previous(ssa) else { return false };
-        let both = |res: &Type<'_>, input: &Type<'_>, e: Ext| op1.fits(ssa, res, input, e, e) && op2.fits(ssa, res, input, e, e);
-        let (f32_tile, i32_tile) = (scalable(&[4, 4], Type::Float(FloatKind::F32)), scalable(&[4, 4], Type::int(32)));
-        let i16_vec = scalable(&[4], Type::int(16));
-        let ok = both(&f32_tile, &scalable(&[4], Type::Float(FloatKind::F16)), Ext::F)
-            || both(&f32_tile, &scalable(&[4], Type::Float(FloatKind::BF16)), Ext::F)
+        let both = |res: Ty, input: Ty, e: Ext| op1.fits(ssa, res, input, e, e) && op2.fits(ssa, res, input, e, e);
+        let (f32_tile, i32_tile) = (scalable(&[4, 4], Ty::F32), scalable(&[4, 4], Ty::I32));
+        let i16_vec = scalable(&[4], Ty::I16);
+        let ok = both(&f32_tile, &scalable(&[4], Ty::F16), Ext::F)
+            || both(&f32_tile, &scalable(&[4], Ty::BF16), Ext::F)
             || both(&i32_tile, &i16_vec, Ext::SI)
             || both(&i32_tile, &i16_vec, Ext::UI);
         if !ok {
@@ -195,12 +196,12 @@ impl<'a> Rule<'a> for Fuse2Way {
         };
         let (acc, result) = (op1.acc, op2.result.clone());
         let n = match (op2.lhs.0, op2.sub) {
-            (Ext::F, false) => rw.create(&arm::SmeFmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            (Ext::SI, false) => rw.create(&arm::SmeSmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            (Ext::UI, false) => rw.create(&arm::SmeUmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            (Ext::F, true) => rw.create(&arm::SmeFmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            (Ext::SI, true) => rw.create(&arm::SmeSmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            (Ext::UI, true) => rw.create(&arm::SmeUmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::F, false) => rw.create(&arm::SmeFmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::SI, false) => rw.create(&arm::SmeSmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::UI, false) => rw.create(&arm::SmeUmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::F, true) => rw.create(&arm::SmeFmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::SI, true) => rw.create(&arm::SmeSmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::UI, true) => rw.create(&arm::SmeUmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
         };
         let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
@@ -221,10 +222,10 @@ impl<'a> Rule<'a> for Fuse4Way {
         let Some(op2) = op3.previous(ssa) else { return false };
         let Some(op1) = op2.previous(ssa) else { return false };
         let chain = [&op1, &op2, &op3, &op4];
-        let all = |res: &Type<'_>, input: &Type<'_>, l: Ext, r: Ext| chain.iter().all(|p| p.fits(ssa, res, input, l, r));
+        let all = |res: Ty, input: Ty, l: Ext, r: Ext| chain.iter().all(|p| p.fits(ssa, res, input, l, r));
         let ints = [(Ext::SI, Ext::SI), (Ext::UI, Ext::UI), (Ext::SI, Ext::UI), (Ext::UI, Ext::SI)];
-        let (i32_tile, i8_vec) = (scalable(&[4, 4], Type::int(32)), scalable(&[4], Type::int(8)));
-        let (i64_tile, i16_vec) = (scalable(&[2, 2], Type::int(64)), scalable(&[2], Type::int(16)));
+        let (i32_tile, i8_vec) = (scalable(&[4, 4], Ty::I32), scalable(&[4], Ty::I8));
+        let (i64_tile, i16_vec) = (scalable(&[2, 2], Ty::I64), scalable(&[2], Ty::I16));
         let ok = ints.iter().any(|&(l, r)| all(&i32_tile, &i8_vec, l, r) || all(&i64_tile, &i16_vec, l, r));
         if !ok {
             return false;
@@ -244,14 +245,14 @@ impl<'a> Rule<'a> for Fuse4Way {
         };
         let (acc, result) = (op1.acc, op4.result.clone());
         let n = match (ext, op4.sub) {
-            ((Ext::SI, Ext::SI), false) => rw.create(&arm::SmeSmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            ((Ext::UI, Ext::UI), false) => rw.create(&arm::SmeUmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            ((Ext::SI, Ext::UI), false) => rw.create(&arm::SmeSumopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            ((Ext::UI, Ext::SI), false) => rw.create(&arm::SmeUsmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            ((Ext::SI, Ext::SI), true) => rw.create(&arm::SmeSmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            ((Ext::UI, Ext::UI), true) => rw.create(&arm::SmeUmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            ((Ext::SI, Ext::UI), true) => rw.create(&arm::SmeSumops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
-            ((Ext::UI, Ext::SI), true) => rw.create(&arm::SmeUsmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::SI, Ext::SI), false) => rw.create(&arm::SmeSmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::UI, Ext::UI), false) => rw.create(&arm::SmeUmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::SI, Ext::UI), false) => rw.create(&arm::SmeSumopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::UI, Ext::SI), false) => rw.create(&arm::SmeUsmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::SI, Ext::SI), true) => rw.create(&arm::SmeSmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::UI, Ext::UI), true) => rw.create(&arm::SmeUmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::SI, Ext::UI), true) => rw.create(&arm::SmeSumops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::UI, Ext::SI), true) => rw.create(&arm::SmeUsmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, op),
             _ => return false,
         };
         let v = rw.ssa().op(n).result(0);
@@ -268,16 +269,16 @@ impl<'a> Rule<'a> for SwapExtract {
     const BENEFIT: u16 = 1024;
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Ok(v) = VectorType::try_from(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        let Ok(v) = Shaped::vector(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
         if v.scalable_dims().iter().filter(|&&s| s).count() != 1 {
             return false;
         }
         let Some((ext, src)) = Ext::of(rw.ssa(), r.source) else { return false };
         let elem = rw.ssa().value(src).ty().element_type().clone().into_static();
-        let result_ty = rw.ssa().interners().legacy_ty(&with_elem(rw.ssa().interners().legacy_type(r.result), &elem));
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&with_elem(rw.ssa().cfg().interners().legacy_type(r.result), &elem));
         let n = rw.create(&vector::ExtractOp { source: src, result: result_ty, ..r.clone() }, op);
         let x = rw.ssa().op(n).result(0);
-        let e = ext.create(rw, x, rw.ssa().interners().legacy_type(r.result).clone(), op);
+        let e = ext.create(rw, x, rw.ssa().cfg().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[e]);
         true
     }
@@ -293,10 +294,10 @@ impl<'a> Rule<'a> for SwapScalableExtract {
     fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((ext, src)) = Ext::of(rw.ssa(), r.source) else { return false };
         let elem = rw.ssa().value(src).ty().element_type().clone().into_static();
-        let result_ty = rw.ssa().interners().legacy_ty(&with_elem(rw.ssa().interners().legacy_type(r.result), &elem));
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&with_elem(rw.ssa().cfg().interners().legacy_type(r.result), &elem));
         let n = rw.create(&vector::ScalableExtractOp { source: src, result: result_ty, ..r.clone() }, op);
         let x = rw.ssa().op(n).result(0);
-        let e = ext.create(rw, x, rw.ssa().interners().legacy_type(r.result).clone(), op);
+        let e = ext.create(rw, x, rw.ssa().cfg().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[e]);
         true
     }

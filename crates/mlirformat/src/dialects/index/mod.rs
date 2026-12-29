@@ -6,7 +6,12 @@ use mlircontext::{AttrData, StaticSingleAssignment, Ty, ValueId};
 use crate::mlir;
 #[allow(unused_imports)]
 use crate::traits::IndexCastPair;
-#[mlir::dialect("index")]
+#[mlir::dialect(
+    "index",
+    attrs(
+        IndexCmpPredicate
+    )
+)]
 pub struct IndexDialect;
 
 impl IndexDialect {
@@ -45,8 +50,11 @@ impl IndexDialect {
 }
 
 /// `index.cmp` 的谓词（`#index<cmp_predicate slt>`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
-#[cases(dialect = "index<cmp_predicate")]
+#[mlir::attr(
+    "index.cmp_predicate",
+    format = "$value"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
 pub enum IndexCmpPredicate {
     eq = 0,

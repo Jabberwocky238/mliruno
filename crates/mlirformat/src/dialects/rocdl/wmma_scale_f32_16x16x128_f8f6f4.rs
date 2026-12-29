@@ -9,31 +9,31 @@ use mlircontext::Attr;
 )]
 pub struct WmmaScaleF3216x16x128F8f6f4Op {
     #[name = "fmtA"]
-    #[attr(dialect = "rocdl<matrix_format", default = "fp8_e4m3")]
-    pub fmt_a: Option<Attr>,
+    #[attr(default = "fp8_e4m3")]
+    pub fmt_a: Option<MatrixFormat>,
     pub a: ValueId,
     #[name = "fmtB"]
-    #[attr(dialect = "rocdl<matrix_format", default = "fp8_e4m3")]
-    pub fmt_b: Option<Attr>,
+    #[attr(default = "fp8_e4m3")]
+    pub fmt_b: Option<MatrixFormat>,
     pub b: ValueId,
     #[name = "modC"]
-    #[attr(dialect = "rocdl<wmma_c_modifier", default = "none")]
-    pub mod_c: Option<Attr>,
+    #[attr(default = "none")]
+    pub mod_c: Option<WMMACModifier>,
     pub c: ValueId,
     #[name = "scaleAType"]
-    #[attr(dialect = "rocdl<wmma_matrix_scale", default = "row0")]
-    pub scale_a_type: Option<Attr>,
+    #[attr(default = "row0")]
+    pub scale_a_type: Option<WMMAMatrixScale>,
     #[name = "fmtScaleA"]
-    #[attr(dialect = "rocdl<wmma_matrix_scale_format", default = "e8")]
-    pub fmt_scale_a: Option<Attr>,
+    #[attr(default = "e8")]
+    pub fmt_scale_a: Option<WMMAMatrixScaleFormat>,
     #[name = "scaleA"]
     pub scale_a: ValueId,
     #[name = "scaleBType"]
-    #[attr(dialect = "rocdl<wmma_matrix_scale", default = "row0")]
-    pub scale_b_type: Option<Attr>,
+    #[attr(default = "row0")]
+    pub scale_b_type: Option<WMMAMatrixScale>,
     #[name = "fmtScaleB"]
-    #[attr(dialect = "rocdl<wmma_matrix_scale_format", default = "e8")]
-    pub fmt_scale_b: Option<Attr>,
+    #[attr(default = "e8")]
+    pub fmt_scale_b: Option<WMMAMatrixScaleFormat>,
     #[name = "scaleB"]
     pub scale_b: ValueId,
     #[name = "reuseA"]

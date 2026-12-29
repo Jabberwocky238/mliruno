@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId, RegionId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use moremath::DomTree;
 
@@ -20,7 +20,7 @@ pub(crate) struct RegionDom {
 }
 
 impl RegionDom {
-    pub(crate) fn new(ssa: &SsaCfg<'_>, region: RegionId) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Self {
         let blocks = ssa.region(region).blocks().to_vec();
         let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
         let succs: Vec<Vec<usize>> = blocks
@@ -39,7 +39,7 @@ impl RegionDom {
 
     /// op `a` 严格支配 op `b`（`b` 在嵌套 region 里时先提到本 region 的祖先 op）。支配树用建时的快照，块内次序看现在的 IR
     #[cfg_attr(not(feature = "dialect-aarch64"), allow(dead_code))]
-    pub(crate) fn op_properly_dominates(&self, ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
+    pub(crate) fn op_properly_dominates(&self, ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
         if a == b {
             return false;
         }

@@ -6,9 +6,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Context, Ty, TypeTrait, AttrTrait};
 
 use crate::{Body, Const, Constraint, Printer};
+use crate::dialects::transform::{AffineMapParamType, AnyOpType, AnyParamType, AnyValueType, NormalizedOpType, OperationType, ParamOperand, ParamType, TypeParamType};
 
 /// 整数数组（`array<i64: ..>` 或 `[1, 2]`）
 fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
@@ -115,19 +116,19 @@ impl Constraint<(&Attr, &bool, &bool, &bool, &bool, Option<Ty>)> for MatchStruct
 
 /// 是否句柄类型（`TransformHandleTypeInterface`：`!transform.any_op` / `!transform.op<..>` / `!transform.normalized_op`）
 fn is_handle(ctx: &Context, t: Ty) -> bool {
-    matches!(Body::name_ty(ctx, t), Some("transform.any_op" | "transform.op" | "transform.normalized_op"))
+    AnyOpType::of(t, ctx).is_some() || OperationType::of(t, ctx).is_some() || NormalizedOpType::of(t, ctx).is_some()
 }
 
 /// transform 接口类别（句柄 / 参数 / 值句柄）
 fn interface(ctx: &Context, t: Ty) -> u8 {
-    match ctx.ty_data(t) {
-        TypeData::Extended { name, .. } => match ctx.sym_str(*name) {
-            "transform.any_op" | "transform.op" | "transform.normalized_op" => 1,
-            "transform.any_param" | "transform.param" | "transform.affine_map" | "transform.type" => 2,
-            "transform.any_value" => 3,
-            _ => 0,
-        },
-        _ => 0,
+    if is_handle(ctx, t) {
+        1
+    } else if AnyParamType::of(t, ctx).is_some() || ParamType::of(t, ctx).is_some() || AffineMapParamType::of(t, ctx).is_some() || TypeParamType::of(t, ctx).is_some() {
+        2
+    } else if AnyValueType::of(t, ctx).is_some() {
+        3
+    } else {
+        0
     }
 }
 
@@ -476,18 +477,16 @@ pub struct NumAssociations;
 
 impl Constraint<(Ty,)> for NumAssociations {
     fn check(ctx: &Context, (num,): (Ty,)) -> Result<(), String> {
-        match Body::name_ty(ctx, num) {
-            Some("transform.param") => {
-                let inner = Body::text_ty(ctx, num).unwrap_or_default().trim().trim_start_matches('<').trim_end_matches('>').trim();
-                if inner != "i64" {
-                    return Err(format!("expected the type of the parameter attribute ('i64') to match the parameter type ('{inner}')"));
-                }
-                Ok(())
-            }
-            Some("transform.affine_map") => Err(String::from("expected affine map attribute, got 0 : i64")),
-            Some("transform.type") => Err(String::from("expected type attribute, got 0 : i64")),
-            _ => Ok(()),
+        if let Some(p) = ParamType::of(num, ctx).filter(|p| p.ty != Ty::I64) {
+            return Err(format!("expected the type of the parameter attribute ('i64') to match the parameter type ('{}')", Printer::type_text(ctx, p.ty)));
         }
+        if AffineMapParamType::of(num, ctx).is_some() {
+            return Err(String::from("expected affine map attribute, got 0 : i64"));
+        }
+        if TypeParamType::of(num, ctx).is_some() {
+            return Err(String::from("expected type attribute, got 0 : i64"));
+        }
+        Ok(())
     }
 }
 
@@ -499,21 +498,21 @@ impl Constraint<(&Option<Attr>, &[Ty])> for ApplyRegisteredPass {
     fn check(ctx: &Context, (options, dynamic): (&Option<Attr>, &[Ty])) -> Result<(), String> {
         let n = dynamic.len();
         let mut used = alloc::vec![false; n];
-        let t = options.map(|a| Printer::attr_text(ctx, a)).unwrap_or_default();
-        let mut at = 0;
-        while let Some(i) = t[at..].find("#transform.param_operand") {
-            let i = at + i;
-            let rest = &t[i..];
-            let idx = rest.find("index").and_then(|k| rest[k..].split('=').nth(1)).and_then(|v| v.trim().split(|c: char| !c.is_ascii_digit() && c != '-').next()).and_then(|v| v.parse::<i64>().ok());
-            if let Some(k) = idx {
-                if k < 0 || k as usize >= n {
-                    return Err(format!("dynamic option index {k} is out of bounds for the number of dynamic options: {n}"));
-                }
-                if core::mem::replace(&mut used[k as usize], true) {
-                    return Err(format!("dynamic option index {k} is already used in options"));
-                }
+        let mut left: Vec<Attr> = options.iter().copied().collect();
+        while let Some(a) = left.pop() {
+            match ctx.attr_data(a) {
+                // 先看靠前的
+                AttrData::Array(xs) => left.extend(xs.iter().rev()),
+                AttrData::Dict(xs) => left.extend(xs.iter().rev().map(|x| x.1)),
+                _ => {}
             }
-            at = i + 1;
+            let Some(k) = ParamOperand::of(a, ctx).and_then(|p| ctx.attr_data(p.index).as_i64()) else { continue };
+            if k < 0 || k as usize >= n {
+                return Err(format!("dynamic option index {k} is out of bounds for the number of dynamic options: {n}"));
+            }
+            if core::mem::replace(&mut used[k as usize], true) {
+                return Err(format!("dynamic option index {k} is already used in options"));
+            }
         }
         if used.iter().any(|u| !u) {
             return Err(String::from("a param operand does not have a corresponding param_operand attr in the options dict"));
@@ -524,7 +523,7 @@ impl Constraint<(&Option<Attr>, &[Ty])> for ApplyRegisteredPass {
 
 /// `!transform.op<"名字">` 是否就是这个 op 名（上游 `Transform_ConcreteOpType<名字>`）
 fn concrete(ctx: &Context, ty: Ty, name: &str) -> bool {
-    Body::of_ty(ctx, ty, "transform.op").is_some_and(|b| b.trim().trim_start_matches('<').trim_end_matches('>').trim().trim_matches('"') == name)
+    OperationType::of(ty, ctx).is_some_and(|o| o.name == name)
 }
 
 /// ODS `Transform_ConcreteOpType<"linalg.pack">`

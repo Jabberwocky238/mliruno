@@ -1,6 +1,5 @@
+use crate::dialects::arith::FastMathFlags;
 use super::*;
-
-use mlircontext::Attr;
 
 #[mlir::op(
     "complex.re",
@@ -9,8 +8,8 @@ use mlircontext::Attr;
 )]
 pub struct ReOp {
     pub complex: ValueId,
-    #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath: Option<FastMathFlags>,
     #[dtype(map(complex, part_type))]
     pub real: Ty,
 }

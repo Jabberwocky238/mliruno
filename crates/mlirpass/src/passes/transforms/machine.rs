@@ -5,25 +5,26 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId};
 use crate::analysis::{overlaps, Accesses, LiveBytes, Slots, SpAddrs};
 use crate::behaviors::{same_kind, Roles};
 use unoalloc::RegClass;
-use mlirformat::{AccessKind, AccessSize, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{AccessKind, AccessSize};
 
 /// 分配后的块内复制传播（同 LLVM `MachineCopyPropagation`）：拷贝 `b ← a` 之后、`a` 与 `b` 的寄存器都没被改写前，
 /// `plain` 认可的 op（operand 寄存器可任意换）读 `b` 的改读 `a`；拷贝没人用了就删。调用之后全部作废
 /// （调用者保存的寄存器被破坏）。`reg`：值的物理寄存器；编号为 `sp` 的寄存器（sp / 零寄存器）不碰
 pub(super) fn copy_prop(
-    ssa: &mut SsaCfg<'_>,
+    ssa: &mut StaticSingleAssignment<'_>,
     region: RegionId,
     roles: &Roles,
-    reg: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
-    plain: impl Fn(&SsaCfg<'_>, OpId) -> bool,
+    reg: impl Fn(Ty) -> Option<(RegClass, u8)>,
+    plain: impl Fn(&StaticSingleAssignment<'_>, OpId) -> bool,
     sp: u8,
     saved: impl Fn((RegClass, u8)) -> bool,
 ) {
-    let phys = |ssa: &SsaCfg<'_>, v: ValueId| reg(ssa.value(v).ty());
+    let phys = |ssa: &StaticSingleAssignment<'_>, v: ValueId| reg(ssa.value(v).ty());
     let blocks = ssa.region(region).blocks().to_vec();
     let mut copies: Vec<OpId> = Vec::new();
     for b in blocks {
@@ -103,7 +104,7 @@ pub(super) fn copy_prop(
             if ops[j + 1..i].iter().any(|&x| ssa.op(x).exists() && touches(x)) {
                 continue;
             }
-            let ty = ssa.value(dst).ty_id();
+            let ty = ssa.value(dst).ty();
             ssa.value_mut(src).set_ty(ty);
             ssa.value_mut(dst).replace_all_uses(src);
             ssa.op_mut(c).erase();
@@ -117,11 +118,11 @@ pub(super) fn copy_prop(
 /// 拷完就溢出，存栈改读源寄存器后，目标寄存器下一次写在后继块里，块内看不到，每次调用白搬两条，cg-r21 共 7.4M）。
 /// `at` 所在块里之后的读都是 SSA 使用，由调用方另看
 fn dead_at_end(
-    ssa: &SsaCfg<'_>,
+    ssa: &StaticSingleAssignment<'_>,
     roles: &Roles,
     at: OpId,
     r: (RegClass, u8),
-    phys: &impl Fn(&SsaCfg<'_>, ValueId) -> Option<(RegClass, u8)>,
+    phys: &impl Fn(&StaticSingleAssignment<'_>, ValueId) -> Option<(RegClass, u8)>,
     saved: &impl Fn((RegClass, u8)) -> bool,
 ) -> bool {
     let mut next = ssa.op(at).next();
@@ -184,16 +185,16 @@ fn dead_at_end(
 pub(super) const OUTGOING_ARGS: &str = "outgoing_args";
 
 /// 删掉 [`OUTGOING_ARGS`]：看栈槽的几步都跑完之后
-pub(super) fn drop_outgoing_args(ssa: &mut SsaCfg<'_>, region: RegionId) {
+pub(super) fn drop_outgoing_args(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
     if let Some(f) = ssa.region(region).parent() {
         ssa.op_mut(f).edit_attrs(|o, itn| o.remove_attr(itn, OUTGOING_ARGS));
     }
 }
 
 /// 分配器挂在函数上的 [`OUTGOING_ARGS`]：（出参区的字节数，保存区的起点）
-fn outgoing_args(ssa: &SsaCfg<'_>, region: RegionId) -> Option<(i64, i64)> {
+fn outgoing_args(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Option<(i64, i64)> {
     let f = ssa.region(region).parent()?;
-    match ssa.op(f).data().attr(ssa.interners(), OUTGOING_ARGS)?.ints()?[..] {
+    match ssa.op(f).data().attr(ssa.cfg().interners(), OUTGOING_ARGS)?.ints()?[..] {
         [a, b] => Some((a, b)),
         _ => None,
     }
@@ -208,11 +209,11 @@ fn outgoing_args(ssa: &SsaCfg<'_>, region: RegionId) -> Option<(i64, i64)> {
 /// （1 / 2 / 4 / 8，16），`w` 为（4，8）；`q` 与 `x` 为 `None`。一个槽的写全是全宽写窄值（溢出一律写满槽，见 `Isa::spill`）时，
 /// 槽的高位一定是 0：窄着读出来的值按全宽存回也是原样（循环里读回 `ldr d` / `ldr w`、回边上存回 `str q` / `str x`）
 pub(super) fn redundant_slot_stores(
-    ssa: &mut SsaCfg<'_>,
+    ssa: &mut StaticSingleAssignment<'_>,
     region: RegionId,
     roles: &Roles,
     accesses: &Accesses,
-    narrow: impl Fn(&Type<'_>) -> Option<(u64, u64)>,
+    narrow: impl Fn(Ty) -> Option<(u64, u64)>,
 ) {
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
@@ -239,7 +240,7 @@ pub(super) fn redundant_slot_stores(
     // 读 `k` 所在的高位为 0 的槽的全宽字节数
     let zero_upper = |k: &(ValueId, i64, u64)| wide.iter().find(|w| w.0 == k.0 && w.1 == k.1).map(|w| w.2);
     // 一个块从入口状态走到出口；`dead` 收集多余的写
-    let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut st: Slots, dead: &mut Vec<OpId>| -> Slots {
+    let walk = |ssa: &StaticSingleAssignment<'_>, b: BlockId, mut st: Slots, dead: &mut Vec<OpId>| -> Slots {
         for o in ssa.block(b).ops() {
             if roles.is_call(ssa, o) {
                 st.clear();
@@ -322,16 +323,16 @@ pub(super) fn redundant_slot_stores(
 /// ldr x22, [sp, #0x38]`，cg-r23 每条 2.15M）。只沿本块与唯一前驱链往下传，之前那个值一定支配这里。
 /// 只看以 `is_sp` 为真的值为基址的定长读写；读写宽度与寄存器种类须一致
 pub(super) fn redundant_slot_loads(
-    ssa: &mut SsaCfg<'_>,
+    ssa: &mut StaticSingleAssignment<'_>,
     region: RegionId,
     roles: &Roles,
     accesses: &Accesses,
-    phys: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
+    phys: impl Fn(Ty) -> Option<(RegClass, u8)>,
     scratch: &[(RegClass, u8)],
-    plain: impl Fn(&SsaCfg<'_>, OpId) -> bool,
+    plain: impl Fn(&StaticSingleAssignment<'_>, OpId) -> bool,
     saved: impl Fn((RegClass, u8)) -> bool,
 ) {
-    let physv = |ssa: &SsaCfg<'_>, v: ValueId| phys(ssa.value(v).ty());
+    let physv = |ssa: &StaticSingleAssignment<'_>, v: ValueId| phys(ssa.value(v).ty());
     let blocks = ssa.region(region).blocks().to_vec();
     let addrs = SpAddrs::new(ssa, roles, accesses, outgoing_args(ssa, region));
     // 各块出口状态：（槽，此刻装着槽内容、寄存器还没被改写的值）
@@ -433,7 +434,7 @@ enum SlotUse {
 /// 后向活跃性：块出口活跃 = 各后继入口之并；读 `[sp, #k]` 使这段字节活跃，写把它覆盖的活跃段作废，写的时候与任何活跃段都不重叠
 /// 则是死写。调用（被调者可读栈上实参区）、访存不明的 op、没有后继又不是返回的终结符（`brk`、尾调用）处一切都活跃；
 /// 返回处什么都不活跃。只看以 `is_sp` 为真的值为基址的定长读写：溢出槽的地址从不外泄，别的指针读不到它
-pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &Roles, accesses: &Accesses) {
+pub(super) fn dead_slot_stores(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, roles: &Roles, accesses: &Accesses) {
     // 访存用到的 sp 只能有一个值（同一处内存经两个 sp 值、不同偏移访问时按值比对不上），一个都没有就没有栈槽。
     // 终结符不算（x86 的 `ret` 读尾声 `lea rsp, [rsp + n]` 之后那个 sp 上的返回地址；走查里终结符本来就单独处理：
     // 返回处什么都不活跃）。原来它让 x86 上这一步整个放弃，div32_const 入口把常数存进槽的死写都留着
@@ -459,7 +460,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     // （帧对象地址算出来当实参传走）才算，那时经别的基址的读也可能读到帧对象
     let addrs = SpAddrs::new(ssa, roles, accesses, outgoing);
     let leaks = addrs.leaks;
-    let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, i64), bool)> {
+    let slot_of = |ssa: &StaticSingleAssignment<'_>, o: OpId| -> Option<((ValueId, i64, i64), bool)> {
         let ((base, off, n), read) = addrs.access(ssa, o)?;
         // 地址外泄了的（帧对象）：写不当死写删
         let escaped = accesses.get(o)?.iter().any(|a| a.addr.is_some_and(|p| addrs.escaped.contains(&p)));
@@ -544,7 +545,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         Some(live)
     };
     // 块出口状态：后继入口之并；没有后继的块按终结符给
-    let exit_of = |ssa: &SsaCfg<'_>, i: usize, ins: &[Option<Live>]| -> Option<Live> {
+    let exit_of = |ssa: &StaticSingleAssignment<'_>, i: usize, ins: &[Option<Live>]| -> Option<Live> {
         let b = blocks[i];
         if succs[i].is_empty() {
             let t = ssa.block(b).ops().last();
@@ -622,12 +623,12 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
-        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).region(0);
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
         if let Some(v) = outgoing {
-            let a = mlircontext::NamedAttr { name: super::OUTGOING_ARGS.into(), value: Some(mlircontext::Attribute::dense_array(64, &v)) };
+            let a = NamedAttr { name: super::OUTGOING_ARGS.into(), value: Some(Attribute::dense_array(64, &v)) };
             ssa.op_mut(f).edit_attrs(|o, itn| o.set_attr(itn, a));
         }
         PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();

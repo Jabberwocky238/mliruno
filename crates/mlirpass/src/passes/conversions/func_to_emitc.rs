@@ -13,9 +13,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Extended, FunctionType, NamedAttr, OpId, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, ValueId};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, emitc, func};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Build;
 use super::emitc_lower::{EmitcTypes, emitc_type};
@@ -59,7 +59,7 @@ impl Pass for FuncToEmitC {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let old_casts: mlircontext::IdSet<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<UnrealizedConversionCast>()).collect();
         let mut b = Build::new(ssa, cx.dialects());
         let funcs: Vec<OpId> = b.ssa.op(op).preorder().filter(|&o| b.ssa.op(o).is::<func::FuncOp>()).collect();
@@ -124,8 +124,8 @@ impl FuncToEmitC {
         let n = b.op(
             &emitc::FuncOp {
                 sym_name: f.sym_name.clone(),
-                function_type: Type::Function(Box::new(FunctionType { inputs: inputs.clone(), results: result.into_iter().collect() })),
-                specifiers: specifier.map(|s| Attribute::Array(vec![Attribute::Str { lit: Str::from(s), ty: None }])),
+                function_type: TypeData::Function(Box::new(FunctionType { inputs: inputs.clone(), results: result.into_iter().collect() })),
+                specifiers: specifier.map(|s| AttrData::Array(vec![AttrData::Str { lit: Str::from(s), ty: None }])),
                 arg_attrs: f.arg_attrs.clone(),
                 res_attrs: f.res_attrs.clone(),
                 sym_visibility: f.sym_visibility.clone(),
@@ -161,14 +161,14 @@ impl FuncToEmitC {
             1 => Some(vals[0]),
             _ => {
                 let Some(st) = multi_return_type(b, module, op, &tys) else { return };
-                let result_ty = b.ssa.interners().legacy_ty(&lvalue(&st));
+                let result_ty = b.ssa.cfg().interners().legacy_ty(&lvalue(&st));
                 let var = b.value(&emitc::VariableOp { value: opaque_attr(""), result: result_ty, ..Default::default() }, at);
                 for (i, (v, t)) in vals.iter().zip(&tys).enumerate() {
-                    let result_ty = b.ssa.interners().legacy_ty(&lvalue(t));
+                    let result_ty = b.ssa.cfg().interners().legacy_ty(&lvalue(t));
                     let m = b.value(&emitc::MemberOp { member: format!("field{i}"), operand: var, result: result_ty, ..Default::default() }, at);
                     b.op(&emitc::AssignOp { var: m, value: *v, ..Default::default() }, at);
                 }
-                Some(b.value(&emitc::LoadOp { operand: var, result: b.ssa.interners().legacy_ty(&st), ..Default::default() }, at))
+                Some(b.value(&emitc::LoadOp { operand: var, result: b.ssa.cfg().interners().legacy_ty(&st), ..Default::default() }, at))
             }
         };
         b.op(&emitc::ReturnOp { operand, ..Default::default() }, at);
@@ -180,7 +180,7 @@ impl FuncToEmitC {
         if c.results.len() > 1 && self.lower_to_cpp {
             return;
         }
-        let Some(results) = c.results.iter().map(|t| self.types.convert(b.ssa.interners().legacy_type(*t))).collect::<Option<Vec<_>>>() else { return };
+        let Some(results) = c.results.iter().map(|t| self.types.convert(b.ssa.cfg().interners().legacy_type(*t))).collect::<Option<Vec<_>>>() else { return };
         if results.iter().any(is_array) {
             return;
         }
@@ -196,23 +196,23 @@ impl FuncToEmitC {
         }
         let olds: Vec<ValueId> = b.ssa.op(op).results().to_vec();
         let news: Vec<Option<ValueId>> = if results.len() <= 1 {
-            let result_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+            let result_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect();
             let n = b.op(&emitc::CallOp { callee: c.callee.clone(), operands, arg_attrs: c.arg_attrs.clone(), res_attrs: c.res_attrs.clone(), result: result_ty, attrs, ..Default::default() }, at);
             b.ssa.op(n).results().iter().map(|&v| Some(v)).collect()
         } else {
             let Some(st) = multi_return_type(b, module, op, &results) else { return };
-            let result_ty: Vec<Ty> = (&vec![st]).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+            let result_ty: Vec<Ty> = (&vec![st]).iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect();
             let s = b.value(&emitc::CallOp { callee: c.callee.clone(), operands, result: result_ty, ..Default::default() }, at);
             let mut out = Vec::with_capacity(olds.len());
             for (i, (&o, t)) in olds.iter().zip(&results).enumerate() {
-                out.push(b.ssa.value(o).has_uses().then(|| b.value(&emitc::MemberOp { member: format!("field{i}"), operand: s, result: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)));
+                out.push(b.ssa.value(o).has_uses().then(|| b.value(&emitc::MemberOp { member: format!("field{i}"), operand: s, result: b.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at)));
             }
             out
         };
         for (o, n) in olds.into_iter().zip(news) {
             let Some(n) = n else { continue };
             let old_ty = b.ty(o);
-            let h_outputs = vec![b.ssa.interners().legacy_ty(&old_ty)];
+            let h_outputs = vec![b.ssa.cfg().interners().legacy_ty(&old_ty)];
             let back = if b.ty(n) == old_ty { n } else { b.value(&UnrealizedConversionCast { inputs: vec![n], outputs: h_outputs, ..Default::default() }, at) };
             b.ssa.value_mut(o).replace_all_uses(back);
         }
@@ -220,23 +220,23 @@ impl FuncToEmitC {
     }
 }
 
-fn is_array(t: &Type<'_>) -> bool {
+fn is_array(t: Ty) -> bool {
     t.extended().is_some_and(|e| &*e.name == "emitc.array")
 }
 
 /// `#emitc.opaque<"s">`
-fn opaque_attr(s: &str) -> Attribute<'static> {
-    Attribute::Extended { ext: Box::new(Extended { name: Str::from("emitc.opaque"), body: Some(Str::from(format!("<\"{s}\">"))), params: Vec::new() }), ty: None }
+fn opaque_attr(s: &str) -> Attr {
+    AttrData::Extended { ext: Box::new(Extended { name: Str::from("emitc.opaque"), body: Some(Str::from(format!("<\"{s}\">"))), params: Vec::new() }), ty: None }
 }
 
 /// `!emitc.lvalue<t>`
-fn lvalue(t: &Type<'static>) -> Type<'static> {
+fn lvalue(t: Ty) -> Ty {
     emitc_type("lvalue", Some(format!("<{t}>")))
 }
 
 /// 上游 `getOrCreateMultiReturnType`：`!emitc.opaque<"struct return_<类型..>">`；模块里没有这个结构体就建在 `op`
 /// 所在的模块顶层 op 之前。同名的不是字段对得上的结构体时为 `None`
-fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Type<'static>]) -> Option<Type<'static>> {
+fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Ty]) -> Option<Ty> {
     let mut name = String::from("return");
     for t in types {
         let s: String = format!("{t}").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
@@ -252,7 +252,7 @@ fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Typ
         top = p;
     }
     let existing = b.ssa.block(body).ops().find(|&o| {
-        b.ssa.op(o).get::<emitc::ClassOp>().is_some_and(|c| matches!(&c.sym_name, Attribute::Str { lit, .. } if **lit == *name))
+        b.ssa.op(o).get::<emitc::ClassOp>().is_some_and(|c| matches!(&c.sym_name, AttrData::Str { lit, .. } if **lit == *name))
     });
     if let Some(c) = existing {
         let cls = b.ssa.op(c).get::<emitc::ClassOp>()?;
@@ -268,7 +268,7 @@ fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Typ
             return None;
         }
     } else {
-        let c = b.op(&emitc::ClassOp { sym_name: Attribute::Str { lit: Str::from(name.clone()), ty: None }, class_type: Some(emitc::ClassType::Struct), ..Default::default() }, At::Before(top));
+        let c = b.op(&emitc::ClassOp { sym_name: AttrData::Str { lit: Str::from(name.clone()), ty: None }, class_type: Some(emitc::ClassType::Struct), ..Default::default() }, At::Before(top));
         let r = b.ssa.op(c).region(0);
         let blk = b.ssa.region_mut(r).add_block();
         for (i, t) in types.iter().enumerate() {

@@ -14,9 +14,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, Const, IdSet, OpId, Scalar, Traits, Type, ValueId};
+use mlircontext::{Attr, AttrData, IdSet, OpId, Traits, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const, Scalar};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::analysis::{IntRanges, Reach};
@@ -25,17 +26,17 @@ use crate::behaviors::MemEffects;
 use crate::{Behaviors, Pass, PassCx, PassError, RegionSimplify, Rewriter, RuleTable};
 
 /// 可达性 + 范围
-fn analyze(b: &Behaviors, table: &IntRangeTable, cx: PassCx<'_>, ssa: &SsaCfg<'_>, root: OpId) -> IntRanges {
+fn analyze(b: &Behaviors, table: &IntRangeTable, cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, root: OpId) -> IntRanges {
     let reach = Reach::solve(cx.ctx(), &Behaviors::upstream(), ssa, root);
     IntRanges::solve(b, table, ssa, root, Some(&reach.live))
 }
 
-fn int_like(t: &Type<'_>) -> bool {
-    matches!(t.element_type(), Type::Integer { .. } | Type::Index)
+fn int_like(t: Ty) -> bool {
+    matches!(t.element_type(), TypeData::Integer { .. } | Ty::INDEX)
 }
 
 /// 范围只有一个值时它的值
-fn known_constant(ranges: &IntRanges, ssa: &SsaCfg<'_>, v: ValueId) -> Option<ApInt> {
+fn known_constant(ranges: &IntRanges, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ApInt> {
     let t = ssa.value(v).ty();
     if !int_like(t) || !ssa.value(v).has_uses() {
         return None;
@@ -72,7 +73,7 @@ impl Pass for IntRangeOptimizations {
         "int-range-optimizations"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
@@ -98,7 +99,7 @@ impl Pass for IntRangeOptimizations {
 fn replace_with_constant(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, v: ValueId, at: At) -> bool {
     let Some(c) = known_constant(ranges, rw.ssa(), v) else { return false };
     let ssa = rw.ssa();
-    let ty_id = ssa.value(v).ty_id();
+    let ty_id = ssa.value(v).ty();
     let ty = ssa.value(v).ty().owned();
     let owner = ssa.value(v).defining_op().or_else(|| ssa.value(v).block().and_then(|b| ssa.block(b).parent_op()));
     let dialect = owner.map_or_else(|| String::from("arith"), |o| String::from(ssa.op(o).dialect()));
@@ -211,30 +212,30 @@ impl CastKind {
 }
 
 /// 换成 `w` 位整数（形状不变）
-fn narrow_type(t: &Type<'_>, w: u32) -> Type<'static> {
-    let e = Type::Integer { signedness: mlircontext::Signedness::Signless, width: w };
+fn narrow_type(t: Ty, w: u32) -> Ty {
+    let e = TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: w };
     if t.dims().is_some() { t.owned().with_element(e) } else { e }
 }
 
 /// 插截断 / 扩展（上游 `doCast`）
-fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: &Type<'static>, kind: CastKind, at: At) -> ValueId {
+fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: Ty, kind: CastKind, at: At) -> ValueId {
     let st = rw.ssa().value(src).ty();
     if *st == *dst {
         return src;
     }
-    let index = matches!(st.element_type(), Type::Index) || matches!(dst.element_type(), Type::Index);
+    let index = matches!(st.element_type(), Ty::INDEX) || matches!(dst.element_type(), Ty::INDEX);
     let o = if index {
         if kind == CastKind::Signed {
-            rw.create_at(&arith::IndexCast { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
+            rw.create_at(&arith::IndexCast { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
         } else {
-            rw.create_at(&arith::IndexCastUI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
+            rw.create_at(&arith::IndexCastUI { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
         }
     } else if ConstantIntRanges::storage_width(dst) < ConstantIntRanges::storage_width(st) {
-        rw.create_at(&arith::TruncI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
+        rw.create_at(&arith::TruncI { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
     } else if kind == CastKind::Signed {
-        rw.create_at(&arith::ExtSI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
+        rw.create_at(&arith::ExtSI { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
     } else {
-        rw.create_at(&arith::ExtUI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
+        rw.create_at(&arith::ExtUI { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
     };
     rw.ssa().op(o).result(0)
 }
@@ -263,7 +264,7 @@ impl Pass for IntRangeNarrowing {
         "arith-int-range-narrowing"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
@@ -345,7 +346,7 @@ impl IntRangeNarrowing {
             }
             let new = rw.clone(o, &mut map, at);
             for r in rw.ssa().op(new).results().to_vec() {
-                let h_ty = rw.ssa().interners().legacy_ty(&target);
+                let h_ty = rw.ssa().cfg().interners().legacy_ty(&target);
                 rw.set_result_type(new, r, h_ty);
             }
             let mut outs = Vec::new();
@@ -403,11 +404,11 @@ impl IntRangeNarrowing {
         } else {
             return false;
         };
-        let out = ssa.interners().legacy_type(out);
-        if ssa.value(src).ty() != out || !matches!(ssa.value(input).ty(), Type::Index) {
+        let out = ssa.cfg().interners().legacy_type(out);
+        if ssa.value(src).ty() != out || !matches!(ssa.value(input).ty(), Ty::INDEX) {
             return false;
         }
-        let Type::Integer { width, .. } = *out else { return false };
+        let TypeData::Integer { width, .. } = *out else { return false };
         if !self.widths.contains(&width) {
             return false;
         }
@@ -444,7 +445,7 @@ impl Pass for UnsignedWhenEquivalent {
         "arith-unsigned-when-equivalent"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let ops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| o != op).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);

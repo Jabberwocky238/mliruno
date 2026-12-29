@@ -58,7 +58,7 @@ pub use mlircontext::{Attr, AttrData, AttrTrait, BlockId, Context, Op, OpId, Ope
 #[doc(hidden)]
 pub use prop::OpField;
 pub use printer::{PrintFlags, Printer};
-pub use prop::{Cases, EnumAttr, OverflowFlags, PropValue};
+pub use prop::{BitCases, Cases, EnumAttr, PropValue};
 pub use mc::{MC, MCParse, MCPrint, McBits, McCursor};
 pub use num::{ApFloat, ApInt, WideFloat};
 pub use reg::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc, ImpliesReg, Reg};

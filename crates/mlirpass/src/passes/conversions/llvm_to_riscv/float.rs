@@ -10,7 +10,7 @@
 //!   `f64` 与通用寄存器之间不能 `fmv`，常量用 `fcvt.d.s` / `fcvt.d.w`（`f32` 或 32 位整数能精确表示的）或常量池。
 
 use crate::passes::RvXlen;
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
@@ -139,13 +139,13 @@ impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
         bitcast::<X>(rw, op, r.arg, &res)
     }
 }
 
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
-pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: Ty) -> bool {
     // `f64` 不能直接 fmv（RV32）：`i64` ↔ `f64` 经栈上的临时槽
     if !X::FMV_D {
         let from = rw.ty_of(arg);
@@ -183,7 +183,7 @@ pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '
 }
 
 /// 浮点常量的位（`f32` 的 32 位按 RV64 约定符号扩展，见 [`FpWidth::const_bits`](crate::behaviors::FpWidth::const_bits)）
-pub(super) fn const_bits(a: &Attribute<'_>, fw: FpWidth) -> Option<i64> {
+pub(super) fn const_bits(a: Attr, fw: FpWidth) -> Option<i64> {
     let b = fw.const_bits(a)?;
     Some(match fw {
         FpWidth::F64 => b,
@@ -201,7 +201,7 @@ pub(in crate::passes::conversions) enum MinMax {
 }
 
 /// 浮点最小 / 最大（`max` 为最大，`fmin` / `fmax`；`k` 为 [`MinMax::Imum`] 时有 NaN 就得 NaN）：转换并替换 `op`
-pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
     let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen::<X>(res) else { return false };
     let fw = if c == Class::F64 { FpWidth::F64 } else { FpWidth::F32 };
     let mut e = Emit::<X>::new(rw, op);
@@ -243,7 +243,7 @@ impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
     type Root = llvm::MaxNumOp;
 
     fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
         fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, &res)
     }
 }
@@ -257,7 +257,7 @@ impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
     type Root = llvm::MinNumOp;
 
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
         fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, &res)
     }
 }

@@ -13,10 +13,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::memref::GlobalOp;
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12, Symbol};
-use mlirformat::{At, Cursor as TypeCursor, Dialects, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::{Cursor as TypeCursor, Dialects};
 
 use super::regalloc::{Cursor, Cx, funcs};
 
@@ -48,13 +49,13 @@ impl<X: RvXlen> Pass for RiscvConstPool<X> {
         "riscv-const-pool"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         run::<X>(ssa, cx.dialects(), op, &self.bases).map_err(|e| PassError::new(self.name(), e))
     }
 }
 
 /// 在 `op` 里的各 `func.func` 上做常量池（基址寄存器 `bases`）
-pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[u8]) -> Result<(), String> {
+pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, op: OpId, bases: &[u8]) -> Result<(), String> {
     let funcs = funcs(ssa, op);
     let Some(&first) = funcs.first() else { return Ok(()) };
     // 本模块定义的函数（调用它们不用重算基址）
@@ -154,9 +155,9 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
             sym_name: String::from(POOL),
             sym_visibility: Some(String::from("private")),
             type_: TypeCursor::fixed_type(&alloc::format!("memref<{}x{elem}>", words.len())),
-            initial_value: Some(Attribute::Builtin { name: "dense".into(), body: alloc::format!("<[{}]>", words.join(", ")).into(), ty: None }),
+            initial_value: Some(AttrData::Builtin { name: "dense".into(), body: alloc::format!("<[{}]>", words.join(", ")).into(), ty: None }),
             constant: true,
-            alignment: Some(Attribute::of_int(w as i128, Type::int(64))),
+            alignment: Some(Attribute::of_int(w as i128, Ty::I64)),
             ..Default::default()
         },
     );
@@ -167,7 +168,7 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
 const NEAR_WINDOW: usize = 16;
 
 /// 各候选的近值基：同一块里前面最近的、隔着不超过 [`NEAR_WINDOW`] 条 op、中间没有调用、值相差在 12 位立即数里的候选
-fn near_bases(ssa: &SsaCfg<'_>, cands: &[(OpId, ValueId, i64)]) -> Vec<Option<usize>> {
+fn near_bases(ssa: &StaticSingleAssignment<'_>, cands: &[(OpId, ValueId, i64)]) -> Vec<Option<usize>> {
     // 候选所在的块与块里的位置
     let mut pos: BTreeMap<OpId, (mlircontext::BlockId, usize)> = BTreeMap::new();
     let mut seen: BTreeSet<mlircontext::BlockId> = BTreeSet::new();
@@ -203,12 +204,12 @@ fn near_bases(ssa: &SsaCfg<'_>, cands: &[(OpId, ValueId, i64)]) -> Vec<Option<us
 }
 
 /// 函数 `f` 里的 op（各块依次）
-fn ops_of(ssa: &SsaCfg<'_>, f: OpId) -> Vec<OpId> {
+fn ops_of(ssa: &StaticSingleAssignment<'_>, f: OpId) -> Vec<OpId> {
     ssa.region(ssa.op(f).region(0)).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect()
 }
 
 /// op `o` 所在的函数
-fn func_of(ssa: &SsaCfg<'_>, mut o: OpId) -> Option<OpId> {
+fn func_of(ssa: &StaticSingleAssignment<'_>, mut o: OpId) -> Option<OpId> {
     loop {
         o = ssa.block(ssa.op(o).parent_block()?).parent_op()?;
         if ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() {
@@ -217,12 +218,12 @@ fn func_of(ssa: &SsaCfg<'_>, mut o: OpId) -> Option<OpId> {
     }
 }
 
-fn is_virtual_gpr(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
+fn is_virtual_gpr(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
     Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num.is_none())
 }
 
 /// 拼出常量 `v` 的指令条数（从 `x0` / `lui` 起）
-fn chain_len(ssa: &SsaCfg<'_>, v: ValueId) -> usize {
+fn chain_len(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> usize {
     let Some(o) = ssa.value(v).defining_op() else { return 0 };
     let op = ssa.op(o);
     let src = if let Some(a) = op.get::<riscv::Addi>() {
@@ -240,7 +241,7 @@ fn chain_len(ssa: &SsaCfg<'_>, v: ValueId) -> usize {
 }
 
 /// 删掉 `o` 及它拼常量用到的、已经没人用的前驱
-fn erase_chain(ssa: &mut SsaCfg<'_>, o: OpId) {
+fn erase_chain(ssa: &mut StaticSingleAssignment<'_>, o: OpId) {
     let mut stack = alloc::vec![o];
     while let Some(o) = stack.pop() {
         if ssa.op(o).results().iter().any(|&r| ssa.value(r).has_uses()) {

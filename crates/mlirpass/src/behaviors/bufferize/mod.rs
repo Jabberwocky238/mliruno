@@ -34,7 +34,8 @@ mod view_types;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Op, OpId, ShapedType, TensorType, Type, ValueId};
+use mlircontext::{Op, OpId, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects;
 
 use super::{Entry, Table, Typed};
@@ -88,7 +89,7 @@ impl Alias {
 }
 
 /// 行为"可缓冲化"：按具体 op 实现。`i` 是张量操作数在 op 全部操作数里的下标
-pub trait Bufferize<'a>: Op<'a> {
+pub trait Bufferize<'a>: Op {
     /// 缓冲化后第 `i` 个操作数的缓冲区会被读（上游 `bufferizesToMemoryRead`）
     fn reads(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> bool;
 
@@ -99,7 +100,7 @@ pub trait Bufferize<'a>: Op<'a> {
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias>;
 
     /// 张量值 `v`（`op` 的结果或块参数）缓冲化后的类型（上游 `getBufferType`）；`stack` 是正在求的值，防止递归绕圈
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         a.default_buffer_type(op, v, stack)
     }
 
@@ -113,12 +114,12 @@ pub trait Bufferize<'a>: Op<'a> {
 
     /// 值 `v` 的缓冲区可以写（上游 `isWritable`；默认 op 结果可写、块参数不可写）
     fn writable(&self, a: &BufferAnalysis<'_, 'a>, _op: OpId, v: ValueId) -> bool {
-        matches!(a.ssa().value(v).def(), mlirformat::Def::Result(..))
+        matches!(a.ssa().value(v).def(), mlircontext::Def::Result(..))
     }
 
     /// 第 `i` 个操作数必须原地（上游 `mustBufferizeInPlace`；默认无秩张量）
     fn must_in_place(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> bool {
-        TensorType::try_from(a.ssa().value(a.ssa().op(op).operand(i)).ty()).is_ok_and(|t| !t.has_rank())
+        Shaped::tensor(a.ssa().value(a.ssa().op(op).operand(i)).ty()).is_ok_and(|t| !t.has_rank())
     }
 
     /// 读 `read` 与写 `write`（都是（op, 操作数下标））之间肯定不冲突（上游 `isNotConflicting`）
@@ -204,7 +205,7 @@ pub trait Handler: Send + Sync {
     fn reads(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
     fn writes(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
     fn aliases(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> Vec<Alias>;
-    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError>;
+    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError>;
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError>;
     fn tensor_semantics(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool;
     fn writable(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool;
@@ -242,7 +243,7 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
         }
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         match a.ssa().op(op).get::<T>() {
             Some(t) => t.buffer_type(a, op, v, stack),
             None => a.default_buffer_type(op, v, stack),

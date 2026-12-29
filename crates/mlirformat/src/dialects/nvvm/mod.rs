@@ -6,7 +6,69 @@ use mlircontext::{Attr, BlockId, Context, RegionId, StaticSingleAssignment, Sym,
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-#[mlir::dialect("nvvm")]
+mod attrs;
+pub use attrs::{BarrierReduction, BlockScaleFormat, CTAGroupKind, CacheEvictionPriority, ClusterLaunchControlQueryType, DotAccumulateType, FPRoundingMode, GridDepActionKind, LdStMatrixEltType, LdStMatrixShape, LoadCacheModifierKind, MMAB1Op, MMABlockScaleKind, MMAFrag, MMAIntOverflow, MMAKind, MMALayout, MMAShape, MMATypes, MatchSyncKind, MemOrderKind, MemScopeKind, NVVMMemorySpace, PermuteMode, PrefetchCacheLevel, ProxyKind, ReductionKind, SaturationMode, ScaleVecSize, SetMaxRegisterAction, SharedSpace, ShflKind, TMALoadMode, TMAReduxKind, TMAStoreMode, Tcgen05CpMulticast, Tcgen05CpShape, Tcgen05CpSrcFormat, Tcgen05FenceKind, Tcgen05LdStShape, Tcgen05MMABlockScale, Tcgen05MMACollectorBBuffer, Tcgen05MMACollectorOp, Tcgen05MMAKind, Tcgen05WaitKind, TensormapElemtype, TensormapField, TensormapFillMode, TensormapInterleaveLayout, TensormapSwizzleAtomicity, TensormapSwizzleMode, VoteSyncKind, WGMMAScaleIn, WGMMAScaleOut, WGMMATypes};
+
+#[mlir::dialect(
+    "nvvm",
+    attrs(
+        BarrierReduction,
+        BlockScaleFormat,
+        CTAGroupKind,
+        CacheEvictionPriority,
+        ClusterLaunchControlQueryType,
+        DotAccumulateType,
+        FPRoundingMode,
+        GridDepActionKind,
+        LdStMatrixEltType,
+        LdStMatrixShape,
+        LoadCacheModifierKind,
+        MMAB1Op,
+        MMABlockScaleKind,
+        MMAFrag,
+        MMAIntOverflow,
+        MMAKind,
+        MMALayout,
+        MMAShape,
+        MMATypes,
+        MatchSyncKind,
+        MemOrderKind,
+        MemScopeKind,
+        NVVMMemorySpace,
+        PermuteMode,
+        PrefetchCacheLevel,
+        ProxyKind,
+        ReductionKind,
+        SaturationMode,
+        ScaleVecSize,
+        SetMaxRegisterAction,
+        SharedSpace,
+        ShflKind,
+        TMALoadMode,
+        TMAReduxKind,
+        TMAStoreMode,
+        Tcgen05CpMulticast,
+        Tcgen05CpShape,
+        Tcgen05CpSrcFormat,
+        Tcgen05FenceKind,
+        Tcgen05LdStShape,
+        Tcgen05MMABlockScale,
+        Tcgen05MMACollectorBBuffer,
+        Tcgen05MMACollectorOp,
+        Tcgen05MMAKind,
+        Tcgen05WaitKind,
+        TensormapElemtype,
+        TensormapField,
+        TensormapFillMode,
+        TensormapInterleaveLayout,
+        TensormapSwizzleAtomicity,
+        TensormapSwizzleMode,
+        VoteSyncKind,
+        WGMMAScaleIn,
+        WGMMAScaleOut,
+        WGMMATypes
+    )
+)]
 pub struct NvvmDialect;
 
 impl NvvmDialect {
@@ -646,6 +708,6 @@ pub use wgmma_commit_group_sync_aligned::WgmmaGroupSyncAlignedOp;
 pub use wgmma_mma_async::WgmmaMmaAsyncOp;
 pub use wgmma_wait_group_sync_aligned::WgmmaWaitGroupSyncOp;
 
-use crate::traits::{AddSubF, BulkLoad, BulkStore, ConvertBf16x2ToF8x2, ConvertF16x2ToF8x2, ConvertF32x2ToBf16x2, ConvertF32x2ToF16x2, ConvertF32x2ToF4x2, ConvertF32x2ToF6x2, ConvertF32x2ToF8x2, ConvertF32x4ToF4x4, ConvertF32x4ToF6x4, ConvertF32x4ToF8x4, ConvertF8x2ToBf16x2, ConvertToTf32, CpAsync, DivF, FenceProxy, FenceProxySyncRestrict, FenceProxyUni, Fma, LLVMStructType, MBarrierArrive, MBarrierArriveExpectTx, MBarrierScope, Mapa, MatchSync, MmaBlockScale, MmaSpBlockScale, MmaSpSync, MovMatrix, NVVM_GridDepActionAttr, NVVM_MatchSyncKindAttr, NVVM_MemScopeKindAttr, NVVM_ReductionKindAttr, NVVM_ShflKindAttr, NVVM_Tcgen05FenceKindAttr, NVVM_Tcgen05WaitKindAttr, NvvmLdMatrix, NvvmMmaSync, NvvmPrefetch, Permute, PmEvent, QueryCancel, Redux, SetMaxRegister, Shfl, Sqrt, StMatrix, Tcgen05Cp, Tcgen05Ld, Tcgen05LdRed, Tcgen05LdRedVector, Tcgen05LdStVector, Tcgen05Mma, Tcgen05MmaBlockScale, Tcgen05St, TensorLoad, TensorPrefetch, TensorReduce, TensorStore, TensormapReplace, VoteSync, WgmmaMmaAsync, WmmaLoad, WmmaMma, WmmaStore};
+use crate::traits::{AddSubF, BulkLoad, BulkStore, ConvertBf16x2ToF8x2, ConvertF16x2ToF8x2, ConvertF32x2ToBf16x2, ConvertF32x2ToF16x2, ConvertF32x2ToF4x2, ConvertF32x2ToF6x2, ConvertF32x2ToF8x2, ConvertF32x4ToF4x4, ConvertF32x4ToF6x4, ConvertF32x4ToF8x4, ConvertF8x2ToBf16x2, ConvertToTf32, CpAsync, DivF, FenceProxy, FenceProxySyncRestrict, FenceProxyUni, Fma, LLVMStructType, MBarrierArrive, MBarrierArriveExpectTx, MBarrierScope, Mapa, MatchSync, MmaBlockScale, MmaSpBlockScale, MmaSpSync, MovMatrix, NvvmLdMatrix, NvvmMmaSync, NvvmPrefetch, Permute, PmEvent, QueryCancel, Redux, SetMaxRegister, Shfl, Sqrt, StMatrix, Tcgen05Cp, Tcgen05Ld, Tcgen05LdRed, Tcgen05LdRedVector, Tcgen05LdStVector, Tcgen05Mma, Tcgen05MmaBlockScale, Tcgen05St, TensorLoad, TensorPrefetch, TensorReduce, TensorStore, TensormapReplace, VoteSync, WgmmaMmaAsync, WmmaLoad, WmmaMma, WmmaStore};
 #[cfg(test)]
 mod test_verify;

@@ -14,9 +14,9 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, ShapedKind, Traits, Type, ValueId};
+use mlircontext::{OpId, ShapedKind, Traits, Ty, TypeData, ValueId};
 use mlirformat::dialects::{memref, scf};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::analysis::BufferAliases;
 use crate::passes::LlvmTypes;
@@ -53,13 +53,13 @@ impl PromoteBuffersToStack {
     }
 
     /// 元素在数据布局里的位宽；没有布局（嵌套 memref 等）为 `None`
-    fn element_bits(ty: &Type<'_>, index_bits: u64) -> Option<u64> {
+    fn element_bits(ty: Ty, index_bits: u64) -> Option<u64> {
         match ty {
-            Type::Index => Some(index_bits),
-            Type::Integer { .. } | Type::Float(_) => ty.bit_width().map(u64::from),
-            Type::Complex(e) => Some(2 * Self::element_bits(e, index_bits)?),
+            Ty::INDEX => Some(index_bits),
+            TypeData::Integer { .. } | TypeData::Float(_) => ty.bit_width().map(u64::from),
+            TypeData::Complex(e) => Some(2 * Self::element_bits(e, index_bits)?),
             // 同上游缺省布局：元素个数 × 元素位宽，向上取到 2 的幂
-            Type::Shaped(s) if s.kind == ShapedKind::Vector => {
+            TypeData::Shaped(s) if s.kind == ShapedKind::Vector => {
                 let n = u64::try_from(ty.element_count()?).ok()?;
                 Some(n.checked_mul(Self::element_bits(ty.element_type(), index_bits)?)?.next_power_of_two())
             }
@@ -68,14 +68,14 @@ impl PromoteBuffersToStack {
     }
 
     /// 上游 `defaultIsSmallAlloc`
-    fn small(&self, ssa: &SsaCfg<'_>, a: OpId, alloc: &memref::AllocOp) -> bool {
+    fn small(&self, ssa: &StaticSingleAssignment<'_>, a: OpId, alloc: &memref::AllocOp) -> bool {
         let ty = alloc.memref;
-        let Some(dims) = ssa.interners().legacy_type(ty).dims() else { return false };
+        let Some(dims) = ssa.cfg().interners().legacy_type(ty).dims() else { return false };
         if dims.contains(&mlircontext::Dim::DYNAMIC) {
             return dims.len() <= self.max_rank && ssa.op(a).operands().iter().all(|&v| ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<memref::RankOp>()));
         }
         let index_bits = u64::from(LlvmTypes::new(0).data_layout(ssa, a).index_bits());
-        let Some(bits) = Self::element_bits(ssa.interners().legacy_type(ty).element_type(), index_bits) else { return false };
+        let Some(bits) = Self::element_bits(ssa.cfg().interners().legacy_type(ty).element_type(), index_bits) else { return false };
         let Some(n) = dims.iter().try_fold(1u64, |n, &d| n.checked_mul(u64::try_from(d).ok()?)) else { return false };
         n.checked_mul(bits).is_some_and(|total| total <= self.max_bytes * 8)
     }
@@ -86,7 +86,7 @@ impl Pass for PromoteBuffersToStack {
         "promote-buffers-to-stack"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let allocs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::AllocOp>()).collect();
         for a in allocs {
             let Some(alloc) = ssa.op(a).get::<memref::AllocOp>() else { continue };
@@ -118,7 +118,7 @@ impl Pass for PromoteBuffersToStack {
 
 impl PromoteBuffersToStack {
     /// 上游 `hasAllocationScope`
-    fn has_scope(&self, ssa: &SsaCfg<'_>, ctx: &mlircontext::Context, h: &BufferAliases<'_, '_>, a: OpId, v: ValueId) -> bool {
+    fn has_scope(&self, ssa: &StaticSingleAssignment<'_>, ctx: &mlircontext::Context, h: &BufferAliases<'_, '_>, a: OpId, v: ValueId) -> bool {
         let aliases = h.aliases(v);
         let mut block = ssa.op(a).parent_block();
         while let Some(b) = block {
@@ -136,7 +136,7 @@ impl PromoteBuffersToStack {
     }
 
     /// 别名经 `region` 里的 region 终结符（返回一类、`scf.condition`）传出去（上游 `leavesAllocationScope`）
-    fn leaves(ssa: &SsaCfg<'_>, ctx: &mlircontext::Context, region: mlircontext::RegionId, aliases: &[ValueId]) -> bool {
+    fn leaves(ssa: &StaticSingleAssignment<'_>, ctx: &mlircontext::Context, region: mlircontext::RegionId, aliases: &[ValueId]) -> bool {
         aliases.iter().any(|&x| {
             ssa.value(x).uses().iter().any(|u| {
                 let user = ssa.op(u.op);

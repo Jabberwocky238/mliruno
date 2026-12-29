@@ -9,9 +9,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, FunctionType, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
 use mlirformat::dialects::{func, memref};
-use mlirformat::{SsaCfg, SymbolVisibility};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::SymbolVisibility;
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -43,7 +44,7 @@ impl Pass for DropEquivalentBufferResults {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         Dropping { pass: self, rw: &mut rw }.run(op);
         Ok(())
@@ -57,7 +58,7 @@ struct Dropping<'p, 'r, 's, 'a> {
 }
 
 impl<'a> Dropping<'_, '_, '_, 'a> {
-    fn ssa(&self) -> &SsaCfg<'a> {
+    fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.rw.ssa()
     }
 
@@ -90,7 +91,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
             if ssa.op(c).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>()) != Some(module) {
                 continue;
             }
-            let Attribute::SymbolRef(path) = &call.callee else { continue };
+            let AttrData::SymbolRef(path) = &call.callee else { continue };
             let Some(&f) = path.last().and_then(|n| by_name.get(&**n)) else { continue };
             if ssa.op(f).get::<func::FuncOp>().is_some_and(|fo| self.modifiable(&fo)) {
                 callers.entry(f).or_default().push(c);
@@ -122,10 +123,10 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
             }
         }
         let keep = |i: &usize| !to_arg.contains_key(i);
-        let results: Vec<Type<'static>> = ft.results.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, t)| t.clone()).collect();
-        fo.function_type = Type::Function(alloc::boxed::Box::new(FunctionType { inputs: ft.inputs.clone(), results: results.clone() }));
-        if let Some(Attribute::Array(ds)) = fo.res_attrs.take() {
-            let ds: Vec<_> = ds.into_iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| if let Attribute::Dict(d) = d { d } else { Vec::new() }).collect();
+        let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, t)| t.clone()).collect();
+        fo.function_type = TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs: ft.inputs.clone(), results: results.clone() }));
+        if let Some(AttrData::Array(ds)) = fo.res_attrs.take() {
+            let ds: Vec<_> = ds.into_iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| if let AttrData::Dict(d) = d { d } else { Vec::new() }).collect();
             fo.res_attrs = Attribute::dicts(ds);
         }
         self.rw.update(f, &fo);
@@ -136,7 +137,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         }
         for c in calls {
             let Some(call) = self.ssa().op(c).get::<func::Call>() else { continue };
-            let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+            let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
             let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands: call.operands.clone(), results: results_ty, ..Default::default() }, c);
             let new_results = self.ssa().op(new).results().to_vec();
             let old_results = self.ssa().op(c).results().to_vec();
@@ -148,7 +149,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
                     continue;
                 };
                 let mut v = call.operands[j];
-                let expected_id = self.ssa().value(old).ty_id();
+                let expected_id = self.ssa().value(old).ty();
                 let expected = self.ssa().value(old).ty().owned();
                 if self.ssa().value(v).ty() != &expected {
                     v = self.rw.create_value(&memref::CastOp { source: v, dest: expected_id, ..Default::default() }, c);

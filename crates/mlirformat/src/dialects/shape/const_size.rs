@@ -12,7 +12,7 @@ use mlircontext::Attr;
 pub struct ConstSizeOp {
     #[attr(int = "index")]
     pub value: Attr,
-    #[dtype(is = "!shape.size")]
+    #[dtype(is = SizeType)]
     pub result: Ty,
 }
 

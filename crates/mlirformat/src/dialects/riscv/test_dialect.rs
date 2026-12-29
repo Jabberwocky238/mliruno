@@ -109,8 +109,9 @@ fn round_trip() {
         0x41FB_DC1B, 0xFF81_0C83, 0x0081_3083, 0x000C_ED03, 0x0011_3423, 0x01AC_8023, 0x1234_5DB7, 0x0000_1E17, 0x000E_00E7,
         0x008E_02E7, 0x0010_00EF, 0x0000_0073, 0x0010_0073, 0x0330_000F, 0x0FF0_000F, 0x0000_100F,
     ]);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -150,8 +151,9 @@ fn branches() {
         0x0005_0A63, 0xFFF5_0513, 0x0025_8593, 0xFEC5_CCE3, 0xFE05_1AE3, 0x00B5_7C63, 0x0005_8513, 0x0000_0097, 0x0000_80E7,
         0x0006_00E7, 0x0040_006F, 0x0000_8067,
     ]);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -216,8 +218,9 @@ fn symbols() {
                jalr ra, %lo(foo)(a2)\njal baz\njal t0, baz-4\n";
     let expect = words(&[0x0000_0537, 0x0005_0513, 0x0005_2583, 0x00B5_2023, 0x0000_0617, 0x0006_00E7, 0x0000_00EF, 0x0000_02EF]);
     let kinds = [RiscvFixups::HI20, RiscvFixups::LO12_I, RiscvFixups::LO12_I, RiscvFixups::LO12_S, RiscvFixups::PCREL_HI20, RiscvFixups::LO12_I, RiscvFixups::JAL, RiscvFixups::JAL];
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -269,8 +272,9 @@ fn fp_atomic() {
         0x20C6_10D3, 0xA2F7_16D3, 0xE200_1753, 0xE200_07D3, 0xF007_8153, 0x0005_3027, 0x0025_2227, 0x1405_382F, 0x1B05_38AF,
         0x0715_22AF, 0xE055_302F,
     ]);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -315,8 +319,9 @@ fn fp_atomic() {
 fn tail_call() {
     let src = "addi a0, a0, 1\ntail foo\n";
     let expect = words(&[0x0015_0513, 0x0000_0317, 0x0003_0067]);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -355,8 +360,9 @@ fn compressed() {
     let src = "\tc.beqz a0, .Ldone\n.Lloop:\n\taddi a0, a0, -1\n\tadd a1, a1, a2\n\tc.bnez a0, .Lloop\n\
                .Ldone:\n\taddi a0, a1, 100\n\tc.j .Lend\n.Lend:\n\tret\n";
     let expect: &[u8] = &[0x01, 0xC5, 0x7D, 0x15, 0xB2, 0x95, 0x75, 0xFD, 0x13, 0x85, 0x45, 0x06, 0x09, 0xA0, 0x82, 0x80];
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects_c();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -413,8 +419,9 @@ fn compressed() {
 fn compressed_ir_text() {
     let src = "c.nop\nc.li a0, -3\nc.lui a1, 5\nc.addi a0, 1\nc.add a0, a1\nc.mv a2, a0\nc.lw a3, 4(a2)\nc.sw a3, 8(a2)\n\
                c.fld fa0, 8(a2)\nc.fsd fa0, 16(a2)\nc.jalr a2\nslli a4, a3, 33\nlr.w.aqrl a5, (a4)\namoor.d.rl a5, a5, (a4)\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects_c();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -460,8 +467,9 @@ fn pcrel_lo() {
     let src = ".Lpcrel_hi0:\n\tauipc a0, %pcrel_hi(g)\n\taddi a0, a0, %pcrel_lo(.Lpcrel_hi0)\n.Lpcrel_hi1:\n\tauipc a1, %pcrel_hi(h+8)\n\
                \tld a2, %pcrel_lo(.Lpcrel_hi1)(a1)\n\tsd a2, %pcrel_lo(.Lpcrel_hi1)(a1)\n\tret\n";
     let expect = words(&[0x0000_0517, 0x0005_0513, 0x0000_0597, 0x0005_B603, 0x00C5_B023, 0x0000_8067]);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -516,8 +524,9 @@ fn pcrel_lo() {
 #[test]
 fn implicit_operands() {
     let src = "li a0, 5\ncall foo\nret\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -569,10 +578,11 @@ fn implicit_operands() {
 fn rv32() {
     let asm = "slli a0, a0, 31\nsrli s0, s0, 3\nsrai a1, a1, 7\nslli a0, a1, 31\nflw fa0, 8(a1)\nfsw fa0, 8(sp)\nflw fa1, 4(sp)\nlw a0, 4(a1)\nsw a0, 4(sp)\njal 2046\njal t0, 8\naddi a0, a0, 1\nsh1add a0, a1, a2\nrev8 a0, a1\nzext.h a0, a1\nrori a0, a1, 31\nbseti a0, a1, 31\nbexti a0, a1, 3\ncsrr a0, mstatus\nrdcycleh a0\ncsrw mstatush, a1\n";
     let expect: &[u8] = &[0x7E, 0x05, 0x0D, 0x80, 0x9D, 0x85, 0x13, 0x95, 0xF5, 0x01, 0x88, 0x65, 0x2A, 0xE4, 0x92, 0x65, 0xC8, 0x41, 0x2A, 0xC2, 0xFD, 0x2F, 0xEF, 0x02, 0x80, 0x00, 0x05, 0x05, 0x33, 0xA5, 0xC5, 0x20, 0x13, 0xD5, 0x85, 0x69, 0x33, 0xC5, 0x05, 0x08, 0x13, 0xD5, 0xF5, 0x61, 0x13, 0x95, 0xF5, 0x29, 0x13, 0xD5, 0x35, 0x48, 0x73, 0x25, 0x00, 0x30, 0x73, 0x25, 0x00, 0xC8, 0x73, 0x90, 0x05, 0x31];
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let mut rv = Riscv::<Rv32>::default();
     rv.register_c().register_zba().register_zbb().register_zbs();
     let ds = dialects_with(rv);
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -636,8 +646,9 @@ fn plus_sign() {
 fn zicsr() {
     let asm = "csrrw a0, mstatus, a1\ncsrw mstatus, a1\nfscsr a0, a1\nfsrm a1\nfsflags a2\ncsrr a0, mstatus\nfrcsr a0\nfrrm a1\nfrflags a2\nrdcycle a3\nrdtime a4\nrdinstret a5\ncsrs mstatus, a1\ncsrrs a0, mstatus, a1\ncsrc mstatus, a1\ncsrrc a0, mstatus, a1\ncsrrwi a0, mstatus, 5\ncsrwi mstatus, 5\nfsrmi a0, 3\nfsrmi 3\nfsflagsi 1\ncsrsi mstatus, 8\ncsrrsi a0, frm, 1\ncsrci mstatus, 8\ncsrrci a0, mstatus, 8\ncsrr a0, 1984\n";
     let expect: &[u8] = &[0x73, 0x95, 0x05, 0x30, 0x73, 0x90, 0x05, 0x30, 0x73, 0x95, 0x35, 0x00, 0x73, 0x90, 0x25, 0x00, 0x73, 0x10, 0x16, 0x00, 0x73, 0x25, 0x00, 0x30, 0x73, 0x25, 0x30, 0x00, 0xF3, 0x25, 0x20, 0x00, 0x73, 0x26, 0x10, 0x00, 0xF3, 0x26, 0x00, 0xC0, 0x73, 0x27, 0x10, 0xC0, 0xF3, 0x27, 0x20, 0xC0, 0x73, 0xA0, 0x05, 0x30, 0x73, 0xA5, 0x05, 0x30, 0x73, 0xB0, 0x05, 0x30, 0x73, 0xB5, 0x05, 0x30, 0x73, 0xD5, 0x02, 0x30, 0x73, 0xD0, 0x02, 0x30, 0x73, 0xD5, 0x21, 0x00, 0x73, 0xD0, 0x21, 0x00, 0x73, 0xD0, 0x10, 0x00, 0x73, 0x60, 0x04, 0x30, 0x73, 0xE5, 0x20, 0x00, 0x73, 0x70, 0x04, 0x30, 0x73, 0x75, 0x04, 0x30, 0x73, 0x25, 0x00, 0x7C];
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -665,8 +676,9 @@ fn zicsr() {
 #[test]
 fn frm() {
     let asm = "fadd.s fa0, fa1, fa2\nfsrm a0\nfadd.s fa0, fa1, fa2\nfmul.d fa0, fa1, fa2, rtz\nfrrm a1\nfsrmi 1\nfsqrt.d fa0, fa1\nfscsr a2\nfcvt.w.s a0, fa0\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -709,8 +721,9 @@ fn frm() {
 fn bitmanip_zicond() {
     let asm = "add.uw a0, a1, a2\nsh1add a0, a1, a2\nsh2add a0, a1, a2\nsh3add a0, a1, a2\nsh1add.uw a0, a1, a2\nsh2add.uw a0, a1, a2\nsh3add.uw a0, a1, a2\nslli.uw a0, a1, 63\nandn a0, a1, a2\norn a0, a1, a2\nxnor a0, a1, a2\nclz a0, a1\nclzw a0, a1\nctz a0, a1\nctzw a0, a1\ncpop a0, a1\ncpopw a0, a1\nmax a0, a1, a2\nmaxu a0, a1, a2\nmin a0, a1, a2\nminu a0, a1, a2\nsext.b a0, a1\nsext.h a0, a1\nzext.h a0, a1\nrol a0, a1, a2\nrolw a0, a1, a2\nror a0, a1, a2\nrorw a0, a1, a2\nrori a0, a1, 63\nroriw a0, a1, 31\norc.b a0, a1\nrev8 a0, a1\nbclr a0, a1, a2\nbext a0, a1, a2\nbinv a0, a1, a2\nbset a0, a1, a2\nbclri a0, a1, 63\nbexti a0, a1, 63\nbinvi a0, a1, 63\nbseti a0, a1, 63\nczero.eqz a0, a1, a2\nczero.nez a0, a1, a2\n";
     let expect: &[u8] = &[0x3B,0x85,0xC5,0x08, 0x33,0xA5,0xC5,0x20, 0x33,0xC5,0xC5,0x20, 0x33,0xE5,0xC5,0x20, 0x3B,0xA5,0xC5,0x20, 0x3B,0xC5,0xC5,0x20, 0x3B,0xE5,0xC5,0x20, 0x1B,0x95,0xF5,0x0B, 0x33,0xF5,0xC5,0x40, 0x33,0xE5,0xC5,0x40, 0x33,0xC5,0xC5,0x40, 0x13,0x95,0x05,0x60, 0x1B,0x95,0x05,0x60, 0x13,0x95,0x15,0x60, 0x1B,0x95,0x15,0x60, 0x13,0x95,0x25,0x60, 0x1B,0x95,0x25,0x60, 0x33,0xE5,0xC5,0x0A, 0x33,0xF5,0xC5,0x0A, 0x33,0xC5,0xC5,0x0A, 0x33,0xD5,0xC5,0x0A, 0x13,0x95,0x45,0x60, 0x13,0x95,0x55,0x60, 0x3B,0xC5,0x05,0x08, 0x33,0x95,0xC5,0x60, 0x3B,0x95,0xC5,0x60, 0x33,0xD5,0xC5,0x60, 0x3B,0xD5,0xC5,0x60, 0x13,0xD5,0xF5,0x63, 0x1B,0xD5,0xF5,0x61, 0x13,0xD5,0x75,0x28, 0x13,0xD5,0x85,0x6B, 0x33,0x95,0xC5,0x48, 0x33,0xD5,0xC5,0x48, 0x33,0x95,0xC5,0x68, 0x33,0x95,0xC5,0x28, 0x13,0x95,0xF5,0x4B, 0x13,0xD5,0xF5,0x4B, 0x13,0x95,0xF5,0x6B, 0x13,0x95,0xF5,0x2B, 0x33,0xD5,0xC5,0x0E, 0x33,0xF5,0xC5,0x0E];
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -734,8 +747,9 @@ fn bitmanip_zicond() {
 /// 条件跳转的条件：保留的 2 / 3 由 verify 报错，合法的通过
 #[test]
 fn branch_condition_checked() {
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     in_func(&mut ssa, |s, r| {
@@ -755,8 +769,9 @@ fn branch_condition_checked() {
 /// 跳转的两组实参都可省、类型都以逗号开头：只有跳转的、只有落空的、两组都有，读回后都归到原来那一组
 #[test]
 fn branch_args_kept_apart() {
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     for (args, types, dest, fall) in [("^bb1, ^bb2(%arg0)", ", !riscv.x<10>", 0, 1), ("^bb1(%arg0), ^bb2", ", !riscv.x<10>", 1, 0), ("^bb1(%arg0), ^bb2(%arg1)", ", !riscv.x<10>, !riscv.x<11>", 1, 1)] {
         let params = |n, v: &str, x: u8| if n == 1 { alloc::format!("({v}: !riscv.x<{x}>)") } else { String::new() };
         let ir = alloc::format!(

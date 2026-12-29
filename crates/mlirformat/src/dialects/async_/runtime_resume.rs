@@ -7,6 +7,6 @@ use super::*;
     traits(AnyTypeOf<Async_CoroHandleType>(handle))
 )]
 pub struct RuntimeResumeOp {
-    #[dtype(is = "!async.coro.handle")]
+    #[dtype(is = CoroHandleType)]
     pub handle: ValueId,
 }

@@ -10,9 +10,10 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use mlircontext::{MemRefType, OpId, Ty, ValueId};
+use mlircontext::{OpId, Ty, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, func, memref};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use mlirformat::AccessKind;
 use crate::behaviors::region_branch::{Bound, BranchCx};
@@ -32,11 +33,11 @@ pub(crate) struct BufferOrigin {
 
 impl BufferOrigin {
     /// 分析 `root` 之下的 IR（上游 `BufferViewFlowAnalysis::build`）
-    pub(crate) fn new(ssa: &SsaCfg<'_>, behaviors: &Behaviors, root: OpId) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, behaviors: &Behaviors, root: OpId) -> Self {
         let mut a = Self { reverse: BTreeMap::new(), terminals: BTreeSet::new() };
         let none = |_: ValueId| None;
         let cx = BranchCx::new(ssa, &none, false);
-        let memref = |v: ValueId| MemRefType::try_from(ssa.value(v).ty()).is_ok();
+        let memref = |v: ValueId| Shaped::memref(ssa.value(v).ty()).is_ok();
         for o in ssa.op(root).preorder() {
             let op = ssa.op(o);
             if let Some(s) = op.get::<arith::Select>() {
@@ -132,7 +133,7 @@ impl BufferOrigin {
         };
         // 终点，以及是否全是分配、是否全是分配或函数参数
         let gather = |v: ValueId| {
-            let terminals: BTreeSet<ValueId> = self.origins(v).into_iter().filter(|&x| MemRefType::try_from(ssa.value(x).ty()).is_ok() && self.terminals.contains(&x)).collect();
+            let terminals: BTreeSet<ValueId> = self.origins(v).into_iter().filter(|&x| Shaped::memref(ssa.value(x).ty()).is_ok() && self.terminals.contains(&x)).collect();
             let all_allocs = terminals.iter().all(|&x| allocated(x));
             let all_allocs_or_args = terminals.iter().all(|&x| allocated(x) || func_arg(x));
             (terminals, all_allocs, all_allocs_or_args)

@@ -4,7 +4,7 @@
 //! （[`RuleTable::defer`]），由这条规则删掉。
 
 use mlircontext::{OpId, ValueId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel as _;
@@ -13,7 +13,7 @@ use crate::{Rewriter, Rule, RuleTable};
 
 /// 掩码合并 `((x ^ y) & m) ^ y`（各操作数次序都认）：外层 `xor` 是 `outer`，（中间的 `and`，内层的 `xor`，x，y，m）。
 /// 内层 `xor` 与 `and` 都只给这条链用、m 不是常量、宽度不超过寄存器宽时才算（同 LLVM DAGCombiner::unfoldMaskedMerge 的认法）
-fn masked_merge(ssa: &mlirformat::SsaCfg<'_>, outer: OpId) -> Option<(OpId, OpId, ValueId, ValueId, ValueId)> {
+fn masked_merge(ssa: &StaticSingleAssignment<'_>, outer: OpId) -> Option<(OpId, OpId, ValueId, ValueId, ValueId)> {
     let o = ssa.op(outer).get::<llvm::XOrOp>()?;
     let single = |v: ValueId| ssa.value(v).uses().len() == 1;
     for (a, y) in [(o.lhs, o.rhs), (o.rhs, o.lhs)] {
@@ -42,7 +42,7 @@ fn masked_merge(ssa: &mlirformat::SsaCfg<'_>, outer: OpId) -> Option<(OpId, OpId
 }
 
 /// `op`（`and` 或内层 `xor`）是某个掩码合并链的一环、整条链由外层 `xor` 一起展开：先不转换它
-fn in_masked_merge(ssa: &SsaCfg<'_>, op: OpId) -> bool {
+fn in_masked_merge(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
     let up = |o: OpId| -> Option<OpId> {
         let r = *ssa.op(o).results().first()?;
         match ssa.value(r).uses() {

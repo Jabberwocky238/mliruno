@@ -2,14 +2,14 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, index_ptr, memref_meta, nd_desc, split_mixed, store_load_ok, tensor_desc, to_target_rank};
 use crate::{Rewriter, Rule};
 
-fn is_memref(t: &Type<'_>) -> bool {
-    mlircontext::MemRefType::try_from(t).is_ok()
+fn is_memref(t: Ty) -> bool {
+    Shaped::memref(t).is_ok()
 }
 
 /// gather / scatter 的逐元素偏移（MLIR `computeOffsets(.., GatherOp/ScatterOp ..)`）
@@ -21,11 +21,11 @@ fn gather_offsets(rw: &mut Rewriter<'_, '_>, offsets: &[ValueId], indices: Value
     }
     let it = rw.ty_of(indices);
     let shape = it.dims()?;
-    let it_h = rw.ssa().interners().legacy_ty(&it);
+    let it_h = rw.ssa().cfg().interners().legacy_ty(&it);
     let sv = rw.create_value(&vector::BroadcastOp { source: *strides.last()?, vector: it_h, ..Default::default() }, before);
     let strided = rw.create_value(&arith::MulI { lhs: sv, rhs: indices, result: it_h, ..Default::default() }, before);
-    let full = Type::vector(&shape, &[], Type::Index);
-    let full_h = rw.ssa().interners().legacy_ty(&full);
+    let full = Type::vector(&shape, &[], Ty::INDEX);
+    let full_h = rw.ssa().cfg().interners().legacy_ty(&full);
     let bv = rw.create_value(&vector::BroadcastOp { source: base, vector: full_h, ..Default::default() }, before);
     Some(rw.create_value(&arith::AddI { lhs: bv, rhs: strided, result: full_h, ..Default::default() }, before))
 }
@@ -70,7 +70,7 @@ impl<'a> Rule<'a> for ScatterLowering {
 }
 
 /// 块读写共用：降秩到向量的秩、建描述符，返回 (描述符, 偏移)
-fn block_desc(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], vec_ty: &Type<'_>, op: OpId) -> Option<(ValueId, Vec<ValueId>, mlircontext::Attribute<'static>)> {
+fn block_desc(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], vec_ty: Ty, op: OpId) -> Option<(ValueId, Vec<ValueId>, Attr)> {
     let shape = vec_ty.dims()?;
     // 只有块指令有边界检查
     let boundary = shape.len() > 1;
@@ -87,10 +87,10 @@ impl<'a> Rule<'a> for LoadLowering {
     type Root = vector::LoadOp;
 
     fn rewrite(&self, l: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !store_load_ok(rw.ssa().interners().legacy_type(l.result), rw.ty_of(l.base)) {
+        if !store_load_ok(rw.ssa().cfg().interners().legacy_type(l.result), rw.ty_of(l.base)) {
             return false;
         }
-        let h1 = rw.ssa().interners().legacy_type(l.result).clone();
+        let h1 = rw.ssa().cfg().interners().legacy_type(l.result).clone();
         let Some((d, offsets, const_offsets)) = block_desc(rw, l.base, &l.indices, &h1, op) else { return false };
         let value_ty = l.result;
         let v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: value_ty, ..Default::default() }, op);

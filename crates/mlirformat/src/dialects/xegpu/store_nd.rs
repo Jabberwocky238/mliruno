@@ -16,11 +16,8 @@ pub struct StoreNdOp {
     pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub const_offsets: Attr,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l1_hint: Option<Attr>,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l2_hint: Option<Attr>,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l3_hint: Option<Attr>,
+    pub l1_hint: Option<CachePolicy>,
+    pub l2_hint: Option<CachePolicy>,
+    pub l3_hint: Option<CachePolicy>,
     pub layout: Option<Attr>,
 }

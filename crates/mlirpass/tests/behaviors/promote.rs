@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use mlircontext::{BlockId, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId};
 use mlirformat::dialects::ub;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 use mlirpass::{Access, Allocation, Mem2Reg, PromotableRegion, PromoteTable, SlotAccess};
 
 use crate::run;
@@ -13,41 +13,41 @@ use crate::test_dialect::{Alloca, Exec, Load, Store};
 
 /// test.alloca：槽就是结果，元素类型是结果类型；没写过时读到 poison
 impl<'a> Allocation<'a> for Alloca {
-    fn slot(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<(ValueId, Type<'static>)> {
-        Some((ssa.op(op).result(0), ssa.interners().legacy_type(self.slot).clone()))
+    fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)> {
+        Some((ssa.op(op).result(0), ssa.cfg().interners().legacy_type(self.slot).clone()))
     }
 
-    fn default_value(&self, ssa: &mut SsaCfg<'a>, at: At, _: &Type<'static>) -> Option<ValueId> {
+    fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, at: At, _: Ty) -> Option<ValueId> {
         let p = ub::PoisonOp { result: self.slot, ..Default::default() };
-        let op = ssa.create("ub.poison", mlircontext::Op::state(&p, ssa.interners()));
+        let op = ssa.create("ub.poison", mlircontext::Op::state(&p, ssa.cfg().interners()));
         ssa.op_mut(op).insert(at);
         Some(ssa.op(op).result(0))
     }
 }
 
 impl<'a> SlotAccess<'a> for Load {
-    fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
+    fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access> {
         (self.slot == slot).then(|| Access::Load(ssa.op(op).result(0)))
     }
 }
 
 impl<'a> SlotAccess<'a> for Store {
-    fn access(&self, _: &SsaCfg<'a>, _: OpId, slot: ValueId) -> Option<Access> {
+    fn access(&self, _: &StaticSingleAssignment<'_>, _: OpId, slot: ValueId) -> Option<Access> {
         (self.slot == slot && self.value != slot).then_some(Access::Store(self.value))
     }
 }
 
 /// test.exec：只读槽时可提升，进 region 时槽里的值就是进来前的值
 impl<'a> PromotableRegion<'a> for Exec {
-    fn promotable(&self, _: &SsaCfg<'a>, _: OpId, _: RegionId, has_stores: bool) -> bool {
+    fn promotable(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: RegionId, has_stores: bool) -> bool {
         !has_stores
     }
 
-    fn setup(&self, _: &mut SsaCfg<'a>, _: OpId, _: &Type<'static>, reaching: ValueId, _: bool) -> Vec<(RegionId, ValueId)> {
+    fn setup(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool) -> Vec<(RegionId, ValueId)> {
         vec![(self.region, reaching)]
     }
 
-    fn finalize(&self, _: &mut SsaCfg<'a>, _: OpId, _: &Type<'static>, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
         reaching
     }
 }

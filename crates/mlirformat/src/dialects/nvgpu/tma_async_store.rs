@@ -9,7 +9,7 @@ use super::*;
 pub struct TmaAsyncStoreOp {
     pub src: ValueId,
     #[name = "tensorMapDescriptor"]
-    #[dtype(stripped = "!nvgpu.tensormap.descriptor")]
+    #[dtype(stripped = TensorMapDescriptorType)]
     pub tensor_map_descriptor: ValueId,
     #[dtype(is = index)]
     pub coordinates: Vec<ValueId>,

@@ -5,6 +5,7 @@
 
 use mlircontext::{Attr, BlockId, Context, RegionId, ShapedKind, StaticSingleAssignment, Sym, Ty, TypeData, ValueId};
 
+use super::ElementwiseKind;
 use crate::dialects::{arith, complex, math};
 use crate::{Body, Cursor, Scalar, Shaped};
 
@@ -113,37 +114,37 @@ impl RegionBuilder {
 
     /// 二元运算 `name`（MLIR opdsl 的 `BinaryFn`），按元素类型选 op；`i1` 的加 / 乘为 `ori` / `andi`，
     /// 复数的加减乘除用 complex 方言
-    pub fn binary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, name: &str, l: Typed, r: Typed) -> Typed {
+    pub fn binary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, kind: ElementwiseKind, l: Typed, r: Typed) -> Typed {
         let (lhs, rhs, result) = (l.0, r.0, l.1);
         let b = self.block;
         let data = ssa.ctx().ty_data(result);
         let (f, c, is_i1) = (float(data), complex(data), i1(data));
         let rh = result;
-        let made = match name {
-            "add" if c => p.emit(ssa, b, &complex::AddOp { lhs, rhs, result: rh, ..Default::default() }),
-            "sub" if c => p.emit(ssa, b, &complex::SubOp { lhs, rhs, result: rh, ..Default::default() }),
-            "mul" if c => p.emit(ssa, b, &complex::MulOp { lhs, rhs, result: rh, ..Default::default() }),
-            "div" if c => p.emit(ssa, b, &complex::DivOp { lhs, rhs, result: rh, ..Default::default() }),
-            "add" if is_i1 => p.emit(ssa, b, &arith::OrI { lhs, rhs, result: rh, ..Default::default() }),
-            "add" if f => p.emit(ssa, b, &arith::AddF { lhs, rhs, result: rh, ..Default::default() }),
-            "add" => p.emit(ssa, b, &arith::AddI { lhs, rhs, result: rh, ..Default::default() }),
-            "sub" if f => p.emit(ssa, b, &arith::SubF { lhs, rhs, result: rh, ..Default::default() }),
-            "sub" => p.emit(ssa, b, &arith::SubI { lhs, rhs, result: rh, ..Default::default() }),
-            "mul" if is_i1 => p.emit(ssa, b, &arith::AndI { lhs, rhs, result: rh, ..Default::default() }),
-            "mul" if f => p.emit(ssa, b, &arith::MulF { lhs, rhs, result: rh, ..Default::default() }),
-            "mul" => p.emit(ssa, b, &arith::MulI { lhs, rhs, result: rh, ..Default::default() }),
-            "div" if f => p.emit(ssa, b, &arith::DivF { lhs, rhs, result: rh, ..Default::default() }),
-            "div" => p.emit(ssa, b, &arith::DivSI { lhs, rhs, result: rh, ..Default::default() }),
-            "div_unsigned" => p.emit(ssa, b, &arith::DivUI { lhs, rhs, result: rh, ..Default::default() }),
-            "max_signed" if f => p.emit(ssa, b, &arith::MaximumF { lhs, rhs, result: rh, ..Default::default() }),
-            "max_signed" => p.emit(ssa, b, &arith::MaxSI { lhs, rhs, result: rh, ..Default::default() }),
-            "max_unsigned" if f => p.emit(ssa, b, &arith::MaximumF { lhs, rhs, result: rh, ..Default::default() }),
-            "max_unsigned" => p.emit(ssa, b, &arith::MaxUI { lhs, rhs, result: rh, ..Default::default() }),
-            "min_signed" if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: rh, ..Default::default() }),
-            "min_signed" => p.emit(ssa, b, &arith::MinSI { lhs, rhs, result: rh, ..Default::default() }),
-            "min_unsigned" if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: rh, ..Default::default() }),
-            "min_unsigned" => p.emit(ssa, b, &arith::MinUI { lhs, rhs, result: rh, ..Default::default() }),
-            "powf" if f => p.emit(ssa, b, &math::PowFOp { lhs, rhs, result: rh, ..Default::default() }),
+        let made = match kind {
+            ElementwiseKind::add if c => p.emit(ssa, b, &complex::AddOp { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::sub if c => p.emit(ssa, b, &complex::SubOp { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::mul if c => p.emit(ssa, b, &complex::MulOp { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::div if c => p.emit(ssa, b, &complex::DivOp { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::add if is_i1 => p.emit(ssa, b, &arith::OrI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::add if f => p.emit(ssa, b, &arith::AddF { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::add => p.emit(ssa, b, &arith::AddI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::sub if f => p.emit(ssa, b, &arith::SubF { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::sub => p.emit(ssa, b, &arith::SubI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::mul if is_i1 => p.emit(ssa, b, &arith::AndI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::mul if f => p.emit(ssa, b, &arith::MulF { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::mul => p.emit(ssa, b, &arith::MulI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::div if f => p.emit(ssa, b, &arith::DivF { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::div => p.emit(ssa, b, &arith::DivSI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::div_unsigned => p.emit(ssa, b, &arith::DivUI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::max_signed if f => p.emit(ssa, b, &arith::MaximumF { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::max_signed => p.emit(ssa, b, &arith::MaxSI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::max_unsigned if f => p.emit(ssa, b, &arith::MaximumF { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::max_unsigned => p.emit(ssa, b, &arith::MaxUI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::min_signed if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::min_signed => p.emit(ssa, b, &arith::MinSI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::min_unsigned if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::min_unsigned => p.emit(ssa, b, &arith::MinUI { lhs, rhs, result: rh, ..Default::default() }),
+            ElementwiseKind::powf if f => p.emit(ssa, b, &math::PowFOp { lhs, rhs, result: rh, ..Default::default() }),
             _ => None,
         };
         (made.unwrap_or(lhs), result)
@@ -151,39 +152,39 @@ impl RegionBuilder {
 
     /// 一元运算 `name`（MLIR opdsl 的 `UnaryFn`）：多数是 math 的同名 op；`negf` 用 arith，
     /// `reciprocal` 是 `1.0 / x`，`square` 是 `x * x`
-    pub fn unary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, name: &str, x: Typed) -> Typed {
+    pub fn unary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, kind: ElementwiseKind, x: Typed) -> Typed {
         let (operand, result) = (x.0, x.1);
         let b = self.block;
         let rh = result;
-        let made = match name {
-            "exp" => p.emit(ssa, b, &math::ExpOp { operand, result: rh, ..Default::default() }),
-            "log" => p.emit(ssa, b, &math::LogOp { operand, result: rh, ..Default::default() }),
-            "abs" => p.emit(ssa, b, &math::AbsF { operand, result: rh, ..Default::default() }),
-            "ceil" => p.emit(ssa, b, &math::CeilOp { operand, result: rh, ..Default::default() }),
-            "floor" => p.emit(ssa, b, &math::FloorOp { operand, result: rh, ..Default::default() }),
-            "round" => p.emit(ssa, b, &math::RoundOp { operand, result: rh, ..Default::default() }),
-            "sqrt" => p.emit(ssa, b, &math::SqrtOp { operand, result: rh, ..Default::default() }),
-            "rsqrt" => p.emit(ssa, b, &math::RsqrtOp { operand, result: rh, ..Default::default() }),
-            "tanh" => p.emit(ssa, b, &math::TanhOp { operand, result: rh, ..Default::default() }),
-            "erf" => p.emit(ssa, b, &math::ErfOp { operand, result: rh, ..Default::default() }),
-            "sin" => p.emit(ssa, b, &math::SinOp { operand, result: rh, ..Default::default() }),
-            "cos" => p.emit(ssa, b, &math::CosOp { operand, result: rh, ..Default::default() }),
-            "tan" => p.emit(ssa, b, &math::TanOp { operand, result: rh, ..Default::default() }),
-            "acos" => p.emit(ssa, b, &math::AcosOp { operand, result: rh, ..Default::default() }),
-            "acosh" => p.emit(ssa, b, &math::AcoshOp { operand, result: rh, ..Default::default() }),
-            "asin" => p.emit(ssa, b, &math::AsinOp { operand, result: rh, ..Default::default() }),
-            "asinh" => p.emit(ssa, b, &math::AsinhOp { operand, result: rh, ..Default::default() }),
-            "atan" => p.emit(ssa, b, &math::AtanOp { operand, result: rh, ..Default::default() }),
-            "atanh" => p.emit(ssa, b, &math::AtanhOp { operand, result: rh, ..Default::default() }),
-            "log10" => p.emit(ssa, b, &math::Log10Op { operand, result: rh, ..Default::default() }),
-            "log1p" => p.emit(ssa, b, &math::Log1pOp { operand, result: rh, ..Default::default() }),
-            "log2" => p.emit(ssa, b, &math::Log2Op { operand, result: rh, ..Default::default() }),
-            "negf" => p.emit(ssa, b, &arith::NegF { operand, result: rh, ..Default::default() }),
-            "square" => return self.binary(p, ssa, "mul", x, x),
-            "reciprocal" => {
+        let made = match kind {
+            ElementwiseKind::exp => p.emit(ssa, b, &math::ExpOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::log => p.emit(ssa, b, &math::LogOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::abs => p.emit(ssa, b, &math::AbsF { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::ceil => p.emit(ssa, b, &math::CeilOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::floor => p.emit(ssa, b, &math::FloorOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::round => p.emit(ssa, b, &math::RoundOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::sqrt => p.emit(ssa, b, &math::SqrtOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::rsqrt => p.emit(ssa, b, &math::RsqrtOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::tanh => p.emit(ssa, b, &math::TanhOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::erf => p.emit(ssa, b, &math::ErfOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::sin => p.emit(ssa, b, &math::SinOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::cos => p.emit(ssa, b, &math::CosOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::tan => p.emit(ssa, b, &math::TanOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::acos => p.emit(ssa, b, &math::AcosOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::acosh => p.emit(ssa, b, &math::AcoshOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::asin => p.emit(ssa, b, &math::AsinOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::asinh => p.emit(ssa, b, &math::AsinhOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::atan => p.emit(ssa, b, &math::AtanOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::atanh => p.emit(ssa, b, &math::AtanhOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::log10 => p.emit(ssa, b, &math::Log10Op { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::log1p => p.emit(ssa, b, &math::Log1pOp { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::log2 => p.emit(ssa, b, &math::Log2Op { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::negf => p.emit(ssa, b, &arith::NegF { operand, result: rh, ..Default::default() }),
+            ElementwiseKind::square => return self.binary(p, ssa, ElementwiseKind::mul, x, x),
+            ElementwiseKind::reciprocal => {
                 let Some(value) = literal(ssa.ctx(), "1.000000e+00", result) else { return x };
                 let Some(c) = p.emit(ssa, b, &arith::Constant { value, result: rh, ..Default::default() }) else { return x };
-                return self.binary(p, ssa, "div", (c, result), x);
+                return self.binary(p, ssa, ElementwiseKind::div, (c, result), x);
             }
             _ => None,
         };

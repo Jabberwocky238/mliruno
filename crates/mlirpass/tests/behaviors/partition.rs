@@ -1,8 +1,9 @@
 //! 行为"分区"（Partition）：经 shard-partition 检验——登记了才按分片切结果类型，没登记的全复制。
 //! 每个用例一个检验点。
 
-use mlircontext::{AffineMap, OpId, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{OpId, ValueId};
+use mlirformat::AffineMap;
+use StaticSingleAssignment;
 use mlirpass::{IteratorType, Partition, PartitionTable, Partitioner, ShardPartition, Shared, Sharding, trivially_shardable};
 
 use crate::run;
@@ -10,11 +11,11 @@ use crate::test_dialect::{Clamp, Copy};
 
 /// test.clamp：逐元素，按结果分片切
 impl<'a> Partition<'a> for Clamp {
-    fn loop_iterators(&self, _: &SsaCfg<'a>, _: OpId) -> Vec<IteratorType> {
+    fn loop_iterators(&self, _: &StaticSingleAssignment<'_>, _: OpId) -> Vec<IteratorType> {
         vec![IteratorType::Parallel]
     }
 
-    fn indexing_maps(&self, _: &SsaCfg<'a>, _: OpId) -> Vec<AffineMap> {
+    fn indexing_maps(&self, _: &StaticSingleAssignment<'_>, _: OpId) -> Vec<AffineMap> {
         vec![AffineMap::identity(1), AffineMap::identity(1)]
     }
 

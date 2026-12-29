@@ -18,12 +18,12 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use crate::passes::conversions::{Cast, Split};
-use mlircontext::{ABI, AbiCall, AbiLoc};
+use mlirformat::{ABI, AbiCall, AbiLoc};
 use mlirformat::dialects::riscv::RiscvPsabi;
 
 use super::abi::{self, abi_classes, f64_to_pair, pair_to_f64};
@@ -166,8 +166,8 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         if r.is_musttail() || !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().interners().legacy_type(*t)));
-        let demoted = r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(rw.ssa().interners().legacy_type(*t))).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().cfg().interners().legacy_type(*t)));
+        let demoted = r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(rw.ssa().cfg().interners().legacy_type(*t))).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
         let rets: Vec<Vec<Class>> = match (r.result.first(), &res_leaves) {
             (None, _) => Vec::new(),
@@ -176,14 +176,14 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
                 Some(cs) => cs,
                 None => return false,
             },
-            (Some(t), None) => match Class::parts::<X>(rw.ssa().interners().legacy_type(*t)) {
+            (Some(t), None) => match Class::parts::<X>(rw.ssa().cfg().interners().legacy_type(*t)) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
         };
-        let is_wide = r.result.first().is_some_and(|t| wide::<X>(rw.ssa().interners().legacy_type(*t)).is_some());
+        let is_wide = r.result.first().is_some_and(|t| wide::<X>(rw.ssa().cfg().interners().legacy_type(*t)).is_some());
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
-            Some(Attribute::SymbolRef(path)) => match path.last() {
+            Some(AttrData::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
                 None => return false,
             },
@@ -196,7 +196,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         // 变参调用：固定参数的个数取自 `var_callee_type`
         let mut fixed = match &r.var_callee_type {
             None => usize::MAX,
-            Some(Attribute::Type(mlircontext::Type::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
+            Some(AttrData::Type(TypeData::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
                 Some(n) => n,
                 None => return false,
             },
@@ -377,7 +377,7 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
     type Root = llvm::VaArgOp;
 
     fn rewrite(&self, r: &llvm::VaArgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = Ty::of_xlen::<X::Ptr>(rw.ssa().interners().legacy_type(r.res)) else { return false };
+        let Some(ty) = Ty::of_xlen::<X::Ptr>(rw.ssa().cfg().interners().legacy_type(r.res)) else { return false };
         if is_aggregate(&ty) {
             return false;
         }
@@ -537,8 +537,8 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().interners().legacy_type(*t)));
-        if r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(rw.ssa().interners().legacy_type(*t))).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().cfg().interners().legacy_type(*t)));
+        if r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(rw.ssa().cfg().interners().legacy_type(*t))).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
             return false;
         }
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
@@ -548,14 +548,14 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
                 Some(cs) => cs,
                 None => return false,
             },
-            (Some(t), None) => match Class::parts::<X>(rw.ssa().interners().legacy_type(*t)) {
+            (Some(t), None) => match Class::parts::<X>(rw.ssa().cfg().interners().legacy_type(*t)) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
         };
-        let is_wide = r.result.first().is_some_and(|t| wide::<X>(rw.ssa().interners().legacy_type(*t)).is_some());
+        let is_wide = r.result.first().is_some_and(|t| wide::<X>(rw.ssa().cfg().interners().legacy_type(*t)).is_some());
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
-            Some(Attribute::SymbolRef(path)) => match path.last() {
+            Some(AttrData::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
                 None => return false,
             },
@@ -567,7 +567,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         };
         let fixed = match &r.var_callee_type {
             None => usize::MAX,
-            Some(Attribute::Type(mlircontext::Type::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
+            Some(AttrData::Type(TypeData::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
                 Some(n) => n,
                 None => return false,
             },

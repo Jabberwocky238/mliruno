@@ -12,7 +12,8 @@ use core::hash::{BuildHasher, BuildHasherDefault};
 use functable::MultiThreadExecutor;
 use mlircontext::{Context, IdHasher, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use smallvec::SmallVec;
-use mlirformat::{AccessKind, Dialects, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{AccessKind, Dialects};
 
 use crate::analysis::RegionDom;
 use crate::passes::manager::{isolated_children, run_each};
@@ -38,7 +39,7 @@ impl Pass for CommonSubexpressionElimination {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出并行处理：进入隔离的 op 本来就换新表，互不影响；
         // 之后这里的遍历仍按原顺序判断它们是否 trivially dead，但不再进入
         // 单线程也同样先逐个借出处理（不看线程数），任何线程数产物逐字节相同
@@ -53,7 +54,7 @@ impl Pass for CommonSubexpressionElimination {
     }
 
     /// 成组按函数跑完各函数之后：模块顶层再消除一遍，不进入各函数（顶层没人用的常量等）
-    fn run_top<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run_top<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let skip: IdSet<OpId> = isolated_children(cx.ctx(), ssa, op).into_iter().collect();
         eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
         Ok(())
@@ -61,7 +62,7 @@ impl Pass for CommonSubexpressionElimination {
 }
 
 /// 在 `op` 之下消除一遍（单线程，不进入 `skip` 里的 op）；有改动返回 `true`。规范化的 `cse-between-iterations` 也用它
-pub(super) fn eliminate(effects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId, skip: &IdSet<OpId>) -> bool {
+pub(super) fn eliminate(effects: &Dialects, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId, skip: &IdSet<OpId>) -> bool {
     let mut w = Walk { effects, ctx, skip, dead: Vec::new(), graph: false, changed: false, runs: 0 };
     w.regions(ssa, op, &mut Table::default());
     ssa.erase_ops(&w.dead);
@@ -119,7 +120,7 @@ struct Walk<'t> {
 
 impl Walk<'_> {
     /// `op` 的各个 region
-    fn regions(&mut self, ssa: &mut SsaCfg<'_>, op: OpId, t: &mut Table) {
+    fn regions(&mut self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, t: &mut Table) {
         let outer = self.graph;
         let has = |t| self.ctx.has_trait(ssa.op(op).data(), t);
         self.graph = has(Traits::HAS_ONLY_GRAPH_REGION) || outer && !has(Traits::IS_ISOLATED_FROM_ABOVE);
@@ -130,7 +131,7 @@ impl Walk<'_> {
     }
 
     /// 删 `o`（见 [`Self::dead`]）
-    fn erase(&mut self, ssa: &mut SsaCfg<'_>, o: OpId) {
+    fn erase(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId) {
         if self.graph {
             ssa.op_mut(o).erase();
             self.changed = true;
@@ -139,7 +140,7 @@ impl Walk<'_> {
         }
     }
 
-    fn region(&mut self, ssa: &mut SsaCfg<'_>, r: RegionId, t: &mut Table) {
+    fn region(&mut self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, t: &mut Table) {
         let blocks = ssa.region(r).blocks().to_vec();
         if blocks.is_empty() {
             return;
@@ -175,7 +176,7 @@ impl Walk<'_> {
         self.runs
     }
 
-    fn block(&mut self, ssa: &mut SsaCfg<'_>, b: mlircontext::BlockId, t: &mut Table) {
+    fn block(&mut self, ssa: &mut StaticSingleAssignment<'_>, b: mlircontext::BlockId, t: &mut Table) {
         // 当前的无写段：本块里从上一个可能写内存的 op 之后算起。进内层 region 另开，出来仍接着这一段
         let mut run = self.new_run();
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -210,7 +211,7 @@ impl Walk<'_> {
     }
 
     /// 与表里相同的 op 合并，否则登记。`run` 为只读 op 所在的无写段，没有副作用的为 0
-    fn simplify(&mut self, ssa: &mut SsaCfg<'_>, o: OpId, t: &mut Table, run: u32) {
+    fn simplify(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId, t: &mut Table, run: u32) {
         let op = ssa.op(o).data();
         let Some(kind) = op.kind() else { return };
         if ssa.op(o).results().is_empty() || !ssa.op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
@@ -244,7 +245,7 @@ impl Walk<'_> {
 }
 
 /// 两个同种、同操作数的 op 其余部分也相同
-fn same(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
+fn same(ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
     let (x, y) = (ssa.op(a).data(), ssa.op(b).data());
     x.same_attrs(y) && x.result_types() == y.result_types()
 }
@@ -399,7 +400,7 @@ func.func @f() -> i32 {
         let src = alloc::format!("func.func @f(%a: i32) -> i32 {{\n  %0 = arith.addi %a, %a : i32\n{body}  %1 = arith.addi %a, %a : i32\n  %2 = arith.muli %0, %1 : i32\n  return %2 : i32\n}}\n");
         let (ctx, ds) = setup();
         let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
-        let f = ssa.block(ssa.top()).first_op().unwrap();
+        let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let cse = || eliminate(&ds, &ctx, &mut ssa, f, &IdSet::default());
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, cse).unwrap().join().unwrap());
         assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()).matches("arith.addi").count(), 1);

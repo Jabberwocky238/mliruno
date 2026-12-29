@@ -4,11 +4,12 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId};
 use mlirformat::dialects::{builtin, llvm};
-use mlirformat::{Dialects, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::Dialects;
 
 use super::{Split, dead_code};
 
-fn parse<'a>(ctx: &mut Context, src: &'a str) -> (Dialects, SsaCfg<'a>) {
+fn parse<'a>(ctx: &mut Context, src: &'a str) -> (Dialects, StaticSingleAssignment<'_>) {
     let mut ds = Dialects::new();
     ds.add(builtin::BuiltinDialect::all());
     ds.add(llvm::LlvmDialect::all());
@@ -17,8 +18,8 @@ fn parse<'a>(ctx: &mut Context, src: &'a str) -> (Dialects, SsaCfg<'a>) {
     (ds, ssa)
 }
 
-fn func(ssa: &SsaCfg<'_>) -> OpId {
-    ssa.block(ssa.top()).last_op().unwrap()
+fn func(ssa: &StaticSingleAssignment<'_>) -> OpId {
+    ssa.block(ssa.cfg().top()).last_op().unwrap()
 }
 
 fn removable(name: &str) -> bool {
@@ -26,7 +27,7 @@ fn removable(name: &str) -> bool {
 }
 
 /// 照定义写：反复整个扫，每遍删掉当时没人用的
-fn sweep(ssa: &mut SsaCfg<'_>, f: OpId) -> usize {
+fn sweep(ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> usize {
     let mut rounds = 0;
     loop {
         let unused = |o: OpId| !ssa.op(o).results().is_empty() && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses());
@@ -70,7 +71,7 @@ fn same_as_sweeping_until_nothing_changes() {
             };
         }
         src += if graph { "}\n" } else { "  llvm.return\n}\n" };
-        let state = |ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>| {
+        let state = |ds: &Dialects, ctx: &Context, ssa: &StaticSingleAssignment<'_>| {
             let ops: Vec<OpId> = Split::ops_within(ssa, func(ssa), &[]);
             let uses: Vec<Vec<OpId>> = ops.iter().flat_map(|&o| ssa.op(o).results()).map(|&r| ssa.value(r).uses().iter().map(|u| u.op).collect()).collect();
             (ds.print(ctx, ssa, false, &crate::test_exec()), ops, uses)

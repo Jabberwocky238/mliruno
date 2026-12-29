@@ -1,3 +1,4 @@
+use crate::dialects::rocdl::MFMAPermB;
 use super::*;
 
 use mlircontext::Attr;
@@ -27,8 +28,8 @@ pub struct MFMAOp {
     pub cbsz: Option<Attr>,
     #[attr(int = "i32", default = "0")]
     pub abid: Option<Attr>,
-    #[attr(dialect = "rocdl<mfma_perm_b", default = "none")]
-    pub blgp: Option<Attr>,
+    #[attr(default = "none")]
+    pub blgp: Option<MFMAPermB>,
     #[name = "reducePrecision"]
     pub reduce_precision: bool,
     #[name = "negateA"]

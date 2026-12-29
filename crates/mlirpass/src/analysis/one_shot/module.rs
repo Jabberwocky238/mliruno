@@ -6,9 +6,9 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, OpId};
+use mlircontext::{Attr, AttrData, Context, OpId};
 use mlirformat::dialects::func;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::OneShotAnalyzer;
 use super::{Failure, OneShotConfig};
@@ -17,13 +17,13 @@ use crate::{BufferAnalysis, OneShotState};
 
 /// 模块级分析
 pub(crate) struct OneShotModule<'r, 'a> {
-    ssa: &'r SsaCfg<'a>,
+    ssa: &'r StaticSingleAssignment<'_>,
     pass: OneShotConfig<'r>,
     ctx: &'r Context,
 }
 
 impl<'r, 'a> OneShotModule<'r, 'a> {
-    pub(crate) fn new(ssa: &'r SsaCfg<'a>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
+    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'_>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
         Self { ssa, pass, ctx }
     }
 
@@ -196,7 +196,7 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
                 continue;
             }
             let rw = match (ArgAttrs::get(&fo, i, "bufferization.access"), entry) {
-                (Some(Attribute::Str { lit, .. }), _) => (&**lit == "read" || &**lit == "read-write", &**lit == "write" || &**lit == "read-write"),
+                (Some(AttrData::Str { lit, .. }), _) => (&**lit == "read" || &**lit == "read-write", &**lit == "write" || &**lit == "read-write"),
                 (_, None) => (true, true),
                 (_, Some(e)) => {
                     let a = self.a(Some(state));

@@ -6,7 +6,24 @@ use mlircontext::{Context, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-#[mlir::dialect("xevm")]
+mod attrs;
+pub use attrs::{AddrSpace, ElemType, ExtfDstElemType, ExtfDstElemTypes, ExtfSrcElemType, ExtfSrcElemTypes, LoadCacheControl, MMAShape, MMATypes, MemScope, StoreCacheControl, TruncfDstElemType, TruncfDstElemTypes, TruncfSrcElemType, TruncfSrcElemTypes};
+
+#[mlir::dialect(
+    "xevm",
+    attrs(
+        AddrSpace,
+        ExtfDstElemType,
+        ExtfSrcElemType,
+        LoadCacheControl,
+        MMAShape,
+        MMATypes,
+        MemScope,
+        StoreCacheControl,
+        TruncfDstElemType,
+        TruncfSrcElemType
+    )
+)]
 pub struct XevmDialect;
 
 impl XevmDialect {
@@ -71,7 +88,7 @@ mod local_id_x;
 mod local_id_y;
 mod local_id_z;
 
-use crate::traits::{BlockLoad, BlockStore, Memfence, Mma, XeVM_1DBlockOperand, XeVM_HalfFloat, XeVM_MatrixElemVector, XeVM_NarrowInt, XeVM_ScaleOperand, XevmExtf, XevmTruncf};
+use crate::traits::{BlockLoad, BlockStore, Mma, XeVM_1DBlockOperand, XeVM_HalfFloat, XeVM_MatrixElemVector, XeVM_NarrowInt, XeVM_ScaleOperand, XevmExtf, XevmTruncf};
 use crate::verifys::{BlockLoad2d, BlockPrefetch2d, BlockStore2d};
 pub use blockload2d::BlockLoad2dOp;
 pub use blockload::BlockLoadOp;

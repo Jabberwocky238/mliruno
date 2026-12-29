@@ -20,11 +20,12 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, BlockId, IdSet, IntoStatic, OpId, RegionId, Traits, ValueId};
+use mlircontext::{BlockId, IdSet, OpId, RegionId, Traits, ValueId};
+use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::StructParams;
-use mlirformat::{Mapping, SsaCfg, Use};
+use mlircontext::{Mapping, StaticSingleAssignment, Use};
 
 use crate::passes::conversions::Build;
 
@@ -97,7 +98,7 @@ impl Pass for LoopUnroll {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -170,7 +171,7 @@ impl Counted {
 const SIM_DEPTH: u32 = 12;
 
 /// `v` 在块参数取 `env` 时的值（w 位，按位宽截断）：常量、块参数、纯整数运算；别的为 `None`
-fn sim_eval(ssa: &SsaCfg<'_>, v: ValueId, args: &[ValueId], env: &[Option<u64>], depth: u32) -> Option<u64> {
+fn sim_eval(ssa: &StaticSingleAssignment<'_>, v: ValueId, args: &[ValueId], env: &[Option<u64>], depth: u32) -> Option<u64> {
     let w = ssa.value(v).ty().scalar_int_width().filter(|&w| w <= 64)?;
     if let Some(i) = args.iter().position(|&a| a == v) {
         return env[i].map(|x| ApInt::low_bits(x, w));
@@ -217,7 +218,7 @@ fn sim_eval(ssa: &SsaCfg<'_>, v: ValueId, args: &[ValueId], env: &[Option<u64>],
 /// 归纳变量不是仿射的计数循环：计数出口的比较两边、及它们用到的头参数在回边上的新值，都能由常量初值经纯整数运算算出时，
 /// 逐圈算出第几圈走出口（同 LLVM 的 computeExitCountExhaustively）；`max` 圈内不出去或算不出为 `None`
 #[allow(clippy::too_many_arguments)]
-fn simulate(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId], init: &[ValueId], next: &[ValueId], max: u64) -> Option<u64> {
+fn simulate(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId], init: &[ValueId], next: &[ValueId], max: u64) -> Option<u64> {
     for &e in &l.body {
         if !cfg.dominates(e, latch) {
             continue;
@@ -259,7 +260,7 @@ fn simulate(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId
 
 /// 整数归纳变量 `iv` 在循环 `l` 里只用作 `getelementptr` 的动态下标（基址一路经 gep 追到 `llvm.alloca`）、
 /// 自身的比较与加常量（计数），且至少当过一次下标
-fn indexes_stack(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, iv: ValueId) -> bool {
+fn indexes_stack(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, iv: ValueId) -> bool {
     let in_loop = |o: OpId| ssa.op(o).parent_block().and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
     let on_stack = |mut p: ValueId| {
         for _ in 0..16 {
@@ -291,7 +292,7 @@ fn indexes_stack(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, iv: ValueId) -> bool {
 }
 
 /// 块参数 `a` 是指针归纳变量：初值落在 `alloca` 上，下一圈是 `a` 的常量偏移 getelementptr
-fn ptr_walks_stack(ssa: &SsaCfg<'_>, a: ValueId, init: ValueId, next: ValueId) -> bool {
+fn ptr_walks_stack(ssa: &StaticSingleAssignment<'_>, a: ValueId, init: ValueId, next: ValueId) -> bool {
     let Some(g) = ssa.value(next).defining::<llvm::GEPOp>() else { return false };
     g.base == a && g.dynamic_indices.is_empty() && crate::analysis::root_alloca(ssa, init).is_some()
 }
@@ -313,14 +314,14 @@ fn reaches_loop(cfg: &Cfg, x: usize, l: &Loop) -> bool {
 }
 
 /// 指针归纳变量的计数出口（切片迭代器）：见 [`pointer_exit`]；当作从 0 起、步长 `c`、比到 `n` 的整数计数
-fn pointer_counted(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, args: &[ValueId], init: &[ValueId], next: &[ValueId], exit_on_true: bool) -> Option<Counted> {
+fn pointer_counted(ssa: &StaticSingleAssignment<'_>, cmp: &llvm::ICmpOp, args: &[ValueId], init: &[ValueId], next: &[ValueId], exit_on_true: bool) -> Option<Counted> {
     let (_, step, n) = pointer_exit(ssa, cmp, args, init, next)?;
     Some(Counted { c0: 0, step, w: 64, pred: cmp.predicate, off: 0, k: n, exit_on_true, iv: None })
 }
 
 impl LoopUnroll {
     /// 展开 region `r` 里一个可展开的循环（里层先）；展开了返回真
-    fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>, exec: &MultiThreadExecutor) -> bool {
+    fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>, exec: &MultiThreadExecutor) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             if rejected.contains(&cfg.blocks[l.header]) {
@@ -334,7 +335,7 @@ impl LoopUnroll {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn try_unroll(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, rejected: &mut IdSet<BlockId>, exec: &MultiThreadExecutor) -> bool {
+    fn try_unroll(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, rejected: &mut IdSet<BlockId>, exec: &MultiThreadExecutor) -> bool {
         let [latch] = l.latches[..] else { return false };
         let Some(entering) = l.entering(cfg) else { return false };
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
@@ -398,7 +399,7 @@ impl LoopUnroll {
 
     /// 在函数的副本上展开、跑 instcombine：不比原来大
     #[allow(clippy::too_many_arguments)]
-    fn folds(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, latch: usize, iters: u64, exec: &MultiThreadExecutor) -> bool {
+    fn folds(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, latch: usize, iters: u64, exec: &MultiThreadExecutor) -> bool {
         let Some(ri) = ssa.op(func).regions().iter().position(|&x| x == r) else { return false };
         let before = ssa.op(func).preorder().count();
         let mut map = Mapping::new();
@@ -421,7 +422,7 @@ impl LoopUnroll {
 
     /// 找归纳变量与计数出口
     #[allow(clippy::too_many_arguments)]
-    fn counted(&self, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId], init: &[ValueId], next: &[ValueId]) -> Option<Counted> {
+    fn counted(&self, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId], init: &[ValueId], next: &[ValueId]) -> Option<Counted> {
         for &e in &l.body {
             if !cfg.dominates(e, latch) {
                 continue;
@@ -455,7 +456,7 @@ impl LoopUnroll {
     }
 
     /// 循环外直接用到的循环里的值改由出口块的块参数传出；做不到返回假（IR 没动）
-    fn route_live_outs(&self, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+    fn route_live_outs(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
         let exits = l.exits(cfg);
         // （值，所在块，出口，循环外的用处）
         let mut plan: Vec<(ValueId, usize, usize, Vec<Use>)> = Vec::new();
@@ -508,7 +509,7 @@ impl LoopUnroll {
         }
         for (v, _, x, outside) in plan {
             let xb = cfg.blocks[x];
-            let ty = ssa.value(v).ty_id();
+            let ty = ssa.value(v).ty();
             let a = ssa.block_mut(xb).add_arg(ty, None);
             for &p in &cfg.preds[x] {
                 let term = ssa.block(cfg.blocks[p]).last_op().expect("checked");
@@ -530,7 +531,7 @@ impl LoopUnroll {
 
     /// 复制循环体：共 `iters` 份（原来的算第 0 份）
     #[allow(clippy::too_many_arguments)]
-    fn expand(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, hb: BlockId, lb: BlockId, iters: u64) {
+    fn expand(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, hb: BlockId, lb: BlockId, iters: u64) {
         let order: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|b| cfg.blocks[b]).collect();
         let mut heads: Vec<BlockId> = alloc::vec![hb];
         let mut latches: Vec<BlockId> = alloc::vec![lb];
@@ -540,7 +541,7 @@ impl LoopUnroll {
                 let nb = ssa.region_mut(r).add_block();
                 map.map_block(b, nb);
                 for v in ssa.block(b).args().to_vec() {
-                    let ty = ssa.value(v).ty_id();
+                    let ty = ssa.value(v).ty();
                     let nv = ssa.block_mut(nb).add_arg(ty, None);
                     map.map_value(v, nv);
                 }
@@ -549,7 +550,7 @@ impl LoopUnroll {
                 let nb = map.block(b);
                 for o in ssa.block(b).ops().collect::<Vec<_>>() {
                     let c = ssa.op_mut(o).clone_op(&mut map);
-                    ssa.op_mut(c).insert(mlirformat::At::End(nb));
+                    ssa.op_mut(c).insert(mlircontext::At::End(nb));
                 }
             }
             heads.push(map.block(hb));
@@ -558,10 +559,10 @@ impl LoopUnroll {
         // 最后一份的回边接走不到的块（参数同头）
         let dead = ssa.region_mut(r).add_block();
         for v in ssa.block(hb).args().to_vec() {
-            let ty = ssa.value(v).ty_id();
+            let ty = ssa.value(v).ty();
             ssa.block_mut(dead).add_arg(ty, None);
         }
-        Build::new(ssa, cx.dialects()).op(&llvm::UnreachableOp::default(), mlirformat::At::End(dead));
+        Build::new(ssa, cx.dialects()).op(&llvm::UnreachableOp::default(), mlircontext::At::End(dead));
         for (k, &lt) in latches.iter().enumerate() {
             let to = heads.get(k + 1).copied().unwrap_or(dead);
             let term = ssa.block(lt).last_op().expect("a latch ends in a branch");
@@ -600,13 +601,13 @@ const RUNTIME_FACTOR: usize = 4;
 const RUNTIME_MAX_OPS: usize = 40;
 
 /// 回边的 `loop_annotation` 不让按运行时次数展开（`disable` / `runtimeDisable`）
-fn runtime_disabled(a: &Option<mlircontext::Attribute<'static>>) -> bool {
+fn runtime_disabled(a: &Option<Attr>) -> bool {
     a.as_ref().is_some_and(|a| a.struct_any_param(&|k, v| matches!(k, "disable" | "runtimeDisable") && v == "true"))
 }
 
 impl LoopUnroll {
     /// 在 region `r` 里按运行时次数展开一个循环；展开了返回真
-    fn runtime_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, done: &mut IdSet<BlockId>) -> bool {
+    fn runtime_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, done: &mut IdSet<BlockId>) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             let hb = cfg.blocks[l.header];
@@ -622,8 +623,8 @@ impl LoopUnroll {
     }
 
     /// 见模块说明"按运行时次数展开"
-    fn try_runtime(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
-        use mlirformat::At;
+    fn try_runtime(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+        use mlircontext::At;
         if l.body.len() != 2 {
             return false;
         }
@@ -670,8 +671,8 @@ impl LoopUnroll {
         let Some(k) = args.iter().position(|&a| a == iv) else { return false };
         // 循环外定义的值（不在头、循环体里）
         let outside = |v: ValueId| match ssa.value(v).def() {
-            mlirformat::Def::Arg(b, _) => !in_loop(b),
-            mlirformat::Def::Result(o, _) => ssa.op(o).parent_block().is_some_and(|b| !in_loop(b)),
+            mlircontext::Def::Arg(b, _) => !in_loop(b),
+            mlircontext::Def::Result(o, _) => ssa.op(o).parent_block().is_some_and(|b| !in_loop(b)),
             _ => false,
         };
         if !outside(n) {
@@ -702,7 +703,7 @@ impl LoopUnroll {
         }
         let dialects = cx.dialects();
         let k_of = |b: &mut Build<'_, '_>, v: u64, at: At| {
-            b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(v as i128, ty.clone()), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+            b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, ty.clone()), res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
         };
         let factor = RUNTIME_FACTOR as u64;
         // 入口处：m = (FACTOR-1)·st，溢出时取全 1（主循环不进）
@@ -718,17 +719,17 @@ impl LoopUnroll {
                 let h_res = mlircontext::Ty::I1;
                 let ovf = b.value(&llvm::ICmpOp { lhs: st, rhs: lim, predicate: P::Ugt, res: h_res, ..Default::default() }, at);
                 let f1 = k_of(&mut b, factor - 1, at);
-                let h_res = b.ssa.interners().legacy_ty(&ty);
+                let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
                 let mul = b.value(&llvm::MulOp { lhs: st, rhs: f1, res: h_res, ..Default::default() }, at);
                 let ones = k_of(&mut b, ApInt::low_bits(u64::MAX, w), at);
-                b.value(&llvm::SelectOp { condition: ovf, true_value: ones, false_value: mul, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+                b.value(&llvm::SelectOp { condition: ovf, true_value: ones, false_value: mul, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
             }
         };
         let ssa = b.ssa;
         // 主循环的头与体
         let mh = ssa.region_mut(r).add_block();
         let margs: Vec<ValueId> = args.iter().map(|&a| {
-            let t = ssa.value(a).ty_id();
+            let t = ssa.value(a).ty();
             ssa.block_mut(mh).add_arg(t, None)
         }).collect();
         let mb = ssa.region_mut(r).add_block();
@@ -738,7 +739,7 @@ impl LoopUnroll {
         let end = At::End(mh);
         let h_res = mlircontext::Ty::I1;
         let c1 = b.value(&llvm::ICmpOp { lhs: margs[k], rhs: n, predicate: P::Ult, res: h_res, ..Default::default() }, end);
-        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
         let left = b.value(&llvm::SubOp { lhs: n, rhs: margs[k], res: h_res, ..Default::default() }, end);
         let h_res = mlircontext::Ty::I1;
         let c2 = b.value(&llvm::ICmpOp { lhs: left, rhs: m, predicate: P::Ugt, res: h_res, ..Default::default() }, end);

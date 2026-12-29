@@ -10,10 +10,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, OpId, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Sym, Ty, TypeData, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{builtin, gpu, llvm};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::memref_to_llvm::{Desc, Layout};
 use super::{positions, Build, ConvertToLlvm, LlvmTypes};
@@ -61,7 +61,7 @@ impl Pass for GpuToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 同上游先跑的一轮贪婪改写（向量 transfer / from_elements 的展开）：驱动顺带折叠各 op（如全真掩码的 vector.mask）
         let mut pre = Canonicalize::new().top_down(true);
         let mut rules = RuleTable::new();
@@ -102,7 +102,7 @@ struct Lower {
 }
 
 /// `op` 所在模块的顶层块
-fn module_block(ssa: &SsaCfg<'_>, op: OpId) -> Option<BlockId> {
+fn module_block(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<BlockId> {
     let m = ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<builtin::ModuleOp>())?;
     let &r = ssa.op(m).regions().first()?;
     ssa.region(r).blocks().first().copied()
@@ -114,17 +114,17 @@ impl Lower {
     }
 
     /// 调用运行时函数 `name`（模块里没有就在末尾声明）
-    fn call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, ret: Option<Type<'static>>, arg_tys: &[Type<'static>], args: Vec<ValueId>) -> Option<ValueId> {
+    fn call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, ret: Option<Ty>, arg_tys: &[Ty], args: Vec<ValueId>) -> Option<ValueId> {
         let top = module_block(b.ssa, op)?;
-        let exists = b.ssa.block(top).ops().filter_map(|f| b.ssa.op(f).get::<llvm::LLVMFuncOp>()).any(|f| matches!(&f.sym_name, Attribute::Str { lit, .. } if **lit == *name));
+        let exists = b.ssa.block(top).ops().filter_map(|f| b.ssa.op(f).get::<llvm::LLVMFuncOp>()).any(|f| matches!(&f.sym_name, AttrData::Str { lit, .. } if **lit == *name));
         if !exists {
             let fty = self.t.func_type(arg_tys, ret.as_slice());
-            b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(String::from(name)), ty: None }, function_type: Attribute::Type(fty), ..Default::default() }, At::End(top));
+            b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from(String::from(name)), ty: None }, function_type: AttrData::Type(fty), ..Default::default() }, At::End(top));
         }
-        let h_result = ret.iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+        let h_result = ret.iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect();
         let c = b.op(
             &llvm::CallOp {
-                callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(String::from(name))])),
+                callee: Some(AttrData::SymbolRef(alloc::vec![Str::from(String::from(name))])),
                 callee_operands: args,
                 op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
                 result: h_result,
@@ -148,7 +148,7 @@ impl Lower {
 
     /// 由 `mgpuStreamCreate` 建的流
     fn is_stream(b: &Build<'_, '_>, v: ValueId) -> bool {
-        b.ssa.value(v).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::CallOp>()).is_some_and(|c| matches!(c.callee.as_ref(), Some(Attribute::SymbolRef(p)) if p.len() == 1 && *p[0] == *STREAM_CREATE))
+        b.ssa.value(v).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::CallOp>()).is_some_and(|c| matches!(c.callee.as_ref(), Some(AttrData::SymbolRef(p)) if p.len() == 1 && *p[0] == *STREAM_CREATE))
     }
 
     /// 除第一个以外的依赖都换成事件，让 `stream` 等它们（同上游多依赖的处理）
@@ -198,14 +198,14 @@ impl Lower {
         Some(())
     }
 
-    fn zero(&self, b: &mut Build<'_, '_>, at: At, ty: Type<'static>) -> ValueId {
-        b.value(&llvm::ZeroOp { res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+    fn zero(&self, b: &mut Build<'_, '_>, at: At, ty: Ty) -> ValueId {
+        b.value(&llvm::ZeroOp { res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
     }
 
     fn alloc(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
         let r = b.ssa.op(o).get::<gpu::AllocOp>()?;
         let t = self.t;
-        let lay = Layout::of(&t, b.ssa.interners().legacy_type(r.memref)).filter(|l| l.identity)?;
+        let lay = Layout::of(&t, b.ssa.cfg().interners().legacy_type(r.memref)).filter(|l| l.identity)?;
         if (r.host_shared && !r.async_token.is_none()) || r.async_dependencies.len() > 1 {
             return Some(());
         }
@@ -219,13 +219,13 @@ impl Lower {
         let null = self.zero(b, at, t.ptr());
         let stream = r.async_dependencies.first().copied().unwrap_or(null);
         let h_res = mlircontext::Ty::I8;
-        let shared = b.value(&llvm::ConstantOp { value: Attribute::of_int(i64::from(r.host_shared).into(), Type::int(8)), res: h_res, ..Default::default() }, at);
-        let mut p = self.call(b, o, at, "mgpuMemAlloc", Some(t.ptr()), &[t.index(), t.ptr(), Type::int(8)], alloc::vec![bytes, stream, shared])?;
+        let shared = b.value(&llvm::ConstantOp { value: Attribute::of_int(i64::from(r.host_shared).into(), Ty::I8), res: h_res, ..Default::default() }, at);
+        let mut p = self.call(b, o, at, "mgpuMemAlloc", Some(t.ptr()), &[t.index(), t.ptr(), Ty::I8], alloc::vec![bytes, stream, shared])?;
         if lay.space != 0 {
-            p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: b.ssa.interners().legacy_ty(&lay.ptr), ..Default::default() }, at);
+            p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: b.ssa.cfg().interners().legacy_ty(&lay.ptr), ..Default::default() }, at);
         }
         let desc = Desc::new(b, t, at).build_with(lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
-        let memref = b.ssa.interners().legacy_type(r.memref).clone();
+        let memref = b.ssa.cfg().interners().legacy_type(r.memref).clone();
         let m = b.cast_to(desc, &memref, at);
         if r.async_token.is_none() {
             b.ssa.op_mut(o).replace(&[m]);
@@ -288,7 +288,7 @@ impl Lower {
         if lay.space == 0 {
             return p;
         }
-        b.value(&llvm::AddrSpaceCastOp { arg: p, res: b.ssa.interners().legacy_ty(&self.t.ptr()), ..Default::default() }, at)
+        b.value(&llvm::AddrSpaceCastOp { arg: p, res: b.ssa.cfg().interners().legacy_ty(&self.t.ptr()), ..Default::default() }, at)
     }
 
     fn memcpy(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
@@ -305,7 +305,7 @@ impl Lower {
         let n = self.num_elements(b, sd, &sl, at);
         let null = self.zero(b, at, sl.ptr.clone());
         let g = Desc::new(b, self.t, at).gep(null, n, &sl.elem);
-        let h_res = b.ssa.interners().legacy_ty(&self.t.index());
+        let h_res = b.ssa.cfg().interners().legacy_ty(&self.t.index());
         let bytes = b.value(&llvm::PtrToIntOp { arg: g, res: h_res, ..Default::default() }, at);
         let src = self.aligned_generic(b, sd, &sl, at);
         let dst = self.aligned_generic(b, dd, &dl, at);
@@ -333,7 +333,7 @@ impl Lower {
         }
         let n = self.num_elements(b, dd, &dl, at);
         let it = Type::int(w);
-        let h_res = b.ssa.interners().legacy_ty(&it);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&it);
         let v = b.value(&llvm::BitcastOp { arg: r.value, res: h_res, ..Default::default() }, at);
         let dst = self.aligned_generic(b, dd, &dl, at);
         let stream = r.async_dependencies[0];
@@ -346,7 +346,7 @@ impl Lower {
 
     fn set_device(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
         let r = b.ssa.op(o).get::<gpu::SetDefaultDeviceOp>()?;
-        self.call(b, o, At::Before(o), "mgpuSetDefaultDevice", None, &[Type::int(32)], alloc::vec![r.dev_index]);
+        self.call(b, o, At::Before(o), "mgpuSetDefaultDevice", None, &[Ty::I32], alloc::vec![r.dev_index]);
         b.ssa.op_mut(o).erase();
         Some(())
     }
@@ -393,7 +393,7 @@ impl Lower {
                     continue;
                 }
                 for (k, ft) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                    args.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: b.ssa.interners().legacy_ty(&ft), ..Default::default() }, at));
+                    args.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: b.ssa.cfg().interners().legacy_ty(&ft), ..Default::default() }, at));
                 }
             } else {
                 let ct = t.convert(&ty);

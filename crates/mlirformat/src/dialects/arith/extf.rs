@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "arith.extf",
     format = "$in (`fastmath` `` $fastmath^)? attr-dict `:` type($in) `to` type($out)",
@@ -10,7 +8,6 @@ use mlircontext::Attr;
 pub struct ExtF {
     #[name = "in"]
     pub input: ValueId,
-    #[attr(dialect = "arith.fastmath")]
-    pub fastmath: Option<Attr>,
+    pub fastmath: Option<FastMathFlags>,
     pub out: Ty,
 }

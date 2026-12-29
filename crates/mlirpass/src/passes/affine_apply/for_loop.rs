@@ -1,6 +1,7 @@
 //! `affine.for` 的查询（上游 `AffineForOp` 的 `getStaticTripCount`、`hasConstantBounds` 等）。
 
-use mlircontext::{AffineExpr, AffineMap, ValueId};
+use mlircontext::ValueId;
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::affine;
 
 use super::MapComposer;

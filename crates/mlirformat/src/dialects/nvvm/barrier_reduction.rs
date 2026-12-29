@@ -13,8 +13,7 @@ pub struct BarrierReductionOp {
     #[dtype(is = i32)]
     pub barrier_id: Option<ValueId>,
     #[name = "reductionOp"]
-    #[attr(dialect = "nvvm.reduction")]
-    pub reduction_op: Attr,
+    pub reduction_op: BarrierReduction,
     #[name = "reductionPredicate"]
     #[dtype(is = i32)]
     pub reduction_predicate: ValueId,

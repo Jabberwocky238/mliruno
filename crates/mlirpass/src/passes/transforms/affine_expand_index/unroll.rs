@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{ub, vector};
 
 use crate::Rewriter;
@@ -12,11 +12,11 @@ pub(super) struct VectorUnroll<'r, 's, 'a> {
     rw: &'r mut Rewriter<'s, 'a>,
     before: OpId,
     /// `vector<..xindex>`
-    ty: Type<'static>,
+    ty: Ty,
 }
 
 impl<'r, 's, 'a> VectorUnroll<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId, ty: Type<'static>) -> Self {
+    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId, ty: Ty) -> Self {
         Self { rw, before, ty }
     }
 
@@ -50,7 +50,7 @@ impl<'r, 's, 'a> VectorUnroll<'r, 's, 'a> {
     }
 
     pub(super) fn poison(&mut self) -> ValueId {
-        let h_result = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_result = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         let o = self.rw.create(&ub::PoisonOp { result: h_result, ..Default::default() }, self.before);
         self.rw.ssa().op(o).result(0)
     }
@@ -61,7 +61,7 @@ impl<'r, 's, 'a> VectorUnroll<'r, 's, 'a> {
     }
 
     pub(super) fn insert(&mut self, value: ValueId, dest: ValueId, pos: &[i64]) -> ValueId {
-        let result_ty = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         let o = self.rw.create(&vector::InsertOp { value_to_store: value, dest, static_position: Attribute::dense_i64(pos), result: result_ty, ..Default::default() }, self.before);
         self.rw.ssa().op(o).result(0)
     }

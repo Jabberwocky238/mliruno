@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{OpId, RegionId};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::BlockDominance;
 use crate::behaviors::MemEffects;
@@ -33,7 +33,7 @@ impl ControlFlowSink {
     }
 
     /// 上游 `Sinker::sinkRegion`
-    fn sink_region(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, region: RegionId) {
+    fn sink_region(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
         let Some(&entry) = ssa.region(region).blocks().first() else { return };
         let mut stack: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect();
         while let Some(user) = stack.pop() {
@@ -51,7 +51,7 @@ impl ControlFlowSink {
     }
 
     /// 上游 `allUsersDominatedBy`：`def` 的每个使用所在的块都被 `entry` 支配
-    fn users_dominated(&self, ssa: &SsaCfg<'_>, def: OpId, entry: mlircontext::BlockId) -> bool {
+    fn users_dominated(&self, ssa: &StaticSingleAssignment<'_>, def: OpId, entry: mlircontext::BlockId) -> bool {
         let dom = BlockDominance::new(ssa);
         ssa.op(def).results().iter().flat_map(|&r| ssa.value(r).uses()).all(|u| ssa.op(u.op).parent_block().is_some_and(|b| dom.dominates(entry, b)))
     }
@@ -62,7 +62,7 @@ impl Pass for ControlFlowSink {
         "control-flow-sink"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 上游 walk 是后序
         for op in ssa.op(root).postorder() {
             if !self.behaviors.region().regions_at_most_once(ssa, op) {

@@ -41,9 +41,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{ApInt, Attribute, Const, Context, IntoStatic, Op, OperationState, OpId, Traits, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Context, Op, Operation, OpId, Traits, Ty, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// 一个结果折叠成什么
 #[derive(Debug, Clone, PartialEq)]
@@ -51,7 +52,7 @@ pub enum Folded {
     /// 已有的值
     Value(ValueId),
     /// 常量
-    Attr(Attribute<'static>),
+    Attr(Attr),
 }
 
 /// 折叠的结果
@@ -66,12 +67,12 @@ pub enum FoldOutcome {
 }
 
 /// 行为"折叠"：按具体 op 实现
-pub trait Fold<'a>: Op<'a> {
+pub trait Fold<'a>: Op {
     /// `consts[i]`：第 i 个操作数是常量时它的值（借自 IR，折出的常量要 `into_static`）。折不动返回 `None`
-    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>>;
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>>;
 
     /// 便宜的预判，不转换出结构体：为假时 [`Self::fold`] 与 [`Self::fold_in_place`] 一定都折不动。默认为真
-    fn may_fold(_ssa: &SsaCfg<'_>, _op: OpId) -> bool
+    fn may_fold(_ssa: &StaticSingleAssignment<'_>, _op: OpId) -> bool
     where
         Self: Sized,
     {
@@ -79,7 +80,7 @@ pub trait Fold<'a>: Op<'a> {
     }
 
     /// 原地改写：返回改写后的 op（同名、结果与 region 分组不变），由调用方写回；`fold` 折不动时才问。没有改动返回 `None`
-    fn fold_in_place(&self, _ssa: &SsaCfg<'a>, _op: OpId, _consts: &[Option<&Attribute<'a>>]) -> Option<Self>
+    fn fold_in_place(&self, _ssa: &StaticSingleAssignment<'_>, _op: OpId, _consts: &[Option<Attr>]) -> Option<Self>
     where
         Self: Sized,
     {
@@ -88,13 +89,13 @@ pub trait Fold<'a>: Op<'a> {
 }
 
 /// 行为"物化常量"：按具体的常量 op 实现
-pub trait Materialize<'a>: Op<'a> + Sized {
+pub trait Materialize<'a>: Op + Sized {
     /// 值为 `value`、类型为 `ty` 的常量 op；做不出返回 `None`。`ssa` 用来取 `ty` 的结构
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self>;
+    fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self>;
 }
 
 /// 先折叠，折不动再原地改写：折出结果为 `Err`，否则为原地改写后的 op（没改动为 `None`）
-fn fold_consts<'a, T: Fold<'a>>(t: &T, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Result<Option<T>, Vec<Folded>> {
+fn fold_consts<'a, T: Fold<'a>>(t: &T, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Result<Option<T>, Vec<Folded>> {
     match t.fold(ssa, op, consts) {
         Some(r) => Err(r),
         None => Ok(t.fold_in_place(ssa, op, consts)),
@@ -106,26 +107,26 @@ const SMALL: usize = 4;
 
 pub trait FoldHandler: Send + Sync {
     /// 没有常量操作数时折叠（常量 op 取自己的值）
-    fn fold_alone(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Folded>>;
+    fn fold_alone(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Folded>>;
 
     /// 先 [`Fold::fold`]，折不动再原地改写并写回（op 只转换成结构体一次）；常量操作数的值从 `table` 取，借自 IR
-    fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome;
+    fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome;
 
     /// 给定各操作数的常量值折叠，不改 IR（不做原地改写）
-    fn fold_with<'a>(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>>;
+    fn fold_with<'a>(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>>;
 }
 
 pub trait MaterializeHandler: Send + Sync {
     /// (完整 op 名, 状态)
-    fn state<'a>(&self, ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<(String, OperationState<'a>)>;
+    fn state<'a>(&self, ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<(String, Operation)>;
 }
 
 impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
-    fn fold_alone(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Folded>> {
+    fn fold_alone(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Folded>> {
         ssa.op(op).get::<T>()?.fold(ssa, op, &[])
     }
 
-    fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
+    fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome {
         let may = T::may_fold(ssa, op);
         // 测试里照旧折一遍，断言确实折不动
         if !may && !cfg!(debug_assertions) {
@@ -138,12 +139,12 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
             let konst = |v: ValueId| ssa.value(v).defining_op().and_then(|d| table.constant_ref(ctx, ssa, d));
             // 操作数不多时放在栈上，不分配
             let r = if operands.len() <= SMALL {
-                let held: [Option<Cow<'_, Attribute<'_>>>; SMALL] = core::array::from_fn(|i| operands.get(i).and_then(|&v| konst(v)));
-                let consts: [Option<&Attribute<'_>>; SMALL] = core::array::from_fn(|i| held[i].as_deref());
+                let held: [Option<Cow<'_, Attr>>; SMALL] = core::array::from_fn(|i| operands.get(i).and_then(|&v| konst(v)));
+                let consts: [Option<Attr>; SMALL] = core::array::from_fn(|i| held[i].as_deref());
                 fold_consts(&t, ssa, op, &consts[..operands.len()])
             } else {
-                let held: Vec<Option<Cow<'_, Attribute<'_>>>> = operands.iter().map(|&v| konst(v)).collect();
-                let consts: Vec<Option<&Attribute<'_>>> = held.iter().map(|c| c.as_deref()).collect();
+                let held: Vec<Option<Cow<'_, Attr>>> = operands.iter().map(|&v| konst(v)).collect();
+                let consts: Vec<Option<Attr>> = held.iter().map(|c| c.as_deref()).collect();
                 fold_consts(&t, ssa, op, &consts)
             };
             debug_assert!(may || matches!(r, Ok(None)), "预判折不动，却折动了");
@@ -158,15 +159,15 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
         }
     }
 
-    fn fold_with<'a>(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
+    fn fold_with<'a>(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>> {
         ssa.op(op).get::<T>()?.fold(ssa, op, consts)
     }
 }
 
 impl<T: for<'a> Materialize<'a>> MaterializeHandler for Typed<T> {
-    fn state<'a>(&self, ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<(String, OperationState<'a>)> {
+    fn state<'a>(&self, ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<(String, Operation)> {
         let t = T::materialize(ssa, value, ty)?;
-        Some((Typed::<T>::name(), t.state(ssa.interners())))
+        Some((Typed::<T>::name(), t.state(ssa.cfg().interners())))
     }
 }
 
@@ -366,55 +367,55 @@ impl FoldTable {
     }
 
     /// `ConstantLike` 的 op `op` 的值
-    pub fn constant_value(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<Attribute<'static>> {
+    pub fn constant_value(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Attr> {
         self.constant_ref(ctx, ssa, op).map(|c| c.into_owned().into_static())
     }
 
     /// 值 `v` 由常量 op（`ConstantLike`）定义时它的值（MLIR 的 `m_Constant`），复制出来
-    pub fn constant_attr(&self, ctx: &Context, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Attribute<'static>> {
+    pub fn constant_attr(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Attr> {
         self.constant_value(ctx, ssa, ssa.value(v).defining_op()?)
     }
 
     /// 值 `v` 由常量 op 定义时它的值（MLIR 的 `m_Constant`）；取整数、bool 等用 [`Const`] 的方法
-    pub fn constant_of<'a>(&self, ctx: &Context, ssa: &SsaCfg<'a>, v: ValueId) -> Option<Const<'a>> {
+    pub fn constant_of<'a>(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Const<'a>> {
         let a = self.constant_ref(ctx, ssa, ssa.value(v).defining_op()?)?;
         Const::try_from(&*a).ok()
     }
 
     /// 值 `v` 由常量 op 定义、是整数标量时它的值（同 `constant_of(..)` 再 `Const::scalar_int`）；整数字面量直接解析，不分配
-    pub fn scalar_int_of(&self, ctx: &Context, ssa: &SsaCfg<'_>, v: ValueId) -> Option<ApInt> {
+    pub fn scalar_int_of(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ApInt> {
         let a = self.constant_ref(ctx, ssa, ssa.value(v).defining_op()?)?;
         match &*a {
-            x @ Attribute::Int { ty: Some(ty), .. } => x.int_at(ty),
+            x @ AttrData::Int { ty: Some(ty), .. } => x.int_at(ty),
             a => Const::try_from(a).ok()?.scalar_int(),
         }
     }
 
     /// 同 [`Self::constant_value`]，尽量借用 IR 里的属性：常量 op 的值就是它的 `value` 属性时（arith / complex.constant、
     /// 写了值的 ub.poison）不复制、也不转换成结构体；否则用它的折叠算出来。要留到改 IR 之后的值自己 `into_owned().into_static()`
-    pub fn constant_ref<'s, 'a>(&self, ctx: &Context, ssa: &'s SsaCfg<'a>, op: OpId) -> Option<Cow<'s, Attribute<'a>>> {
+    pub fn constant_ref<'s, 'a>(&self, ctx: &Context, ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> Option<Cow<'s, Attr>> {
         let o = ssa.op(op).data();
         if !ctx.has_trait(o, Traits::CONSTANT_LIKE) || !o.operands().is_empty() {
             return None;
         }
         let h = self.folds.get(o.name())?;
-        if let Some(v) = o.prop_or_attr(ssa.interners(), "value") {
+        if let Some(v) = o.prop_or_attr(ssa.cfg().interners(), "value") {
             return Some(Cow::Borrowed(v));
         }
         match h.fold_alone(ssa, op)?.as_mut_slice() {
-            [Folded::Attr(a)] => Some(Cow::Owned(core::mem::replace(a, Attribute::Unit))),
+            [Folded::Attr(a)] => Some(Cow::Owned(core::mem::replace(a, AttrData::Unit))),
             _ => None,
         }
     }
 
     /// 常量值 `value`、类型 `ty`、由方言 `dialect` 的 op 折叠而来：做成常量 op 的 (完整 op 名, 状态)
-    pub fn materialize<'a>(&self, ssa: &SsaCfg<'a>, dialect: &str, value: &Attribute<'static>, ty: Ty) -> Option<(String, OperationState<'a>)> {
+    pub fn materialize<'a>(&self, ssa: &StaticSingleAssignment<'_>, dialect: &str, value: Attr, ty: Ty) -> Option<(String, Operation)> {
         self.constants.all(dialect).iter().find_map(|h| h.state(ssa, value, ty))
     }
 
     /// 按给定的操作数常量值 `consts` 折叠 `op`，不改 IR（MLIR 的 `Operation::fold(operands, results)` 中不原地改写的部分，
     /// 供 sccp 这类用分析出的常量折叠的 pass）：先用 op 自己的实现，再用 `IsIdempotent`
-    pub fn fold_with<'a>(&self, ctx: &Context, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
+    pub fn fold_with<'a>(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>> {
         if let Some(r) = self.folds.handler(ssa, op).and_then(|h| h.fold_with(ssa, op, consts)) {
             return Some(r);
         }
@@ -422,7 +423,7 @@ impl FoldTable {
     }
 
     /// 折叠 `op`：先用 op 自己的实现，再用按 trait 的通用规则
-    pub fn fold(&self, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
+    pub fn fold(&self, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome {
         if let Some(h) = self.folds.handler(ssa, op) {
             match h.fold_or_in_place(self, ctx, ssa, op) {
                 FoldOutcome::None => {}
@@ -440,7 +441,7 @@ impl FoldTable {
 }
 
 /// `IsIdempotent`：`f(x, x) → x`；`f(f(x)) → f(x)`（内层与外层同种、同属性）
-fn idempotent(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+fn idempotent(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId> {
     let o = ssa.op(op).data();
     if !ctx.has_trait(o, Traits::IS_IDEMPOTENT) || ssa.op(op).results().len() != 1 {
         return None;
@@ -457,7 +458,7 @@ fn idempotent(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
 }
 
 /// `IsCommutative`：把常量操作数稳定地挪到最后；有改动返回 `true`
-fn commutative(table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
+fn commutative(table: &FoldTable, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool {
     if !ctx.has_trait(ssa.op(op).data(), Traits::IS_COMMUTATIVE) {
         return false;
     }

@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::dialects::llvm::LlvmPtr;
+
 /// Async bulk prefetch from global memory to L2 cache
 #[mlir::op(
     "nvvm.cp.async.bulk.prefetch",
@@ -8,7 +10,7 @@ use super::*;
 )]
 pub struct CpAsyncBulkPrefetchOp {
     #[name = "srcMem"]
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub src_mem: ValueId,
     #[dtype(is = i32)]
     pub size: ValueId,

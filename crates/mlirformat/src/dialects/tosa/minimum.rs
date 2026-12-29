@@ -15,7 +15,7 @@ pub struct MinimumOp {
 
 impl<'a> IRParse<'a> for MinimumOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        enum_form::parse(ssa, p, "tosa.minimum", "nan_mode")
+        enum_form::parse::<Self, NanPropagationMode>(ssa, p, "tosa.minimum", "nan_mode")
     }
 }
 

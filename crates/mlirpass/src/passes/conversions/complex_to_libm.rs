@@ -8,9 +8,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, FloatKind, FunctionType, OpId, Str, Type};
+use mlircontext::{Attr, AttrData, FloatKind, TypeData, OpId, Sym, Ty};
 use mlirformat::dialects::{complex, func};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -32,7 +32,7 @@ impl Default for ComplexToLibm {
 }
 
 /// op 对应的 libm 名（`f32` 版本、`f64` 版本）
-fn names(ssa: &SsaCfg<'_>, o: OpId) -> Option<(&'static str, &'static str)> {
+fn names(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(&'static str, &'static str)> {
     let op = ssa.op(o);
     Some(if op.is::<complex::PowOp>() {
         ("cpowf", "cpow")
@@ -64,38 +64,38 @@ impl Pass for ComplexToLibm {
         "convert-complex-to-libm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
             let Some((f, d)) = names(rw.ssa(), o) else { continue };
             let ssa = rw.ssa();
-            let res_id = ssa.value(ssa.op(o).result(0)).ty_id();
+            let res_id = ssa.value(ssa.op(o).result(0)).ty();
             let res = ssa.value(ssa.op(o).result(0)).ty().owned();
             let elem = match &res {
-                Type::Complex(e) => &**e,
+                TypeData::Complex(e) => &**e,
                 t => t,
             };
             let name = match elem {
-                Type::Float(FloatKind::F32) => f,
-                Type::Float(FloatKind::F64) => d,
+                Ty::F32 => f,
+                Ty::F64 => d,
                 _ => {
                     let n = String::from(ssa.op(o).name());
                     return Err(PassError::new(self.name(), alloc::format!("failed to legalize operation '{n}' that was explicitly marked illegal")).at(o));
                 }
             };
             let operands = ssa.op(o).operands().to_vec();
-            let inputs: Vec<Type<'static>> = operands.iter().map(|&v| ssa.value(v).ty().owned()).collect();
+            let inputs: Vec<Ty> = operands.iter().map(|&v| ssa.value(v).ty().owned()).collect();
             // 最近的符号表（模块）里没有就在开头补声明
             let top = ssa.op(o).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>()).and_then(|t| ssa.op(t).regions().first().copied()).and_then(|r| ssa.region(r).blocks().first().copied());
             if let Some(top) = top
                 && !ssa.block(top).ops().any(|x| ssa.op(x).get::<func::FuncOp>().is_some_and(|y| y.sym_name == name))
             {
                 let sig = FunctionType { inputs, results: vec![res.clone()] };
-                rw.create_at(&func::FuncOp { sym_name: String::from(name), function_type: Type::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() }, At::Start(top));
+                rw.create_at(&func::FuncOp { sym_name: String::from(name), function_type: TypeData::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() }, At::Start(top));
             }
             let results = vec![res_id];
-            let call = func::Call { callee: Attribute::SymbolRef(vec![Str::from(name)]), operands, results, ..Default::default() };
+            let call = func::Call { callee: AttrData::SymbolRef(vec![Str::from(name)]), operands, results, ..Default::default() };
             rw.replace_with(o, &call);
         }
         Ok(())

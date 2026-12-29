@@ -1,6 +1,5 @@
+use crate::dialects::llvm::ConstantRange;
 use super::*;
-
-use mlircontext::Attr;
 
 #[mlir::op(
     "nvvm.read.ptx.sreg.cluster.nctaid.z",
@@ -8,7 +7,6 @@ use mlircontext::Attr;
     traits(I32(res), Pure)
 )]
 pub struct ClusterDimBlocksZOp {
-    #[attr(dialect = "llvm.constant_range")]
-    pub range: Option<Attr>,
+    pub range: Option<ConstantRange>,
     pub res: Ty,
 }

@@ -7,7 +7,7 @@ use super::*;
     traits(AnyTypeOf<Async_CoroStateType>(state), IsTerminator)
 )]
 pub struct CoroSuspendOp {
-    #[dtype(is = "!async.coro.state")]
+    #[dtype(is = CoroStateType)]
     pub state: ValueId,
     #[name = "suspendDest"]
     pub suspend_dest: BlockId,

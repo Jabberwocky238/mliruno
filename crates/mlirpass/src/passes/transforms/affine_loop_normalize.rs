@@ -10,9 +10,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::affine;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::affine_loop_unroll::promote_if_single_iteration;
 use crate::passes::affine_apply::MapComposer;
@@ -43,7 +44,7 @@ impl AffineLoopNormalize {
     }
 
     /// 上游 `normalizeAffineFor`
-    fn normalize(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, lp: OpId, f: affine::ForOp) {
+    fn normalize(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, f: affine::ForOp) {
         let step = f.step_value();
         let Ok(lb) = AffineMap::try_from(&f.lower_bound_map) else { return };
         let Ok(ub) = AffineMap::try_from(&f.upper_bound_map) else { return };
@@ -68,7 +69,7 @@ impl AffineLoopNormalize {
         nf.upper_bound_operands = ub_operands;
         nf.lower_bound_map = Attribute::from(&AffineMap::constant(0));
         nf.lower_bound_operands = Vec::new();
-        nf.step = Attribute::of_int(1, Type::Index);
+        nf.step = Attribute::of_int(1, Ty::INDEX);
         ssa.op_mut(lp).update(&nf).expect("同名同形的 affine.for");
         let uses: Vec<(OpId, usize)> = ssa.value(iv).uses().iter().map(|u| (u.op, u.index as usize)).collect();
         let apply = affine::ApplyOp { map: Attribute::from(&old_iv), map_operands: old_iv_operands, result: Ty::INDEX, ..Default::default() };
@@ -81,7 +82,7 @@ impl AffineLoopNormalize {
 
 impl AffineLoopNormalize {
     /// 上游 `normalizeAffineParallel`
-    fn normalize_parallel(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: affine::ParallelOp) {
+    fn normalize_parallel(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, p: affine::ParallelOp) {
         let (lg, ug) = (p.lower_groups(), p.upper_groups());
         if lg.iter().chain(&ug).any(|&g| g != 1) {
             return;
@@ -137,7 +138,7 @@ impl Pass for AffineLoopNormalize {
         "affine-loop-normalize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 上游 walk 是后序：内层先
         for lp in ssa.op(root).postorder() {
             if let Some(p) = ssa.op(lp).get::<affine::ParallelOp>() {

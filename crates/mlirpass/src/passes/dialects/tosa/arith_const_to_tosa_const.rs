@@ -2,9 +2,9 @@
 //! `Dialect/Tosa/Transforms/TosaArithConstantToConst.cpp`）。元素须是浮点、无符号位 / 无符号整数、量化类型或 `!tosa.mxint8`。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Dim, OpId, Signedness, Type};
+use mlircontext::{Dim, OpId, Signedness, Ty, TypeData};
 use mlirformat::dialects::{arith, tosa};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -34,17 +34,17 @@ impl Pass for TosaArithConstantToTosaConst {
         "tosa-arith-const-to-tosa-const"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
 
 /// `tosa.const` 能直接表示的元素类型
-fn supported(elem: &Type<'_>) -> bool {
+fn supported(elem: Ty) -> bool {
     match elem {
-        Type::Float(_) => true,
-        Type::Integer { signedness, .. } => *signedness != Signedness::Signed,
-        Type::Extended(e) => e.name.starts_with("quant.") || e.name == "tosa.mxint8",
+        TypeData::Float(_) => true,
+        TypeData::Integer { signedness, .. } => *signedness != Signedness::Signed,
+        TypeData::Extended(e) => e.name.starts_with("quant.") || e.name == "tosa.mxint8",
         _ => false,
     }
 }
@@ -55,15 +55,15 @@ impl<'a> Rule<'a> for ArithConstantToTosaConst {
     type Root = arith::Constant;
 
     fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Type::Shaped(s) = rw.ssa().interners().legacy_type(r.result) else { return false };
-        if s.kind != mlircontext::ShapedKind::Tensor || !rw.ssa().interners().legacy_type(r.result).dims().is_some_and(|d| !d.contains(&Dim::DYNAMIC)) || !supported(&s.elem) {
+        let TypeData::Shaped(s) = rw.ssa().cfg().interners().legacy_type(r.result) else { return false };
+        if s.kind != mlircontext::ShapedKind::Tensor || !rw.ssa().cfg().interners().legacy_type(r.result).dims().is_some_and(|d| !d.contains(&Dim::DYNAMIC)) || !supported(&s.elem) {
             return false;
         }
         // 值须是同类型的元素属性（`dense` / `dense_resource` / `sparse` 等）
-        let mlircontext::Attribute::Builtin { ty: Some(ty), .. } = &r.value else { return false };
-        if *ty != *rw.ssa().interners().legacy_type(r.result) {
+        let AttrData::Builtin { ty: Some(ty), .. } = &r.value else { return false };
+        if *ty != *rw.ssa().cfg().interners().legacy_type(r.result) {
             return false;
         }
-        rw.replace_with(op, &tosa::ConstOp { values: r.value.clone(), output: rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(r.result)), ..Default::default() })
+        rw.replace_with(op, &tosa::ConstOp { values: r.value.clone(), output: rw.ssa().cfg().interners().legacy_ty(&rw.ssa().cfg().interners().legacy_type(r.result)), ..Default::default() })
     }
 }

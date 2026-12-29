@@ -12,9 +12,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, IntoStatic, MemRefType, OpId, Type};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -44,7 +45,7 @@ impl Pass for ArmSveLegalizeVectorStorage {
         "arm-sve-legalize-vector-storage"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -56,15 +57,15 @@ fn minor_identity(map: &AffineMap) -> bool {
 }
 
 /// 维分组属性 `[[0], [1], [2, 3]]`（整数不带类型，同读入的写法）
-fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
+fn groups_attr(gs: &[Vec<usize>]) -> Attr {
     let int = |i: usize| Attribute::bare_int(i as i64);
-    Attribute::Array(gs.iter().map(|g| Attribute::Array(g.iter().map(|&i| int(i)).collect())).collect())
+    AttrData::Array(gs.iter().map(|g| AttrData::Array(g.iter().map(|&i| int(i)).collect())).collect())
 }
 
 /// 与 `ty` 同类型、只换形状
-fn with_shape(ty: &Type<'_>, shape: Vec<Dim>) -> Type<'static> {
+fn with_shape(ty: Ty, shape: Vec<Dim>) -> Ty {
     let mut t = ty.clone().into_static();
-    if let Type::Shaped(s) = &mut t {
+    if let TypeData::Shaped(s) = &mut t {
         s.shape = Some(shape);
     }
     t
@@ -86,7 +87,7 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
         if !minor_identity(&map) {
             return false;
         }
-        let Some(vshape) = rw.ssa().interners().legacy_type(r.vector).shape().map(<[Dim]>::to_vec) else { return false };
+        let Some(vshape) = rw.ssa().cfg().interners().legacy_type(r.vector).shape().map(<[Dim]>::to_vec) else { return false };
         let scalable: Vec<usize> = vshape.iter().enumerate().filter(|(_, d)| matches!(d, Dim::Scalable(_))).map(|(i, _)| i).collect();
         let vrank = vshape.len();
         let [sd] = scalable[..] else { return false };
@@ -99,7 +100,7 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
             return false;
         }
         let mem_ty = rw.ssa().value(r.base).ty();
-        let Ok(m) = MemRefType::try_from(mem_ty) else { return false };
+        let Ok(m) = Shaped::memref(mem_ty) else { return false };
         if m.layout().is_some_and(|l| !AffineMap::try_from(l).is_ok_and(|a| a.is_identity())) {
             return false;
         }
@@ -109,7 +110,7 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
             return false;
         }
         let in_bounds: Vec<bool> = match &r.in_bounds {
-            Attribute::Array(xs) => xs.iter().map(|x| matches!(x, Attribute::Bool(true))).collect(),
+            AttrData::Array(xs) => xs.iter().map(|x| matches!(x, AttrData::Bool(true))).collect(),
             _ => vec![false; vrank],
         };
         if in_bounds.len() != vrank || !in_bounds[vrank - (k - 1)..].iter().all(|&b| b) {
@@ -123,18 +124,18 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
         let mut cshape = mshape[..keep].to_vec();
         cshape.push(inner.map_or(Dim::Dynamic, Dim::Static));
         let collapsed_ty = with_shape(mem_ty, cshape);
-        let result_ty = rw.ssa().interners().legacy_ty(&collapsed_ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&collapsed_ty);
         let src = rw.create_value(&memref::CollapseShapeOp { src: r.base, reassociation: groups_attr(&groups), result: result_ty, ..Default::default() }, op);
         // 向量：可伸缩维乘上后面的定长维
         let Dim::Scalable(n) = vshape[sd] else { return false };
         let fixed: i64 = vshape[sd + 1..].iter().map(|d| if let Dim::Static(x) = d { *x } else { 1 }).product();
         let mut nshape = vshape[..sd].to_vec();
         nshape.push(Dim::Scalable(n * fixed));
-        let new_vec = with_shape(rw.ssa().interners().legacy_type(r.vector), nshape);
+        let new_vec = with_shape(rw.ssa().cfg().interners().legacy_type(r.vector), nshape);
         let indices = r.indices[..r.indices.len() - (k - 1)].to_vec();
         let new_map = AffineMap { dims: (mrank - (k - 1)) as u32, syms: 0, results: (0..=sd).map(|i| AffineExpr::Dim((mrank - k + 1 - (sd + 1) + i) as u32)).collect() };
-        let bounds = Attribute::Array(in_bounds[..vrank - (k - 1)].iter().map(|&b| Attribute::Bool(b)).collect());
-        let vector_ty = rw.ssa().interners().legacy_ty(&new_vec);
+        let bounds = AttrData::Array(in_bounds[..vrank - (k - 1)].iter().map(|&b| AttrData::Bool(b)).collect());
+        let vector_ty = rw.ssa().cfg().interners().legacy_ty(&new_vec);
         let read = rw.create_value(&vector::TransferReadOp { base: src, indices, padding: r.padding, mask: Vec::new(), permutation_map: Attribute::from(&new_map), in_bounds: bounds, vector: vector_ty, ..Default::default() }, op);
         let result_ty = r.vector;
         let v = rw.create_value(&vector::ShapeCastOp { source: read, result: result_ty, ..Default::default() }, op);

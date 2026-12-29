@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::dialects::llvm::LlvmStruct;
+
 use mlircontext::Attr;
 
 #[mlir::op(
@@ -15,6 +17,6 @@ pub struct Permlane16SwapOp {
     #[name = "boundControl"]
     #[attr(int = "i1")]
     pub bound_control: Attr,
-    #[dtype(stripped = "!llvm.struct")]
+    #[dtype(stripped = LlvmStruct)]
     pub res: Ty,
 }

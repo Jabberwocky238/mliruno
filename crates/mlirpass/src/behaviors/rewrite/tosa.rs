@@ -12,8 +12,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApFloat, Attribute, Const, Dim, Extended, FloatKind, IntoStatic, OpId, Scalar, Signedness, Str, Type, ValueId};
-use mlirformat::{Mapping, StructParams};
+use mlircontext::{Attr, AttrData, Dim, TypeData, FloatKind, OpId, Signedness, Sym, Ty, ValueId};
+use mlirformat::{ApFloat, Const, Scalar};
+use mlircontext::Mapping;
+use mlirformat::StructParams;
 use mlirformat::dialects::{tensor, tosa};
 
 use super::{Rewriter, Rule, RuleTable};
@@ -70,17 +72,17 @@ fn def_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<OpId> {
 }
 
 /// `!tosa.shape<n>`
-fn shape_type(n: usize) -> Type<'static> {
-    Type::Extended(alloc::boxed::Box::new(Extended { name: Str::from("tosa.shape"), body: Some(Str::from(alloc::format!("<{n}>"))), params: Vec::new() }))
+fn shape_type(n: usize) -> Ty {
+    TypeData::Extended(alloc::boxed::Box::new(Extended { name: Str::from("tosa.shape"), body: Some(Str::from(alloc::format!("<{n}>"))), params: Vec::new() }))
 }
 
 /// 建 `tosa.const_shape`（`getTosaConstShape`）：动态维写成 -1，全相同时写成 splat
 pub(crate) fn tosa_const_shape(rw: &mut Rewriter<'_, '_>, values: &[i64], before: OpId) -> ValueId {
     let values: Vec<i64> = values.iter().map(|&v| if v == DYNAMIC { -1 } else { v }).collect();
-    let ty = Type::tensor(&[values.len() as i64], Type::Index);
-    let k = Const { ty, values: values.iter().map(|&v| Scalar::Int(mlircontext::ApInt::new(64, i128::from(v)))).collect(), elements: true };
+    let ty = Type::tensor(&[values.len() as i64], Ty::INDEX);
+    let k = Const { ty, values: values.iter().map(|&v| Scalar::Int(mlirformat::ApInt::new(64, i128::from(v)))).collect(), elements: true };
     let values_attr = if values.len() > 1 && values.iter().all(|&v| v == values[0]) { Const::splat(k.at(0), k.ty.clone()) } else { k };
-    let op = tosa::ConstShapeOp { values: Attribute::from(values_attr).into_static(), output: rw.ssa().interners().legacy_ty(&shape_type(values.len())), ..Default::default() };
+    let op = tosa::ConstShapeOp { values: Attribute::from(values_attr).into_static(), output: rw.ssa().cfg().interners().legacy_ty(&shape_type(values.len())), ..Default::default() };
     rw.create_value(&op, before)
 }
 
@@ -104,18 +106,18 @@ pub(crate) fn tosa_equalize_ranks(rw: &mut Rewriter<'_, '_>, a: ValueId, b: Valu
     }
     let s = tosa_const_shape(rw, &shape, before);
     let lower = if sa.len() > sb.len() { b } else { a };
-    let r = rw.create_value(&tosa::ReshapeOp { input1: lower, shape: s, output: rw.ssa().interners().legacy_ty(&Type::tensor(&shape, low_ty.element_type().clone())), ..Default::default() }, before);
+    let r = rw.create_value(&tosa::ReshapeOp { input1: lower, shape: s, output: rw.ssa().cfg().interners().legacy_ty(&Type::tensor(&shape, low_ty.element_type().clone())), ..Default::default() }, before);
     Some(if sa.len() > sb.len() { (a, r) } else { (r, b) })
 }
 
-fn ints_attr(a: &Attribute<'_>) -> Option<Vec<i64>> {
+fn ints_attr(a: Attr) -> Option<Vec<i64>> {
     a.ints()
 }
 
 // ---------------------------------------------------------------- pad 并进池化 / 卷积
 
 /// 前面 `tosa.pad` 的 H / W 填充并进 op 的 `pad`：返回 (pad 的输入, 新的 pad, pad 的填充值)
-fn fold_pad(rw: &Rewriter<'_, '_>, input: ValueId, pad: &Attribute<'_>) -> Option<(ValueId, Vec<i64>, ValueId)> {
+fn fold_pad(rw: &Rewriter<'_, '_>, input: ValueId, pad: Attr) -> Option<(ValueId, Vec<i64>, ValueId)> {
     let (_, p) = def_of(rw, input).and_then(|d| rw.ssa().op(d).get::<tosa::PadOp>().map(|t| (d, t)))?;
     let own = ints_attr(pad)?;
     if own.len() != 4 {
@@ -194,9 +196,9 @@ impl<'a> Rule<'a> for PadIntoMaxPool2d {
             return false;
         }
         let lowest = match (k.ty.element_type(), k.at(0)) {
-            (Type::Float(kind), Scalar::Float(f)) => f == ApFloat::largest(*kind, true),
-            (Type::Integer { signedness: Signedness::Unsigned, .. }, Scalar::Int(i)) => i.is_zero(),
-            (Type::Integer { width, .. }, Scalar::Int(i)) => i.signed() == -(1i128 << (width - 1)),
+            (TypeData::Float(kind), Scalar::Float(f)) => f == ApFloat::largest(*kind, true),
+            (TypeData::Integer { signedness: Signedness::Unsigned, .. }, Scalar::Int(i)) => i.is_zero(),
+            (TypeData::Integer { width, .. }, Scalar::Int(i)) => i.signed() == -(1i128 << (width - 1)),
             _ => false,
         };
         if !lowest {
@@ -208,7 +210,7 @@ impl<'a> Rule<'a> for PadIntoMaxPool2d {
 
 // ---------------------------------------------------------------- 池化
 
-fn all(a: &Attribute<'_>, v: i64) -> bool {
+fn all(a: Attr, v: i64) -> bool {
     ints_attr(a).is_some_and(|xs| xs.iter().all(|&x| x == v))
 }
 
@@ -219,7 +221,7 @@ impl<'a> Rule<'a> for AvgPool2dIsNoOp {
 
     fn rewrite(&self, r: &tosa::AvgPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.input);
-        if *ty != *rw.ssa().interners().legacy_type(r.output) || !matches!(ty.element_type(), Type::Float(_)) {
+        if *ty != *rw.ssa().cfg().interners().legacy_type(r.output) || !matches!(ty.element_type(), TypeData::Float(_)) {
             return false;
         }
         if konst(rw, r.input_zp).is_none() || konst(rw, r.output_zp).is_none() {
@@ -240,11 +242,11 @@ impl<'a> Rule<'a> for MaxPool2dIsNoOp {
 
     fn rewrite(&self, r: &tosa::MaxPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.input);
-        if *ty == *rw.ssa().interners().legacy_type(r.output) && all(&r.kernel, 1) && all(&r.stride, 1) && all(&r.pad, 0) && r.nan_mode == tosa::NanPropagationMode::PROPAGATE {
+        if *ty == *rw.ssa().cfg().interners().legacy_type(r.output) && all(&r.kernel, 1) && all(&r.stride, 1) && all(&r.pad, 0) && r.nan_mode == tosa::NanPropagationMode::PROPAGATE {
             rw.replace(op, &[r.input]);
             return true;
         }
-        let (Some(i), Some(o)) = (ty.dims(), rw.ssa().interners().legacy_type(r.output).dims()) else { return false };
+        let (Some(i), Some(o)) = (ty.dims(), rw.ssa().cfg().interners().legacy_type(r.output).dims()) else { return false };
         if i.contains(&DYNAMIC) || o.contains(&DYNAMIC) || i.len() < 3 || o.len() < 3 {
             return false;
         }
@@ -308,7 +310,7 @@ impl<'a> Rule<'a> for ConcatOptimization {
     fn rewrite(&self, r: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let [x] = *r.input1 else { return false };
         let xt = rw.ssa().value(x).ty();
-        if *xt != *rw.ssa().interners().legacy_type(r.output) {
+        if *xt != *rw.ssa().cfg().interners().legacy_type(r.output) {
             return rw.replace_with(op, &tensor::CastOp { source: x, dest: r.output, ..Default::default() });
         }
         rw.replace(op, &[x]);
@@ -319,7 +321,7 @@ impl<'a> Rule<'a> for ConcatOptimization {
 /// 外层 `tosa.target_env` 所定级别的张量列表长度上限（`TosaLevel::MAX_TENSOR_LIST_SIZE`）
 fn max_tensor_list_size(rw: &Rewriter<'_, '_>, op: OpId) -> Option<usize> {
     let ssa = rw.ssa();
-    let env = ssa.op(op).ancestors().find_map(|a| ssa.op(a).data().attr(ssa.interners(), "tosa.target_env"))?;
+    let env = ssa.op(op).ancestors().find_map(|a| ssa.op(a).data().attr(ssa.cfg().interners(), "tosa.target_env"))?;
     match env.struct_param("level")? {
         "\"8k\"" => Some(64),
         "\"none\"" => Some(256),
@@ -370,7 +372,7 @@ impl<'a> Rule<'a> for SelectNotPredicate {
 
 // ---------------------------------------------------------------- transpose
 
-fn perms(a: &Attribute<'_>) -> Option<Vec<i64>> {
+fn perms(a: Attr) -> Option<Vec<i64>> {
     a.ints()
 }
 
@@ -423,15 +425,15 @@ impl<'a> Rule<'a> for TransposeIsReshape {
 // ---------------------------------------------------------------- clamp
 
 /// 属性的标量值
-fn scalar(a: &Attribute<'_>) -> Option<Scalar> {
+fn scalar(a: Attr) -> Option<Scalar> {
     let k = Const::try_from(a).ok()?;
     (!k.elements).then(|| k.at(0))
 }
 
 /// 存储用的元素类型：量化类型取其存储整数类型（`getStorageElementTypeOrSelf`）
-pub(crate) fn tosa_storage(ty: &Type<'_>) -> Type<'static> {
+pub(crate) fn tosa_storage(ty: Ty) -> Ty {
     let e = ty.element_type();
-    if let Type::Extended(x) = e
+    if let TypeData::Extended(x) = e
         && x.name == "quant.uniform"
         && let Some(body) = &x.body
     {
@@ -439,7 +441,7 @@ pub(crate) fn tosa_storage(ty: &Type<'_>) -> Type<'static> {
         let st = inner.split(|c| c == ':' || c == '<' || c == '>').next().unwrap_or("");
         let unsigned = st.starts_with('u');
         if let Ok(w) = st.trim_start_matches(['u', 'i']).parse::<u32>() {
-            return Type::Integer { signedness: if unsigned { Signedness::Unsigned } else { Signedness::Signless }, width: w };
+            return TypeData::Integer { signedness: if unsigned { Signedness::Unsigned } else { Signedness::Signless }, width: w };
         }
     }
     e.clone().into_static()
@@ -455,11 +457,11 @@ impl<'a> Rule<'a> for ClampIsNoOp {
         let elem = ty.element_type();
         let (Some(lo), Some(hi)) = (scalar(&r.min_val), scalar(&r.max_val)) else { return false };
         let no_op = match (elem, lo, hi) {
-            (Type::Float(_), Scalar::Float(lo), Scalar::Float(hi)) => lo.is_inf() && lo.to_f64() < 0.0 && hi.is_inf() && hi.to_f64() > 0.0,
-            (Type::Integer { signedness, width }, Scalar::Int(lo), Scalar::Int(hi)) if *signedness == Signedness::Unsigned || *width == 1 => {
+            (TypeData::Float(_), Scalar::Float(lo), Scalar::Float(hi)) => lo.is_inf() && lo.to_f64() < 0.0 && hi.is_inf() && hi.to_f64() > 0.0,
+            (TypeData::Integer { signedness, width }, Scalar::Int(lo), Scalar::Int(hi)) if *signedness == Signedness::Unsigned || *width == 1 => {
                 lo.unsigned() == 0 && hi.unsigned() >= (1u128 << width) - 1
             }
-            (Type::Integer { width, .. }, Scalar::Int(lo), Scalar::Int(hi)) => lo.signed() <= -(1i128 << (width - 1)) && hi.signed() >= (1i128 << (width - 1)) - 1,
+            (TypeData::Integer { width, .. }, Scalar::Int(lo), Scalar::Int(hi)) => lo.signed() <= -(1i128 << (width - 1)) && hi.signed() >= (1i128 << (width - 1)) - 1,
             _ => false,
         };
         if !no_op {
@@ -488,7 +490,7 @@ impl<'a> Rule<'a> for ClampClampOptimization {
         let key = |s: Scalar| -> Option<f64> {
             match s {
                 Scalar::Float(f) => Some(f.to_f64()),
-                Scalar::Int(i) if matches!(elem, Type::Integer { signedness: Signedness::Unsigned, .. }) => Some(i.unsigned() as f64),
+                Scalar::Int(i) if matches!(elem, TypeData::Integer { signedness: Signedness::Unsigned, .. }) => Some(i.unsigned() as f64),
                 Scalar::Int(i) => Some(i.signed() as f64),
                 _ => None,
             }
@@ -513,7 +515,7 @@ impl<'a> Rule<'a> for ConcatSliceOptimization {
 
     fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, concat)) = def_of(rw, r.input1).and_then(|d| rw.ssa().op(d).get::<tosa::ConcatOp>().map(|t| (d, t))) else { return false };
-        let Some(cs) = rw.ssa().interners().legacy_type(concat.output).dims() else { return false };
+        let Some(cs) = rw.ssa().cfg().interners().legacy_type(concat.output).dims() else { return false };
         if cs.contains(&DYNAMIC) {
             return false;
         }
@@ -549,7 +551,7 @@ impl<'a> Rule<'a> for PadSliceOptimization {
             return false;
         }
         let in_ty = rw.ty_of(pad.input1);
-        let (Some(shape), Some(_)) = (in_ty.dims(), rw.ssa().interners().legacy_type(pad.output).dims()) else { return false };
+        let (Some(shape), Some(_)) = (in_ty.dims(), rw.ssa().cfg().interners().legacy_type(pad.output).dims()) else { return false };
         let (Some(paddings), Some(starts), Some(sizes)) = (konst_ints(rw, pad.padding), konst_ints(rw, r.start), konst_ints(rw, r.size)) else { return false };
         let rank = shape.len();
         if paddings.len() != 2 * rank || starts.len() != rank || sizes.len() != rank {
@@ -590,7 +592,7 @@ impl<'a> Rule<'a> for PadSliceOptimization {
         }
         let padding = tosa_const_shape(rw, &new_pads, pad_op);
         let new_pad_ty = Type::tensor(&new_shape, in_ty.element_type().clone());
-        let output_ty = rw.ssa().interners().legacy_ty(&new_pad_ty);
+        let output_ty = rw.ssa().cfg().interners().legacy_ty(&new_pad_ty);
         let new_pad = rw.create_value(&tosa::PadOp { input1: pad.input1, padding, pad_const: pad.pad_const, output: output_ty, ..Default::default() }, pad_op);
         let start = tosa_const_shape(rw, &new_starts, op);
         rw.replace_with(op, &tosa::SliceOp { input1: new_pad, start, size: r.size, output: r.output, ..Default::default() })
@@ -603,7 +605,7 @@ impl<'a> Rule<'a> for SliceDynamicSizeCanonicalization {
     type Root = tosa::SliceOp;
 
     fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(out) = rw.ssa().interners().legacy_type(r.output).dims() else { return false };
+        let Some(out) = rw.ssa().cfg().interners().legacy_type(r.output).dims() else { return false };
         let Some(mut sizes) = konst_ints(rw, r.size) else { return false };
         let mut changed = false;
         for (i, s) in sizes.iter_mut().enumerate() {
@@ -634,10 +636,10 @@ fn float_semantics(k: FloatKind) -> Option<(i32, i32, u32, bool, bool)> {
     })
 }
 
-fn is_narrowing(i: &Type<'_>, o: &Type<'_>) -> bool {
+fn is_narrowing(i: Ty, o: Ty) -> bool {
     match (i, o) {
-        (Type::Integer { signedness: si, width: wi }, Type::Integer { signedness: so, width: wo }) => si != so || wi > wo,
-        (Type::Float(a), Type::Float(b)) => {
+        (TypeData::Integer { signedness: si, width: wi }, TypeData::Integer { signedness: so, width: wo }) => si != so || wi > wo,
+        (TypeData::Float(a), TypeData::Float(b)) => {
             let (Some(a), Some(b)) = (float_semantics(*a), float_semantics(*b)) else { return true };
             a.0 > b.0 || a.1 < b.1 || a.2 > b.2 || (a.3 && !b.3) || (a.4 && !b.4)
         }
@@ -653,15 +655,15 @@ impl<'a> Rule<'a> for NonNarrowingCastsOptimization {
     fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::CastOp>().map(|t| (d, t))) else { return false };
         let in_ty = rw.ty_of(inner.input);
-        let (a, b, c) = (in_ty.element_type(), rw.ssa().interners().legacy_type(inner.output).element_type(), rw.ssa().interners().legacy_type(r.output).element_type());
-        let ok = |t: &Type<'_>| matches!(t, Type::Integer { .. }) || matches!(t, Type::Float(k) if float_semantics(*k).is_some());
+        let (a, b, c) = (in_ty.element_type(), rw.ssa().cfg().interners().legacy_type(inner.output).element_type(), rw.ssa().cfg().interners().legacy_type(r.output).element_type());
+        let ok = |t: Ty| matches!(t, TypeData::Integer { .. }) || matches!(t, TypeData::Float(k) if float_semantics(*k).is_some());
         if !ok(a) || !ok(b) || !ok(c) {
             return false;
         }
-        let f8 = |t: &Type<'_>| matches!(t, Type::Float(FloatKind::F8E4M3FN | FloatKind::F8E5M2));
-        let int = |t: &Type<'_>| matches!(t, Type::Integer { .. });
-        let int_of = |t: &Type<'_>, w1: u32, w2: u32| matches!(t, Type::Integer { width, .. } if *width == w1 || *width == w2);
-        let fk = |t: &Type<'_>| if let Type::Float(k) = t { Some(*k) } else { None };
+        let f8 = |t: Ty| matches!(t, TypeData::Float(FloatKind::F8E4M3FN | FloatKind::F8E5M2));
+        let int = |t: Ty| matches!(t, TypeData::Integer { .. });
+        let int_of = |t: Ty, w1: u32, w2: u32| matches!(t, TypeData::Integer { width, .. } if *width == w1 || *width == w2);
+        let fk = |t: Ty| if let TypeData::Float(k) = t { Some(*k) } else { None };
         match (fk(a), fk(c)) {
             (Some(FloatKind::F8E5M2), Some(FloatKind::F8E4M3FN)) | (Some(FloatKind::F8E4M3FN), Some(FloatKind::F8E5M2)) => return false,
             (Some(FloatKind::F16), Some(FloatKind::BF16)) | (Some(FloatKind::BF16), Some(FloatKind::F16)) => return false,
@@ -686,8 +688,8 @@ impl<'a> Rule<'a> for NonNarrowingCastsOptimization {
     }
 }
 
-fn is_block_scaled(t: &Type<'_>) -> bool {
-    matches!(t, Type::Extended(e) if e.name == "tosa.block_scaled")
+fn is_block_scaled(t: Ty) -> bool {
+    matches!(t, TypeData::Extended(e) if e.name == "tosa.block_scaled")
 }
 
 struct CancellingBlockScaledCastsOptimization;
@@ -698,10 +700,10 @@ impl<'a> Rule<'a> for CancellingBlockScaledCastsOptimization {
     fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::CastOp>().map(|t| (d, t))) else { return false };
         let in_ty = rw.ty_of(inner.input);
-        if !is_block_scaled(in_ty.element_type()) || *in_ty != *rw.ssa().interners().legacy_type(r.output) {
+        if !is_block_scaled(in_ty.element_type()) || *in_ty != *rw.ssa().cfg().interners().legacy_type(r.output) {
             return false;
         }
-        if !matches!(rw.ssa().interners().legacy_type(inner.output).element_type(), Type::Float(FloatKind::F32)) {
+        if !matches!(rw.ssa().cfg().interners().legacy_type(inner.output).element_type(), Ty::F32) {
             return false;
         }
         rw.replace(op, &[inner.input]);
@@ -716,7 +718,7 @@ impl<'a> Rule<'a> for CancellingCastToFromBlockScaledOptimization {
 
     fn rewrite(&self, r: &tosa::CastToBlockScaledOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, from)) = def_of(rw, r.input_data).and_then(|d| rw.ssa().op(d).get::<tosa::CastFromBlockScaledOp>().map(|t| (d, t))) else { return false };
-        if *rw.ty_of(from.input_data) != *rw.ssa().interners().legacy_type(r.output_data) || *rw.ty_of(from.input_scale) != *rw.ssa().interners().legacy_type(r.output_scale) {
+        if *rw.ty_of(from.input_data) != *rw.ssa().cfg().interners().legacy_type(r.output_data) || *rw.ty_of(from.input_scale) != *rw.ssa().cfg().interners().legacy_type(r.output_scale) {
             return false;
         }
         if from.block_size != r.block_size {
@@ -803,7 +805,7 @@ impl<'a> Rule<'a> for RemoveBroadcastTileFromBinaryElementwise {
             return false;
         }
         // tile 只展开静态的单位维
-        let (Some(i), Some(o)) = (rw.ty_of(r.input1).dims(), rw.ssa().interners().legacy_type(r.output).dims()) else { return false };
+        let (Some(i), Some(o)) = (rw.ty_of(r.input1).dims(), rw.ssa().cfg().interners().legacy_type(r.output).dims()) else { return false };
         let Some(m) = const_shape(rw, r.multiples) else { return false };
         for (k, &x) in m.iter().enumerate() {
             if x == 1 {
@@ -821,7 +823,7 @@ impl<'a> Rule<'a> for RemoveBroadcastTileFromBinaryElementwise {
         }
         let mut map = Mapping::new();
         map.map_value(out, r.input1);
-        let new = rw.clone(user, &mut map, mlirformat::At::Before(user));
+        let new = rw.clone(user, &mut map, mlircontext::At::Before(user));
         let results = rw.ssa().op(new).results().to_vec();
         rw.replace(user, &results);
         true

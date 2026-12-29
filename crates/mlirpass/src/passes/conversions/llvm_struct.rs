@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::Type;
+use Type;
 use mlirformat::dialects::llvm::{LlvmStruct, LlvmType};
 
 use super::LlvmTypes;
@@ -22,7 +22,7 @@ const LLVM_KEEP: [&str; 9] = ["llvm.ptr", "llvm.array", "llvm.vec", "llvm.func",
 impl LlvmTypes {
     /// `!llvm.struct<..>` 按元素转换后的类型；没有变化（或不是结构体）为 `None`，调用方沿用原类型，不复制。
     /// `renames` 是外层正在转换的具名结构体的改名。有没有变化比的是 `Type` 本身，不经打印
-    fn struct_conv(&self, t: &Type<'_>, renames: &mut Vec<(String, String)>) -> Option<Type<'static>> {
+    fn struct_conv(&self, t: Ty, renames: &mut Vec<(String, String)>) -> Option<Ty> {
         let LlvmStruct { name, packed, opaque, fields } = t.llvm_struct_fields()?;
         let Some(fields) = fields else {
             // 只写名字的引用 / opaque：外层改了名就跟着改
@@ -46,13 +46,13 @@ impl LlvmTypes {
     }
 
     /// 各字段转换后的类型（没变的为 `None`）；全都没变时为 `None`
-    fn struct_fields(&self, fields: &[Type<'static>], renames: &mut Vec<(String, String)>) -> Option<Vec<Option<Type<'static>>>> {
-        let out: Vec<Option<Type<'static>>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
+    fn struct_fields(&self, fields: &[Ty], renames: &mut Vec<(String, String)>) -> Option<Vec<Option<Ty>>> {
+        let out: Vec<Option<Ty>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
         out.iter().any(Option::is_some).then_some(out)
     }
 
     /// 结构体的一个元素转换后的类型；没变为 `None`
-    fn struct_elem(&self, e: &Type<'_>, renames: &mut Vec<(String, String)>) -> Option<Type<'static>> {
+    fn struct_elem(&self, e: Ty, renames: &mut Vec<(String, String)>) -> Option<Ty> {
         if e.llvm_struct_fields().is_some() {
             return self.struct_conv(e, renames);
         }
@@ -63,13 +63,13 @@ impl LlvmTypes {
     }
 
     /// `!llvm.struct<..>` 转换后的类型；不用转为 `None`
-    pub(super) fn convert_struct(&self, ty: &Type<'_>) -> Option<Type<'static>> {
+    pub(super) fn convert_struct(&self, ty: Ty) -> Option<Ty> {
         self.struct_conv(ty, &mut Vec::new()).filter(|out| out != ty)
     }
 }
 
 /// 原字段与转换结果合起来：没变的沿用原字段（移入，不复制）
-fn merge(fields: Vec<Type<'static>>, out: Vec<Option<Type<'static>>>) -> Vec<Type<'static>> {
+fn merge(fields: Vec<Ty>, out: Vec<Option<Ty>>) -> Vec<Ty> {
     fields.into_iter().zip(out).map(|(f, o)| o.unwrap_or(f)).collect()
 }
 
@@ -107,7 +107,7 @@ pub(super) fn identified_defs(text: &str, out: &mut BTreeMap<String, String>) {
 }
 
 /// 转换后的类型 `ty` 里的具名结构体与模块里已有的同名定义（`defs`）体不同
-pub(super) fn clashes(ty: &Type<'_>, defs: &BTreeMap<String, String>) -> bool {
+pub(super) fn clashes(ty: Ty, defs: &BTreeMap<String, String>) -> bool {
     let mut mine = BTreeMap::new();
     identified_defs(&ty.to_string(), &mut mine);
     mine.iter().any(|(n, body)| defs.get(n).is_some_and(|d| d.replace("!llvm.", "") != body.replace("!llvm.", "")))

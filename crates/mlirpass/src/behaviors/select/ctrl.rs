@@ -10,7 +10,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, ValueId};
-use mlirformat::At;
+use mlircontext::At;
 use mlirformat::dialects::cf;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
@@ -74,7 +74,7 @@ pub(crate) fn branch<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: Blo
     if let Some((a, b)) = w
         && let Some(j) = e.rw().ssa().block(at).ops().filter(|&o| o != op).last()
     {
-        e.rw().set_attr(j, WEIGHTS, mlircontext::Attribute::dense_array(32, &[a, b]));
+        e.rw().set_attr(j, WEIGHTS, Attribute::dense_array(32, &[a, b]));
     }
     e.rw().erase(op);
 }
@@ -419,7 +419,7 @@ pub(crate) fn switch_compare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, s
 
 /// 三路比较值 `zext (icmp sgt x, c) - zext (icmp slt x, c)`（Rust `Ord::cmp` 物化出的 `Ordering`；`ugt` / `ult` 为无符号），
 /// 两个 zext、两个比较都只给它用：（x，c，有符号）
-fn three_way(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<(ValueId, ValueId, bool)> {
+fn three_way(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(ValueId, ValueId, bool)> {
     let s = ssa.value(v).defining::<llvm::SubOp>()?;
     let side = |v: ValueId| -> Option<llvm::ICmpOp> {
         let z = ssa.value(v).defining::<llvm::ZExtOp>()?;
@@ -440,7 +440,7 @@ fn three_way(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<(ValueId, Value
 /// `switch` 的值是只给它用的三路比较（[`three_way`]）、case 都在 `{-1, 0, 1}` 里
 /// （json BTreeMap insert 按键比较后 `match ord { Less => .., Equal => .., Greater => .. }`）：（x，c，有符号）。不物化
 /// `Ordering`，直接 `cmp x, c` 按 `lt` / `eq` / `gt` 跳（`cset; cset; sub; sxtb; cmn; b.eq; cmp; b.eq` → `cmp; b.lt; cmp; b.eq`）
-fn three_way_switch(ssa: &mlirformat::SsaCfg<'_>, op: OpId) -> Option<(ValueId, ValueId, bool)> {
+fn three_way_switch(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, ValueId, bool)> {
     let s = ssa.op(op).get::<llvm::SwitchOp>()?;
     if ssa.value(s.value).uses().len() != 1 {
         return None;
@@ -452,7 +452,7 @@ fn three_way_switch(ssa: &mlirformat::SsaCfg<'_>, op: OpId) -> Option<(ValueId, 
 }
 
 /// 三路比较 op（sub、两个 zext、两个比较）的使用者是 [`three_way_switch`] 认得的 `switch`：放第 1 轮，`switch` 先认出整条
-pub(crate) fn three_way_part(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
+pub(crate) fn three_way_part(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let only_user = |v: ValueId| {
         let u = ssa.value(v).uses();
         (u.len() == 1).then(|| u[0].op)
@@ -748,16 +748,16 @@ pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
 }
 
 /// 落地块 `lp`（llvm.landingpad）所在函数的 personality 与是否 catch-all（有 catch 子句）；各目标据此建自己的落地标记
-pub(crate) fn landing_info(ssa: &mlirformat::SsaCfg<'_>, lp: OpId) -> Option<(alloc::string::String, bool)> {
+pub(crate) fn landing_info(ssa: &StaticSingleAssignment<'_>, lp: OpId) -> Option<(alloc::string::String, bool)> {
     let r = ssa.op(lp).get::<llvm::LandingpadOp>()?;
     let f = ssa.op(lp).ancestors().find_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())?;
-    let Some(mlircontext::Attribute::SymbolRef(path)) = &f.personality else { return None };
+    let Some(AttrData::SymbolRef(path)) = &f.personality else { return None };
     Some((alloc::string::String::from(&**path.last()?), !r.operand.is_empty()))
 }
 
 /// 结构体 `v` 的第 0 个字段从哪来（看至多 8 层 `insertvalue`）：`Ok` 是已转换的值（落地块结果的类型转换的第 0 个输入），
 /// `Err` 是还要取转换后值的 llvm 值（`insertvalue` 放进第 0 项的值）
-pub(crate) fn field0_source(ssa: &mlirformat::SsaCfg<'_>, mut v: ValueId) -> Option<Result<ValueId, ValueId>> {
+pub(crate) fn field0_source(ssa: &StaticSingleAssignment<'_>, mut v: ValueId) -> Option<Result<ValueId, ValueId>> {
     for _ in 0..8 {
         if let Some(c) = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [p, _] = c.inputs[..]

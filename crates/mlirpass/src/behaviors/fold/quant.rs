@@ -4,33 +4,33 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, OpId, ValueId};
+use StaticSingleAssignment;
 use mlirformat::dialects::quant;
 
 use super::{Fold, Folded};
 
 /// `input` 是 `T` 转来的、`T` 的输入与 `op` 的结果同类型时取那个输入
-fn inverse<'a, T: mlircontext::Op<'a>>(ssa: &SsaCfg<'a>, op: OpId, input: ValueId, src: impl Fn(&T) -> ValueId) -> Option<Vec<Folded>> {
+fn inverse<'a, T: mlircontext::Op>(ssa: &StaticSingleAssignment<'_>, op: OpId, input: ValueId, src: impl Fn(&T) -> ValueId) -> Option<Vec<Folded>> {
     let d = ssa.value(input).defining::<T>()?;
     let v = src(&d);
-    (ssa.value(v).ty_id() == ssa.value(ssa.op(op).result(0)).ty_id()).then(|| vec![Folded::Value(v)])
+    (ssa.value(v).ty() == ssa.value(ssa.op(op).result(0)).ty()).then(|| vec![Folded::Value(v)])
 }
 
 impl<'a> Fold<'a> for quant::DequantizeCastOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         inverse::<quant::QuantizeCastOp>(ssa, op, self.input, |d| d.input)
     }
 }
 
 impl<'a> Fold<'a> for quant::QuantizeCastOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         inverse::<quant::DequantizeCastOp>(ssa, op, self.input, |d| d.input)
     }
 }
 
 impl<'a> Fold<'a> for quant::StorageCastOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         inverse::<quant::StorageCastOp>(ssa, op, self.input, |d| d.input)
     }
 }

@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{ConstQuery, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::ConstQuery;
 
 use super::{Cfg, IntRanges};
 
@@ -68,7 +69,7 @@ struct Decomp {
 }
 
 /// select 是无符号 min（`Some(true)`）/ max（`Some(false)`）的形状（cmp::min / max）
-fn umin_umax(ssa: &SsaCfg<'_>, sel: &llvm::SelectOp) -> Option<bool> {
+fn umin_umax(ssa: &StaticSingleAssignment<'_>, sel: &llvm::SelectOp) -> Option<bool> {
     let c = ssa.value(sel.condition).defining::<llvm::ICmpOp>()?;
     let (p, q) = (c.lhs, c.rhs);
     let same = sel.true_value == p && sel.false_value == q;
@@ -82,7 +83,7 @@ fn umin_umax(ssa: &SsaCfg<'_>, sel: &llvm::SelectOp) -> Option<bool> {
     }
 }
 
-fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
+fn decompose(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: usize) -> Decomp {
     let plain = || Decomp { lin: Lin::var(v), ..Default::default() };
     if let Some(c) = ssa.const_u64(v) {
         return Decomp { lin: Lin::konst(i128::from(c)), ..Default::default() };
@@ -136,7 +137,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         let neg = |w: ValueId| -> Option<i128> {
             let d = ssa.value(w).defining_op()?;
             let c = ssa.op(d).get::<llvm::ConstantOp>()?;
-            let n = c.value.int_at(&mlircontext::Type::int(128)).map(mlircontext::ApInt::signed)?;
+            let n = c.value.int_at(&Type::int(128)).map(mlirformat::ApInt::signed)?;
             (n < 0).then_some(n)
         };
         for (x, c) in [(a.lhs, a.rhs), (a.rhs, a.lhs)] {
@@ -238,7 +239,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
 
 /// `v` 的值是 `lin` 按位宽回绕后的结果：无符号下回绕只会变小，所以 `v ≤ lin` 总成立，记成事实；`v` 本身仍是变量
 /// （不需要证不回绕，不会因为证不出而丢掉原来能用的事实）
-fn no_wrap(_: &SsaCfg<'_>, v: ValueId, lin: Lin, parts: [Decomp; 2]) -> Decomp {
+fn no_wrap(_: &StaticSingleAssignment<'_>, v: ValueId, lin: Lin, parts: [Decomp; 2]) -> Decomp {
     let [a, b] = parts;
     let me = Lin::var(v);
     // 子式自己带前提（如 add x, -c 要 x ≥ c）时这条事实不一定成立：不加（与原来一样只当变量，不引入新前提）
@@ -341,7 +342,7 @@ fn as_rows(pred: ICmpPredicate, a: &Lin, b: &Lin) -> Option<Vec<Row>> {
 
 /// 一个比较成立时得到的事实；分解要的前提另外交回。最后一项是前几行是比较本身（判定时要证的；其余是分解附带、
 /// 无条件成立的事实）
-fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>, usize)> {
+fn fact_rows(ssa: &StaticSingleAssignment<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>, usize)> {
     let pred = if holds { cmp.predicate } else { cmp.predicate.inverse() };
     // 区间判断 `(x - c) <u K`（c、K 是常量，c + K 不超过值域）：成立时 c ≤ x ≤ c + K - 1，不需要"不回绕"的前提——x < c 时
     // 减出来回绕成很大的数，比较不成立（deflate find_match 的 `match_len as usize - 1 >= 258` 合进分支条件之后）
@@ -396,7 +397,7 @@ fn add_cond(facts: &mut Vec<Row>, cond: &[(Row, Lin)], rng: &IntRanges) {
 }
 
 /// 从块 `from` 跳到 `to` 时传的块参数（`llvm.br` / `llvm.cond_br`，只有一条边到 `to`）
-fn edge_args(ssa: &SsaCfg<'_>, from: mlircontext::BlockId, to: mlircontext::BlockId) -> Option<Vec<ValueId>> {
+fn edge_args(ssa: &StaticSingleAssignment<'_>, from: mlircontext::BlockId, to: mlircontext::BlockId) -> Option<Vec<ValueId>> {
     let t = ssa.block(from).last_op()?;
     if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
         return (br.dest == to).then_some(br.dest_operands);
@@ -410,9 +411,9 @@ fn edge_args(ssa: &SsaCfg<'_>, from: mlircontext::BlockId, to: mlircontext::Bloc
 }
 
 /// `v` 是 `add x, c`（c 为常量）时的（x, c）
-fn add_const(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(ValueId, i128)> {
+fn add_const(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(ValueId, i128)> {
     let a = ssa.value(v).defining::<llvm::AddOp>()?;
-    let c = |w: ValueId| -> Option<i128> { ssa.value(w).defining::<llvm::ConstantOp>()?.value.int_at(&mlircontext::Type::int(128)).map(mlircontext::ApInt::signed) };
+    let c = |w: ValueId| -> Option<i128> { ssa.value(w).defining::<llvm::ConstantOp>()?.value.int_at(&Type::int(128)).map(mlirformat::ApInt::signed) };
     c(a.rhs).map(|k| (a.lhs, k)).or_else(|| c(a.lhs).map(|k| (a.rhs, k)))
 }
 
@@ -422,7 +423,7 @@ fn add_const(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(ValueId, i128)> {
 ///   a = a0 + d·(k − k0)。d < 0 时要每条回边上的 `add a, d` 不回绕（a ≥ −d 由那个 add 所在块的事实证出，不用归纳事实，
 ///   免得循环论证）；d > 0 不做（可能回绕）。crc32fast 的 `for _ in 0..4 { …; buf = &buf[16..] }`：len = len0 − 16·k，
 ///   加上 len0 ≥ 64、k < 4 推出 len ≥ 16，每字节的越界检查都折掉
-fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Vec<Row> {
+fn induction_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Vec<Row> {
     let mut out = Vec::new();
     let hb = cfg.blocks[h];
     let (outside, latches): (Vec<usize>, Vec<usize>) = cfg.preds[h].iter().copied().partition(|&p| !cfg.dominates(h, p));
@@ -466,8 +467,8 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
     // 计数器的 k + 1 也不能回绕：i64 的要 2^64 圈，不管；更窄的要在那个 add 所在块证出 k ≤ 2^w − 2
     let no_wrap_inc = |i: usize| -> bool {
         let w = match ssa.value(args[i]).ty() {
-            mlircontext::Type::Integer { width, .. } => *width,
-            mlircontext::Type::Index => 64,
+            TypeData::Integer { width, .. } => *width,
+            Ty::INDEX => 64,
             _ => return false,
         };
         w >= 64
@@ -504,12 +505,12 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
 }
 
 /// 块 `b` 处成立的事实（含循环头的归纳事实，见 [`induction_facts`]）
-fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
+fn facts_at(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
     facts_from(ssa, cfg, b, rng, Ind::Old, None, &[])
 }
 
 /// 同 [`facts_at`]，不含归纳事实（证归纳事实的前提时用）
-fn facts_at_plain(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
+fn facts_at_plain(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
     facts_from(ssa, cfg, b, rng, Ind::Off, None, &[])
 }
 
@@ -529,7 +530,7 @@ const CONJ_DEPTH: u32 = 4;
 
 /// 条件 `v` 取值 `holds` 时一定成立的比较：比较本身；`and` 为真时两边都为真、`or` 为假时两边都为假（simplify-cfg 把几个
 /// 判断合成一条分支后照样用得上：deflate find_match 的 `next == 0 || dist > max || len - 1 >= 258`）；`xor c, true` 取反
-fn conjuncts(ssa: &SsaCfg<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICmpOp, bool)>, depth: u32) {
+fn conjuncts(ssa: &StaticSingleAssignment<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICmpOp, bool)>, depth: u32) {
     let Some(d) = ssa.value(v).defining_op() else { return };
     let op = ssa.op(d);
     if let Some(c) = op.get::<llvm::ICmpOp>() {
@@ -557,7 +558,7 @@ fn conjuncts(ssa: &SsaCfg<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICm
     }
 }
 
-fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind, skip: Option<usize>, extra: &[Row]) -> Vec<Row> {
+fn facts_from(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind, skip: Option<usize>, extra: &[Row]) -> Vec<Row> {
     let mut base: Vec<Row> = extra.to_vec();
     let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
     let mut conds: Vec<(Row, Lin)> = Vec::new();
@@ -605,7 +606,7 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind, 
 }
 
 /// 能证出结果的比较
-pub(crate) fn decide_by_constraints(ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
+pub(crate) fn decide_by_constraints(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
     let mut out = Vec::new();
     for b in 0..cfg.blocks.len() {
         if !cfg.reachable(b) {

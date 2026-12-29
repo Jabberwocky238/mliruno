@@ -14,9 +14,10 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, MemRefType, OpId, Scalar, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ApFloat, ApInt, Const, Shaped, Scalar};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use super::common::{addi, index, mixed, split_mixed, value_of, Ofr};
 use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStridedSlice};
@@ -63,7 +64,7 @@ impl Pass for XeGPUPeepholeOptimizer {
         "xegpu-optimize-peephole"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let supported = ssa.op(op).preorder().any(|o| ssa.op(o).is::<gpu::Func>() && block_io(chip(ssa, o).as_deref()));
         if !supported {
             return Ok(());
@@ -134,13 +135,13 @@ fn mixed_sizes(rw: &Rewriter<'_, '_>, c: &xegpu::CreateNdDescOp) -> Option<(Vec<
         return Some((mixed(&shape.ints()?, &c.shape), mixed(&strides.ints()?, &c.strides)));
     }
     let ty = rw.ssa().value(c.source).ty();
-    let (strides, _) = MemRefType::try_from(ty).ok()?.strides_and_offset()?;
+    let (strides, _) = Shaped::memref(ty).ok()?.strides_and_offset()?;
     Some((ty.dims()?.into_iter().map(Ofr::C).collect(), strides.into_iter().map(Ofr::C).collect()))
 }
 
-fn zeros(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, before: OpId) -> Option<ValueId> {
+fn zeros(rw: &mut Rewriter<'_, '_>, ty: Ty, before: OpId) -> Option<ValueId> {
     let value = Attribute::from(Const::splat(Scalar::zero(ty.element_type())?, ty.clone()));
-    Some(rw.create_value(&arith::Constant { value, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, before))
+    Some(rw.create_value(&arith::Constant { value, result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, before))
 }
 
 /// 按硬件块形状逐块读，拼进 `data`（MLIR `generateLoads`）
@@ -148,7 +149,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
     let n = offsets.len();
     let x0 = value_of(rw, offsets[n - 2], before);
     let y0 = value_of(rw, offsets[n - 1], before);
-    let data_ty_id = rw.ssa().value(data).ty_id();
+    let data_ty_id = rw.ssa().value(data).ty();
     let data_ty = rw.ty_of(data);
     let shape = data_ty.dims()?;
     let block = &new.shape;
@@ -166,7 +167,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
                 offsets: alloc::vec![x, y],
                 const_offsets: Attribute::dense_i64(&[DYNAMIC, DYNAMIC]),
                 layout: layout.clone(),
-                value: rw.ssa().interners().legacy_ty(&block_ty),
+                value: rw.ssa().cfg().interners().legacy_ty(&block_ty),
                 ..l.clone()
             };
             let part = rw.create_value(&load, before);
@@ -216,13 +217,13 @@ fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &Tens
     if arrays <= 1 {
         let zero = zeros(rw, &data_ty, op)?;
         let data = generate_loads(rw, zero, &offsets, desc, new, &l, op)?;
-        let result_ty = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(l.value));
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&rw.ssa().cfg().interners().legacy_type(l.value));
         let cast = rw.create_value(&vector::BitCastOp { source: data, result: result_ty, ..Default::default() }, op);
         rw.replace(op, &[cast]);
         return Some(());
     }
     let users = extract_users(rw, op)?;
-    let slice_ty = Type::vector(&td.shape, &[], rw.ssa().interners().legacy_type(l.value).element_type().clone());
+    let slice_ty = Type::vector(&td.shape, &[], rw.ssa().cfg().interners().legacy_type(l.value).element_type().clone());
     let mut slices = Vec::new();
     for i in 0..arrays {
         let zero = zeros(rw, &data_ty, op)?;
@@ -231,7 +232,7 @@ fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &Tens
         let k = index(rw, i * shape[1], op);
         offsets[n - 1] = Ofr::V(addi(rw, y, k, op));
         let data = generate_loads(rw, zero, &offsets, desc, new, &l, op)?;
-        slices.push(rw.create_value(&vector::BitCastOp { source: data, result: rw.ssa().interners().legacy_ty(&slice_ty), ..Default::default() }, op));
+        slices.push(rw.create_value(&vector::BitCastOp { source: data, result: rw.ssa().cfg().interners().legacy_ty(&slice_ty), ..Default::default() }, op));
     }
     for (e, p) in users {
         rw.replace(e, &[*slices.get(p)?]);
@@ -247,7 +248,7 @@ impl<'a> Rule<'a> for TransposeLoads {
     type Root = xegpu::CreateNdDescOp;
 
     fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(td) = TensorDesc::of(rw.ssa().interners().legacy_type(c.tensor_desc)) else { return false };
+        let Some(td) = TensorDesc::of(rw.ssa().cfg().interners().legacy_type(c.tensor_desc)) else { return false };
         if !transpose_candidate(&td) || !block_io(chip(rw.ssa(), op).as_deref()) {
             return false;
         }
@@ -276,13 +277,13 @@ impl<'a> Rule<'a> for TransposeLoads {
         // 静态形状的 memref 取基址
         let mut source = c.source;
         let src_ty = rw.ssa().value(source).ty();
-        if MemRefType::try_from(src_ty).is_ok() && src_ty.dims().is_some_and(|d| !d.contains(&DYNAMIC)) {
+        if Shaped::memref(src_ty).is_ok() && src_ty.dims().is_some_and(|d| !d.contains(&DYNAMIC)) {
             let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source, aligned_pointer: Ty::INDEX, ..Default::default() }, op);
             source = rw.create_value(&arith::IndexCast { input: p, out: mlircontext::Ty::I64, ..Default::default() }, op);
         }
         let (shape, const_shape) = split_mixed(&sizes);
         let (strides, const_strides) = split_mixed(&strides);
-        let d = xegpu::CreateNdDescOp { source, shape, strides, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: rw.ssa().interners().legacy_ty(&new.ty()), ..Default::default() };
+        let d = xegpu::CreateNdDescOp { source, shape, strides, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: rw.ssa().cfg().interners().legacy_ty(&new.ty()), ..Default::default() };
         let d = rw.create_value(&d, op);
         for l in loads {
             if rewrite_load(rw, l, &td, &new, d, inner).is_none() {
@@ -301,15 +302,15 @@ fn layout_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Layout> {
         return l.layout.as_ref().and_then(Layout::of);
     }
     let name = format!("layout_result_{i}");
-    rw.ssa().op(op).data().attr(rw.ssa().interners(), &name).and_then(Layout::of)
+    rw.ssa().op(op).data().attr(rw.ssa().cfg().interners(), &name).and_then(Layout::of)
 }
 
 /// 归约的中性值（MLIR `createReductionNeutralValue`）
-fn neutral(kind: &str, ty: &Type<'static>) -> Option<Attribute<'static>> {
+fn neutral(kind: &str, ty: Ty) -> Option<Attr> {
     let elem = ty.element_type();
     let int = |v: i128| elem.int_width().map(|(w, _)| Scalar::Int(ApInt::new(w, v)));
     let float = |x: f64| match elem {
-        Type::Float(k) => ApFloat::from_f64(*k, x).map(Scalar::Float),
+        TypeData::Float(k) => ApFloat::from_f64(*k, x).map(Scalar::Float),
         _ => None,
     };
     let s = match kind {
@@ -360,13 +361,13 @@ impl<'a> Rule<'a> for SplitReduction2d {
         shape.remove(intra as usize);
         let acc_ty = Type::vector(&shape, &[], src_ty.element_type().clone());
         let kind = match &m.kind {
-            Attribute::Extended { ext, .. } => ext.body.as_deref().unwrap_or("").trim().trim_start_matches('<').trim_end_matches('>').trim(),
+            AttrData::Extended { ext, .. } => ext.body.as_deref().unwrap_or("").trim().trim_start_matches('<').trim_end_matches('>').trim(),
             _ => return false,
         };
         let Some(init) = neutral(kind, &acc_ty) else { return false };
-        let h_result = rw.ssa().interners().legacy_ty(&acc_ty);
+        let h_result = rw.ssa().cfg().interners().legacy_ty(&acc_ty);
         let init = rw.create_value(&arith::Constant { value: init, result: h_result, ..Default::default() }, op);
-        let first = vector::MultiDimReductionOp { source: m.source, acc: init, reduction_dims: Attribute::dense_i64(&[intra]), dest: rw.ssa().interners().legacy_ty(&acc_ty), ..m.clone() };
+        let first = vector::MultiDimReductionOp { source: m.source, acc: init, reduction_dims: Attribute::dense_i64(&[intra]), dest: rw.ssa().cfg().interners().legacy_ty(&acc_ty), ..m.clone() };
         let first = rw.create_value(&first, op);
         let second = vector::MultiDimReductionOp { source: first, reduction_dims: Attribute::dense_i64(&[cross]), ..m.clone() };
         let mut out = rw.create_value(&second, op);

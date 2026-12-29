@@ -16,7 +16,7 @@ pub struct ResizeOp {
 
 impl<'a> IRParse<'a> for ResizeOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        enum_form::parse(ssa, p, "tosa.resize", "mode")
+        enum_form::parse::<Self, ResizeMode>(ssa, p, "tosa.resize", "mode")
     }
 }
 

@@ -6,47 +6,39 @@
 //! - 对齐：`alignment` 属性，否则元素大小；超过 16 字节的提到 16（LLVM `DataLayout::getPreferredAlign` 的规则）。
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::ToString;
 
-use mlircontext::{Attribute, Dim, OpId, ShapedKind, Type};
-use mlirformat::{SsaCfg, Symbol};
+use mlircontext::{Attr, OpId, StaticSingleAssignment};
 use mlirformat::dialects::memref::GlobalOp;
+use mlirformat::{Printer, Shaped, Symbol};
 
 use super::{Global, GlobalData, Init, elem_size, encode_dense};
 use crate::{Layout, TargetError};
 
-impl<'a> GlobalData<'a> for GlobalOp {
-    fn global(&self, _: &SsaCfg<'a>, _: OpId, layout: &Layout) -> Result<Global, TargetError> {
+impl GlobalData for GlobalOp {
+    fn global(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, layout: &Layout) -> Result<Global, TargetError> {
+        let ctx = ssa.ctx();
         let err = |why: &str| TargetError::new(format!("memref.global @{}：{why}", self.sym_name));
-        let Type::Shaped(s) = &self.type_ else { return Err(err("类型不是 memref")) };
-        if s.kind != ShapedKind::MemRef {
-            return Err(err("类型不是 memref"));
-        }
-        let mut count = 1u64;
-        for d in s.shape.as_deref().unwrap_or(&[]) {
-            let Dim::Static(n) = d else { return Err(err("形状不是静态的")) };
-            count *= u64::try_from(*n).map_err(|_| err("负的维度"))?;
-        }
-        let elem = elem_size(&s.elem, layout).ok_or_else(|| err(&format!("不支持的元素类型 {}", s.elem)))?;
+        let s = Shaped::memref(self.type_, ctx).ok_or_else(|| err("类型不是 memref"))?;
+        let count = ctx.element_count(self.type_).ok_or_else(|| err("形状不是静态的"))? as u64;
+        let elem = elem_size(ctx, s.elem, layout).ok_or_else(|| err(&format!("不支持的元素类型 {}", Printer::type_text(ctx, s.elem))))?;
         let size = count * elem;
-        let align = match &self.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).ok_or_else(|| err("坏的 alignment"))?,
-            Some(_) => return Err(err("坏的 alignment")),
+        let align = match self.alignment {
+            Some(a) => ctx.attr_data(a).as_i64().and_then(|v| u64::try_from(v).ok()).ok_or_else(|| err("坏的 alignment"))?,
             None if size > 16 => 16,
             None => elem,
         };
-        let init = match &self.initial_value {
+        let init = match self.initial_value {
             None => Init::External,
-            Some(Attribute::Unit) => Init::Zero(size),
+            Some(a) if a == Attr::UNIT => Init::Zero(size),
             Some(a) => {
-                let bytes = encode_dense(a, &s.elem, count, layout).map_err(|e| err(&e.to_string()))?;
-                if !self.constant && bytes.iter().all(|&b| b == 0) {
-                    Init::Zero(size)
-                } else {
-                    Init::Bytes { bytes, relocs: alloc::vec::Vec::new() }
+                let bytes = encode_dense(ctx, a, layout).map_err(|e| err(&e.to_string()))?;
+                if bytes.len() as u64 != size {
+                    return Err(err(&format!("初值 {} 字节，类型 {size} 字节", bytes.len())));
                 }
+                Init::of_bytes(bytes, self.constant)
             }
         };
-        Ok(Global::new(String::from(&*self.sym_name), self.linkage(), init, align).read_only(self.constant))
+        Ok(Global::new(self.sym_name.as_str(), self.linkage(ctx), init, align).read_only(self.constant))
     }
 }

@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr, Lo12};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::aarch64_regalloc::{Aarch64RegAlloc, reg_of};
 use super::regalloc::{bodies, funcs};
@@ -40,7 +40,7 @@ impl Pass for Aarch64PostRa {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 转发与删死写只问寄存器表与角色表，分配器的选项不影响
         let target = Aarch64RegAlloc::new();
         PostRaForwardStep::run(cx, ssa, op, &target, exec).and_then(|()| DeadSlotElimStep::run(cx, ssa, op, &target, exec)).map_err(|e| PassError::new(self.name(), e))?;
@@ -73,7 +73,7 @@ impl Pass for Aarch64PostRaPeephole {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let blocks: Vec<BlockId> = bodies(ssa, op).into_iter().flat_map(|r| ssa.region(r).blocks().to_vec()).collect();
         pair_ldst(ssa, cx.dialects(), &blocks);
         post_index(ssa, cx.dialects(), &blocks);
@@ -86,8 +86,8 @@ impl Pass for Aarch64PostRaPeephole {
 
 /// 最后一步：两边都不是 sp 的拷贝 `add rd, rn, #0` 换成 `mov rd, rn`（`orr rd, xzr, rn`，同 LLVM）。前面各步按 `add #0`
 /// 认拷贝；核心在重命名时消掉 `mov`，`add` 却要占一拍执行
-fn copies_to_mov(ssa: &mut SsaCfg<'_>, root: OpId) {
-    let is_31 = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+fn copies_to_mov(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
+    let is_31 = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
     for f in funcs(ssa, root) {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
         let blocks = ssa.region(region).blocks().to_vec();
@@ -103,7 +103,7 @@ fn copies_to_mov(ssa: &mut SsaCfg<'_>, root: OpId) {
             if let Some(v) = found {
                 break v;
             }
-            let ty = ssa.interners().legacy_ty(&mlircontext::Type::from(Gpr::x(31)));
+            let ty = ssa.cfg().interners().legacy_ty(&Type::from(Gpr::x(31)));
             ssa.block_mut(entry).add_arg(ty, None);
         };
         for o in copies {
@@ -116,7 +116,7 @@ fn copies_to_mov(ssa: &mut SsaCfg<'_>, root: OpId) {
 
 /// 分配之后的窥孔：紧挨着的两条同基址、偏移差 8 的 64 位 `ldr` / `str`（不缩放的立即数偏移）合成 `ldp` / `stp`。
 /// 基址是同一个值，所以两条之间它没被改写（分配保证第一条的结果不占基址的寄存器）；`ldp` 的两个结果寄存器须不同
-fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
+fn pair_ldst(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
     // 两个数据寄存器都是 64 位：8（32 位的 ldp w 试过，统筹 A/B 叠在 NOROR 上无收益，已删）
     let width = |a: &DataReg, b: &DataReg| match (a, b) {
         (DataReg::Gpr(x), DataReg::Gpr(y)) if x.wide && y.wide => Some(8i64),
@@ -140,7 +140,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[Bl
                 // 低地址的在前
                 let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + sz { (g1, g2, o1, o2, *k1) } else { (g2, g1, o2, o1, *k2) };
                 if fits(k, sz) {
-                    let p = dialects.create_op(ssa, &aarch64::LdpX { rn: l1.rn, rt: lo.into(), rt2: hi.into(), offset: mlirformat::PairOff(k), ..Default::default() }, mlirformat::At::Before(o1));
+                    let p = dialects.create_op(ssa, &aarch64::LdpX { rn: l1.rn, rt: lo.into(), rt2: hi.into(), offset: mlirformat::PairOff(k), ..Default::default() }, mlircontext::At::Before(o1));
                     let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
                     let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
                     ssa.value_mut(a).replace_all_uses(r0);
@@ -159,7 +159,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[Bl
             {
                 let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + 16 { (f1, f2, o1, o2, *k1) } else { (f2, f1, o2, o1, *k2) };
                 if mlirformat::PairOff::<16>::fits(k) {
-                    let p = dialects.create_op(ssa, &aarch64::LdpQ { rn: l1.rn, offset: mlirformat::PairOff::<16>(k), rt: lo.into(), rt2: hi.into(), ..Default::default() }, mlirformat::At::Before(o1));
+                    let p = dialects.create_op(ssa, &aarch64::LdpQ { rn: l1.rn, offset: mlirformat::PairOff::<16>(k), rt: lo.into(), rt2: hi.into(), ..Default::default() }, mlircontext::At::Before(o1));
                     let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
                     let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
                     ssa.value_mut(a).replace_all_uses(r0);
@@ -181,7 +181,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[Bl
             {
                 let (lo, hi, k) = if *k2 == k1 + sz { (s1.data, s2.data, *k1) } else { (s2.data, s1.data, *k2) };
                 if fits(k, sz) {
-                    dialects.create_op(ssa, &aarch64::StpX { rt: lo, rt2: hi, rn: s1.rn, offset: mlirformat::PairOff(k), ..Default::default() }, mlirformat::At::Before(o1));
+                    dialects.create_op(ssa, &aarch64::StpX { rt: lo, rt2: hi, rn: s1.rn, offset: mlirformat::PairOff(k), ..Default::default() }, mlircontext::At::Before(o1));
                     ssa.op_mut(o1).erase();
                     ssa.op_mut(o2).erase();
                     i += 2;
@@ -212,8 +212,8 @@ fn access_bytes(kind: aarch64::DataKind) -> i64 {
 /// AArch64LoadStoreOpt）。中间的 op 不读 `rn`（只给这两条用），也不写它（`rn'` 才是它的下一个值）
 /// 尾声 `ldp a, b, [sp]; add sp, sp, #n` 合成后变址的 `ldp a, b, [sp], #n`（同 LLVM 尾声；json 里小函数每次调用多一条）。
 /// 只认 64 位 ldp 偏移 0、紧接着以同一个 sp 为基址加 8 的倍数（≤ 504）且结果在 sp 的 add，ldp 的结果不占 sp
-fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
-    let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+fn epilogue_post(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
+    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
     for &b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for w in ops.windows(2) {
@@ -235,7 +235,7 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: 
             {
                 let res = ssa.op(a).result(0);
                 let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
-                let p = dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn: l.rn, wb, offset: n, ..Default::default() }, mlirformat::At::Before(o));
+                let p = dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn: l.rn, wb, offset: n, ..Default::default() }, mlircontext::At::Before(o));
                 let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
                 let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
                 if news.len() != olds.len() + 1 {
@@ -266,7 +266,7 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: 
                 continue;
             }
             let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
-            let p = dialects.create_op(ssa, &aarch64::LdpXPost { rn: l.rn, rt: l.rt, rt2: l.rt2, wb: wb.into(), offset: mlirformat::PairOff(n), ..Default::default() }, mlirformat::At::Before(o));
+            let p = dialects.create_op(ssa, &aarch64::LdpXPost { rn: l.rn, rt: l.rt, rt2: l.rt2, wb: wb.into(), offset: mlirformat::PairOff(n), ..Default::default() }, mlircontext::At::Before(o));
             let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
             let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
             if news.len() != olds.len() + 1 {
@@ -286,8 +286,8 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: 
 /// 序言 `sub sp, sp, #n` 紧跟以新 sp 为基址、偏移 0 的 `str x, [sp]` / `stp a, b, [sp]`：合成前变址 `str x, [sp, #-n]!` /
 /// `stp a, b, [sp, #-n]!`（同 LLVM AArch64LoadStoreOpt 合并 sp 更新与存；`str x30, [sp]` 一类小帧每次调用少一条）。
 /// `str` 的 n ≤ 256（9 位有符号），`stp` 的 n ≤ 512、8 的倍数（7 位 × 8）；存的寄存器不是 sp
-fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
-    let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+fn prologue_pre(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
+    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
     for &b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for w in ops.windows(2) {
@@ -306,12 +306,12 @@ fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &
                 if st.rn != sp1 || st.offset != Lo12::Imm(0) || n > 256 || num(ssa, st.data) == Some(31) {
                     continue;
                 }
-                dialects.create_op(ssa, &aarch64::StrPre { data: st.data, kind: st.kind, rn: sub.rn, wb, offset: -n, ..Default::default() }, mlirformat::At::Before(o))
+                dialects.create_op(ssa, &aarch64::StrPre { data: st.data, kind: st.kind, rn: sub.rn, wb, offset: -n, ..Default::default() }, mlircontext::At::Before(o))
             } else if let Some(st) = ssa.op(o).get::<aarch64::StpX>() {
                 if st.rn != sp1 || st.offset.0 != 0 || n > 512 || n % 8 != 0 || num(ssa, st.rt) == Some(31) || num(ssa, st.rt2) == Some(31) {
                     continue;
                 }
-                dialects.create_op(ssa, &aarch64::StpXPre { rt: st.rt, rt2: st.rt2, rn: sub.rn, wb: wb.into(), offset: mlirformat::PairOff(-n), ..Default::default() }, mlirformat::At::Before(o))
+                dialects.create_op(ssa, &aarch64::StpXPre { rt: st.rt, rt2: st.rt2, rn: sub.rn, wb: wb.into(), offset: mlirformat::PairOff(-n), ..Default::default() }, mlircontext::At::Before(o))
             } else {
                 continue;
             };
@@ -326,7 +326,7 @@ fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &
     }
 }
 
-fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
+fn post_index(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
     use aarch64::{Ldr, LdpQ};
     type QOff = mlirformat::PairOff<16>;
     /// 合成后变址的取数：`ldr`，或配好的 `ldp q`
@@ -335,10 +335,10 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[B
         One(Ldr),
         Pair(LdpQ),
     }
-    let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
     // 中间隔着同基址、立即数偏移的取数也行（展开的 `ldr q, [x, #0/16/32/48]` + `add x, x, #64`）：
     // 它们改读回写后的基址、偏移减 `k`（同 LLVM 的 `ldp q, q, [x, #-32]` 配后变址）
-    let load = |ssa: &SsaCfg<'_>, o: OpId| -> Option<Load> {
+    let load = |ssa: &StaticSingleAssignment<'_>, o: OpId| -> Option<Load> {
         if let Some(l) = ssa.op(o).get::<Ldr>() {
             return Some(Load::One(l));
         }
@@ -433,16 +433,16 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[B
                 .collect();
             let Some(moved) = moved else { continue };
             let p = match &head {
-                Load::One(l) => dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o)),
-                Load::Pair(q) => dialects.create_op(ssa, &aarch64::LdpQPost { rn, offset: mlirformat::PairOff::<16>(k), rt: q.rt, rt2: q.rt2, wb: wb.into(), ..Default::default() }, mlirformat::At::Before(o)),
+                Load::One(l) => dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn, wb, offset: k, ..Default::default() }, mlircontext::At::Before(o)),
+                Load::Pair(q) => dialects.create_op(ssa, &aarch64::LdpQPost { rn, offset: mlirformat::PairOff::<16>(k), rt: q.rt, rt2: q.rt2, wb: wb.into(), ..Default::default() }, mlircontext::At::Before(o)),
             };
             let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
             let n1 = *news.last().unwrap_or(&r1);
             // 新建再换掉（不用就地改：改失败时旧的还读改过的寄存器，会悄悄读错）
             for (m, lm, t) in moved {
                 let q = match lm {
-                    Load::One(l) => dialects.create_op(ssa, &Ldr { rn: n1, offset: Lo12::Imm(t), ..l }, mlirformat::At::Before(m)),
-                    Load::Pair(x) => dialects.create_op(ssa, &LdpQ { rn: n1, offset: mlirformat::PairOff::<16>(t), ..x }, mlirformat::At::Before(m)),
+                    Load::One(l) => dialects.create_op(ssa, &Ldr { rn: n1, offset: Lo12::Imm(t), ..l }, mlircontext::At::Before(m)),
+                    Load::Pair(x) => dialects.create_op(ssa, &LdpQ { rn: n1, offset: mlirformat::PairOff::<16>(t), ..x }, mlircontext::At::Before(m)),
                 };
                 let (olds, newr) = (ssa.op(m).results().to_vec(), ssa.op(q).results().to_vec());
                 for (x, y) in olds.into_iter().zip(newr) {
@@ -479,7 +479,7 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
-        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).region(0);
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();

@@ -11,12 +11,9 @@ use mlircontext::Attr;
 pub struct PrefetchOp {
     pub source: ValueId,
     pub offsets: ValueId,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l1_hint: Option<Attr>,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l2_hint: Option<Attr>,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l3_hint: Option<Attr>,
+    pub l1_hint: Option<CachePolicy>,
+    pub l2_hint: Option<CachePolicy>,
+    pub l3_hint: Option<CachePolicy>,
     #[attr(int = "i64")]
     pub offset_align_byte: Option<Attr>,
     pub layout: Option<Attr>,

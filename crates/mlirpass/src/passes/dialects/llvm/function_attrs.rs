@@ -16,9 +16,9 @@ use alloc::vec::Vec;
 use std::collections::HashMap;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, NamedAttr, OpId, Str, Traits, ValueId};
+use mlircontext::{Attr, AttrData, Sym, OpId, Traits, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::analysis::{symbol_ref_name, ParamCapture};
 use crate::{Pass, PassCx, PassError};
@@ -37,9 +37,9 @@ impl FunctionAttrs {
 }
 
 /// 第 `i` 个参数已有属性 `name`
-fn has_arg_attr(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> bool {
-    let Some(Attribute::Array(all)) = attrs else { return false };
-    let Some(Attribute::Dict(d)) = all.get(i) else { return false };
+fn has_arg_attr(attrs: &Option<Attr>, i: usize, name: &str) -> bool {
+    let Some(AttrData::Array(all)) = attrs else { return false };
+    let Some(AttrData::Dict(d)) = all.get(i) else { return false };
     d.iter().any(|n| &*n.name == name)
 }
 
@@ -57,7 +57,7 @@ impl Pass for FunctionAttrs {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };
@@ -70,7 +70,7 @@ impl Pass for FunctionAttrs {
             let body = ssa.op(o).regions().first().and_then(|&fr| ssa.region(fr).blocks().first().copied());
             let args: Vec<ValueId> = body.map_or_else(Vec::new, |b| ssa.block(b).args().to_vec());
             let n = match &f.function_type {
-                Attribute::Type(mlircontext::Type::Function(ft)) => ft.inputs.len(),
+                AttrData::Type(TypeData::Function(ft)) => ft.inputs.len(),
                 _ => args.len(),
             };
             known.insert(name.clone(), nocapture_of(&f, n));
@@ -94,24 +94,24 @@ impl Pass for FunctionAttrs {
                     continue;
                 }
                 let Some(mut call) = ssa.op(c).get::<llvm::CallOp>() else { continue };
-                let mut all: Vec<Attribute<'static>> = match call.arg_attrs.take() {
-                    Some(Attribute::Array(a)) => a,
+                let mut all: Vec<Attr> = match call.arg_attrs.take() {
+                    Some(AttrData::Array(a)) => a,
                     _ => Vec::new(),
                 };
                 while all.len() < n {
-                    all.push(Attribute::Dict(Vec::new()));
+                    all.push(AttrData::Dict(Vec::new()));
                 }
                 let mut changed = false;
                 for (i, d) in all.iter_mut().enumerate().take(n) {
                     if flags.get(i).copied().unwrap_or(false)
-                        && let Attribute::Dict(d) = d
+                        && let AttrData::Dict(d) = d
                         && !d.iter().any(|x| &*x.name == NOCAPTURE)
                     {
                         d.push(NamedAttr { name: Str::from(NOCAPTURE), value: None });
                         changed = true;
                     }
                 }
-                call.arg_attrs = Some(Attribute::Array(all));
+                call.arg_attrs = Some(AttrData::Array(all));
                 if changed {
                     let _ = ssa.op_mut(c).update(&call);
                 }
@@ -121,19 +121,19 @@ impl Pass for FunctionAttrs {
         for (o, i) in changed_any {
             let Some(mut f) = ssa.op(o).get::<llvm::LLVMFuncOp>() else { continue };
             let n = ssa.op(o).regions().first().and_then(|&fr| ssa.region(fr).blocks().first().copied()).map_or(0, |b| ssa.block(b).args().len());
-            let mut all: Vec<Attribute<'static>> = match f.arg_attrs.take() {
-                Some(Attribute::Array(a)) => a,
+            let mut all: Vec<Attr> = match f.arg_attrs.take() {
+                Some(AttrData::Array(a)) => a,
                 _ => Vec::new(),
             };
             while all.len() < n {
-                all.push(Attribute::Dict(Vec::new()));
+                all.push(AttrData::Dict(Vec::new()));
             }
-            if let Some(Attribute::Dict(d)) = all.get_mut(i)
+            if let Some(AttrData::Dict(d)) = all.get_mut(i)
                 && !d.iter().any(|x| &*x.name == NOCAPTURE)
             {
                 d.push(NamedAttr { name: Str::from(NOCAPTURE), value: None });
             }
-            f.arg_attrs = Some(Attribute::Array(all));
+            f.arg_attrs = Some(AttrData::Array(all));
             let _ = ssa.op_mut(o).update(&f);
         }
         Ok(())

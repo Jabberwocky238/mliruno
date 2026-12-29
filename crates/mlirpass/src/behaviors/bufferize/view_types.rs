@@ -4,7 +4,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, MemRefType, Shaped, ShapedKind, StridedLayout, Type};
+use mlircontext::{Attr, AttrData, Dim, ShapedKind, Ty, TypeData};
+use mlirformat::{Shaped, StridedLayout};
 
 use super::memref_cast::MemRefCast;
 
@@ -13,18 +14,18 @@ pub(crate) struct ViewTypes;
 
 impl ViewTypes {
     /// 重组分组 `[[0, 1], [2]]`（上游 `getReassociationIndices`）
-    pub(super) fn groups(a: &Attribute<'_>) -> Option<Vec<Vec<usize>>> {
-        let Attribute::Array(gs) = a else { return None };
+    pub(super) fn groups(a: Attr) -> Option<Vec<Vec<usize>>> {
+        let AttrData::Array(gs) = a else { return None };
         gs.iter()
             .map(|g| match g {
-                Attribute::Array(xs) => xs.iter().map(|x| x.as_i64().and_then(|v| usize::try_from(v).ok())).collect(),
+                AttrData::Array(xs) => xs.iter().map(|x| x.as_i64().and_then(|v| usize::try_from(v).ok())).collect(),
                 _ => None,
             })
             .collect()
     }
 
     /// 形状（动态为 `Dim::DYNAMIC`）
-    pub(super) fn shape_of(ty: &Type<'_>) -> Option<Vec<i64>> {
+    pub(super) fn shape_of(ty: Ty) -> Option<Vec<i64>> {
         Self::shape(ty)
     }
 
@@ -46,21 +47,21 @@ impl ViewTypes {
         shape.iter().map(|&n| if n == Dim::DYNAMIC { Dim::Dynamic } else { Dim::Static(n) }).collect()
     }
 
-    fn shape(ty: &Type<'_>) -> Option<Vec<i64>> {
+    fn shape(ty: Ty) -> Option<Vec<i64>> {
         Some(ty.shape()?.iter().map(|d| if let Dim::Static(n) = d { *n } else { Dim::DYNAMIC }).collect())
     }
 
     /// 同元素、内存空间的 memref；`layout` 为 `None` 时恒等布局
-    fn memref(src: &Type<'_>, shape: &[i64], layout: Option<StridedLayout>) -> Type<'static> {
+    fn memref(src: Ty, shape: &[i64], layout: Option<StridedLayout>) -> Ty {
         let s = src.shaped().expect("memref");
-        let mut extras: Vec<Attribute<'static>> = layout.into_iter().map(Attribute::from).collect();
+        let mut extras: Vec<Attr> = layout.into_iter().map(Attribute::from).collect();
         extras.extend(s.memory_space().map(Attribute::owned));
-        Type::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Self::dims(shape)), elem: Box::new(s.elem.owned()), extras }))
+        TypeData::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Self::dims(shape)), elem: Box::new(s.elem.owned()), extras }))
     }
 
     /// 布局是恒等（没写，或等于按形状行主序的 `strided`，偏移 0）
-    pub(crate) fn identity(ty: &Type<'_>) -> bool {
-        let Ok(m) = MemRefType::try_from(ty) else { return false };
+    pub(crate) fn identity(ty: Ty) -> bool {
+        let Ok(m) = Shaped::memref(ty) else { return false };
         match m.layout() {
             None => true,
             Some(l) if l.is_identity_map() => true,
@@ -79,7 +80,7 @@ impl ViewTypes {
     }
 
     /// `memref.subview` 的结果类型，降秩到 `result_shape`
-    pub(crate) fn subview(src: &Type<'_>, offsets: &[i64], sizes: &[i64], strides: &[i64], result_shape: &[i64]) -> Option<Type<'static>> {
+    pub(crate) fn subview(src: Ty, offsets: &[i64], sizes: &[i64], strides: &[i64], result_shape: &[i64]) -> Option<Ty> {
         let (src_strides, src_offset) = MemRefCast::strides_offset(src)?;
         let mut offset = src_offset;
         for (&o, &s) in offsets.iter().zip(&src_strides) {
@@ -110,7 +111,7 @@ impl ViewTypes {
 
     /// `memref.transpose` 的结果类型（上游 `inferTransposeResultType`）：形状与步长按 `perm` 重排（结果第 i 维取源的
     /// 第 `perm[i]` 维），偏移不变
-    pub(crate) fn transposed(src: &Type<'_>, perm: &[usize]) -> Option<Type<'static>> {
+    pub(crate) fn transposed(src: Ty, perm: &[usize]) -> Option<Ty> {
         let (strides, offset) = MemRefCast::strides_offset(src)?;
         let shape = Self::shape(src)?;
         let new_shape: Vec<i64> = perm.iter().map(|&p| shape[p]).collect();
@@ -119,7 +120,7 @@ impl ViewTypes {
     }
 
     /// 上游 `computeCollapsedLayoutMap(strict = true)`：各组连续时折叠后的跨步布局
-    fn collapsed_layout(src: &Type<'_>, groups: &[Vec<usize>]) -> Option<StridedLayout> {
+    fn collapsed_layout(src: Ty, groups: &[Vec<usize>]) -> Option<StridedLayout> {
         let (strides, offset) = MemRefCast::strides_offset(src)?;
         let shape = Self::shape(src)?;
         let mut out = Vec::with_capacity(groups.len());
@@ -152,7 +153,7 @@ impl ViewTypes {
     }
 
     /// `memref.collapse_shape` 的结果类型；不能保证可折叠时为 `None`（上游 `isGuaranteedCollapsible` 不成立）
-    pub(crate) fn collapsed(src: &Type<'_>, groups: &[Vec<usize>]) -> Option<Type<'static>> {
+    pub(crate) fn collapsed(src: Ty, groups: &[Vec<usize>]) -> Option<Ty> {
         let shape = Self::shape(src)?;
         let result: Vec<i64> = groups.iter().map(|g| g.iter().fold(1, |acc, &i| Self::mul(acc, shape[i]))).collect();
         if Self::identity(src) {
@@ -163,12 +164,12 @@ impl ViewTypes {
     }
 
     /// 行主序恒等布局的 memref
-    pub(super) fn identity_of(src: &Type<'_>, shape: &[i64]) -> Type<'static> {
+    pub(super) fn identity_of(src: Ty, shape: &[i64]) -> Ty {
         Self::memref(src, shape, None)
     }
 
     /// `memref.expand_shape` 的结果类型（上游 `computeExpandedType` / `computeExpandedLayoutMap`）
-    pub(crate) fn expanded(src: &Type<'_>, result_shape: &[i64], groups: &[Vec<usize>]) -> Option<Type<'static>> {
+    pub(crate) fn expanded(src: Ty, result_shape: &[i64], groups: &[Vec<usize>]) -> Option<Ty> {
         if Self::identity(src) {
             return Some(Self::memref(src, result_shape, None));
         }

@@ -3,7 +3,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, ShapedType, TensorType, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const, Shaped};
 use mlirformat::dialects::arith;
 
 use crate::behaviors::region_branch::{Bound, trip_count};
@@ -22,7 +23,7 @@ pub(super) fn bound_int(rw: &Rewriter<'_, '_>, b: Bound) -> Option<i64> {
 }
 
 /// 静态数组与动态值合成一列界（MLIR 的 `getMixedValues`）
-pub(super) fn mixed(stat: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<Bound> {
+pub(super) fn mixed(stat: Attr, dynamic: &[ValueId]) -> Vec<Bound> {
     let mut d = dynamic.iter();
     stat.ints()
         .unwrap_or_default()
@@ -38,7 +39,7 @@ pub(super) fn mixed(stat: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<Bound> {
 }
 
 /// 一列界拆回动态值与静态数组（MLIR 的 `dispatchIndexOpFoldResults`）
-pub(super) fn split(bs: &[Bound]) -> (Vec<ValueId>, Attribute<'static>) {
+pub(super) fn split(bs: &[Bound]) -> (Vec<ValueId>, Attr) {
     let mut dynamic = Vec::new();
     let stat: Vec<i64> = bs
         .iter()
@@ -72,7 +73,7 @@ pub(super) fn fold_constants(rw: &Rewriter<'_, '_>, bs: &mut [Bound], non_negati
 pub(super) fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     let c = rw.create(
         &arith::Constant {
-            value: Const::int(ApInt::new(64, i128::from(k)), Type::Index).into(),
+            value: Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into(),
             result: Ty::INDEX,
             ..Default::default()
         },
@@ -96,22 +97,22 @@ pub(super) fn trips(rw: &Rewriter<'_, '_>, lb: Bound, ub: Bound, step: Bound) ->
 }
 
 /// 有秩 tensor 类型的形状（动态维为 [`DYNAMIC`]）
-pub(super) fn tensor_shape(t: &Type<'_>) -> Option<Vec<i64>> {
-    TensorType::try_from(t).ok()?.dims()
+pub(super) fn tensor_shape(t: Ty) -> Option<Vec<i64>> {
+    Shaped::tensor(t).ok()?.dims()
 }
 
 /// 与 `t` 元素类型、编码相同、形状为 `shape` 的有秩 tensor 类型
-pub(super) fn tensor_like(t: &Type<'static>, shape: &[i64], keep_encoding: bool) -> Option<Type<'static>> {
+pub(super) fn tensor_like(t: Ty, shape: &[i64], keep_encoding: bool) -> Option<Ty> {
     let s = t.shaped()?;
     let mut n = Type::tensor(shape, (*s.elem).clone());
-    if keep_encoding && let Type::Shaped(ns) = &mut n {
+    if keep_encoding && let TypeData::Shaped(ns) = &mut n {
         ns.extras = s.extras.clone();
     }
     Some(n)
 }
 
 /// `target` 是不丢 `source` 里静态信息的有秩 tensor 类型（MLIR 的 `tensor::preservesStaticInformation`）
-pub(super) fn preserves_static_information(source: &Type<'_>, target: &Type<'_>) -> bool {
+pub(super) fn preserves_static_information(source: Ty, target: Ty) -> bool {
     let (Some(a), Some(b)) = (source.shaped(), target.shaped()) else { return false };
     let (Some(sa), Some(sb)) = (tensor_shape(source), tensor_shape(target)) else { return false };
     a.elem == b.elem && sa.len() == sb.len() && a.extras == b.extras && sa.iter().zip(&sb).all(|(&x, &y)| x == DYNAMIC || y != DYNAMIC)

@@ -2,7 +2,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{MemRefType, OpId, ShapedType, ValueId};
+use mlircontext::{OpId, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::memref;
 
 use crate::Rewriter;
@@ -24,11 +25,11 @@ pub(super) struct Folded {
 
 fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
     let t = rw.ssa().value(v).ty();
-    Some(MemRefType::try_from(t).ok()?.shape()?.len())
+    Some(Shaped::memref(t).ok()?.shape()?.len())
 }
 
 /// 末尾 `n` 组都只有一维（上游 `hasTrivialReassociationSuffix`）
-fn trivial_suffix(reassociation: &mlircontext::Attribute<'_>, n: usize) -> bool {
+fn trivial_suffix(reassociation: Attr, n: usize) -> bool {
     let Some(g) = Reassociation::parse(reassociation) else { return false };
     let g = g.groups();
     n == 0 || (n <= g.len() && g[g.len() - n..].iter().all(|x| x.len() == 1))

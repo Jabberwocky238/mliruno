@@ -2,7 +2,7 @@
 //! `Dialect/NVGPU/invalid.mlir`、`nvgpu-truncf-invalid.mlir`、`nvgpu-extf-invalid.mlir`（报错去掉 `'op' op ` 前缀，按包含比对）
 use mlircontext::{Context, Op, StaticSingleAssignment};
 
-use crate::dialects::{arith, builtin, func, gpu, memref, nvgpu, vector};
+use crate::dialects::{arith, builtin, func, gpu, memref, nvgpu, nvvm, vector};
 use crate::{Dialects, IRVerify};
 
 fn dialects() -> Dialects {
@@ -14,6 +14,7 @@ fn dialects() -> Dialects {
     d.add(vector::VectorDialect::all());
     d.add(gpu::GpuDialect::all());
     d.add(nvgpu::NvgpuDialect::all());
+    d.add(nvvm::NvvmDialect::all());
     d
 }
 

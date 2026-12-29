@@ -64,8 +64,11 @@ impl SymbolVisibility {
 }
 
 /// 链接属性：决定目标文件里符号的绑定（局部 / 全局 / 弱）与是否进 COMDAT
-#[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
-#[cases(int = "i64", dialect = "llvm.linkage")]
+#[mlir::attr(
+    "llvm.linkage",
+    format = "`<` $value `>`"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Linkage {
     /// 只在本模块可见，连符号表都不进
     #[case = "private"]
@@ -348,7 +351,8 @@ mod tests {
 
     #[test]
     fn lookup_insert_erase() {
-        let (ctx, ds) = (Context::new(), dialects());
+        let (mut ctx, ds) = (Context::new(), dialects());
+        ds.declare(&mut ctx);
         let mut cfg = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let symbols: Table<dyn SymbolOp> = Table::symbols();

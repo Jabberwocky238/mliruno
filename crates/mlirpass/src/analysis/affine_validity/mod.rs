@@ -1,8 +1,9 @@
 //! 值能否作仿射的维 / 符号（上游 `AffineOps.cpp` 的 `isValidSymbol` / `isValidDim` 及其辅助函数）。
 
-use mlircontext::{Context, Dim, MemRefType, OpId, RegionId, ShapedType, Traits, Type, ValueId};
+use mlircontext::{Context, Dim, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{affine, memref, tensor};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use crate::Behaviors;
 
@@ -10,17 +11,17 @@ use crate::Behaviors;
 pub(crate) struct AffineValidity<'c, 's, 'a> {
     ctx: &'c Context,
     dialects: &'c mlirformat::Dialects,
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'_>,
     behaviors: &'c Behaviors,
 }
 
 impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
-    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s SsaCfg<'a>, behaviors: &'c Behaviors) -> Self {
+    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s StaticSingleAssignment<'_>, behaviors: &'c Behaviors) -> Self {
         Self { ctx, dialects, ssa, behaviors }
     }
 
     fn is_index(&self, v: ValueId) -> bool {
-        matches!(self.ssa.value(v).ty(), Type::Index)
+        matches!(self.ssa.value(v).ty(), Ty::INDEX)
     }
 
     fn has_trait(&self, o: OpId, t: &str) -> bool {
@@ -136,7 +137,7 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
         let Some(mut op) = self.ssa.value(source).defining_op() else { return false };
         let Some(i) = self.constant(index) else { return false };
         while let Some(c) = self.ssa.op(op).get::<memref::CastOp>() {
-            if MemRefType::try_from(self.ssa.value(c.source).ty()).is_ok_and(|m| !m.has_rank()) {
+            if Shaped::memref(self.ssa.value(c.source).ty()).is_ok_and(|m| !m.has_rank()) {
                 return false;
             }
             let Some(d) = self.ssa.value(c.source).defining_op() else { return false };
@@ -152,12 +153,12 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
         } else {
             return false;
         };
-        self.memref_size_valid_symbol(self.ssa.interners().legacy_type(ty), &dynamic, i, region)
+        self.memref_size_valid_symbol(self.ssa.cfg().interners().legacy_type(ty), &dynamic, i, region)
     }
 
     /// 上游 `isMemRefSizeValidSymbol`
-    fn memref_size_valid_symbol(&self, ty: &Type<'_>, dynamic: &[ValueId], i: i64, region: Option<RegionId>) -> bool {
-        let Some(shape) = MemRefType::try_from(ty).ok().and_then(|m| m.shape().map(<[Dim]>::to_vec)) else { return false };
+    fn memref_size_valid_symbol(&self, ty: Ty, dynamic: &[ValueId], i: i64, region: Option<RegionId>) -> bool {
+        let Some(shape) = Shaped::memref(ty).ok().and_then(|m| m.shape().map(<[Dim]>::to_vec)) else { return false };
         let Ok(i) = usize::try_from(i) else { return false };
         if i >= shape.len() {
             return false;

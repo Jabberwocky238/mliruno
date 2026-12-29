@@ -7,6 +7,6 @@ use super::*;
     traits(AnyTypeOf<Async_CoroIdType>(id))
 )]
 pub struct CoroIdOp {
-    #[dtype(is = "!async.coro.id")]
+    #[dtype(is = CoroIdType)]
     pub id: Ty,
 }

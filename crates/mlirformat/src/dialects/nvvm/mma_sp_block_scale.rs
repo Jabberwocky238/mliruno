@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Attr;
+use mlircontext::{Attr, AttrTrait};
 
 /// cooperative sparse matrix-multiply and accumulate with block scaling
 ///
@@ -11,22 +11,16 @@ use mlircontext::Attr;
     traits(LLVM_Type(operand_a, operand_b, operand_c), I32(sparse_metadata, sparsity_selector, scale_a_data), I16(byte_id_a, thread_id_a), I32(scale_b_data), I16(byte_id_b, thread_id_b), LLVM_AnyStruct(res), MmaSpBlockScale(shape, multiplicand_a_ptx_type, multiplicand_b_ptx_type, scale_vec_size, block_scale_format, kind, ordered_metadata))
 )]
 pub struct MmaSpBlockScaleOp {
-    #[attr(dialect = "nvvm.shape")]
-    pub shape: Attr,
+    pub shape: MMAShape,
     #[name = "multiplicandAPtxType"]
-    #[attr(dialect = "nvvm.mma_type")]
-    pub multiplicand_a_ptx_type: Option<Attr>,
+    pub multiplicand_a_ptx_type: Option<MMATypes>,
     #[name = "multiplicandBPtxType"]
-    #[attr(dialect = "nvvm.mma_type")]
-    pub multiplicand_b_ptx_type: Option<Attr>,
+    pub multiplicand_b_ptx_type: Option<MMATypes>,
     #[name = "scaleVecSize"]
-    #[attr(dialect = "nvvm.scale_vec_size")]
-    pub scale_vec_size: Attr,
+    pub scale_vec_size: ScaleVecSize,
     #[name = "blockScaleFormat"]
-    #[attr(dialect = "nvvm.block_scale_format")]
-    pub block_scale_format: Attr,
-    #[attr(dialect = "nvvm.block_scale_kind")]
-    pub kind: Attr,
+    pub block_scale_format: BlockScaleFormat,
+    pub kind: MMABlockScaleKind,
     #[name = "orderedMetadata"]
     pub ordered_metadata: bool,
     #[name = "operandA"]
@@ -94,14 +88,13 @@ impl<'a> IRParse<'a> for MmaSpBlockScaleOp {
         // 单元属性没有值，按名字看在不在
         op.ordered_metadata = attrs.iter().position(|&(n, _)| ssa.ctx().sym_str(n) == "orderedMetadata").map(|i| attrs.remove(i)).is_some();
         let ctx = ssa.ctx();
-        let mut take = |name: &str| MmaOp::take(ctx, &mut attrs, name);
-        let (Some(shape), Some(vec_size), Some(format), Some(kind)) = (take("shape"), take("scaleVecSize"), take("blockScaleFormat"), take("kind")) else {
+        let (Some(shape), Some(vec_size), Some(format), Some(kind)) = (MmaOp::take(ctx, &mut attrs, "shape"), MmaOp::take(ctx, &mut attrs, "scaleVecSize"), MmaOp::take(ctx, &mut attrs, "blockScaleFormat"), MmaOp::take(ctx, &mut attrs, "kind")) else {
             return p.err("nvvm.mma.sp.block_scale needs `shape`, `scaleVecSize`, `blockScaleFormat` and `kind`");
         };
         (op.shape, op.scale_vec_size, op.block_scale_format, op.kind) = (shape, vec_size, format, kind);
         // 没写时按乘数推断（上游 `inferAndSetMultiplicandTypes`），推不出就不设
-        op.multiplicand_a_ptx_type = take("multiplicandAPtxType").or_else(|| MmaOp::infer_mma_type(&Printer::type_text(ctx, types[0]), false).map(|w| MmaOp::mma_type_attr(ctx, w)));
-        op.multiplicand_b_ptx_type = take("multiplicandBPtxType").or_else(|| MmaOp::infer_mma_type(&Printer::type_text(ctx, types[1]), false).map(|w| MmaOp::mma_type_attr(ctx, w)));
+        op.multiplicand_a_ptx_type = MmaOp::take(ctx, &mut attrs, "multiplicandAPtxType").or_else(|| MmaOp::infer_mma_type(ctx, types[0], false));
+        op.multiplicand_b_ptx_type = MmaOp::take(ctx, &mut attrs, "multiplicandBPtxType").or_else(|| MmaOp::infer_mma_type(ctx, types[1], false));
         attrs.retain(|&(n, _)| ctx.sym_str(n) != "operandSegmentSizes");
         op.attrs = attrs;
         (op.operand_a, op.operand_b, op.operand_c) = (a, b, c);
@@ -112,7 +105,7 @@ impl<'a> IRParse<'a> for MmaSpBlockScaleOp {
 impl IRPrint for MmaSpBlockScaleOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
-        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(ctx, ssa.value(*v).ty()));
+        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| ssa.value(*v).ty());
         let mut out = String::new();
         for (name, vs) in [("A", &self.operand_a), ("B", &self.operand_b), ("C", &self.operand_c)] {
             out.push_str(&MmaOp::print_frag(p, name, vs));
@@ -123,21 +116,21 @@ impl IRPrint for MmaSpBlockScaleOp {
         out.push_str(&MmaOp::print_frag(p, "scaleB", &[self.scale_b_data, self.byte_id_b, self.thread_id_b]));
         let mut all = self.attrs.clone();
         let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (ctx.sym(name), a)));
-        put("shape", Some(self.shape));
-        put("scaleVecSize", Some(self.scale_vec_size));
-        put("blockScaleFormat", Some(self.block_scale_format));
-        put("kind", Some(self.kind));
+        put("shape", Some(self.shape.attr(ctx)));
+        put("scaleVecSize", Some(self.scale_vec_size.attr(ctx)));
+        put("blockScaleFormat", Some(self.block_scale_format.attr(ctx)));
+        put("kind", Some(self.kind.attr(ctx)));
         put("orderedMetadata", self.ordered_metadata.then_some(Attr::UNIT));
-        let inferable = |vs: &Vec<ValueId>| first_ty(vs).is_some_and(|t| MmaOp::infer_mma_type(&t, false).is_some());
+        let inferable = |vs: &Vec<ValueId>| first_ty(vs).is_some_and(|t| MmaOp::infer_mma_type(ctx, t, false).is_some());
         if !inferable(&self.operand_a) {
-            put("multiplicandAPtxType", self.multiplicand_a_ptx_type);
+            put("multiplicandAPtxType", self.multiplicand_a_ptx_type.map(|x| x.attr(ctx)));
         }
         if !inferable(&self.operand_b) {
-            put("multiplicandBPtxType", self.multiplicand_b_ptx_type);
+            put("multiplicandBPtxType", self.multiplicand_b_ptx_type.map(|x| x.attr(ctx)));
         }
         all.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
         out.push_str(&p.attr_dict(ctx, &all, &["operandSegmentSizes"]));
-        let tys: Vec<String> = [&self.operand_a, &self.operand_b, &self.operand_c].iter().map(|vs| first_ty(vs).unwrap_or_default()).collect();
+        let tys: Vec<String> = [&self.operand_a, &self.operand_b, &self.operand_c].iter().map(|vs| first_ty(vs).map_or_else(String::new, |t| Printer::type_text(ctx, t))).collect();
         out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(ctx, self.res)));
         out
     }

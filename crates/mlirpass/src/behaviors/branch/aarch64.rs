@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, ValueId};
+use mlircontext::{Attr, AttrData, ValueId};
 use mlirformat::dialects::aarch64;
 
 use super::Branch;
@@ -16,7 +16,7 @@ impl<'a> Branch<'a> for aarch64::B {
         self.dest_args = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }
@@ -30,7 +30,7 @@ impl<'a> Branch<'a> for aarch64::Fallthrough {
         self.dest_args = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }

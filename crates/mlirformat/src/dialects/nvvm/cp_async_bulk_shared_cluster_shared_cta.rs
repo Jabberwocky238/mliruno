@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::dialects::llvm::LlvmPtr;
+
 /// Async bulk copy from Shared CTA memory to Shared cluster memory
 #[mlir::op(
     "nvvm.cp.async.bulk.shared.cluster.shared.cta",
@@ -8,10 +10,10 @@ use super::*;
 )]
 pub struct CpAsyncBulkSharedCTAToSharedClusterOp {
     #[name = "dstMem"]
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub dst_mem: ValueId,
     #[name = "srcMem"]
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub src_mem: ValueId,
     pub mbar: ValueId,
     #[dtype(is = i32)]

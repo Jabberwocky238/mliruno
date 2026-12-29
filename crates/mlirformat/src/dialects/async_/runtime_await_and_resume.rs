@@ -8,6 +8,6 @@ use super::*;
 )]
 pub struct RuntimeAwaitAndResumeOp {
     pub operand: ValueId,
-    #[dtype(is = "!async.coro.handle")]
+    #[dtype(is = CoroHandleType)]
     pub handle: ValueId,
 }

@@ -7,6 +7,6 @@ use super::*;
     traits(Pure, AnyTypeOf<MLProgram_TokenType>(token))
 )]
 pub struct TokenOp {
-    #[dtype(is = "!ml_program.token")]
+    #[dtype(is = TokenType)]
     pub token: Ty,
 }

@@ -3,13 +3,13 @@
 //! `vector.load/store`、`nvgpu.ldmatrix`（读）、`nvgpu.device_async_copy`（写）；有 `memref.subview` 时不做。
 
 use functable::MultiThreadExecutor;
-use mlircontext::ApInt;
+use mlirformat::ApInt;
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{arith, memref, nvgpu, vector};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
@@ -36,10 +36,10 @@ impl NvgpuOptimizeSharedMemory {
 }
 
 /// 共享内存地址空间（MLIR `NVGPUDialect::hasSharedMemoryAddressSpace`）
-fn shared(ty: &Type<'_>) -> bool {
+fn shared(ty: Ty) -> bool {
     let Some(s) = ty.shaped().filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
     match s.memory_space() {
-        Some(a @ Attribute::Int { .. }) => a.as_i64() == Some(3),
+        Some(a @ AttrData::Int { .. }) => a.as_i64() == Some(3),
         Some(a) => a.case_of("gpu.address_space") == Some("workgroup"),
         None => false,
     }
@@ -50,7 +50,7 @@ fn log2(x: i64) -> i64 {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 最内维下标异或上次内维的几位（MLIR `permuteVectorOffset`）
@@ -91,7 +91,7 @@ fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, 
 }
 
 /// 读写这块共享内存的下标（读 / 写之外的访问为 `Err`）
-fn indices(ssa: &SsaCfg<'_>, o: OpId, mem: ValueId) -> Result<Option<(bool, Vec<ValueId>)>, ()> {
+fn indices(ssa: &StaticSingleAssignment<'_>, o: OpId, mem: ValueId) -> Result<Option<(bool, Vec<ValueId>)>, ()> {
     let r = ssa.op(o);
     if let Some(l) = r.get::<memref::LoadOp>().filter(|l| l.memref == mem) {
         return Ok(Some((false, l.indices)));
@@ -198,8 +198,8 @@ impl Pass for NvgpuOptimizeSharedMemory {
         "nvgpu-optimize-shared-memory"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
-        let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ssa.interners().legacy_type(a.memref))).map(|_| ssa.op(o).result(0))).collect();
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+        let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ssa.cfg().interners().legacy_type(a.memref))).map(|_| ssa.op(o).result(0))).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for m in allocs {
             if !optimize(cx, &mut rw, op, m) {

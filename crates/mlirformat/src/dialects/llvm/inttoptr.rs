@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "llvm.inttoptr",
     format = "$arg (`dereferenceable` `` $dereferenceable^)? attr-dict `:` type($arg) `to` type($res)",
@@ -9,7 +7,6 @@ use mlircontext::Attr;
 )]
 pub struct IntToPtrOp {
     pub arg: ValueId,
-    #[attr(dialect = "llvm.dereferenceable")]
-    pub dereferenceable: Option<Attr>,
+    pub dereferenceable: Option<Dereferenceable>,
     pub res: Ty,
 }

@@ -7,11 +7,11 @@ use super::*;
     traits(AnyTypeOf<NVGPU_MBarrierGroup>(barriers), Index(mbar_id), AnyTypeOf<NVGPU_MBarrierToken>(token))
 )]
 pub struct MBarrierArriveOp {
-    #[dtype(stripped = "!nvgpu.mbarrier.group")]
+    #[dtype(stripped = MBarrierGroupType)]
     pub barriers: ValueId,
     #[name = "mbarId"]
     #[dtype(is = index)]
     pub mbar_id: ValueId,
-    #[dtype(stripped = "!nvgpu.mbarrier.token")]
+    #[dtype(stripped = MBarrierTokenType)]
     pub token: Ty,
 }

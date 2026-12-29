@@ -4,9 +4,10 @@
 use crate::behaviors::MemEffects;
 use alloc::vec::Vec;
 
-use mlircontext::{Const, IntoStatic, OpId, ShapedType, TensorType, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{arith, tensor};
-use mlirformat::{At, Mapping};
+use mlircontext::{At, Mapping};
 
 use crate::behaviors::region_branch::Bound;
 use super::bounds::{DYNAMIC, bound_int, fold_constants, mixed, preserves_static_information, split, tensor_like, tensor_shape};
@@ -127,7 +128,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
             return false;
         }
         // 结果类型：不降秩的推断类型，再按原来的降秩方式去掉维（MLIR 的 `SliceReturnTypeCanonicalizer`）
-        let Some(old_shape) = tensor_shape(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        let Some(old_shape) = tensor_shape(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
         let dropped = dropped_dims(&old_shape, &old.sizes);
         let full = s.static_sizes();
         let shape: Vec<i64> = full.iter().zip(&dropped).filter(|(_, d)| !**d).map(|(x, _)| *x).collect();
@@ -145,13 +146,13 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
                 static_offsets,
                 static_sizes,
                 static_strides,
-                result: rw.ssa().interners().legacy_ty(&ty),
+                result: rw.ssa().cfg().interners().legacy_ty(&ty),
                 ..Default::default()
             },
             op,
         );
         let mut v = rw.ssa().op(n).result(0);
-        if ty != *rw.ssa().interners().legacy_type(r.result) {
+        if ty != *rw.ssa().cfg().interners().legacy_type(r.result) {
             v = rw.create_value(&tensor::CastOp { source: v, dest: r.result, ..Default::default() }, op);
         }
         rw.replace(op, &[v]);
@@ -161,7 +162,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
 
 /// 插入切片的源类型：按大小推断、降到源的秩（去掉前面若干个大小为 1 的维；MLIR 的
 /// `ExtractSliceOp::inferCanonicalRankReducedResultType`）
-fn canonical_source_type(rank: usize, dest: &Type<'static>, sizes: &[i64]) -> Option<Type<'static>> {
+fn canonical_source_type(rank: usize, dest: Ty, sizes: &[i64]) -> Option<Ty> {
     let mut diff = sizes.len().checked_sub(rank)?;
     if diff == 0 {
         return tensor_like(dest, sizes, true);
@@ -182,14 +183,14 @@ fn canonical_source_type(rank: usize, dest: &Type<'static>, sizes: &[i64]) -> Op
 }
 
 /// `tensor.insert_slice` / `tensor.parallel_insert_slice` 共用：并好的切片参数与（必要时 cast 过的）源
-fn fold_insert(rw: &mut Rewriter<'_, '_>, s: &mut Slice, source: ValueId, dest_ty: &Type<'static>, cast_before: OpId) -> Option<ValueId> {
+fn fold_insert(rw: &mut Rewriter<'_, '_>, s: &mut Slice, source: ValueId, dest_ty: Ty, cast_before: OpId) -> Option<ValueId> {
     if !s.fold(rw, true) || !s.in_bounds(&tensor_shape(dest_ty)?) {
         return None;
     }
     let src_ty = rw.ssa().value(source).ty();
     let rank = tensor_shape(src_ty)?.len();
     let ty = canonical_source_type(rank, dest_ty, &s.static_sizes())?;
-    Some(if ty != *src_ty { rw.create_value(&tensor::CastOp { source, dest: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, cast_before) } else { source })
+    Some(if ty != *src_ty { rw.create_value(&tensor::CastOp { source, dest: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, cast_before) } else { source })
 }
 
 /// `tensor.insert_slice` 的常量参数并进静态数组
@@ -204,7 +205,7 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
             sizes: mixed(&r.static_sizes, &r.sizes),
             strides: mixed(&r.static_strides, &r.strides),
         };
-        let rty = rw.ssa().interners().legacy_type(r.result).clone();
+        let rty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(source) = fold_insert(rw, &mut s, r.source, &rty, op) else { return false };
         let (offsets, static_offsets) = split(&s.offsets);
         let (sizes, static_sizes) = split(&s.sizes);
@@ -289,7 +290,7 @@ impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
     type Root = tensor::EmptyOp;
 
     fn rewrite(&self, r: &tensor::EmptyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(mut shape) = tensor_shape(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        let Some(mut shape) = tensor_shape(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
         let mut dynamic = Vec::new();
         let mut sizes = r.dynamic_sizes.iter();
         let mut changed = false;
@@ -306,11 +307,11 @@ impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
         if !changed {
             return false;
         }
-        let Some(ty) = tensor_like(rw.ssa().interners().legacy_type(r.result), &shape, true) else { return false };
+        let Some(ty) = tensor_like(rw.ssa().cfg().interners().legacy_type(r.result), &shape, true) else { return false };
         let n = rw.create(
             &tensor::EmptyOp {
                 dynamic_sizes: dynamic,
-                result: rw.ssa().interners().legacy_ty(&ty),
+                result: rw.ssa().cfg().interners().legacy_ty(&ty),
                 ..Default::default()
             },
             op,
@@ -342,8 +343,8 @@ fn dropped_dims(reduced: &[i64], sizes: &[Bound]) -> Vec<bool> {
 }
 
 /// tensor 类型的形状：`Some(None)` 是无秩
-fn ranked_or_not(t: &Type<'_>) -> Option<Option<Vec<i64>>> {
-    TensorType::try_from(t).ok().map(|s| s.dims())
+fn ranked_or_not(t: Ty) -> Option<Option<Vec<i64>>> {
+    Shaped::tensor(t).ok().map(|s| s.dims())
 }
 
 /// 两个 tensor 形状的合（MLIR 的 `joinShapes`）：无秩的让给另一个
@@ -363,10 +364,10 @@ impl<'a> Rule<'a> for ChainedTensorCast {
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else { return false };
         let src_ty = rw.ssa().value(inner.source).ty();
-        let (Some(src), Some(mid), Some(res)) = (ranked_or_not(src_ty), ranked_or_not(rw.ssa().interners().legacy_type(inner.dest)), ranked_or_not(rw.ssa().interners().legacy_type(r.dest))) else {
+        let (Some(src), Some(mid), Some(res)) = (ranked_or_not(src_ty), ranked_or_not(rw.ssa().cfg().interners().legacy_type(inner.dest)), ranked_or_not(rw.ssa().cfg().interners().legacy_type(r.dest))) else {
             return false;
         };
-        if src_ty.element_type() != rw.ssa().interners().legacy_type(inner.dest).element_type() || rw.ssa().interners().legacy_type(inner.dest).element_type() != rw.ssa().interners().legacy_type(r.dest).element_type() {
+        if src_ty.element_type() != rw.ssa().cfg().interners().legacy_type(inner.dest).element_type() || rw.ssa().cfg().interners().legacy_type(inner.dest).element_type() != rw.ssa().cfg().interners().legacy_type(r.dest).element_type() {
             return false;
         }
         let Some(first) = join(&src, &mid).and_then(|j| join(&j, &res)) else { return false };
@@ -439,15 +440,15 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
             return false;
         };
         let source_ty = rw.ssa().value(r.source).ty();
-        let (Some(res), Some(src)) = (tensor_shape(rw.ssa().interners().legacy_type(r.dest)), tensor_shape(source_ty)) else {
+        let (Some(res), Some(src)) = (tensor_shape(rw.ssa().cfg().interners().legacy_type(r.dest)), tensor_shape(source_ty)) else {
             return false;
         };
-        if !preserves_static_information(source_ty, rw.ssa().interners().legacy_type(r.dest)) || res == src {
+        if !preserves_static_information(source_ty, rw.ssa().cfg().interners().legacy_type(r.dest)) || res == src {
             return false;
         }
         let mut sizes = mixed(&slice.static_sizes, &slice.sizes);
         let statics = slice.static_sizes.ints().unwrap_or_default();
-        let mask = tensor_shape(rw.ssa().interners().legacy_type(slice.result)).and_then(|reduced| rank_reduction_mask(&statics, &reduced, false));
+        let mask = tensor_shape(rw.ssa().cfg().interners().legacy_type(slice.result)).and_then(|reduced| rank_reduction_mask(&statics, &reduced, false));
         let mut k = 0;
         for (i, b) in sizes.iter_mut().enumerate() {
             if mask.as_ref().is_some_and(|m| m[i]) {
@@ -533,13 +534,13 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
             &tensor::ExtractOp {
                 tensor: reshape.shape,
                 indices: alloc::vec![r.index],
-                result: rw.ssa().interners().legacy_ty(&elem),
+                result: rw.ssa().cfg().interners().legacy_ty(&elem),
                 ..Default::default()
             },
             op,
         );
         let mut v = rw.ssa().op(e).result(0);
-        if elem != *rw.ssa().interners().legacy_type(r.result) {
+        if elem != *rw.ssa().cfg().interners().legacy_type(r.result) {
             let c = rw.create(
                 &arith::IndexCast {
                     input: v,
@@ -598,7 +599,7 @@ impl<'a> Rule<'a> for ExtractElementFromIndexCast {
             &tensor::ExtractOp {
                 tensor: c.input,
                 indices: r.indices.clone(),
-                result: rw.ssa().interners().legacy_ty(&elem),
+                result: rw.ssa().cfg().interners().legacy_ty(&elem),
                 ..Default::default()
             },
             op,
@@ -628,7 +629,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithDimOp {
         let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()) else {
             return false;
         };
-        let (Some(i), Some(shape)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.index).and_then(|k| k.scalar_i64()), tensor_shape(rw.ssa().interners().legacy_type(empty.result))) else {
+        let (Some(i), Some(shape)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.index).and_then(|k| k.scalar_i64()), tensor_shape(rw.ssa().cfg().interners().legacy_type(empty.result))) else {
             return false;
         };
         let Some(i) = usize::try_from(i).ok().filter(|&i| i < shape.len() && shape[i] == DYNAMIC) else {
@@ -649,13 +650,13 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCastOp {
 
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let source_ty = rw.ssa().value(r.source).ty();
-        if !preserves_static_information(source_ty, rw.ssa().interners().legacy_type(r.dest)) {
+        if !preserves_static_information(source_ty, rw.ssa().cfg().interners().legacy_type(r.dest)) {
             return false;
         }
         let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()) else {
             return false;
         };
-        let (Some(cur), Some(res)) = (tensor_shape(rw.ssa().interners().legacy_type(empty.result)), tensor_shape(rw.ssa().interners().legacy_type(r.dest))) else {
+        let (Some(cur), Some(res)) = (tensor_shape(rw.ssa().cfg().interners().legacy_type(empty.result)), tensor_shape(rw.ssa().cfg().interners().legacy_type(r.dest))) else {
             return false;
         };
         if cur.len() != res.len() {
@@ -680,11 +681,11 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCastOp {
             shape.push(n);
         }
         // 结果类型：cast 的元素类型与编码、新形状
-        let Some(ty) = tensor_like(rw.ssa().interners().legacy_type(r.dest), &shape, true) else { return false };
+        let Some(ty) = tensor_like(rw.ssa().cfg().interners().legacy_type(r.dest), &shape, true) else { return false };
         let n = rw.create(
             &tensor::EmptyOp {
                 dynamic_sizes: sizes,
-                result: rw.ssa().interners().legacy_ty(&ty),
+                result: rw.ssa().cfg().interners().legacy_ty(&ty),
                 ..Default::default()
             },
             op,
@@ -765,7 +766,7 @@ impl<'a> Rule<'a> for InferConcatOperandTypes {
             if preserves_static_information(&ty, operand_ty) {
                 continue;
             }
-            let dest_ty = rw.ssa().interners().legacy_ty(&ty);
+            let dest_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
             let c = rw.create_value(&tensor::CastOp { source: x, dest: dest_ty, ..Default::default() }, op);
             rw.set_operand(op, i, c);
             changed = true;
@@ -785,14 +786,14 @@ impl<'a> Rule<'a> for InferConcatResultType {
         let Some(shape) = concat_shape(&shapes, dim) else { return false };
         let elem = rw.ssa().value(r.inputs[0]).ty().element_type().clone().into_static();
         let ty = Type::tensor(&shape, elem);
-        if preserves_static_information(&ty, rw.ssa().interners().legacy_type(r.result)) {
+        if preserves_static_information(&ty, rw.ssa().cfg().interners().legacy_type(r.result)) {
             return false;
         }
         let n = rw.create(
             &tensor::ConcatOp {
                 inputs: r.inputs.clone(),
                 dim: r.dim.clone(),
-                result: rw.ssa().interners().legacy_ty(&ty),
+                result: rw.ssa().cfg().interners().legacy_ty(&ty),
                 ..Default::default()
             },
             op,
@@ -806,7 +807,7 @@ impl<'a> Rule<'a> for InferConcatResultType {
 }
 
 /// 常量动态大小并进类型（负的不并；MLIR 的 `foldDynamicToStaticDimSizes`）：(新形状, 剩下的动态大小)；没有可并的为 `None`
-fn fold_dynamic_sizes(rw: &Rewriter<'_, '_>, ty: &Type<'_>, dynamic: &[ValueId]) -> Option<(Vec<i64>, Vec<ValueId>)> {
+fn fold_dynamic_sizes(rw: &Rewriter<'_, '_>, ty: Ty, dynamic: &[ValueId]) -> Option<(Vec<i64>, Vec<ValueId>)> {
     let mut shape = tensor_shape(ty)?;
     let mut sizes = dynamic.iter();
     let mut rest = Vec::new();
@@ -831,14 +832,14 @@ impl<'a> Rule<'a> for StaticTensorGenerate {
     type Root = tensor::GenerateOp;
 
     fn rewrite(&self, r: &tensor::GenerateOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((shape, rest)) = fold_dynamic_sizes(rw, rw.ssa().interners().legacy_type(r.result), &r.dynamic_extents) else {
+        let Some((shape, rest)) = fold_dynamic_sizes(rw, rw.ssa().cfg().interners().legacy_type(r.result), &r.dynamic_extents) else {
             return false;
         };
-        let Some(ty) = tensor_like(rw.ssa().interners().legacy_type(r.result), &shape, true) else { return false };
+        let Some(ty) = tensor_like(rw.ssa().cfg().interners().legacy_type(r.result), &shape, true) else { return false };
         let n = rw.create(
             &tensor::GenerateOp {
                 dynamic_extents: rest,
-                result: rw.ssa().interners().legacy_ty(&ty),
+                result: rw.ssa().cfg().interners().legacy_ty(&ty),
                 ..Default::default()
             },
             op,
@@ -891,13 +892,13 @@ fn has_constant_index(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
         .op(op)
         .operands()
         .iter()
-        .any(|&v| rw.ssa().value(v).ty_id() == mlircontext::Ty::INDEX && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()).is_some())
+        .any(|&v| rw.ssa().value(v).ty() == mlircontext::Ty::INDEX && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()).is_some())
 }
 
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
 fn consumer_cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
     let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
-    preserves_static_information(rw.ssa().interners().legacy_type(c.dest), rw.ssa().value(c.source).ty()).then_some(c.source)
+    preserves_static_information(rw.ssa().cfg().interners().legacy_type(c.dest), rw.ssa().value(c.source).ty()).then_some(c.source)
 }
 
 /// `extract_slice(cast(x))`，cast 只丢静态信息、切片在 `x` 里不越界：直接切 `x`（MLIR 的 `ExtractSliceOpCastFolder`）
@@ -981,7 +982,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
             strides: mixed(&r.static_strides, &r.strides),
         };
         let Some((source, dest, s)) = insert_cast_fold(rw, op, r.source, r.dest, &s) else { return false };
-        let dest_ty_id = rw.ssa().value(dest).ty_id();
+        let dest_ty_id = rw.ssa().value(dest).ty();
         let dest_ty = rw.ty_of(dest);
         let (offsets, static_offsets) = split(&s.offsets);
         let (sizes, static_sizes) = split(&s.sizes);
@@ -1002,7 +1003,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
             op,
         );
         let mut v = rw.ssa().op(n).result(0);
-        if *dest_ty != *rw.ssa().interners().legacy_type(r.result) {
+        if *dest_ty != *rw.ssa().cfg().interners().legacy_type(r.result) {
             v = rw.create_value(&tensor::CastOp { source: v, dest: r.result, ..Default::default() }, op);
         }
         rw.replace(op, &[v]);
@@ -1045,7 +1046,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpCastFolder {
 }
 
 /// 插入切片的常量大小比源类型更静态时，先把源 `cast` 成那个类型（MLIR 的 `InsertSliceOpSourceCastInserter`）
-fn source_cast_type(rw: &Rewriter<'_, '_>, source: ValueId, dest: ValueId, sizes: &[Bound]) -> Option<Type<'static>> {
+fn source_cast_type(rw: &Rewriter<'_, '_>, source: ValueId, dest: ValueId, sizes: &[Bound]) -> Option<Ty> {
     let src_ty = rw.ty_of(source);
     let mut shape = tensor_shape(src_ty)?;
     if shape.len() != tensor_shape(rw.ssa().value(dest).ty())?.len() {
@@ -1073,7 +1074,7 @@ impl<'a> Rule<'a> for InsertSliceOpSourceCastInserter {
         let Some(ty) = source_cast_type(rw, r.source, r.dest, &mixed(&r.static_sizes, &r.sizes)) else {
             return false;
         };
-        let dest_ty = rw.ssa().interners().legacy_ty(&ty);
+        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let c = rw.create_value(&tensor::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op);
         let n = rw.create(&tensor::InsertSliceOp { source: c, ..r.clone() }, op);
         let v = rw.ssa().op(n).result(0);
@@ -1093,7 +1094,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpSourceCastInserter {
         };
         // cast 放在 `scf.forall.in_parallel` 之前
         let at = rw.ssa().op(op).parent_op().filter(|&p| rw.ssa().op(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
-        let dest_ty = rw.ssa().interners().legacy_ty(&ty);
+        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let c = rw.create_value(&tensor::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, at);
         rw.create(&tensor::ParallelInsertSliceOp { source: c, ..r.clone() }, op);
         rw.replace(op, &[]);

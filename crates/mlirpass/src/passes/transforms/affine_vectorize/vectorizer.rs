@@ -5,9 +5,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, Ty, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Const, Shaped};
 use mlirformat::dialects::{affine, arith, ub, vector};
-use mlirformat::{Def, Mapping, SsaCfg};
+use mlircontext::{Def, Mapping, StaticSingleAssignment};
 
 use super::{AffineLoops, Cursor, Kind, Reduction};
 use crate::{Behaviors, PassCx, Rewriter};
@@ -31,11 +32,11 @@ pub(super) struct Vectorizer<'v, 's, 'a> {
 }
 
 impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
-    pub(super) fn new(cx: PassCx<'v>, ssa: &'s mut SsaCfg<'a>, behaviors: &'v Behaviors, sizes: &'v [i64], loop_dim: &'v BTreeMap<OpId, usize>, reductions: &'v BTreeMap<OpId, Vec<Reduction>>) -> Self
+    pub(super) fn new(cx: PassCx<'v>, ssa: &'s mut StaticSingleAssignment<'_>, behaviors: &'v Behaviors, sizes: &'v [i64], loop_dim: &'v BTreeMap<OpId, usize>, reductions: &'v BTreeMap<OpId, Vec<Reduction>>) -> Self
     where
         'v: 's,
     {
-        let top = ssa.top();
+        let top = ssa.cfg().top();
         Self {
             rw: Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors),
             cx,
@@ -53,7 +54,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         }
     }
 
-    pub(super) fn ssa(&self) -> &SsaCfg<'a> {
+    pub(super) fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.rw.ssa()
     }
 
@@ -61,7 +62,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         AffineLoops { cx: self.cx, ssa: self.rw.ssa(), combine: self.rw.behaviors().combine() }
     }
 
-    fn vec_type(&self, elem: &Type<'_>) -> Type<'static> {
+    fn vec_type(&self, elem: Ty) -> Ty {
         Type::vector(self.sizes, &[], elem.owned())
     }
 
@@ -70,11 +71,11 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     }
 
     /// 在插入点建 op，返回它
-    fn put<T: mlircontext::Op<'a>>(&mut self, t: &T) -> OpId {
+    fn put<T: mlircontext::Op>(&mut self, t: &T) -> OpId {
         self.rw.create_at(t, self.at.at())
     }
 
-    fn put_value<T: mlircontext::Op<'a>>(&mut self, t: &T) -> ValueId {
+    fn put_value<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         let o = self.put(t);
         self.rw.ssa().op(o).result(0)
     }
@@ -128,10 +129,10 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     /// 标量常量 → splat 向量常量，建在最内层的向量循环开头（MLIR `vectorizeConstant`）
     fn constant(&mut self, o: OpId) -> Option<ValueId> {
         let c = self.ssa().op(o).get::<arith::Constant>()?;
-        if !AffineLoops::valid_elem(self.rw.ssa().interners().legacy_type(c.result)) {
+        if !AffineLoops::valid_elem(self.rw.ssa().cfg().interners().legacy_type(c.result)) {
             return None;
         }
-        let vty = self.vec_type(self.rw.ssa().interners().legacy_type(c.result));
+        let vty = self.vec_type(self.rw.ssa().cfg().interners().legacy_type(c.result));
         let k = Const::try_from(&c.value).ok()?;
         let splat = Const { ty: vty.clone(), values: k.values.clone(), elements: true };
         let ssa = self.ssa();
@@ -146,7 +147,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let body = ssa.region(ssa.op(l).region(0)).blocks()[0];
         let saved = self.at;
         self.at = Cursor::start(ssa, body);
-        let n = self.put(&arith::Constant { value: Attribute::from(splat), result: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
+        let n = self.put(&arith::Constant { value: Attribute::from(splat), result: self.rw.ssa().cfg().interners().legacy_ty(&vty), ..Default::default() });
         self.register_op(o, n);
         if c.result == Ty::INDEX {
             let s = self.put_value(&arith::Constant { value: c.value.clone(), result: Ty::INDEX, ..Default::default() });
@@ -174,7 +175,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             return Some(x);
         }
         let ssa = self.ssa();
-        if VectorType::try_from(ssa.value(v).ty()).is_ok() {
+        if Shaped::vector(ssa.value(v).ty()).is_ok() {
             return None;
         }
         if let Some(d) = ssa.value(v).defining_op()
@@ -195,7 +196,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let vty = self.vec_type(ssa.value(v).ty());
         let saved = self.at;
         self.at = at;
-        let x = self.put_value(&vector::BroadcastOp { source: s, vector: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
+        let x = self.put_value(&vector::BroadcastOp { source: s, vector: self.rw.ssa().cfg().interners().legacy_ty(&vty), ..Default::default() });
         self.at = saved;
         self.val_vec.insert(v, x);
         Some(x)
@@ -213,7 +214,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             return false;
         }
         let t = self.ssa().value(v).ty();
-        matches!(t, Type::Integer { .. } | Type::Index | Type::Float(_))
+        matches!(t, TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_))
     }
 
     /// 加宽：同名 op，操作数换成向量、结果类型换成向量（MLIR `widenOp`）
@@ -228,7 +229,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let results = self.ssa().op(n).results().to_vec();
         for r in results {
             let ty = self.vec_type(self.ssa().value(r).ty());
-            let h_ty = self.rw.ssa().interners().legacy_ty(&ty);
+            let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&ty);
             self.rw.set_result_type(n, r, h_ty);
         }
         self.register_op(o, n);
@@ -236,7 +237,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     }
 
     /// 读写的下标：map 非恒等时每个结果一个 `affine.apply`（MLIR `computeMemoryOpIndices`）
-    pub(super) fn indices(&mut self, map: &Attribute<'static>, operands: &[ValueId], rank: usize, is_load: bool) -> Option<Vec<ValueId>> {
+    pub(super) fn indices(&mut self, map: Attr, operands: &[ValueId], rank: usize, is_load: bool) -> Option<Vec<ValueId>> {
         let m = AffineMap::try_from(map).ok()?;
         let ops: Vec<ValueId> = operands.iter().map(|&v| self.scalar(v)).collect();
         if m == AffineMap::identity(rank as u32) {
@@ -284,21 +285,21 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     }
 
     /// `in_bounds`：恒为广播、或 memref 该维静态且是向量长度的倍数（MLIR `computeInBoundsFromPermutationMap`）
-    fn in_bounds(&self, perm: &AffineMap, memref: &Type<'_>) -> Attribute<'static> {
+    fn in_bounds(&self, perm: &AffineMap, memref: Ty) -> Attr {
         let shape = memref.shape().unwrap_or(&[]);
         let v = perm
             .results
             .iter()
             .zip(self.sizes)
             .map(|(e, &n)| {
-                Attribute::Bool(match e {
+                AttrData::Bool(match e {
                     AffineExpr::Dim(d) => matches!(shape.get(*d as usize), Some(Dim::Static(k)) if k % n == 0),
                     AffineExpr::Const(_) => true,
                     _ => false,
                 })
             })
             .collect();
-        Attribute::Array(v)
+        AttrData::Array(v)
     }
 
     pub(super) fn load(&mut self, o: OpId) -> bool {
@@ -313,8 +314,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let elem = mty.element_type().owned();
         let vty = self.vec_type(&elem);
         let in_bounds = self.in_bounds(&perm, &mty);
-        let padding = self.put_value(&ub::PoisonOp { result: self.rw.ssa().interners().legacy_ty(&elem), ..Default::default() });
-        let n = self.put(&vector::TransferReadOp { base: l.memref, indices, padding, permutation_map: Attribute::from(&perm), in_bounds, vector: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
+        let padding = self.put_value(&ub::PoisonOp { result: self.rw.ssa().cfg().interners().legacy_ty(&elem), ..Default::default() });
+        let n = self.put(&vector::TransferReadOp { base: l.memref, indices, padding, permutation_map: Attribute::from(&perm), in_bounds, vector: self.rw.ssa().cfg().interners().legacy_ty(&vty), ..Default::default() });
         self.register_op(o, n);
         true
     }
@@ -339,7 +340,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     }
 
     /// 归约种类 `k` 在类型 `ty` 上的单位元常量
-    fn identity_const(k: Kind, ty: &Type<'_>, splat: Option<&Type<'static>>) -> Option<Attribute<'static>> {
+    fn identity_const(k: Kind, ty: Ty, splat: Option<Ty>) -> Option<Attr> {
         let s = k.identity(ty)?;
         let c = match splat {
             Some(v) => Const { ty: v.clone(), values: vec![s], elements: true },
@@ -352,7 +353,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     fn is_neutral(&self, k: Kind, v: ValueId) -> bool {
         let ssa = self.ssa();
         let Some(c) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<arith::Constant>()) else { return false };
-        let Some(id) = Self::identity_const(k, self.rw.ssa().interners().legacy_type(c.result), None) else { return false };
+        let Some(id) = Self::identity_const(k, self.rw.ssa().cfg().interners().legacy_type(c.result), None) else { return false };
         match (Const::try_from(&c.value), Const::try_from(&id)) {
             (Ok(a), Ok(b)) => a.values == b.values,
             _ => false,
@@ -361,7 +362,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
 
     /// `lhs ⊕ rhs`（MLIR `arith::getReductionOp`）
     fn combine(&mut self, k: Kind, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let result_id = self.ssa().value(lhs).ty_id();
+        let result_id = self.ssa().value(lhs).ty();
         match k {
             Kind::AddF => self.put_value(&arith::AddF { lhs, rhs, result: result_id, ..Default::default() }),
             Kind::MulF => self.put_value(&arith::MulF { lhs, rhs, result: result_id, ..Default::default() }),
@@ -411,10 +412,10 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
                 }
                 let vty = self.vec_type(ty);
                 let Some(value) = Self::identity_const(r.kind, ty, Some(&vty)) else { return false };
-                inits.push(self.put_value(&arith::Constant { value, result: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() }));
+                inits.push(self.put_value(&arith::Constant { value, result: self.rw.ssa().cfg().interners().legacy_ty(&vty), ..Default::default() }));
             }
         }
-        let types: Vec<Ty> = inits.iter().map(|&v| self.ssa().value(v).ty_id()).collect();
+        let types: Vec<Ty> = inits.iter().map(|&v| self.ssa().value(v).ty()).collect();
         let lower_bound_operands = f.lower_bound_operands.iter().map(|&v| self.scalar(v)).collect();
         let upper_bound_operands = f.upper_bound_operands.iter().map(|&v| self.scalar(v)).collect();
         let n = self.put(&affine::ForOp {
@@ -423,7 +424,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             inits: inits.clone(),
             lower_bound_map: f.lower_bound_map.clone(),
             upper_bound_map: f.upper_bound_map.clone(),
-            step: Attribute::of_int(new_step as i128, Type::Index),
+            step: Attribute::of_int(new_step as i128, Ty::INDEX),
             results: types.clone(),
             ..Default::default()
         });
@@ -442,7 +443,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             self.at = Cursor::after(self.ssa(), n);
             for (i, r) in reds.iter().enumerate() {
                 let vres = self.ssa().op(n).result(i);
-                let scalar_ty = self.ssa().value(f.inits[i]).ty_id();
+                let scalar_ty = self.ssa().value(f.inits[i]).ty();
                 let red = self.put(&vector::ReductionOp { vector: vres, kind: Attribute::dialect_with("vector.kind", r.kind.vector_kind()), dest: scalar_ty, ..Default::default() });
                 self.outside.push(red);
                 let mut fin = self.ssa().op(red).result(0);
@@ -493,8 +494,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             }
         };
         let left = self.put_value(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() });
-        let mty = Type::vector(self.sizes, &[], Type::I1);
-        let mask = self.put_value(&vector::CreateMaskOp { mask_dim_sizes: vec![left], result: self.rw.ssa().interners().legacy_ty(&mty), ..Default::default() });
+        let mty = Type::vector(self.sizes, &[], Ty::I1);
+        let mask = self.put_value(&vector::CreateMaskOp { mask_dim_sizes: vec![left], result: self.rw.ssa().cfg().interners().legacy_ty(&mty), ..Default::default() });
         self.masks.insert(n, mask);
     }
 
@@ -522,7 +523,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
                 let neutral = self.ssa().op(parent).operand(self.ssa().op(parent).operands().len() - n + i);
                 let saved = self.at;
                 self.at = Cursor::Before(comb);
-                let ty = self.ssa().value(reduced).ty_id();
+                let ty = self.ssa().value(reduced).ty();
                 let sel = self.put_value(&arith::Select { condition: mask, true_value: reduced, false_value: neutral, result: ty, ..Default::default() });
                 self.at = saved;
                 let k = self.ssa().op(comb).operands().iter().position(|&v| v == reduced).expect("合并 op 用到归约值");

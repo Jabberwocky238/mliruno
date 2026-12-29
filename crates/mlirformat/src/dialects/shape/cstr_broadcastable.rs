@@ -8,6 +8,6 @@ use super::*;
 )]
 pub struct CstrBroadcastableOp {
     pub shapes: Vec<ValueId>,
-    #[dtype(is = "!shape.witness")]
+    #[dtype(is = WitnessType)]
     pub result: Ty,
 }

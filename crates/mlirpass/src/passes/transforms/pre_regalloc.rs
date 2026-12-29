@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, ValueId};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 use unoalloc::RegClass;
 
 use super::regalloc::{Config, Cursor, Cx, Isa, bodies, ops, sp_class, split_edges};
@@ -30,7 +30,7 @@ pub struct PreRegAllocStep;
 impl Step for PreRegAllocStep {
     const NAME: &str = "pre-regalloc";
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
+    fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
         let (isa, branches) = (&target.isa(), &BranchTable::machine());
         bodies(ssa, op).into_iter().try_for_each(|region| Pre { cx: Cx::new(ssa, cx.dialects()), isa, branches, region }.run())
     }
@@ -80,7 +80,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
         Ok(())
     }
 
-    fn ssa(&self) -> &SsaCfg<'_> {
+    fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.cx.ssa
     }
 
@@ -174,7 +174,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                 let n = self.ssa().block(h).args().len();
                 let found = (0..n).filter(|&j| j != i).find_map(|j| {
                     let b = self.ssa().block(h).args()[j];
-                    if self.ssa().value(b).ty_id() != self.ssa().value(a).ty_id() {
+                    if self.ssa().value(b).ty() != self.ssa().value(a).ty() {
                         return None;
                     }
                     let mut delta = None;
@@ -232,7 +232,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                     let Some(d) = self.ssa().value(v).defining_op() else { continue };
                     let Some((base, off)) = self.isa.imm_offset(self.ssa(), d) else { continue };
                     let Some(b) = self.ssa().op(d).parent_block() else { continue };
-                    if base != p || self.ssa().value(v).ty_id() != self.ssa().value(p).ty_id() {
+                    if base != p || self.ssa().value(v).ty() != self.ssa().value(p).ty() {
                         continue;
                     }
                     let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
@@ -263,7 +263,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                         if u.op == d {
                             continue;
                         }
-                        let same_ty = self.ssa().op(u.op).results().iter().all(|&r| self.ssa().value(r).ty_id() == self.ssa().value(p).ty_id());
+                        let same_ty = self.ssa().op(u.op).results().iter().all(|&r| self.ssa().value(r).ty() == self.ssa().value(p).ty());
                         match ops.iter().position(|&o| o == u.op) {
                             Some(j) if j < at => {}
                             Some(_) if same_ty => later.push(u.op),
@@ -348,7 +348,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
             let Some(s) = roles.copy_src(self.ssa(), c) else { continue };
             let [r] = self.ssa().op(c).results() else { continue };
             let r = *r;
-            if !matches!(self.ssa().value(s).def(), mlirformat::Def::Arg(b, _) if b == entry) {
+            if !matches!(self.ssa().value(s).def(), mlircontext::Def::Arg(b, _) if b == entry) {
                 continue;
             }
             let (Some((_, Some(_))), Some((_, None))) = (self.isa.reg_of(self.ssa().value(s).ty()), self.isa.reg_of(self.ssa().value(r).ty())) else { continue };

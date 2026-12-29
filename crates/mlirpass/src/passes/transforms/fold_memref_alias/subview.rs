@@ -2,7 +2,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, OpId};
+use mlircontext::OpId;
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::memref;
 
 use crate::passes::affine_apply::{ComposedApply, Ofr};

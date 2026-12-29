@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::dialects::llvm::LlvmPtr;
+
 /// Async bulk copy from global to Shared {cta or cluster} memory
 #[mlir::op(
     "nvvm.cp.async.bulk.shared.cluster.global",
@@ -10,7 +12,7 @@ pub struct CpAsyncBulkGlobalToSharedClusterOp {
     #[name = "dstMem"]
     pub dst_mem: ValueId,
     #[name = "srcMem"]
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub src_mem: ValueId,
     pub mbar: ValueId,
     #[dtype(is = i32)]

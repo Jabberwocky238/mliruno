@@ -7,8 +7,8 @@ use super::*;
     traits(AnyTypeOf<Async_CoroIdType>(id), AnyTypeOf<Async_CoroHandleType>(handle))
 )]
 pub struct CoroBeginOp {
-    #[dtype(is = "!async.coro.id")]
+    #[dtype(is = CoroIdType)]
     pub id: ValueId,
-    #[dtype(is = "!async.coro.handle")]
+    #[dtype(is = CoroHandleType)]
     pub handle: Ty,
 }

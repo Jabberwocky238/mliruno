@@ -5,9 +5,9 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{amdgpu, arith, memref};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::passes::memref_view::StridedMetadata;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -38,7 +38,7 @@ impl Pass for AmdgpuResolveStridedMetadata {
         "amdgpu-resolve-strided-metadata"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -77,7 +77,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
             }
         }
         if cast.reset_offset {
-            results.push(Some(rw.create_value(&arith::Constant { value: Attribute::integer(0, Type::Index), result: Ty::INDEX, ..Default::default() }, op)));
+            results.push(Some(rw.create_value(&arith::Constant { value: Attribute::integer(0, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, op)));
         } else {
             results.push(Some(nr[1]));
         }

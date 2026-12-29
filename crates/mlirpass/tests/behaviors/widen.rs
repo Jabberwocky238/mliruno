@@ -1,8 +1,8 @@
 //! 行为"可按道做"（Widen）：经 llvm-slp-vectorize 检验——四道同样的 op 登记了才合成一个向量 op。
 //! 每个用例一个检验点。
 
-use mlircontext::{OpId, Ty, Type, ValueId};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{At, StaticSingleAssignment};
 use mlirpass::{Lanes, SlpVectorize, VecOp, Widen};
 
 use crate::run;
@@ -10,13 +10,13 @@ use crate::test_dialect::FAdd;
 
 /// test.fadd：f32 时按 32 位浮点道做
 impl<'a> Widen<'a> for FAdd {
-    fn lanes(&self, _: &SsaCfg<'a>, _: OpId) -> Option<Lanes> {
+    fn lanes(&self, _: &StaticSingleAssignment<'_>, _: OpId) -> Option<Lanes> {
         (self.result == Ty::F32).then_some(Lanes { op: VecOp::FAdd, lane: 32, float: true })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
-        let v = FAdd { lhs: xs[0], rhs: xs[1], result: ssa.interners().legacy_ty(&res), ..Default::default() };
-        let op = ssa.create("test.fadd", mlircontext::Op::state(&v, ssa.interners()));
+    fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
+        let v = FAdd { lhs: xs[0], rhs: xs[1], result: ssa.cfg().interners().legacy_ty(&res), ..Default::default() };
+        let op = ssa.create("test.fadd", mlircontext::Op::state(&v, ssa.cfg().interners()));
         ssa.op_mut(op).insert(at);
         ssa.op(op).result(0)
     }

@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::{ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, FuncToLlvm, IndexToLlvm, LlvmTypes, MathToLlvm, MemRefToLlvm, NvvmToLlvm, UbToLlvm, VectorToLlvm, VectorToLlvmOptions};
 use crate::{Pass, PassCx, PassError};
@@ -67,7 +67,7 @@ impl ConvertToLlvm {
     }
 
     /// 要转的方言，按 [`DIALECTS`] 的先后
-    fn dialects(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<&'static str> {
+    fn dialects(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<&'static str> {
         if !self.filter.is_empty() {
             return DIALECTS.iter().copied().filter(|d| self.filter.iter().any(|f| f == d)).collect();
         }
@@ -86,7 +86,7 @@ impl Pass for ConvertToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for d in self.dialects(ssa, op) {
             if let Some(p) = self.lowering(d) {
                 p.run(cx, ssa, op, exec)?;

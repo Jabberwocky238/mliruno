@@ -24,8 +24,8 @@ pub struct InvokeOp {
     #[attr(dense = "i32")]
     pub branch_weights: Option<Attr>,
     #[name = "CConv"]
-    #[attr(dialect = "llvm.cconv", default = "<ccc>")]
-    pub c_conv: Option<Attr>,
+    #[attr(default = "ccc")]
+    pub c_conv: Option<CConv>,
     #[attr(dense = "i32")]
     pub op_bundle_sizes: Attr,
     pub op_bundle_tags: Option<Attr>,
@@ -93,7 +93,7 @@ impl IRPrint for InvokeOp {
         };
         alloc::format!(
             " {}{callee}({}) to {} unwind {}{}{}{}{}",
-            print_call_keywords(ssa.ctx(), self.c_conv, None),
+            print_call_keywords(self.c_conv, None),
             p.values(args),
             p.successor_typed_args(ssa, self.normal_dest, &self.normal_dest_operands),
             p.successor_typed_args(ssa, self.unwind_dest, &self.unwind_dest_operands),

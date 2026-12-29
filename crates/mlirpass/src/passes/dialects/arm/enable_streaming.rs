@@ -12,9 +12,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{NamedAttr, OpId, Str, Type, VectorType};
+use mlircontext::{Attr, Sym, OpId, Ty, TypeData};
+use mlirformat::Shaped;
 use mlirformat::dialects::func;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -116,7 +117,7 @@ pub struct EnableArmStreaming {
 
 impl EnableArmStreaming {
     /// 这个函数要不要标
-    fn wanted(&self, ssa: &SsaCfg<'_>, f: OpId) -> bool {
+    fn wanted(&self, ssa: &StaticSingleAssignment<'_>, f: OpId) -> bool {
         let ops: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
         if self.if_required_by_ops && !ops.iter().any(|&o| is_tile_op(ssa.op(o).name())) {
             return false;
@@ -125,7 +126,7 @@ impl EnableArmStreaming {
             if ops.iter().any(|&o| matches!(ssa.op(o).name(), "vector.gather" | "vector.scatter")) {
                 return false;
             }
-            let scalable = |t: &Type<'_>| VectorType::try_from(t).is_ok_and(|v| v.is_scalable());
+            let scalable = |t: Ty| Shaped::vector(t).is_ok_and(|v| v.is_scalable());
             let uses = ops.iter().any(|&o| {
                 let op = ssa.op(o);
                 op.operands().iter().any(|&v| scalable(ssa.value(v).ty())) || op.results().iter().any(|&v| scalable(ssa.value(v).ty()))
@@ -134,7 +135,7 @@ impl EnableArmStreaming {
                 return false;
             }
         }
-        !ssa.op(f).data().has_attr(ssa.interners(), IGNORE)
+        !ssa.op(f).data().has_attr(ssa.cfg().interners(), IGNORE)
     }
 }
 
@@ -145,7 +146,7 @@ fn is_tile_op(name: &str) -> bool {
 
 /// 按名字排序插入一个单元属性（已有的不重复加）
 /// 单元属性 `name`
-fn unit(name: &str) -> NamedAttr<'static> {
+fn unit(name: &str) -> (Sym, Attr) {
     NamedAttr { name: Str::from(alloc::string::String::from(name)), value: None }
 }
 
@@ -154,7 +155,7 @@ impl Pass for EnableArmStreaming {
         "enable-arm-streaming"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.if_required_by_ops && self.if_scalable_and_supported {
             return Err(PassError::new(self.name(), "`if-required-by-ops` and `if-scalable-and-supported` are mutually exclusive"));
         }

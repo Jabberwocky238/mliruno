@@ -1,6 +1,6 @@
 //! `#[mlir::op]` 生成的代码所用的运行时支持：属性字段的读写（[`PropValue`]）、枚举属性（[`Cases`]）、类型推导。
 //!
-//! 宏把每个属性字段的标记（`#[name = ..]`、`#[attr(dialect = .., default = .., int = ..)]`）编译进 op 的槽位表
+//! 宏把每个属性字段的标记（`#[name = ..]`、`#[attr(default = .., int = ..)]`）编译进 op 的槽位表
 //! （`Op::SLOTS`），读写时连同字段的值把那一项 [`Slot`] 交给 [`PropValue`]。
 //!
 //! `#[mlir::op]` 生成的代码调用的公共部分：几千个 op 各写一行调用，不各抄一份。
@@ -12,69 +12,44 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, Operation, Part, Slot, SlotArity, StaticSingleAssignment, Sym, Ty, ValueId};
 
-use crate::{AffineMap, Body, Cursor, ParseError, Printer};
+use crate::{AffineMap, ApInt, Body, Cursor, ParseError, Printer};
 
 impl OpField {
     /// 缺省值对应的属性
     fn default_attr(ctx: &Context, spec: &Slot) -> Option<Attr> {
         let d = spec.default?;
         // 最常见的 `false` / `true`（同 `Cursor` 读出的 `AttrData::Bool`）：不必每次现解析
-        if spec.dialect.is_none() && spec.int.is_none() {
+        if spec.int.is_none() {
             match d {
                 "false" => return Some(ctx.attr(AttrData::Bool(false))),
                 "true" => return Some(ctx.attr(AttrData::Bool(true))),
                 _ => {}
             }
         }
-        // 完整写出的属性（`#gpu.select_object`、`false`）：既不是方言属性的 `<..>` 部分、也不是带整数类型的数字
-        if d.starts_with('#') || (spec.dialect.is_none() && spec.int.is_none()) {
-            return crate::Cursor::parse_attr(ctx, d).ok();
+        // 完整写出的属性（`#gpu.select_object`、`{}`），或带整数类型的数字
+        if d.starts_with('#') || spec.int.is_none() {
+            return Cursor::parse_attr(ctx, d).ok();
         }
-        Some(match spec.dialect {
-            // 方言枚举属性 `#gpu<mat_transpose_mode NON_TRANSPOSE>`（名字取 `<` 之前），`<none>`（`#arith.fastmath<none>`），
-            // 或枚举的关键字 `PROPAGATE`（`#tosa.nan_mode<PROPAGATE>`）：体由宏预先拼好
-            Some(ns) => {
-                let name = ns.split_once('<').map_or(ns, |(n, _)| n);
-                match spec.default_body {
-                    Some(b) => Body::attr(ctx, name, b),
-                    None => Body::attr(ctx, name, &Body::wrapped(ns, d)),
-                }
-            }
-            None => {
-                // 缺省值的写法：十进制 / `0x` 十六进制 / 负数 / `true` / `false`
-                let (neg, digits) = d.strip_prefix('-').map_or((false, d), |x| (true, x));
-                let v: i128 = match digits {
-                    "true" => 1,
-                    "false" => 0,
-                    _ => match digits.strip_prefix("0x") {
-                        Some(h) => i128::from_str_radix(h, 16).unwrap_or_default(),
-                        None => digits.parse().unwrap_or_default(),
-                    },
-                };
-                ctx.attr(AttrData::int(if neg { -v } else { v }, spec.int_type(ctx)))
-            }
-        })
+        // 十进制 / `0x` 十六进制 / 负数 / `true` / `false`
+        let (neg, digits) = d.strip_prefix('-').map_or((false, d), |x| (true, x));
+        let v: i128 = match digits {
+            "true" => 1,
+            "false" => 0,
+            _ => match digits.strip_prefix("0x") {
+                Some(h) => i128::from_str_radix(h, 16).unwrap_or_default(),
+                None => digits.parse().unwrap_or_default(),
+            },
+        };
+        Some(ctx.attr(AttrData::int(if neg { -v } else { v }, spec.int_type(ctx))))
     }
 
     /// `a` 是否就是缺省值对应的属性；常见写法直接比内容，不必现做一个缺省值来比
     fn is_default(ctx: &Context, a: Attr, spec: &Slot) -> bool {
-        let Some(d) = spec.default else { return false };
-        let Some(ns) = spec.dialect.filter(|_| !d.starts_with('#')) else {
-            return match (d, spec.dialect, spec.int) {
-                ("false", None, None) => *ctx.attr_data(a) == AttrData::Bool(false),
-                ("true", None, None) => *ctx.attr_data(a) == AttrData::Bool(true),
-                _ => OpField::default_attr(ctx, spec) == Some(a),
-            };
-        };
-        let name = ns.split_once('<').map_or(ns, |(n, _)| n);
-        let Some(body) = Body::untyped(ctx, a, name) else { return false };
-        let inner = || body.strip_prefix('<')?.strip_suffix('>');
-        // 同 `dialect_body`
-        match (spec.default_body, ns.split_once('<')) {
-            (Some(b), _) => body == b,
-            (None, Some((_, mnemonic))) => inner().and_then(|r| r.strip_prefix(mnemonic)?.strip_prefix(' ')) == Some(d),
-            (None, None) if d.starts_with('<') => body == d,
-            (None, None) => inner() == Some(d),
+        match (spec.default, spec.int) {
+            (None, _) => false,
+            (Some("false"), None) => *ctx.attr_data(a) == AttrData::Bool(false),
+            (Some("true"), None) => *ctx.attr_data(a) == AttrData::Bool(true),
+            _ => OpField::default_attr(ctx, spec) == Some(a),
         }
     }
 }
@@ -117,50 +92,6 @@ impl Cursor<'_, '_> {
         let ctx = p.ctx();
         Ok(ctx.attr(AttrData::DenseArray { elem: ctx.int(width), values: values.into() }))
     }
-
-    /// 方言属性在 custom 形式里只写 `<..>` 的部分；完整写法 `#ns<..>` 也接受。
-    /// 方言枚举属性（`ns = "gpu<all_reduce_op"`，即 `#gpu<all_reduce_op add>`）只写取值的关键字（`add`）。
-    fn parse_dialect_attr(p: &mut Cursor<'_, '_>, ns: &str) -> Result<Attr, ParseError> {
-        p.ws();
-        if p.peek() == Some(b'#') {
-            return p.attr();
-        }
-        if let Some((name, mnemonic)) = ns.split_once('<') {
-            // 位枚举写成 `a|b`
-            let mut word = String::from(p.ident()?);
-            while p.eat("|") {
-                word.push('|');
-                word.push_str(p.ident()?);
-            }
-            // 参数带关键字的写成 `键 = 值`（如 xevm 的 `src_etype = f16`）
-            if p.eat("=") {
-                word.push_str(" = ");
-                word.push_str(p.ident()?);
-            }
-            return Ok(Body::attr(p.ctx(), name, &format!("<{mnemonic} {word}>")));
-        }
-        let body = p.group_text()?;
-        Ok(match crate::Body::fastmath(ns, body) {
-            Some(b) => Body::attr(p.ctx(), ns, &b),
-            None => Body::attr(p.ctx(), ns, body),
-        })
-    }
-}
-
-impl Printer<'_> {
-    fn dialect_attr(ctx: &Context, a: Attr, ns: &str) -> String {
-        if let Some((name, mnemonic)) = ns.split_once('<')
-            && let Some(word) = Body::untyped(ctx, a, name).and_then(|b| b.strip_prefix('<')?.strip_prefix(mnemonic)?.strip_prefix(' ')?.strip_suffix('>'))
-        {
-            return String::from(word);
-        }
-        match Body::untyped(ctx, a, ns) {
-            // `#ns<..>`：别名优先，取不到别名时才去前缀
-            Some(b) if b.starts_with('<') => Printer::stripped(&Printer::attr_text(ctx, a)),
-            Some(b) => String::from(b),
-            None => Printer::attr_text(ctx, a),
-        }
-    }
 }
 
 /// 原样存的属性
@@ -182,13 +113,10 @@ impl PropValue for Attr {
             let name = p.symbol_name()?;
             return Ok(Body::str_attr(p.ctx(), &name));
         }
-        match spec.dialect {
-            Some(ns) => Cursor::parse_dialect_attr(p, ns),
-            // 带整数类型的属性（`#[attr(int = "i32")]`）：custom 形式只写数字
-            None => match spec.int_type(p.ctx()) {
-                Some(t) => p.int_attr(t),
-                None => p.attr(),
-            },
+        // 带整数类型的属性（`#[attr(int = "i32")]`）：custom 形式只写数字
+        match spec.int_type(p.ctx()) {
+            Some(t) => p.int_attr(t),
+            None => p.attr(),
         }
     }
 
@@ -204,10 +132,9 @@ impl PropValue for Attr {
         {
             return Printer::symbol_text(ctx.sym_str(*text));
         }
-        match (spec.dialect, data) {
-            (Some(ns), _) => Printer::dialect_attr(ctx, *self, ns),
-            (None, AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. }) if spec.int_type(ctx) == Some(*t) => Printer::attr_untyped(ctx, *self),
-            (None, _) => Printer::attr_text(ctx, *self),
+        match data {
+            AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } if spec.int_type(ctx) == Some(*t) => Printer::attr_untyped(ctx, *self),
+            _ => Printer::attr_text(ctx, *self),
         }
     }
 
@@ -224,20 +151,16 @@ impl PropValue for Attr {
         if spec.dense.is_some() {
             return p.peek() == Some(b'[');
         }
-        match spec.dialect {
-            Some(ns) if ns.contains('<') => p.peek().is_some_and(|c| c.is_ascii_alphabetic() || c == b'#'),
-            Some(_) => matches!(p.peek(), Some(b'<' | b'#')),
-            // 属性的开头（MLIR 的 `parseOptionalAttribute`）：不把 region 的 `{`、`attributes` 之类的关键字当成属性
-            None => match p.peek() {
-                Some(b'[' | b'#' | b'"' | b'@' | b'!' | b'-' | b'+' | b'0'..=b'9') => true,
-                Some(c) if c.is_ascii_alphabetic() => {
-                    let at = p.pos();
-                    let w = p.ident().unwrap_or("");
-                    p.seek(at);
-                    matches!(w, "true" | "false" | "unit" | "dense" | "dense_resource" | "sparse" | "opaque" | "array" | "affine_map" | "affine_set" | "strided" | "distinct" | "loc")
-                }
-                _ => false,
-            },
+        // 属性的开头（MLIR 的 `parseOptionalAttribute`）：不把 region 的 `{`、`attributes` 之类的关键字当成属性
+        match p.peek() {
+            Some(b'[' | b'#' | b'"' | b'@' | b'!' | b'-' | b'+' | b'0'..=b'9') => true,
+            Some(c) if c.is_ascii_alphabetic() => {
+                let at = p.pos();
+                let w = p.ident().unwrap_or("");
+                p.seek(at);
+                matches!(w, "true" | "false" | "unit" | "dense" | "dense_resource" | "sparse" | "opaque" | "array" | "affine_map" | "affine_set" | "strided" | "distinct" | "loc")
+            }
+            _ => false,
         }
     }
 }
@@ -385,6 +308,15 @@ impl PropValue for bool {
     }
 }
 
+/// 可以组合的标志怎么写（MLIR 的 `BitEnumAttr`）
+#[derive(Debug, Clone, Copy)]
+pub struct BitCases {
+    /// 打印时的分隔符
+    pub sep: &'static str,
+    /// 一组的位都在时只写组名
+    pub groups: bool,
+}
+
 /// `#[mlir::attr]` 放在枚举上时的写法
 #[derive(Debug, Clone, Copy)]
 pub struct EnumAttr {
@@ -395,16 +327,16 @@ pub struct EnumAttr {
 }
 
 /// 枚举属性：custom 形式写关键字，通用格式写整数（`2 : i64`），
-/// 或方言枚举属性（`#[attr(dialect = "index<cmp_predicate")]`：`#index<cmp_predicate slt>`）。`#[derive(mlir::Cases)]` 生成。
+/// 或方言枚举属性（`#[mlir::attr]` 定义的）。`#[derive(mlir::Cases)]` 生成。
 pub trait Cases: Copy + Sized {
     /// 每个取值的关键字与整数
     const CASES: &'static [(&'static str, i64)];
-    /// 作属性时是方言枚举属性（`#[cases(dialect = "tosa.nan_mode")]`）；字段上的 `dialect` 优先
-    const DIALECT: Option<&'static str> = None;
     /// 作属性时的整数类型（`#[cases(int = "i32")]`）；字段上的 `int` 优先
     const INT: Option<&'static str> = None;
     /// 是 `#[mlir::attr]` 定义的方言属性
     const ATTR: Option<EnumAttr> = None;
+    /// 可以组合的标志
+    const BITS: Option<BitCases> = None;
 
     fn index(self) -> i64;
 
@@ -418,35 +350,43 @@ pub trait Cases: Copy + Sized {
     fn from_word(w: &str) -> Option<Self> {
         Self::CASES.iter().find(|(k, _)| *k == w).and_then(|(_, v)| Self::from_index(*v))
     }
+
+    /// 写法：标志写出各位，其余的就是关键字
+    fn text(self) -> String {
+        let Some(b) = Self::BITS else { return Printer::word_text(self.word()) };
+        let mut left = self.index();
+        if left == 0 {
+            return String::from(self.word());
+        }
+        let mut words: Vec<&str> = Vec::new();
+        let group = |v: i64| v.count_ones() > 1;
+        if b.groups {
+            for &(w, v) in Self::CASES.iter().rev().filter(|c| group(c.1)) {
+                if left & v == v {
+                    words.push(w);
+                    left &= !v;
+                }
+            }
+        }
+        words.extend(Self::CASES.iter().filter(|(_, v)| *v != 0 && left & v == *v && !(b.groups && group(*v))).map(|(w, _)| *w));
+        words.join(b.sep)
+    }
 }
 
 impl OpField {
-    /// 方言枚举属性的属性名与它 `<..>` 里关键字前的助记符：
-    /// `dialect = "index<cmp_predicate"` 得 `("index", "cmp_predicate")`（`#index<cmp_predicate slt>`），
-    /// `dialect = "tosa.nan_mode"` 得 `("tosa.nan_mode", "")`（`#tosa.nan_mode<PROPAGATE>`）
-    fn enum_dialect<E: Cases>(spec: &Slot) -> Option<(&'static str, &'static str)> {
-        let d = spec.dialect.or(E::DIALECT)?;
-        Some(d.split_once('<').unwrap_or((d, "")))
-    }
-
     /// 读枚举：方言枚举属性取关键字，否则取整数
     fn enum_of<E: Cases>(ctx: &Context, a: Attr, spec: &Slot) -> Option<E> {
         if let Some(x) = E::ATTR {
-            return OpField::case_of(ctx, ctx.attr_data(a), x.name);
+            // `int`：上游是 `EnumProp`，属性与整数两种写法都收
+            let raw = || spec.int.and_then(|_| ctx.attr_data(a).as_i64()).and_then(E::from_index);
+            return OpField::case_of(ctx, ctx.attr_data(a), x.name).or_else(raw);
         }
-        let Some((ns, mn)) = OpField::enum_dialect::<E>(spec) else { return ctx.attr_data(a).as_i64().and_then(E::from_index) };
-        let inner = Body::untyped(ctx, a, ns)?.strip_prefix('<')?.strip_suffix('>')?;
-        let w = if mn.is_empty() { inner } else { inner.strip_prefix(mn)?.strip_prefix(' ')? };
-        E::from_word(w.trim())
+        ctx.attr_data(a).as_i64().and_then(E::from_index)
     }
 
     fn enum_attr<E: Cases>(ctx: &Context, e: E, spec: &Slot) -> Attr {
-        if let Some(x) = E::ATTR {
+        if let Some(x) = E::ATTR.filter(|_| spec.int.is_none()) {
             return ctx.attr(OpField::case_data(ctx, e, x.name));
-        }
-        if let Some((ns, mn)) = OpField::enum_dialect::<E>(spec) {
-            let sep = if mn.is_empty() { "" } else { " " };
-            return Body::attr(ctx, ns, &format!("<{mn}{sep}{}>", e.word()));
         }
         let ty = Slot { int: spec.int.or(E::INT), ..*spec }.int_type(ctx).unwrap_or(Ty::I64);
         ctx.attr(AttrData::int(e.index().into(), Some(ty)))
@@ -463,6 +403,18 @@ impl Printer<'_> {
 impl Cursor<'_, '_> {
     fn parse_word<E: Cases>(p: &mut Cursor<'_, '_>) -> Result<E, ParseError> {
         p.ws();
+        if let Some(b) = E::BITS {
+            let mut bits = 0;
+            loop {
+                let w = p.ident()?;
+                let Some(e) = E::from_word(w) else { return p.err(format!("`{w}` is not a case")) };
+                bits |= e.index();
+                if !p.eat(b.sep.trim()) {
+                    break;
+                }
+            }
+            return E::from_index(bits).map_or_else(|| p.err("bad flags"), Ok);
+        }
         if p.peek() == Some(b'"') {
             let w = p.string()?;
             return E::from_word(&w).ok_or_else(|| ParseError::new(0, format!("`{w}` is not a case")));
@@ -505,7 +457,7 @@ impl<E: Cases + Default> PropValue for E {
     }
 
     fn print(&self, _: &Context, _: &Slot) -> String {
-        let word = Printer::word_text(self.word());
+        let word = self.text();
         if Self::ATTR.is_some_and(|x| x.angle) { format!("<{word}>") } else { word }
     }
 
@@ -575,7 +527,8 @@ impl Cursor<'_, '_> {
         }
     }
 
-    fn parse_case<E: Cases>(p: &mut Cursor<'_, '_>, angle: bool) -> Result<E, ParseError> {
+    /// 枚举属性名字之后的部分：`x`，或 `angle` 时 `<x>`
+    pub fn parse_case<E: Cases>(p: &mut Cursor<'_, '_>, angle: bool) -> Result<E, ParseError> {
         if angle {
             p.expect("<")?;
         }
@@ -584,6 +537,15 @@ impl Cursor<'_, '_> {
             p.expect(">")?;
         }
         Ok(e)
+    }
+
+    /// `true` / `false`
+    pub fn bool_word(&mut self) -> Result<bool, ParseError> {
+        match self.ident()? {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => self.err("expected 'true' or 'false'"),
+        }
     }
 
     /// 枚举属性的 `Syntax::parse`
@@ -597,8 +559,19 @@ impl Printer<'_> {
     pub fn write_case<E: Cases>(ctx: &Context, params: &[Attr], out: &mut String) {
         let [i] = params else { return };
         let Some(e) = ctx.attr_data(*i).as_i64().and_then(E::from_index) else { return };
-        let word = Printer::word_text(e.word());
+        let word = e.text();
         out.push_str(&if E::ATTR.is_some_and(|x| x.angle) { format!("<{word}>") } else { format!(" {word}") });
+    }
+
+    /// 去掉前缀的方言属性（`<..>` 部分），能取别名的写别名
+    pub fn stripped_attr(ctx: &Context, a: Attr) -> String {
+        let full = Printer::attr_text(ctx, a);
+        match full.split_once('<') {
+            // `#xevm<src_etype src_etype = f16>`：去掉方言名与助记符
+            Some((n, rest)) if n.starts_with('#') && !n.contains('.') => rest.strip_suffix('>').and_then(|r| r.split_once(' ')).map_or_else(|| full.clone(), |(_, r)| String::from(r)),
+            Some(_) => Printer::stripped(&full),
+            None => full,
+        }
     }
 
     /// 写一个参数；`lead` 时前面空一格，自己以 `<` 开头的不空
@@ -610,23 +583,69 @@ impl Printer<'_> {
     }
 }
 
-/// 整数列表参数，写成 `[1, 2]`
-impl PropValue for Vec<i64> {
-    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
-        a.and_then(|a| crate::Const::ints_of(ctx, a)).ok_or(())
+/// 列表参数，各项以 `, ` 分隔；没有括号，要括号的写在 `format` 里。`struct(params)` 里后面是下一个参数的名字时停
+impl<T: PropValue> PropValue for Vec<T> {
+    fn from_attr(ctx: &Context, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
+        let AttrData::Array(xs) = ctx.attr_data(a.ok_or(())?) else { return Err(()) };
+        xs.iter().map(|&x| T::from_attr(ctx, Some(x), spec)).collect()
     }
 
-    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
-        Some(ctx.attr(AttrData::DenseArray { elem: Ty::I64, values: self.as_slice().into() }))
+    fn to_attr(&self, ctx: &Context, spec: &Slot) -> Option<Attr> {
+        let xs: Box<[Attr]> = self.iter().map(|x| x.to_attr(ctx, spec).unwrap_or(Attr::UNIT)).collect();
+        Some(ctx.attr(AttrData::Array(xs)))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
-        let a = Cursor::parse_dense(p, "i64")?;
-        Self::from_attr(p.ctx(), Some(a), spec).map_or_else(|()| p.err("expected integers"), Ok)
+        let mut out = Vec::new();
+        loop {
+            out.push(T::parse(p, spec)?);
+            let at = p.pos();
+            if !p.eat(",") {
+                return Ok(out);
+            }
+            if p.ident().is_ok() && p.eat("=") {
+                p.seek(at);
+                return Ok(out);
+            }
+            p.seek(at);
+            p.expect(",")?;
+        }
     }
 
-    fn print(&self, _: &Context, _: &Slot) -> String {
-        format!("[{}]", self.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "))
+    fn print(&self, ctx: &Context, spec: &Slot) -> String {
+        self.iter().map(|x| x.print(ctx, spec)).collect::<Vec<_>>().join(", ")
+    }
+
+    fn present(&self, _: &Context, _: &Slot) -> bool {
+        !self.is_empty()
+    }
+
+    fn absent(_: &Context, _: &Slot) -> Self {
+        Vec::new()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
+        T::ahead(p, spec)
+    }
+}
+
+/// 带类型的整数参数
+impl PropValue for ApInt {
+    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        a.and_then(|a| ApInt::own(ctx, a)).ok_or(())
+    }
+
+    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
+        Some(ctx.attr(AttrData::int(self.signed(), Some(ctx.int(self.width)))))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
+        let a = p.attr()?;
+        Self::from_attr(p.ctx(), Some(a), spec).or_else(|()| p.err("expected a typed integer"))
+    }
+
+    fn print(&self, ctx: &Context, spec: &Slot) -> String {
+        self.to_attr(ctx, spec).map_or_else(String::new, |a| Printer::attr_text(ctx, a))
     }
 
     fn present(&self, _: &Context, _: &Slot) -> bool {
@@ -634,12 +653,12 @@ impl PropValue for Vec<i64> {
     }
 
     fn absent(_: &Context, _: &Slot) -> Self {
-        Vec::new()
+        ApInt::zero(1)
     }
 
     fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
         p.ws();
-        p.peek() == Some(b'[')
+        p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-')
     }
 }
 
@@ -746,127 +765,6 @@ impl Printer<'_> {
             })
             .collect();
         format!("{open}{}{close}", parts.join(", "))
-    }
-}
-
-// 位标志属性：`#arith.overflow<..>` / `#llvm.overflow<..>`（整数溢出标志）。
-//
-// op 结构体里存成 [`OverflowFlags`]（可复制、不分配）：从 `Operation` 转换成结构体时只读属性体里的几个词，
-// 写回成属性时才驻留。方言名取自字段的 `#[attr(dialect = ..)]`。
-
-/// 整数溢出标志（MLIR 的 `IntegerOverflowFlags`）：`nsw`、`nuw`，缺省没有
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct OverflowFlags(u8);
-
-impl OverflowFlags {
-    /// 没有标志
-    pub const NONE: Self = Self(0);
-    /// 有符号不溢出
-    pub const NSW: Self = Self(1);
-    /// 无符号不溢出
-    pub const NUW: Self = Self(2);
-
-    /// 各位的名字，按 MLIR 打印的先后
-    const WORDS: [&str; 2] = ["nsw", "nuw"];
-
-    /// 含有 `o` 的全部标志
-    #[inline]
-    pub const fn contains(self, o: Self) -> bool {
-        self.0 & o.0 == o.0
-    }
-
-    /// 并集
-    #[inline]
-    pub const fn union(self, o: Self) -> Self {
-        Self(self.0 | o.0)
-    }
-
-    /// 交集（MLIR 的 `mergeOverflowFlags`：两个 op 合成一个时取最保守的）
-    #[inline]
-    pub const fn intersection(self, o: Self) -> Self {
-        Self(self.0 & o.0)
-    }
-
-    /// 没有任何标志
-    #[inline]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    /// 属性体：`<nsw, nuw>`，没有标志时 `<none>`。只有四种，都是静态的字符串，写回属性时不现拼
-    const fn body_str(self) -> &'static str {
-        match self.0 & 3 {
-            0 => "<none>",
-            1 => "<nsw>",
-            2 => "<nuw>",
-            _ => "<nsw, nuw>",
-        }
-    }
-
-    /// 从属性体读（词之间逗号分隔，先后不限）
-    fn from_body(body: &str) -> Option<Self> {
-        // 最常见的没有标志，直接比对，不逐词切分
-        if body == "<none>" {
-            return Some(Self::NONE);
-        }
-        let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
-        let mut bits = 0u8;
-        for w in inner.split(',').map(str::trim) {
-            bits |= match w {
-                "none" => 0,
-                w => 1 << Self::WORDS.iter().position(|x| *x == w)?,
-            };
-        }
-        Some(Self(bits))
-    }
-
-    /// 从属性读：方言属性 `#arith.overflow<..>`，或位的整数值（MLIR 通用格式里 `llvm` 方言写 `3 : i32`）
-    pub(crate) fn from_attribute(ctx: &Context, a: Attr) -> Option<Self> {
-        match ctx.attr_data(a) {
-            AttrData::Extended { ty: None, .. } => Self::from_body(Body::text(ctx, a)?),
-            AttrData::Int { value, .. } => u8::try_from(*value).ok().filter(|b| *b < 1 << Self::WORDS.len()).map(Self),
-            _ => None,
-        }
-    }
-}
-
-impl PropValue for OverflowFlags {
-    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
-        match a {
-            None => Ok(Self::NONE),
-            Some(a) => Self::from_attribute(ctx, a).ok_or(()),
-        }
-    }
-
-    fn to_attr(&self, ctx: &Context, spec: &Slot) -> Option<Attr> {
-        Some(Body::attr(ctx, spec.dialect.unwrap_or("arith.overflow"), self.body_str()))
-    }
-
-    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
-        p.ws();
-        if p.peek() == Some(b'#') {
-            let a = p.attr()?;
-            return Self::from_attribute(p.ctx(), a).map_or_else(|| p.err("不认识的溢出标志"), Ok);
-        }
-        let body = p.group_text()?;
-        Self::from_body(body).map_or_else(|| p.err(format!("不认识的溢出标志 {body}")), Ok)
-    }
-
-    fn print(&self, _: &Context, _: &Slot) -> String {
-        String::from(self.body_str())
-    }
-
-    fn present(&self, _: &Context, _: &Slot) -> bool {
-        !self.is_empty()
-    }
-
-    fn absent(_: &Context, _: &Slot) -> Self {
-        Self::NONE
-    }
-
-    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
-        p.ws();
-        matches!(p.peek(), Some(b'<' | b'#'))
     }
 }
 

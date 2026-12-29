@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
 use crate::analysis::RegionDom;
@@ -13,7 +13,7 @@ use crate::BranchTable;
 /// （`sub` 取 `-k`，`-256 <= k <= 255`），`a` 只给这两条用：合成 `ldr* rt, [a], #k`，回写的 `a'` 由寄存器分配
 /// 与 `a` 放同一个寄存器（`MachineOp::tied_def`）。只给这两条用，所以中间没有别的读 `a`
 #[inline(never)]
-pub(super) fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64 as a64;
     // 支配树整个函数只算一次（这里只增删块内的 op，不动块和跳转）：原来每次跨块的支配查询都重建支配树（块数平方），
     // rust-analyzer hir-ty 两千块的函数一个就 300 秒
@@ -97,19 +97,19 @@ pub(super) fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
             let p = match kind {
                 0 => {
                     let l = ssa.op(o).get::<a64::Ldr>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
+                    dialects.create_op(ssa, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlircontext::At::Before(o))
                 }
                 1 => {
                     let Some(a64::DataReg::Gpr(rt)) = ssa.op(o).get::<a64::Ldrb>().map(|l| l.rt) else { continue };
-                    dialects.create_op(ssa, &a64::LdrbPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, mlirformat::At::Before(o))
+                    dialects.create_op(ssa, &a64::LdrbPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, mlircontext::At::Before(o))
                 }
                 2 => {
                     let Some(a64::DataReg::Gpr(rt)) = ssa.op(o).get::<a64::Ldrh>().map(|l| l.rt) else { continue };
-                    dialects.create_op(ssa, &a64::LdrhPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, mlirformat::At::Before(o))
+                    dialects.create_op(ssa, &a64::LdrhPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, mlircontext::At::Before(o))
                 }
                 _ => {
                     let s = ssa.op(o).get::<a64::Str>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
+                    dialects.create_op(ssa, &a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k, ..Default::default() }, mlircontext::At::Before(o))
                 }
             };
             // 取数：结果依次是读出的值、回写的基址；存数只有回写的基址
@@ -131,7 +131,7 @@ pub(super) fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
 /// 每条入边都传同一个值、且那个值定义在入口块（支配全函数）的块参数：使用改读那个值（帧对象的地址经块参数传进循环时，
 /// 循环里的读写才认得出基址是 `sub v, sp_in, #off`，见 [`frame_base_fold`]；kern::map 的 HashMap 槽）。参数本身留着、没人用
 #[inline(never)]
-pub(super) fn uniform_entry_args(ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchTable) {
+pub(super) fn uniform_entry_args(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, branches: &BranchTable) {
     let blocks = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
     let mut in_entry: Vec<ValueId> = ssa.block(entry).args().to_vec();
@@ -165,7 +165,7 @@ pub(super) fn uniform_entry_args(ssa: &mut SsaCfg<'_>, region: RegionId, branche
         for (k, &a) in args.iter().enumerate() {
             let mut vals = incoming.iter().map(|vs| vs[k]).filter(|&v| v != a);
             let Some(x) = vals.next() else { continue };
-            if vals.all(|v| v == x) && in_entry.contains(&x) && ssa.value(a).ty_id() == ssa.value(x).ty_id() {
+            if vals.all(|v| v == x) && in_entry.contains(&x) && ssa.value(a).ty() == ssa.value(x).ty() {
                 ssa.value_mut(a).replace_all_uses(x);
             }
         }
@@ -177,7 +177,7 @@ pub(super) fn uniform_entry_args(ssa: &mut SsaCfg<'_>, region: RegionId, branche
 /// 16 字节的读等直接以帧对象为基址，留下 `sub xN, x29, #0x48; ldr / ldp [xN]`（kern::map）。分配后的配对再把相邻的配成
 /// `ldp` / `stp [x29, …]`；这里不出 `sp` 基址的 `ldp`（分配器只认 `ldr` / `str` 那样用 `sp`）
 #[inline(never)]
-pub(super) fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn frame_base_fold(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{DataKind, DataReg, FpSize, Ldr, Str, SubImm};
     let bytes = |k: DataKind| -> i64 {
         match k {
@@ -196,7 +196,7 @@ pub(super) fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: 
     };
     let fits = |t: i64, sz: i64| (t >= 0 && t % sz == 0 && t / sz < 4096) || (-256..256).contains(&t);
     // 帧对象：（sp_in，相对它的偏移）
-    let frame = |ssa: &SsaCfg<'_>, v: ValueId| -> Option<(ValueId, i64)> {
+    let frame = |ssa: &StaticSingleAssignment<'_>, v: ValueId| -> Option<(ValueId, i64)> {
         let is_sp = |x: ValueId| Gpr::try_from(ssa.value(x).ty()).is_ok_and(|g| g.num == Some(31));
         if let Some(s) = ssa.value(v).defining::<SubImm>()
             && !s.lsl12 && s.rd.num.is_none() && is_sp(s.rn)
@@ -214,7 +214,7 @@ pub(super) fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: 
                 && let Some((sp, d)) = frame(ssa, l.rn)
                 && fits(d + k, bytes(kind_of(l.rt)))
             {
-                let n = dialects.create_op(ssa, &Ldr { rn: sp, offset: Lo12::Imm(d + k), ..l }, mlirformat::At::Before(o));
+                let n = dialects.create_op(ssa, &Ldr { rn: sp, offset: Lo12::Imm(d + k), ..l }, mlircontext::At::Before(o));
                 let (old, new) = (ssa.op(o).result(0), ssa.op(n).result(0));
                 ssa.value_mut(old).replace_all_uses(new);
                 ssa.op_mut(o).erase();
@@ -223,7 +223,7 @@ pub(super) fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: 
                 && let Some((sp, d)) = frame(ssa, s.rn)
                 && fits(d + k, bytes(s.kind))
             {
-                dialects.create_op(ssa, &Str { rn: sp, offset: Lo12::Imm(d + k), ..s }, mlirformat::At::Before(o));
+                dialects.create_op(ssa, &Str { rn: sp, offset: Lo12::Imm(d + k), ..s }, mlircontext::At::Before(o));
                 ssa.op_mut(o).erase();
             }
         }
@@ -235,19 +235,19 @@ pub(super) fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: 
 /// 读拉开、中间的寄存器又被占用后就配不上了（sha1 process 读消息块 16 条 `ldr w`，LLVM 是 8 条 `ldp w`，它分配前就让
 /// 相邻的读成簇）
 #[inline(never)]
-pub(super) fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, ctx: &mlircontext::Context) {
+pub(super) fn pair_loads(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects, ctx: &mlircontext::Context) {
     use mlirformat::dialects::aarch64 as a64;
     use mlirformat::AccessKind;
     // 往后最多看这么多条找另一半
     const WINDOW: usize = 64;
-    let root = |ssa: &SsaCfg<'_>, mut v: ValueId| {
+    let root = |ssa: &StaticSingleAssignment<'_>, mut v: ValueId| {
         while let Some(a) = ssa.value(v).defining::<AddImm>().filter(|a| a.imm == Lo12::Imm(0) && !a.lsl12) {
             v = a.rn;
         }
         v
     };
     // 能配的读：（基址的根，偏移，宽，虚拟寄存器的读）
-    let cand = |ssa: &SsaCfg<'_>, o: OpId| -> Option<(ValueId, i64, bool)> {
+    let cand = |ssa: &StaticSingleAssignment<'_>, o: OpId| -> Option<(ValueId, i64, bool)> {
         let l = ssa.op(o).get::<a64::Ldr>()?;
         let (a64::DataReg::Gpr(g), Lo12::Imm(k)) = (l.rt, l.offset) else { return None };
         // 基址是 `sp`（帧槽的读，自身或经拷贝）的不配：分配器只认 `ldr` 那样用 `sp`。入参（物理的 x0..x7 经拷贝）照配
@@ -255,7 +255,7 @@ pub(super) fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
         let is_sp = |v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|b| b.num == Some(31));
         (!l.unscaled && g.num.is_none() && !is_sp(base) && !is_sp(l.rn)).then_some((base, k, g.wide))
     };
-    let barrier = |ssa: &SsaCfg<'_>, o: OpId| match dialects.mem_access(ctx, ssa, o) {
+    let barrier = |ssa: &StaticSingleAssignment<'_>, o: OpId| match dialects.mem_access(ctx, ssa, o) {
         Some(acc) => acc.iter().any(|a| a.ordered || a.kind != AccessKind::Read),
         None => true,
     };
@@ -291,7 +291,7 @@ pub(super) fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
             }
             let (o1, o2) = (ops[i], ops[j]);
             let rn = ssa.op(o1).get::<a64::Ldr>().map(|l| l.rn).unwrap_or_default();
-            let at = mlirformat::At::Before(o1);
+            let at = mlircontext::At::Before(o1);
             let p = if wide {
                 dialects.create_op(ssa, &a64::LdpX { rn, offset: mlirformat::PairOff(k), ..Default::default() }, at)
             } else {

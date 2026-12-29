@@ -1,6 +1,6 @@
 //! complex 方言的规范化规则（MLIR `ComplexOps.cpp`）。
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{arith, complex};
 
 use super::{Rewriter, Rule, RuleTable};
@@ -21,11 +21,11 @@ fn neg_of_create(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)
 }
 
 /// 用 `arith.negf(x)` 替换 `op`
-fn replace_with_negf(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, ty: &Type<'static>) -> bool {
+fn replace_with_negf(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, ty: Ty) -> bool {
     let n = rw.create(
         &arith::NegF {
             operand: x,
-            result: rw.ssa().interners().legacy_ty(&ty),
+            result: rw.ssa().cfg().interners().legacy_ty(&ty),
             ..Default::default()
         },
         op,
@@ -43,7 +43,7 @@ impl<'a> Rule<'a> for FoldComponentNegRe {
 
     fn rewrite(&self, r: &complex::ReOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((a, _)) = neg_of_create(rw, r.complex) else { return false };
-        let ty = rw.ssa().interners().legacy_type(r.real).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.real).clone();
         replace_with_negf(rw, op, a, &ty)
     }
 }
@@ -56,7 +56,7 @@ impl<'a> Rule<'a> for FoldComponentNegIm {
 
     fn rewrite(&self, r: &complex::ImOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, b)) = neg_of_create(rw, r.complex) else { return false };
-        let ty = rw.ssa().interners().legacy_type(r.imaginary).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.imaginary).clone();
         replace_with_negf(rw, op, b, &ty)
     }
 }
@@ -72,8 +72,8 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
         let ssa = rw.ssa();
         let Some(d) = ssa.value(r.operand).defining_op() else { return false };
         let n = if let Some(inner) = ssa.op(d).get::<complex::BitcastOp>() {
-            let result = ssa.interners().legacy_type(r.result).clone();
-            if matches!(result, Type::Complex(_)) || matches!(ssa.value(inner.operand).ty(), Type::Complex(_)) {
+            let result = ssa.cfg().interners().legacy_type(r.result).clone();
+            if matches!(result, TypeData::Complex(_)) || matches!(ssa.value(inner.operand).ty(), TypeData::Complex(_)) {
                 rw.create(
                     &complex::BitcastOp {
                         operand: inner.operand,
@@ -86,7 +86,7 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
                 rw.create(
                     &arith::Bitcast {
                         input: inner.operand,
-                        out: rw.ssa().interners().legacy_ty(&result),
+                        out: rw.ssa().cfg().interners().legacy_ty(&result),
                         ..Default::default()
                     },
                     op,

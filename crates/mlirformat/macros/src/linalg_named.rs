@@ -141,6 +141,12 @@ const BINARY: [&str; 10] = ["add", "sub", "mul", "div", "div_unsigned", "max_sig
 
 const UNARY: [&str; 13] = ["exp", "log", "abs", "ceil", "floor", "negf", "reciprocal", "round", "sqrt", "rsqrt", "square", "tanh", "erf"];
 
+/// 运算名对应的 `ElementwiseKind`
+fn kind(op: &str) -> TokenStream {
+    let (root, op) = (crate::root::root(), quote::format_ident!("{op}"));
+    quote!(#root::dialects::linalg::ElementwiseKind::#op)
+}
+
 /// 表达式翻译成构造代码（求值得 `Typed`）
 fn codegen(e: &Expr) -> Result<TokenStream, String> {
     Ok(match e {
@@ -156,16 +162,16 @@ fn codegen(e: &Expr) -> Result<TokenStream, String> {
                 quote!({ let __x = #x; __b.cast(p, ssa, __x, #to, #unsigned) })
             }
             (op, [x]) if UNARY.contains(&op) => {
-                let x = codegen(x)?;
-                quote!({ let __x = #x; __b.unary(p, ssa, #op, __x) })
+                let (x, kind) = (codegen(x)?, kind(op));
+                quote!({ let __x = #x; __b.unary(p, ssa, #kind, __x) })
             }
             ("select", [c, t, f]) => {
                 let (c, t, f) = (codegen(c)?, codegen(t)?, codegen(f)?);
                 quote!({ let __c = #c; let __t = #t; let __f = #f; __b.select(p, ssa, __c, __t, __f) })
             }
             (op, [l, r]) if BINARY.contains(&op) => {
-                let (l, r) = (codegen(l)?, codegen(r)?);
-                quote!({ let __l = #l; let __r = #r; __b.binary(p, ssa, #op, __l, __r) })
+                let (l, r, kind) = (codegen(l)?, codegen(r)?, kind(op));
+                quote!({ let __l = #l; let __r = #r; __b.binary(p, ssa, #kind, __l, __r) })
             }
             (op, _) => return Err(format!("body: 不认识的运算 `{op}`（或参数个数不对）")),
         },
@@ -281,7 +287,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         quote!(::core::option::Option::None)
     };
     let unsigned = if prop_names.iter().any(|n| n == "cast") {
-        quote!(let __unsigned = __cast_attr.is_some_and(|a| #root::Printer::attr_text(ssa.ctx(), a).contains("cast_unsigned"));)
+        quote!(let __unsigned = __cast_attr.and_then(|a| <#root::dialects::linalg::TypeFn as #root::AttrTrait>::of(a, ssa.ctx())) == ::core::option::Option::Some(#root::dialects::linalg::TypeFn::cast_unsigned);)
     } else {
         quote!(let __unsigned = false;)
     };
@@ -442,7 +448,7 @@ mod tests {
         };
         let code = ok("add(arg2, mul(cast(arg0, arg2), cast_unsigned(arg1, arg2)))").unwrap().to_string();
         assert!(code.contains("binary"));
-        assert!(code.contains("\"add\"") && code.contains("\"mul\""));
+        assert!(code.contains("ElementwiseKind :: add") && code.contains("ElementwiseKind :: mul"));
         assert!(code.contains("__unsigned"), "cast 看属性");
         assert!(code.contains("true"), "cast_unsigned 固定无符号");
         for op in BINARY {

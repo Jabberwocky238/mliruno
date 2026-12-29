@@ -8,9 +8,11 @@
 //! 同上游是部分转换（arith 合法，只动上面这些 op；新建的这些 op 接着展开），不顺带折叠。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Type, ValueId};
+use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ApFloat, ApInt, Const, Scalar};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
-use mlirformat::{FastMathFlags, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::FastMathFlags;
 
 use super::Lowering;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -53,7 +55,7 @@ impl ArithExpand {
     }
 
     /// 转完还非法的 op（上游 `ConversionTarget` 的非法 op 与动态合法性）
-    fn illegal(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    fn illegal(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         let o = ssa.op(op);
         let name = o.name();
         if ILLEGAL.contains(&name) {
@@ -85,7 +87,7 @@ impl Pass for ArithExpand {
         "arith-expand"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)?;
         for o in ssa.op(op).postorder() {
             if o != op && self.illegal(ssa, o) {
@@ -106,121 +108,121 @@ struct B<'r, 's, 'a> {
 }
 
 impl B<'_, '_, '_> {
-    fn ty(&self, v: ValueId) -> Type<'static> {
+    fn ty(&self, v: ValueId) -> Ty {
         self.rw.ssa().value(v).ty().clone().into_static()
     }
 
     /// `like` 的形状、元素换成 `elem`（上游 `cloneToShapedType`）
-    fn like(&self, like: &Type<'static>, elem: Type<'static>) -> Type<'static> {
+    fn like(&self, like: Ty, elem: Ty) -> Ty {
         like.with_element(elem)
     }
 
     /// 整数常量（`v` 按元素位宽截断；形状类型为 splat）
-    fn int(&mut self, ty: &Type<'static>, v: i128) -> ValueId {
+    fn int(&mut self, ty: Ty, v: i128) -> ValueId {
         let w = ty.element_type().int_width().map_or(64, |(w, _)| w);
         let s = Scalar::Int(ApInt::new(w, v));
         self.konst(ty, s)
     }
 
-    fn float(&mut self, ty: &Type<'static>, x: f64) -> ValueId {
-        let Type::Float(k) = ty.element_type() else { unreachable!("浮点类型") };
+    fn float(&mut self, ty: Ty, x: f64) -> ValueId {
+        let TypeData::Float(k) = ty.element_type() else { unreachable!("浮点类型") };
         let s = Scalar::Float(ApFloat::from_f64(*k, x).expect("能表示"));
         self.konst(ty, s)
     }
 
-    fn konst(&mut self, ty: &Type<'static>, s: Scalar) -> ValueId {
+    fn konst(&mut self, ty: Ty, s: Scalar) -> ValueId {
         let value = if ty.shaped().is_some() { Attribute::from(Const::splat(s, ty.clone())) } else { Attribute::from(Const::scalar(s, ty.clone())) };
-        self.rw.create_value(&arith::Constant { value, result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::Constant { value, result: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, self.at)
     }
 
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let result = self.ty(lhs).with_element(Type::I1);
-        self.rw.create_value(&arith::CmpI { predicate, lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        let result = self.ty(lhs).with_element(Ty::I1);
+        self.rw.create_value(&arith::CmpI { predicate, lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn cmpf(&mut self, predicate: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let result = self.ty(lhs).with_element(Type::I1);
-        self.rw.create_value(&arith::CmpF { predicate, lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        let result = self.ty(lhs).with_element(Ty::I1);
+        self.rw.create_value(&arith::CmpF { predicate, lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        self.rw.create_value(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn andi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::AndI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::AndI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn ori(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::OrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::OrI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::AddI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::SubI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::SubI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn muli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MulI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MulI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn divsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::DivSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::DivSI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn divui(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::DivUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::DivUI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::ShLI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::ShLI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn shrui(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::ShRUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::ShRUI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
-    fn bitcast(&mut self, out: Type<'static>, input: ValueId) -> ValueId {
-        self.rw.create_value(&arith::Bitcast { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+    fn bitcast(&mut self, out: Ty, input: ValueId) -> ValueId {
+        self.rw.create_value(&arith::Bitcast { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
-    fn extui(&mut self, out: Type<'static>, input: ValueId) -> ValueId {
-        self.rw.create_value(&arith::ExtUI { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+    fn extui(&mut self, out: Ty, input: ValueId) -> ValueId {
+        self.rw.create_value(&arith::ExtUI { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
-    fn trunci(&mut self, out: Type<'static>, input: ValueId) -> ValueId {
-        self.rw.create_value(&arith::TruncI { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+    fn trunci(&mut self, out: Ty, input: ValueId) -> ValueId {
+        self.rw.create_value(&arith::TruncI { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
-    fn extf(&mut self, out: Type<'static>, input: ValueId, fastmath: Option<Attribute<'static>>) -> ValueId {
-        self.rw.create_value(&arith::ExtF { input, out: self.rw.ssa().interners().legacy_ty(&out), fastmath, ..Default::default() }, self.at)
+    fn extf(&mut self, out: Ty, input: ValueId, fastmath: Option<Attr>) -> ValueId {
+        self.rw.create_value(&arith::ExtF { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), fastmath, ..Default::default() }, self.at)
     }
 
-    fn truncf(&mut self, out: Type<'static>, input: ValueId, roundingmode: Option<arith::RoundingMode>, fastmath: Option<Attribute<'static>>) -> ValueId {
-        self.rw.create_value(&arith::TruncF { input, out: self.rw.ssa().interners().legacy_ty(&out), roundingmode, fastmath, ..Default::default() }, self.at)
+    fn truncf(&mut self, out: Ty, input: ValueId, roundingmode: Option<arith::RoundingMode>, fastmath: Option<Attr>) -> ValueId {
+        self.rw.create_value(&arith::TruncF { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), roundingmode, fastmath, ..Default::default() }, self.at)
     }
 
     fn minnumf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MinNumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MinNumF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn maxnumf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MaxNumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MaxNumF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn done(self, with: ValueId) -> bool {
@@ -230,7 +232,7 @@ impl B<'_, '_, '_> {
 }
 
 /// fastmath 含 `nnan`（`fast` 也含）
-fn no_nan(fm: &Option<Attribute<'_>>) -> bool {
+fn no_nan(fm: &Option<Attr>) -> bool {
     fm.as_ref().is_some_and(|a| a.fastmath_flag("nnan"))
 }
 
@@ -261,7 +263,7 @@ impl<'a> Rule<'a> for CeilDivSIExpand {
     type Root = arith::CeilDivSI;
 
     fn rewrite(&self, r: &arith::CeilDivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().interners().legacy_type(r.result).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let mut b = B { rw, at: op };
         let zero = b.int(&ty, 0);
         let one = b.int(&ty, 1);
@@ -284,7 +286,7 @@ impl<'a> Rule<'a> for FloorDivSIExpand {
     type Root = arith::FloorDivSI;
 
     fn rewrite(&self, r: &arith::FloorDivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().interners().legacy_type(r.result).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let mut b = B { rw, at: op };
         let quotient = b.divsi(r.lhs, r.rhs);
         let product = b.muli(quotient, r.rhs);
@@ -420,13 +422,13 @@ impl<'a> Rule<'a> for ExtFExpand {
     type Root = arith::ExtF;
 
     fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let out = rw.ssa().interners().legacy_type(r.out).clone();
+        let out = rw.ssa().cfg().interners().legacy_type(r.out).clone();
         let mut b = B { rw, at: op };
         let in_ty = b.ty(r.input);
         let (Some(ik), Some(ok)) = (in_ty.elem_float_kind(), out.elem_float_kind()) else { return false };
         if self.0.bf16 && ik == FloatKind::BF16 && ok == FloatKind::F32 {
-            let i16 = b.like(&in_ty, Type::int(16));
-            let i32 = b.like(&in_ty, Type::int(32));
+            let i16 = b.like(&in_ty, Ty::I16);
+            let i32 = b.like(&in_ty, Ty::I32);
             let bitcast = b.bitcast(i16, r.input);
             let exti = b.extui(i32.clone(), bitcast);
             let c16 = b.int(&i32, 16);
@@ -435,9 +437,9 @@ impl<'a> Rule<'a> for ExtFExpand {
             return b.done(v);
         }
         if self.0.f8e8m0 && ik == FloatKind::F8E8M0FNU {
-            let i8 = b.like(&in_ty, Type::int(8));
-            let i32 = b.like(&in_ty, Type::int(32));
-            let f32 = b.like(&in_ty, Type::Float(FloatKind::F32));
+            let i8 = b.like(&in_ty, Ty::I8);
+            let i32 = b.like(&in_ty, Ty::I32);
+            let f32 = b.like(&in_ty, Ty::F32);
             let bitcast = b.bitcast(i8.clone(), r.input);
             let c23 = b.int(&i32, 23);
             let exti = b.extui(i32.clone(), bitcast);
@@ -458,9 +460,9 @@ impl<'a> Rule<'a> for ExtFExpand {
             return b.done(v);
         }
         if self.0.f4e2m1 && ik == FloatKind::F4E2M1FN {
-            let f32 = b.like(&in_ty, Type::Float(FloatKind::F32));
+            let f32 = b.like(&in_ty, Ty::F32);
             let i4 = b.like(&in_ty, Type::int(4));
-            let i32 = b.like(&in_ty, Type::int(32));
+            let i32 = b.like(&in_ty, Ty::I32);
             let i4_bits = b.bitcast(i4.clone(), r.input);
             let c0 = b.int(&i4, 0);
             let c1 = b.int(&i4, 1);
@@ -504,13 +506,13 @@ impl<'a> Rule<'a> for TruncFExpand {
     type Root = arith::TruncF;
 
     fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let out = rw.ssa().interners().legacy_type(r.out).clone();
+        let out = rw.ssa().cfg().interners().legacy_type(r.out).clone();
         let mut b = B { rw, at: op };
         let in_ty = b.ty(r.input);
         let (Some(ik), Some(ok)) = (in_ty.elem_float_kind(), out.elem_float_kind()) else { return false };
         if self.0.bf16 && ik == FloatKind::F32 && ok == FloatKind::BF16 && r.roundingmode.is_none() {
-            let i16 = b.like(&in_ty, Type::int(16));
-            let i32 = b.like(&in_ty, Type::int(32));
+            let i16 = b.like(&in_ty, Ty::I16);
+            let i32 = b.like(&in_ty, Ty::I32);
             let is_nan = b.cmpf(CmpFPredicate::une, r.input, r.input);
             let c7fff = b.int(&i32, 0x7fff);
             let c7fc0 = b.int(&i16, 0x7fc0);
@@ -528,9 +530,9 @@ impl<'a> Rule<'a> for TruncFExpand {
             return b.done(v);
         }
         if self.0.f8e8m0 && ok == FloatKind::F8E8M0FNU && r.roundingmode.is_none() {
-            let i8 = b.like(&in_ty, Type::int(8));
-            let i32 = b.like(&in_ty, Type::int(32));
-            let f32 = b.like(&in_ty, Type::Float(FloatKind::F32));
+            let i8 = b.like(&in_ty, Ty::I8);
+            let i32 = b.like(&in_ty, Ty::I32);
+            let f32 = b.like(&in_ty, Ty::F32);
             let w = ik.bits();
             let input = if w < 32 {
                 b.extf(f32, r.input, r.fastmath.clone())
@@ -548,9 +550,9 @@ impl<'a> Rule<'a> for TruncFExpand {
         }
         if self.0.f4e2m1 && ok == FloatKind::F4E2M1FN {
             let i4 = b.like(&in_ty, Type::int(4));
-            let i8 = b.like(&in_ty, Type::int(8));
-            let i32 = b.like(&in_ty, Type::int(32));
-            let f32 = b.like(&in_ty, Type::Float(FloatKind::F32));
+            let i8 = b.like(&in_ty, Ty::I8);
+            let i32 = b.like(&in_ty, Ty::I32);
+            let f32 = b.like(&in_ty, Ty::F32);
             let input = if ik == FloatKind::F32 { r.input } else { b.extf(f32.clone(), r.input, None) };
             let c1 = b.int(&i4, 1);
             let c3 = b.int(&i4, 3);
@@ -610,24 +612,24 @@ impl<'a> Rule<'a> for TruncFExpand {
 // ---------------------------------------------------------------- 带缩放的转换
 
 /// 缩放因子位宽 ≥ 16 时先截成 f8E8M0FNU；之后必须是 f8E8M0FNU
-fn scale_to_e8m0(b: &mut B<'_, '_, '_>, scale: ValueId, fastmath: &Option<Attribute<'static>>) -> Option<ValueId> {
+fn scale_to_e8m0(b: &mut B<'_, '_, '_>, scale: ValueId, fastmath: &Option<Attr>) -> Option<ValueId> {
     let ty = b.ty(scale);
     let k = ty.elem_float_kind()?;
     if k.bits() >= 16 {
-        let t = b.like(&ty, Type::Float(FloatKind::F8E8M0FNU));
+        let t = b.like(&ty, TypeData::Float(FloatKind::F8E8M0FNU));
         return Some(b.truncf(t, scale, None, fastmath.clone()));
     }
     (k == FloatKind::F8E8M0FNU).then_some(scale)
 }
 
 /// fastmath 含 `contract`（`fast` 也含）
-fn contract(fm: &Option<Attribute<'_>>) -> bool {
+fn contract(fm: &Option<Attr>) -> bool {
     fm.as_ref().is_some_and(|a| a.fastmath_flag("contract"))
 }
 
 /// 把截成 f8E8M0FNU 的缩放因子再扩回 `to`。f8E8M0 的展开打开时这个 `extf` 本身非法，上游合法化它之前先折叠：
 /// `extf(truncf(x))` 在 `x` 正是 `to` 类型、两边都带 `contract` 时就是 `x`
-fn scale_back(b: &mut B<'_, '_, '_>, o: ExpandOptions, orig: ValueId, scale: ValueId, to: Type<'static>, fm: &Option<Attribute<'static>>) -> ValueId {
+fn scale_back(b: &mut B<'_, '_, '_>, o: ExpandOptions, orig: ValueId, scale: ValueId, to: Ty, fm: &Option<Attr>) -> ValueId {
     if o.f8e8m0 && scale != orig && b.ty(orig) == to && contract(fm) {
         return orig;
     }
@@ -640,7 +642,7 @@ impl<'a> Rule<'a> for ScalingExtFExpand {
     type Root = arith::ScalingExtF;
 
     fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let out = rw.ssa().interners().legacy_type(r.out).clone();
+        let out = rw.ssa().cfg().interners().legacy_type(r.out).clone();
         let mut b = B { rw, at: op };
         let scale_ty = b.ty(r.scale);
         if scale_ty.elem_float_kind().is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
@@ -650,7 +652,7 @@ impl<'a> Rule<'a> for ScalingExtFExpand {
         let scale_ext = scale_back(&mut b, self.0, r.scale, scale, out.clone(), &r.fastmath);
         let input_ext = b.extf(out.clone(), r.input, r.fastmath.clone());
         let result = out.clone();
-        let h = b.rw.ssa().interners().legacy_ty(&result);
+        let h = b.rw.ssa().cfg().interners().legacy_ty(&result);
         let v = b.rw.create_value(&arith::MulF { lhs: input_ext, rhs: scale_ext, fastmath: r.fastmath.clone(), result: h, ..Default::default() }, op);
         b.done(v)
     }
@@ -662,7 +664,7 @@ impl<'a> Rule<'a> for ScalingTruncFExpand {
     type Root = arith::ScalingTruncF;
 
     fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let out = rw.ssa().interners().legacy_type(r.out).clone();
+        let out = rw.ssa().cfg().interners().legacy_type(r.out).clone();
         let mut b = B { rw, at: op };
         let scale_ty = b.ty(r.scale);
         if scale_ty.elem_float_kind().is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
@@ -671,7 +673,7 @@ impl<'a> Rule<'a> for ScalingTruncFExpand {
         let Some(scale) = scale_to_e8m0(&mut b, r.scale, &r.fastmath) else { return false };
         let in_ty = b.ty(r.input);
         let scale = scale_back(&mut b, self.0, r.scale, scale, in_ty.clone(), &r.fastmath);
-        let h = b.rw.ssa().interners().legacy_ty(&in_ty);
+        let h = b.rw.ssa().cfg().interners().legacy_ty(&in_ty);
         let div = b.rw.create_value(&arith::DivF { lhs: r.input, rhs: scale, fastmath: r.fastmath.clone(), result: h, ..Default::default() }, op);
         let v = b.truncf(out.clone(), div, r.roundingmode, r.fastmath.clone());
         b.done(v)

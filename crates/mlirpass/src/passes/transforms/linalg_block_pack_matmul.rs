@@ -12,9 +12,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, Const, OpId, Scalar, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApFloat, ApInt, Const, Scalar};
 use mlirformat::dialects::{arith, linalg, tensor};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::linalg_generalize::{GeneralizeTable, iterator, maps_of};
 use super::Canonicalize;
@@ -74,7 +75,7 @@ impl Pass for LinalgBlockPackMatmul {
         "linalg-block-pack-matmul"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -132,7 +133,7 @@ impl<'a> Rule<'a> for PackGeneric {
 }
 
 /// 函数体是乘加：`yield(add(out, mul(in0, in1)))`（加法两边可交换；上游 `isContractionBody`）
-fn contraction_body(ssa: &SsaCfg<'_>, r: mlircontext::RegionId) -> bool {
+fn contraction_body(ssa: &StaticSingleAssignment<'_>, r: mlircontext::RegionId) -> bool {
     let [b] = ssa.region(r).blocks() else { return false };
     let args = ssa.block(*b).args().to_vec();
     let ops: Vec<OpId> = ssa.block(*b).ops().collect();
@@ -151,9 +152,9 @@ fn contraction_body(ssa: &SsaCfg<'_>, r: mlircontext::RegionId) -> bool {
         && ssa.op(y).operands() == [ar]
 }
 
-fn iterator_kinds(a: &Attribute<'_>) -> Vec<bool> {
+fn iterator_kinds(a: Attr) -> Vec<bool> {
     match a {
-        Attribute::Array(xs) => xs.iter().map(|x| x.case_of("linalg.iterator_type") == Some("parallel")).collect(),
+        AttrData::Array(xs) => xs.iter().map(|x| x.case_of("linalg.iterator_type") == Some("parallel")).collect(),
         _ => Vec::new(),
     }
 }
@@ -222,7 +223,7 @@ fn dim_of(rw: &mut Rewriter<'_, '_>, v: ValueId, i: usize, before: OpId) -> Opti
 }
 
 fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
     rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
 }
 
@@ -274,7 +275,7 @@ impl Packer {
     fn pack(&self, rw: &mut Rewriter<'_, '_>, op: OpId, mm: Matmul) -> bool {
         let o = &self.o;
         let operands: Vec<ValueId> = mm.inputs.iter().copied().chain([mm.init]).collect();
-        let tensors = operands.iter().all(|&v| matches!(rw.ssa().value(v).ty(), Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor));
+        let tensors = operands.iter().all(|&v| matches!(rw.ssa().value(v).ty(), TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor));
         if !tensors || o.block_factors.len() != 3 || o.mnk_order.len() != 3 || mm.result.len() != 1 {
             return false;
         }
@@ -384,12 +385,12 @@ impl Packer {
             let Some(p) = make_pack(rw, op, v, &packs[k]) else { return false };
             packed.push(p);
         }
-        let init_ty = rw.ssa().value(packed[2]).ty_id();
+        let init_ty = rw.ssa().value(packed[2]).ty();
         let g = linalg::Generic {
             inputs: packed[..2].to_vec(),
             outputs: vec![packed[2]],
-            indexing_maps: Attribute::Array(maps.iter().map(Attribute::from).collect()),
-            iterator_types: Attribute::Array(iters.iter().map(|&p| iterator(if p { "parallel" } else { "reduction" })).collect()),
+            indexing_maps: AttrData::Array(maps.iter().map(Attribute::from).collect()),
+            iterator_types: AttrData::Array(iters.iter().map(|&p| iterator(if p { "parallel" } else { "reduction" })).collect()),
             result_tensors: vec![init_ty],
             ..Default::default()
         };
@@ -415,7 +416,7 @@ impl Packer {
 }
 
 /// 各循环维的静态大小（取第一个直接以它为下标的操作数维）
-fn static_loop_sizes(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap]) -> Vec<Option<i64>> {
+fn static_loop_sizes(ssa: &StaticSingleAssignment<'_>, operands: &[ValueId], maps: &[AffineMap]) -> Vec<Option<i64>> {
     let n = maps.first().map_or(0, |m| m.dims as usize);
     (0..n)
         .map(|d| {
@@ -450,7 +451,7 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
     let dims: Vec<i64> = sizes.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect();
     let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|x| if let Ofr::V(d) = x { Some(*d) } else { None }).collect();
     let dest_ty = Type::tensor(&dims, elem.clone());
-    let result_ty = rw.ssa().interners().legacy_ty(&dest_ty);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&dest_ty);
     let dest = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
     // 要不要填充（上游 `requirePaddingValue`；块大小非常量或形状动态时一律填充）
     let const_tiles: Option<Vec<i64>> = spec.tiles.iter().map(|t| if let Ofr::C(k) = t { Some(*k) } else { None }).collect();
@@ -460,10 +461,10 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
     };
     let padding_value = if needs_pad {
         let zero = match &elem {
-            Type::Float(k) => Scalar::Float(ApFloat::from_f64(*k, 0.0)?),
+            TypeData::Float(k) => Scalar::Float(ApFloat::from_f64(*k, 0.0)?),
             _ => Scalar::Int(ApInt::new(elem.int_width().map_or(64, |(w, _)| w), 0)),
         };
-        vec![rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(zero, elem.clone())), result: rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, op)]
+        vec![rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(zero, elem.clone())), result: rw.ssa().cfg().interners().legacy_ty(&elem), ..Default::default() }, op)]
     } else {
         Vec::new()
     };
@@ -476,7 +477,7 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
         static_inner_tiles,
         inner_dims_pos: Attribute::dense_i64(&spec.inner_pos),
         outer_dims_perm: spec.outer_perm.as_ref().map(|p| Attribute::dense_i64(p)),
-        result: vec![rw.ssa().interners().legacy_ty(&dest_ty)],
+        result: vec![rw.ssa().cfg().interners().legacy_ty(&dest_ty)],
         ..Default::default()
     };
     Some(rw.create_value(&pack, op))

@@ -2,7 +2,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{arith, vector};
 
 use super::{K, M, N, fixed_dims, is_gemm, maps, mnk, perm_map};
@@ -13,11 +14,11 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let d = fixed_dims(&t).unwrap_or_default();
     let shape: Vec<i64> = d.iter().rev().copied().collect();
     let result = Type::vector(&shape, &[], t.element_type().owned());
-    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
+    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
-fn maps_attr(ms: &[AffineMap]) -> Attribute<'static> {
-    Attribute::Array(ms.iter().map(Attribute::from).collect())
+fn maps_attr(ms: &[AffineMap]) -> Attr {
+    AttrData::Array(ms.iter().map(Attribute::from).collect())
 }
 
 /// 换成 `(m,k)(k,n)(m,n)`（MLIR `PrepareContractToGPUMMA`）
@@ -68,13 +69,13 @@ fn transpose_ext(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId
     let ssa = rw.ssa();
     if let Some(e) = ssa.value(v).defining::<arith::ExtSI>() {
         let t = transpose(rw, e.input, before);
-        let out = Type::vector(&fixed_dims(rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().interners().legacy_type(e.out).element_type().owned());
-        return rw.create_value(&arith::ExtSI { input: t, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before);
+        let out = Type::vector(&fixed_dims(rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().cfg().interners().legacy_type(e.out).element_type().owned());
+        return rw.create_value(&arith::ExtSI { input: t, out: rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, before);
     }
     if let Some(e) = ssa.value(v).defining::<arith::ExtUI>() {
         let t = transpose(rw, e.input, before);
-        let out = Type::vector(&fixed_dims(rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().interners().legacy_type(e.out).element_type().owned());
-        return rw.create_value(&arith::ExtUI { input: t, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before);
+        let out = Type::vector(&fixed_dims(rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().cfg().interners().legacy_type(e.out).element_type().owned());
+        return rw.create_value(&arith::ExtUI { input: t, out: rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, before);
     }
     transpose(rw, v, before)
 }
@@ -145,7 +146,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         });
         if let Some((_, input)) = ext {
             source = input;
-            result_ty = rw.ssa().interners().legacy_ty(&Type::vector(&fixed_dims(rw.ssa().interners().legacy_type(t.result)).unwrap_or_default(), &[], rw.ty_of(source).element_type().owned()));
+            result_ty = rw.ssa().cfg().interners().legacy_ty(&Type::vector(&fixed_dims(rw.ssa().cfg().interners().legacy_type(t.result)).unwrap_or_default(), &[], rw.ty_of(source).element_type().owned()));
         }
         let Some(read) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Some(map) = perm_map(&read.permutation_map) else { return false };

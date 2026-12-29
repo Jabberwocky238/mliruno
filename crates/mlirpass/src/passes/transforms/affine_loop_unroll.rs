@@ -10,9 +10,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, func};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
 use crate::passes::conversions::Build;
@@ -70,7 +71,7 @@ impl AffineLoopUnroll {
     }
 
     /// 上游 `runOnAffineForOp`
-    fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, lp: OpId) -> bool {
+    fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
         let u = Unroller { cx, behaviors: &self.behaviors };
         if self.factor == -1 {
             return u.full(ssa, lp);
@@ -87,7 +88,7 @@ impl Pass for AffineLoopUnroll {
         "affine-loop-unroll"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !(self.factor > 0 || self.factor == -1) {
             return Err(PassError::new(self.name(), "Invalid option: 'unroll-factor' should be greater than 0 or equal to -1"));
         }
@@ -117,12 +118,12 @@ impl Pass for AffineLoopUnroll {
 }
 
 /// 循环体里没有别的 `affine.for`
-fn innermost(ssa: &SsaCfg<'_>, lp: OpId) -> bool {
+fn innermost(ssa: &StaticSingleAssignment<'_>, lp: OpId) -> bool {
     !ssa.op(lp).preorder().skip(1).any(|o| ssa.op(o).is::<affine::ForOp>())
 }
 
 /// 上游 `promoteIfSingleIteration`：只迭代一次的循环换成循环体
-pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, lp: OpId) -> bool {
+pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
     let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
     let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, behaviors);
     if AffineForLoop::new(composer, f.clone()).static_trip_count() != Some(1) {
@@ -143,7 +144,7 @@ pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors,
                 Some(b) => At::Start(b),
                 None => At::Before(lp),
             };
-            let value = Attribute::of_int(c as i128, Type::Index);
+            let value = Attribute::of_int(c as i128, Ty::INDEX);
             Build::new(ssa, cx.dialects()).value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at)
         } else if lb.is_identity() && lb.dims == 1 {
             f.lower_bound_operands[0]
@@ -177,13 +178,13 @@ struct Unroller<'c> {
 }
 
 impl Unroller<'_> {
-    fn trip_count(&self, ssa: &SsaCfg<'_>, lp: OpId) -> Option<u64> {
+    fn trip_count(&self, ssa: &StaticSingleAssignment<'_>, lp: OpId) -> Option<u64> {
         let f = ssa.op(lp).get::<affine::ForOp>()?;
         AffineForLoop::new(MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.behaviors), f).static_trip_count()
     }
 
     /// 上游 `getTripCountMapAndOperands`：迭代次数的映射（上界多结果时每个一项）与操作数
-    fn trip_count_map(&self, ssa: &SsaCfg<'_>, f: &affine::ForOp) -> Option<(AffineMap, Vec<ValueId>)> {
+    fn trip_count_map(&self, ssa: &StaticSingleAssignment<'_>, f: &affine::ForOp) -> Option<(AffineMap, Vec<ValueId>)> {
         let step = f.step_value();
         let lb = AffineMap::try_from(&f.lower_bound_map).ok()?;
         let ub = AffineMap::try_from(&f.upper_bound_map).ok()?;
@@ -200,7 +201,7 @@ impl Unroller<'_> {
     }
 
     /// 上游 `getLargestDivisorOfTripCount`
-    fn largest_divisor(&self, ssa: &SsaCfg<'_>, f: &affine::ForOp) -> u64 {
+    fn largest_divisor(&self, ssa: &StaticSingleAssignment<'_>, f: &affine::ForOp) -> u64 {
         let Some((map, _)) = self.trip_count_map(ssa, f) else { return 1 };
         let mut gcd: Option<u64> = None;
         for r in &map.results {
@@ -215,7 +216,7 @@ impl Unroller<'_> {
     }
 
     /// 上游 `loopUnrollFull`
-    fn full(&self, ssa: &mut SsaCfg<'_>, lp: OpId) -> bool {
+    fn full(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
         match self.trip_count(ssa, lp) {
             Some(0) => true,
             Some(1) => promote_if_single_iteration(self.cx, self.behaviors, ssa, lp),
@@ -225,7 +226,7 @@ impl Unroller<'_> {
     }
 
     /// 上游 `loopUnrollUpToFactor`
-    fn up_to_factor(&self, ssa: &mut SsaCfg<'_>, lp: OpId, factor: u64) -> bool {
+    fn up_to_factor(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, factor: u64) -> bool {
         match self.trip_count(ssa, lp) {
             Some(n) if n < factor => self.by_factor(ssa, lp, n, false),
             _ => self.by_factor(ssa, lp, factor, false),
@@ -233,7 +234,7 @@ impl Unroller<'_> {
     }
 
     /// 上游 `loopUnrollByFactor`
-    fn by_factor(&self, ssa: &mut SsaCfg<'_>, lp: OpId, factor: u64, cleanup_unroll: bool) -> bool {
+    fn by_factor(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, factor: u64, cleanup_unroll: bool) -> bool {
         let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
         let trip = self.trip_count(ssa, lp);
         if factor == 1 {
@@ -250,7 +251,7 @@ impl Unroller<'_> {
             }
         }
         if self.largest_divisor(ssa, &f) % factor != 0 {
-            let single = |a: &Attribute<'_>| AffineMap::try_from(a).is_ok_and(|m| m.results.len() == 1);
+            let single = |a: Attr| AffineMap::try_from(a).is_ok_and(|m| m.results.len() == 1);
             if !single(&f.lower_bound_map) || !single(&f.upper_bound_map) {
                 return false;
             }
@@ -263,7 +264,7 @@ impl Unroller<'_> {
         }
         let Some(mut f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
         let step = f.step_value();
-        f.step = Attribute::of_int((step * factor as i64) as i128, Type::Index);
+        f.step = Attribute::of_int((step * factor as i64) as i128, Ty::INDEX);
         ssa.op_mut(lp).update(&f).expect("同一个 affine.for");
         self.generate(ssa, body, factor, step);
         promote_if_single_iteration(self.cx, self.behaviors, ssa, lp);
@@ -271,7 +272,7 @@ impl Unroller<'_> {
     }
 
     /// 上游 `generateUnrolledLoop`：循环体复制 `factor - 1` 份接在 yield 前
-    fn generate(&self, ssa: &mut SsaCfg<'_>, body: BlockId, factor: u64, step: i64) {
+    fn generate(&self, ssa: &mut StaticSingleAssignment<'_>, body: BlockId, factor: u64, step: i64) {
         let ops: Vec<OpId> = ssa.block(body).ops().collect();
         let (&yield_op, originals) = ops.split_last().expect("循环体有 yield");
         let args = ssa.block(body).args().to_vec();
@@ -306,7 +307,7 @@ impl Unroller<'_> {
 
     /// 上游 `generateCleanupLoopForUnroll`：复制一个接尾的清理循环，主循环上界与它的下界都设成
     /// `lb + tc - tc mod factor`（乘步长）
-    fn cleanup_loop(&self, ssa: &mut SsaCfg<'_>, lp: OpId, factor: u64) -> bool {
+    fn cleanup_loop(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, factor: u64) -> bool {
         let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
         let Some((tc, tc_ops)) = self.trip_count_map(ssa, &f) else { return false };
         let step = f.step_value();

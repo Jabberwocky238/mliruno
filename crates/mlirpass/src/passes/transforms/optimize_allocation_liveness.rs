@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::func;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::BufferAliases;
 use crate::behaviors::MemEffects;
@@ -33,7 +33,7 @@ impl Pass for OptimizeAllocationLiveness {
         "optimize-allocation-liveness"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 上游锚定 func.func；这里对 `op` 里（含自身）的每个有函数体的函数各做一遍
         let funcs: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some_and(|f| !ssa.region(f.body).blocks().is_empty())).collect();
         for f in funcs {
@@ -44,7 +44,7 @@ impl Pass for OptimizeAllocationLiveness {
 }
 
 impl OptimizeAllocationLiveness {
-    fn func(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
+    fn func(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
         let effects = cx.dialects();
         let allocs: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| o != op).collect();
         for a in allocs {
@@ -94,7 +94,7 @@ impl OptimizeAllocationLiveness {
 }
 
 /// `op` 在块 `b` 里的祖先（含自身）
-fn ancestor_in(ssa: &SsaCfg<'_>, b: BlockId, op: OpId) -> Option<OpId> {
+fn ancestor_in(ssa: &StaticSingleAssignment<'_>, b: BlockId, op: OpId) -> Option<OpId> {
     let mut o = op;
     loop {
         if ssa.op(o).parent_block() == Some(b) {
@@ -104,7 +104,7 @@ fn ancestor_in(ssa: &SsaCfg<'_>, b: BlockId, op: OpId) -> Option<OpId> {
     }
 }
 
-fn before_in_block(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
+fn before_in_block(ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
     let Some(blk) = ssa.op(a).parent_block() else { return false };
     for o in ssa.block(blk).ops() {
         if o == a {
@@ -118,7 +118,7 @@ fn before_in_block(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
 }
 
 /// `a` 在 `b` 之前执行（上游 `happensBefore`）：`a` 是 `b` 的祖先时不算
-fn happens_before(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
+fn happens_before(ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
     let mut a = a;
     loop {
         if ssa.op(b).ancestors().any(|p| p == a) {

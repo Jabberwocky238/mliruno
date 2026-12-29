@@ -3,11 +3,11 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Context, ShapedKind, Ty};
+use mlircontext::{Context, ShapedKind, Ty, AttrTrait};
 
 use super::type_constraint::{AnyType, TypeConstraint};
 use super::shaped::container;
-use crate::Body;
+use crate::dialects::sparse_tensor::SparseEncoding;
 
 /// `TensorOf<[T]>`：有秩或无秩的 tensor
 pub struct TensorOf<T>(PhantomData<T>);
@@ -113,7 +113,7 @@ pub struct AnySparseTensor;
 
 impl TypeConstraint for AnySparseTensor {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        container::<AnyType>(ctx, ty, ShapedKind::Tensor, |s| s.shape.is_some() && s.extras.first().is_some_and(|&a| Body::name(ctx, a) == Some("sparse_tensor.encoding")))
+        container::<AnyType>(ctx, ty, ShapedKind::Tensor, |s| s.shape.is_some() && s.extras.first().is_some_and(|&a| SparseEncoding::of(a, ctx).is_some()))
     }
 
     fn summary() -> String {

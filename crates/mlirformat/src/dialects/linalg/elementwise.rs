@@ -13,39 +13,25 @@ use mlircontext::{Attr, Context};
 pub struct Elementwise {
     pub inputs: Vec<ValueId>,
     pub outputs: Vec<ValueId>,
-    pub kind: Attr,
+    pub kind: ElementwiseKind,
     pub indexing_maps: Option<Attr>,
     pub region: RegionId,
     pub result_tensors: Vec<Ty>,
 }
 
-/// 一元的 kind（MLIR 的 `UnaryFn`）
-const UNARY: [&str; 25] = [
-    "exp", "log", "abs", "ceil", "floor", "negf", "reciprocal", "round", "sqrt", "rsqrt", "square", "tanh", "erf", "sin", "cos", "tan", "acos", "acosh", "asin", "asinh", "atan", "atanh", "log10", "log1p", "log2",
-];
-
-/// 二元的 kind（MLIR 的 `BinaryFn`）
-const BINARY: [&str; 10] = ["add", "sub", "mul", "div", "div_unsigned", "max_signed", "min_signed", "max_unsigned", "min_unsigned", "powf"];
-
-impl Elementwise {
-    /// `#linalg.elementwise_kind<exp>` 里的名字
-    fn kind_name(ctx: &Context, kind: Attr) -> Option<&str> {
-        Body::of(ctx, kind, "linalg.elementwise_kind")?.strip_prefix('<')?.strip_suffix('>')
-    }
-
-    /// kind 的元数（不认识为 `None`）
-    fn arity(name: &str) -> Option<usize> {
-        if UNARY.contains(&name) {
-            Some(1)
-        } else if BINARY.contains(&name) {
-            Some(2)
-        } else if name == "select" {
-            Some(3)
-        } else {
-            None
+impl ElementwiseKind {
+    /// 元数（除输出外的操作数个数）
+    fn arity(self) -> usize {
+        use ElementwiseKind::{add, div, div_unsigned, max_signed, max_unsigned, min_signed, min_unsigned, mul, powf, select, sub};
+        match self {
+            add | sub | mul | div | div_unsigned | max_signed | min_signed | max_unsigned | min_unsigned | powf => 2,
+            select => 3,
+            _ => 1,
         }
     }
+}
 
+impl Elementwise {
     /// 缺省 maps：`n` 个操作数都取 `rank` 维的恒等
     fn default_maps(n: usize, rank: u32) -> Vec<AffineMap> {
         (0..n).map(|_| AffineMap::identity(rank)).collect()
@@ -59,8 +45,8 @@ impl<'a> IRParse<'a> for Elementwise {
         }
         p.expect("=")?;
         let kind = p.attr()?;
-        let Some(name) = Self::kind_name(p.ctx(), kind).map(String::from) else { return p.err("expected ElementwiseKind attribute") };
-        let Some(arity) = Self::arity(&name) else { return p.err(format!("unknown elementwise kind `{name}`")) };
+        let Some(kind) = ElementwiseKind::of(kind, p.ctx()) else { return p.err("expected ElementwiseKind attribute") };
+        let arity = kind.arity();
         let n = parse_named(p, ssa)?;
         let types = n.operand_types();
         if types.len() != arity + 1 {
@@ -73,11 +59,11 @@ impl<'a> IRParse<'a> for Elementwise {
         let v = match arity {
             1 => {
                 let x = b.arg(0);
-                b.unary(p, ssa, &name, x)
+                b.unary(p, ssa, kind, x)
             }
             2 => {
                 let (l, r) = (b.arg(0), b.arg(1));
-                b.binary(p, ssa, &name, l, r)
+                b.binary(p, ssa, kind, l, r)
             }
             _ => {
                 let (c, t, f) = (b.arg(0), b.arg(1), b.arg(2));
@@ -95,7 +81,7 @@ impl IRPrint for Elementwise {
         let n = self.inputs.len() + self.outputs.len();
         let rank = self.outputs.last().and_then(|&v| Shaped::dims_of(ssa.value(v).ty(), ctx)).map_or(0, |d| d.len() as u32);
         let maps = self.indexing_maps.filter(|&m| !is_default_maps(ctx, m, &Self::default_maps(n, rank)));
-        format!(" kind={}{}", Printer::attr_text(ctx, self.kind), print_named(p, ssa, maps, &[], &self.attrs, &self.inputs, &self.outputs, &self.result_tensors))
+        format!(" kind={}{}", Printer::attr_text(ctx, self.kind.attr(ctx)), print_named(p, ssa, maps, &[], &self.attrs, &self.inputs, &self.outputs, &self.result_tensors))
     }
 }
 

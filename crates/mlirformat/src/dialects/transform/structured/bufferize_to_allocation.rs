@@ -16,8 +16,8 @@ pub struct BufferizeToAllocationOp {
     pub alloc_op: Option<Attr>,
     pub bufferize_destination_only: bool,
     pub emit_dealloc: bool,
-    #[dtype(is = "!transform.any_value")]
+    #[dtype(is = AnyValueType)]
     pub allocated_buffer: Ty,
-    #[dtype(is = "!transform.any_op")]
+    #[dtype(is = AnyOpType)]
     pub new_ops: Ty,
 }

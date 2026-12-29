@@ -10,7 +10,25 @@ use mlircontext::{Context, Op, RegionId, StaticSingleAssignment, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-#[mlir::dialect("transform")]
+mod types;
+pub use types::{AffineMapParamType, AnyOpType, AnyParamType, AnyValueType, NormalizedOpType, OperationType, ParamOperand, ParamType, TypeParamType};
+
+#[mlir::dialect(
+    "transform",
+    types(
+        AffineMapParamType,
+        AnyOpType,
+        AnyParamType,
+        AnyValueType,
+        NormalizedOpType,
+        OperationType,
+        ParamType,
+        TypeParamType
+    ),
+    attrs(
+        ParamOperand
+    )
+)]
 pub struct TransformDialect;
 
 impl TransformDialect {

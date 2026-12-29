@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::affine;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::{IndexBuilder, LoopInvariantCodeMotion};
 use crate::{Rewriter, Rule};
@@ -49,7 +49,7 @@ impl<'a> Rule<'a> for LowerLinearize {
 }
 
 /// 上游 `numEnclosingInvariantLoops`：从 `user` 往外，`v` 定义在循环外的连续循环层数
-fn invariant_loops(ssa: &SsaCfg<'_>, user: OpId, v: ValueId) -> usize {
+fn invariant_loops(ssa: &StaticSingleAssignment<'_>, user: OpId, v: ValueId) -> usize {
     // `v` 所在位置的祖先 op
     let owner = ssa.value(v).block().and_then(|b| ssa.block(b).parent_op());
     let inside = |l: OpId| owner.is_some_and(|o| o == l || ssa.op(o).ancestors().any(|a| a == l));

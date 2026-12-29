@@ -13,10 +13,10 @@ pub struct ConvertF32x2ToF8x2Op {
     pub a: ValueId,
     #[dtype(is = f32)]
     pub b: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rnd: Option<Attr>,
-    #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attr>,
+    #[attr(default = "none")]
+    pub rnd: Option<FPRoundingMode>,
+    #[attr(default = "none")]
+    pub sat: Option<SaturationMode>,
     #[attr(default = "false")]
     pub relu: Option<Attr>,
     #[name = "dstTy"]

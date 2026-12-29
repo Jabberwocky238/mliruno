@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Tcgen05 copy operation
 #[mlir::op(
     "nvvm.tcgen05.cp",
@@ -9,15 +7,13 @@ use mlircontext::Attr;
     traits(LLVM_PointerInAddressSpace<6>(taddr), I64(smem_desc), Tcgen05Cp(shape, multicast))
 )]
 pub struct Tcgen05CpOp {
-    #[attr(dialect = "nvvm.tcgen05_cp_shape")]
-    pub shape: Attr,
-    #[attr(dialect = "nvvm.cta_group", default = "<CTA_1>")]
-    pub group: Option<Attr>,
-    #[attr(dialect = "nvvm.tcgen05_cp_multicast", default = "<NONE>")]
-    pub multicast: Option<Attr>,
+    pub shape: Tcgen05CpShape,
+    #[attr(default = "cta_1")]
+    pub group: Option<CTAGroupKind>,
+    #[attr(default = "none")]
+    pub multicast: Option<Tcgen05CpMulticast>,
     #[name = "srcFormat"]
-    #[attr(dialect = "nvvm.tcgen05_cp_src_fmt")]
-    pub src_format: Option<Attr>,
+    pub src_format: Option<Tcgen05CpSrcFormat>,
     pub taddr: ValueId,
     #[dtype(is = i64)]
     pub smem_desc: ValueId,

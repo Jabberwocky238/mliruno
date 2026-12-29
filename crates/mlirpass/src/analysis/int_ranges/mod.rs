@@ -9,8 +9,9 @@ use alloc::borrow::Cow;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, IdMap, IdSet, OpId, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{IdMap, IdSet, OpId, ValueId};
+use mlirformat::ApInt;
+use StaticSingleAssignment;
 use mlirformat::dialects::scf;
 
 use crate::behaviors::{sge, slt, sgt, ugt, ult, Behaviors, BranchCx, ConstantIntRanges, IntRangeTable, Point, Successor};
@@ -27,12 +28,12 @@ pub struct IntRanges {
 impl IntRanges {
     /// 求 `root` 之下各值的范围（块按控制流走到即算活；给中端的 constraint-elim、indvars 用）
     #[allow(dead_code)]
-    pub(crate) fn analyze(ssa: &SsaCfg<'_>, root: OpId) -> Self {
+    pub(crate) fn analyze(ssa: &StaticSingleAssignment<'_>, root: OpId) -> Self {
         Self::solve(&Behaviors::upstream(), &IntRangeTable::upstream(), ssa, root, None)
     }
 
     /// 同 [`analyze`](Self::analyze)，块只在 `live` 里（可达性另算好时）才算活
-    pub fn solve(b: &Behaviors, t: &IntRangeTable, ssa: &SsaCfg<'_>, root: OpId, live: Option<&IdSet<mlircontext::BlockId>>) -> Self {
+    pub fn solve(b: &Behaviors, t: &IntRangeTable, ssa: &StaticSingleAssignment<'_>, root: OpId, live: Option<&IdSet<mlircontext::BlockId>>) -> Self {
         let mut s = Solver { b, t, ssa, filter: live, lat: IdMap::default(), live: IdSet::default(), work: VecDeque::new(), queued: IdSet::default() };
         s.run(root);
         Self { map: s.lat.into_iter().map(|(v, l)| (v, l.r)).collect() }
@@ -84,7 +85,7 @@ struct Lat {
 struct Solver<'s, 'a> {
     b: &'s Behaviors,
     t: &'s IntRangeTable,
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'_>,
     filter: Option<&'s IdSet<mlircontext::BlockId>>,
     lat: IdMap<ValueId, Lat>,
     live: IdSet<mlircontext::BlockId>,
@@ -152,7 +153,7 @@ impl Solver<'_, '_> {
                     // 收紧开着时只在环的汇合处加宽（块参数、带 region 的 op 的结果）：每个环都经过它们，op 结果跟着输入变，照样收敛
                     let joint = !self.t.narrows_edges()
                         || match ssa.value(v).def() {
-                            mlirformat::Def::Result(d, _) => !ssa.op(d).regions().is_empty(),
+                            mlircontext::Def::Result(d, _) => !ssa.op(d).regions().is_empty(),
                             _ => true,
                         };
                     l.r = if l.changes < WIDENING_BUDGET || !joint {
@@ -265,7 +266,7 @@ impl Solver<'_, '_> {
     fn edge(&self, o: OpId, truth: bool) -> Vec<(ValueId, ConstantIntRanges)> {
         let ssa = self.ssa;
         let Some(c) = self.b.branch().condition(ssa, o) else { return Vec::new() };
-        let mlirformat::Def::Result(cmp, _) = ssa.value(c).def() else { return Vec::new() };
+        let mlircontext::Def::Result(cmp, _) = ssa.value(c).def() else { return Vec::new() };
         let operands = ssa.op(cmp).operands().to_vec();
         let args: Vec<Option<ConstantIntRanges>> = operands.iter().map(|&v| self.get(v)).collect();
         let Some(cs) = self.t.narrow(ssa, cmp, &args, truth) else { return Vec::new() };
@@ -291,7 +292,7 @@ impl Solver<'_, '_> {
 
     fn visit_region_op(&mut self, o: OpId) {
         let ssa = self.ssa;
-        let none = |_: ValueId| -> Option<Cow<'_, mlircontext::Attribute<'_>>> { None };
+        let none = |_: ValueId| -> Option<Cow<'_, Attr>> { None };
         match self.b.region().successors(&BranchCx::new(ssa, &none, true), o, Point::Parent) {
             Some(succs) => {
                 for to in succs {
@@ -312,7 +313,7 @@ impl Solver<'_, '_> {
 
     fn visit_terminator(&mut self, parent: OpId, t: OpId) {
         let ssa = self.ssa;
-        let none = |_: ValueId| -> Option<Cow<'_, mlircontext::Attribute<'_>>> { None };
+        let none = |_: ValueId| -> Option<Cow<'_, Attr>> { None };
         let Some(succs) = self.b.region().successors(&BranchCx::new(ssa, &none, true), parent, Point::Terminator(t)) else { return };
         for to in succs {
             self.flow(parent, Point::Terminator(t), to);
@@ -426,7 +427,7 @@ mod tests {
 }
 "#;
         let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        let root = ssa.block(ssa.top()).ops().next().unwrap();
+        let root = ssa.block(ssa.cfg().top()).ops().next().unwrap();
         let func = ssa.op(root).preorder().find(|&o| !ssa.op(o).regions().is_empty() && o != root).unwrap();
         let body = ssa.op(func).regions()[0];
         let header = ssa.region(body).blocks()[1];

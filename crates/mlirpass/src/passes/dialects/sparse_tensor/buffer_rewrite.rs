@@ -10,10 +10,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, Const, OpId, Scalar, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const, Scalar};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::{linalg, memref, scf, sparse_tensor};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::ViewTypes;
 use crate::Canonicalize;
@@ -45,28 +46,28 @@ impl Pass for SparseBufferRewrite {
         "sparse-buffer-rewrite"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
     let c = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
     rw.ssa().op(c).result(0)
 }
 
-fn zero(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, at: At) -> ValueId {
+fn zero(rw: &mut Rewriter<'_, '_>, ty: Ty, at: At) -> ValueId {
     let s = match ty {
-        Type::Float(k) => Scalar::Float(mlircontext::ApFloat::from_f64(*k, 0.0).expect("能表示 0")),
+        TypeData::Float(k) => Scalar::Float(mlirformat::ApFloat::from_f64(*k, 0.0).expect("能表示 0")),
         t => Scalar::Int(ApInt::new(t.int_width().map_or(64, |(w, _)| w), 0)),
     };
-    let h_result = rw.ssa().interners().legacy_ty(&ty);
+    let h_result = rw.ssa().cfg().interners().legacy_ty(&ty);
     let c = rw.create_at(&arith::Constant { value: Attribute::from(Const::scalar(s, ty.clone())), result: h_result, ..Default::default() }, at);
     rw.ssa().op(c).result(0)
 }
 
-fn value_at(rw: &mut Rewriter<'_, '_>, t: &impl for<'b> mlircontext::Op<'b>, at: At) -> ValueId {
+fn value_at(rw: &mut Rewriter<'_, '_>, t: &impl for<'b> mlircontext::Op, at: At) -> ValueId {
     let o = rw.create_at(t, at);
     rw.ssa().op(o).result(0)
 }
@@ -86,7 +87,7 @@ fn subview(rw: &mut Rewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: Va
         static_offsets: dynamic.clone(),
         static_sizes: dynamic.clone(),
         static_strides: dynamic,
-        result: rw.ssa().interners().legacy_ty(&result),
+        result: rw.ssa().cfg().interners().legacy_ty(&result),
         ..Default::default()
     };
     Some(value_at(rw, &v, at))
@@ -115,12 +116,12 @@ impl<'a> Rule<'a> for PushBack {
         let new_size = value_at(rw, &arith::AddI { lhs: r.cur_size, rhs: n, result: Ty::INDEX, ..Default::default() }, at);
         let n_is_one = rw.ssa().value(n).defining::<arith::Constant>().and_then(|c| Const::try_from(&c.value).ok()).and_then(|k| k.scalar_i64()) == Some(1);
         let elem = rw.ssa().value(r.value).ty().owned();
-        let Type::Shaped(s) = Type::tensor(&[i64::MIN], elem.clone()) else { return false };
-        let buffer_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*s }));
+        let TypeData::Shaped(s) = Type::tensor(&[i64::MIN], elem.clone()) else { return false };
+        let buffer_ty = TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*s }));
         if !r.inbounds {
             let cond = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: capacity, result: Ty::I1, ..Default::default() }, at);
             let c2 = index(rw, 2, at);
-            let results_ty: Vec<Ty> = vec![rw.ssa().interners().legacy_ty(&buffer_ty)];
+            let results_ty: Vec<Ty> = vec![rw.ssa().cfg().interners().legacy_ty(&buffer_ty)];
             let if_op = rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
             let then_b = rw.add_block(rw.ssa().op(if_op).region(0));
             let else_b = rw.add_block(rw.ssa().op(if_op).region(1));
@@ -141,7 +142,7 @@ impl<'a> Rule<'a> for PushBack {
                 rw.create_at(&scf::YieldOp { results: vec![a], ..Default::default() }, At::End(after));
                 rw.ssa().op(w).result(0)
             };
-            let new_buffer = value_at(rw, &memref::ReallocOp { source: buffer, dynamic_result_size: vec![cap], result: rw.ssa().interners().legacy_ty(&buffer_ty), ..Default::default() }, then_at);
+            let new_buffer = value_at(rw, &memref::ReallocOp { source: buffer, dynamic_result_size: vec![cap], result: rw.ssa().cfg().interners().legacy_ty(&buffer_ty), ..Default::default() }, then_at);
             if self.init {
                 let fill_size = value_at(rw, &arith::SubI { lhs: cap, rhs: new_size, result: Ty::INDEX, ..Default::default() }, then_at);
                 let z = zero(rw, &elem, then_at);

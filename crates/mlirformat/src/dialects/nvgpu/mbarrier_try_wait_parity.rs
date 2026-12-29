@@ -7,7 +7,7 @@ use super::*;
     traits(AnyTypeOf<NVGPU_MBarrierGroup>(barriers), I1(phase_parity), Index(ticks), Index(mbar_id))
 )]
 pub struct MBarrierTryWaitParityOp {
-    #[dtype(stripped = "!nvgpu.mbarrier.group")]
+    #[dtype(stripped = MBarrierGroupType)]
     pub barriers: ValueId,
     #[name = "phaseParity"]
     #[dtype(is = i1)]

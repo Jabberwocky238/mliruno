@@ -4,9 +4,11 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, BlockId, IdMap, IdSet, OpId, RegionId, ValueId};
+use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, ValueId};
+use mlirformat::ApInt;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{ConstQuery, Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
+use mlirformat::ConstQuery;
 
 use super::{block_in, edge_operands, loops, Cfg};
 use crate::BranchTable;
@@ -93,7 +95,7 @@ const DEPTH: u32 = 8;
 const GROWTH_DEPTH: u32 = 6;
 
 pub(crate) struct InductionRanges<'s, 'a> {
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'_>,
     cfg: &'s Cfg,
     region: RegionId,
     branches: &'s BranchTable,
@@ -113,7 +115,7 @@ pub(crate) struct InductionRanges<'s, 'a> {
 }
 
 impl<'s, 'a> InductionRanges<'s, 'a> {
-    pub(crate) fn new(ssa: &'s SsaCfg<'a>, cfg: &'s Cfg, region: RegionId, branches: &'s BranchTable) -> Self {
+    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'_>, cfg: &'s Cfg, region: RegionId, branches: &'s BranchTable) -> Self {
         let edge = (0..cfg.blocks.len())
             .map(|d| {
                 let [p] = cfg.preds[d].as_slice() else { return None };

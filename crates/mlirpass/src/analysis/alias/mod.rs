@@ -20,9 +20,11 @@ use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
 use crate::layout::{gep_offset_of, size_of, LlvmLayout, PtrWidth, P32, P64};
-use mlircontext::{ApInt, Attribute, BlockId, IdSet, OpId, RegionId, Str, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, IdSet, OpId, RegionId, Sym, ValueId};
+use mlirformat::ApInt;
 use mlirformat::dialects::llvm;
-use mlirformat::{Access, AccessResource, AccessSize, Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
+use mlirformat::{Access, AccessResource, AccessSize};
 
 /// 沿地址算术往上找基址的步数上限：走不到的块里可以有首尾相接的 `getelementptr` 环（那里不要求支配），不设上限会死循环
 const MAX_CHAIN: usize = 64;
@@ -52,7 +54,7 @@ enum Base {
     /// `alloca` 的结果
     Alloca(ValueId),
     /// 全局量（`addressof` 的符号名）
-    Global(Str<'static>),
+    Global(Sym),
     /// 函数参数（入口块的参数）
     Arg(ValueId),
     /// 别的值（读出来的指针、块参数等）
@@ -130,7 +132,7 @@ struct Captures {
 
 impl<P: PtrWidth> FuncAlias<P> {
     /// 函数 `func` 的第 `region` 个 region（通常是函数体）；指针宽 `P::BITS` 位
-    pub(crate) fn new(ssa: &SsaCfg<'_>, func: OpId, r: RegionId) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, func: OpId, r: RegionId) -> Self {
         let args: Vec<ValueId> = ssa.region(r).blocks().first().map_or_else(Vec::new, |&b| ssa.block(b).args().to_vec());
         let mut escaped = IdSet::default();
         let mut passed = IdSet::default();
@@ -147,7 +149,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                     }
                 }
                 let elem = match elem {
-                    Attribute::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
+                    AttrData::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
                     _ => None,
                 };
                 if let (Some(e), Some(n)) = (elem, llvm::AllocaOp::array_size_of(ssa, o).and_then(|n| ssa.const_int(n)).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {
@@ -183,7 +185,7 @@ impl<P: PtrWidth> FuncAlias<P> {
     /// 捕获点走得到，或同一块里有捕获点在它前面（或就是它）。没记捕获点（开关关着、捕获点不在函数体块里）时一律算已捕获。
     /// 同 LLVM 的 EarliestEscapeInfo：没被捕获之前，不由它派生的指针都指不到它——要指到它，先得有把它的地址存走 / 转整数 /
     /// 经 select、块参数传出去的 op，那个 op 支配那个指针的定义，也就在 `at` 之前或走得到 `at` 的块里
-    fn captured_at(&self, ssa: &SsaCfg<'_>, a: ValueId, at: OpId) -> bool {
+    fn captured_at(&self, ssa: &StaticSingleAssignment<'_>, a: ValueId, at: OpId) -> bool {
         let Some(c) = self.caps.iter().find(|c| c.alloca == a) else { return true };
         let Some((b, at)) = body_pos(ssa, &self.body, at) else { return true };
         c.after.contains(&b) || c.ops.iter().any(|&(cb, o)| cb == b && (o == at || ssa.op(o).is_before(at)))
@@ -196,7 +198,7 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// 位置 `l` 指向的对象都是到 op `at` 时还没被捕获的 `alloca`（没逃逸的也算）：`at` 经不由它们派生的指针、或访存不明时
     /// 都碰不到 `l`（没记捕获点时为假）
-    fn uncaptured_at(&self, ssa: &SsaCfg<'_>, l: &MemLoc, at: OpId) -> bool {
+    fn uncaptured_at(&self, ssa: &StaticSingleAssignment<'_>, l: &MemLoc, at: OpId) -> bool {
         !self.caps.is_empty()
             && l.objects().iter().all(|b| match b {
                 Base::Alloca(a) => !self.escaped.contains(a) || !self.captured_at(ssa, *a, at),
@@ -206,7 +208,7 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// op `at` 的写 `w`（位置 `lw`，没给就现算）改不到位置 `l`：`l` 的对象都是到 `at` 时还没被捕获的 `alloca`，且 `w` 的地址
     /// 不由它们派生（没记捕获点时为假）
-    pub(crate) fn uncaptured_write(&self, ssa: &SsaCfg<'_>, w: &Access, lw: Option<&MemLoc>, at: OpId, l: &MemLoc) -> bool {
+    pub(crate) fn uncaptured_write(&self, ssa: &StaticSingleAssignment<'_>, w: &Access, lw: Option<&MemLoc>, at: OpId, l: &MemLoc) -> bool {
         if !self.uncaptured_at(ssa, l, at) {
             return false;
         }
@@ -228,7 +230,7 @@ impl<P: PtrWidth> FuncAlias<P> {
     }
 
     /// 地址 `p` 处 `size` 字节的位置
-    fn loc_at(&self, ssa: &SsaCfg<'_>, mut p: ValueId, size: Option<u64>) -> MemLoc {
+    fn loc_at(&self, ssa: &StaticSingleAssignment<'_>, mut p: ValueId, size: Option<u64>) -> MemLoc {
         let mut off = Some(0i64);
         for _ in 0..MAX_CHAIN {
             // getelementptr 按字段直接读（不转整个结构体）
@@ -253,14 +255,14 @@ impl<P: PtrWidth> FuncAlias<P> {
     }
 
     /// 值 `p` 作为基对象的种类
-    fn classify(&self, ssa: &SsaCfg<'_>, p: ValueId) -> Base {
+    fn classify(&self, ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Base {
         if let Some(b) = machine::root(ssa, p) {
             b
         } else if ssa.value(p).defining::<llvm::AllocaOp>().is_some() {
             Base::Alloca(p)
         } else if let Some(a) = ssa.value(p).defining::<llvm::AddressOfOp>() {
             match &a.global_name {
-                Attribute::SymbolRef(path) => Base::Global(Str::from(path.iter().map(|s| s.trim_matches('"')).collect::<Vec<_>>().join("::"))),
+                AttrData::SymbolRef(path) => Base::Global(Str::from(path.iter().map(|s| s.trim_matches('"')).collect::<Vec<_>>().join("::"))),
                 _ => Base::Other(p),
             }
         } else if matches!(ssa.value(p).def(), Def::Arg(..)) && self.args.contains(&p) {
@@ -277,7 +279,7 @@ impl<P: PtrWidth> FuncAlias<P> {
     }
 
     /// 一处访存的位置
-    pub(crate) fn loc(&self, ssa: &SsaCfg<'_>, a: &Access) -> MemLoc {
+    pub(crate) fn loc(&self, ssa: &StaticSingleAssignment<'_>, a: &Access) -> MemLoc {
         let size = match &a.size {
             AccessSize::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
             AccessSize::Bytes(v) => ssa.const_int(*v).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok()),
@@ -328,17 +330,17 @@ impl<P: PtrWidth> FuncAlias<P> {
     }
 
     /// 两处访存的关系（含别名域）
-    pub(crate) fn alias(&self, ssa: &SsaCfg<'_>, a: &Access, b: &Access) -> AliasResult {
+    pub(crate) fn alias(&self, ssa: &StaticSingleAssignment<'_>, a: &Access, b: &Access) -> AliasResult {
         self.alias_at(ssa, a, None, b)
     }
 
     /// 同 [`Self::alias`]，`a` 的位置 `la` 已经算好（[`Self::loc`]）时不再重算：GVN 一次写对每个已知值各问一次
-    pub(crate) fn alias_at(&self, ssa: &SsaCfg<'_>, a: &Access, la: Option<&MemLoc>, b: &Access) -> AliasResult {
+    pub(crate) fn alias_at(&self, ssa: &StaticSingleAssignment<'_>, a: &Access, la: Option<&MemLoc>, b: &Access) -> AliasResult {
         self.alias_with(ssa, a, la, b, None)
     }
 
     /// 同 [`Self::alias_at`]，`b` 的位置 `lb` 也可以先算好（同一个访问对一串写逐个问时只算一次，见 [`Self::untouched`]）
-    pub(crate) fn alias_with(&self, ssa: &SsaCfg<'_>, a: &Access, la: Option<&MemLoc>, b: &Access, lb: Option<&MemLoc>) -> AliasResult {
+    pub(crate) fn alias_with(&self, ssa: &StaticSingleAssignment<'_>, a: &Access, la: Option<&MemLoc>, b: &Access, lb: Option<&MemLoc>) -> AliasResult {
         // 易变状态只与易变状态冲突
         if (a.resource == AccessResource::Volatile) != (b.resource == AccessResource::Volatile) {
             return AliasResult::No;
@@ -364,7 +366,7 @@ impl<P: PtrWidth> FuncAlias<P> {
     /// 不重叠——两个参数总是从同一条边同时取值（同 LLVM BasicAA 的 `aliasPHI` 对同块两个 phi 逐个前驱比较；只看
     /// 一层，送进来的值不再往上追块参数）。sort 分区循环里的 `gap` / `right` 两个游标：进循环时是 v+8 / v+16，回边上
     /// 是 right+8 / right+16，每圈 right 处的读不会被 gap 处的写改到
-    fn block_args_disjoint(&self, ssa: &SsaCfg<'_>, a: &MemLoc, b: &MemLoc) -> bool {
+    fn block_args_disjoint(&self, ssa: &StaticSingleAssignment<'_>, a: &MemLoc, b: &MemLoc) -> bool {
         let (Base::Other(x), Base::Other(y), Some(ox), Some(oy)) = (&a.base, &b.base, a.off, b.off) else { return false };
         let (Def::Arg(bx, ix), Def::Arg(by, iy)) = (ssa.value(*x).def(), ssa.value(*y).def()) else { return false };
         if bx != by || ix == iy {
@@ -399,7 +401,7 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// 访存不明的 op `o` 可能改到位置 `l`：同 [`Self::unknown_clobbers`]，另外只传给了不被捕获的参数的 `alloca`
     /// 只有 `o` 自己拿到了它（操作数里有由它派生的地址）时才改得到
-    pub(crate) fn op_clobbers(&self, ssa: &SsaCfg<'_>, o: OpId, l: &MemLoc) -> bool {
+    pub(crate) fn op_clobbers(&self, ssa: &StaticSingleAssignment<'_>, o: OpId, l: &MemLoc) -> bool {
         if l.is_private(self) {
             return false;
         }
@@ -416,8 +418,8 @@ impl<P: PtrWidth> FuncAlias<P> {
 }
 
 /// 被调者是分配函数（同 LLVM MemoryBuiltins 认的 `__rust_alloc` 等）：返回的是新对象
-fn is_allocator(callee: &Option<Attribute<'_>>) -> bool {
-    let Some(Attribute::SymbolRef(path)) = callee else { return false };
+fn is_allocator(callee: &Option<Attr>) -> bool {
+    let Some(AttrData::SymbolRef(path)) = callee else { return false };
     let Some(name) = path.last() else { return false };
     let name = name.trim_matches('"');
     ["___rust_alloc", "___rust_alloc_zeroed"].iter().any(|s| name.ends_with(s)) || matches!(name, "malloc" | "calloc" | "__rust_alloc" | "__rust_alloc_zeroed")
@@ -425,19 +427,19 @@ fn is_allocator(callee: &Option<Attribute<'_>>) -> bool {
 
 /// `a` 所属的域全在 `b` 的不重叠域里
 fn scoped_no_alias(a: &Access, b: &Access) -> bool {
-    let (Some(Attribute::Array(sc)), Some(Attribute::Array(na))) = (&a.alias_scopes, &b.noalias_scopes) else { return false };
+    let (Some(AttrData::Array(sc)), Some(AttrData::Array(na))) = (&a.alias_scopes, &b.noalias_scopes) else { return false };
     !sc.is_empty() && sc.iter().all(|s| na.contains(s))
 }
 
 /// 指针 `a`（或由它派生的地址）除了作读写的地址、`getelementptr` 的基址以外还有别的用处：地址逃逸了
-fn escapes(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
+fn escapes(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
     uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
 }
 
 /// 逃逸了的 `alloca` `a` 的逃逸用处都是调用的实参，且调用点上对应的参数标了 `llvm.nocapture`。
 /// `through_args`（LOADPTR 开着时）：作分支操作数传进块参数也不算逃逸，接着看那个块参数的用处（同 LLVM 判捕获时
 /// 穿过 phi）。kern::map：HashMap::entry 的 Vacant 路把 map 经块参数传给 insert（items / growth_left 的读写）
-fn only_passed(ssa: &SsaCfg<'_>, a: ValueId, through_args: bool) -> bool {
+fn only_passed(ssa: &StaticSingleAssignment<'_>, a: ValueId, through_args: bool) -> bool {
     let mut work = vec![a];
     let mut seen: IdSet<ValueId> = IdSet::default();
     while let Some(p) = work.pop() {
@@ -481,7 +483,7 @@ fn only_passed(ssa: &SsaCfg<'_>, a: ValueId, through_args: bool) -> bool {
 }
 
 /// op `o` 所在的函数体块，以及它在那个块里的祖先（就是它自己或包着它的 op）
-fn body_pos(ssa: &SsaCfg<'_>, body: &IdSet<BlockId>, o: OpId) -> Option<(BlockId, OpId)> {
+fn body_pos(ssa: &StaticSingleAssignment<'_>, body: &IdSet<BlockId>, o: OpId) -> Option<(BlockId, OpId)> {
     let mut cur = o;
     for _ in 0..64 {
         let b = ssa.op(cur).parent_block()?;
@@ -496,7 +498,7 @@ fn body_pos(ssa: &SsaCfg<'_>, body: &IdSet<BlockId>, o: OpId) -> Option<(BlockId
 /// 逃逸了的 `alloca` `a` 的捕获点：[`escapes`] 认作逃逸的用处里真会把地址传出去的——`lifetime.start` / `end`、
 /// 返回值没人用的复制 / 填充不传地址（同 LLVM 把它们的指针参数当 nocapture），不算；有捕获点不在函数体块里时不记（当作
 /// 处处已捕获）。regex_lite epsilon_closure：循环头里的 `lifetime.start` 不能算捕获，真正的捕获只在拼 panic 参数的冷块
-fn captures(ssa: &SsaCfg<'_>, body: &IdSet<BlockId>, a: ValueId) -> Option<Captures> {
+fn captures(ssa: &StaticSingleAssignment<'_>, body: &IdSet<BlockId>, a: ValueId) -> Option<Captures> {
     let mut ops = Vec::new();
     for u in uses_of(ssa, a, &LlvmLayout::<P64>::new()) {
         if matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. }) {
@@ -518,12 +520,12 @@ fn captures(ssa: &SsaCfg<'_>, body: &IdSet<BlockId>, a: ValueId) -> Option<Captu
 }
 
 /// 块 `b` 的后继
-fn block_succs(ssa: &SsaCfg<'_>, b: BlockId) -> Vec<BlockId> {
+fn block_succs(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Vec<BlockId> {
     ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().to_vec())
 }
 
 /// 地址 `v` 沿 gep 基址（及机器层派生地址）往上落到 `roots` 里的某个上；走不完（超过上限）时算是
-fn derived_from(ssa: &SsaCfg<'_>, mut v: ValueId, roots: &[ValueId]) -> bool {
+fn derived_from(ssa: &StaticSingleAssignment<'_>, mut v: ValueId, roots: &[ValueId]) -> bool {
     for _ in 0..4096 {
         if roots.contains(&v) {
             return true;
@@ -540,24 +542,24 @@ fn derived_from(ssa: &SsaCfg<'_>, mut v: ValueId, roots: &[ValueId]) -> bool {
 }
 
 /// 第 `i` 个参数有属性 `name`
-pub(crate) fn arg_has(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
-    let Some(Attribute::Array(all)) = attrs else { return false };
-    let Some(Attribute::Dict(d)) = all.get(i) else { return false };
+pub(crate) fn arg_has(attrs: Option<Attr>, i: usize, name: &str) -> bool {
+    let Some(AttrData::Array(all)) = attrs else { return false };
+    let Some(AttrData::Dict(d)) = all.get(i) else { return false };
     d.iter().any(|n| &*n.name == name)
 }
 
 /// 第 `i` 个参数的整数属性 `name`
-fn arg_int(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> Option<u64> {
-    let Some(Attribute::Array(all)) = attrs else { return None };
-    let Some(Attribute::Dict(d)) = all.get(i) else { return None };
+fn arg_int(attrs: Option<Attr>, i: usize, name: &str) -> Option<u64> {
+    let Some(AttrData::Array(all)) = attrs else { return None };
+    let Some(AttrData::Dict(d)) = all.get(i) else { return None };
     match d.iter().find(|n| &*n.name == name)?.value.as_ref()? {
-        a @ Attribute::Int { .. } => a.as_i64().and_then(|v| u64::try_from(v).ok()),
+        a @ AttrData::Int { .. } => a.as_i64().and_then(|v| u64::try_from(v).ok()),
         _ => None,
     }
 }
 
 /// 分支 `br` 经第 `succ` 个后继传过去的值（`llvm.br` / `llvm.cond_br`）
-fn branch_operands(ssa: &SsaCfg<'_>, br: OpId, succ: usize) -> Option<Vec<ValueId>> {
+fn branch_operands(ssa: &StaticSingleAssignment<'_>, br: OpId, succ: usize) -> Option<Vec<ValueId>> {
     if let Some(b) = ssa.op(br).get::<llvm::BrOp>() {
         return Some(b.dest_operands);
     }
@@ -567,7 +569,7 @@ fn branch_operands(ssa: &SsaCfg<'_>, br: OpId, succ: usize) -> Option<Vec<ValueI
 
 /// 指针背后的对象（上游 `getUnderlyingObjectSet`）：穿过 gep、select、块参数（取各前驱传来的值）；op 的结果是对象；
 /// 没有前驱的块参数（函数参数）走不下去，返回 `None`
-pub(crate) fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<ValueId>> {
+pub(crate) fn underlying_objects(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<Vec<ValueId>> {
     let mut out = Vec::new();
     let mut seen: IdSet<ValueId> = IdSet::default();
     let mut work = vec![p];
@@ -603,13 +605,13 @@ pub(crate) fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<Val
 }
 
 /// 常量下标的 `getelementptr` 的字节偏移；布局与指针宽度有关（类型里有指针）或溢出时为 `None`
-pub(crate) fn const_offset(ssa: &SsaCfg<'_>, gep: OpId) -> Option<i64> {
+pub(crate) fn const_offset(ssa: &StaticSingleAssignment<'_>, gep: OpId) -> Option<i64> {
     let a = gep_offset_of(ssa, gep, &LlvmLayout::<P32>::new())?;
     (gep_offset_of(ssa, gep, &LlvmLayout::<P64>::new())? == a).then_some(a)
 }
 
 /// 指针 `p` 拆成基址 + 常量字节偏移：越过 [`const_offset`] 算得出的 `getelementptr`，溢出时停下
-pub(crate) fn decompose(ssa: &SsaCfg<'_>, mut p: ValueId) -> (ValueId, i64) {
+pub(crate) fn decompose(ssa: &StaticSingleAssignment<'_>, mut p: ValueId) -> (ValueId, i64) {
     let mut off = 0i64;
     for _ in 0..MAX_CHAIN {
         // 按字段直接读（不转整个结构体）

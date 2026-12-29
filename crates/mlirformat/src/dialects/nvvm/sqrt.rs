@@ -10,8 +10,7 @@ use mlircontext::Attr;
 )]
 pub struct SqrtOp {
     pub src: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode")]
-    pub rnd: Attr,
+    pub rnd: FPRoundingMode,
     #[attr(default = "false")]
     pub ftz: Option<Attr>,
     pub res: Ty,

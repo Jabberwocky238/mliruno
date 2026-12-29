@@ -15,9 +15,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, IdMap, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, ConstQuery, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::ConstQuery;
 
 use crate::analysis::{slot_lifetimes, LiveSpan};
 use crate::layout::{is_llvm_ptr, LlvmLayout, PtrWidth, P64};
@@ -48,7 +49,7 @@ impl<P: PtrWidth> Pass for StackColoring<P> {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
         let layout = LlvmLayout::<P>::new();
         for f in funcs {
@@ -68,7 +69,7 @@ struct Slot {
     live: Vec<LiveSpan>,
 }
 
-fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
+fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &LlvmLayout<P>) {
     let Some(&region) = ssa.op(f).regions().first() else { return };
     let blocks: Vec<BlockId> = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
@@ -85,7 +86,7 @@ fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
     let mut index: IdMap<ValueId, usize> = IdMap::default();
     for o in ssa.block(entry).ops().collect::<Vec<_>>() {
         let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
-        let Attribute::Type(elem) = &a.elem_type else { continue };
+        let AttrData::Type(elem) = &a.elem_type else { continue };
         let (Some(n), Some((esize, ealign))) = (ssa.const_int(a.array_size), crate::layout::size_align(layout, elem)) else { continue };
         let Some(n) = n.as_i64().and_then(|n| u64::try_from(n).ok()) else { continue };
         let align = a.alignment.as_ref().and_then(Attribute::as_i64).map_or(ealign, |x| (x as u64).max(1));
@@ -166,7 +167,7 @@ fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
         let leader = g[0];
         let align = g.iter().map(|&i| slots[i].align).max().unwrap_or(1);
         if let Some(mut a) = ssa.op(slots[leader].alloca).get::<llvm::AllocaOp>() {
-            a.alignment = Some(Attribute::of_int(align as i128, Type::int(64)));
+            a.alignment = Some(Attribute::of_int(align as i128, Ty::I64));
             let _ = ssa.op_mut(slots[leader].alloca).update(&a);
         }
         // 组长（最大的）挪到组里最早的那个 alloca 处：成员可能在入口块里、组长定义之前就被用到，替换后不能先用后定义
@@ -196,7 +197,7 @@ fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
     erase_markers(ssa, &markers);
 }
 
-fn erase_markers(ssa: &mut SsaCfg<'_>, markers: &[OpId]) {
+fn erase_markers(ssa: &mut StaticSingleAssignment<'_>, markers: &[OpId]) {
     for &o in markers {
         if ssa.op(o).exists() {
             ssa.op_mut(o).erase();

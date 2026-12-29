@@ -12,9 +12,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, FloatKind, FunctionType, IntoStatic, NamedAttr, OpId, Str, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, TypeData, Sym, OpId, Ty, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, func, vector};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::{Build, Split};
 use crate::{Pass, PassCx, PassError};
@@ -79,9 +80,9 @@ impl Pass for MathToLibm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
-        let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
+        let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
             let mut need = Self::work(cx, ssa, root, skip);
             // 子任务（各函数，按出现先后）在前，本层的在后
             let mut all: Needed = kids.into_iter().flatten().collect();
@@ -98,7 +99,7 @@ impl Pass for MathToLibm {
 
 impl MathToLibm {
     /// 一个任务：`root` 内部（`skip` 的内部除外）的 math op 换成调用，交回用到的函数
-    fn work(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Needed {
+    fn work(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) -> Needed {
         let mut need = Needed::new();
         let ops = Split::ops_within(ssa, root, skip);
         let mut b = Build::new(ssa, cx.dialects());
@@ -113,14 +114,14 @@ impl MathToLibm {
             let at = At::Before(o);
             let v = match &ty {
                 // VecOpToScalarOp：逐元素拆开
-                Type::Shaped(sh) if VectorType::try_from(&ty).is_ok() => {
+                TypeData::Shaped(sh) if Shaped::vector(&ty).is_ok() => {
                     let Some(shape) = sh.shape.as_ref().and_then(|d| d.iter().map(|x| if let Dim::Static(n) = x { Some(*n) } else { None }).collect::<Option<Vec<i64>>>()) else { continue };
                     let elem = (*sh.elem).clone().into_static();
-                    if !matches!(elem, Type::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) {
+                    if !matches!(elem, TypeData::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) {
                         continue;
                     }
-                    let zero = Attribute::Builtin { name: Str::from("dense"), body: Str::from("<0.000000e+00>"), ty: Some(ty.clone()) };
-                    let h_result = b.ssa.interners().legacy_ty(&ty);
+                    let zero = AttrData::Builtin { name: Str::from("dense"), body: Str::from("<0.000000e+00>"), ty: Some(ty.clone()) };
+                    let h_result = b.ssa.cfg().interners().legacy_ty(&ty);
                     let mut acc = b.value(&arith::Constant { value: zero, result: h_result, ..Default::default() }, at);
                     let n: i64 = shape.iter().product();
                     for lin in 0..n {
@@ -133,10 +134,10 @@ impl MathToLibm {
                         let static_position = Attribute::dense_array(64, &pos[..]);
                         let scalars: Vec<ValueId> = operands
                             .iter()
-                            .map(|&v| b.value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: b.ssa.interners().legacy_ty(&elem), ..Default::default() }, at))
+                            .map(|&v| b.value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: b.ssa.cfg().interners().legacy_ty(&elem), ..Default::default() }, at))
                             .collect();
                         let Some(x) = scalar(&mut b, base, &elem, &scalars, at, &mut need) else { break };
-                        let h1 = b.ssa.interners().legacy_ty(&ty);
+                        let h1 = b.ssa.cfg().interners().legacy_ty(&ty);
                         acc = b.value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: h1, ..Default::default() }, at);
                     }
                     acc
@@ -152,7 +153,7 @@ impl MathToLibm {
     }
 
     /// 在模块（`root`）开头补上还没有的声明：按第一次用到的先后逐个插在开头（同 MLIR，结果是倒序）
-    fn declare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, needed: Needed) {
+    fn declare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, needed: Needed) {
         let Some(&r) = ssa.op(root).regions().first() else { return };
         let Some(&top) = ssa.region(r).blocks().first() else { return };
         let mut existing: Vec<String> = ssa.block(top).ops().filter_map(|o| ssa.op(o).get::<func::FuncOp>()).map(|f| f.sym_name).collect();
@@ -165,9 +166,9 @@ impl MathToLibm {
             b.op(
                 &func::FuncOp {
                     sym_name: name,
-                    function_type: Type::Function(alloc::boxed::Box::new(sig)),
+                    function_type: TypeData::Function(alloc::boxed::Box::new(sig)),
                     sym_visibility: Some(String::from("private")),
-                    attrs: alloc::vec![NamedAttr { name: Str::from("llvm.readnone"), value: Some(Attribute::Unit) }],
+                    attrs: alloc::vec![NamedAttr { name: Str::from("llvm.readnone"), value: Some(AttrData::Unit) }],
                     ..Default::default()
                 },
                 At::Start(top),
@@ -177,27 +178,27 @@ impl MathToLibm {
 }
 
 /// 标量调用（ScalarOpToLibmCall）；`f16` / `bf16` 先提升到 `f32`（PromoteOpToF32）；其他类型为 `None`
-fn scalar(b: &mut Build<'_, '_>, base: &str, ty: &Type<'static>, operands: &[ValueId], at: At, need: &mut Needed) -> Option<ValueId> {
+fn scalar(b: &mut Build<'_, '_>, base: &str, ty: Ty, operands: &[ValueId], at: At, need: &mut Needed) -> Option<ValueId> {
     match ty {
-        Type::Float(FloatKind::F64) => Some(call(b, String::from(base), ty, operands, at, need)),
-        Type::Float(FloatKind::F32) => Some(call(b, alloc::format!("{base}f"), ty, operands, at, need)),
-        Type::Float(FloatKind::F16 | FloatKind::BF16) => {
-            let f32 = Type::Float(FloatKind::F32);
-            let out_ty = b.ssa.interners().legacy_ty(&f32);
+        Ty::F64 => Some(call(b, String::from(base), ty, operands, at, need)),
+        Ty::F32 => Some(call(b, alloc::format!("{base}f"), ty, operands, at, need)),
+        TypeData::Float(FloatKind::F16 | FloatKind::BF16) => {
+            let f32 = Ty::F32;
+            let out_ty = b.ssa.cfg().interners().legacy_ty(&f32);
             let ext: Vec<ValueId> = operands.iter().map(|&v| b.value(&arith::ExtF { input: v, out: out_ty, ..Default::default() }, at)).collect();
             let r = call(b, alloc::format!("{base}f"), &f32, &ext, at, need);
-            Some(b.value(&arith::TruncF { input: r, out: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at))
+            Some(b.value(&arith::TruncF { input: r, out: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at))
         }
         _ => None,
     }
 }
 
-fn call(b: &mut Build<'_, '_>, name: String, ty: &Type<'static>, operands: &[ValueId], at: At, need: &mut Needed) -> ValueId {
+fn call(b: &mut Build<'_, '_>, name: String, ty: Ty, operands: &[ValueId], at: At, need: &mut Needed) -> ValueId {
     let c = b.op(
         &func::Call {
-            callee: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]),
+            callee: AttrData::SymbolRef(alloc::vec![Str::from(name.clone())]),
             operands: operands.to_vec(),
-            results: alloc::vec![b.ssa.interners().legacy_ty(&ty)],
+            results: alloc::vec![b.ssa.cfg().interners().legacy_ty(&ty)],
             ..Default::default()
         },
         at,

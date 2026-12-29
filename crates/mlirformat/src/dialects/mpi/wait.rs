@@ -7,8 +7,8 @@ use super::*;
     traits(AnyTypeOf<MPI_Request>(req), AnyTypeOf<MPI_Retval>(retval))
 )]
 pub struct WaitOp {
-    #[dtype(stripped = "!mpi.request")]
+    #[dtype(stripped = RequestType)]
     pub req: ValueId,
-    #[dtype(stripped = "!mpi.retval")]
+    #[dtype(stripped = RetvalType)]
     pub retval: Option<Ty>,
 }

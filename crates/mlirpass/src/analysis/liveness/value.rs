@@ -4,7 +4,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, ValueId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// 值活进、活出哪些块
 #[derive(Default)]
@@ -15,11 +15,11 @@ pub(crate) struct LiveBlocks {
 
 impl LiveBlocks {
     /// 从各用处沿前驱往回走到定义所在的块
-    pub(crate) fn of(ssa: &SsaCfg<'_>, v: ValueId) -> Self {
+    pub(crate) fn of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Self {
         let home = match ssa.value(v).def() {
-            mlirformat::Def::Result(o, _) => ssa.op(o).parent_block(),
-            mlirformat::Def::Arg(b, _) => Some(b),
-            mlirformat::Def::Forward => None,
+            mlircontext::Def::Result(o, _) => ssa.op(o).parent_block(),
+            mlircontext::Def::Arg(b, _) => Some(b),
+            mlircontext::Def::Forward => None,
         };
         let mut live = Self::default();
         let mut work: Vec<BlockId> = ssa.value(v).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();

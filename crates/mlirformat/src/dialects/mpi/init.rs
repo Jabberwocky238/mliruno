@@ -7,6 +7,6 @@ use super::*;
     traits(ReadsAny, WritesAny, AnyTypeOf<MPI_Retval>(retval))
 )]
 pub struct InitOp {
-    #[dtype(stripped = "!mpi.retval")]
+    #[dtype(stripped = RetvalType)]
     pub retval: Option<Ty>,
 }

@@ -69,7 +69,7 @@ impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MinNumF, X> {
     type Root = arith::MinNumF;
 
     fn rewrite(&self, r: &arith::MinNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h4 = rw.ssa().interners().legacy_type(r.result).clone();
+        let h4 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, &h4)
     }
 }
@@ -78,7 +78,7 @@ impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MaxNumF, X> {
     type Root = arith::MaxNumF;
 
     fn rewrite(&self, r: &arith::MaxNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h3 = rw.ssa().interners().legacy_type(r.result).clone();
+        let h3 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, &h3)
     }
 }
@@ -87,7 +87,7 @@ impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MinimumF, X> {
     type Root = arith::MinimumF;
 
     fn rewrite(&self, r: &arith::MinimumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = rw.ssa().interners().legacy_type(r.result).clone();
+        let h2 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, &h2)
     }
 }
@@ -96,7 +96,7 @@ impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MaximumF, X> {
     type Root = arith::MaximumF;
 
     fn rewrite(&self, r: &arith::MaximumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h1 = rw.ssa().interners().legacy_type(r.result).clone();
+        let h1 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, &h1)
     }
 }

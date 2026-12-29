@@ -9,22 +9,23 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
 
 /// `bound` 由 `affine.min` 定义时，它映射里常量结果的最小值
-fn min_constant(ssa: &SsaCfg<'_>, bound: ValueId) -> Option<i64> {
+fn min_constant(ssa: &StaticSingleAssignment<'_>, bound: ValueId) -> Option<i64> {
     let m = ssa.value(bound).defining_op().and_then(|d| ssa.op(d).get::<affine::MinOp>())?;
     let map = AffineMap::try_from(&m.map).ok()?;
     map.results.iter().filter_map(|e| if let AffineExpr::Const(c) = e { Some(*c) } else { None }).min()
 }
 
 /// 在 `op` 前建 `scf.if cond`，then 放带 `map` 的克隆、else 放原样的克隆，再删掉 `op`
-fn split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, cond: ValueId, mut map: Mapping) {
+fn split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, cond: ValueId, mut map: Mapping) {
     let if_op = Build::new(ssa, cx.dialects()).op(&scf::If { condition: cond, ..Default::default() }, At::Before(op));
     let regions: Vec<RegionId> = ssa.op(if_op).regions().to_vec();
     for (i, r) in regions.into_iter().enumerate() {
@@ -37,11 +38,11 @@ fn split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, cond: ValueId, mut map:
 }
 
 /// 常量 `c`（类型 `ty`）与 `bound` 相等的比较，放在 `op` 前；返回（比较，常量）
-fn compare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, bound: ValueId, c: i64) -> (ValueId, ValueId) {
+fn compare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, bound: ValueId, c: i64) -> (ValueId, ValueId) {
     let ty = ssa.value(bound).ty().clone();
-    let ty: Type<'static> = mlircontext::IntoStatic::into_static(ty);
+    let ty: Ty = IntoStatic::into_static(ty);
     let mut b = Build::new(ssa, cx.dialects());
-    let h_result = b.ssa.interners().legacy_ty(&ty);
+    let h_result = b.ssa.cfg().interners().legacy_ty(&ty);
     let k = b.value(&arith::Constant { value: Attribute::of_int(c.into(), ty.clone()), result: h_result, ..Default::default() }, At::Before(op));
     let cmp = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: bound, rhs: k, result: Ty::I1, ..Default::default() }, At::Before(op));
     (cmp, k)
@@ -62,7 +63,7 @@ impl Pass for ForLoopSpecialization {
         "scf-for-loop-specialization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for op in ssa.op(root).postorder() {
             let Some(f) = ssa.op(op).get::<scf::For>() else { continue };
             if !ssa.op(op).results().is_empty() {
@@ -93,7 +94,7 @@ impl Pass for ParallelLoopSpecialization {
         "scf-parallel-loop-specialization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for op in ssa.op(root).postorder() {
             let Some(p) = ssa.op(op).get::<scf::ParallelOp>() else { continue };
             if !ssa.op(op).results().is_empty() {
@@ -129,14 +130,14 @@ impl ForLoopRangeFolding {
 }
 
 /// `v` 在循环 `lp` 外定义
-fn outside(ssa: &SsaCfg<'_>, v: ValueId, lp: OpId) -> bool {
+fn outside(ssa: &StaticSingleAssignment<'_>, v: ValueId, lp: OpId) -> bool {
     let Some(b) = ssa.value(v).block() else { return true };
     let parent = ssa.block(b).parent_op();
     parent != Some(lp) && parent.is_none_or(|p| !ssa.op(p).ancestors().any(|a| a == lp))
 }
 
 /// `v` 是正的整数常量
-fn positive_const(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
+fn positive_const(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
     let Some(c) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<arith::Constant>()) else { return false };
     c.value.as_i64().is_some_and(|i| i > 0)
 }
@@ -146,7 +147,7 @@ impl Pass for ForLoopRangeFolding {
         "scf-for-loop-range-folding"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for lp in ssa.op(root).postorder() {
             let Some(f) = ssa.op(lp).get::<scf::For>() else { continue };
             let Some(&body) = ssa.region(f.region).blocks().first() else { continue };

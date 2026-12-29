@@ -6,9 +6,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, OpId, Type, ValueId};
+use mlircontext::{BlockId, Context, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{Access, AccessKind, AccessResource, Dialects, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{Access, AccessKind, AccessResource, Dialects};
 
 use super::{AliasResult, FuncAlias};
 use crate::layout::PtrWidth;
@@ -23,7 +24,7 @@ pub(crate) enum Clobber {
 }
 
 /// op `o` 的写（不写为空）：访存不明、或有 volatile / 原子的访问时什么都可能改
-pub(crate) fn clobbers(ctx: &Context, dialects: &Dialects, ssa: &SsaCfg<'_>, o: OpId) -> Vec<Clobber> {
+pub(crate) fn clobbers(ctx: &Context, dialects: &Dialects, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Vec<Clobber> {
     let Some(acc) = dialects.mem_access(ctx, ssa, o) else { return vec![Clobber::Escaped(o)] };
     if acc.iter().any(|a| a.ordered) {
         return vec![Clobber::Escaped(o)];
@@ -33,7 +34,7 @@ pub(crate) fn clobbers(ctx: &Context, dialects: &Dialects, ssa: &SsaCfg<'_>, o: 
 
 impl<P: PtrWidth> FuncAlias<P> {
     /// `cls` 里的写都改不到访问 `a` 的位置
-    pub(crate) fn untouched(&self, ssa: &SsaCfg<'_>, cls: &[Clobber], a: &Access) -> bool {
+    pub(crate) fn untouched(&self, ssa: &StaticSingleAssignment<'_>, cls: &[Clobber], a: &Access) -> bool {
         if cls.is_empty() {
             return true;
         }
@@ -51,7 +52,7 @@ impl<P: PtrWidth> FuncAlias<P> {
 }
 
 /// `a`、`b` 是同一个基址、同样下标（同样的元素类型）的 gep：算出同一个地址
-pub(crate) fn same_gep(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> bool {
+pub(crate) fn same_gep(ssa: &StaticSingleAssignment<'_>, a: ValueId, b: ValueId) -> bool {
     let (Some(x), Some(y)) = (ssa.value(a).defining::<llvm::GEPOp>(), ssa.value(b).defining::<llvm::GEPOp>()) else { return false };
     x.base == y.base && x.dynamic_indices == y.dynamic_indices && x.raw_constant_indices == y.raw_constant_indices && x.elem_type == y.elem_type
 }
@@ -86,10 +87,10 @@ impl Reach {
 pub(crate) fn reaching<P: PtrWidth>(
     ctx: &Context,
     dialects: &Dialects,
-    ssa: &SsaCfg<'_>,
+    ssa: &StaticSingleAssignment<'_>,
     p: BlockId,
     same: &dyn Fn(ValueId) -> bool,
-    ty: &Type<'_>,
+    ty: Ty,
     cfg: (&[BlockId], &[Vec<usize>], BlockId, &mlircontext::IdMap<BlockId, usize>),
     at: Option<(&Access, &FuncAlias<P>)>,
     max_up: usize,
@@ -102,7 +103,7 @@ pub(crate) fn reaching<P: PtrWidth>(
                 && !l.volatile_
                 && l.ordering.is_none()
                 && same(l.addr)
-                && ssa.interners().legacy_type(l.res) == ty
+                && ssa.cfg().interners().legacy_type(l.res) == ty
             {
                 return Reach::Value(ssa.op(o).result(0));
             }

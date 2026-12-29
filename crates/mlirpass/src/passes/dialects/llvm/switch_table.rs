@@ -20,11 +20,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, BlockId, Extended, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, Sym, Ty, ValueId};
+use mlirformat::{ApInt, Scalar};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::LlvmType as _;
 use mlirformat::dialects::{builtin, llvm};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::{case_values, Build};
 
@@ -47,13 +48,13 @@ impl SwitchToTable {
 }
 
 /// 常量的字面量（整数或浮点；`dense<[..]>` 里的写法）
-fn literal(ssa: &SsaCfg<'_>, v: ValueId) -> Option<String> {
+fn literal(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<String> {
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
     let ty = &c.res;
     match &c.value {
-        a @ Attribute::Int { .. } => Some(Scalar::Int(a.int_at(ssa.interners().legacy_type(*ty))?).print(ssa.interners().legacy_type(*ty))),
-        a @ Attribute::Float { .. } => Some(Scalar::Float(a.float_at(ssa.interners().legacy_type(*ty))?).print(ssa.interners().legacy_type(*ty))),
-        Attribute::Bool(b) => Some(String::from(if *b { "1" } else { "0" })),
+        a @ AttrData::Int { .. } => Some(Scalar::Int(a.int_at(ssa.cfg().interners().legacy_type(*ty))?).print(ssa.cfg().interners().legacy_type(*ty))),
+        a @ AttrData::Float { .. } => Some(Scalar::Float(a.float_at(ssa.cfg().interners().legacy_type(*ty))?).print(ssa.cfg().interners().legacy_type(*ty))),
+        AttrData::Bool(b) => Some(String::from(if *b { "1" } else { "0" })),
         _ => None,
     }
 }
@@ -64,7 +65,7 @@ enum Cell {
     /// 整数或浮点的字面量
     Lit(String),
     /// 全局量或函数的地址（`llvm.mlir.addressof` 的符号）
-    Addr(Attribute<'static>),
+    Addr(Attr),
     /// 空指针
     Null,
     /// `undef` / `poison`：填什么都行
@@ -72,7 +73,7 @@ enum Cell {
 }
 
 /// 值 `v` 能放进表里时是哪种格子；`tls` 是模块里线程局部量的名字（它们的地址不是常量）
-fn cell(ssa: &SsaCfg<'_>, v: ValueId, tls: &[String]) -> Option<Cell> {
+fn cell(ssa: &StaticSingleAssignment<'_>, v: ValueId, tls: &[String]) -> Option<Cell> {
     let d = ssa.value(v);
     if d.defining::<llvm::UndefOp>().is_some() || d.defining::<llvm::PoisonOp>().is_some() {
         return Some(Cell::Any);
@@ -87,14 +88,14 @@ fn cell(ssa: &SsaCfg<'_>, v: ValueId, tls: &[String]) -> Option<Cell> {
         return Some(Cell::Null);
     }
     let a = d.defining::<llvm::AddressOfOp>()?;
-    let Attribute::SymbolRef(path) = &a.global_name else { return None };
+    let AttrData::SymbolRef(path) = &a.global_name else { return None };
     let name = path.last()?;
     let name = name.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(name);
-    (!tls.iter().any(|t| t == name)).then(|| Cell::Addr(mlircontext::IntoStatic::into_static(a.global_name.clone())))
+    (!tls.iter().any(|t| t == name)).then(|| Cell::Addr(IntoStatic::into_static(a.global_name.clone())))
 }
 
 /// 去向 `t`（switch 的第 `k` 个后继）：最终的合流块与传给它的值
-fn resolve(ssa: &SsaCfg<'_>, branches: &BranchTable, sw: OpId, k: usize, t: BlockId) -> Option<(BlockId, Vec<ValueId>)> {
+fn resolve(ssa: &StaticSingleAssignment<'_>, branches: &BranchTable, sw: OpId, k: usize, t: BlockId) -> Option<(BlockId, Vec<ValueId>)> {
     let blk = ssa.block(t);
     let only = blk.first_op().filter(|&o| Some(o) == blk.last_op());
     if let Some(br) = only.and_then(|o| ssa.op(o).get::<llvm::BrOp>())
@@ -118,11 +119,11 @@ fn resolve(ssa: &SsaCfg<'_>, branches: &BranchTable, sw: OpId, k: usize, t: Bloc
 /// ```
 ///
 /// gimli 的 `DwAt::static_string`（281 路，值分布在 0x01..0x8c、0x2001..、0x2101..、0x3fe1.. 等 11 段里）原来整个留成比较树
-fn split_runs<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, branches: &BranchTable, sw: OpId, s: &llvm::SwitchOp, vals: &[i64], tls: &[String]) -> Vec<OpId> {
-    let xty = mlircontext::IntoStatic::into_static(ssa.value(s.value).ty().clone());
+fn split_runs<'a>(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, branches: &BranchTable, sw: OpId, s: &llvm::SwitchOp, vals: &[i64], tls: &[String]) -> Vec<OpId> {
+    let xty = IntoStatic::into_static(ssa.value(s.value).ty().clone());
     let (Some(segments), Some(from)) = (s.case_operand_segments.ints(), ssa.op(sw).parent_block()) else { return Vec::new() };
     let Some(region) = ssa.block(from).parent() else { return Vec::new() };
-    if !matches!(xty, Type::Integer { width, .. } if width <= 64) || segments.len() != vals.len() {
+    if !matches!(xty, TypeData::Integer { width, .. } if width <= 64) || segments.len() != vals.len() {
         return Vec::new();
     }
     // 各去向（含 default，除非它是 unreachable）都只给同一个合流块传常量
@@ -175,7 +176,7 @@ fn split_runs<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, branches: &BranchTable, 
             value: s.value,
             default_operands: s.default_operands.clone(),
             case_operands: ids.iter().flat_map(|&c| ops[c].iter().copied()).collect(),
-            case_values: Some(Attribute::Builtin { name: Str::from("dense"), body: Str::from(body), ty: Some(Type::vector(&[ids.len() as i64], &[], xty.clone())) }),
+            case_values: Some(AttrData::Builtin { name: Str::from("dense"), body: Str::from(body), ty: Some(Type::vector(&[ids.len() as i64], &[], xty.clone())) }),
             case_operand_segments: Attribute::dense_array(32, &ids.iter().map(|&c| ops[c].len() as i32).collect::<Vec<_>>()),
             default_destination: s.default_destination,
             case_destinations: ids.iter().map(|&c| s.case_destinations[c]).collect(),
@@ -190,12 +191,12 @@ fn split_runs<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, branches: &BranchTable, 
         taken[i..=j].iter_mut().for_each(|t| *t = true);
         let (table, next) = (ssa.region_mut(region).add_block(), ssa.region_mut(region).add_block());
         let mut b = Build::new(ssa, cx.dialects());
-        let h_x = b.ssa.interners().legacy_ty(&xty);
+        let h_x = b.ssa.cfg().interners().legacy_ty(&xty);
         let int = |b: &mut Build<'_, '_>, v: i64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, xty.clone()), res: h_x, ..Default::default() }, at);
         let lo = int(&mut b, vals[order[i]]);
         let idx = b.value(&llvm::SubOp { lhs: s.value, rhs: lo, res: h_x, ..Default::default() }, at);
         let n = int(&mut b, span(i, j).expect("取段时算过"));
-        let h_i1 = b.ssa.interners().legacy_ty(&i1);
+        let h_i1 = b.ssa.cfg().interners().legacy_ty(&i1);
         let inside = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Ult, lhs: idx, rhs: n, res: h_i1, ..Default::default() }, at);
         b.op(&llvm::CondBrOp { condition: inside, true_dest: table, false_dest: next, ..Default::default() }, at);
         made.push(b.op(&part(&(i..=j).collect::<Vec<_>>()), At::End(table)));
@@ -213,7 +214,7 @@ fn split_runs<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, branches: &BranchTable, 
 }
 
 /// 整数值 `v` 无符号的上界（看不出时取位宽的全 1）
-fn umax(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
+fn umax(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32) -> Option<u64> {
     let w = ssa.value(v).ty().scalar_int_width()?;
     let all = ApInt::low_bits(u64::MAX, w);
     if let Some(c) = ssa.const_u64(v) {
@@ -244,7 +245,7 @@ fn umax(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
 }
 
 /// 只有 `llvm.unreachable` 的块
-fn unreachable_block(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
+fn unreachable_block(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> bool {
     let blk = ssa.block(b);
     blk.first_op().is_some_and(|o| Some(o) == blk.last_op() && ssa.op(o).is::<llvm::UnreachableOp>())
 }
@@ -254,7 +255,7 @@ impl Pass for SwitchToTable {
         "llvm-switch-to-table"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());
         }
@@ -267,7 +268,7 @@ impl Pass for SwitchToTable {
             let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() else { continue };
             if g.thread_local_ {
                 tls.push(g.sym_name.clone());
-            } else if matches!(&g.linkage, Attribute::Extended { ext, .. } if matches!(ext.body.as_deref(), Some("<private>" | "<internal>")))
+            } else if matches!(&g.linkage, AttrData::Extended { ext, .. } if matches!(ext.body.as_deref(), Some("<private>" | "<internal>")))
                 && (g.value.is_some() || !ssa.region(g.initializer).blocks().is_empty())
             {
                 local.push(g.sym_name.clone());
@@ -276,7 +277,7 @@ impl Pass for SwitchToTable {
         }
         for f in funcs {
             let fname = match ssa.op(f).get::<llvm::LLVMFuncOp>().map(|x| x.sym_name) {
-                Some(Attribute::Str { lit, .. }) => String::from(&*lit),
+                Some(AttrData::Str { lit, .. }) => String::from(&*lit),
                 _ => continue,
             };
             let mut switches: Vec<OpId> = ssa.op(f).preorder().filter(|&o| ssa.op(o).is::<llvm::SwitchOp>()).collect();
@@ -336,14 +337,14 @@ impl Pass for SwitchToTable {
                     }
                 }
                 let Some(m) = merge.filter(|_| ok) else { continue };
-                let tys: Vec<Type<'static>> = ssa.block(m).args().iter().map(|&a| mlircontext::IntoStatic::into_static(ssa.value(a).ty().clone())).collect();
+                let tys: Vec<Ty> = ssa.block(m).args().iter().map(|&a| IntoStatic::into_static(ssa.value(a).ty().clone())).collect();
                 if tys.is_empty() || rows.iter().any(|r| !r.is_empty() && r.len() != tys.len()) {
                     continue;
                 }
                 // 每个参数：（各 case 的字面量，缺省的字面量）
                 let x = s.value;
                 // 跨度要在 switch 值的位宽里写得下（越界比较的常量）
-                let Type::Integer { width, .. } = *ssa.value(x).ty() else { continue };
+                let TypeData::Integer { width, .. } = *ssa.value(x).ty() else { continue };
                 // 跨度正好是整个位宽（u8 的 3..=255 按有符号看是 -128..=127）：减去下界后每个值都落在表内，不用越界检查
                 let full = width < 63 && range == 1i64 << width;
                 if !covered && !full && width < 63 && range >= 1i64 << width {
@@ -352,26 +353,26 @@ impl Pass for SwitchToTable {
                 let at = At::Before(sw);
                 let mut b = Build::new(ssa, cx.dialects());
                 let xty = b.ty(x);
-                let int = |b: &mut Build<'_, '_>, v: i64, t: &Type<'static>| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: b.ssa.interners().legacy_ty(t), ..Default::default() }, at);
+                let int = |b: &mut Build<'_, '_>, v: i64, t: Ty| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: b.ssa.cfg().interners().legacy_ty(t), ..Default::default() }, at);
                 let idx = if lo == 0 {
                     x
                 } else {
                     let c = int(&mut b, lo, &xty);
-                    b.value(&llvm::SubOp { lhs: x, rhs: c, res: b.ssa.interners().legacy_ty(&xty), ..Default::default() }, at)
+                    b.value(&llvm::SubOp { lhs: x, rhs: c, res: b.ssa.cfg().interners().legacy_ty(&xty), ..Default::default() }, at)
                 };
                 let (inb, safe) = if has_default && !covered && !full && !checked.contains(&sw) {
                     let n = int(&mut b, range, &xty);
                     let i1 = mlirformat::Cursor::fixed_type("i1");
-                    let h_res = b.ssa.interners().legacy_ty(&i1);
+                    let h_res = b.ssa.cfg().interners().legacy_ty(&i1);
                     let inb = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Ult, lhs: idx, rhs: n, res: h_res, ..Default::default() }, at);
                     let z = int(&mut b, 0, &xty);
-                    (Some(inb), b.value(&llvm::SelectOp { condition: inb, true_value: idx, false_value: z, res: b.ssa.interners().legacy_ty(&xty), ..Default::default() }, at))
+                    (Some(inb), b.value(&llvm::SelectOp { condition: inb, true_value: idx, false_value: z, res: b.ssa.cfg().interners().legacy_ty(&xty), ..Default::default() }, at))
                 } else {
                     (None, idx)
                 };
                 // 下标零扩展到 i64（gep 的下标按有符号扩展，窄的下标会被当成负数）
-                let i64t = Type::int(64);
-                let h_res = b.ssa.interners().legacy_ty(&i64t);
+                let i64t = Ty::I64;
+                let h_res = b.ssa.cfg().interners().legacy_ty(&i64t);
                 let safe = if width < 64 { b.value(&llvm::ZExtOp { arg: safe, res: h_res, ..Default::default() }, at) } else { safe };
                 let mut outs = Vec::new();
                 for (j, ty) in tys.iter().enumerate() {
@@ -412,7 +413,7 @@ impl Pass for SwitchToTable {
                     let has_null = table.contains(&Cell::Null);
                     let rel = lits.is_none()
                         && table.iter().all(|c| match c {
-                            Cell::Addr(Attribute::SymbolRef(path)) => path.last().is_some_and(|n| {
+                            Cell::Addr(AttrData::SymbolRef(path)) => path.last().is_some_and(|n| {
                                 let n = n.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(n);
                                 local.iter().any(|l| l == n)
                             }),
@@ -420,14 +421,14 @@ impl Pass for SwitchToTable {
                             _ => false,
                         });
                     if rel {
-                        ety = Type::int(32);
+                        ety = Ty::I32;
                     }
                     let gty = mlirformat::Cursor::fixed_type(&format!("!llvm.array<{range} x {ety}>"));
-                    let value = lits.map(|l| Attribute::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", l.join(", "))), ty: Some(mlirformat::Cursor::fixed_type(&format!("tensor<{range}x{ety}>"))) });
+                    let value = lits.map(|l| AttrData::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", l.join(", "))), ty: Some(mlirformat::Cursor::fixed_type(&format!("tensor<{range}x{ety}>"))) });
                     let by_region = value.is_none();
                     // 按元素大小对齐（不写的话目标文件里按 1 字节对齐，不足一条缓存行的小表会落在奇地址）；指针与其余类型按 8
                     let align = match ety {
-                        Type::Integer { width, .. } => i64::from(width.div_ceil(8).next_power_of_two().min(16)),
+                        TypeData::Integer { width, .. } => i64::from(width.div_ceil(8).next_power_of_two().min(16)),
                         _ => 8,
                     };
                     let global = b.op(
@@ -435,9 +436,9 @@ impl Pass for SwitchToTable {
                             global_type: gty.clone(),
                             constant: true,
                             sym_name: name.clone(),
-                            linkage: Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
+                            linkage: AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
                             value,
-                            alignment: Some(Attribute::of_int(align.into(), Type::int(64))),
+                            alignment: Some(Attribute::of_int(align.into(), Ty::I64)),
                             ..Default::default()
                         },
                         At::Before(f),
@@ -446,16 +447,16 @@ impl Pass for SwitchToTable {
                     if by_region {
                         let r = b.ssa.op(global).region(0);
                         let end = At::End(b.ssa.region_mut(r).add_block());
-                        let h_gty = b.ssa.interners().legacy_ty(&gty);
-                        let h_ptr = b.ssa.interners().legacy_ty(&ptr);
+                        let h_gty = b.ssa.cfg().interners().legacy_ty(&gty);
+                        let h_ptr = b.ssa.cfg().interners().legacy_ty(&ptr);
                         let mut acc = b.value(&llvm::ZeroOp { res: h_gty, ..Default::default() }, end);
-                        let (i64t, i32t) = (Type::int(64), Type::int(32));
-                        let (h_i64, h_i32) = (b.ssa.interners().legacy_ty(&i64t), b.ssa.interners().legacy_ty(&i32t));
+                        let (i64t, i32t) = (Ty::I64, Ty::I32);
+                        let (h_i64, h_i32) = (b.ssa.cfg().interners().legacy_ty(&i64t), b.ssa.cfg().interners().legacy_ty(&i32t));
                         for (i, c) in table.iter().enumerate() {
                             let Cell::Addr(sym) = c else { continue };
                             let mut a = b.value(&llvm::AddressOfOp { global_name: sym.clone(), res: h_ptr, ..Default::default() }, end);
                             if rel {
-                                let me = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]), res: h_ptr, ..Default::default() }, end);
+                                let me = b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(alloc::vec![Str::from(name.clone())]), res: h_ptr, ..Default::default() }, end);
                                 let x = b.value(&llvm::PtrToIntOp { arg: a, res: h_i64, ..Default::default() }, end);
                                 let y = b.value(&llvm::PtrToIntOp { arg: me, res: h_i64, ..Default::default() }, end);
                                 let d = b.value(&llvm::SubOp { lhs: x, rhs: y, res: h_i64, ..Default::default() }, end);
@@ -466,43 +467,43 @@ impl Pass for SwitchToTable {
                         b.op(&llvm::ReturnOp { arg: alloc::vec![acc], ..Default::default() }, end);
                     }
                     let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr");
-                    let h_res = b.ssa.interners().legacy_ty(&ptr);
-                    let g = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
-                    let h_res = b.ssa.interners().legacy_ty(&ptr);
+                    let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
+                    let g = b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(alloc::vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
+                    let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
                     let p = b.value(
                         &llvm::GEPOp {
                             base: g,
                             dynamic_indices: alloc::vec![safe],
                             raw_constant_indices: Attribute::dense_array(32, &[i32::MIN]),
-                            elem_type: Attribute::Type(ety.clone()),
+                            elem_type: AttrData::Type(ety.clone()),
                             res: h_res,
                             ..Default::default()
                         },
                         at,
                     );
-                    let h_res = b.ssa.interners().legacy_ty(&ety);
+                    let h_res = b.ssa.cfg().interners().legacy_ty(&ety);
                     let v = b.value(&llvm::LoadOp { addr: p, res: h_res, ..Default::default() }, at);
                     // 相对偏移：符号扩展后加回表头
                     let v = if rel {
-                        let i64t = Type::int(64);
-                        let off = b.value(&llvm::SExtOp { arg: v, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at);
-                        let h_ptr = b.ssa.interners().legacy_ty(&ptr);
+                        let i64t = Ty::I64;
+                        let off = b.value(&llvm::SExtOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&i64t), ..Default::default() }, at);
+                        let h_ptr = b.ssa.cfg().interners().legacy_ty(&ptr);
                         let p = b.value(
                             &llvm::GEPOp {
                                 base: g,
                                 dynamic_indices: alloc::vec![off],
                                 raw_constant_indices: Attribute::dense_array(32, &[i32::MIN]),
-                                elem_type: Attribute::Type(Type::int(8)),
+                                elem_type: AttrData::Type(Ty::I8),
                                 res: h_ptr,
                                 ..Default::default()
                             },
                             at,
                         );
                         if has_null {
-                            let i1 = Type::int(1);
-                            let zero = b.value(&llvm::ZeroOp { res: b.ssa.interners().legacy_ty(&ety), ..Default::default() }, at);
+                            let i1 = Ty::I1;
+                            let zero = b.value(&llvm::ZeroOp { res: b.ssa.cfg().interners().legacy_ty(&ety), ..Default::default() }, at);
                             let null = b.value(&llvm::ZeroOp { res: h_ptr, ..Default::default() }, at);
-                            let none = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Eq, lhs: v, rhs: zero, res: b.ssa.interners().legacy_ty(&i1), ..Default::default() }, at);
+                            let none = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Eq, lhs: v, rhs: zero, res: b.ssa.cfg().interners().legacy_ty(&i1), ..Default::default() }, at);
                             b.value(&llvm::SelectOp { condition: none, true_value: null, false_value: p, res: h_ptr, ..Default::default() }, at)
                         } else {
                             p
@@ -511,12 +512,12 @@ impl Pass for SwitchToTable {
                         v
                     };
                     let v = match ext {
-                        Some(false) => b.value(&llvm::ZExtOp { arg: v, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
-                        Some(true) => b.value(&llvm::SExtOp { arg: v, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
+                        Some(false) => b.value(&llvm::ZExtOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
+                        Some(true) => b.value(&llvm::SExtOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
                         None => v,
                     };
                     outs.push(match (inb, def) {
-                        (Some(c), Some(d)) => b.value(&llvm::SelectOp { condition: c, true_value: v, false_value: d, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
+                        (Some(c), Some(d)) => b.value(&llvm::SelectOp { condition: c, true_value: v, false_value: d, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
                         _ => v,
                     });
                 }
@@ -530,8 +531,8 @@ impl Pass for SwitchToTable {
 
 /// 表元素的类型：整数 `ty` 的各值都装得下 8 / 16 / 32 位（比 `ty` 窄）时取最窄的——无符号装得下用零扩展（`Some(false)`），
 /// 只有有符号装得下用符号扩展（`Some(true)`）；不收窄为 `(ty, None)`
-fn narrow_table(ty: &Type<'static>, table: &[String]) -> (Type<'static>, Option<bool>) {
-    let Type::Integer { width, .. } = *ty else { return (ty.clone(), None) };
+fn narrow_table(ty: Ty, table: &[String]) -> (Ty, Option<bool>) {
+    let TypeData::Integer { width, .. } = *ty else { return (ty.clone(), None) };
     let vals: Option<Vec<i128>> = table.iter().map(|t| t.trim().parse::<i128>().ok()).collect();
     let Some(vals) = vals else { return (ty.clone(), None) };
     for n in [8u32, 16, 32] {

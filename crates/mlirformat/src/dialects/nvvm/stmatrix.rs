@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// cooperative matrix store
 #[mlir::op(
     "nvvm.stmatrix",
@@ -11,11 +9,8 @@ use mlircontext::Attr;
 pub struct StMatrixOp {
     pub ptr: ValueId,
     pub sources: Vec<ValueId>,
-    #[attr(dialect = "nvvm.mma_layout")]
-    pub layout: Attr,
-    #[attr(dialect = "nvvm.ld_st_matrix_shape")]
-    pub shape: Attr,
+    pub layout: MMALayout,
+    pub shape: LdStMatrixShape,
     #[name = "eltType"]
-    #[attr(dialect = "nvvm.ld_st_matrix_elt_type")]
-    pub elt_type: Attr,
+    pub elt_type: LdStMatrixEltType,
 }

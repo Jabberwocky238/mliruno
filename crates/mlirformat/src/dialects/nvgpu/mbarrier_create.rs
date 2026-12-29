@@ -7,6 +7,6 @@ use super::*;
     traits(AnyTypeOf<NVGPU_MBarrierGroup>(barriers))
 )]
 pub struct MBarrierCreateOp {
-    #[dtype(stripped = "!nvgpu.mbarrier.group")]
+    #[dtype(stripped = MBarrierGroupType)]
     pub barriers: Ty,
 }

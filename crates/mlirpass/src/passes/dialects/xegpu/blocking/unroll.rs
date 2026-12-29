@@ -7,8 +7,9 @@ use crate::analysis::{LayoutOps, fixed_vector_dims, tile_offsets};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, MemRefType, OpId, Scalar, Ty, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{Const, Shaped, Scalar};
+use mlircontext::At;
 use mlirformat::dialects::{arith, memref, vector, xegpu};
 
 use crate::passes::dialects::xegpu::common::{addi, index, mixed, split_mixed, Ofr};
@@ -30,7 +31,7 @@ pub(super) struct State {
     /// 非锚点 op 反推出的结果布局（op, 第几个结果, 布局）
     pub(super) result_layouts: Vec<(OpId, usize, Layout)>,
     /// 最后要挂的 `layout_result_*`（去掉 `inst_data` 后的布局）
-    pub(super) attrs: Vec<(OpId, usize, Attribute<'static>)>,
+    pub(super) attrs: Vec<(OpId, usize, Attr)>,
 }
 
 impl State {
@@ -43,16 +44,16 @@ impl State {
     }
 }
 
-fn ints(a: &Attribute<'_>) -> Vec<i64> {
+fn ints(a: Attr) -> Vec<i64> {
     a.ints().unwrap_or_default()
 }
 
-fn drop_inst(a: &Option<Attribute<'static>>) -> Option<Attribute<'static>> {
+fn drop_inst(a: &Option<Attr>) -> Option<Attr> {
     a.as_ref().and_then(Layout::of).and_then(|l| l.drop_inst_data()).map(|l| l.attr())
 }
 
 /// 块形状的描述符类型（去掉 `inst_data`）
-fn unrolled_desc(ty: &Type<'_>, tile: &[i64]) -> Option<Type<'static>> {
+fn unrolled_desc(ty: Ty, tile: &[i64]) -> Option<Ty> {
     let mut d = TensorDesc::of(ty)?;
     d.shape = tile.to_vec();
     d.layout = d.layout.and_then(|l| l.drop_inst_data());
@@ -87,7 +88,7 @@ pub(super) fn piece(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i
         offsets: Attribute::int_array(&rel),
         sizes: Attribute::int_array(tile),
         strides: Attribute::int_array(&vec![1; tile.len()]),
-        result: rw.ssa().interners().legacy_ty(&Type::vector(tile, &[], ty.element_type().owned())),
+        result: rw.ssa().cfg().interners().legacy_ty(&Type::vector(tile, &[], ty.element_type().owned())),
         ..Default::default()
     };
     Some(rw.create_value(&e, before))
@@ -111,13 +112,13 @@ pub(super) fn tiles(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i
 /// 边算边拼的整值（MLIR vector 展开：先建 0 常量，每块 `insert_strided_slice` 进去）
 pub(super) struct Chain {
     acc: ValueId,
-    full: Type<'static>,
+    full: Ty,
 }
 
 impl Chain {
-    pub(super) fn new(rw: &mut Rewriter<'_, '_>, full: &Type<'static>, before: OpId) -> Option<Self> {
+    pub(super) fn new(rw: &mut Rewriter<'_, '_>, full: Ty, before: OpId) -> Option<Self> {
         let value = Attribute::from(Const::splat(Scalar::zero(full.element_type())?, full.clone()));
-        let h_result = rw.ssa().interners().legacy_ty(&full);
+        let h_result = rw.ssa().cfg().interners().legacy_ty(&full);
         let acc = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, before);
         Some(Self { acc, full: full.clone() })
     }
@@ -128,7 +129,7 @@ impl Chain {
             dest: self.acc,
             offsets: Attribute::int_array(off),
             strides: Attribute::int_array(&vec![1; off.len()]),
-            result: rw.ssa().interners().legacy_ty(&self.full),
+            result: rw.ssa().cfg().interners().legacy_ty(&self.full),
             ..Default::default()
         };
         self.acc = rw.create_value(&i, before);
@@ -143,10 +144,10 @@ impl Chain {
 }
 
 /// 各块拼回整个向量（MLIR `createVectorWithShapeFromValues`）：0 常量上逐块 `insert_strided_slice`
-pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, pieces: &[ValueId], full: &Type<'static>, tile: &[i64], at: At) -> Option<(ValueId, OpId)> {
+pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, pieces: &[ValueId], full: Ty, tile: &[i64], at: At) -> Option<(ValueId, OpId)> {
     let dims = fixed_vector_dims(full)?;
     let value = Attribute::from(Const::splat(Scalar::zero(full.element_type())?, full.clone()));
-    let h_result = rw.ssa().interners().legacy_ty(&full);
+    let h_result = rw.ssa().cfg().interners().legacy_ty(&full);
     let c = rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, at);
     let mut acc = rw.ssa().op(c).result(0);
     let mut last = c;
@@ -157,7 +158,7 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, pieces: &[ValueId], full: &Typ
             dest: acc,
             offsets: Attribute::int_array(&off),
             strides: Attribute::int_array(&strides),
-            result: rw.ssa().interners().legacy_ty(&full),
+            result: rw.ssa().cfg().interners().legacy_ty(&full),
             ..Default::default()
         };
         last = rw.create_at(&i, At::After(last));
@@ -215,12 +216,12 @@ fn nd_tiles(rw: &mut Rewriter<'_, '_>, shape: &[i64], tile: &[i64], offsets: &[O
 #[inline(never)]
 pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<xegpu::CreateNdDescOp>() else { return false };
-    let Some(shape) = TensorDesc::of(rw.ssa().interners().legacy_type(c.tensor_desc)).map(|d| d.shape) else { return false };
-    let Some(new_ty) = unrolled_desc(rw.ssa().interners().legacy_type(c.tensor_desc), tile) else { return false };
+    let Some(shape) = TensorDesc::of(rw.ssa().cfg().interners().legacy_type(c.tensor_desc)).map(|d| d.shape) else { return false };
+    let Some(new_ty) = unrolled_desc(rw.ssa().cfg().interners().legacy_type(c.tensor_desc), tile) else { return false };
     let src_ty = rw.ty_of(c.source);
     let rank = shape.len();
-    if rank <= 2 || MemRefType::try_from(src_ty).is_err() {
-        let tensor_desc_ty = rw.ssa().interners().legacy_ty(&new_ty);
+    if rank <= 2 || Shaped::memref(src_ty).is_err() {
+        let tensor_desc_ty = rw.ssa().cfg().interners().legacy_ty(&new_ty);
         let n = rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: tensor_desc_ty, ..c.clone() }, op);
         st.descs.push((rw.ssa().op(op).result(0), vec![n]));
         st.done.push(op);
@@ -238,11 +239,11 @@ pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
             static_offsets: Attribute::dense_i64(&off),
             static_sizes: Attribute::dense_i64(&block),
             static_strides: Attribute::dense_i64(&ones),
-            result: rw.ssa().interners().legacy_ty(&sub_ty),
+            result: rw.ssa().cfg().interners().legacy_ty(&sub_ty),
             ..Default::default()
         };
         let sv = rw.create_value(&sv, op);
-        descs.push(rw.create_value(&xegpu::CreateNdDescOp { source: sv, tensor_desc: rw.ssa().interners().legacy_ty(&new_ty), ..Default::default() }, op));
+        descs.push(rw.create_value(&xegpu::CreateNdDescOp { source: sv, tensor_desc: rw.ssa().cfg().interners().legacy_ty(&new_ty), ..Default::default() }, op));
     }
     st.descs.push((rw.ssa().op(op).result(0), descs));
     st.done.push(op);
@@ -260,12 +261,12 @@ pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
     let (Some(shape), Some(descs)) = (desc_shape(rw, l.tensor_desc), st.desc(l.tensor_desc)) else { return false };
     let offsets = mixed(&ints(&l.const_offsets), &l.offsets);
     let Some(parts) = nd_tiles(rw, &shape, tile, &offsets, &descs, op) else { return false };
-    let value = Type::vector(tile, &[], rw.ssa().interners().legacy_type(l.value).element_type().owned());
+    let value = Type::vector(tile, &[], rw.ssa().cfg().interners().legacy_type(l.value).element_type().owned());
     let layout = drop_inst(&l.layout);
     let mut out = Vec::new();
     for (d, offs) in parts {
         let (dynamic, statics) = split_mixed(&offs);
-        let n = xegpu::LoadNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, value: rw.ssa().interners().legacy_ty(&value), layout: layout.clone(), ..l.clone() };
+        let n = xegpu::LoadNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, value: rw.ssa().cfg().interners().legacy_ty(&value), layout: layout.clone(), ..l.clone() };
         out.push(rw.create_value(&n, op));
     }
     st.vecs.push((rw.ssa().op(op).result(0), tile.to_vec(), out));
@@ -342,8 +343,8 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
     let nb = batch.len();
     let (mi, ki, ni) = (a_shape[nb] / m, a_shape[nb + 1] / k, b_shape[nb + 1] / n);
     let bi: i64 = (0..nb).map(|i| a_shape[i] / batch[i]).product();
-    let res_ty = Type::vector(&cb, &[], rw.ssa().interners().legacy_type(d.result).element_type().owned());
-    let res_h = rw.ssa().interners().legacy_ty(&res_ty);
+    let res_ty = Type::vector(&cb, &[], rw.ssa().cfg().interners().legacy_type(d.result).element_type().owned());
+    let res_h = rw.ssa().cfg().interners().legacy_ty(&res_ty);
     let (la, lb, lc) = (drop_inst(&d.layout_a), drop_inst(&d.layout_b), drop_inst(&d.layout_cd));
     let mut out = Vec::new();
     for bt in 0..bi {
@@ -391,15 +392,15 @@ pub(super) fn elementwise(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
             let Some(p) = piece(rw, st, operands[i], tile, &off, op) else { return false };
             ps.push((i, p));
         }
-        let mut map = mlirformat::Mapping::default();
+        let mut map = mlircontext::Mapping::default();
         let c = rw.clone(op, &mut map, At::Before(op));
         for (i, p) in ps {
             rw.set_operand(c, i, p);
         }
         let r = rw.ssa().op(c).result(0);
-        let h_ty = rw.ssa().interners().legacy_ty(&t);
+        let h_ty = rw.ssa().cfg().interners().legacy_ty(&t);
         rw.set_result_type(c, r, h_ty);
-        let ls: Vec<(usize, Attribute<'static>)> = st.result_layouts.iter().filter(|(o, _, _)| *o == op).filter_map(|(_, i, l)| Some((*i, l.drop_inst_data()?.attr()))).collect();
+        let ls: Vec<(usize, Attr)> = st.result_layouts.iter().filter(|(o, _, _)| *o == op).filter_map(|(_, i, l)| Some((*i, l.drop_inst_data()?.attr()))).collect();
         for (i, a) in ls {
             st.attrs.push((c, i, a));
         }
@@ -420,7 +421,7 @@ fn piece_at(pieces: &[ValueId], dims: &[i64], tile: &[i64], off: &[i64]) -> Opti
 }
 
 /// `#vector.kind<add>` → `add`
-fn kind_name(a: &Attribute<'_>) -> Option<alloc::string::String> {
+fn kind_name(a: Attr) -> Option<alloc::string::String> {
     a.case_of("vector.kind").map(alloc::string::String::from)
 }
 
@@ -433,7 +434,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
         return false;
     }
     // 归约成标量：逐块归约、累加值串起来（MLIR vector `UnrollMultiReductionPattern`）
-    if fixed_vector_dims(rw.ssa().interners().legacy_type(m.dest)).is_none() {
+    if fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(m.dest)).is_none() {
         let mut acc = m.acc;
         for off in tile_offsets(&src, tile) {
             let Some(p) = piece(rw, st, m.source, tile, &off, op) else { return false };
@@ -451,7 +452,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
     let kept_tile: Vec<i64> = kept.iter().map(|&d| tile[d]).collect();
     let counts: Vec<i64> = rdims.iter().map(|&d| src[d] / tile[d]).collect();
     let ones = vec![1; rdims.len()];
-    let dest_ty = rw.ssa().interners().legacy_type(m.dest).clone();
+    let dest_ty = rw.ssa().cfg().interners().legacy_type(m.dest).clone();
     let dest = Type::vector(&kept_tile, &[], dest_ty.element_type().owned());
     let Some(mut chain) = Chain::new(rw, &dest_ty, op) else { return false };
     let mut out = Vec::new();
@@ -475,7 +476,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
             reduced = v;
         }
         let Some(acc) = piece(rw, st, m.acc, &kept_tile, &koff, op) else { return false };
-        let dest_ty = rw.ssa().interners().legacy_ty(&dest);
+        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&dest);
         let n = rw.create_value(&vector::MultiDimReductionOp { source: reduced, acc, dest: dest_ty, ..m.clone() }, op);
         chain.push(rw, n, &koff, op);
         out.push(n);
@@ -488,7 +489,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
 #[inline(never)]
 pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(t) = rw.ssa().op(op).get::<vector::TransposeOp>() else { return false };
-    let Some(res) = fixed_vector_dims(rw.ssa().interners().legacy_type(t.result)) else { return false };
+    let Some(res) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(t.result)) else { return false };
     let perm = ints(&t.permutation);
     if perm.len() != tile.len() || res.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
@@ -497,7 +498,7 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     for (i, &p) in perm.iter().enumerate() {
         src_tile[p as usize] = tile[i];
     }
-    let res_ty = rw.ssa().interners().legacy_type(t.result).clone();
+    let res_ty = rw.ssa().cfg().interners().legacy_type(t.result).clone();
     let res_tile_ty = Type::vector(tile, &[], res_ty.element_type().owned());
     let Some(mut chain) = Chain::new(rw, &res_ty, op) else { return false };
     let mut out = Vec::new();
@@ -507,7 +508,7 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
             soff[p as usize] = off[i];
         }
         let Some(p) = piece(rw, st, t.vector, &src_tile, &soff, op) else { return false };
-        let result_ty = rw.ssa().interners().legacy_ty(&res_tile_ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&res_tile_ty);
         let n = rw.create_value(&vector::TransposeOp { vector: p, result: result_ty, ..t.clone() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
@@ -520,12 +521,12 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
 #[inline(never)]
 pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(b) = rw.ssa().op(op).get::<vector::BroadcastOp>() else { return false };
-    let Some(res) = fixed_vector_dims(rw.ssa().interners().legacy_type(b.vector)) else { return false };
+    let Some(res) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(b.vector)) else { return false };
     if tile.len() != res.len() || res.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
     }
     let src_dims = fixed_vector_dims(rw.ty_of(b.source));
-    let full = rw.ssa().interners().legacy_type(b.vector).clone();
+    let full = rw.ssa().cfg().interners().legacy_type(b.vector).clone();
     let ty = Type::vector(tile, &[], full.element_type().owned());
     let Some(mut chain) = Chain::new(rw, &full, op) else { return false };
     let mut out = Vec::new();
@@ -540,7 +541,7 @@ pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
                 p
             }
         };
-        let vector_ty = rw.ssa().interners().legacy_ty(&ty);
+        let vector_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let n = rw.create_value(&vector::BroadcastOp { source, vector: vector_ty, ..b.clone() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
@@ -569,7 +570,7 @@ fn gather_parts(rw: &mut Rewriter<'_, '_>, st: &State, offsets: ValueId, mask: V
         for i in 0..n {
             ms.push(bm);
             let inc = index(rw, i * blocked, op);
-            let oty_h = rw.ssa().interners().legacy_ty(&oty);
+            let oty_h = rw.ssa().cfg().interners().legacy_ty(&oty);
             let incv = rw.create_value(&vector::BroadcastOp { source: inc, vector: oty_h, ..Default::default() }, op);
             os.push(rw.create_value(&arith::AddI { lhs: bo, rhs: incv, result: oty_h, ..Default::default() }, op));
         }
@@ -577,8 +578,8 @@ fn gather_parts(rw: &mut Rewriter<'_, '_>, st: &State, offsets: ValueId, mask: V
     Some((os, ms, blocked))
 }
 
-fn chunk_attr(c: i64) -> Attribute<'static> {
-    Attribute::integer(i128::from(c), Type::int(64))
+fn chunk_attr(c: i64) -> Attr {
+    Attribute::integer(i128::from(c), Ty::I64)
 }
 
 /// `xegpu.load`（gather）逐块（MLIR `UnrollLoadGatherOp`）
@@ -587,11 +588,11 @@ pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadGatherOp>() else { return false };
     let chunk = crate::analysis::chunk_size(l.chunk_size.as_ref());
     let Some((os, ms, c)) = gather_parts(rw, st, l.offsets, l.mask, tile, chunk, op) else { return false };
-    let value = Type::vector(tile, &[], rw.ssa().interners().legacy_type(l.value).element_type().owned());
+    let value = Type::vector(tile, &[], rw.ssa().cfg().interners().legacy_type(l.value).element_type().owned());
     let layout = drop_inst(&l.layout);
     let mut out = Vec::new();
     for (o, m) in os.into_iter().zip(ms) {
-        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(c)), layout: layout.clone(), contiguity: None, value: rw.ssa().interners().legacy_ty(&value), ..l.clone() };
+        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(c)), layout: layout.clone(), contiguity: None, value: rw.ssa().cfg().interners().legacy_ty(&value), ..l.clone() };
         out.push(rw.create_value(&n, op));
     }
     st.vecs.push((rw.ssa().op(op).result(0), tile.to_vec(), out));
@@ -616,7 +617,7 @@ pub(super) fn store_scatter(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
 }
 
 /// 矩阵访问的偏移逐块加上块起点（MLIR `addElementwise`）
-fn matrix_offsets(rw: &mut Rewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId) -> (Vec<ValueId>, Attribute<'static>) {
+fn matrix_offsets(rw: &mut Rewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId) -> (Vec<ValueId>, Attr) {
     let skip = base.len().saturating_sub(off.len());
     let mut full = base.to_vec();
     for (k, &o) in off.iter().enumerate() {
@@ -631,17 +632,17 @@ fn matrix_offsets(rw: &mut Rewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId
 #[inline(never)]
 pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadMatrixOp>() else { return false };
-    let Some(shape) = fixed_vector_dims(rw.ssa().interners().legacy_type(l.res)) else { return false };
+    let Some(shape) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(l.res)) else { return false };
     if shape.len() != tile.len() {
         return false;
     }
     let base = mixed(&ints(&l.const_offsets), &l.offsets);
-    let res = Type::vector(tile, &[], rw.ssa().interners().legacy_type(l.res).element_type().owned());
+    let res = Type::vector(tile, &[], rw.ssa().cfg().interners().legacy_type(l.res).element_type().owned());
     let layout = drop_inst(&l.layout);
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let (dynamic, statics) = matrix_offsets(rw, &base, &off, op);
-        out.push(rw.create_value(&xegpu::LoadMatrixOp { offsets: dynamic, const_offsets: statics, layout: layout.clone(), res: rw.ssa().interners().legacy_ty(&res), ..l.clone() }, op));
+        out.push(rw.create_value(&xegpu::LoadMatrixOp { offsets: dynamic, const_offsets: statics, layout: layout.clone(), res: rw.ssa().cfg().interners().legacy_ty(&res), ..l.clone() }, op));
     }
     st.vecs.push((rw.ssa().op(op).result(0), tile.to_vec(), out));
     st.done.push(op);
@@ -668,12 +669,12 @@ pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, 
 #[inline(never)]
 pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<vector::CreateMaskOp>() else { return false };
-    let Some(shape) = fixed_vector_dims(rw.ssa().interners().legacy_type(c.result)) else { return false };
+    let Some(shape) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(c.result)) else { return false };
     if shape.len() != tile.len() || c.mask_dim_sizes.len() != tile.len() {
         return false;
     }
-    let ty = Type::vector(tile, &[], Type::int(1));
-    let h3 = rw.ssa().interners().legacy_type(c.result).clone();
+    let ty = Type::vector(tile, &[], Ty::I1);
+    let h3 = rw.ssa().cfg().interners().legacy_type(c.result).clone();
     let Some(mut chain) = Chain::new(rw, &h3, op) else { return false };
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
@@ -686,7 +687,7 @@ pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
             let nn = rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Ty::INDEX, ..Default::default() }, op);
             sizes.push(rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Ty::INDEX, ..Default::default() }, op));
         }
-        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let n = rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: sizes, result: result_ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
@@ -699,18 +700,18 @@ pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 #[inline(never)]
 pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<vector::ConstantMaskOp>() else { return false };
-    let Some(shape) = fixed_vector_dims(rw.ssa().interners().legacy_type(c.result)) else { return false };
+    let Some(shape) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(c.result)) else { return false };
     let dims = ints(&c.mask_dim_sizes);
     if shape.len() != tile.len() || dims.len() != tile.len() {
         return false;
     }
-    let ty = Type::vector(tile, &[], Type::int(1));
-    let h2 = rw.ssa().interners().legacy_type(c.result).clone();
+    let ty = Type::vector(tile, &[], Ty::I1);
+    let h2 = rw.ssa().cfg().interners().legacy_type(c.result).clone();
     let Some(mut chain) = Chain::new(rw, &h2, op) else { return false };
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let sizes: Vec<i64> = dims.iter().enumerate().map(|(i, &d)| (d - off[i]).max(0).min(tile[i])).collect();
-        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let n = rw.create_value(&vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&sizes), result: result_ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
@@ -723,23 +724,23 @@ pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
 #[inline(never)]
 pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<vector::StepOp>() else { return false };
-    let Some(shape) = fixed_vector_dims(rw.ssa().interners().legacy_type(s.result)) else { return false };
+    let Some(shape) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(s.result)) else { return false };
     if shape.len() != 1 || tile.len() != 1 {
         return false;
     }
-    let elem = rw.ssa().interners().legacy_type(s.result).element_type().owned();
+    let elem = rw.ssa().cfg().interners().legacy_type(s.result).element_type().owned();
     let ty = Type::vector(tile, &[], elem.clone());
-    let h1 = rw.ssa().interners().legacy_type(s.result).clone();
+    let h1 = rw.ssa().cfg().interners().legacy_type(s.result).clone();
     let Some(mut chain) = Chain::new(rw, &h1, op) else { return false };
-    let result_ty = rw.ssa().interners().legacy_ty(&ty);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
     let base = rw.create_value(&vector::StepOp { result: result_ty, ..Default::default() }, op);
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
-        let Some(k) = elem.int_width().map(|(w, _)| Scalar::Int(mlircontext::ApInt::new(w, i128::from(off[0])))) else { return false };
+        let Some(k) = elem.int_width().map(|(w, _)| Scalar::Int(mlirformat::ApInt::new(w, i128::from(off[0])))) else { return false };
         let value = Attribute::from(Const::splat(k, ty.clone()));
-        let h_result = rw.ssa().interners().legacy_ty(&ty);
+        let h_result = rw.ssa().cfg().interners().legacy_ty(&ty);
         let c = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, op);
-        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let n = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: result_ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
@@ -754,7 +755,7 @@ pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId
     let Some(c) = rw.ssa().op(op).get::<xegpu::ConvertLayoutOp>() else { return false };
     let res = rw.ssa().op(op).result(0);
     let (Some(input), Some(target)) = (Layout::of(&c.input_layout), Layout::of(&c.target_layout)) else { return false };
-    let Some(shape) = fixed_vector_dims(rw.ssa().interners().legacy_type(c.result)) else {
+    let Some(shape) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(c.result)) else {
         rw.replace_all_uses(res, c.source);
         st.done.push(op);
         return true;
@@ -765,10 +766,10 @@ pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId
     match (input.drop_inst_data(), target.drop_inst_data()) {
         (Some(i), Some(t)) if i != t => {
             let Some(pieces) = tiles(rw, st, c.source, tile, op) else { return false };
-            let ty = Type::vector(tile, &[], rw.ssa().interners().legacy_type(c.result).element_type().owned());
+            let ty = Type::vector(tile, &[], rw.ssa().cfg().interners().legacy_type(c.result).element_type().owned());
             let out = pieces
                 .into_iter()
-                .map(|p| rw.create_value(&xegpu::ConvertLayoutOp { source: p, input_layout: i.attr(), target_layout: t.attr(), result: rw.ssa().interners().legacy_ty(&ty), ..c.clone() }, op))
+                .map(|p| rw.create_value(&xegpu::ConvertLayoutOp { source: p, input_layout: i.attr(), target_layout: t.attr(), result: rw.ssa().cfg().interners().legacy_ty(&ty), ..c.clone() }, op))
                 .collect();
             st.vecs.push((res, tile.to_vec(), out));
         }
@@ -809,14 +810,14 @@ pub(super) fn dpas_mx(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
     let (mi, ki, ni) = (a_shape[nb] / m, a_shape[nb + 1] / k, b_shape[nb + 1] / n);
     let bi: i64 = (0..nb).map(|i| a_shape[i] / batch[i]).product();
     let cb = block(m, n);
-    let res_ty = Type::vector(&cb, &[], rw.ssa().interners().legacy_type(d.result).element_type().owned());
+    let res_ty = Type::vector(&cb, &[], rw.ssa().cfg().interners().legacy_type(d.result).element_type().owned());
     let new = xegpu::DpasMxOp {
         layout_a: drop_inst(&d.layout_a),
         layout_b: drop_inst(&d.layout_b),
         layout_cd: drop_inst(&d.layout_cd),
         layout_a_scale: drop_inst(&d.layout_a_scale),
         layout_b_scale: drop_inst(&d.layout_b_scale),
-        result: rw.ssa().interners().legacy_ty(&res_ty),
+        result: rw.ssa().cfg().interners().legacy_ty(&res_ty),
         ..d.clone()
     };
     let at = |x: i64| x as usize;

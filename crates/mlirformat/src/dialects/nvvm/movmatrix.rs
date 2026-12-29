@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Warp-level matrix transpose
 #[mlir::op(
     "nvvm.movmatrix",
@@ -10,13 +8,11 @@ use mlircontext::Attr;
 )]
 pub struct MovMatrixOp {
     pub src: ValueId,
-    #[attr(dialect = "nvvm.ld_st_matrix_shape")]
-    pub shape: Attr,
-    #[attr(dialect = "nvvm.mma_layout", default = "<col>")]
-    pub layout: Option<Attr>,
+    pub shape: LdStMatrixShape,
+    #[attr(default = "col")]
+    pub layout: Option<MMALayout>,
     #[name = "eltType"]
-    #[attr(dialect = "nvvm.ld_st_matrix_elt_type")]
-    pub elt_type: Attr,
+    pub elt_type: LdStMatrixEltType,
     #[dtype(is = i32)]
     pub dst: Ty,
 }

@@ -13,9 +13,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApInt, Const};
 use mlirformat::dialects::{affine, arith, linalg, memref, scf};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::linalg_generalize::{GeneralizeTable, maps_of};
 use super::Canonicalize;
@@ -54,7 +55,7 @@ impl Pass for LinalgToLoops {
         }
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
@@ -78,17 +79,17 @@ struct Structured {
     region: RegionId,
 }
 
-fn is_memref(t: &Type<'_>) -> bool {
-    matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::MemRef)
+fn is_memref(t: Ty) -> bool {
+    matches!(t, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::MemRef)
 }
 
 impl LinalgToLoops {
     /// 缓冲区语义的结构化 op（操作数里没有张量）
-    fn structured(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Structured> {
+    fn structured(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Structured> {
         let s = if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
             let maps = linalg::NamedParts::maps_of(&g.indexing_maps)?;
             let iters = match &g.iterator_types {
-                Attribute::Array(xs) => xs.iter().map(|x| x.case_of("linalg.iterator_type") == Some("parallel")).collect(),
+                AttrData::Array(xs) => xs.iter().map(|x| x.case_of("linalg.iterator_type") == Some("parallel")).collect(),
                 _ => return None,
             };
             Structured { inputs: g.inputs, outputs: g.outputs, maps, iters, region: g.region }
@@ -118,7 +119,7 @@ struct Lower<'r, 's, 'a> {
 
 impl Lower<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+        let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
         self.rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.op)
     }
 
@@ -216,7 +217,7 @@ impl Lower<'_, '_, '_> {
                 upper_bound_operands: vec![ub],
                 lower_bound_map: id.clone(),
                 upper_bound_map: id.clone(),
-                step: Attribute::of_int(1, Type::Index),
+                step: Attribute::of_int(1, Ty::INDEX),
                 ..Default::default()
             };
             let l = self.rw.create_at(&f, at);
@@ -272,10 +273,10 @@ impl Lower<'_, '_, '_> {
         let elem = self.rw.ssa().value(buf).ty().element_type().owned();
         let o = if self.kind == LoopKind::Affine {
             let map = Attribute::from(&AffineMap::identity(indices.len() as u32));
-            let result = self.rw.ssa().interners().legacy_ty(&elem);
+            let result = self.rw.ssa().cfg().interners().legacy_ty(&elem);
             self.rw.create_at(&affine::LoadOp { memref: buf, indices, map, result, ..Default::default() }, at)
         } else {
-            self.rw.create_at(&memref::LoadOp { memref: buf, indices, result: self.rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, at)
+            self.rw.create_at(&memref::LoadOp { memref: buf, indices, result: self.rw.ssa().cfg().interners().legacy_ty(&elem), ..Default::default() }, at)
         };
         self.rw.ssa().op(o).result(0)
     }

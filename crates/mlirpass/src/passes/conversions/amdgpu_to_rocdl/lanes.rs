@@ -1,10 +1,10 @@
 //! 跨 lane 数据交换：`amdgpu.swizzle_bitmode`、`permlane_swap`、`permlane_var`、`dpp`
 
 use crate::consts::IrBuild;
-use mlirformat::At;
+use mlircontext::At;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Ty, Type};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{I32, attr_bool, bitcast, compose, decompose, i1, i32_attr, int, make};
@@ -55,17 +55,17 @@ impl<'a> Rule<'a> for Permlane {
             let vt = rw.ty_of(v);
             let pair = llvm_struct(&[vt.clone(), vt.clone()]);
             let res = if row == 16 {
-                make(rw, op, &rocdl::Permlane16SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: rw.ssa().interners().legacy_ty(&pair), ..Default::default() })
+                make(rw, op, &rocdl::Permlane16SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: rw.ssa().cfg().interners().legacy_ty(&pair), ..Default::default() })
             } else {
-                make(rw, op, &rocdl::Permlane32SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: rw.ssa().interners().legacy_ty(&pair), ..Default::default() })
+                make(rw, op, &rocdl::Permlane32SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: rw.ssa().cfg().interners().legacy_ty(&pair), ..Default::default() })
             };
-            let h_res = rw.ssa().interners().legacy_ty(&vt);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&vt);
             let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[0]), res: h_res, ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&vt);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&vt);
             let d1 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[1]), res: h_res, ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&int(1));
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&int(1));
             let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: h_res, ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&vt);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&vt);
             out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: h_res, ..Default::default() }));
         }
         let st = rw.ty_of(src);
@@ -123,11 +123,11 @@ impl<'a> Rule<'a> for Dpp {
         let old = Cast::operand(rw, &self.0, r.old, op);
         let st = rw.ty_of(src);
         let Some(w) = st.bit_width() else { return false };
-        let float = matches!(st, Type::Float(_));
+        let float = matches!(st, TypeData::Float(_));
         let llvm_ty = if w < 32 {
             I32
         } else if float {
-            Type::Float(if w == 32 { mlircontext::FloatKind::F32 } else { mlircontext::FloatKind::F64 })
+            TypeData::Float(if w == 32 { mlircontext::FloatKind::F32 } else { mlircontext::FloatKind::F64 })
         } else {
             int(if w == 32 { 32 } else { 64 })
         };
@@ -139,13 +139,13 @@ impl<'a> Rule<'a> for Dpp {
                 return v;
             }
             let mut v = v;
-            if matches!(vt, Type::Float(_)) {
+            if matches!(vt, TypeData::Float(_)) {
                 v = bitcast(rw, op, v, src_int.clone());
             }
             let vec = Type::vector(&[i64::from(32 / vw)], &[], src_int.clone());
-            let undef = make(rw, op, &llvm::UndefOp { res: rw.ssa().interners().legacy_ty(&vec), ..Default::default() });
+            let undef = make(rw, op, &llvm::UndefOp { res: rw.ssa().cfg().interners().legacy_ty(&vec), ..Default::default() });
             let zero = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
-            let h_res = rw.ssa().interners().legacy_ty(&vec);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&vec);
             let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: h_res, ..Default::default() });
             bitcast(rw, op, v, llvm_ty.clone())
         };
@@ -155,7 +155,7 @@ impl<'a> Rule<'a> for Dpp {
         let arg = || r.perm_argument.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0));
         let ctrl = match kind {
             "quad_perm" => match &r.perm_argument {
-                Some(Attribute::Array(xs)) => xs.iter().enumerate().fold(0, |c, (i, x)| c | (x.as_i64().unwrap_or(0) << (2 * i))),
+                Some(AttrData::Array(xs)) => xs.iter().enumerate().fold(0, |c, (i, x)| c | (x.as_i64().unwrap_or(0) << (2 * i))),
                 _ => 0,
             },
             "row_shl" => arg() + ROW_SHL0,
@@ -173,10 +173,10 @@ impl<'a> Rule<'a> for Dpp {
         };
         let row_mask = r.row_mask.as_ref().map_or(0xf, |a| a.as_i64().unwrap_or(0));
         let bank_mask = r.bank_mask.as_ref().map_or(0xf, |a| a.as_i64().unwrap_or(0));
-        let upd = rocdl::DPPUpdateOp { old, src, dpp_ctrl: i32_attr(ctrl), row_mask: i32_attr(row_mask), bank_mask: i32_attr(bank_mask), bound_ctrl: i1(attr_bool(&r.bound_ctrl)), res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() };
+        let upd = rocdl::DPPUpdateOp { old, src, dpp_ctrl: i32_attr(ctrl), row_mask: i32_attr(row_mask), bank_mask: i32_attr(bank_mask), bound_ctrl: i1(attr_bool(&r.bound_ctrl)), res: rw.ssa().cfg().interners().legacy_ty(&llvm_ty), ..Default::default() };
         let mut res = make(rw, op, &upd);
         if w < 32 {
-            let h_res = rw.ssa().interners().legacy_ty(&src_int);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&src_int);
             res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
             if float {
                 res = bitcast(rw, op, res, st.clone());

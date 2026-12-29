@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::ApInt;
+use mlirformat::ApInt;
 use mlirformat::OverflowFlags;
 
 use super::{low_bits, sge, sgt, sle, slt, uge, ugt, ule, ult, ConstantIntRanges, INDEX_MAX_WIDTH, INDEX_MIN_WIDTH};

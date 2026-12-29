@@ -28,7 +28,7 @@ fn setup(rv32: bool) -> (Context, Dialects) {
 fn lower(src: &str, rv32: bool) -> String {
     let (ctx, ds) = setup(rv32);
     let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    let top = ssa.block(ssa.top()).first_op().unwrap();
+    let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let cx = PassCx::new(&ctx, &ds);
     if rv32 { ArithToRiscv::rv32().run(cx, &mut ssa, top, &crate::test_exec()) } else { ArithToRiscv::rv64().run(cx, &mut ssa, top, &crate::test_exec()) }.unwrap();
     let text = ds.print(&ctx, &ssa, false, &crate::test_exec());

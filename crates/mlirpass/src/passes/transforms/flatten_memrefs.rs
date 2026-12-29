@@ -13,9 +13,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, ShapedKind, StridedLayout, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, StridedLayout};
 use mlirformat::dialects::{memref, vector};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::behaviors::MemRefCast;
@@ -39,7 +40,7 @@ impl Pass for FlattenMemRefs {
         "flatten-memref"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut d = Canonicalize::new().top_down(false);
         let mut t = RuleTable::new();
         t.add(LoadFlatten).add(StoreFlatten).add(VectorLoadFlatten).add(VectorStoreFlatten).add(TransferReadFlatten).add(TransferWriteFlatten).add(AllocFlatten).add(AllocaFlatten);
@@ -50,24 +51,24 @@ impl Pass for FlattenMemRefs {
 }
 
 /// 要展平：多维、恒等或步长布局、元素是整数 / 浮点（上游 `checkFlattenableMemref`）
-fn flattenable(ty: &Type<'_>) -> bool {
-    let Type::Shaped(s) = ty else { return false };
+fn flattenable(ty: Ty) -> bool {
+    let TypeData::Shaped(s) = ty else { return false };
     if s.kind != ShapedKind::MemRef || ty.dims().is_none_or(|d| d.len() <= 1) {
         return false;
     }
     let layout_ok = s.layout().is_none_or(|l| l.is_identity_map() || StridedLayout::try_from(l).is_ok());
-    layout_ok && matches!(ty.element_type(), Type::Integer { .. } | Type::Float(_))
+    layout_ok && matches!(ty.element_type(), TypeData::Integer { .. } | TypeData::Float(_))
 }
 
 /// 最内维步长为 1
-fn unit_trailing_stride(ty: &Type<'_>) -> bool {
+fn unit_trailing_stride(ty: Ty) -> bool {
     MemRefCast::strides_offset(ty).is_some_and(|(s, _)| s.last() == Some(&1))
 }
 
 /// 一维、`strided<[1], offset: off>` 的 memref 类型
-fn flat_type(src: &Type<'_>, size: i64, offset: i64) -> Type<'static> {
+fn flat_type(src: Ty, size: i64, offset: i64) -> Ty {
     let mut t = Type::tensor(&[size], src.element_type().owned());
-    if let (Type::Shaped(n), Type::Shaped(s)) = (&mut t, src) {
+    if let (TypeData::Shaped(n), TypeData::Shaped(s)) = (&mut t, src) {
         n.kind = ShapedKind::MemRef;
         n.extras = vec![Attribute::from(StridedLayout { strides: vec![1], offset })];
         n.extras.extend(s.memory_space().map(Attribute::owned));
@@ -83,7 +84,7 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
     let rank = shape.len();
     let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
     let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], ty.element_type().owned()), crate::LayoutMap::Identity, space);
-    let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: rw.ssa().interners().legacy_ty(&base), offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
+    let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: rw.ssa().cfg().interners().legacy_ty(&base), offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
     let md = rw.create(&md, op);
     let res = rw.ssa().op(md).results().to_vec();
     // 静态的用常量（上游 `getConstifiedMixed*`）
@@ -109,7 +110,7 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
     let flat_ty = flat_type(ty, static_of(size), static_of(off));
     let (offsets, static_offsets) = Ofr::split(&[off]);
     let (sizes, static_sizes) = Ofr::split(&[size]);
-    let h5 = b.rw().ssa().interners().legacy_ty(&flat_ty);
+    let h5 = b.rw().ssa().cfg().interners().legacy_ty(&flat_ty);
     let cast = memref::ReinterpretCastOp { source: src, offsets, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: Attribute::dense_i64(&[1]), result: h5, ..Default::default() };
     let cast = b.rw().create(&cast, op);
     let flat = b.rw().ssa().op(cast).result(0);
@@ -151,7 +152,7 @@ impl<'a> Rule<'a> for StoreFlatten {
 }
 
 /// 向量访问的形状至多一维，一维时最内维步长为 1（上游 `canLinearizeAccessedShape`）
-fn vector_ok(vec_ty: &Type<'_>, mem_ty: &Type<'_>) -> bool {
+fn vector_ok(vec_ty: Ty, mem_ty: Ty) -> bool {
     match vec_ty.dims().map(|d| d.len()) {
         Some(0) | None => true,
         Some(1) => unit_trailing_stride(mem_ty),
@@ -166,7 +167,7 @@ impl<'a> Rule<'a> for VectorLoadFlatten {
 
     fn rewrite(&self, x: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mt = rw.ssa().value(x.base).ty();
-        if !flattenable(mt) || !vector_ok(rw.ssa().interners().legacy_type(x.result), mt) {
+        if !flattenable(mt) || !vector_ok(rw.ssa().cfg().interners().legacy_type(x.result), mt) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
@@ -196,15 +197,15 @@ impl<'a> Rule<'a> for VectorStoreFlatten {
 }
 
 /// 读写可以展平：次恒等映射、不越界、至多一维（一维时最内维步长为 1）（上游 `canFlattenTransferOp`）
-fn transfer_ok(map: &Attribute<'_>, in_bounds: &Attribute<'_>, vec_ty: &Type<'_>, mem_ty: &Type<'_>) -> bool {
+fn transfer_ok(map: Attr, in_bounds: Attr, vec_ty: Ty, mem_ty: Ty) -> bool {
     let Ok(m) = AffineMap::try_from(map) else { return false };
     let minor_identity = m.results.iter().enumerate().all(|(i, e)| *e == AffineExpr::Dim(m.dims - m.results.len() as u32 + i as u32));
-    let in_b = matches!(in_bounds, Attribute::Array(xs) if xs.iter().all(|x| matches!(x, Attribute::Bool(true))));
+    let in_b = matches!(in_bounds, AttrData::Array(xs) if xs.iter().all(|x| matches!(x, AttrData::Bool(true))));
     minor_identity && in_b && vector_ok(vec_ty, mem_ty)
 }
 
 /// 新的置换映射：一维的次恒等（`(d0) -> (d0)`，零维时 `(d0) -> ()`）
-fn flat_map(rank: usize) -> Attribute<'static> {
+fn flat_map(rank: usize) -> Attr {
     let results = if rank == 0 { Vec::new() } else { vec![AffineExpr::Dim(0)] };
     Attribute::from(&AffineMap { dims: 1, syms: 0, results })
 }
@@ -216,10 +217,10 @@ impl<'a> Rule<'a> for TransferReadFlatten {
 
     fn rewrite(&self, x: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mt = rw.ssa().value(x.base).ty();
-        if !flattenable(mt) || !transfer_ok(&x.permutation_map, &x.in_bounds, rw.ssa().interners().legacy_type(x.vector), mt) {
+        if !flattenable(mt) || !transfer_ok(&x.permutation_map, &x.in_bounds, rw.ssa().cfg().interners().legacy_type(x.vector), mt) {
             return false;
         }
-        let rank = rw.ssa().interners().legacy_type(x.vector).dims().map_or(0, |d| d.len());
+        let rank = rw.ssa().cfg().interners().legacy_type(x.vector).dims().map_or(0, |d| d.len());
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
         rw.replace_with(op, &vector::TransferReadOp { base: flat, indices: vec![index], permutation_map: flat_map(rank), ..x.clone() })
     }
@@ -248,7 +249,7 @@ impl<'a> Rule<'a> for TransferWriteFlatten {
 }
 
 /// 分配一维的再 `reinterpret_cast` 回原类型（上游 `AllocLikeFlattenPattern`）；给出（新分配的类型, 动态长度, 原大小 / 步长 / 偏移）
-fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &Type<'static>, dynamic_sizes: &[ValueId]) -> Option<(Type<'static>, Vec<ValueId>, Vec<Ofr>, Vec<i64>, i64)> {
+fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty, dynamic_sizes: &[ValueId]) -> Option<(Ty, Vec<ValueId>, Vec<Ofr>, Vec<i64>, i64)> {
     if !flattenable(ty) {
         return None;
     }
@@ -275,9 +276,9 @@ fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &Type<'static>, dynamic_s
     Some((flat_type(ty, flat_size, 0), dyn_sizes, sizes, strides, offset))
 }
 
-fn cast_back(rw: &mut Rewriter<'_, '_>, op: OpId, flat: ValueId, ty: &Type<'static>, sizes: &[Ofr], strides: &[i64], offset: i64) -> bool {
+fn cast_back(rw: &mut Rewriter<'_, '_>, op: OpId, flat: ValueId, ty: Ty, sizes: &[Ofr], strides: &[i64], offset: i64) -> bool {
     let (dyn_sizes, static_sizes) = Ofr::split(sizes);
-    let cast = memref::ReinterpretCastOp { source: flat, offsets: Vec::new(), sizes: dyn_sizes, strides: Vec::new(), static_offsets: Attribute::dense_i64(&[offset]), static_sizes, static_strides: Attribute::dense_i64(strides), result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() };
+    let cast = memref::ReinterpretCastOp { source: flat, offsets: Vec::new(), sizes: dyn_sizes, strides: Vec::new(), static_offsets: Attribute::dense_i64(&[offset]), static_sizes, static_strides: Attribute::dense_i64(strides), result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() };
     rw.replace_with(op, &cast)
 }
 
@@ -287,12 +288,12 @@ impl<'a> Rule<'a> for AllocFlatten {
     type Root = memref::AllocOp;
 
     fn rewrite(&self, x: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h4 = rw.ssa().interners().legacy_type(x.memref).clone();
+        let h4 = rw.ssa().cfg().interners().legacy_type(x.memref).clone();
         let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, &h4, &x.dynamic_sizes) else { return false };
-        let memref_ty = rw.ssa().interners().legacy_ty(&flat_ty);
+        let memref_ty = rw.ssa().cfg().interners().legacy_ty(&flat_ty);
         let n = rw.create(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: memref_ty, ..Default::default() }, op);
         let flat = rw.ssa().op(n).result(0);
-        let h3 = rw.ssa().interners().legacy_type(x.memref).clone();
+        let h3 = rw.ssa().cfg().interners().legacy_type(x.memref).clone();
         cast_back(rw, op, flat, &h3, &sizes, &strides, offset)
     }
 }
@@ -303,12 +304,12 @@ impl<'a> Rule<'a> for AllocaFlatten {
     type Root = memref::AllocaOp;
 
     fn rewrite(&self, x: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = rw.ssa().interners().legacy_type(x.memref).clone();
+        let h2 = rw.ssa().cfg().interners().legacy_type(x.memref).clone();
         let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, &h2, &x.dynamic_sizes) else { return false };
-        let memref_ty = rw.ssa().interners().legacy_ty(&flat_ty);
+        let memref_ty = rw.ssa().cfg().interners().legacy_ty(&flat_ty);
         let n = rw.create(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: memref_ty, ..Default::default() }, op);
         let flat = rw.ssa().op(n).result(0);
-        let h1 = rw.ssa().interners().legacy_type(x.memref).clone();
+        let h1 = rw.ssa().cfg().interners().legacy_type(x.memref).clone();
         cast_back(rw, op, flat, &h1, &sizes, &strides, offset)
     }
 }
@@ -320,7 +321,7 @@ impl<'a> Rule<'a> for MaskedLoadFlatten {
 
     fn rewrite(&self, x: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mt = rw.ssa().value(x.base).ty();
-        if !flattenable(mt) || !vector_ok(rw.ssa().interners().legacy_type(x.result), mt) {
+        if !flattenable(mt) || !vector_ok(rw.ssa().cfg().interners().legacy_type(x.result), mt) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };

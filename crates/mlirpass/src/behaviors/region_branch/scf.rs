@@ -4,14 +4,16 @@ use alloc::borrow::Cow;
 use smallvec::smallvec;
 use core::ops::Range;
 
-use mlircontext::{Attribute, Const, OpId, Type, ValueId};
-use mlirformat::{OverflowFlags, SsaCfg};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::Const;
+use mlircontext::StaticSingleAssignment;
+use mlirformat::OverflowFlags;
 use mlirformat::dialects::{arith, scf};
 
 use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
 
 /// 常量 `i1` 的值（`BoolAttr`）
-fn bool_const(a: Option<Cow<'_, Attribute<'_>>>) -> Option<bool> {
+fn bool_const(a: Option<Cow<'_, Attr>>) -> Option<bool> {
     let k = Const::try_from(&*a?).ok()?;
     if k.elements || k.ty.int_width()?.0 != 1 {
         return None;
@@ -32,12 +34,12 @@ pub(crate) fn static_trip_count(cx: &BranchCx<'_, '_>, f: &scf::For) -> Option<u
 }
 
 /// 静态迭代次数（MLIR 的 `constantTripCount`，带 `computeUbMinusLb`）；`konst` 给出常量值
-pub(crate) fn trip_count<'c, 'a>(ssa: &SsaCfg<'a>, konst: &dyn Fn(ValueId) -> Option<Cow<'c, Attribute<'a>>>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
+pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn Fn(ValueId) -> Option<Cow<'c, Attr>>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
     // 位宽与是否 index：静态界是 index
     let kind = |b: Bound| match b {
         Bound::Index(_) => (64, true),
         Bound::Value(v) => match ssa.value(v).ty() {
-            Type::Index => (64, true),
+            Ty::INDEX => (64, true),
             t => (t.int_width().map_or(64, |x| x.0), false)}};
     if kind(lb) != kind(ub) {
         return None;
@@ -50,7 +52,7 @@ pub(crate) fn trip_count<'c, 'a>(ssa: &SsaCfg<'a>, konst: &dyn Fn(ValueId) -> Op
         Bound::Value(v) => {
             let a = konst(v)?;
             // 整数字面量直接解析，不做出 `Const`（不分配）
-            if let x @ Attribute::Int { ty: Some(ty), .. } = &*a {
+            if let x @ AttrData::Int { ty: Some(ty), .. } = &*a {
                 ty.element_type().int_width()?;
                 return Some(x.int_at(ty)?.unsigned() & mask);
             }
@@ -121,14 +123,14 @@ impl<'a> RegionBranch<'a> for scf::For {
         3..3 + self.init_args.len()
     }
 
-    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 1..ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()).map_or(1, |&b| ssa.block(b).args().len()),
             Successor::Parent => 0..ssa.op(op).results().len()}
     }
 
     /// 归纳变量换成下界
-    fn non_input_replacement(&self, ssa: &SsaCfg<'a>, op: OpId, v: ValueId) -> Option<ValueId> {
+    fn non_input_replacement(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, v: ValueId) -> Option<ValueId> {
         let body = *ssa.region(*ssa.op(op).regions().first()?).blocks().first()?;
         (ssa.block(body).args().first() == Some(&v)).then_some(self.lower_bound)
     }
@@ -155,7 +157,7 @@ impl<'a> RegionBranch<'a> for scf::If {
         out
     }
 
-    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
             Successor::Parent => 0..ssa.op(op).results().len()}
@@ -186,7 +188,7 @@ impl<'a> RegionBranch<'a> for scf::While {
         0..self.inits.len()
     }
 
-    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
         let args = |r| ssa.region(r).blocks().first().map_or(0, |&b| ssa.block(b).args().len());
         match to {
             Successor::Region(0) => 0..args(self.before),
@@ -202,7 +204,7 @@ impl<'a> RegionBranch<'a> for scf::ExecuteRegion {
             Point::Terminator(_) => smallvec![Successor::Parent]}
     }
 
-    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
             Successor::Parent => 0..ssa.op(op).results().len()}
@@ -233,7 +235,7 @@ impl<'a> RegionBranch<'a> for scf::IndexSwitch {
             None => smallvec![Successor::Region(0)]}
     }
 
-    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
             Successor::Parent => 0..ssa.op(op).results().len()}

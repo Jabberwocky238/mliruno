@@ -12,7 +12,7 @@
 //! （[`Class::parts`]）。
 
 use crate::passes::RvXlen;
-use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
@@ -35,24 +35,24 @@ pub(crate) enum Class {
 
 impl Class {
     /// llvm 类型放在哪类寄存器；放不下（向量、聚合、`i128` …）为 `None`
-    pub(super) fn of(t: &Type<'_>) -> Option<Self> {
+    pub(super) fn of(t: Ty) -> Option<Self> {
         Self::of_xlen::<mlirformat::dialects::riscv::Rv64>(t)
     }
 
     /// 同 [`Class::of`]，寄存器宽 `X::BITS`（32 / 64）：`index`、指针占满，比 `xlen` 宽的整数放不下
-    pub(in crate::passes::conversions) fn of_xlen<X: Xlen>(t: &Type<'_>) -> Option<Self> {
+    pub(in crate::passes::conversions) fn of_xlen<X: Xlen>(t: Ty) -> Option<Self> {
         let xlen = X::BITS;
         match t {
-            Type::Integer { width, .. } if *width <= xlen => Some(Self::X(*width)),
-            Type::Index => Some(Self::X(xlen)),
-            Type::Float(FloatKind::F16 | FloatKind::BF16) => Some(Self::H),
-            Type::Float(FloatKind::F32) => Some(Self::F32),
-            Type::Float(FloatKind::F64) => Some(Self::F64),
-            Type::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(xlen)),
+            TypeData::Integer { width, .. } if *width <= xlen => Some(Self::X(*width)),
+            Ty::INDEX => Some(Self::X(xlen)),
+            TypeData::Float(FloatKind::F16 | FloatKind::BF16) => Some(Self::H),
+            Ty::F32 => Some(Self::F32),
+            Ty::F64 => Some(Self::F64),
+            TypeData::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(xlen)),
             // 已经在通用寄存器里的值（如帧里的地址，作调用的实参）
             _ if Gpr::try_from(t).is_ok() => Some(Self::X(xlen)),
             // 步长都是静态的有秩 memref：元素 0 的地址（偏移已算进去），见 `arith_to_riscv/memref.rs`
-            Type::Shaped(s) if s.kind == ShapedKind::MemRef => {
+            TypeData::Shaped(s) if s.kind == ShapedKind::MemRef => {
                 let (strides, _) = crate::behaviors::strides_and_offset(t)?;
                 strides.iter().all(|&s| s != Dim::DYNAMIC).then_some(Self::X(xlen))
             }
@@ -61,7 +61,7 @@ impl Class {
     }
 
     /// 类型 `t` 的值占的各个寄存器：放得下的一个；两倍 XLEN 宽的整数两个（低半、高半，见 [`wide`]）
-    pub(in crate::passes::conversions) fn parts<X: Xlen>(t: &Type<'_>) -> Option<alloc::vec::Vec<Self>> {
+    pub(in crate::passes::conversions) fn parts<X: Xlen>(t: Ty) -> Option<alloc::vec::Vec<Self>> {
         let xlen = X::BITS;
         match Self::of_xlen::<X>(t) {
             Some(c) => Some(alloc::vec![c]),
@@ -70,7 +70,7 @@ impl Class {
     }
 
     /// 虚拟寄存器类型
-    pub(in crate::passes::conversions) fn virt(self) -> Type<'static> {
+    pub(in crate::passes::conversions) fn virt(self) -> Ty {
         match self {
             Self::X(_) | Self::H => Gpr::default().into(),
             Self::F32 | Self::F64 => Fpr::default().into(),
@@ -78,12 +78,12 @@ impl Class {
     }
 
     /// 调用约定的分类
-    pub(in crate::passes::conversions) const fn abi(self) -> mlircontext::AbiClass {
+    pub(in crate::passes::conversions) const fn abi(self) -> mlirformat::AbiClass {
         match self {
-            Self::X(w) => mlircontext::AbiClass::Int(w),
-            Self::F32 => mlircontext::AbiClass::F32,
-            Self::F64 => mlircontext::AbiClass::F64,
-            Self::H => mlircontext::AbiClass::Half,
+            Self::X(w) => mlirformat::AbiClass::Int(w),
+            Self::F32 => mlirformat::AbiClass::F32,
+            Self::F64 => mlirformat::AbiClass::F64,
+            Self::H => mlirformat::AbiClass::Half,
         }
     }
 
@@ -102,9 +102,9 @@ pub(in crate::passes::conversions) fn symbol_name(s: &str) -> alloc::string::Str
 }
 
 /// 两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）：放在一对寄存器里，返回位宽；其余为 `None`
-pub(in crate::passes::conversions) fn wide<X: Xlen>(t: &Type<'_>) -> Option<u32> {
+pub(in crate::passes::conversions) fn wide<X: Xlen>(t: Ty) -> Option<u32> {
     match t {
-        Type::Integer { width, .. } if *width == 2 * X::BITS => Some(*width),
+        TypeData::Integer { width, .. } if *width == 2 * X::BITS => Some(*width),
         _ => None,
     }
 }
@@ -152,17 +152,17 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 类型 `t` 放在哪类寄存器（按本处的寄存器宽）
-    pub(in crate::passes::conversions) fn class(&self, t: &Type<'_>) -> Option<Class> {
+    pub(in crate::passes::conversions) fn class(&self, t: Ty) -> Option<Class> {
         Class::of_xlen::<X>(t)
     }
 
     /// 插一条指令，返回它
-    pub(in crate::passes::conversions) fn op<T: Op<'a>>(&mut self, t: &T) -> OpId {
+    pub(in crate::passes::conversions) fn op<T: Op>(&mut self, t: &T) -> OpId {
         self.rw.create(t, self.at)
     }
 
     /// 插一条单结果的指令，返回结果
-    pub(in crate::passes::conversions) fn v<T: Op<'a>>(&mut self, t: &T) -> ValueId {
+    pub(in crate::passes::conversions) fn v<T: Op>(&mut self, t: &T) -> ValueId {
         let n = self.rw.create(t, self.at);
         self.rw.ssa().op(n).result(0)
     }
@@ -174,7 +174,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器 x0）：直接用，免得留下转不掉的 x0 → llvm → 虚拟寄存器
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
-            && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
+            && let (TypeData::Extended(a), TypeData::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
             && a.name == b.name
         {
             return Some(input);
@@ -202,7 +202,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
             let hi = if hi == 0 { self.zero() } else { self.li(hi) };
             return Some((lo, hi));
         }
-        let g: Type<'static> = Gpr::default().into();
+        let g: Ty = Gpr::default().into();
         let at = self.at;
         let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
         Some((p[0], p[1]))
@@ -219,17 +219,17 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
             return None;
         };
         let w = wide::<X>(ssa.value(v).ty())?;
-        if !matches!(value, mlircontext::Attribute::Int { .. }) {
+        if !matches!(value, AttrData::Int { .. }) {
             return None;
         }
-        let k = value.int_at(&mlircontext::Type::int(128))?.signed();
+        let k = value.int_at(&Type::int(128))?.signed();
         Some(if w >= 128 { k } else { (k << (128 - w)) >> (128 - w) })
     }
 
     /// 两倍 XLEN 宽的结果（低半 `lo`、高半 `hi`）替换单结果 op `op`。物理寄存器里的半（`x0` …）先拷到虚拟
     /// 寄存器：先于定义建的一转二转换（见 [`Emit::pair`]）是按虚拟寄存器类型建的，类型对上才能接上
     pub(in crate::passes::conversions) fn replace_pair(&mut self, op: OpId, lo: ValueId, hi: ValueId) {
-        let virt: Type<'static> = Gpr::default().into();
+        let virt: Ty = Gpr::default().into();
         let mut parts = [lo, hi];
         for p in &mut parts {
             if *self.rw.ssa().value(*p).ty() != virt {
@@ -254,21 +254,21 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         } else {
             return None;
         };
-        let w = self.class(ssa.interners().legacy_type(ty))?.width()?;
+        let w = self.class(ssa.cfg().interners().legacy_type(ty))?.width()?;
         // 先按 64 位读（负数、超出 i64 的无符号写法都按 2^64 回绕），再按位宽规范化
-        let raw = value.int_at(&mlircontext::Type::int(64))?.signed() as i64;
+        let raw = value.int_at(Ty::I64)?.signed() as i64;
         Some(normalize(raw, w))
     }
 
     /// 所在函数入口块里物理寄存器 `r` 的 live-in（没有就添一个入口块参数）：x0、ra
     pub(in crate::passes::conversions) fn live_in(&mut self, r: Gpr) -> ValueId {
         let entry = self.entry();
-        let ty: Type<'static> = r.into();
+        let ty: Ty = r.into();
         // 按寄存器比（读入的类型与构造的类型表示不同）
         if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::try_from(self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        let h_ty = self.rw.ssa().interners().legacy_ty(&ty);
+        let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&ty);
         self.rw.add_arg(entry, h_ty)
     }
 

@@ -25,9 +25,10 @@ use core::cmp::Ordering;
 use functable::MultiThreadExecutor;
 use crate::analysis::{Backedges, BlockLiveness};
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, BlockId, OpId, RegionId, ShapedKind, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, ShapedKind, Ty, TypeData, ValueId};
+use mlirformat::ApInt;
 use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::{BufferDeallocationSimplification, Canonicalize, CommonSubexpressionElimination, ExpandRealloc, LowerDeallocations};
 use crate::behaviors::MemEffects;
@@ -58,7 +59,7 @@ impl Pass for OwnershipBasedBufferDeallocation {
         "ownership-based-buffer-deallocation"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for f in funcs {
@@ -101,7 +102,7 @@ impl Pass for BufferDeallocationPipeline {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         ExpandRealloc::new(false).run(cx, ssa, op, exec)?;
         Canonicalize::new().run(cx, ssa, op, exec)?;
         OwnershipBasedBufferDeallocation::new(self.private_dynamic).run(cx, ssa, op, exec)?;
@@ -113,8 +114,8 @@ impl Pass for BufferDeallocationPipeline {
     }
 }
 
-fn is_memref(t: &Type<'_>) -> bool {
-    matches!(t, Type::Shaped(s) if s.kind == ShapedKind::MemRef)
+fn is_memref(t: Ty) -> bool {
+    matches!(t, TypeData::Shaped(s) if s.kind == ShapedKind::MemRef)
 }
 
 /// 所有权（上游 `Ownership`）
@@ -128,7 +129,7 @@ enum Ownership {
 }
 
 impl Ownership {
-    fn combined(self, other: Self, ssa: &SsaCfg<'_>) -> Self {
+    fn combined(self, other: Self, ssa: &StaticSingleAssignment<'_>) -> Self {
         match (self, other) {
             (x, Self::Uninitialized) | (Self::Uninitialized, x) => x,
             (Self::Unique(a), Self::Unique(b)) if a == b || ssa.const_int(a).is_some_and(|x| ssa.const_int(b) == Some(x)) => self,
@@ -138,22 +139,22 @@ impl Ownership {
 }
 
 /// region 的序号（在父 op 里第几个）与它的外层 region
-fn region_number(ssa: &SsaCfg<'_>, r: RegionId) -> usize {
+fn region_number(ssa: &StaticSingleAssignment<'_>, r: RegionId) -> usize {
     ssa.region(r).parent().and_then(|o| ssa.op(o).regions().iter().position(|&x| x == r)).unwrap_or(0)
 }
 
-fn parent_region(ssa: &SsaCfg<'_>, r: RegionId) -> Option<RegionId> {
+fn parent_region(ssa: &StaticSingleAssignment<'_>, r: RegionId) -> Option<RegionId> {
     let o = ssa.region(r).parent()?;
     let b = ssa.op(o).parent_block()?;
     ssa.block(b).parent()
 }
 
-fn op_before(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
+fn op_before(ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
     a != b && ssa.op(a).is_before(b)
 }
 
 /// 值的确定次序（上游 `ValueComparator`）：块参数在前；同 region 里按位置；否则按所在 region 的嵌套位置
-fn value_less(ssa: &SsaCfg<'_>, l: ValueId, r: ValueId) -> bool {
+fn value_less(ssa: &StaticSingleAssignment<'_>, l: ValueId, r: ValueId) -> bool {
     if l == r {
         return false;
     }
@@ -207,7 +208,7 @@ fn value_less(ssa: &SsaCfg<'_>, l: ValueId, r: ValueId) -> bool {
     rr.is_some()
 }
 
-fn sort_values(ssa: &SsaCfg<'_>, vs: &mut [ValueId]) {
+fn sort_values(ssa: &StaticSingleAssignment<'_>, vs: &mut [ValueId]) {
     vs.sort_by(|&a, &b| {
         if value_less(ssa, a, b) {
             Ordering::Less
@@ -229,7 +230,7 @@ struct State {
 }
 
 impl State {
-    fn new(ssa: &SsaCfg<'_>, func: OpId) -> Self {
+    fn new(ssa: &StaticSingleAssignment<'_>, func: OpId) -> Self {
         Self { liveness: BlockLiveness::new(ssa, func), ownership: BTreeMap::new(), to_dealloc: BTreeMap::new(), mapping: BTreeMap::new() }
     }
 
@@ -242,14 +243,14 @@ impl State {
     }
 
     /// 块里活进来的 memref，排好序
-    fn live_memrefs_in(&self, ssa: &SsaCfg<'_>, b: BlockId) -> Vec<ValueId> {
+    fn live_memrefs_in(&self, ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Vec<ValueId> {
         let mut out: Vec<ValueId> = self.liveness.live_in.get(&b).into_iter().flatten().map(|&v| self.translate(v)).filter(|&v| is_memref(ssa.value(v).ty())).collect();
         sort_values(ssa, &mut out);
         out
     }
 
     /// 要保留的：转发出去的 memref，再加上从 `from` 活到 `to`（没有 `to` 时活出 `from`）的 memref
-    fn to_retain(&self, ssa: &SsaCfg<'_>, from: BlockId, to: Option<BlockId>, forwarded: &[ValueId]) -> Vec<ValueId> {
+    fn to_retain(&self, ssa: &StaticSingleAssignment<'_>, from: BlockId, to: Option<BlockId>, forwarded: &[ValueId]) -> Vec<ValueId> {
         let mut out: Vec<ValueId> = forwarded.iter().copied().filter(|&v| is_memref(ssa.value(v).ty())).collect();
         let set = |m: Option<&BTreeSet<ValueId>>| -> BTreeSet<ValueId> { m.into_iter().flatten().map(|&v| self.translate(v)).filter(|&v| is_memref(ssa.value(v).ty())).collect() };
         let mut live = set(self.liveness.live_out.get(&from));
@@ -301,7 +302,7 @@ impl Dealloc<'_, '_, '_> {
     }
 
     fn boolean(&mut self, v: bool, at: At) -> ValueId {
-        let c = self.rw.create_at(&arith::Constant { value: Attribute::Bool(v), result: Ty::I1, ..Default::default() }, at);
+        let c = self.rw.create_at(&arith::Constant { value: AttrData::Bool(v), result: Ty::I1, ..Default::default() }, at);
         self.rw.ssa().op(c).result(0)
     }
 
@@ -314,7 +315,7 @@ impl Dealloc<'_, '_, '_> {
     }
 
     fn block_of(&self, op: OpId) -> BlockId {
-        self.rw.ssa().op(op).parent_block().unwrap_or_else(|| self.rw.ssa().top())
+        self.rw.ssa().op(op).parent_block().unwrap_or_else(|| self.rw.ssa().cfg().top())
     }
 
     // ------------------------------------------------------------ 函数与块
@@ -335,24 +336,24 @@ impl Dealloc<'_, '_, '_> {
         let Some(mut x) = self.rw.ssa().op(f).get::<func::FuncOp>() else { return Ok(()) };
         let body = self.rw.ssa().op(f).region(0);
         let blocks = self.rw.ssa().region(body).blocks().to_vec();
-        let mut types: Option<Vec<Type<'static>>> = None;
+        let mut types: Option<Vec<Ty>> = None;
         for &b in &blocks {
             for o in self.rw.ssa().block(b).ops().collect::<Vec<_>>() {
                 let Some(r) = self.rw.ssa().op(o).get::<func::Return>() else { continue };
-                let ts: Vec<Type<'static>> = r.operands.iter().map(|&v| self.rw.ssa().value(v).ty().owned()).collect();
+                let ts: Vec<Ty> = r.operands.iter().map(|&v| self.rw.ssa().value(v).ty().owned()).collect();
                 match &types {
                     Some(t) if *t != ts => return Err(self.fail(f, "there are multiple return operations with different operand types")),
                     _ => types = Some(ts),
                 }
             }
         }
-        let Type::Function(sig) = &x.function_type else { return Ok(()) };
+        let TypeData::Function(sig) = &x.function_type else { return Ok(()) };
         let mut sig = (**sig).clone();
         sig.inputs = self.rw.ssa().block(blocks[0]).args().iter().map(|&a| self.rw.ssa().value(a).ty().owned()).collect();
         if let Some(t) = types {
             sig.results = t;
         }
-        x.function_type = Type::Function(alloc::boxed::Box::new(sig));
+        x.function_type = TypeData::Function(alloc::boxed::Box::new(sig));
         self.rw.update(f, &x);
         Ok(())
     }
@@ -485,7 +486,7 @@ impl Dealloc<'_, '_, '_> {
     }
 
     fn manual(&self, o: OpId) -> bool {
-        self.rw.ssa().op(o).data().has_attr(self.rw.ssa().interners(), "bufferization.manual_deallocation")
+        self.rw.ssa().op(o).data().has_attr(self.rw.ssa().cfg().interners(), "bufferization.manual_deallocation")
     }
 
     /// 上游 `verifyOperationPreconditions`
@@ -630,7 +631,7 @@ impl Dealloc<'_, '_, '_> {
         let ssa = self.rw.ssa();
         let x = ssa.op(o).get::<func::Call>()?;
         let name = match &x.callee {
-            Attribute::SymbolRef(s) if s.len() == 1 => String::from(&*s[0]),
+            AttrData::SymbolRef(s) if s.len() == 1 => String::from(&*s[0]),
             _ => return None,
         };
         let module = ssa.op(o).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>())?;
@@ -686,12 +687,12 @@ impl Dealloc<'_, '_, '_> {
             let mut src = m;
             let mut rank = ty.dims().map_or(0, |d| d.len());
             if ty.dims().is_none() {
-                let c = memref::ReinterpretCastOp { source: m, static_offsets: Attribute::dense_i64(&[0]), static_sizes: Attribute::dense_i64(&[]), static_strides: Attribute::dense_i64(&[]), result: self.rw.ssa().interners().legacy_ty(&scalar), ..Default::default() };
+                let c = memref::ReinterpretCastOp { source: m, static_offsets: Attribute::dense_i64(&[0]), static_sizes: Attribute::dense_i64(&[]), static_strides: Attribute::dense_i64(&[]), result: self.rw.ssa().cfg().interners().legacy_ty(&scalar), ..Default::default() };
                 let c = self.rw.create_at(&c, at);
                 src = self.result(c, 0);
                 rank = 0;
             }
-            let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: self.rw.ssa().interners().legacy_ty(&scalar), offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
+            let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: self.rw.ssa().cfg().interners().legacy_ty(&scalar), offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
             let md = self.rw.create_at(&md, at);
             memrefs.push(self.result(md, 0));
             conds.push(ind);
@@ -859,7 +860,7 @@ impl Dealloc<'_, '_, '_> {
         if let Ownership::Unique(ind) = self.st.get(m, b) {
             return (m, ind);
         }
-        let ty = self.rw.ssa().value(m).ty_id();
+        let ty = self.rw.ssa().value(m).ty();
         let c = self.rw.create_at(&bufferization::CloneOp { input: m, output: ty, ..Default::default() }, at);
         let c = self.result(c, 0);
         let t = self.boolean(true, at);
@@ -874,7 +875,7 @@ impl Dealloc<'_, '_, '_> {
         if self.rw.ssa().const_int(cond).is_some_and(ApInt::is_one) {
             return n;
         }
-        let ty = self.rw.ssa().value(n).ty_id();
+        let ty = self.rw.ssa().value(n).ty();
         let results_ty: Vec<Ty> = vec![ty];
         let i = self.rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
         let then_r = self.rw.ssa().op(i).region(0);
@@ -894,7 +895,7 @@ impl Dealloc<'_, '_, '_> {
 }
 
 /// 后序走各块：每个 region 里按支配序（从入口深度优先），块里的 op 的 region 先于块本身
-fn post_order_blocks(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<BlockId>) {
+fn post_order_blocks(ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut Vec<BlockId>) {
     for &r in ssa.op(op).regions() {
         let Some(&entry) = ssa.region(r).blocks().first() else { continue };
         let mut seen = BTreeSet::new();

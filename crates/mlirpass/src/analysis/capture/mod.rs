@@ -5,9 +5,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::layout::is_llvm_ptr;
 
@@ -27,8 +27,8 @@ pub(crate) struct ParamCapture {
 
 impl ParamCapture {
     /// `funcs`：有函数体的函数（op，名字，入口块参数）；`known`：各函数已经标了的
-    pub(crate) fn solve(ssa: &SsaCfg<'_>, funcs: &[(OpId, String, Vec<ValueId>)], mut known: HashMap<String, Vec<bool>>) -> Self {
-        let is_ptr = |ssa: &SsaCfg<'_>, v: ValueId| is_llvm_ptr(ssa.value(v).ty());
+    pub(crate) fn solve(ssa: &StaticSingleAssignment<'_>, funcs: &[(OpId, String, Vec<ValueId>)], mut known: HashMap<String, Vec<bool>>) -> Self {
+        let is_ptr = |ssa: &StaticSingleAssignment<'_>, v: ValueId| is_llvm_ptr(ssa.value(v).ty());
         let mut changed_any = Vec::new();
         for _ in 0..MAX_ROUNDS {
             let mut changed = false;
@@ -53,16 +53,16 @@ impl ParamCapture {
 }
 
 /// 符号引用属性的名字（`@f`）
-pub(crate) fn symbol_ref_name(a: &Attribute<'_>) -> Option<String> {
+pub(crate) fn symbol_ref_name(a: Attr) -> Option<String> {
     match a {
-        Attribute::SymbolRef(p) => p.first().map(|s| s.trim_start_matches('@').to_string()),
-        Attribute::Str { lit, .. } => Some(lit.to_string()),
+        AttrData::SymbolRef(p) => p.first().map(|s| s.trim_start_matches('@').to_string()),
+        AttrData::Str { lit, .. } => Some(lit.to_string()),
         _ => None,
     }
 }
 
 /// `v` 的地址在函数里被捕获了（见模块注释）；`known` 查被调函数的参数
-fn captured(ssa: &SsaCfg<'_>, v: ValueId, known: &HashMap<String, Vec<bool>>) -> bool {
+fn captured(ssa: &StaticSingleAssignment<'_>, v: ValueId, known: &HashMap<String, Vec<bool>>) -> bool {
     let mut work = alloc::vec![v];
     let mut seen = 0usize;
     while let Some(p) = work.pop() {

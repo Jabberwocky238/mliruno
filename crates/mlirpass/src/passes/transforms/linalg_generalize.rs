@@ -13,9 +13,10 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineMap, Attribute, Extended, Op, OpId, RegionId, Str, Ty, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, Op, OpId, RegionId, Sym, Ty, ValueId};
+use mlirformat::AffineMap;
 use mlirformat::dialects::linalg::{self, NamedStructured};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
 use mlirformat::{Entry, Table, Typed};
@@ -32,11 +33,11 @@ pub struct Parts {
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后读部件
 pub trait Handler: Send + Sync {
-    fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts>;
+    fn parts(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Parts>;
 }
 
-impl<T: for<'a> Op<'a> + NamedStructured> Handler for Typed<T> {
-    fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts> {
+impl<T: Op + NamedStructured> Handler for Typed<T> {
+    fn parts(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Parts> {
         let t = ssa.op(op).get::<T>()?;
         let p = t.parts(ssa);
         Some(Parts { inputs: p.inputs.to_vec(), outputs: p.outputs.to_vec(), maps: p.maps, region: p.region, result_tensors: p.result_tensors.to_vec() })
@@ -49,7 +50,7 @@ pub struct GeneralizeTable {
     table: Table<dyn Handler>,
 }
 
-impl<T: for<'a> Op<'a> + NamedStructured + 'static> Entry<T> for dyn Handler {
+impl<T: Op + NamedStructured + 'static> Entry<T> for dyn Handler {
     fn entry() -> Box<Self> {
         Box::new(Typed::<T>::new())
     }
@@ -72,12 +73,12 @@ impl core::ops::DerefMut for GeneralizeTable {
 impl GeneralizeTable {
 
     /// `op` 是登记过的命名 op 时取出它的部件
-    pub(super) fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts> {
+    pub(super) fn parts(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Parts> {
         self.handler(ssa, op)?.parts(ssa, op)
     }
 
     /// 命名 op `op` 的（输入, 输出, 各操作数的 indexing map），推结果形状用（`passes/reify.rs`）
-    pub(crate) fn operand_maps(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
+    pub(crate) fn operand_maps(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
         let p = self.parts(ssa, op)?;
         let maps = maps_of(ssa, &p);
         Some((p.inputs, p.outputs, maps))
@@ -123,7 +124,7 @@ impl Pass for LinalgGeneralize {
         "linalg-generalize-named-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && self.table.handler(ssa, o).is_some()).collect();
         for op in work {
             let Some(parts) = self.table.parts(ssa, op) else { continue };
@@ -134,20 +135,20 @@ impl Pass for LinalgGeneralize {
 }
 
 /// `#linalg.iterator_type<kind>`
-pub(super) fn iterator(kind: &str) -> Attribute<'static> {
-    Attribute::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from(alloc::format!("<{kind}>"))), params: Vec::new() }), ty: None }
+pub(super) fn iterator(kind: &str) -> Attr {
+    AttrData::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from(alloc::format!("<{kind}>"))), params: Vec::new() }), ty: None }
 }
 
 /// 把命名 op `op`（部件 `p`）换成 `linalg.generic`
 /// 各操作数的 indexing map：定义里没有 maps 的逐元素 op 按秩取恒等（标量、0 维取空）
-pub(super) fn maps_of(ssa: &SsaCfg<'_>, p: &Parts) -> Vec<AffineMap> {
+pub(super) fn maps_of(ssa: &StaticSingleAssignment<'_>, p: &Parts) -> Vec<AffineMap> {
     p.maps.clone().unwrap_or_else(|| {
         let n = p.outputs.first().map_or(0, |&o| ssa.value(o).ty().shape().map_or(0, |d| d.len() as u32));
         p.inputs.iter().chain(&p.outputs).map(|&v| if ssa.value(v).ty().shape().map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
     })
 }
 
-pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Parts) {
+pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, p: Parts) {
     let maps = maps_of(ssa, &p);
     let dims = maps.first().map_or(0, |m| m.dims);
     let outs = &maps[p.inputs.len().min(maps.len())..];
@@ -155,16 +156,16 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
     let g = linalg::Generic {
         inputs: p.inputs,
         outputs: p.outputs,
-        indexing_maps: Attribute::Array(maps.iter().map(Attribute::from).collect()),
-        iterator_types: Attribute::Array(iterators),
+        indexing_maps: AttrData::Array(maps.iter().map(Attribute::from).collect()),
+        iterator_types: AttrData::Array(iterators),
         result_tensors: p.result_tensors,
         ..Default::default()
     };
-    let name = alloc::format!("{}.{}", <linalg::Generic as Op<'static>>::DIALECT, <linalg::Generic as Op<'static>>::NAME);
-    let mut st = g.state(ssa.interners());
+    let name = alloc::format!("{}.{}", <linalg::Generic as Op>::DIALECT, <linalg::Generic as Op>::NAME);
+    let mut st = g.state(ssa.cfg().interners());
     // 同 MLIR：属性字典按名字有序
     st.attrs = ssa.op(op).attrs().to_vec();
-    st.sort_attrs(ssa.interners());
+    st.sort_attrs(ssa.cfg().interners());
     st.loc = ssa.op(op).loc().cloned();
     let new = cx.dialects().create_state(ssa, name, st, At::Before(op));
     let body = ssa.op(new).region(0);
@@ -174,7 +175,7 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
         let operands: Vec<ValueId> = ssa.op(new).operands().to_vec();
         for &v in &operands[ssa.block(entry).args().len().min(operands.len())..] {
             let ty = ssa.value(v).ty().element_type().clone();
-            let h_ty = ssa.interners().legacy_ty(&ty);
+            let h_ty = ssa.cfg().interners().legacy_ty(&ty);
             ssa.block_mut(entry).add_arg(h_ty, None);
         }
     }
@@ -188,11 +189,11 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
 /// 逐个接收命名 op 类型的访问者：上游全部命名 op 的类型列表只写一处（[`upstream_named`]），
 /// 生成表与按 op 登记的改写规则（`behaviors/rewrite/linalg.rs`）共用
 pub(crate) trait NamedOps {
-    fn named<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self);
+    fn named<T: Op + NamedStructured + 'static>(&mut self);
 }
 
 impl NamedOps for GeneralizeTable {
-    fn named<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) {
+    fn named<T: Op + NamedStructured + 'static>(&mut self) {
         self.table.add::<T>();
     }
 }

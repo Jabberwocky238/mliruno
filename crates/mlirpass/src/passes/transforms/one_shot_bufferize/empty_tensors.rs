@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{builtin, tensor};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use crate::analysis::{OneShotAnalyzer, OneShotModule};
 use crate::analysis::BlockDominance;
@@ -35,7 +35,7 @@ impl Pass for EliminateEmptyTensors {
         "eliminate-empty-tensors"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let pass = OneShotBufferize::new(BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() });
         let state = if module {
@@ -107,7 +107,7 @@ impl Pass for EliminateEmptyTensors {
                 if b.ssa().value(replacement).defining_op() == Some(e) {
                     continue;
                 }
-                let want_id = b.ssa().value(b.ssa().op(e).result(0)).ty_id();
+                let want_id = b.ssa().value(b.ssa().op(e).result(0)).ty();
                 let want = b.ssa().value(b.ssa().op(e).result(0)).ty().owned();
                 if b.ssa().value(replacement).ty() != &want {
                     if b.ssa().value(replacement).ty().element_type() != want.element_type() {

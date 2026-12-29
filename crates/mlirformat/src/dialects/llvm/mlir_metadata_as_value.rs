@@ -9,6 +9,6 @@ use mlircontext::Attr;
 )]
 pub struct MetadataAsValueOp {
     pub metadata: Attr,
-    #[dtype(is = "!llvm.metadata")]
+    #[dtype(is = LlvmMetadata)]
     pub res: Ty,
 }

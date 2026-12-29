@@ -11,8 +11,9 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Dim, MemRefType, OpId, Scalar, Type, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlirformat::{Const, Shaped, Scalar};
+use StaticSingleAssignment;
 use mlirformat::dialects::{amdgpu, arith, vector};
 
 use super::{Rewriter, Rule, RuleTable};
@@ -36,7 +37,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// i32 常量（MLIR `getConstantUint32`）
-fn uint32(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
+fn uint32(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
     if ssa.value(v).ty().int_width().map(|x| x.0) != Some(32) {
         return None;
     }
@@ -46,12 +47,12 @@ fn uint32(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
 }
 
 /// 缓冲访问静态可知越界（MLIR `staticallyOutOfBounds`）
-fn out_of_bounds(ssa: &SsaCfg<'_>, memref: ValueId, indices: &[ValueId], bounds_check: Option<&Attribute<'_>>, index_offset: Option<&Attribute<'_>>, sgpr: Option<ValueId>) -> bool {
-    if matches!(bounds_check, Some(Attribute::Bool(false))) {
+fn out_of_bounds(ssa: &StaticSingleAssignment<'_>, memref: ValueId, indices: &[ValueId], bounds_check: Option<Attr>, index_offset: Option<Attr>, sgpr: Option<ValueId>) -> bool {
+    if matches!(bounds_check, Some(AttrData::Bool(false))) {
         return false;
     }
     let ty = ssa.value(memref).ty();
-    let Ok(m) = MemRefType::try_from(ty) else { return false };
+    let Ok(m) = Shaped::memref(ty) else { return false };
     let Some(shape) = ty.dims() else { return false };
     if shape.contains(&Dim::DYNAMIC) {
         return false;
@@ -76,10 +77,10 @@ fn out_of_bounds(ssa: &SsaCfg<'_>, memref: ValueId, indices: &[ValueId], bounds_
 }
 
 /// 换成 0 常量
-fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &Type<'static>) -> bool {
+fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty) -> bool {
     let Some(z) = Scalar::zero(ty.element_type()) else { return false };
     let value = if ty.dims().is_some() { Attribute::from(Const::splat(z, ty.clone())) } else { Attribute::from(Const { ty: ty.clone(), values: alloc::vec![z], elements: false }) };
-    rw.replace_with(op, &arith::Constant { value, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
+    rw.replace_with(op, &arith::Constant { value, result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
 }
 
 struct OobLoad;
@@ -88,7 +89,7 @@ impl<'a> Rule<'a> for OobLoad {
     type Root = amdgpu::RawBufferLoadOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h6 = rw.ssa().interners().legacy_type(l.value).clone();
+        let h6 = rw.ssa().cfg().interners().legacy_type(l.value).clone();
         out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h6)
     }
 }
@@ -99,7 +100,7 @@ impl<'a> Rule<'a> for OobAtomicFadd {
     type Root = amdgpu::RawBufferAtomicFaddOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicFaddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h5 = rw.ssa().interners().legacy_type(l.old_value).clone();
+        let h5 = rw.ssa().cfg().interners().legacy_type(l.old_value).clone();
         out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h5)
     }
 }
@@ -110,7 +111,7 @@ impl<'a> Rule<'a> for OobAtomicFmax {
     type Root = amdgpu::RawBufferAtomicFmaxOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicFmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h4 = rw.ssa().interners().legacy_type(l.old_value).clone();
+        let h4 = rw.ssa().cfg().interners().legacy_type(l.old_value).clone();
         out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h4)
     }
 }
@@ -121,7 +122,7 @@ impl<'a> Rule<'a> for OobAtomicSmax {
     type Root = amdgpu::RawBufferAtomicSmaxOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicSmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h3 = rw.ssa().interners().legacy_type(l.old_value).clone();
+        let h3 = rw.ssa().cfg().interners().legacy_type(l.old_value).clone();
         out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h3)
     }
 }
@@ -132,7 +133,7 @@ impl<'a> Rule<'a> for OobAtomicUmin {
     type Root = amdgpu::RawBufferAtomicUminOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicUminOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = rw.ssa().interners().legacy_type(l.old_value).clone();
+        let h2 = rw.ssa().cfg().interners().legacy_type(l.old_value).clone();
         out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h2)
     }
 }
@@ -143,7 +144,7 @@ impl<'a> Rule<'a> for OobAtomicCmpswap {
     type Root = amdgpu::RawBufferAtomicCmpswapOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicCmpswapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h1 = rw.ssa().interners().legacy_type(l.value).clone();
+        let h1 = rw.ssa().cfg().interners().legacy_type(l.value).clone();
         out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h1)
     }
 }
@@ -184,7 +185,7 @@ impl<'a> Rule<'a> for FuseMemoryCounterWait {
     fn rewrite(&self, w: &amdgpu::MemoryCounterWaitOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(next) = rw.ssa().op(op).next() else { return false };
         let Some(n) = rw.ssa().op(next).get::<amdgpu::MemoryCounterWaitOp>() else { return false };
-        let pick = |a: &Option<Attribute<'static>>, b: &Option<Attribute<'static>>| -> Option<Attribute<'static>> {
+        let pick = |a: &Option<Attr>, b: &Option<Attr>| -> Option<Attr> {
             match (a, b) {
                 (Some(x), Some(y)) => {
                     let (p, q) = (x.as_i64()?, y.as_i64()?);
@@ -230,7 +231,7 @@ impl<'a> Rule<'a> for GlobalLoadAsyncConstantMask {
 
     fn rewrite(&self, g: &amdgpu::GlobalLoadAsyncToLDSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(m) = g.mask else { return false };
-        let Some(k) = rw.ssa().value(m).defining::<arith::Constant>().and_then(|c| c.value.as_i64().or_else(|| matches!(c.value, Attribute::Bool(true)).then_some(1)).or_else(|| matches!(c.value, Attribute::Bool(false)).then_some(0))) else { return false };
+        let Some(k) = rw.ssa().value(m).defining::<arith::Constant>().and_then(|c| c.value.as_i64().or_else(|| matches!(c.value, AttrData::Bool(true)).then_some(1)).or_else(|| matches!(c.value, AttrData::Bool(false)).then_some(0))) else { return false };
         if k == 0 {
             rw.erase(op);
             return true;
@@ -280,18 +281,18 @@ impl<'a> Rule<'a> for PackScales {
                 offset = n - 4;
             }
             let elem = src_ty.element_type().owned();
-            let result_ty = rw.ssa().interners().legacy_ty(&Type::vector(&[n], &[], elem.clone()));
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&Type::vector(&[n], &[], elem.clone()));
             let flat = rw.create_value(&vector::ShapeCastOp { source: src, result: result_ty, ..Default::default() }, op);
             let slice = vector::ExtractStridedSliceOp {
                 source: flat,
                 offsets: Attribute::int_array(&[offset]),
                 sizes: Attribute::int_array(&[4]),
                 strides: Attribute::int_array(&[1]),
-                result: rw.ssa().interners().legacy_ty(&Type::vector(&[4], &[], elem)),
+                result: rw.ssa().cfg().interners().legacy_ty(&Type::vector(&[4], &[], elem)),
                 ..Default::default()
             };
             let v = rw.create_value(&slice, op);
-            let sel = Attribute::integer(i128::from(opsel), Type::int(32));
+            let sel = Attribute::integer(i128::from(opsel), Ty::I32);
             if which == 0 {
                 new.scales_a = v;
                 new.scales_idx_a = sel;
@@ -305,7 +306,7 @@ impl<'a> Rule<'a> for PackScales {
 }
 
 /// 常量的动态值换成静态的（大小、步长要求非负非零；MLIR `foldDynamicIndexList`）；有改动时返回新的一组
-fn fold_list(rw: &Rewriter<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Option<(Vec<ValueId>, Attribute<'static>)> {
+fn fold_list(rw: &Rewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Option<(Vec<ValueId>, Attr)> {
     let mut st = statics.ints()?;
     let mut d = dynamic.iter();
     let mut keep = Vec::new();

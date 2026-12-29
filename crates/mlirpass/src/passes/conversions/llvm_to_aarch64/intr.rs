@@ -38,7 +38,7 @@ impl<'a> Rule<'a> for FAbs {
 
 /// FABSBITS 的 `and` / `xor`：只给一个浮点 bitcast 用、另一边是常量时放第 1 轮转换——外面的 bitcast 先在第 0 轮认出整条
 /// （规则按 op 先后转，`and` 在前会先被换成 aarch64 的 `and`，bitcast 就认不出了）
-pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
+pub(super) fn sign_mask_for_float(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     use crate::consts::ConstQuery as _;
     let op = ssa.op(o);
     // 里层的 `bitcast x` 也放第 1 轮：它在前、先转换的话 `and` 的操作数就成了类型转换，外层 bitcast 也认不出
@@ -68,7 +68,7 @@ impl<'a> Rule<'a> for FAbsBits {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(size) = Class::of(rw.ssa().interners().legacy_type(r.res)).and_then(Class::fp) else { return false };
+        let Some(size) = Class::of(rw.ssa().cfg().interners().legacy_type(r.res)).and_then(Class::fp) else { return false };
         let bits: u32 = match size {
             FpSize::S => 32,
             FpSize::D => 64,
@@ -80,7 +80,7 @@ impl<'a> Rule<'a> for FAbsBits {
         if v.uses().len() != 1 {
             return false;
         }
-        let konst = |x: ValueId| ssa.const_int(x).and_then(mlircontext::ApInt::as_u64).map(|k| k & if bits == 64 { u64::MAX } else { 0xffff_ffff });
+        let konst = |x: ValueId| ssa.const_int(x).and_then(mlirformat::ApInt::as_u64).map(|k| k & if bits == 64 { u64::MAX } else { 0xffff_ffff });
         let sign = 1u64 << (bits - 1);
         // （整数的两个操作数，是 fabs 还是 fneg）
         let (pair, abs) = if let Some(a) = v.defining::<llvm::AndOp>() {
@@ -149,7 +149,7 @@ impl<'a> Rule<'a> for Pmull64 {
     type Root = llvm::CallIntrinsicOp;
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !matches!(&r.intrin, mlircontext::Attribute::Str { lit, .. } if &**lit == "llvm.aarch64.neon.pmull64") || r.args.len() != 2 {
+        if !matches!(&r.intrin, AttrData::Str { lit, .. } if &**lit == "llvm.aarch64.neon.pmull64") || r.args.len() != 2 {
             return false;
         }
         let d = Fpr { size: FpSize::D, num: None };
@@ -159,7 +159,7 @@ impl<'a> Rule<'a> for Pmull64 {
         let b = e.v(&aarch64::FmovToFp { rn: b, rd: d, wide: true, ..Default::default() });
         let p = e.v(&aarch64::Pmull { rn: a, rm: b, rd: aarch64::V1q::default(), ..Default::default() });
         // LLVM 的签名是 `<16 x i8>`（向量放一个 q 寄存器）；`i128` 的放一对 x
-        if !r.results.first().is_some_and(|&t| super::emit::is_wide(e.rw.ssa().interners().legacy_type(t))) {
+        if !r.results.first().is_some_and(|&t| super::emit::is_wide(e.rw.ssa().cfg().interners().legacy_type(t))) {
             Cast::replace(e.rw, op, &[p]);
             return true;
         }
@@ -178,7 +178,7 @@ impl<'a> Rule<'a> for Unary {
     type Root = llvm::CallIntrinsicOp;
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mlircontext::Attribute::Str { lit, .. } = &r.intrin else { return false };
+        let AttrData::Str { lit, .. } = &r.intrin else { return false };
         let &[a] = r.args.as_slice() else { return false };
         let name = alloc::string::String::from(&**lit);
         let mut e = Emit::new(rw, op);
@@ -208,7 +208,7 @@ impl<'a> Rule<'a> for Crc32 {
     type Root = llvm::CallIntrinsicOp;
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mlircontext::Attribute::Str { lit, .. } = &r.intrin else { return false };
+        let AttrData::Str { lit, .. } = &r.intrin else { return false };
         let Some(insn) = lit.strip_prefix("llvm.aarch64.") else { return false };
         if r.args.len() != 2 {
             return false;
@@ -242,12 +242,12 @@ impl<'a> Rule<'a> for NeonBinary {
     type Root = llvm::CallIntrinsicOp;
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mlircontext::Attribute::Str { lit, .. } = &r.intrin else { return false };
+        let AttrData::Str { lit, .. } = &r.intrin else { return false };
         let Some(rest) = lit.strip_prefix("llvm.aarch64.neon.") else { return false };
         let Some((name, _)) = rest.split_once('.') else { return false };
         let name = alloc::string::String::from(name);
         let (&[a, b], &[res]) = (r.args.as_slice(), r.results.as_slice()) else { return false };
-        let res = rw.ssa().interners().legacy_type(res);
+        let res = rw.ssa().cfg().interners().legacy_type(res);
         let Some(Class::V { lane, float: false, bits }) = Class::of(&res) else { return false };
         let q = match bits {
             128 => true,

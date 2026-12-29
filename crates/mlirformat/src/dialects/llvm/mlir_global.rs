@@ -1,10 +1,9 @@
 use super::*;
 
-use mlircontext::{Attr, AttrData, Context};
+use mlircontext::{Attr, AttrData, Context, TypeTrait};
 
 use super::common::{parse_common, print_common, str_len, take, with_props};
 use crate::Body;
-use crate::traits::LlvmTy;
 
 /// `llvm.mlir.global linkage? visibility? thread_local? unnamed_addr? constant? @x(value?) (comdat(@c))? attr-dict (: type region?)?`
 ///
@@ -19,8 +18,7 @@ pub struct GlobalOp {
     pub global_type: Ty,
     pub constant: bool,
     pub sym_name: String,
-    #[attr(dialect = "llvm.linkage")]
-    pub linkage: Attr,
+    pub linkage: Linkage,
     pub dso_local: bool,
     pub thread_local_: bool,
     pub externally_initialized: bool,
@@ -73,7 +71,7 @@ impl<'a> IRParse<'a> for GlobalOp {
             let r = if p.peek() == Some(b'{') { p.region(ctx, ssa)? } else { p.empty_region(ssa) };
             (t, r)
         } else if let Some(text) = value.and_then(|v| Body::str(ssa.ctx(), v)) {
-            (crate::Cursor::parse_type(ssa.ctx(), &alloc::format!("!llvm.array<{} x i8>", str_len(text)))?, p.empty_region(ssa))
+            (super::LlvmArray { len: str_len(text) as u64, elem: Ty::I8 }.ty(ssa.ctx()), p.empty_region(ssa))
         } else {
             return p.err("type can only be omitted for string globals");
         };
@@ -114,10 +112,9 @@ fn take_flag(ctx: &Context, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> bool {
 impl IRPrint for GlobalOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let string = self.value.is_some_and(|v| Body::str(ssa.ctx(), v).is_some());
-        let common = print_common(ssa.ctx(), self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
+        let common = print_common(self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
         let mut out = String::from(" ");
-        // 链接属性不是 `#llvm.linkage<..>` 时 MLIR 也照样打印 custom 形式；这里退回到原样写出属性
-        out.push_str(&common.unwrap_or_else(|| alloc::format!("{} ", Printer::attr_text(ssa.ctx(), self.linkage))));
+        out.push_str(&common);
         if self.constant {
             out.push_str("constant ");
         }
@@ -171,7 +168,7 @@ impl crate::Symbol for GlobalOp {
     }
 
     #[inline]
-    fn linkage(&self, ctx: &mlircontext::Context) -> crate::Linkage {
-        LlvmTy::dialect_word(ctx, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+    fn linkage(&self, _: &mlircontext::Context) -> crate::Linkage {
+        self.linkage
     }
 }

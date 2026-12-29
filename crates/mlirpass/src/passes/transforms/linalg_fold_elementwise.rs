@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use functable::MultiThreadExecutor;
 use mlircontext::{Op as _, OpId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::linalg_generalize::{GeneralizeTable, maps_of};
 use super::linalg_morph::{maps_attr, move_body, place, replace};
@@ -40,7 +40,7 @@ impl Pass for LinalgFoldIntoElementwise {
         "linalg-fold-into-elementwise"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).is::<linalg::Elementwise>()).collect();
         for op in work {
             // 折完的新 op 可能还能再折（生产者的输入又是 transpose / broadcast 的结果）
@@ -55,7 +55,7 @@ impl Pass for LinalgFoldIntoElementwise {
 
 impl LinalgFoldIntoElementwise {
     /// 折了返回新 op
-    fn fold(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) -> Option<OpId> {
+    fn fold(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Option<OpId> {
         let e = ssa.op(op).get::<linalg::Elementwise>()?;
         let parts = self.table.parts(ssa, op)?;
         let maps = maps_of(ssa, &parts);
@@ -96,7 +96,7 @@ impl LinalgFoldIntoElementwise {
         }
         new_maps.extend(maps.last().cloned());
         let new = linalg::Elementwise { inputs, outputs: e.outputs.clone(), kind: e.kind.clone(), indexing_maps: Some(maps_attr(&new_maps)), result_tensors: e.result_tensors.clone(), ..Default::default() };
-        let new = place(cx, ssa, "elementwise", new.state(ssa.interners()), op);
+        let new = place(cx, ssa, "elementwise", new.state(ssa.cfg().interners()), op);
         move_body(ssa, e.region, new);
         replace(ssa, op, new);
         Some(new)

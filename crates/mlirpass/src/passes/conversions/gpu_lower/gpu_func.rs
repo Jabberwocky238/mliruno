@@ -14,9 +14,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, MemRefType, NamedAttr, OpId, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, Sym, OpId, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{builtin, func, gpu, llvm};
-use mlirformat::{At, Cursor, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::Cursor;
 
 use crate::passes::conversions::{Build, FuncToLlvm, LlvmTypes};
 use super::Vendor;
@@ -46,27 +48,27 @@ const ALL_ATTRS: &[&str] = &["llvm.returned", "llvm.noundef", "llvm.inreg"];
 /// 一个转过的 gpu.func：名字、原参数类型与原参数属性
 pub(super) struct Lowered {
     name: String,
-    inputs: Vec<Type<'static>>,
-    arg_attrs: Option<Attribute<'static>>,
+    inputs: Vec<Ty>,
+    arg_attrs: Option<Attr>,
 }
 
-fn ints(a: &Attribute<'_>) -> Vec<i64> {
+fn ints(a: Attr) -> Vec<i64> {
     match a {
-        Attribute::DenseArray { values, .. } => values.to_vec(),
+        AttrData::DenseArray { values, .. } => values.to_vec(),
         _ => Vec::new(),
     }
 }
 
-fn unit(name: &str) -> NamedAttr<'static> {
-    NamedAttr { name: Str::from(String::from(name)), value: Some(Attribute::Unit) }
+fn unit(name: &str) -> (Sym, Attr) {
+    NamedAttr { name: Str::from(String::from(name)), value: Some(AttrData::Unit) }
 }
 
-fn named(name: &str, v: Attribute<'static>) -> NamedAttr<'static> {
+fn named(name: &str, v: Attr) -> (Sym, Attr) {
     NamedAttr { name: Str::from(String::from(name)), value: Some(v) }
 }
 
 /// 模块 `m` 顶层的 gpu.func 全部换成 func.func
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, v: Vendor) -> Vec<Lowered> {
+pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, v: Vendor) -> Vec<Lowered> {
     let private_space = match v {
         Vendor::Rocdl(_) => ROCDL_PRIVATE_SPACE,
         Vendor::Nvvm => 0,
@@ -79,7 +81,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
     for o in funcs {
         let g = ssa.op(o).get::<gpu::Func>().expect("上面筛过").clone();
         let name = g.attrs.iter().find(|a| a.name == "sym_name").and_then(|a| match &a.value {
-            Some(Attribute::Str { lit, .. }) => Some(String::from(&**lit)),
+            Some(AttrData::Str { lit, .. }) => Some(String::from(&**lit)),
             _ => None,
         });
         let Some(name) = name else { continue };
@@ -95,7 +97,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
             };
             for (i, &a) in args.iter().enumerate().skip(n_in) {
                 let ty = b.ty(a);
-                if MemRefType::try_from(&ty).is_err() {
+                if Shaped::memref(&ty).is_err() {
                     continue;
                 }
                 let Some(shape) = ty.shape() else { continue };
@@ -110,31 +112,31 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                         &llvm::GlobalOp {
                             global_type: arr.clone(),
                             sym_name: gname.clone(),
-                            linkage: Attribute::Extended {
-                                ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<internal>")), params: Vec::new() }),
+                            linkage: AttrData::Extended {
+                                ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<internal>")), params: Vec::new() }),
                                 ty: None,
                             },
                             alignment: align,
-                            addr_space: Some(Attribute::of_int((WORKGROUP_SPACE as i64).into(), Type::int(32))),
+                            addr_space: Some(Attribute::of_int((WORKGROUP_SPACE as i64).into(), Ty::I32)),
                             ..Default::default()
                         },
                         At::Before(o),
                     );
                     let pty = t.ptr_in(WORKGROUP_SPACE);
-                    let h_res = b.ssa.interners().legacy_ty(&pty);
-                    let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(gname)]), res: h_res, ..Default::default() }, at);
+                    let h_res = b.ssa.cfg().interners().legacy_ty(&pty);
+                    let addr = b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(vec![Str::from(gname)]), res: h_res, ..Default::default() }, at);
                     let zero = Attribute::dense_array(32, &[0, 0]);
-                    b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: Attribute::Type(arr), res: b.ssa.interners().legacy_ty(&pty), ..Default::default() }, at)
+                    b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: AttrData::Type(arr), res: b.ssa.cfg().interners().legacy_ty(&pty), ..Default::default() }, at)
                 } else {
                     let idx = i - n_in - n_wg;
-                    let i64t = Type::int(64);
-                    let h_res = b.ssa.interners().legacy_ty(&i64t);
+                    let i64t = Ty::I64;
+                    let h_res = b.ssa.cfg().interners().legacy_ty(&i64t);
                     let count = b.value(&llvm::ConstantOp { value: Attribute::of_int(n.into(), i64t.clone()), res: h_res, ..Default::default() }, at);
                     let align = attribution_align(&g.private_attrib_attrs, idx);
-                    b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: Attribute::Type(elem), res: b.ssa.interners().legacy_ty(&t.ptr_in(private_space)), ..Default::default() }, at)
+                    b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: AttrData::Type(elem), res: b.ssa.cfg().interners().legacy_ty(&t.ptr_in(private_space)), ..Default::default() }, at)
                 };
                 let d = desc.from_static_shape(&mut b, &ty, ptr, at);
-                let h_outputs = alloc::vec![b.ssa.interners().legacy_ty(&ty)];
+                let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&ty)];
                 let cast = b.op(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: h_outputs, ..Default::default() }, at);
                 let v = b.ssa.op(cast).result(0);
                 b.ssa.value_mut(a).replace_all_uses(v);
@@ -150,7 +152,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
             b.op(&func::Return { operands, ..Default::default() }, At::Before(x));
             b.ssa.op_mut(x).erase();
         }
-        let mut attrs: Vec<NamedAttr<'static>> = g.attrs.iter().filter(|a| a.name != "sym_name").cloned().collect();
+        let mut attrs: Vec<(Sym, Attr)> = g.attrs.iter().filter(|a| a.name != "sym_name").cloned().collect();
         let block = g.known_block_size.clone();
         if let Some(a) = &block {
             attrs.push(named("gpu.known_block_size", a.clone()));
@@ -169,7 +171,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                     if let Some(a) = &block {
                         attrs.push(named("rocdl.reqd_work_group_size", a.clone()));
                         let flat: i64 = ints(a).iter().product();
-                        attrs.push(named("rocdl.flat_work_group_size", Attribute::Str { lit: Str::from(format!("{flat},{flat}")), ty: None }));
+                        attrs.push(named("rocdl.flat_work_group_size", AttrData::Str { lit: Str::from(format!("{flat},{flat}")), ty: None }));
                     }
                 }
                 Vendor::Nvvm => {
@@ -201,15 +203,15 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
 }
 
 /// 第 `idx` 个附属内存的 `llvm.align`
-fn attribution_align(attrs: &Option<Attribute<'static>>, idx: usize) -> Option<Attribute<'static>> {
-    let Some(Attribute::Array(ds)) = attrs else { return None };
-    let Some(Attribute::Dict(d)) = ds.get(idx) else { return None };
+fn attribution_align(attrs: &Option<Attr>, idx: usize) -> Option<Attr> {
+    let Some(AttrData::Array(ds)) = attrs else { return None };
+    let Some(AttrData::Dict(d)) = ds.get(idx) else { return None };
     let v = d.iter().find(|a| a.name == "llvm.align")?.value.as_ref()?.as_i64().map(i128::from)?;
-    Some(Attribute::of_int(v, Type::int(64)))
+    Some(Attribute::of_int(v, Ty::I64))
 }
 
 /// 参数 `ty` 转成几项（memref 描述符逐字段展开）
-fn expanded(t: &LlvmTypes, ty: &Type<'_>) -> usize {
+fn expanded(t: &LlvmTypes, ty: Ty) -> usize {
     if t.is_unranked_memref(ty) {
         2
     } else {
@@ -218,39 +220,39 @@ fn expanded(t: &LlvmTypes, ty: &Type<'_>) -> usize {
 }
 
 /// func-to-llvm 之后：展开成多项的参数，把原属性里指针类的抄到指针项上、`returned` / `noundef` / `inreg` 抄到每一项
-pub(super) fn fix_arg_attrs(ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, lowered: &[Lowered]) {
+pub(super) fn fix_arg_attrs(ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, lowered: &[Lowered]) {
     let Some(&r) = ssa.op(m).regions().first() else { return };
     let Some(&top) = ssa.region(r).blocks().first() else { return };
     let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
     for l in lowered {
-        let Some(Attribute::Array(dicts)) = &l.arg_attrs else { continue };
+        let Some(AttrData::Array(dicts)) = &l.arg_attrs else { continue };
         if l.inputs.iter().all(|ty| expanded(t, ty) == 1) {
             continue;
         }
-        let Some(&o) = funcs.iter().find(|&&o| matches!(&ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").sym_name, Attribute::Str { lit, .. } if **lit == *l.name)) else { continue };
+        let Some(&o) = funcs.iter().find(|&&o| matches!(&ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").sym_name, AttrData::Str { lit, .. } if **lit == *l.name)) else { continue };
         let f = ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").clone();
-        let mut out: Vec<Attribute<'static>> = Vec::new();
+        let mut out: Vec<Attr> = Vec::new();
         let mut pos = 0;
         for (ty, d) in l.inputs.iter().zip(dicts) {
             let n = expanded(t, ty);
-            let Attribute::Dict(items) = d else { continue };
+            let AttrData::Dict(items) = d else { continue };
             if n == 1 {
                 out.push(match &f.arg_attrs {
-                    Some(Attribute::Array(cur)) => cur.get(pos).cloned().unwrap_or(Attribute::Dict(Vec::new())),
-                    _ => Attribute::Dict(Vec::new()),
+                    Some(AttrData::Array(cur)) => cur.get(pos).cloned().unwrap_or(AttrData::Dict(Vec::new())),
+                    _ => AttrData::Dict(Vec::new()),
                 });
             } else {
                 for k in 0..n {
                     // 有秩描述符前两项（分配、对齐）是指针，无秩的第二项是指针
                     let is_ptr = if t.is_unranked_memref(ty) { k == 1 } else { k < 2 };
-                    let keep: Vec<NamedAttr<'static>> = items.iter().filter(|a| ALL_ATTRS.contains(&&*a.name) || (is_ptr && POINTER_ATTRS.contains(&&*a.name))).cloned().collect();
-                    out.push(Attribute::Dict(keep));
+                    let keep: Vec<(Sym, Attr)> = items.iter().filter(|a| ALL_ATTRS.contains(&&*a.name) || (is_ptr && POINTER_ATTRS.contains(&&*a.name))).cloned().collect();
+                    out.push(AttrData::Dict(keep));
                 }
             }
             pos += n;
         }
         let mut nf = f.clone();
-        nf.arg_attrs = Some(Attribute::Array(out));
+        nf.arg_attrs = Some(AttrData::Array(out));
         let _ = ssa.op_mut(o).update(&nf);
     }
 }

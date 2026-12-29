@@ -7,17 +7,17 @@
 
 use alloc::string::String;
 
-use mlircontext::{Str, ValueId};
+use mlircontext::{Sym, ValueId};
 #[cfg(feature = "dialect-aarch64")]
 use mlirformat::dialects::aarch64;
 #[cfg(feature = "dialect-riscv")]
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Base;
 
 /// `p = base + k`（常量 `k`）时的（`base`，`k`）
-pub(super) fn derive(ssa: &SsaCfg<'_>, p: ValueId) -> Option<(ValueId, i64)> {
+pub(super) fn derive(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<(ValueId, i64)> {
     #[cfg(feature = "dialect-riscv")]
     if let Some(a) = ssa.value(p).defining::<riscv::Addi>() {
         return if let Lo12::Imm(k) = a.imm { Some((a.rs1, k)) } else { None };
@@ -36,7 +36,7 @@ pub(super) fn derive(ssa: &SsaCfg<'_>, p: ValueId) -> Option<(ValueId, i64)> {
 }
 
 /// 机器层的根对象：帧（`sp_in`）或全局量；别的为 `None`
-pub(super) fn root(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Base> {
+pub(super) fn root(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<Base> {
     #[cfg(feature = "dialect-riscv")]
     if let Some(a) = ssa.value(p).defining::<riscv::Addi>()
         && let (Lo12::PcrelLo, Some(hi)) = (a.imm, a.pair)

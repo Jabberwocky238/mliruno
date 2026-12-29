@@ -9,7 +9,7 @@ pub struct TruncI {
     #[name = "in"]
     pub input: ValueId,
     #[name = "overflowFlags"]
-    #[attr(dialect = "arith.overflow", default = "<none>")]
-    pub overflow_flags: OverflowFlags,
+    #[attr(default = "none")]
+    pub overflow_flags: IntegerOverflowFlags,
     pub out: Ty,
 }

@@ -8,6 +8,6 @@ use super::*;
 )]
 pub struct WarpgroupMmaInitAccumulatorOp {
     #[name = "matrixC"]
-    #[dtype(stripped = "!nvgpu.warpgroup.accumulator")]
+    #[dtype(stripped = WarpgroupAccumulatorType)]
     pub matrix_c: Ty,
 }

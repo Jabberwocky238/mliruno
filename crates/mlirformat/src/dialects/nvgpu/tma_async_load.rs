@@ -8,10 +8,10 @@ use super::*;
 )]
 pub struct TmaAsyncLoadOp {
     pub dst: ValueId,
-    #[dtype(stripped = "!nvgpu.mbarrier.group")]
+    #[dtype(stripped = MBarrierGroupType)]
     pub barriers: ValueId,
     #[name = "tensorMapDescriptor"]
-    #[dtype(stripped = "!nvgpu.tensormap.descriptor")]
+    #[dtype(stripped = TensorMapDescriptorType)]
     pub tensor_map_descriptor: ValueId,
     #[dtype(is = index)]
     pub coordinates: Vec<ValueId>,

@@ -14,7 +14,8 @@ use alloc::string::String;
 
 use mlircontext::{Context, Ty};
 
-use crate::{Body, Reg};
+use crate::Reg;
+use crate::reg::RegType;
 
 /// 向量寄存器单元的起点（通用寄存器 0..16，EFLAGS 16）
 const VEC_UNIT: u32 = 32;
@@ -41,23 +42,6 @@ pub enum Elem {
 impl Elem {
     const ALL: [Self; 8] = [Self::Bf16, Self::F16, Self::F32, Self::F64, Self::I8, Self::I16, Self::I32, Self::I64];
 
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Bf16 => "bf16",
-            Self::F16 => "f16",
-            Self::F32 => "f32",
-            Self::F64 => "f64",
-            Self::I8 => "i8",
-            Self::I16 => "i16",
-            Self::I32 => "i32",
-            Self::I64 => "i64",
-        }
-    }
-
-    fn of_name(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|e| e.name() == s)
-    }
-
     /// 元素类型；不是这几种为 `None`
     pub fn of_type(t: Ty) -> Option<Self> {
         Self::ALL.into_iter().find(|e| e.ty() == t)
@@ -81,45 +65,13 @@ impl Elem {
 /// 寄存器类型 `!<name>`、`!<name><n>`、`!<name><n, e>`、`!<name><e>` 的编号与元素类型。
 /// 不是 `name`、编号不小于 `limit`、写法不对为 `Err`。
 pub(super) fn reg_params(ctx: &Context, t: Ty, name: &str, limit: u8) -> Result<(Option<u8>, Option<Elem>), ()> {
-    let b = Body::of_ty(ctx, t, name).ok_or(())?;
-    let (mut num, mut elem) = (None, None);
-    if b.is_empty() {
-        return Ok((num, elem));
-    }
-    let b = b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).ok_or(())?;
-    for part in b.split(',').map(str::trim) {
-        match Elem::of_name(part) {
-            Some(el) if elem.is_none() => elem = Some(el),
-            Some(_) => return Err(()),
-            None => {
-                let n: u8 = part.parse().map_err(|_| ())?;
-                if n >= limit || num.is_some() || elem.is_some() {
-                    return Err(());
-                }
-                num = Some(n);
-            }
-        }
-    }
-    Ok((num, elem))
+    let r = RegType::named(ctx, t, name).filter(|r| r.num.is_none_or(|n| n < limit)).ok_or(())?;
+    Ok((r.num, r.elem.map(|t| Elem::of_type(t).ok_or(())).transpose()?))
 }
-
-/// 类型正文里的编号，下标即编号
-const NUMS: [&str; 32] = [
-    "<0>", "<1>", "<2>", "<3>", "<4>", "<5>", "<6>", "<7>", "<8>", "<9>", "<10>", "<11>", "<12>", "<13>", "<14>", "<15>", "<16>", "<17>",
-    "<18>", "<19>", "<20>", "<21>", "<22>", "<23>", "<24>", "<25>", "<26>", "<27>", "<28>", "<29>", "<30>", "<31>",
-];
 
 /// 寄存器类型 `!<name><n, e>`
 pub(super) fn reg_type(ctx: &Context, name: &str, num: Option<u8>, elem: Option<Elem>) -> Ty {
-    match (num, elem) {
-        (None, None) => Body::ty(ctx, name, ""),
-        (Some(n), None) => match NUMS.get(usize::from(n)) {
-            Some(b) => Body::ty(ctx, name, b),
-            None => Body::ty(ctx, name, &format!("<{n}>")),
-        },
-        (None, Some(e)) => Body::ty(ctx, name, &format!("<{}>", e.name())),
-        (Some(n), Some(e)) => Body::ty(ctx, name, &format!("<{n}, {}>", e.name())),
-    }
+    RegType { num, elem: elem.map(Elem::ty) }.ty(ctx, name)
 }
 
 /// 汇编名 `<prefix><n>` 的编号（`n < limit`，不接受前导 0）

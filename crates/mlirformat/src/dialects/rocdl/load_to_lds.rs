@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::dialects::llvm::LlvmPtr;
+
 use mlircontext::Attr;
 
 #[mlir::op(
@@ -9,7 +11,7 @@ use mlircontext::Attr;
 )]
 pub struct LoadToLDSOp {
     #[name = "globalPtr"]
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub global_ptr: ValueId,
     #[name = "ldsPtr"]
     pub lds_ptr: ValueId,

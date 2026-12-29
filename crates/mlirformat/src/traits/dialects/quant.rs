@@ -6,15 +6,20 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, ShapedKind, Signedness, Ty, TypeData};
+use mlircontext::{Context, ShapedKind, Signedness, Ty, TypeData, TypeTrait};
 
-use crate::{Body, Constraint, TypeConstraint, VerifyMsg};
-use crate::dialects::quant::{QuantParams, UniformQuantized};
+use crate::{Constraint, TypeConstraint, VerifyMsg};
+use crate::dialects::quant::{AnyQuantized, QuantParams, Quantile, UniformQuantized};
 use crate::shaped::Shaped;
 
-/// 量化类型（`!quant.uniform` / `!quant.any` / `!quant.quantile`）
-fn quantized(ctx: &Context, ty: Ty) -> bool {
-    matches!(Body::name_ty(ctx, ty), Some("quant.uniform" | "quant.any" | "quant.quantile"))
+/// 类型的查询，各方言的约束共用
+pub(crate) struct QuantTy;
+
+impl QuantTy {
+    /// 量化类型
+    pub(crate) fn quantized(ctx: &Context, ty: Ty) -> bool {
+        UniformQuantized::of(ty, ctx).is_some() || AnyQuantized::of(ty, ctx).is_some() || Quantile::of(ty, ctx).is_some()
+    }
 }
 
 fn signless_int(ctx: &Context, ty: Ty) -> bool {
@@ -34,7 +39,7 @@ pub struct quant_QuantizedScalarOrTensor;
 
 impl TypeConstraint for quant_QuantizedScalarOrTensor {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        scalar_or_tensor(ctx, ty, quantized)
+        scalar_or_tensor(ctx, ty, QuantTy::quantized)
     }
 
     fn summary() -> String {
@@ -58,7 +63,7 @@ pub struct quant_IntegerOrQuantizedScalarOrTensor;
 
 impl TypeConstraint for quant_IntegerOrQuantizedScalarOrTensor {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        scalar_or_tensor(ctx, ty, |ctx, t| signless_int(ctx, t) || quantized(ctx, t))
+        scalar_or_tensor(ctx, ty, |ctx, t| signless_int(ctx, t) || QuantTy::quantized(ctx, t))
     }
 
     fn summary() -> String {
@@ -72,7 +77,7 @@ pub struct SameScalarOrTensorShape;
 impl Constraint<(Ty, Ty)> for SameScalarOrTensorShape {
     fn check(ctx: &Context, (input, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        let scalar = |t: Ty| signless_int(ctx, t) || matches!(ctx.ty_data(t), TypeData::Float(_)) || quantized(ctx, t);
+        let scalar = |t: Ty| signless_int(ctx, t) || matches!(ctx.ty_data(t), TypeData::Float(_)) || QuantTy::quantized(ctx, t);
         let tensor = |t: Ty| Shaped::tensor(t, ctx).map(|s| s.shape);
         let ok = match (tensor(i), tensor(result)) {
             (None, None) => scalar(i) && scalar(result),
@@ -90,19 +95,10 @@ pub struct IntegerAndQuantizedCombination;
 impl Constraint<(Ty, Ty)> for IntegerAndQuantizedCombination {
     fn check(ctx: &Context, (input, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        let (iq, ii) = (scalar_or_tensor(ctx, i, quantized), scalar_or_tensor(ctx, i, signless_int));
-        let (rq, ri) = (scalar_or_tensor(ctx, result, quantized), scalar_or_tensor(ctx, result, signless_int));
+        let (iq, ii) = (scalar_or_tensor(ctx, i, QuantTy::quantized), scalar_or_tensor(ctx, i, signless_int));
+        let (rq, ri) = (scalar_or_tensor(ctx, result, QuantTy::quantized), scalar_or_tensor(ctx, result, signless_int));
         if (iq && ri) || (ii && rq) { Ok(()) } else { Err(String::from("failed to verify that input must be integer and result must be quantized, or vice versa").into()) }
     }
-}
-
-/// `!quant.uniform` 读成结构；别的量化类型（`!quant.any` / `!quant.quantile`）为 `None`。名字是 `quant.uniform` 却读不出时报错
-/// （上游在读类型时就报：存储类型、表达类型、轴、块、参数表形状不合法）
-fn uniform(ctx: &Context, ty: Ty) -> Result<Option<UniformQuantized>, crate::VerifyMsg> {
-    if Body::name_ty(ctx, ty) != Some("quant.uniform") {
-        return Ok(None);
-    }
-    UniformQuantized::of(ty, ctx).map(Some).ok_or_else(|| format!("invalid quantized type '{}'", crate::Printer::type_text(ctx, ty)).into())
 }
 
 fn elem_of(ctx: &Context, ty: Ty) -> Ty {
@@ -126,7 +122,7 @@ fn per_axis(ctx: &Context, container: Ty, axis: i64, scales: usize) -> Result<()
 
 /// 上游 `verifyQuantizationOp`：表达类型同浮点类型，按轴量化时轴与尺度个数对得上
 fn quantization(ctx: &Context, q: Ty, float: Ty, container: Ty) -> Result<(), crate::VerifyMsg> {
-    let Some(q) = uniform(ctx, q)? else { return Ok(()) };
+    let Some(q) = UniformQuantized::of(q, ctx) else { return Ok(()) };
     if q.expressed != float {
         return Err(String::from("expressed type in quantized type expected to match float type").into());
     }
@@ -134,7 +130,7 @@ fn quantization(ctx: &Context, q: Ty, float: Ty, container: Ty) -> Result<(), cr
 }
 
 fn granularity(ctx: &Context, container: Ty, q: &UniformQuantized) -> Result<(), crate::VerifyMsg> {
-    match &q.params {
+    match &q.params() {
         QuantParams::Layer(..) => Ok(()),
         QuantParams::Axis(axis, scales) => per_axis(ctx, container, i64::try_from(*axis).unwrap_or(i64::MAX), scales.len()),
         QuantParams::Sub(blocks, shape, _) => {
@@ -203,9 +199,9 @@ impl Constraint<(Ty, Ty)> for Scast {
     fn check(ctx: &Context, (input, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
         let (ie, re) = (elem_of(ctx, i), elem_of(ctx, result));
-        let (q, int) = if quantized(ctx, ie) { (ie, re) } else { (re, ie) };
-        let Some(q) = uniform(ctx, q).map_err(|m| crate::VerifyMsg::plain(m.text()))? else { return Ok(()) };
-        if !matches!(ctx.ty_data(int), TypeData::Integer { width, .. } if *width == q.width) {
+        let (q, int) = if QuantTy::quantized(ctx, ie) { (ie, re) } else { (re, ie) };
+        let Some(q) = UniformQuantized::of(q, ctx) else { return Ok(()) };
+        if !matches!(ctx.ty_data(int), TypeData::Integer { width, .. } if *width == q.width(ctx)) {
             return Err(VerifyMsg::plain("storage type in quantized type expected to match integer type"));
         }
         granularity(ctx, i, &q).map_err(|m| crate::VerifyMsg::plain(m.text()))

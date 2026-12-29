@@ -2,7 +2,7 @@
 //! [`Reach`](super::Reach)。
 
 use mlircontext::{BlockId, OpId, RegionId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// 各 region 里从入口块走得到的块（按 region 算一次、记下）
 #[derive(Default)]
@@ -13,7 +13,7 @@ pub(crate) struct Reachable {
 
 impl Reachable {
     /// `op` 所在的块走得到
-    pub(crate) fn has(&mut self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn has(&mut self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         let Some(blk) = ssa.op(op).parent_block() else { return true };
         let Some(r) = ssa.block(blk).parent() else { return true };
         if self.done.insert(r)

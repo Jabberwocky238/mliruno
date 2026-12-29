@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// tensor memory load instructions
 #[mlir::op(
     "nvvm.tcgen05.ld",
@@ -10,8 +8,7 @@ use mlircontext::Attr;
 )]
 pub struct Tcgen05LdOp {
     pub pack: bool,
-    #[attr(dialect = "nvvm.tcgen05_ldst_shape")]
-    pub shape: Attr,
+    pub shape: Tcgen05LdStShape,
     #[name = "tmemAddr"]
     pub tmem_addr: ValueId,
     #[dtype(is = i64)]

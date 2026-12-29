@@ -9,8 +9,8 @@ use mlircontext::Attr;
 )]
 pub struct PrintOp {
     pub source: Vec<ValueId>,
-    #[attr(dialect = "vector.punctuation", default = "<newline>")]
-    pub punctuation: Option<Attr>,
+    #[attr(default = "newline")]
+    pub punctuation: Option<PrintPunctuation>,
     #[name = "stringLiteral"]
     pub string_literal: Option<Attr>,
 }

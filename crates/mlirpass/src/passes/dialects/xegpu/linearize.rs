@@ -11,9 +11,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Const, Dim, MemRefType, OpId, Traits, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Traits, Ty, TypeData, ValueId};
+use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{affine, arith, memref, scf, ub, vector};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use crate::passes::Canonicalize;
 use crate::passes::conversions::{BroadcastLowering, TransposeUnitDimToShapeCast, UnrollGather};
@@ -52,7 +53,7 @@ impl Pass for XeGPUVectorLinearize {
         "xegpu-vector-linearize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lower.run(cx, ssa, op, exec)?;
         self.unroll.run(cx, ssa, op, exec)?;
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
@@ -74,16 +75,16 @@ impl Pass for XeGPUVectorLinearize {
 
 
 /// 要摊平的向量（秩 ≥ 2、定长；MLIR `isLinearizableVector`）
-fn linearizable(ty: &Type<'_>) -> bool {
+fn linearizable(ty: Ty) -> bool {
     fixed_vector_dims(ty).is_some_and(|d| d.len() >= 2)
 }
 
-fn flat(ty: &Type<'_>) -> Type<'static> {
+fn flat(ty: Ty) -> Ty {
     let n: i64 = fixed_vector_dims(ty).map_or(1, |d| d.iter().product());
     Type::vector(&[n], &[], ty.element_type().owned())
 }
 
-fn ints(a: &Attribute<'_>) -> Vec<i64> {
+fn ints(a: Attr) -> Vec<i64> {
     a.ints().unwrap_or_default()
 }
 
@@ -115,7 +116,7 @@ fn flat_of(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId 
         Def::Arg(b, _) => At::Start(b),
         Def::Forward => return v,
     };
-    let result_ty = rw.ssa().interners().legacy_ty(&want);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&want);
     let c = rw.create_at(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, at);
     casts.made.push(c);
     let f = rw.ssa().op(c).result(0);
@@ -126,7 +127,7 @@ fn flat_of(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId 
 /// 一维结果 `lin` 换回 `op` 原来的结果类型，替换 `op`
 fn finish(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, op: OpId, lin: ValueId) {
     let orig = rw.ty_of(rw.ssa().op(op).result(0));
-    let result_ty = rw.ssa().interners().legacy_ty(&orig);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&orig);
     let c = rw.create(&vector::ShapeCastOp { source: lin, result: result_ty, ..Default::default() }, op);
     casts.made.push(c);
     let back = rw.ssa().op(c).result(0);
@@ -167,12 +168,12 @@ fn linear_offset(shape: &[i64], pos: &[i64]) -> i64 {
     off
 }
 
-fn shuffle(rw: &mut Rewriter<'_, '_>, v1: ValueId, v2: ValueId, mask: &[i64], ty: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&vector::Shuffle { v1, v2, mask: Attribute::dense_i64(mask), vector: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, before)
+fn shuffle(rw: &mut Rewriter<'_, '_>, v1: ValueId, v2: ValueId, mask: &[i64], ty: Ty, before: OpId) -> ValueId {
+    rw.create_value(&vector::Shuffle { v1, v2, mask: Attribute::dense_i64(mask), vector: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, before)
 }
 
 /// 摊平一个 op（不支持的形式原样保留）
-fn linearize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, behaviors: &Behaviors, casts: &mut Casts, o: OpId) {
+fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, behaviors: &Behaviors, casts: &mut Casts, o: OpId) {
     let data = ssa.op(o).data();
     let name = ssa.op(o).name();
     let constant = cx.ctx().has_trait(data, Traits::CONSTANT_LIKE);
@@ -202,14 +203,14 @@ fn linearize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, behaviors: &Behaviors, casts:
     for r in results {
         let ty = ssa.value(r).ty().owned();
         if linearizable(&ty) {
-            let h_ty = ssa.interners().legacy_ty(&flat(&ty));
+            let h_ty = ssa.cfg().interners().legacy_ty(&flat(&ty));
             ssa.value_mut(r).set_ty(h_ty);
             changed.push((r, ty));
         }
     }
     let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
     for (r, ty) in changed.into_iter().rev() {
-        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let c = rw.create_at(&vector::ShapeCastOp { source: r, result: result_ty, ..Default::default() }, At::After(o));
         casts.made.push(c);
         let back = rw.ssa().op(c).result(0);
@@ -222,18 +223,18 @@ fn linearize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, behaviors: &Behaviors, casts:
 fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
     let op = rw.ssa().op(o);
     if let Some(e) = op.get::<vector::ExtractStridedSliceOp>() {
-        let (Some(large), Some(small)) = (fixed_vector_dims(rw.ssa().value(e.source).ty()), fixed_vector_dims(rw.ssa().interners().legacy_type(e.result))) else { return false };
+        let (Some(large), Some(small)) = (fixed_vector_dims(rw.ssa().value(e.source).ty()), fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(e.result))) else { return false };
         if ints(&e.strides).iter().any(|&s| s != 1) {
             return false;
         }
         let idx = slice_indices(&small, &large, &ints(&e.offsets));
         let src = flat_of(rw, casts, e.source);
-        let lin = shuffle(rw, src, src, &idx, flat(rw.ssa().interners().legacy_type(e.result)), o);
+        let lin = shuffle(rw, src, src, &idx, flat(rw.ssa().cfg().interners().legacy_type(e.result)), o);
         finish(rw, casts, o, lin);
         return true;
     }
     if let Some(s) = op.get::<vector::InsertStridedSliceOp>() {
-        let (Some(small), Some(large)) = (fixed_vector_dims(rw.ssa().value(s.value_to_store).ty()), fixed_vector_dims(rw.ssa().interners().legacy_type(s.result))) else { return false };
+        let (Some(small), Some(large)) = (fixed_vector_dims(rw.ssa().value(s.value_to_store).ty()), fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(s.result))) else { return false };
         if ints(&s.strides).iter().any(|&x| x != 1) {
             return false;
         }
@@ -244,7 +245,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         }
         let dest = flat_of(rw, casts, s.dest);
         let src = flat_of(rw, casts, s.value_to_store);
-        let lin = shuffle(rw, dest, src, &mask, flat(rw.ssa().interners().legacy_type(s.result)), o);
+        let lin = shuffle(rw, dest, src, &mask, flat(rw.ssa().cfg().interners().legacy_type(s.result)), o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -253,7 +254,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         let len: i64 = shape[1..].iter().product();
         let mask: Vec<i64> = ints(&s.mask).iter().flat_map(|&m| (0..len).map(move |j| if m < 0 { m } else { m * len + j })).collect();
         let (v1, v2) = (flat_of(rw, casts, s.v1), flat_of(rw, casts, s.v2));
-        let lin = shuffle(rw, v1, v2, &mask, flat(rw.ssa().interners().legacy_type(s.vector)), o);
+        let lin = shuffle(rw, v1, v2, &mask, flat(rw.ssa().cfg().interners().legacy_type(s.vector)), o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -264,7 +265,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         }
         let off = linear_offset(&shape, &ints(&e.static_position));
         let src = flat_of(rw, casts, e.source);
-        match fixed_vector_dims(rw.ssa().interners().legacy_type(e.result)) {
+        match fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(e.result)) {
             None => {
                 let result_ty = e.result;
                 let v = rw.create_value(&vector::ExtractOp { source: src, static_position: Attribute::dense_i64(&[off]), result: result_ty, ..Default::default() }, o);
@@ -273,8 +274,8 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
             Some(d) => {
                 let n: i64 = d.iter().product();
                 let idx: Vec<i64> = (off..off + n).collect();
-                let lin = shuffle(rw, src, src, &idx, flat(rw.ssa().interners().legacy_type(e.result)), o);
-                if linearizable(rw.ssa().interners().legacy_type(e.result)) {
+                let lin = shuffle(rw, src, src, &idx, flat(rw.ssa().cfg().interners().legacy_type(e.result)), o);
+                if linearizable(rw.ssa().cfg().interners().legacy_type(e.result)) {
                     finish(rw, casts, o, lin);
                 } else {
                     rw.replace(o, &[lin]);
@@ -284,7 +285,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         return true;
     }
     if let Some(i) = op.get::<vector::InsertOp>() {
-        let Some(shape) = fixed_vector_dims(rw.ssa().interners().legacy_type(i.result)) else { return false };
+        let Some(shape) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(i.result)) else { return false };
         if !i.dynamic_position.is_empty() {
             return false;
         }
@@ -293,48 +294,48 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         let src = flat_of(rw, casts, i.value_to_store);
         let n: i64 = shape.iter().product();
         let lin = match fixed_vector_dims(rw.ssa().value(i.value_to_store).ty()) {
-            None => rw.create_value(&vector::InsertOp { value_to_store: src, dest, static_position: Attribute::dense_i64(&[off]), result: rw.ssa().interners().legacy_ty(&flat(rw.ssa().interners().legacy_type(i.result))), ..Default::default() }, o),
+            None => rw.create_value(&vector::InsertOp { value_to_store: src, dest, static_position: Attribute::dense_i64(&[off]), result: rw.ssa().cfg().interners().legacy_ty(&flat(rw.ssa().cfg().interners().legacy_type(i.result))), ..Default::default() }, o),
             Some(d) => {
                 let k: i64 = d.iter().product();
                 let mask: Vec<i64> = (0..n).map(|j| if j >= off && j < off + k { n + j - off } else { j }).collect();
-                shuffle(rw, dest, src, &mask, flat(rw.ssa().interners().legacy_type(i.result)), o)
+                shuffle(rw, dest, src, &mask, flat(rw.ssa().cfg().interners().legacy_type(i.result)), o)
             }
         };
         finish(rw, casts, o, lin);
         return true;
     }
     if let Some(c) = op.get::<arith::Constant>() {
-        if !linearizable(rw.ssa().interners().legacy_type(c.result)) {
+        if !linearizable(rw.ssa().cfg().interners().legacy_type(c.result)) {
             return false;
         }
         let Ok(k) = Const::try_from(&c.value) else { return false };
-        let value = Attribute::from(Const { ty: flat(rw.ssa().interners().legacy_type(c.result)), ..k });
-        let h_result = rw.ssa().interners().legacy_ty(&flat(rw.ssa().interners().legacy_type(c.result)));
+        let value = Attribute::from(Const { ty: flat(rw.ssa().cfg().interners().legacy_type(c.result)), ..k });
+        let h_result = rw.ssa().cfg().interners().legacy_ty(&flat(rw.ssa().cfg().interners().legacy_type(c.result)));
         let lin = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, o);
         finish(rw, casts, o, lin);
         return true;
     }
     if let Some(p) = op.get::<ub::PoisonOp>() {
-        if !linearizable(rw.ssa().interners().legacy_type(p.result)) {
+        if !linearizable(rw.ssa().cfg().interners().legacy_type(p.result)) {
             return false;
         }
-        let h_result = rw.ssa().interners().legacy_ty(&flat(rw.ssa().interners().legacy_type(p.result)));
+        let h_result = rw.ssa().cfg().interners().legacy_ty(&flat(rw.ssa().cfg().interners().legacy_type(p.result)));
         let lin = rw.create_value(&ub::PoisonOp { result: h_result, ..p.clone() }, o);
         finish(rw, casts, o, lin);
         return true;
     }
     if let Some(b) = op.get::<vector::BitCastOp>() {
         let src = flat_of(rw, casts, b.source);
-        let result_ty = rw.ssa().interners().legacy_ty(&flat(rw.ssa().interners().legacy_type(b.result)));
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&flat(rw.ssa().cfg().interners().legacy_type(b.result)));
         let lin = rw.create_value(&vector::BitCastOp { source: src, result: result_ty, ..Default::default() }, o);
         finish(rw, casts, o, lin);
         return true;
     }
     if let Some(l) = op.get::<vector::LoadOp>() {
-        if !fixed_vector_dims(rw.ssa().interners().legacy_type(l.result)).is_some_and(|d| d[..d.len() - 1].iter().all(|&x| x == 1)) {
+        if !fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(l.result)).is_some_and(|d| d[..d.len() - 1].iter().all(|&x| x == 1)) {
             return false;
         }
-        let result_ty = rw.ssa().interners().legacy_ty(&flat(rw.ssa().interners().legacy_type(l.result)));
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&flat(rw.ssa().cfg().interners().legacy_type(l.result)));
         let lin = rw.create_value(&vector::LoadOp { result: result_ty, ..l.clone() }, o);
         finish(rw, casts, o, lin);
         return true;
@@ -373,11 +374,11 @@ impl<'a> Rule<'a> for TransposeToShuffle {
         let Some((m, n)) = transpose_2d(&shape, &ints(&t.permutation)) else { return false };
         let elem = src_ty.element_type().owned();
         let flat_ty = Type::vector(&[m * n], &[], elem.clone());
-        let result_ty = rw.ssa().interners().legacy_ty(&flat_ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&flat_ty);
         let input = rw.create_value(&vector::ShapeCastOp { source: t.vector, result: result_ty, ..Default::default() }, op);
         let res = if m == 16 && n == 16 {
             let square = Type::vector(&[m, n], &[], elem);
-            let result_ty = rw.ssa().interners().legacy_ty(&square);
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&square);
             let input = rw.create_value(&vector::ShapeCastOp { source: input, result: result_ty, ..Default::default() }, op);
             shuffle_16x16(rw, input, op)
         } else {
@@ -408,7 +409,7 @@ fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueI
     let elem = src_ty.element_type().owned();
     let row = Type::vector(&[16], &[], elem);
     let vs: Vec<ValueId> = (0..16)
-        .map(|i| rw.create_value(&vector::ExtractOp { source, static_position: Attribute::dense_i64(&[i]), result: rw.ssa().interners().legacy_ty(&row), ..Default::default() }, op))
+        .map(|i| rw.create_value(&vector::ExtractOp { source, static_position: Attribute::dense_i64(&[i]), result: rw.ssa().cfg().interners().legacy_ty(&row), ..Default::default() }, op))
         .collect();
     let sh = |rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, mask: Vec<i64>| shuffle(rw, a, b, &mask, row.clone(), op);
     let (lo_ps, hi_ps) = (lane_perm([0, 16, 1, 17]), lane_perm([2, 18, 3, 19]));
@@ -443,16 +444,16 @@ fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueI
     for k in 0..8 {
         out[k + 8] = sh(rw, u[k], u[k + 8], shuffle_128x4(0xdd));
     }
-    let h_result = rw.ssa().interners().legacy_ty(&src_ty);
+    let h_result = rw.ssa().cfg().interners().legacy_ty(&src_ty);
     let mut res = rw.create_value(&ub::PoisonOp { result: h_result, ..Default::default() }, op);
     for (i, v) in out.into_iter().enumerate() {
-        res = rw.create_value(&vector::InsertOp { value_to_store: v, dest: res, static_position: Attribute::dense_i64(&[i as i64]), result: rw.ssa().interners().legacy_ty(&src_ty), ..Default::default() }, op);
+        res = rw.create_value(&vector::InsertOp { value_to_store: v, dest: res, static_position: Attribute::dense_i64(&[i as i64]), result: rw.ssa().cfg().interners().legacy_ty(&src_ty), ..Default::default() }, op);
     }
     res
 }
 
 /// `vector.load` / `store` 的展开形状 `[1, .., 1, N]`；已是这个形状时不展开
-fn native(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<i64>)> {
+fn native(ty: Ty) -> Option<(Vec<i64>, Vec<i64>)> {
     let d = fixed_vector_dims(ty).filter(|d| d.len() >= 2)?;
     let mut tile = vec![1; d.len()];
     *tile.last_mut()? = *d.last()?;
@@ -465,7 +466,7 @@ fn slice_indices_at(rw: &mut Rewriter<'_, '_>, indices: &[ValueId], offsets: &[i
     let skip = indices.len() - offsets.len();
     let mut out = indices.to_vec();
     for (i, &off) in offsets.iter().enumerate() {
-        let k = rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(off), Type::Index), result: Ty::INDEX, ..Default::default() }, before);
+        let k = rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(off), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before);
         out[skip + i] = rw.create_value(&arith::AddI { lhs: indices[skip + i], rhs: k, result: Ty::INDEX, ..Default::default() }, before);
     }
     out
@@ -478,17 +479,17 @@ impl<'a> Rule<'a> for UnrollLoad {
     type Root = vector::LoadOp;
 
     fn rewrite(&self, l: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((shape, tile)) = native(rw.ssa().interners().legacy_type(l.result)) else { return false };
-        let elem = rw.ssa().interners().legacy_type(l.result).element_type().owned();
-        let Some(zero) = mlircontext::Scalar::zero(&elem) else { return false };
-        let value = Attribute::from(Const::splat(zero, rw.ssa().interners().legacy_type(l.result).clone()));
-        let h_result = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(l.result));
+        let Some((shape, tile)) = native(rw.ssa().cfg().interners().legacy_type(l.result)) else { return false };
+        let elem = rw.ssa().cfg().interners().legacy_type(l.result).element_type().owned();
+        let Some(zero) = mlirformat::Scalar::zero(&elem) else { return false };
+        let value = Attribute::from(Const::splat(zero, rw.ssa().cfg().interners().legacy_type(l.result).clone()));
+        let h_result = rw.ssa().cfg().interners().legacy_ty(&rw.ssa().cfg().interners().legacy_type(l.result));
         let mut res = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, op);
         let tile_ty = Type::vector(&tile, &[], elem);
         let ones = vec![1; tile.len()];
         for off in tile_offsets(&shape, &tile) {
             let indices = slice_indices_at(rw, &l.indices, &off, op);
-            let result_ty = rw.ssa().interners().legacy_ty(&tile_ty);
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&tile_ty);
             let part = rw.create_value(&vector::LoadOp { indices, result: result_ty, ..l.clone() }, op);
             let ins = vector::InsertStridedSliceOp {
                 value_to_store: part,
@@ -523,7 +524,7 @@ impl<'a> Rule<'a> for UnrollStore {
                 offsets: Attribute::int_array(&off),
                 sizes: Attribute::int_array(&tile),
                 strides: Attribute::int_array(&ones),
-                result: rw.ssa().interners().legacy_ty(&tile_ty),
+                result: rw.ssa().cfg().interners().legacy_ty(&tile_ty),
                 ..Default::default()
             };
             let part = rw.create_value(&ext, op);
@@ -541,22 +542,22 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
     type Root = vector::GatherOp;
 
     fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(shape) = fixed_vector_dims(rw.ssa().interners().legacy_type(g.result)).filter(|d| d.len() == 1) else { return false };
+        let Some(shape) = fixed_vector_dims(rw.ssa().cfg().interners().legacy_type(g.result)).filter(|d| d.len() == 1) else { return false };
         let base_ty = rw.ty_of(g.base);
-        let Ok(mem) = MemRefType::try_from(base_ty) else { return false };
+        let Ok(mem) = Shaped::memref(base_ty) else { return false };
         // 最内维步长须为 1
         if mem.strides_and_offset().is_some_and(|(s, _)| s.last().is_some_and(|&x| x != 1)) && shape[0] != 1 {
             return false;
         }
         let Some(base_shape) = base_ty.dims() else { return false };
-        let elem = rw.ssa().interners().legacy_type(g.result).element_type().owned();
+        let elem = rw.ssa().cfg().interners().legacy_type(g.result).element_type().owned();
         let one_ty = Type::vector(&[1], &[], elem.clone());
         let idx_ty = rw.ty_of(g.indices);
-        let index_vec = if *idx_ty.element_type() == Type::Index {
+        let index_vec = if *idx_ty.element_type() == Ty::INDEX {
             g.indices
         } else {
-            let to = Type::vector(&fixed_vector_dims(&idx_ty).unwrap_or_default(), &[], Type::Index);
-            rw.create_value(&arith::IndexCast { input: g.indices, out: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, op)
+            let to = Type::vector(&fixed_vector_dims(&idx_ty).unwrap_or_default(), &[], Ty::INDEX);
+            rw.create_value(&arith::IndexCast { input: g.indices, out: rw.ssa().cfg().interners().legacy_ty(&to), ..Default::default() }, op)
         };
         let mut offsets = g.offsets.clone();
         let last = *offsets.last().unwrap_or(&g.base);
@@ -567,7 +568,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         if delinearize {
             for (d, &n) in base_shape.iter().enumerate() {
                 if n == Dim::DYNAMIC {
-                    let k = rw.create_value(&arith::Constant { value: Attribute::integer(d as i128, Type::Index), result: Ty::INDEX, ..Default::default() }, op);
+                    let k = rw.create_value(&arith::Constant { value: Attribute::integer(d as i128, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, op);
                     basis.0.push(rw.create_value(&memref::DimOp { source: g.base, index: k, result: Ty::INDEX, ..Default::default() }, op));
                 }
                 basis.1.push(n);
@@ -607,10 +608,10 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
             let i_op = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, op);
             let regions = rw.ssa().op(i_op).regions().to_vec();
             let then_b = rw.add_block(regions[0]);
-            let result_ty = rw.ssa().interners().legacy_ty(&one_ty);
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&one_ty);
             let ld = rw.create_at(&vector::LoadOp { base: g.base, indices: offsets.clone(), alignment: g.alignment.clone(), result: result_ty, ..Default::default() }, At::End(then_b));
             let ld = rw.ssa().op(ld).result(0);
-            let result_ty = rw.ssa().interners().legacy_ty(&elem);
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&elem);
             let e = rw.create_at(&vector::ExtractOp { source: ld, static_position: Attribute::dense_i64(&[0]), result: result_ty, ..Default::default() }, At::End(then_b));
             let e = rw.ssa().op(e).result(0);
             let ins = rw.create_at(&vector::InsertOp { value_to_store: e, dest: result, static_position: pos, result: res_ty, ..Default::default() }, At::End(then_b));

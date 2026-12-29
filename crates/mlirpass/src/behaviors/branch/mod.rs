@@ -15,12 +15,12 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{Attribute, Op, OpId, ValueId};
+use mlircontext::{Attr, AttrData, Op, OpId, ValueId};
 use mlirformat::dialects;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// 行为"分支"：按具体 op 实现；后继按 op 的后继平铺后的序号
-pub trait Branch<'a>: Op<'a> {
+pub trait Branch<'a>: Op {
     /// 传给第 `i` 个后继的操作数（依次对应它的块参数）
     fn successor_operands(&self, i: usize) -> &[ValueId];
 
@@ -44,32 +44,32 @@ pub trait Branch<'a>: Op<'a> {
     }
 
     /// 按操作数的常量值确定一定走哪个后继（MLIR 的 `getSuccessorForOperands`）；`konst(v)`：`v` 的常量值。定不了返回 `None`
-    fn taken_successor(&self, _konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken_successor(&self, _konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         None
     }
 }
 
 /// 表里的一项：知道具体类型 `T`
 pub trait Handler: Send + Sync {
-    fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>>;
-    fn all_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>>;
-    fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
-    fn accepts(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool;
-    fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize>;
-    fn condition(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId>;
+    fn operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>>;
+    fn all_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>>;
+    fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
+    fn accepts(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize, n: usize) -> bool;
+    fn taken(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize>;
+    fn condition(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId>;
 }
 
 impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
-    fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
+    fn operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
         Some(ssa.op(op).get::<T>()?.successor_operands(i).to_vec())
     }
 
-    fn all_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>> {
+    fn all_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>> {
         let n = ssa.op(op).successors().len();
         Some(ssa.op(op).get::<T>()?.all_successor_operands(n))
     }
 
-    fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
+    fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
         let Some(mut t) = ssa.op(op).get::<T>() else { return false };
         if !t.accepts(i, vs.len()) {
             return false;
@@ -78,15 +78,15 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
         ssa.op_mut(op).update(&t).is_ok()
     }
 
-    fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         ssa.op(op).get::<T>()?.taken_successor(konst)
     }
 
-    fn condition(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+    fn condition(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId> {
         ssa.op(op).get::<T>()?.condition()
     }
 
-    fn accepts(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool {
+    fn accepts(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize, n: usize) -> bool {
         ssa.op(op).get::<T>().is_some_and(|t| t.accepts(i, n))
     }
 }
@@ -158,39 +158,39 @@ impl BranchTable {
     }
 
     /// `op` 登记了实现
-    pub(crate) fn is_branch(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    pub(crate) fn is_branch(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.handler(ssa, op).is_some()
     }
 
     /// `op` 传给第 `i` 个后继的操作数；不知道时为 `None`
-    pub(crate) fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
+    pub(crate) fn operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
         self.handler(ssa, op)?.operands(ssa, op, i)
     }
 
     /// `op` 传给各个后继的操作数（按后继次序）；不知道时为 `None`。一次转换、一次取全，比逐个后继调 [`Self::operands`] 省
-    pub(crate) fn all_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>> {
+    pub(crate) fn all_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>> {
         self.handler(ssa, op)?.all_operands(ssa, op)
     }
 
     /// `op` 的第 `i` 个后继能改成传 `n` 个操作数（登记过、且接受）
-    pub(crate) fn can_pass(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool {
+    pub(crate) fn can_pass(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize, n: usize) -> bool {
         self.handler(ssa, op).is_some_and(|h| h.accepts(ssa, op, i, n))
     }
 
     /// 改写 `op` 传给第 `i` 个后继的操作数；改不了返回 `false`
-    pub(crate) fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
+    pub(crate) fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
         match self.handler(ssa, op) {
             Some(h) => h.set_operands(ssa, op, i, vs),
             None => false}
     }
 
     /// 条件跳转 `op` 的条件值（为真走后继 0，为假走后继 1）；不是或没登记为 `None`
-    pub(crate) fn condition(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+    pub(crate) fn condition(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId> {
         self.handler(ssa, op)?.condition(ssa, op)
     }
 
     /// `op` 按操作数常量值一定走的后继；定不了（或没登记）为 `None`
-    pub(crate) fn taken_successor(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    pub(crate) fn taken_successor(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         self.handler(ssa, op)?.taken(ssa, op, konst)
     }
 }

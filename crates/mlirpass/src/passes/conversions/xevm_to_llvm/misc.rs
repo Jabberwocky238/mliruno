@@ -6,8 +6,8 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::At;
 use mlirformat::dialects::{llvm, xevm};
 
 use crate::passes::conversions::Build;
@@ -29,7 +29,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
 }
 
 /// `#xevm.mma_types<d=.., a=.., b=.., c=..>` 里 `key` 的元素类型名
-pub(super) fn mma_type<'s>(a: &'s Attribute<'_>, key: &str) -> Option<&'s str> {
+pub(super) fn mma_type<'s>(a: Attr, key: &str) -> Option<&'s str> {
     a.inner()?.split(',').filter_map(|kv| kv.trim().split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim())
 }
 
@@ -44,16 +44,16 @@ fn per_dword(t: &str) -> Option<i64> {
     })
 }
 
-pub(super) fn lanes(t: &Type<'_>) -> i64 {
+pub(super) fn lanes(t: Ty) -> i64 {
     t.shape().map_or(1, |s| s.iter().map(|d| if let Dim::Static(k) = d { *k } else { 1 }).product())
 }
 
 /// 位数不变地改成元素为 `elem` 的向量（不同才 bitcast）
-pub(super) fn repack(b: &mut Build<'_, '_>, v: ValueId, elem: Type<'static>, at: At) -> ValueId {
+pub(super) fn repack(b: &mut Build<'_, '_>, v: ValueId, elem: Ty, at: At) -> ValueId {
     let t = b.ty(v);
     let bits = lanes(&t) * i64::from(t.element_type().bit_width().unwrap_or(0));
     let nt = Type::vector(&[bits / i64::from(elem.bit_width().unwrap_or(1))], &[], elem);
-    if nt == t { v } else { b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&nt), ..Default::default() }, at) }
+    if nt == t { v } else { b.value(&llvm::BitcastOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&nt), ..Default::default() }, at) }
 }
 
 fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
@@ -64,14 +64,14 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
     }
     let Some(k) = per_dword(ta) else { return };
     let at = At::Before(o);
-    let pa = if ta == "tf32" { Type::Float(mlircontext::FloatKind::F32) } else { Type::int(16) };
-    let pb = if tb == "tf32" { Type::Float(mlircontext::FloatKind::F32) } else { Type::int(32) };
+    let pa = if ta == "tf32" { TypeData::Float(mlircontext::FloatKind::F32) } else { Ty::I16 };
+    let pb = if tb == "tf32" { TypeData::Float(mlircontext::FloatKind::F32) } else { Ty::I32 };
     let a = repack(b, r.a, pa, at);
     let bv = repack(b, r.b, pb, at);
     let c_orig = b.ty(c);
-    let bf16 = matches!(c_orig.element_type(), Type::Float(mlircontext::FloatKind::BF16));
-    let c_ty = if bf16 { Type::vector(&[lanes(&c_orig)], &[], Type::int(16)) } else { c_orig.clone() };
-    let h_res = b.ssa.interners().legacy_ty(&c_ty);
+    let bf16 = matches!(c_orig.element_type(), TypeData::Float(mlircontext::FloatKind::BF16));
+    let c_ty = if bf16 { Type::vector(&[lanes(&c_orig)], &[], Ty::I16) } else { c_orig.clone() };
+    let h_res = b.ssa.cfg().interners().legacy_ty(&c_ty);
     let cv = if bf16 { b.value(&llvm::BitcastOp { arg: c, res: h_res, ..Default::default() }, at) } else { c };
     let arg_tys = vec![b.ty(a), b.ty(bv), c_ty.clone()];
     let name = mangle(&format!("intel_sub_group_{ta}_{tb}_matrix_mad_k{}", 8 * k), &arg_tys, &[]);
@@ -79,7 +79,7 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
     let Some(call) = device_call(b, o, &name, Some(c_ty), &arg_tys, vec![a, bv, cv], &[], fa, false) else { return };
     let mut v = b.ssa.op(call).result(0);
     if bf16 {
-        v = b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&c_orig), ..Default::default() }, at);
+        v = b.value(&llvm::BitcastOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&c_orig), ..Default::default() }, at);
     }
     b.ssa.op_mut(o).replace(&[v]);
 }
@@ -87,10 +87,10 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
 fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp, ann: &mut Annotator) {
     let at = At::Before(o);
     let h_res = mlircontext::Ty::I64;
-    let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1.into(), Type::int(64)), res: h_res, ..Default::default() }, at);
+    let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1.into(), Ty::I64), res: h_res, ..Default::default() }, at);
     let ptr = ann.annotate(b, o, r.ptr, r.cache_control.as_ref(), true, at);
     let args = vec![ptr, one];
-    let tys: Vec<Type<'static>> = args.iter().map(|&a| b.ty(a)).collect();
+    let tys: Vec<Ty> = args.iter().map(|&a| b.ty(a)).collect();
     let fa = FuncAttrs { no_unwind: true, mem: Some(ext("llvm.memory_effects", "<other = none, argMem = read, inaccessibleMem = none, errnoMem = none, targetMem0 = none, targetMem1 = none>")), ..Default::default() };
     if device_call(b, o, "_Z8prefetchPU3AS1Kcm", None, &tys, args, &[], fa, false).is_some() {
         b.ssa.op_mut(o).erase();
@@ -98,7 +98,7 @@ fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp, ann: &mut Anno
 }
 
 fn memfence(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MemfenceOp) {
-    let word = |a: Option<&Attribute<'_>>| a.and_then(|a| a.inner()).map(|s| s.trim().to_ascii_lowercase());
+    let word = |a: Option<Attr>| a.and_then(|a| a.inner()).map(|s| s.trim().to_ascii_lowercase());
     let space = match word(r.addrspace.as_ref()).as_deref() {
         Some("shared") => 1,
         Some("global") => 2,
@@ -113,7 +113,7 @@ fn memfence(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MemfenceOp) {
     let acq_rel = b.llvm_const_bits(32, (4) as u64, at);
     let sc = b.llvm_const_bits(32, (scope) as u64, at);
     let sp = b.llvm_const_bits(32, (space) as u64, at);
-    let tys = vec![Type::int(32); 3];
+    let tys = vec![Ty::I32; 3];
     let name = mangle("atomic_work_item_fence", &tys, &[]);
     let fa = FuncAttrs { no_unwind: true, ..Default::default() };
     if device_call(b, o, &name, None, &tys, vec![sp, acq_rel, sc], &[], fa, false).is_some() {

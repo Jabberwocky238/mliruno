@@ -13,7 +13,7 @@ use super::emit::Emit;
 
 /// 公共选指令辅助函数的目标参数
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
-use mlirformat::At;
+use mlircontext::At;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 跳转表至少这么多个 case（同 LLVM `-min-jump-table-entries` 的缺省 4）

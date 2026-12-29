@@ -3,7 +3,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, VectorType};
+use mlircontext::OpId;
+use mlirformat::Shaped;
 use mlirformat::dialects::affine;
 
 use super::VectorUnroll;
@@ -20,7 +21,7 @@ impl<'a> Rule<'a> for LinearizeAsAffine {
         let basis = Ofr::mixed(&statics, &x.dynamic_basis);
         let r = rw.ssa().op(op).result(0);
         let ty = rw.ssa().value(r).ty().owned();
-        let Ok(vty) = VectorType::try_from(&ty) else {
+        let Ok(vty) = Shaped::vector(&ty) else {
             let mut b = ComposedApply::new(rw, op);
             let v = if x.multi_index.is_empty() {
                 b.value(Ofr::C(0))

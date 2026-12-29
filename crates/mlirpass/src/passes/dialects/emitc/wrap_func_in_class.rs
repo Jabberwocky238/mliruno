@@ -9,9 +9,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, FunctionType, OpId, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty, ValueId};
 use mlirformat::dialects::emitc;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
@@ -47,7 +47,7 @@ impl Pass for WrapFuncInClass {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&body) = ssa.region(r).blocks().first() else { return Ok(()) };
         let tops: Vec<OpId> = ssa.block(body).ops().collect();
@@ -59,7 +59,7 @@ impl Pass for WrapFuncInClass {
             let mut gs = Vec::new();
             for o in ssa.op(f).preorder() {
                 let Some(g) = ssa.op(o).get::<emitc::GetGlobalOp>() else { continue };
-                let Attribute::SymbolRef(path) = &g.name else { continue };
+                let AttrData::SymbolRef(path) = &g.name else { continue };
                 let Some(i) = globals.iter().position(|(_, d)| path.len() == 1 && *path[0] == *d.sym_name) else { continue };
                 if !gs.contains(&i) {
                     gs.push(i);
@@ -85,18 +85,18 @@ impl WrapFuncInClass {
     fn wrap<'g>(&self, b: &mut Build<'_, '_>, op: OpId, globals: impl Iterator<Item = &'g emitc::GlobalOp>) {
         let Some(f) = b.ssa.op(op).get::<emitc::FuncOp>() else { return };
         let Some(sig) = f.function_type.function().cloned() else { return };
-        let class = b.op(&emitc::ClassOp { sym_name: Attribute::Str { lit: Str::from(alloc::format!("{}Class", f.sym_name)), ty: None }, ..Default::default() }, At::Before(op));
+        let class = b.op(&emitc::ClassOp { sym_name: AttrData::Str { lit: Str::from(alloc::format!("{}Class", f.sym_name)), ty: None }, ..Default::default() }, At::Before(op));
         let cr = b.ssa.op(class).region(0);
         let cb = b.ssa.region_mut(cr).add_block();
-        let arg_dicts: Vec<Attribute<'static>> = match &f.arg_attrs {
-            Some(Attribute::Array(ds)) => ds.clone(),
+        let arg_dicts: Vec<Attr> = match &f.arg_attrs {
+            Some(AttrData::Array(ds)) => ds.clone(),
             _ => Vec::new(),
         };
-        let mut fields: Vec<(String, Type<'static>)> = Vec::new();
+        let mut fields: Vec<(String, Ty)> = Vec::new();
         for (i, t) in sig.inputs.iter().enumerate() {
             let name = alloc::format!("fieldName{i}");
             let attrs = match arg_dicts.get(i) {
-                Some(Attribute::Dict(d)) => d.clone(),
+                Some(AttrData::Dict(d)) => d.clone(),
                 _ => Vec::new(),
             };
             b.op(&emitc::FieldOp { sym_name: name.clone(), type_: t.clone(), attrs, ..Default::default() }, At::End(cb));
@@ -106,7 +106,7 @@ impl WrapFuncInClass {
             b.op(&emitc::FieldOp { sym_name: g.sym_name.clone(), type_: g.type_.clone(), initial_value: g.initial_value.clone(), ..Default::default() }, At::End(cb));
         }
         let n = b.op(
-            &emitc::FuncOp { sym_name: self.func_name.clone(), function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs: Vec::new(), results: sig.results })), ..Default::default() },
+            &emitc::FuncOp { sym_name: self.func_name.clone(), function_type: TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs: Vec::new(), results: sig.results })), ..Default::default() },
             At::End(cb),
         );
         let nr = b.ssa.op(n).region(0);
@@ -116,8 +116,8 @@ impl WrapFuncInClass {
             let first = b.ssa.block(entry).first_op();
             let at = first.map_or(At::End(entry), At::Before);
             for (a, (name, t)) in args.iter().zip(&fields) {
-                let result_ty = b.ssa.interners().legacy_ty(&t);
-                let v = b.value(&emitc::GetFieldOp { field_name: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]), result: result_ty, ..Default::default() }, at);
+                let result_ty = b.ssa.cfg().interners().legacy_ty(&t);
+                let v = b.value(&emitc::GetFieldOp { field_name: AttrData::SymbolRef(alloc::vec![Str::from(name.clone())]), result: result_ty, ..Default::default() }, at);
                 b.ssa.value_mut(*a).replace_all_uses(v);
             }
             for i in (0..args.len()).rev() {
@@ -127,7 +127,7 @@ impl WrapFuncInClass {
         let gets: Vec<OpId> = b.ssa.op(n).preorder().filter(|&o| b.ssa.op(o).is::<emitc::GetGlobalOp>()).collect();
         for o in gets {
             let Some(g) = b.ssa.op(o).get::<emitc::GetGlobalOp>() else { continue };
-            let result_ty = b.ssa.interners().legacy_ty(b.ssa.interners().legacy_type(g.result));
+            let result_ty = b.ssa.cfg().interners().legacy_ty(b.ssa.cfg().interners().legacy_type(g.result));
             let v = b.value(&emitc::GetFieldOp { field_name: g.name, result: result_ty, ..Default::default() }, At::Before(o));
             let old = b.ssa.op(o).result(0);
             b.ssa.value_mut(old).replace_all_uses(v);

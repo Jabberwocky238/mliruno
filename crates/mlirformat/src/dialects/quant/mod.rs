@@ -1,4 +1,4 @@
-//! quant 方言（按上游 QuantOps.td 由 td_dialect.py 生成）。量化类型 `!quant.uniform<..>` 的规整打印在 text/cursor.rs。
+//! quant 方言（按上游 QuantOps.td 由 td_dialect.py 生成）。
 //! 注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
@@ -12,7 +12,18 @@ use mlircontext::{Ty, ValueId};
 #[allow(unused_imports)]
 use crate::mlir;
 
-#[mlir::dialect("quant")]
+mod types;
+pub use types::{AnyQuantized, CalibratedQuantized, QuantParams, Quantile, UniformQuantized};
+
+#[mlir::dialect(
+    "quant",
+    types(
+        AnyQuantized,
+        CalibratedQuantized,
+        Quantile,
+        UniformQuantized
+    )
+)]
 pub struct QuantDialect;
 
 impl QuantDialect {
@@ -31,9 +42,7 @@ use crate::traits::{Dcast, IntegerAndQuantizedCombination, Qcast, SameScalarOrTe
 mod dcast;
 mod qcast;
 mod scast;
-mod uniform;
 
 pub use dcast::DequantizeCastOp;
-pub use uniform::{QuantParams, UniformQuantized};
 pub use qcast::QuantizeCastOp;
 pub use scast::StorageCastOp;

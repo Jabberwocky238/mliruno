@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "llvm.intr.maxnum",
     format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)",
@@ -11,7 +9,7 @@ pub struct MaxNumOp {
     pub a: ValueId,
     pub b: ValueId,
     #[name = "fastmathFlags"]
-    #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath_flags: Option<FastmathFlags>,
     pub res: Ty,
 }

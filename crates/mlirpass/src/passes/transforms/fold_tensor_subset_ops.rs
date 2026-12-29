@@ -11,9 +11,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApInt, Const};
 use mlirformat::dialects::{arith, tensor, vector};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
@@ -35,7 +36,7 @@ impl Pass for FoldTensorSubsetOps {
         "fold-tensor-subset-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut d = Canonicalize::new().top_down(false);
         let mut t = RuleTable::new();
         t.add(TransferReadOfExtractSlice).add(InsertSliceOfTransferWrite).add(MergeConsecutiveExtractSlice).add(InsertSliceOfInsertSlice);
@@ -44,11 +45,11 @@ impl Pass for FoldTensorSubsetOps {
     }
 }
 
-fn extract_parts(ssa: &SsaCfg<'_>, x: &tensor::ExtractSliceOp) -> SubViewParts {
-    SubViewParts::new(Ofr::mixed_attr(&x.static_offsets, &x.offsets), Ofr::mixed_attr(&x.static_sizes, &x.sizes), Ofr::mixed_attr(&x.static_strides, &x.strides), ssa.interners().legacy_type(x.result))
+fn extract_parts(ssa: &StaticSingleAssignment<'_>, x: &tensor::ExtractSliceOp) -> SubViewParts {
+    SubViewParts::new(Ofr::mixed_attr(&x.static_offsets, &x.offsets), Ofr::mixed_attr(&x.static_sizes, &x.sizes), Ofr::mixed_attr(&x.static_strides, &x.strides), ssa.cfg().interners().legacy_type(x.result))
 }
 
-fn insert_parts(ssa: &SsaCfg<'_>, x: &tensor::InsertSliceOp) -> SubViewParts {
+fn insert_parts(ssa: &StaticSingleAssignment<'_>, x: &tensor::InsertSliceOp) -> SubViewParts {
     SubViewParts::new(Ofr::mixed_attr(&x.static_offsets, &x.offsets), Ofr::mixed_attr(&x.static_sizes, &x.sizes), Ofr::mixed_attr(&x.static_strides, &x.strides), ssa.value(x.source).ty())
 }
 
@@ -92,7 +93,7 @@ fn resolve(b: &mut ComposedApply<'_, '_, '_>, parts: &SubViewParts, dropped: &[u
         out.push(match x {
             Ofr::V(v) => v,
             Ofr::C(k) => {
-                let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+                let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
                 let c = b.rw().create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before);
                 b.rw().ssa().op(c).result(0)
             }
@@ -102,7 +103,7 @@ fn resolve(b: &mut ComposedApply<'_, '_, '_>, parts: &SubViewParts, dropped: &[u
 }
 
 /// 映射的维扩到 `rank` 维，原来的第 k 维成为第 k 个没降掉的维（上游 `expandDimsToRank`）
-fn expand_map(map: &Attribute<'_>, rank: usize, dropped: &[usize]) -> Option<Attribute<'static>> {
+fn expand_map(map: Attr, rank: usize, dropped: &[usize]) -> Option<Attr> {
     let m = AffineMap::try_from(map).ok()?;
     let kept: Vec<AffineExpr> = (0..rank).filter(|d| !dropped.contains(d)).map(|d| AffineExpr::Dim(d as u32)).collect();
     let proj = AffineMap { dims: rank as u32, syms: 0, results: kept };
@@ -110,9 +111,9 @@ fn expand_map(map: &Attribute<'_>, rank: usize, dropped: &[usize]) -> Option<Att
 }
 
 /// 读写没有越界维（`in_bounds` 都为真）
-fn all_in_bounds(a: &Attribute<'_>) -> bool {
+fn all_in_bounds(a: Attr) -> bool {
     match a {
-        Attribute::Array(xs) => xs.iter().all(|x| matches!(x, Attribute::Bool(true))),
+        AttrData::Array(xs) => xs.iter().all(|x| matches!(x, AttrData::Bool(true))),
         _ => false,
     }
 }
@@ -164,7 +165,7 @@ impl<'a> Rule<'a> for InsertSliceOfTransferWrite {
         let Some(map) = expand_map(&w.permutation_map, rank, &dropped) else { return false };
         let mut b = ComposedApply::new(rw, op);
         let Some(indices) = resolve(&mut b, &parts, &dropped, &w.indices, op) else { return false };
-        let dest_ty = b.rw().ssa().value(x.dest).ty_id();
+        let dest_ty = b.rw().ssa().value(x.dest).ty();
         let new = vector::TransferWriteOp { value_to_store: w.value_to_store, base: x.dest, indices, mask: Vec::new(), permutation_map: map, in_bounds: w.in_bounds.clone(), result: alloc::vec![dest_ty], ..Default::default() };
         b.rw().replace_with(op, &new)
     }

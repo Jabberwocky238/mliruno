@@ -4,8 +4,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, OpId, Type, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlirformat::ApInt;
+use StaticSingleAssignment;
 use mlirformat::dialects::{memref, tensor};
 
 use super::{ConstantIntRanges, Handler, InferIntRange, Table};
@@ -15,7 +16,7 @@ pub(super) fn register(t: &mut Table<dyn Handler>) {
     t.add::<tensor::DimOp>();
 }
 
-fn dim(ssa: &SsaCfg<'_>, source: ValueId, result: &Type<'_>, index: Option<ConstantIntRanges>) -> ConstantIntRanges {
+fn dim(ssa: &StaticSingleAssignment<'_>, source: ValueId, result: Ty, index: Option<ConstantIntRanges>) -> ConstantIntRanges {
     let w = ConstantIntRanges::storage_width(result);
     let zero = ApInt::zero(w);
     let top = ApInt::signed_max(w);
@@ -37,13 +38,13 @@ fn dim(ssa: &SsaCfg<'_>, source: ValueId, result: &Type<'_>, index: Option<Const
 }
 
 impl<'a> InferIntRange<'a> for memref::DimOp {
-    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![Some(dim(ssa, self.source, ssa.interners().legacy_type(self.result), args[1]))]
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![Some(dim(ssa, self.source, ssa.cfg().interners().legacy_type(self.result), args[1]))]
     }
 }
 
 impl<'a> InferIntRange<'a> for tensor::DimOp {
-    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![Some(dim(ssa, self.source, ssa.interners().legacy_type(self.result), args[1]))]
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![Some(dim(ssa, self.source, ssa.cfg().interners().legacy_type(self.result), args[1]))]
     }
 }

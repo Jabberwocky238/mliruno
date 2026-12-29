@@ -10,11 +10,9 @@ use mlircontext::Attr;
 )]
 pub struct DotAccumulate2WayOp {
     pub a: ValueId,
-    #[attr(dialect = "nvvm.dot_accumulate_type")]
-    pub a_type: Attr,
+    pub a_type: DotAccumulateType,
     pub b: ValueId,
-    #[attr(dialect = "nvvm.dot_accumulate_type")]
-    pub b_type: Attr,
+    pub b_type: DotAccumulateType,
     #[dtype(is = i32)]
     pub c: ValueId,
     pub b_hi: Attr,

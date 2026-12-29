@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, ValueId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
 
@@ -61,7 +61,7 @@ struct BlockInfo {
 }
 
 
-fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
+fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
     let mut hints = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
@@ -164,7 +164,7 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
 /// 调用的过滤）。按频率加权后不再特判：入口那次拷贝按入口频率计入，环里调用的实参拷贝更热就由它定（cg-r26 epsilon_closure
 /// x2 形参在环里当 memcpy 的 x1，提示 x2 落在 x13，每次调用多 `add x1, x13`，3.96M）。
 /// 与 [`def_hints`] 不同，这只是提示：那个寄存器占着时，分配器照常选别的
-fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, freq: &BTreeMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
+fn copy_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, freq: &BTreeMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
     let mut votes: BTreeMap<ValueId, Vec<(PReg, f32)>> = BTreeMap::new();
     // 值由固定寄存器拷来（入口形参、调用结果）时，定义它的寄存器
@@ -227,7 +227,7 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
+    pub(super) fn new<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
@@ -369,7 +369,7 @@ impl Prog {
     }
 
     /// 值 `v` 的 vreg 与固定的物理寄存器；不是寄存器、或在不可分配的寄存器里为 `None`
-    fn track<I: Isa>(&mut self, ssa: &SsaCfg<'_>, isa: &I, regs: &RegFile, v: ValueId) -> Option<(VReg, Option<PReg>)> {
+    fn track<I: Isa>(&mut self, ssa: &StaticSingleAssignment<'_>, isa: &I, regs: &RegFile, v: ValueId) -> Option<(VReg, Option<PReg>)> {
         let (class, num) = isa.reg_of(ssa.value(v).ty())?;
         if let Some(n) = num
             && !regs.allocatable(class, n)
@@ -388,14 +388,14 @@ impl Prog {
     }
 
     /// 各块的相对频率（[`BlockFreq`]）：分支权重取选指令挂在条件跳转上的 [`WEIGHTS`](crate::behaviors::WEIGHTS)
-    fn block_freqs(&self, ssa: &SsaCfg<'_>, roles: &Roles) -> Vec<f32> {
+    fn block_freqs(&self, ssa: &StaticSingleAssignment<'_>, roles: &Roles) -> Vec<f32> {
         let ids: Vec<BlockId> = self.blocks.iter().map(|b| b.id).collect();
         let succs: Vec<Vec<usize>> = self.blocks.iter().map(|b| b.succs.iter().map(|s| s.index()).collect()).collect();
         if ids.is_empty() {
             return Vec::new();
         }
         let weights = |t: OpId, i: usize| -> Option<u64> {
-            let w = ssa.op(t).data().attr(ssa.interners(), crate::behaviors::WEIGHTS)?.ints()?;
+            let w = ssa.op(t).data().attr(ssa.cfg().interners(), crate::behaviors::WEIGHTS)?.ints()?;
             w.get(i).map(|&x| x.max(0) as u64)
         };
         let bf = BlockFreq::new(ssa, &ids, &succs, |t| roles.is_ret(ssa, t), weights);
@@ -552,7 +552,7 @@ mod tests {
         let text = body.replace("CALL", CALL).replace("RET", RET);
         let text = format!("module {{\n  func.func private @f(%arg0: !aarch64.x<0>, %arg1: !aarch64.x<30>) {{\n{text}\n  }}\n}}\n");
         let ssa = ds.parse(&ctx, &text, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{text}"));
-        let top = ssa.block(ssa.top()).ops().next().unwrap();
+        let top = ssa.block(ssa.cfg().top()).ops().next().unwrap();
         let f = ssa.op(top).preorder().find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
         let region = ssa.op(f).region(0);
         let mut x = AcrossCall::new(&ssa, region, &aarch64_regalloc::roles());

@@ -3,7 +3,7 @@
 //! `lea r, [r + x@TPOFF]`（[`x86::LeaTpoff`]，重定位 `R_X86_64_TPOFF32`）。
 //! 共享库 / PIE 要的 General / Local Dynamic、Initial Exec 还没做（链接器把它们松弛成 Local Exec 的那部分已有）。
 
-use mlircontext::{Attribute, OpId};
+use mlircontext::{Attr, AttrData, OpId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Addr, PcRel, Symbol};
 
@@ -22,7 +22,7 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
     fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(def) = rw.ssa().value(r.global).defining_op() else { return false };
         let Some(a) = rw.ssa().op(def).get::<llvm::AddressOfOp>() else { return false };
-        let Attribute::SymbolRef(path) = &a.global_name else { return false };
+        let AttrData::SymbolRef(path) = &a.global_name else { return false };
         let Some(name) = path.last() else { return false };
         let sym = Symbol { name: alloc::string::String::from(&**name), addend: 0 };
         let mut e = Emit::new(rw, op);

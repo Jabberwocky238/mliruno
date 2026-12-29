@@ -14,7 +14,18 @@ use crate::mlir;
 
 use crate::traits::{AssumingAllInputs, CstrBroadcastableShapes, IndexElementsAttr, IndexTensor, Shape_AnyShapeOrSizeType, Shape_ExtentTensorType, Shape_ShapeOrExtentTensorType, Shape_ShapeOrSizeType, Shape_ShapeType, Shape_SizeOrIndexType, Shape_SizeType, Shape_ValueShapeType, Shape_WitnessType, ShapedOrValueShape, ValueAsShapeArg};
 use crate::verifys::{ShapeOrExtentTensor, SizeOrIndex, YieldMatchesParent};
-#[mlir::dialect("shape")]
+mod types;
+pub use types::{ShapeType, SizeType, ValueShapeType, WitnessType};
+
+#[mlir::dialect(
+    "shape",
+    types(
+        ShapeType,
+        SizeType,
+        ValueShapeType,
+        WitnessType
+    )
+)]
 pub struct ShapeDialect;
 
 impl ShapeDialect {

@@ -5,9 +5,9 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{scf, tensor};
-use mlirformat::{At, Def, Mapping, SsaCfg};
+use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
 use crate::behaviors::region_branch::Bound;
 use super::bounds::{bound_value, fold_constants, mixed, preserves_static_information, split, trips};
@@ -30,7 +30,7 @@ struct Parts {
     body: BlockId,
 }
 
-fn parts(ssa: &SsaCfg<'_>, r: &scf::ForallOp) -> Option<Parts> {
+fn parts(ssa: &StaticSingleAssignment<'_>, r: &scf::ForallOp) -> Option<Parts> {
     Some(Parts {
         lb: mixed(&r.static_lower_bound, &r.dynamic_lower_bound),
         ub: mixed(&r.static_upper_bound, &r.dynamic_upper_bound),
@@ -40,7 +40,7 @@ fn parts(ssa: &SsaCfg<'_>, r: &scf::ForallOp) -> Option<Parts> {
 }
 
 /// 循环体末尾的 `scf.forall.in_parallel` 与它里面的 op
-fn yielding_ops(ssa: &SsaCfg<'_>, body: BlockId) -> (Option<OpId>, Vec<OpId>) {
+fn yielding_ops(ssa: &StaticSingleAssignment<'_>, body: BlockId) -> (Option<OpId>, Vec<OpId>) {
     let Some(t) = ssa.block(body).last_op() else { return (None, Vec::new()) };
     let Some(term) = ssa.op(t).get::<scf::InParallelOp>() else { return (None, Vec::new()) };
     let ops = ssa.region(term.region).blocks().first().map(|&b| ssa.block(b).ops().collect()).unwrap_or_default();
@@ -48,7 +48,7 @@ fn yielding_ops(ssa: &SsaCfg<'_>, body: BlockId) -> (Option<OpId>, Vec<OpId>) {
 }
 
 /// 写到共享输出块参数 `arg` 的并行合并 op（MLIR 的 `getCombiningOps`）
-fn combining_ops(ssa: &SsaCfg<'_>, body: BlockId, arg: ValueId) -> Vec<OpId> {
+fn combining_ops(ssa: &StaticSingleAssignment<'_>, body: BlockId, arg: ValueId) -> Vec<OpId> {
     yielding_ops(ssa, body)
         .1
         .into_iter()
@@ -56,16 +56,16 @@ fn combining_ops(ssa: &SsaCfg<'_>, body: BlockId, arg: ValueId) -> Vec<OpId> {
         .collect()
 }
 
-fn type_of(ssa: &SsaCfg<'_>, v: ValueId) -> Type<'static> {
+fn type_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Ty {
     ssa.value(v).ty().clone().into_static()
 }
 
 /// 按三列界与共享输出新建 `scf.forall`（region 为空）
-fn create_forall(rw: &mut Rewriter<'_, '_>, lb: &[Bound], ub: &[Bound], step: &[Bound], outputs: Vec<ValueId>, mapping: Option<Attribute<'static>>, before: OpId) -> OpId {
+fn create_forall(rw: &mut Rewriter<'_, '_>, lb: &[Bound], ub: &[Bound], step: &[Bound], outputs: Vec<ValueId>, mapping: Option<Attr>, before: OpId) -> OpId {
     let (dynamic_lower_bound, static_lower_bound) = split(lb);
     let (dynamic_upper_bound, static_upper_bound) = split(ub);
     let (dynamic_step, static_step) = split(step);
-    let results = outputs.iter().map(|&v| rw.ssa().interners().legacy_ty(&type_of(rw.ssa(), v))).collect();
+    let results = outputs.iter().map(|&v| rw.ssa().cfg().interners().legacy_ty(&type_of(rw.ssa(), v))).collect();
     rw.create(
         &scf::ForallOp {
             dynamic_lower_bound,
@@ -105,15 +105,15 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
 
     fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(p) = parts(rw.ssa(), r) else { return false };
-        let mut casts: Vec<(usize, Type<'static>)> = Vec::new();
+        let mut casts: Vec<(usize, Ty)> = Vec::new();
         let mut outputs = r.outputs.clone();
         for (i, out) in outputs.iter_mut().enumerate() {
             let Some(c) = rw.ssa().value(*out).defining::<tensor::CastOp>() else { continue };
             let src_ty = type_of(rw.ssa(), c.source);
-            if !preserves_static_information(rw.ssa().interners().legacy_type(c.dest), &src_ty) {
+            if !preserves_static_information(rw.ssa().cfg().interners().legacy_type(c.dest), &src_ty) {
                 continue;
             }
-            casts.push((i, rw.ssa().interners().legacy_type(c.dest).clone()));
+            casts.push((i, rw.ssa().cfg().interners().legacy_type(c.dest).clone()));
             *out = c.source;
         }
         if casts.is_empty() {
@@ -125,13 +125,13 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         let nr = rw.ssa().op(new_op).region(0);
         let nb = rw.add_block(nr);
         let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, mlircontext::Ty::INDEX)).collect();
-        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| { let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(nb, h_ty) }).collect();
+        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&ty); rw.add_arg(nb, h_ty) }).collect();
         let mut cast_args = iter_args.clone();
         for (i, dst) in &casts {
             let c = rw.create_at(
                 &tensor::CastOp {
                     source: cast_args[*i],
-                    dest: rw.ssa().interners().legacy_ty(&dst),
+                    dest: rw.ssa().cfg().interners().legacy_ty(&dst),
                     ..Default::default()
                 },
                 At::End(nb),
@@ -161,7 +161,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
             let c = rw.create(
                 &tensor::CastOp {
                     source: results[*i],
-                    dest: rw.ssa().interners().legacy_ty(&dst),
+                    dest: rw.ssa().cfg().interners().legacy_ty(&dst),
                     ..Default::default()
                 },
                 op,
@@ -244,7 +244,7 @@ impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
     type Root = scf::ForallOp;
 
     fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.mapping.as_ref().is_some_and(|m| !matches!(m, Attribute::Array(xs) if xs.is_empty())) {
+        if r.mapping.as_ref().is_some_and(|m| !matches!(m, AttrData::Array(xs) if xs.is_empty())) {
             return false;
         }
         let Some(p) = parts(rw.ssa(), r) else { return false };
@@ -311,7 +311,7 @@ fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
                 static_offsets: s.static_offsets,
                 static_sizes: s.static_sizes,
                 static_strides: s.static_strides,
-                result: rw.ssa().interners().legacy_ty(&type_of(rw.ssa(), s.dest)),
+                result: rw.ssa().cfg().interners().legacy_ty(&type_of(rw.ssa(), s.dest)),
                 ..Default::default()
             },
             At::After(at),

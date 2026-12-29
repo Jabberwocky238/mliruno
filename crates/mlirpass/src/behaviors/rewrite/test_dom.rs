@@ -30,7 +30,7 @@ fn unreachable_blocks_and_changed_control_flow() {
     ds.add(llvm::LlvmDialect::all());
     let ctx = Context::new();
     let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
-    let f = ssa.block(ssa.top()).first_op().unwrap();
+    let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let r = ssa.op(f).regions()[0];
     let b: Vec<BlockId> = ssa.region(r).blocks().to_vec();
     let memo = DomMemo::default();

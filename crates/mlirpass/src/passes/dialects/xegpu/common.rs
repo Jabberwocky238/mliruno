@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::arith;
 
 use crate::Rewriter;
@@ -22,14 +22,14 @@ pub(super) fn mixed(statics: &[i64], dynamic: &[ValueId]) -> Vec<Ofr> {
     statics.iter().map(|&s| if s == DYNAMIC { d.next().map_or(Ofr::C(s), |&v| Ofr::V(v)) } else { Ofr::C(s) }).collect()
 }
 
-pub(super) fn split_mixed(xs: &[Ofr]) -> (Vec<ValueId>, Attribute<'static>) {
+pub(super) fn split_mixed(xs: &[Ofr]) -> (Vec<ValueId>, Attr) {
     let dynamic = xs.iter().filter_map(|x| if let Ofr::V(v) = x { Some(*v) } else { None }).collect();
     let statics: Vec<i64> = xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect();
     (dynamic, Attribute::dense_i64(&statics))
 }
 
 pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
 }
 
 pub(super) fn value_of(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {

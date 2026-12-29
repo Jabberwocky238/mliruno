@@ -6,95 +6,19 @@ use alloc::format;
 use alloc::boxed::Box;
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, Dim, FloatKind, Context, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrData, AttrTrait, Dim, FloatKind, Context, ShapedKind, Ty, TypeData, TypeTrait};
 
-use crate::{Body, Cases, Const, Constraint, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, Printer, TypeConstraint, VerifyMsg};
-use crate::dialects::llvm::AtomicOrdering;
+use crate::{Body, Cases, Const, Constraint, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, Printer, TypeConstraint, VerifyMsg, Linkage};
+use crate::dialects::llvm::{AtomicOrdering, LlvmArray, LlvmFunc, LlvmLabel, LlvmMetadata, LlvmPtr, LlvmStruct, LlvmTarget, LlvmVoid, ZeroAttr};
 use crate::shaped::Shaped;
 
 /// 类型的查询，`traits` 与 `verifys` 里的约束共用
 pub(crate) struct LlvmTy;
 
 impl LlvmTy {
-    /// 按最外层逗号切开（括号、尖括号、方括号、花括号、字符串里的逗号不算）
-    pub(crate) fn split_top(s: &str) -> Vec<&str> {
-        let mut out = Vec::new();
-        let (mut depth, mut start, mut in_str) = (0i32, 0, false);
-        let b = s.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            match b[i] {
-                b'\\' if in_str => i += 1,
-                b'"' => in_str = !in_str,
-                b'(' | b'<' | b'[' | b'{' if !in_str => depth += 1,
-                b')' | b'>' | b']' | b'}' if !in_str => depth -= 1,
-                b',' if !in_str && depth == 0 => {
-                    out.push(s[start..i].trim());
-                    start = i + 1;
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        if !s[start..].trim().is_empty() {
-            out.push(s[start..].trim());
-        }
-        out
-    }
-
-    /// llvm 类型体里的元素类型原文：llvm 方言类型在里面省略 `!llvm.` 前缀（`array<2 x f32>`、`ptr`）
-    pub(crate) fn nested_type(ctx: &Context, s: &str) -> Option<Ty> {
-        const LLVM_TYPES: [&str; 11] = ["array", "struct", "ptr", "vec", "func", "void", "label", "metadata", "token", "x86_amx", "target"];
-        let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
-        if LLVM_TYPES.contains(&head) {
-            // `array <500 x i32>` 这类类型名和 `<` 之间带空格的写法也收
-            return crate::Cursor::parse_type(ctx, &alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())).ok();
-        }
-        crate::Cursor::parse_type(ctx, s).ok()
-    }
-
-    /// 聚合类型 `ty` 按 `pos` 一层层取下去的元素类型（MLIR 的 `getInsertExtractValueElementType`）；
-    /// `ty` 不是 `!llvm.struct` / `!llvm.array` 或下标越界时为 `None`
-    pub(crate) fn element_type(ctx: &Context, ty: Ty, pos: &[i64]) -> Option<Ty> {
-        let mut t = ty;
-        for &i in pos {
-            let name = Body::name_ty(ctx, t)?;
-            let body = Body::of_ty(ctx, t, name)?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
-            let elem = match name {
-                "llvm.array" => {
-                    let (n, elem) = body.split_once('x')?;
-                    if i < 0 || i >= n.trim().parse::<i64>().ok()? {
-                        return None;
-                    }
-                    elem.trim()
-                }
-                "llvm.struct" => {
-                    // 跳过名字 `"name",`，再跳过 `packed`
-                    let rest = if body.starts_with('"') { body[1 + body[1..].find('"')? + 1..].trim_start().strip_prefix(',')?.trim_start() } else { body };
-                    let rest = rest.strip_prefix("packed").unwrap_or(rest).trim_start();
-                    let fields = rest.strip_prefix('(')?.strip_suffix(')')?;
-                    *LlvmTy::split_top(fields).get(usize::try_from(i).ok()?)?
-                }
-                _ => return None,
-            };
-            t = LlvmTy::nested_type(ctx, elem)?;
-        }
-        Some(t)
-    }
-
     /// 字符串内容里代表一个不合法 UTF-8 字节的字符
     pub(crate) fn is_raw_byte(c: char) -> bool {
         ('\u{10FF00}'..='\u{10FFFF}').contains(&c)
-    }
-
-    /// `#<dialect><word>` 里的 `word`；不是这个方言属性时为 `None`
-    pub(crate) fn dialect_word<'s>(ctx: &'s Context, a: Attr, dialect: &str) -> Option<&'s str> {
-        Body::of(ctx, a, dialect)?.strip_prefix('<')?.strip_suffix('>').map(str::trim)
-    }
-
-    /// 名为 `want` 的方言类型的尖括号正文（含尖括号）
-    pub(crate) fn type_body<'t>(ctx: &'t Context, ty: Ty, want: &str) -> Option<&'t str> {
-        Body::of_ty(ctx, ty, want).filter(|b| !b.is_empty())
     }
 
     /// 上游 `extractVectorElementType`
@@ -117,17 +41,12 @@ impl LlvmTy {
     }
 }
 
-/// `!llvm.<名字>` 类型的名字
-fn llvm_name(ctx: &Context, ty: Ty) -> Option<&str> {
-    Body::name_ty(ctx, ty)?.strip_prefix("llvm.")
-}
-
 /// `Token`（CommonTypeConstraints.td）：`!llvm.token` / builtin token
 pub struct Token;
 
 impl TypeConstraint for Token {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        *ctx.ty_data(ty) == TypeData::Token || llvm_name(ctx, ty) == Some("token")
+        *ctx.ty_data(ty) == TypeData::Token
     }
 
     fn summary() -> String {
@@ -140,7 +59,7 @@ pub struct LLVM_MetadataType;
 
 impl TypeConstraint for LLVM_MetadataType {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        llvm_name(ctx, ty) == Some("metadata")
+        LlvmMetadata::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -163,13 +82,7 @@ impl TypeConstraint for LLVM_AnyNonAggregate {
 
 /// `!llvm.ptr` 的地址空间；不是指针为 `None`
 fn ptr_space(ctx: &Context, ty: Ty) -> Option<u32> {
-    crate::dialects::llvm::LlvmPtr::of(ty, ctx).map(|p| p.space)
-}
-
-/// `!llvm.target<"name", ..>` 的名字
-fn target_ext_name(ctx: &Context, ty: Ty) -> Option<&str> {
-    let b = LlvmTy::type_body(ctx, ty, "llvm.target")?;
-    b.trim_start().trim_start_matches('<').trim_start().strip_prefix('"')?.split('"').next()
+    LlvmPtr::of(ty, ctx).map(|p| p.space)
 }
 
 /// `LLVM_LoadableType`（上游 `isLoadableType`）：有大小的 LLVM 类型——不是 void、函数、不透明结构体
@@ -177,14 +90,17 @@ pub struct LLVM_LoadableType;
 
 impl TypeConstraint for LLVM_LoadableType {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        let valid = LLVM_Type::holds(ctx, ty);
-        if !valid || matches!(llvm_name(ctx, ty), Some("void" | "func" | "label" | "metadata")) || *ctx.ty_data(ty) == TypeData::Token || llvm_name(ctx, ty) == Some("token") {
+        if !LLVM_Type::holds(ctx, ty) || *ctx.ty_data(ty) == TypeData::Token {
             return false;
         }
-        let opaque = llvm_name(ctx, ty) == Some("struct") && LlvmTy::type_body(ctx, ty, "llvm.struct").is_some_and(|b| b.contains("opaque"));
+        if let Some(s) = LlvmStruct::of(ty, ctx) {
+            return !s.opaque;
+        }
         // target 扩展类型只有支持访存的（`supportsMemOps`：spirv.*、aarch64.svcount）才可读写
-        let target_no_mem = llvm_name(ctx, ty) == Some("target") && !target_ext_name(ctx, ty).is_some_and(|n| n.starts_with("spirv.") || n == "aarch64.svcount");
-        !opaque && !target_no_mem
+        if let Some(t) = LlvmTarget::of(ty, ctx) {
+            return t.name.starts_with("spirv.") || t.name == "aarch64.svcount";
+        }
+        LlvmVoid::of(ty, ctx).is_none() && LlvmFunc::of(ty, ctx).is_none() && LlvmLabel::of(ty, ctx).is_none() && LlvmMetadata::of(ty, ctx).is_none()
     }
 
     fn summary() -> String {
@@ -252,7 +168,7 @@ pub struct Sincos;
 impl Constraint<(Ty, Ty)> for Sincos {
     fn check(ctx: &Context, (val, res): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let t = val;
-        let fields = (Body::name_ty(ctx, res) == Some("llvm.struct")).then_some(()).and_then(|()| Some([LlvmTy::element_type(ctx, res, &[0])?, LlvmTy::element_type(ctx, res, &[1])?]));
+        let fields = LlvmStruct::of(res, ctx).and_then(|_| Some([LlvmTy::element_type(ctx, res, &[0])?, LlvmTy::element_type(ctx, res, &[1])?]));
         let two = LlvmTy::element_type(ctx, res, &[2]).is_none();
         match fields {
             Some([a, b]) if two && a == t && b == t => Ok(()),
@@ -360,7 +276,7 @@ impl Constraint<(Ty, &Attr, Ty)> for ExtractValue {
         let c = container;
         let mut t = c;
         for idx in Const::ints_of(ctx, *position).unwrap_or_default() {
-            let aggregate = matches!(Body::name_ty(ctx, t), Some("llvm.array" | "llvm.struct"));
+            let aggregate = LLVM_AnyAggregate::holds(ctx, t);
             t = match LlvmTy::element_type(ctx, t, &[idx]) {
                 Some(x) => x,
                 None if aggregate => return Err(format!("position out of bounds: {idx}").into()),
@@ -391,14 +307,14 @@ impl Constraint<(&[Ty], &Attr, &Attr, &Option<Attr>)> for Gep {
         let AttrData::Type(elem) = ctx.attr_data(*elem) else { return Ok(()) };
         let mut t = *elem;
         for (pos, &k) in raw.iter().enumerate().skip(1) {
-            t = match Body::name_ty(ctx, t) {
-                Some("llvm.struct") => {
+            t = match ctx.ty_data(t) {
+                _ if LlvmStruct::of(t, ctx).is_some() => {
                     if k == DYNAMIC_INDEX {
                         return Err(format!("expected index {pos} indexing a struct to be constant").into());
                     }
                     LlvmTy::element_type(ctx, t, &[k]).ok_or_else(|| format!("index {pos} indexing a struct is out of bounds"))?
                 }
-                Some("llvm.array") => LlvmTy::element_type(ctx, t, &[0]).ok_or_else(|| format!("type '{}' cannot be indexed (index #{pos})", Printer::type_text(ctx, t)))?,
+                _ if LlvmArray::of(t, ctx).is_some() => LlvmTy::element_type(ctx, t, &[0]).ok_or_else(|| format!("type '{}' cannot be indexed (index #{pos})", Printer::type_text(ctx, t)))?,
                 _ => match LlvmTy::vector_of(ctx, t) {
                     Some((_, e)) => e,
                     None => return Err(format!("type '{}' cannot be indexed (index #{pos})", Printer::type_text(ctx, t)).into()),
@@ -430,7 +346,7 @@ impl Constraint<(&Attr, &Option<Attr>)> for OperandBundles {
 fn xtors(ctx: &Context, what: &str, fns: Attr, priorities: Attr, data: Attr) -> Result<(), crate::VerifyMsg> {
     let items = |a: Attr| Body::array(ctx, a).map_or(0, <[Attr]>::len);
     if let Some(xs) = Body::array(ctx, data) {
-        if !xs.iter().all(|&v| matches!(ctx.attr_data(v), AttrData::SymbolRef(p) if p.len() == 1) || Body::of(ctx, v, "llvm.zero").is_some()) {
+        if !xs.iter().all(|&v| matches!(ctx.attr_data(v), AttrData::SymbolRef(p) if p.len() == 1) || ZeroAttr::of(v, ctx).is_some()) {
             return Err(VerifyMsg::plain("data element must be symbol or #llvm.zero"));
         }
     }
@@ -462,49 +378,15 @@ impl Constraint<(&Attr, &Attr, &Attr)> for GlobalDtors {
 /// `llvm.mlir.ifunc`：只支持部分链接方式
 pub struct IFuncLinkage;
 
-impl Constraint<(&Attr,)> for IFuncLinkage {
-    fn check(ctx: &Context, (linkage,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
-        let l = LlvmTy::dialect_word(ctx, *linkage, "llvm.linkage").unwrap_or("external");
-        if matches!(l, "external" | "internal" | "private" | "weak" | "weak_odr" | "linkonce" | "linkonce_odr") {
+impl Constraint<(&Linkage,)> for IFuncLinkage {
+    fn check(_: &Context, (linkage,): (&Linkage,)) -> Result<(), crate::VerifyMsg> {
+        use crate::Linkage::{External, Internal, Linkonce, LinkonceOdr, Private, Weak, WeakOdr};
+        let l = linkage.word();
+        if matches!(linkage, External | Internal | Private | Weak | WeakOdr | Linkonce | LinkonceOdr) {
             Ok(())
         } else {
             Err(format!("'{l}' linkage not supported in ifuncs, available options: private, internal, linkonce, weak, linkonce_odr, weak_odr, or external linkage").into())
         }
-    }
-}
-
-/// 方言属性 `#<name><..>` 才是该种属性（上游在属性转换时就拒绝，报错同上游的后半句）
-fn prop_kind(ctx: &Context, field: &str, a: Attr, name: &str) -> Result<(), crate::VerifyMsg> {
-    if Body::name(ctx, a) == Some(name) {
-        return Ok(());
-    }
-    Err(format!("Invalid attribute `{field}` in property conversion: {}", Printer::attr_text(ctx, a)).into())
-}
-
-/// `llvm.blocktag` 的 `tag` 是 `#llvm.blocktag<..>`
-pub struct BlockTag;
-
-impl Constraint<(&Attr,)> for BlockTag {
-    fn check(ctx: &Context, (a,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
-        prop_kind(ctx, "tag", *a, "llvm.blocktag")
-    }
-}
-
-/// `llvm.intr.dbg.label` 的 `label` 是 `#llvm.di_label<..>`
-pub struct DbgLabel;
-
-impl Constraint<(&Attr,)> for DbgLabel {
-    fn check(ctx: &Context, (a,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
-        prop_kind(ctx, "label", *a, "llvm.di_label")
-    }
-}
-
-/// `llvm.intr.experimental.noalias.scope.decl` 的 `scope` 是 `#llvm.alias_scope<..>`
-pub struct NoAliasScopeDecl;
-
-impl Constraint<(&Attr,)> for NoAliasScopeDecl {
-    fn check(ctx: &Context, (a,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
-        prop_kind(ctx, "scope", *a, "llvm.alias_scope")
     }
 }
 
@@ -514,27 +396,22 @@ pub struct Constant;
 impl Constraint<(&Attr, Ty)> for Constant {
     fn check(ctx: &Context, (value, ty): (&Attr, Ty)) -> Result<(), crate::VerifyMsg> {
         let value = ctx.attr_data(*value);
-        let name = Body::name_ty(ctx, ty);
+        let (array, strukt) = (LlvmArray::of(ty, ctx), LlvmStruct::of(ty, ctx));
         if let AttrData::Str { text, .. } = value {
             let text = ctx.sym_str(*text);
             // 含不合法 UTF-8 字节的不核对长度
             let n = if text.contains(LlvmTy::is_raw_byte) { 0 } else { text.len() };
-            let arr = name == Some("llvm.array");
-            let ok = arr && LlvmTy::element_type(ctx, ty, &[0]).is_some_and(|e| e == Ty::I8) && LlvmTy::element_type(ctx, ty, &[i64::try_from(n).unwrap_or(i64::MAX).saturating_sub(1).max(0)]).is_some() && (n == 0 || LlvmTy::element_type(ctx, ty, &[i64::try_from(n).unwrap_or(0)]).is_none());
+            let ok = array.is_some_and(|a| a.elem == Ty::I8 && a.len == n as u64);
             return if ok { Ok(()) } else { Err(format!("expected array type of {n} i8 elements for the string constant").into()) };
         }
-        match name {
-            Some("llvm.struct") => {
+        if let Some(s) = strukt {
                 let AttrData::Array(xs) = value else { return Err(String::from("expected array attribute for struct type").into()) };
-                let mut count = 0usize;
-                while LlvmTy::element_type(ctx, ty, &[i64::try_from(count).unwrap_or(i64::MAX)]).is_some() {
-                    count += 1;
-                }
+                let fields = s.fields.unwrap_or_default();
+                let count = fields.len();
                 if xs.len() != count {
                     return Err(format!("expected array attribute of size {count}").into());
                 }
-                for (i, &a) in xs.iter().enumerate() {
-                    let et = LlvmTy::element_type(ctx, ty, &[i64::try_from(i).unwrap_or(0)]).unwrap_or(Ty::NONE);
+                for (i, (&a, &et)) in xs.iter().zip(&fields).enumerate() {
                     if !matches!(ctx.ty_data(et), TypeData::Integer { .. } | TypeData::Index | TypeData::Float(_)) {
                         return Err(String::from("expected struct element types to be floating point type or integer type").into());
                     }
@@ -546,19 +423,20 @@ impl Constraint<(&Attr, Ty)> for Constant {
                         return Err(format!("struct element at index {i} is of wrong type").into());
                     }
                 }
-                Ok(())
-            }
-            Some("llvm.target") => Err(String::from("does not support target extension type.").into()),
-            _ => match value {
-                AttrData::Builtin { name: n, body, ty: Some(at) } if matches!(ctx.sym_str(*n), "dense" | "sparse" | "dense_resource") => elements_constant(ctx, ctx.sym_str(*n), ctx.sym_str(*body), *at, ty, name),
+                return Ok(());
+        }
+        if LlvmTarget::of(ty, ctx).is_some() {
+            return Err(String::from("does not support target extension type.").into());
+        }
+        match value {
+                AttrData::Builtin { name: n, body, ty: Some(at) } if matches!(ctx.sym_str(*n), "dense" | "sparse" | "dense_resource") => elements_constant(ctx, ctx.sym_str(*n), ctx.sym_str(*body), *at, ty),
                 AttrData::Int { .. } | AttrData::WideInt { .. } | AttrData::Float { .. } | AttrData::Bool(_) => match value.own_type().and_then(|t| ctx.ty_data(t).float()) {
                     Some(k) => float_semantics(ctx, k, ty),
                     None if !matches!(value, AttrData::Float { .. }) && !matches!(ctx.ty_data(ty), TypeData::Integer { .. }) => Err(String::from("expected integer type").into()),
                     None => Ok(()),
                 },
-                AttrData::Array(_) if name != Some("llvm.array") => Err(String::from("expected array or struct type for array attribute").into()),
+                AttrData::Array(_) if array.is_none() => Err(String::from("expected array or struct type for array attribute").into()),
                 _ => Ok(()),
-            },
         }
     }
 }
@@ -574,13 +452,13 @@ fn float_semantics(ctx: &Context, k: FloatKind, ty: Ty) -> Result<(), crate::Ver
 
 /// `llvm.mlir.constant` 的 ElementsAttr（dense / sparse / dense_resource）分支：可伸缩 vector 只收 splat；
 /// 其余须是 vector 或 `!llvm.array`，元素个数相同，元素类型搭配同标量
-fn elements_constant(ctx: &Context, kind: &str, body: &str, at: Ty, ty: Ty, ext: Option<&str>) -> Result<(), crate::VerifyMsg> {
+fn elements_constant(ctx: &Context, kind: &str, body: &str, at: Ty, ty: Ty) -> Result<(), crate::VerifyMsg> {
     if Shaped::of(ty, ctx).and_then(|s| s.shape).is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_)))) {
         let splat = kind == "dense" && !body.trim_start().starts_with('[');
         return if splat { Ok(()) } else { Err(String::from("scalable vector type requires a splat attribute").into()) };
     }
     let is_vector = Shaped::of(ty, ctx).is_some_and(|s| s.kind == mlircontext::ShapedKind::Vector);
-    if !is_vector && ext != Some("llvm.array") {
+    if !is_vector && LlvmArray::of(ty, ctx).is_none() {
         return Err(String::from("expected vector or array type").into());
     }
     // 结果的元素个数与元素类型：vector 直接取；!llvm.array 逐层取第 0 个元素（嵌套数组个数相乘）
@@ -588,13 +466,9 @@ fn elements_constant(ctx: &Context, kind: &str, body: &str, at: Ty, ty: Ty, ext:
         (Shaped::count_of(ty, ctx), Shaped::elem_of(ty, ctx))
     } else {
         let (mut n, mut t) = (Some(1usize), ty);
-        while Body::name_ty(ctx, t) == Some("llvm.array") {
-            let mut k = 0usize;
-            while LlvmTy::element_type(ctx, t, &[i64::try_from(k).unwrap_or(i64::MAX)]).is_some() {
-                k += 1;
-            }
-            n = n.and_then(|n| n.checked_mul(k));
-            t = LlvmTy::element_type(ctx, t, &[0]).unwrap_or(Ty::NONE);
+        while let Some(a) = LlvmArray::of(t, ctx) {
+            n = n.and_then(|n| n.checked_mul(usize::try_from(a.len).ok()?));
+            t = a.elem;
         }
         (n, t)
     };
@@ -615,7 +489,7 @@ pub struct Zero;
 
 impl Constraint<(Ty,)> for Zero {
     fn check(ctx: &Context, (res,): (Ty,)) -> Result<(), crate::VerifyMsg> {
-        let Some(name) = target_ext_name(ctx, res) else { return Ok(()) };
-        if name.starts_with("spirv.") { Ok(()) } else { Err(String::from("target extension type does not support zero-initializer").into()) }
+        let Some(t) = LlvmTarget::of(res, ctx) else { return Ok(()) };
+        if t.name.starts_with("spirv.") { Ok(()) } else { Err(String::from("target extension type does not support zero-initializer").into()) }
     }
 }

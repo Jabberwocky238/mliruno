@@ -1,6 +1,5 @@
+use crate::dialects::arith::FastMathFlags;
 use super::*;
-
-use mlircontext::Attr;
 
 #[mlir::op(
     "math.tanh",
@@ -9,7 +8,7 @@ use mlircontext::Attr;
 )]
 pub struct TanhOp {
     pub operand: ValueId,
-    #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath: Option<FastMathFlags>,
     pub result: Ty,
 }

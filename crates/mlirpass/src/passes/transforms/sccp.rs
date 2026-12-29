@@ -9,8 +9,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, Context, IdMap, OpId, Traits, Type, ValueId};
-use mlirformat::{At, Dialects, SsaCfg};
+use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, OpId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::Dialects;
 
 use crate::analysis::{ConstProp, Lat};
 use crate::behaviors::MemEffects;
@@ -52,7 +53,7 @@ impl Pass for Sccp {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let lat = {
             let mut s = ConstProp::new(ctx, &self.behaviors, ssa);
@@ -72,13 +73,13 @@ struct Rewrite<'s, 'a> {
     root: OpId,
     lat: IdMap<ValueId, Lat>,
     /// 插入块 → 做过的常量（方言, 值, 类型, 结果）
-    made: IdMap<BlockId, Vec<(String, Attribute<'static>, Type<'a>, ValueId)>>,
+    made: IdMap<BlockId, Vec<(String, Attr, Ty, ValueId)>>,
 }
 
 impl<'s, 'a> Rewrite<'s, 'a> {
-    fn run(&mut self, ssa: &mut SsaCfg<'a>, root: OpId) {
+    fn run(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
         let mut work: Vec<BlockId> = Vec::new();
-        let push = |ssa: &SsaCfg<'a>, o: OpId, work: &mut Vec<BlockId>| {
+        let push = |ssa: &StaticSingleAssignment<'_>, o: OpId, work: &mut Vec<BlockId>| {
             for &r in ssa.op(o).regions() {
                 work.extend(ssa.region(r).blocks().iter().rev());
             }
@@ -108,7 +109,7 @@ impl<'s, 'a> Rewrite<'s, 'a> {
     }
 
     /// 块 `b` 外面最近的隔离 op（或 pass 所在的 op）第一个 region 的入口块
-    fn insertion_block(&self, ssa: &SsaCfg<'_>, mut b: BlockId) -> Option<BlockId> {
+    fn insertion_block(&self, ssa: &StaticSingleAssignment<'_>, mut b: BlockId) -> Option<BlockId> {
         loop {
             let op = ssa.region(ssa.block(b).parent()?).parent()?;
             if op == self.root || self.ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
@@ -119,10 +120,10 @@ impl<'s, 'a> Rewrite<'s, 'a> {
     }
 
     /// 把常量值 `v` 换成物化出的常量（`at`：`v` 所在的块，用来找插入块）；换了返回 `true`
-    fn replace(&mut self, ssa: &mut SsaCfg<'a>, v: ValueId, at: BlockId) -> bool {
+    fn replace(&mut self, ssa: &mut StaticSingleAssignment<'_>, v: ValueId, at: BlockId) -> bool {
         let Some(Lat::Const(a, dialect)) = self.lat.get(&v) else { return false };
         let Some(ib) = self.insertion_block(ssa, at) else { return false };
-        let ty_id = ssa.value(v).ty_id();
+        let ty_id = ssa.value(v).ty();
         let ty = ssa.value(v).ty().clone();
         let made = self.made.entry(ib).or_default();
         let c = match made.iter().find(|m| m.0 == *dialect && m.1 == *a && m.2 == ty) {

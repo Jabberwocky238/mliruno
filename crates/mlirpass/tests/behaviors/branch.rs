@@ -1,7 +1,7 @@
 //! 行为"分支"（Branch）：经 sccp 检验——认得后继操作数才能把块参数算成常量，认得条件才能剪掉不走的边。
 //! 每个用例一个检验点。
 
-use mlircontext::{Attribute, ValueId};
+use mlircontext::{Attr, AttrData, ValueId};
 use mlirpass::{Branch, Sccp};
 
 use crate::run;
@@ -25,9 +25,9 @@ impl<'a> Branch<'a> for CondBr {
         Some(self.condition)
     }
 
-    fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         match konst(self.condition)? {
-            Attribute::Bool(b) => Some(usize::from(!b)),
+            AttrData::Bool(b) => Some(usize::from(!b)),
             a => Some(usize::from(a.as_i64()? == 0)),
         }
     }

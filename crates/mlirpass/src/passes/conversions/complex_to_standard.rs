@@ -9,10 +9,11 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, FloatKind, OpId, Sym, Ty, TypeData, ValueId};
+use mlirformat::{ApFloat, ApInt, Const, Scalar};
 use mlirformat::dialects::arith::{self, CmpFPredicate};
 use mlirformat::dialects::{complex, math};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::{ComplexRange, Lowering};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -44,7 +45,7 @@ impl Pass for ComplexToStandard {
         "convert-complex-to-standard"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }
@@ -60,16 +61,16 @@ const FAST: u8 = 0x7f;
 
 /// 快速数学标志（`None` 即 `<none>`）
 #[derive(Clone, Default)]
-struct Fm(Option<Attribute<'static>>);
+struct Fm(Option<Attr>);
 
 impl Fm {
-    fn of(a: &Option<Attribute<'_>>) -> Self {
+    fn of(a: &Option<Attr>) -> Self {
         let f = Fm(a.clone().map(IntoStatic::into_static));
         if f.bits() == 0 { Fm(None) } else { f }
     }
 
     fn body(&self) -> Option<&str> {
-        let Some(Attribute::Extended { ext, .. }) = &self.0 else { return None };
+        let Some(AttrData::Extended { ext, .. }) = &self.0 else { return None };
         ext.body.as_deref()
     }
 
@@ -88,14 +89,14 @@ impl Fm {
     /// 去掉 `nnan`、`ninf`（下面的算法要靠 NaN 与无穷才对）
     fn without_nan_inf(&self) -> Self {
         let bits = self.bits() & !(NNAN | NINF);
-        let Some(Attribute::Extended { ext, ty }) = &self.0 else { return Fm(None) };
+        let Some(AttrData::Extended { ext, ty }) = &self.0 else { return Fm(None) };
         if bits == 0 {
             return Fm(None);
         }
         let words: Vec<&str> = if bits == FAST { alloc::vec!["fast"] } else { FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect() };
         let mut ext = ext.clone();
         ext.body = Some(Str::from(alloc::format!("<{}>", words.join(","))));
-        Fm(Some(Attribute::Extended { ext, ty: ty.clone() }))
+        Fm(Some(AttrData::Extended { ext, ty: ty.clone() }))
     }
 }
 
@@ -105,32 +106,32 @@ impl Fm {
 struct Emit<'r, 's, 'a> {
     rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
-    ety: Type<'static>,
+    ety: Ty,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// `ty` 是复数类型（取它的元素类型）
-    fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId, ty: &Type<'_>) -> Option<Self> {
-        let Type::Complex(e) = ty else { return None };
+    fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId, ty: Ty) -> Option<Self> {
+        let TypeData::Complex(e) = ty else { return None };
         let ety = (**e).clone().into_static();
-        matches!(ety, Type::Float(_)).then_some(Self { rw, at, ety })
+        matches!(ety, TypeData::Float(_)).then_some(Self { rw, at, ety })
     }
 
     fn kind(&self) -> FloatKind {
-        let Type::Float(k) = self.ety else { unreachable!("复数的元素类型是浮点") };
+        let TypeData::Float(k) = self.ety else { unreachable!("复数的元素类型是浮点") };
         k
     }
 
-    fn ty(&self, v: ValueId) -> Type<'static> {
+    fn ty(&self, v: ValueId) -> Ty {
         self.rw.ssa().value(v).ty().clone().into_static()
     }
 
     /// 驻留类型（complex op 的结果字段存句柄）
-    fn h(&self, t: &Type<'_>) -> Ty {
-        self.rw.ssa().interners().legacy_ty(t)
+    fn h(&self, t: Ty) -> Ty {
+        self.rw.ssa().cfg().interners().legacy_ty(t)
     }
 
-    fn v<T: mlircontext::Op<'a>>(&mut self, t: &T) -> ValueId {
+    fn v<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         self.rw.create_value(t, self.at)
     }
 
@@ -139,7 +140,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         true
     }
 
-    fn done_create(mut self, ty: &Type<'static>, re: ValueId, im: ValueId) -> bool {
+    fn done_create(mut self, ty: Ty, re: ValueId, im: ValueId) -> bool {
         let c = self.create(ty, re, im);
         self.done(c)
     }
@@ -154,14 +155,14 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.v(&complex::ImOp { complex: c, imaginary, ..Default::default() })
     }
 
-    fn create(&mut self, ty: &Type<'static>, real: ValueId, imaginary: ValueId) -> ValueId {
+    fn create(&mut self, ty: Ty, real: ValueId, imaginary: ValueId) -> ValueId {
         let complex = self.h(ty);
         self.v(&complex::CreateOp { real, imaginary, complex, ..Default::default() })
     }
 
     fn cst_ap(&mut self, x: ApFloat) -> ValueId {
         let ty = self.ety.clone();
-        self.v(&arith::Constant { value: Attribute::from(Const::scalar(Scalar::Float(x), ty.clone())), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
+        self.v(&arith::Constant { value: Attribute::from(Const::scalar(Scalar::Float(x), ty.clone())), result: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
     }
 
     fn cst(&mut self, x: f64) -> ValueId {
@@ -175,107 +176,107 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     fn true_i1(&mut self) -> ValueId {
-        self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(1, 1), Type::I1)), result: Ty::I1, ..Default::default() })
+        self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(1, 1), Ty::I1)), result: Ty::I1, ..Default::default() })
     }
 
     fn addf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AddF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::AddF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn subf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::SubF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::SubF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn mulf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MulF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::MulF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn divf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::DivF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::DivF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn negf(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&arith::NegF { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::NegF { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn maxf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MaximumF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::MaximumF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn minf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MinimumF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::MinimumF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn fma(&mut self, a: ValueId, b: ValueId, c: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(a);
-        self.v(&math::FmaOp { a, b, c, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::FmaOp { a, b, c, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn absf(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::AbsF { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::AbsF { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn exp(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::ExpOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::ExpOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn expm1(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::ExpM1Op { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::ExpM1Op { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn log(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::LogOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::LogOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn log1p(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::Log1pOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::Log1pOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn sqrt(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::SqrtOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::SqrtOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn rsqrt(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::RsqrtOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::RsqrtOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn sin(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::SinOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::SinOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn cos(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::CosOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::CosOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn atan2(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::Atan2Op { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::Atan2Op { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn powf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::PowFOp { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::PowFOp { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn copysign(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::CopySignOp { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::CopySignOp { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn cmpf(&mut self, predicate: CmpFPredicate, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
@@ -296,7 +297,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        self.v(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     // complex 的 op（之后接着转换）
@@ -306,12 +307,12 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.v(&complex::AbsOp { complex: c, fastmath: fm.0.clone(), result, ..Default::default() })
     }
 
-    fn c_mul(&mut self, ty: &Type<'static>, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
+    fn c_mul(&mut self, ty: Ty, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.h(ty);
         self.v(&complex::MulOp { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
     }
 
-    fn c_add(&mut self, ty: &Type<'static>, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
+    fn c_add(&mut self, ty: Ty, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.h(ty);
         self.v(&complex::AddOp { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
     }
@@ -378,7 +379,7 @@ impl<'a> Rule<'a> for Atan2 {
     type Root = complex::Atan2Op;
 
     fn rewrite(&self, r: &complex::Atan2Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().interners().legacy_type(r.result).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let (lhs, rhs) = (r.lhs, r.rhs);
@@ -440,7 +441,7 @@ impl<'a> Rule<'a> for NotEqual {
 }
 
 /// `add` / `sub`：实部、虚部各算
-fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastmath: &Option<Attribute<'_>>, add: bool) -> bool {
+fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastmath: &Option<Attr>, add: bool) -> bool {
     let ty = rw.ty_of(lhs);
     let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let fm = Fm::of(fastmath);
@@ -474,7 +475,7 @@ impl<'a> Rule<'a> for Sub {
 }
 
 /// `sin` / `cos`：`t = exp(y)`，用 `0.5·t`、`0.5/t`、`sin x`、`cos x` 组合
-fn trigonometric(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: &Option<Attribute<'_>>, is_cos: bool) -> bool {
+fn trigonometric(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: &Option<Attr>, is_cos: bool) -> bool {
     let ty = rw.ty_of(c);
     let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let fm = Fm::of(fastmath);
@@ -703,7 +704,7 @@ impl<'a> Rule<'a> for Expm1 {
     type Root = complex::Expm1Op;
 
     fn rewrite(&self, r: &complex::Expm1Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().interners().legacy_type(r.result).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let real = e.re(r.complex);
@@ -879,7 +880,7 @@ impl<'a> Rule<'a> for Sqrt {
     type Root = complex::SqrtOp;
 
     fn rewrite(&self, r: &complex::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().interners().legacy_type(r.result).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let none = Fm::default();
@@ -949,7 +950,7 @@ impl<'a> Rule<'a> for Sign {
 }
 
 /// `tanh`；`tan(x + yi) = -i·tanh(-y + xi)`
-fn tan_tanh(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: &Option<Attribute<'_>>, is_tan: bool) -> bool {
+fn tan_tanh(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: &Option<Attr>, is_tan: bool) -> bool {
     let ty = rw.ty_of(c);
     let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let fm = Fm::of(fastmath);
@@ -1023,7 +1024,7 @@ impl<'a> Rule<'a> for Tanh {
 }
 
 /// `(a + bi)^(c + di) = |z|^c · exp(-d·arg z) · (cos q + i·sin q)`，`q = c·arg z + d·ln|z|`；特殊情形照 Kahan
-fn pow(e: &mut Emit<'_, '_, '_>, ty: &Type<'static>, lhs: ValueId, c: ValueId, d: ValueId, fm: &Fm) -> ValueId {
+fn pow(e: &mut Emit<'_, '_, '_>, ty: Ty, lhs: ValueId, c: ValueId, d: ValueId, fm: &Fm) -> ValueId {
     let a = e.re(lhs);
     let b = e.im(lhs);
     let abs = e.c_abs(lhs, fm);
@@ -1103,10 +1104,10 @@ impl<'a> Rule<'a> for Powi {
     type Root = complex::PowiOp;
 
     fn rewrite(&self, r: &complex::PowiOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().interners().legacy_type(r.result).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let out = e.ety.clone();
-        let exponent = e.v(&arith::SIToFP { input: r.rhs, out: e.rw.ssa().interners().legacy_ty(&out), ..Default::default() });
+        let exponent = e.v(&arith::SIToFP { input: r.rhs, out: e.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() });
         let zero = e.cst(0.0);
         let complex_exponent = e.create(&ty, exponent, zero);
         let res_ty = e.h(&ty);

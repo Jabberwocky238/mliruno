@@ -15,10 +15,10 @@ pub struct ConvertF32x2ToBF16x2Op {
     pub src_lo: ValueId,
     #[dtype(is = i32)]
     pub random_bits: Option<ValueId>,
-    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rnd: Option<Attr>,
-    #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attr>,
+    #[attr(default = "none")]
+    pub rnd: Option<FPRoundingMode>,
+    #[attr(default = "none")]
+    pub sat: Option<SaturationMode>,
     #[attr(default = "false")]
     pub relu: Option<Attr>,
     pub dst: Ty,

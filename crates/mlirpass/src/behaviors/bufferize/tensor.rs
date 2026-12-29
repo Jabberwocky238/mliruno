@@ -3,7 +3,8 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, ShapedType, TensorType, Ty, Type, ValueId};
+use mlircontext::{Dim, OpId, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, memref, tensor};
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, ViewTypes};
@@ -101,7 +102,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let memref = b.buffer(self.tensor)?;
-        b.replace_with(op, &memref::LoadOp { memref, indices: self.indices.clone(), result: b.ssa().interners().legacy_ty(&b.ssa().interners().legacy_type(self.result)), ..Default::default() });
+        b.replace_with(op, &memref::LoadOp { memref, indices: self.indices.clone(), result: b.ssa().cfg().interners().legacy_ty(&b.ssa().cfg().interners().legacy_type(self.result)), ..Default::default() });
         Ok(())
     }
 }
@@ -126,13 +127,13 @@ impl<'a> Bufferize<'a> for tensor::FromElementsOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
-        let shape: Vec<i64> = match TensorType::try_from(b.ssa().interners().legacy_type(self.result)).ok().and_then(|t| t.shape()) {
+        let shape: Vec<i64> = match Shaped::tensor(b.ssa().cfg().interners().legacy_type(self.result)).ok().and_then(|t| t.shape()) {
             Some(d) => d.iter().map(|x| if let Dim::Static(n) = x { *n } else { 0 }).collect(),
             None => return Err(BufferizeError::from("")),
         };
         let t = b.allocate_tensor(r, false, op)?;
         let ty = b.buffer_type(t)?;
-        let buffer_ty = b.rw().ssa().interners().legacy_ty(&ty);
+        let buffer_ty = b.rw().ssa().cfg().interners().legacy_ty(&ty);
         let buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
         if self.elements.is_empty() {
             b.replace(op, &[buffer]);
@@ -209,12 +210,12 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
         let t = b.allocate_tensor(r, false, op)?;
-        let shape = b.ssa().interners().legacy_type(self.result).dims().ok_or_else(|| BufferizeError::from(""))?;
-        let elem = b.ssa().interners().legacy_type(self.result).element_type().clone();
+        let shape = b.ssa().cfg().interners().legacy_type(self.result).dims().ok_or_else(|| BufferizeError::from(""))?;
+        let elem = b.ssa().cfg().interners().legacy_type(self.result).element_type().clone();
         // 恒等布局、无内存空间（上游：有内存空间的未实现）
-        let Type::Shaped(ts) = Type::tensor(&shape, elem) else { return Err(BufferizeError::from("")) };
-        let memref_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*ts }));
-        let buffer_ty = b.rw().ssa().interners().legacy_ty(&memref_ty);
+        let TypeData::Shaped(ts) = Type::tensor(&shape, elem) else { return Err(BufferizeError::from("")) };
+        let memref_ty = TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*ts }));
+        let buffer_ty = b.rw().ssa().cfg().interners().legacy_ty(&memref_ty);
         let dst = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
         let dim = self.dim.as_i64().ok_or_else(|| BufferizeError::from(""))? as usize;
         let rank = shape.len();
@@ -222,7 +223,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
         for (i, &d) in shape.iter().enumerate() {
             sizes.push(mixed_size(b, dst, i, d, op));
         }
-        let sum = mlircontext::AffineMap { dims: 0, syms: 2, results: alloc::vec![mlircontext::AffineExpr::Sym(0).add(mlircontext::AffineExpr::Sym(1))] };
+        let sum = mlirformat::AffineMap { dims: 0, syms: 2, results: alloc::vec![mlirformat::AffineExpr::Sym(0).add(mlirformat::AffineExpr::Sym(1))] };
         let mut offset = Ofr::C(0);
         for &input in &self.inputs {
             let src = b.buffer(input)?;
@@ -237,7 +238,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
             let (offs, static_offsets) = Ofr::split(&offsets);
             let (szs, static_sizes) = Ofr::split(&sizes);
             let (strs, static_strides) = Ofr::split(&strides);
-            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result: b.ssa().interners().legacy_ty(&result), ..Default::default() };
+            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result: b.ssa().cfg().interners().legacy_ty(&result), ..Default::default() };
             let view = b.rw().create_value(&v, op);
             b.memcpy(src, view, op);
             offset = ComposedApply::new(b.rw(), op).apply(&sum, &[offset, size]);

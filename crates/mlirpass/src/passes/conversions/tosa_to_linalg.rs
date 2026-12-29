@@ -12,9 +12,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, Dim, Extended, OpId, Scalar, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Sym, Ty, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApFloat, ApInt, Scalar};
 use mlirformat::dialects::{arith, linalg, tensor, tosa};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Lowering;
 use super::tosa_to_tensor::{const_shape, dim, groups_attr};
@@ -45,7 +46,7 @@ impl Pass for TosaToLinalg {
         "tosa-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }
@@ -55,22 +56,22 @@ const DYNAMIC: i64 = Dim::DYNAMIC;
 // ---------------------------------------------------------------- 辅助
 
 /// `#linalg.iterator_type<parallel>` × n
-fn parallel(n: usize) -> Attribute<'static> {
-    let one = Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from("<parallel>")), params: Vec::new() }), ty: None };
-    Attribute::Array(vec![one; n])
+fn parallel(n: usize) -> Attr {
+    let one = AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from("<parallel>")), params: Vec::new() }), ty: None };
+    AttrData::Array(vec![one; n])
 }
 
 fn identity(n: u32) -> AffineMap {
     AffineMap { dims: n, syms: 0, results: (0..n).map(AffineExpr::Dim).collect() }
 }
 
-fn maps(ms: &[AffineMap]) -> Attribute<'static> {
-    Attribute::Array(ms.iter().map(Attribute::from).collect())
+fn maps(ms: &[AffineMap]) -> Attr {
+    AttrData::Array(ms.iter().map(Attribute::from).collect())
 }
 
 /// 只有批维（第 0 维）动态时取 `tensor.dim v, 0`（`checkHasDynamicBatchDims`）；其余维动态返回 `None`
-fn dynamic_batch(rw: &mut Rewriter<'_, '_>, values: &[ValueId], output: &Type<'static>, before: OpId) -> Option<Vec<ValueId>> {
-    let mut tys: Vec<Type<'static>> = values.iter().map(|&v| rw.ty_of(v).clone()).collect();
+fn dynamic_batch(rw: &mut Rewriter<'_, '_>, values: &[ValueId], output: Ty, before: OpId) -> Option<Vec<ValueId>> {
+    let mut tys: Vec<Ty> = values.iter().map(|&v| rw.ty_of(v).clone()).collect();
     tys.push(output.clone());
     let dyn_tys: Vec<Vec<i64>> = tys.iter().filter_map(|t| t.dims()).filter(|d| d.contains(&DYNAMIC)).collect();
     if dyn_tys.is_empty() {
@@ -90,101 +91,101 @@ struct Body<'r, 's, 'a> {
 
 impl<'a> Body<'_, '_, 'a> {
     fn i32(&mut self, v: i64) -> ValueId {
-        let ty = Type::int(32);
-        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(v), ty.clone()), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, self.at)
+        let ty = Ty::I32;
+        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(v), ty.clone()), result: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, self.at)
     }
 
     fn index(&mut self, v: i64) -> ValueId {
-        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(v), Type::Index), result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(v), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     /// 元素类型 `ty` 的常量 `v`（整数或浮点）
-    fn scalar(&mut self, ty: &Type<'static>, v: f64) -> Option<ValueId> {
+    fn scalar(&mut self, ty: Ty, v: f64) -> Option<ValueId> {
         let s = match ty {
-            Type::Float(k) => Scalar::Float(ApFloat::from_f64(*k, v)?),
-            Type::Integer { width, .. } => Scalar::Int(ApInt::new(*width, v as i128)),
+            TypeData::Float(k) => Scalar::Float(ApFloat::from_f64(*k, v)?),
+            TypeData::Integer { width, .. } => Scalar::Int(ApInt::new(*width, v as i128)),
             _ => return None,
         };
-        Some(self.rw.create_value(&arith::Constant { value: s.into_attr(ty.clone()), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, self.at))
+        Some(self.rw.create_value(&arith::Constant { value: s.into_attr(ty.clone()), result: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, self.at))
     }
 
     fn linalg_index(&mut self, d: i64) -> ValueId {
-        self.rw.create_value(&linalg::IndexOp { dim: Attribute::integer(i128::from(d), Type::int(64)), result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.create_value(&linalg::IndexOp { dim: Attribute::integer(i128::from(d), Ty::I64), result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
-    fn ty(&self, v: ValueId) -> Type<'static> {
+    fn ty(&self, v: ValueId) -> Ty {
         self.rw.ty_of(v).clone()
     }
 
     fn muli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MulI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MulI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::AddI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::SubI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::SubI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::ShLI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::ShLI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn floordivsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::FloorDivSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::FloorDivSI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn maxsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MaxSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MaxSI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn minsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MinSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MinSI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn mulf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MulF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MulF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn addf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::AddF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::AddF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn subf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::SubF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::SubF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn divf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::DivF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::DivF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
-    fn sitofp(&mut self, input: ValueId, out: &Type<'static>) -> ValueId {
-        self.rw.create_value(&arith::SIToFP { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+    fn sitofp(&mut self, input: ValueId, out: Ty) -> ValueId {
+        self.rw.create_value(&arith::SIToFP { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
-    fn uitofp(&mut self, input: ValueId, out: &Type<'static>) -> ValueId {
-        self.rw.create_value(&arith::UIToFP { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+    fn uitofp(&mut self, input: ValueId, out: Ty) -> ValueId {
+        self.rw.create_value(&arith::UIToFP { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
-    fn extsi(&mut self, input: ValueId, out: &Type<'static>) -> ValueId {
-        self.rw.create_value(&arith::ExtSI { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+    fn extsi(&mut self, input: ValueId, out: Ty) -> ValueId {
+        self.rw.create_value(&arith::ExtSI { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
-    fn index_cast(&mut self, input: ValueId, out: Type<'static>) -> ValueId {
-        self.rw.create_value(&arith::IndexCast { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
+    fn index_cast(&mut self, input: ValueId, out: Ty) -> ValueId {
+        self.rw.create_value(&arith::IndexCast { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
     fn cmpf_oge(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -197,12 +198,12 @@ impl<'a> Body<'_, '_, 'a> {
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        self.rw.create_value(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn extract(&mut self, t: ValueId, indices: Vec<ValueId>) -> ValueId {
         let result = self.ty(t).element_type().clone();
-        self.rw.create_value(&tensor::ExtractOp { tensor: t, indices, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
+        self.rw.create_value(&tensor::ExtractOp { tensor: t, indices, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     /// 夹到 `[min, max]`（`clampIntHelper`，有符号）
@@ -216,14 +217,14 @@ impl<'a> Body<'_, '_, 'a> {
 fn generic<'a>(
     rw: &mut Rewriter<'_, 'a>,
     g: linalg::Generic,
-    args: &[Type<'static>],
+    args: &[Ty],
     before: OpId,
     body: impl FnOnce(&mut Body<'_, '_, 'a>, &[ValueId]) -> Option<ValueId>,
 ) -> Option<ValueId> {
     let new = rw.create(&g, before);
     let region = rw.ssa().op(new).region(0);
     let block = rw.add_block(region);
-    let block_args: Vec<ValueId> = args.iter().map(|t| { let h_ty = rw.ssa().interners().legacy_ty(&t); rw.add_arg(block, h_ty) }).collect();
+    let block_args: Vec<ValueId> = args.iter().map(|t| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&t); rw.add_arg(block, h_ty) }).collect();
     let y = rw.create_at(&linalg::Yield { values: Vec::new(), ..Default::default() }, At::End(block));
     let v = body(&mut Body { rw, at: y }, &block_args)?;
     rw.update(y, &linalg::Yield { values: vec![v], ..Default::default() });
@@ -231,7 +232,7 @@ fn generic<'a>(
 }
 
 /// `tensor.expand_shape`；动态维的大小取源的同一组的 `tensor.dim`
-fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: &Type<'static>, before: OpId) -> ValueId {
+fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
     let shape = result.dims().unwrap_or_default();
     let mut output_shape = Vec::new();
     for (gi, g) in groups.iter().enumerate() {
@@ -241,22 +242,22 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result
             }
         }
     }
-    let e = tensor::ExpandShapeOp { src, output_shape, reassociation: groups_attr(groups), static_output_shape: Attribute::dense_i64(&shape), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() };
+    let e = tensor::ExpandShapeOp { src, output_shape, reassociation: groups_attr(groups), static_output_shape: Attribute::dense_i64(&shape), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() };
     rw.create_value(&e, before)
 }
 
-fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&tensor::CollapseShapeOp { src, reassociation: groups_attr(groups), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
+fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
+    rw.create_value(&tensor::CollapseShapeOp { src, reassociation: groups_attr(groups), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
-fn empty(rw: &mut Rewriter<'_, '_>, result: Type<'static>, dynamic_sizes: Vec<ValueId>, before: OpId) -> ValueId {
-    rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
+fn empty(rw: &mut Rewriter<'_, '_>, result: Ty, dynamic_sizes: Vec<ValueId>, before: OpId) -> ValueId {
+    rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 // ---------------------------------------------------------------- resize
 
 fn image_dims(rw: &Rewriter<'_, '_>, r: &tosa::ResizeOp) -> Option<(Vec<i64>, Vec<i64>)> {
-    let (i, o) = (rw.ty_of(r.input).dims()?, rw.ssa().interners().legacy_type(r.output).dims()?);
+    let (i, o) = (rw.ty_of(r.input).dims()?, rw.ssa().cfg().interners().legacy_type(r.output).dims()?);
     (i.len() == 4 && o.len() == 4).then_some((i, o))
 }
 
@@ -275,9 +276,9 @@ impl<'a> Rule<'a> for MaterializeResizeBroadcast {
         if (ih != 1 || oh == 1) && (iw != 1 || ow == 1) {
             return false;
         }
-        let elem = rw.ssa().interners().legacy_type(r.output).element_type().clone();
+        let elem = rw.ssa().cfg().interners().legacy_type(r.output).element_type().clone();
         let resize_shape = [batch, if ih == 1 { 1 } else { oh }, if iw == 1 { 1 } else { ow }, channels];
-        let output_ty = rw.ssa().interners().legacy_ty(&Type::tensor(&resize_shape, elem.clone()));
+        let output_ty = rw.ssa().cfg().interners().legacy_ty(&Type::tensor(&resize_shape, elem.clone()));
         let resize = rw.create_value(&tosa::ResizeOp { output: output_ty, ..r.clone() }, op);
         // 合掉单位维
         let mut groups: Vec<Vec<usize>> = vec![vec![0, 1]];
@@ -306,7 +307,7 @@ impl<'a> Rule<'a> for MaterializeResizeBroadcast {
         if i[3] == DYNAMIC {
             dyn_sizes.push(dim(rw, r.input, 3, op));
         }
-        let init = empty(rw, rw.ssa().interners().legacy_type(r.output).clone(), dyn_sizes, op);
+        let init = empty(rw, rw.ssa().cfg().interners().legacy_type(r.output).clone(), dyn_sizes, op);
         let mut in_exprs = vec![AffineExpr::Dim(0)];
         if ih != 1 {
             in_exprs.push(AffineExpr::Dim(1));
@@ -340,14 +341,14 @@ impl<'a> Rule<'a> for ResizeUnary {
             return false;
         }
         let in_ty = rw.ty_of(r.input);
-        if *in_ty == *rw.ssa().interners().legacy_type(r.output) {
+        if *in_ty == *rw.ssa().cfg().interners().legacy_type(r.output) {
             rw.replace(op, &[r.input]);
             return true;
         }
         let Some(scale) = const_shape(rw, r.scale) else { return false };
         let bilinear = r.mode == tosa::ResizeMode::BILINEAR;
         let groups = vec![vec![0], vec![1, 2, 3]];
-        let (in_e, out_e) = (in_ty.element_type().clone(), rw.ssa().interners().legacy_type(r.output).element_type().clone());
+        let (in_e, out_e) = (in_ty.element_type().clone(), rw.ssa().cfg().interners().legacy_type(r.output).element_type().clone());
         let collapsed = collapse(rw, r.input, &groups, Type::tensor(&[i[0], i[3]], in_e.clone()), op);
         let mut dyn_sizes = Vec::new();
         if i[0] == DYNAMIC {
@@ -363,7 +364,7 @@ impl<'a> Rule<'a> for ResizeUnary {
             outputs: vec![init],
             indexing_maps: maps(&[identity(2), identity(2)]),
             iterator_types: parallel(2),
-            result_tensors: vec![rw.ssa().interners().legacy_ty(&generic_ty)],
+            result_tensors: vec![rw.ssa().cfg().interners().legacy_ty(&generic_ty)],
             ..Default::default()
         };
         let out_e2 = out_e.clone();
@@ -383,7 +384,7 @@ impl<'a> Rule<'a> for ResizeUnary {
             Some(v)
         };
         let Some(v) = generic(rw, g, &[in_ty.element_type().clone(), out_e], op, body) else { return false };
-        let h2 = rw.ssa().interners().legacy_type(r.output).clone();
+        let h2 = rw.ssa().cfg().interners().legacy_type(r.output).clone();
         let e = expand(rw, v, &groups, &h2, op);
         rw.replace(op, &[e]);
         true
@@ -397,10 +398,10 @@ impl<'a> Rule<'a> for GenericResize {
 
     fn rewrite(&self, r: &tosa::ResizeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((i, _)) = image_dims(rw, r) else { return false };
-        let res_e = rw.ssa().interners().legacy_type(r.output).element_type().clone();
-        let float_mode = matches!(res_e, Type::Float(_));
+        let res_e = rw.ssa().cfg().interners().legacy_type(r.output).element_type().clone();
+        let float_mode = matches!(res_e, TypeData::Float(_));
         let (image_h, image_w) = (i[1], i[2]);
-        let h1 = rw.ssa().interners().legacy_type(r.output).clone();
+        let h1 = rw.ssa().cfg().interners().legacy_type(r.output).clone();
         let Some(dyn_sizes) = dynamic_batch(rw, &[r.input], &h1, op) else { return false };
         if !supported_mode(r) {
             return false;
@@ -409,7 +410,7 @@ impl<'a> Rule<'a> for GenericResize {
         if scale.len() != 4 || offset.len() != 2 || border.len() != 2 {
             return false;
         }
-        let init = empty(rw, rw.ssa().interners().legacy_type(r.output).clone(), dyn_sizes, op);
+        let init = empty(rw, rw.ssa().cfg().interners().legacy_type(r.output).clone(), dyn_sizes, op);
         let g = linalg::Generic {
             inputs: Vec::new(),
             outputs: vec![init],
@@ -421,7 +422,7 @@ impl<'a> Rule<'a> for GenericResize {
         let input = r.input;
         let nearest = r.mode == tosa::ResizeMode::NEAREST_NEIGHBOR;
         let body = |b: &mut Body<'_, '_, 'a>, _: &[ValueId]| -> Option<ValueId> {
-            let i32t = Type::int(32);
+            let i32t = Ty::I32;
             let batch = b.linalg_index(0);
             let y = b.linalg_index(1);
             let x = b.linalg_index(2);
@@ -475,7 +476,7 @@ impl<'a> Rule<'a> for GenericResize {
                     let off = b.select(pred, one, zero_i32);
                     let v = b.addi(val, off);
                     let v = b.clamp(v, zero_i32, max);
-                    Some(b.index_cast(v, Type::Index))
+                    Some(b.index_cast(v, Ty::INDEX))
                 };
                 let iy = nearest_index(b, iy, dy, y_scale_n, h_max, image_h)?;
                 let ix = nearest_index(b, ix, dx, x_scale_n, w_max, image_w)?;
@@ -487,7 +488,7 @@ impl<'a> Rule<'a> for GenericResize {
                 let v1 = b.addi(v, one);
                 let v0 = b.clamp(v, zero_i32, max);
                 let v1 = b.clamp(v1, zero_i32, max);
-                (b.index_cast(v0, Type::Index), b.index_cast(v1, Type::Index))
+                (b.index_cast(v0, Ty::INDEX), b.index_cast(v1, Ty::INDEX))
             };
             let (y0, y1) = clamped(b, iy, h_max);
             let (x0, x1) = clamped(b, ix, w_max);

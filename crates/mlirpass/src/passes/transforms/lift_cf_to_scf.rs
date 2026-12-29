@@ -14,9 +14,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, BlockId, Const, IntoStatic, OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, cf, func, scf, ub};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{BlockSccs, DfsDom};
 use crate::passes::conversions::Build;
@@ -45,13 +46,13 @@ impl Pass for LiftControlFlowToScf {
         "lift-cf-to-scf"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if ssa.op(f).regions().first().is_none_or(|&r| ssa.region(r).blocks().is_empty()) {
                 continue;
             }
-            let results: Vec<Type<'static>> = ssa.op(f).get::<func::FuncOp>().and_then(|f| f.function_type.function().map(|t| t.results.clone())).unwrap_or_default();
+            let results: Vec<Ty> = ssa.op(f).get::<func::FuncOp>().and_then(|f| f.function_type.function().map(|t| t.results.clone())).unwrap_or_default();
             for o in ssa.op(f).postorder() {
                 if !ssa.op(o).exists() {
                     continue;
@@ -87,15 +88,15 @@ struct Lift<'s, 'b, 'a> {
     branch: &'b BranchTable,
     region: RegionId,
     /// 所在函数的结果类型（造不可达的出口时 `func.return` 的 poison）
-    results: &'b [Type<'static>],
-    undef: Vec<(Type<'static>, ValueId)>,
+    results: &'b [Ty],
+    undef: Vec<(Ty, ValueId)>,
     switch: Vec<Option<ValueId>>,
     /// 各种返回 op（代表）与它的出口块
     exits: Vec<(OpId, BlockId)>,
 }
 
 impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
-    fn ssa(&self) -> &SsaCfg<'a> {
+    fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.b.ssa
     }
 
@@ -140,7 +141,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         self.ssa().block(b).args().to_vec()
     }
 
-    fn ty(&self, v: ValueId) -> Type<'static> {
+    fn ty(&self, v: ValueId) -> Ty {
         self.ssa().value(v).ty().clone().into_static()
     }
 
@@ -166,10 +167,10 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         if let Some(Some(c)) = self.switch.get(v as usize) {
             return *c;
         }
-        let ty = Type::int(32);
+        let ty = Ty::I32;
         let value = Attribute::from(Const::int(ApInt::new(32, i128::from(v)), ty.clone()));
         let at = At::Start(self.front());
-        let h_result = self.b.ssa.interners().legacy_ty(&ty);
+        let h_result = self.b.ssa.cfg().interners().legacy_ty(&ty);
         let c = self.b.value(&arith::Constant { value, result: h_result, ..Default::default() }, at);
         if self.switch.len() <= v as usize {
             self.switch.resize(v as usize + 1, None);
@@ -179,12 +180,12 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
     }
 
     /// `ty` 的 poison（建在入口块开头并缓存）
-    fn undef(&mut self, ty: Type<'static>) -> ValueId {
+    fn undef(&mut self, ty: Ty) -> ValueId {
         if let Some((_, v)) = self.undef.iter().find(|(t, _)| *t == ty) {
             return *v;
         }
         let at = At::Start(self.front());
-        let h_result = self.b.ssa.interners().legacy_ty(&ty);
+        let h_result = self.b.ssa.cfg().interners().legacy_ty(&ty);
         let v = self.b.value(&ub::PoisonOp { result: h_result, ..Default::default() }, at);
         self.undef.push((ty, v));
         v
@@ -199,7 +200,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
 
     // ------------------------------------------------------------ 多入口汇合
 
-    fn mux_create(&mut self, entries: &[BlockId], extra: &[Type<'static>]) -> Mux {
+    fn mux_create(&mut self, entries: &[BlockId], extra: &[Ty]) -> Mux {
         let block = self.new_block_after(entries[0]);
         let mut map: Vec<(BlockId, usize)> = Vec::new();
         for &e in entries {
@@ -209,19 +210,19 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             map.push((e, self.ssa().block(block).args().len()));
             for a in self.args(e) {
                 let t = self.ty(a);
-                let h_ty = self.ssa().interners().legacy_ty(&t);
+                let h_ty = self.ssa().cfg().interners().legacy_ty(&t);
                 self.add_arg(block, h_ty);
             }
         }
         let discriminator = if map.len() > 1 {
             let s = self.switch_value(0);
             let t = self.ty(s);
-            Some({ let h_ty = self.ssa().interners().legacy_ty(&t); self.add_arg(block, h_ty) })
+            Some({ let h_ty = self.ssa().cfg().interners().legacy_ty(&t); self.add_arg(block, h_ty) })
         } else {
             None
         };
         for t in extra {
-            let h_ty = self.ssa().interners().legacy_ty(&t);
+            let h_ty = self.ssa().cfg().interners().legacy_ty(&t);
             self.add_arg(block, h_ty);
         }
         Mux { block, entries: map, discriminator }
@@ -287,7 +288,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
     /// 两个返回 op 只差操作数（上游 `ReturnLikeOpEquivalence`）
     fn same_return(&self, a: OpId, b: OpId) -> bool {
         let (x, y) = (self.ssa().op(a), self.ssa().op(b));
-        let tys = |o: OpId| -> Vec<Type<'static>> { self.ssa().op(o).operands().iter().map(|&v| self.ty(v)).collect() };
+        let tys = |o: OpId| -> Vec<Ty> { self.ssa().op(o).operands().iter().map(|&v| self.ty(v)).collect() };
         x.name() == y.name() && x.attrs() == y.attrs() && x.results().len() == y.results().len() && x.regions().len() == y.regions().len() && x.successors().len() == y.successors().len() && tys(a) == tys(b)
     }
 
@@ -305,7 +306,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                 self.b.ssa.block_mut(b).move_to(self.region, n);
                 for &v in &operands {
                     let t = self.ty(v);
-                    let h_ty = self.ssa().interners().legacy_ty(&t);
+                    let h_ty = self.ssa().cfg().interners().legacy_ty(&t);
                     self.add_arg(b, h_ty);
                 }
                 self.exits.push((ret, b));
@@ -393,12 +394,12 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             self.b.ssa.block_mut(parent).move_to(r, hi);
             for a in self.args(header) {
                 let t = self.ty(a);
-                let h_ty = self.ssa().interners().legacy_ty(&t);
+                let h_ty = self.ssa().cfg().interners().legacy_ty(&t);
                 self.add_arg(parent, h_ty);
             }
             let inits = self.args(parent);
-            let types: Vec<Type<'static>> = inits.iter().map(|&v| self.ty(v)).collect();
-            let results_ty: Vec<Ty> = (&types).iter().map(|t| self.b.ssa.interners().legacy_ty(t)).collect();
+            let types: Vec<Ty> = inits.iter().map(|&v| self.ty(v)).collect();
+            let results_ty: Vec<Ty> = (&types).iter().map(|t| self.b.ssa.cfg().interners().legacy_ty(t)).collect();
             let w = self.b.op(&scf::While { inits: inits.clone(), results: results_ty, ..Default::default() }, At::Start(parent));
             let (before, after) = (self.ssa().op(w).region(0), self.ssa().op(w).region(1));
             let mut body = vec![header];
@@ -412,7 +413,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             let t = self.b.value(&arith::TruncI { input: cond, out: Ty::I1, ..Default::default() }, At::End(latch));
             self.b.op(&scf::ConditionOp { condition: t, args: iter_values, ..Default::default() }, At::End(latch));
             let ab = self.b.ssa.region_mut(after).add_block();
-            let aargs: Vec<ValueId> = types.iter().map(|t| { let h_ty = self.ssa().interners().legacy_ty(&t); self.add_arg(ab, h_ty) }).collect();
+            let aargs: Vec<ValueId> = types.iter().map(|t| { let h_ty = self.ssa().cfg().interners().legacy_ty(&t); self.add_arg(ab, h_ty) }).collect();
             self.b.op(&scf::YieldOp { results: aargs, ..Default::default() }, At::End(ab));
             out.push(header);
 
@@ -457,7 +458,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         } else {
             // 没有出口：造一个不可达的 `func.return`（结果都是 poison），并入返回出口
             // poison 就地建在出口块里（上游直接调接口的 `getUndefValue`，不走入口处的缓存）
-            let ops: Vec<ValueId> = self.results.iter().map(|t| { let result = self.b.ssa.interners().legacy_ty(t); self.b.value(&ub::PoisonOp { result, ..Default::default() }, At::End(exit)) }).collect();
+            let ops: Vec<ValueId> = self.results.iter().map(|t| { let result = self.b.ssa.cfg().interners().legacy_ty(t); self.b.value(&ub::PoisonOp { result, ..Default::default() }, At::End(exit)) }).collect();
             let ret = self.b.op(&func::Return { operands: ops, ..Default::default() }, At::End(exit));
             self.combine_exit(ret);
         }
@@ -471,10 +472,10 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let (he, ee) = (Edge { from: latch, index: hi }, Edge { from: latch, index: ei });
         let mut header_ops = self.edge_ops(he);
         let header_region = self.ssa().block(header).parent();
-        let block_of = |ssa: &SsaCfg<'_>, op: OpId| ssa.op(op).parent_block();
+        let block_of = |ssa: &StaticSingleAssignment<'_>, op: OpId| ssa.op(op).parent_block();
         for &arg in &header_ops.clone() {
             let t = self.ty(arg);
-            let h_ty = self.ssa().interners().legacy_ty(&t);
+            let h_ty = self.ssa().cfg().interners().legacy_ty(&t);
             let ea = self.add_arg(exit, h_ty);
             let mut ops = self.edge_ops(ee);
             ops.push(arg);
@@ -519,14 +520,14 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                         Some(a) => a,
                         None => {
                             let t = self.ty(v);
-                            let h_ty = self.ssa().interners().legacy_ty(&t);
+                            let h_ty = self.ssa().cfg().interners().legacy_ty(&t);
                             let a = self.add_arg(exit, h_ty);
-                            let h_ty = self.ssa().interners().legacy_ty(&t);
+                            let h_ty = self.ssa().cfg().interners().legacy_ty(&t);
                             self.add_arg(header, h_ty);
                             let mut argument = v;
                             let vblock = self.ssa().value(v).block();
                             if vblock != Some(latch) && self.preds(latch).iter().any(|p| !dom.dominates(lb, p.from)) {
-                                argument = { let h_ty = self.ssa().interners().legacy_ty(&t); self.add_arg(latch, h_ty) };
+                                argument = { let h_ty = self.ssa().cfg().interners().legacy_ty(&t); self.add_arg(latch, h_ty) };
                                 for p in self.preds(latch) {
                                     let x = if dom.dominates(lb, p.from) { v } else { self.undef(t.clone()) };
                                     let mut ops = self.edge_ops(p);
@@ -661,8 +662,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         }
 
         let term = self.term(entry).expect("终结符");
-        let types: Vec<Type<'static>> = self.args(cont).into_iter().map(|a| self.ty(a)).collect();
-        let types_ty: Vec<Ty> = types.iter().map(|t| self.b.ssa.interners().legacy_ty(t)).collect();
+        let types: Vec<Ty> = self.args(cont).into_iter().map(|a| self.ty(a)).collect();
+        let types_ty: Vec<Ty> = types.iter().map(|t| self.b.ssa.cfg().interners().legacy_ty(t)).collect();
         let cond_op = if let Some(c) = self.ssa().op(term).get::<cf::CondBr>() {
             self.b.op(&scf::If { condition: c.condition, results: types_ty, ..Default::default() }, At::Before(term))
         } else if let Some(s) = self.ssa().op(term).get::<cf::Switch>() {
@@ -725,7 +726,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                         let s = self.b.ssa.create_block();
                         let vs: Vec<ValueId> = self.args(cont).into_iter().map(|a| {
                             let t = self.ty(a);
-                            let h_ty = self.ssa().interners().legacy_ty(&t);
+                            let h_ty = self.ssa().cfg().interners().legacy_ty(&t);
                             self.add_arg(s, h_ty)
                         }).collect();
                         self.set_succ(p, s);

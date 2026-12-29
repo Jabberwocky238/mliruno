@@ -3,7 +3,8 @@
 use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId, Traits};
-use mlirformat::{Access, AccessKind, AccessResource, Dialects, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{Access, AccessKind, AccessResource, Dialects};
 
 use super::{AliasResult, Cfg, FuncAlias, Loop};
 use crate::layout::PtrWidth;
@@ -28,7 +29,7 @@ pub(crate) struct LoopWrites {
 }
 
 impl<P: PtrWidth> LoopMemory<'_, P> {
-    pub(crate) fn writes(&self, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> LoopWrites {
+    pub(crate) fn writes(&self, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> LoopWrites {
         let mut w = LoopWrites { known: Vec::new(), unknown: false, blind: false, ordered: false };
         for &b in &l.body {
             for o in ssa.block(cfg.blocks[b]).ops() {
@@ -55,7 +56,7 @@ impl<P: PtrWidth> LoopMemory<'_, P> {
 
     /// 读 `o` 提到循环外后读到的值不变、提前读不会出错。`always`：`o` 每次进循环都一定执行（见 [`always_runs`]），
     /// 地址证不出一定能访问也能提——原本就要读，只是提前到前置块
-    pub(crate) fn load_hoistable(&self, ssa: &SsaCfg<'_>, o: OpId, w: &LoopWrites, always: bool) -> bool {
+    pub(crate) fn load_hoistable(&self, ssa: &StaticSingleAssignment<'_>, o: OpId, w: &LoopWrites, always: bool) -> bool {
         if w.ordered {
             return false;
         }
@@ -74,7 +75,7 @@ impl<P: PtrWidth> LoopMemory<'_, P> {
 
 /// 机器方言里不调用、不读写内存的跳转类终结符（`b` / `b.cond` / `cbz` / `cbnz` / `tbz` / `tbnz` / `fallthrough`，riscv
 /// 的条件跳转 / `j` 同理）：终结符、没有 region、名字不是调用 / 返回 / 跳转表一类
-fn plain_branch(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn plain_branch(ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     let name = op.name();
     op.data().dialect() != "llvm"

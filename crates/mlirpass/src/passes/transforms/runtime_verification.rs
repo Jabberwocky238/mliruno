@@ -14,11 +14,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApInt, Const};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::index::{self as idx, IndexCmpPredicate};
 use mlirformat::dialects::{cf, linalg, memref, scf};
-use mlirformat::{At, Dialects, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::Dialects;
 
 use super::linalg_generalize::GeneralizeTable;
 use crate::behaviors::Folded;
@@ -49,7 +51,7 @@ impl Pass for GenerateRuntimeVerification {
         "generate-runtime-verification"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.verbose > 1 {
             return Err(PassError::new(self.name(), "generate-runtime-verification pass: set verboseLevel to 0 or 1"));
         }
@@ -85,7 +87,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn index(&mut self, k: i64) -> ValueId {
-        let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+        let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
         let c = self.rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.at);
         self.rw.ssa().op(c).result(0)
     }
@@ -101,8 +103,8 @@ impl Gen<'_, '_, '_> {
     fn fold(&mut self, o: OpId) -> ValueId {
         let v = self.rw.ssa().op(o).result(0);
         let fold = self.behaviors.fold();
-        let consts: Vec<Option<Attribute<'static>>> = self.rw.ssa().op(o).operands().iter().map(|&x| fold.constant_attr(self.rw.ctx(), self.rw.ssa(), x)).collect();
-        let refs: Vec<Option<&Attribute<'_>>> = consts.iter().map(Option::as_ref).collect();
+        let consts: Vec<Option<Attr>> = self.rw.ssa().op(o).operands().iter().map(|&x| fold.constant_attr(self.rw.ctx(), self.rw.ssa(), x)).collect();
+        let refs: Vec<Option<Attr>> = consts.iter().map(Option::as_ref).collect();
         let Some(folded) = fold.fold_with(self.rw.ctx(), self.rw.ssa(), o, &refs) else { return v };
         let ty = self.rw.ssa().op(o).data().result_types()[0];
         let dialect = String::from(self.rw.ssa().op(o).name().split('.').next().unwrap_or(""));
@@ -188,8 +190,8 @@ impl Gen<'_, '_, '_> {
     fn expand_shape(&mut self, x: &memref::ExpandShapeOp) {
         let out = Ofr::mixed_attr(&x.static_output_shape, &x.output_shape);
         let groups: Vec<Vec<usize>> = match &x.reassociation {
-            Attribute::Array(gs) => gs.iter().map(|g| match g {
-                Attribute::Array(ds) => ds.iter().filter_map(|d| d.as_i64().map(|k| k as usize)).collect(),
+            AttrData::Array(gs) => gs.iter().map(|g| match g {
+                AttrData::Array(ds) => ds.iter().filter_map(|d| d.as_i64().map(|k| k as usize)).collect(),
                 _ => Vec::new(),
             }).collect(),
             _ => return,
@@ -215,7 +217,7 @@ impl Gen<'_, '_, '_> {
         let src_ty = self.rw.ssa().value(x.source).ty();
         let space = src_ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
         let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], src_ty.element_type().owned()), crate::LayoutMap::Identity, space);
-        let md = memref::ExtractStridedMetadataOp { source: x.source, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: Ty::INDEX, sizes: vec![Ty::INDEX; rank], strides: vec![Ty::INDEX; rank], ..Default::default() };
+        let md = memref::ExtractStridedMetadataOp { source: x.source, base_buffer: self.rw.ssa().cfg().interners().legacy_ty(&base), offset: Ty::INDEX, sizes: vec![Ty::INDEX; rank], strides: vec![Ty::INDEX; rank], ..Default::default() };
         let md = self.rw.create_at(&md, self.at);
         let offsets = Ofr::mixed_attr(&x.static_offsets, &x.offsets);
         let sizes = Ofr::mixed_attr(&x.static_sizes, &x.sizes);
@@ -244,7 +246,7 @@ impl Gen<'_, '_, '_> {
                 let last = g.rw.ssa().op(last).result(0);
                 g.in_bounds(last, zero, dim_size)
             }, |g| {
-                let value = Attribute::from(Const::int(ApInt::new(1, 1), Type::I1));
+                let value = Attribute::from(Const::int(ApInt::new(1, 1), Ty::I1));
                 let c = g.rw.create_at(&arith::Constant { value, result: Ty::I1, ..Default::default() }, g.at);
                 g.rw.ssa().op(c).result(0)
             });
@@ -330,7 +332,7 @@ impl Gen<'_, '_, '_> {
 
     fn cast(&mut self, x: &memref::CastOp) {
         let src_ty = self.rw.ssa().value(x.source).ty();
-        let Some(rdims) = self.rw.ssa().interners().legacy_type(x.dest).dims() else { return };
+        let Some(rdims) = self.rw.ssa().cfg().interners().legacy_type(x.dest).dims() else { return };
         let sdims = src_ty.dims();
         if sdims.is_none() {
             let r = self.rw.create_at(&memref::RankOp { memref: x.source, result: Ty::INDEX, ..Default::default() }, self.at);
@@ -340,13 +342,13 @@ impl Gen<'_, '_, '_> {
             self.assert(eq, "rank mismatch");
         }
         // 全动态布局的辅助 cast 取元数据
-        let space = self.rw.ssa().interners().legacy_type(x.dest).shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-        let dyn_ty = crate::BufferAnalysis::memref_of(&Type::tensor(&vec![i64::MIN; rdims.len()], self.rw.ssa().interners().legacy_type(x.dest).element_type().owned()), crate::LayoutMap::FullyDynamic, space.clone());
-        let dest_ty = self.rw.ssa().interners().legacy_ty(&dyn_ty);
+        let space = self.rw.ssa().cfg().interners().legacy_type(x.dest).shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
+        let dyn_ty = crate::BufferAnalysis::memref_of(&Type::tensor(&vec![i64::MIN; rdims.len()], self.rw.ssa().cfg().interners().legacy_type(x.dest).element_type().owned()), crate::LayoutMap::FullyDynamic, space.clone());
+        let dest_ty = self.rw.ssa().cfg().interners().legacy_ty(&dyn_ty);
         let helper = self.rw.create_at(&memref::CastOp { source: x.source, dest: dest_ty, ..Default::default() }, self.at);
         let helper = self.rw.ssa().op(helper).result(0);
-        let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], self.rw.ssa().interners().legacy_type(x.dest).element_type().owned()), crate::LayoutMap::Identity, space);
-        let md = memref::ExtractStridedMetadataOp { source: helper, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: Ty::INDEX, sizes: vec![Ty::INDEX; rdims.len()], strides: vec![Ty::INDEX; rdims.len()], ..Default::default() };
+        let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], self.rw.ssa().cfg().interners().legacy_type(x.dest).element_type().owned()), crate::LayoutMap::Identity, space);
+        let md = memref::ExtractStridedMetadataOp { source: helper, base_buffer: self.rw.ssa().cfg().interners().legacy_ty(&base), offset: Ty::INDEX, sizes: vec![Ty::INDEX; rdims.len()], strides: vec![Ty::INDEX; rdims.len()], ..Default::default() };
         let md = self.rw.create_at(&md, self.at);
         for (i, &d) in rdims.iter().enumerate() {
             if sdims.as_ref().is_some_and(|s| s[i] != i64::MIN) || d == i64::MIN {
@@ -357,7 +359,7 @@ impl Gen<'_, '_, '_> {
             let eq = self.cmpi(CmpIPredicate::eq, sd, rd);
             self.assert(eq, &alloc::format!("size mismatch of dim {i}"));
         }
-        let Some((strides, offset)) = crate::behaviors::MemRefCast::strides_offset(self.rw.ssa().interners().legacy_type(x.dest)) else { return };
+        let Some((strides, offset)) = crate::behaviors::MemRefCast::strides_offset(self.rw.ssa().cfg().interners().legacy_type(x.dest)) else { return };
         if offset != i64::MIN {
             let so = self.rw.ssa().op(md).result(1);
             let ro = self.index(offset);
@@ -463,7 +465,7 @@ impl Gen<'_, '_, '_> {
 }
 
 /// linalg 结构化 op 的（输入, 输出, map）
-fn structured(table: &GeneralizeTable, ssa: &SsaCfg<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
+fn structured(table: &GeneralizeTable, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
     if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
         let maps = linalg::NamedParts::maps_of(&g.indexing_maps)?;
         return Some((g.inputs, g.outputs, maps));

@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use moremath::DomTree;
 
@@ -68,7 +68,7 @@ impl Flow for crate::behaviors::DomFacts {
 }
 
 impl Cfg {
-    pub(crate) fn new(ssa: &SsaCfg<'_>, r: RegionId) -> Option<Self> {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, r: RegionId) -> Option<Self> {
         let blocks = ssa.region(r).blocks().to_vec();
         if blocks.is_empty() {
             return None;
@@ -225,7 +225,7 @@ pub(crate) fn nest(cfg: &Cfg, lps: &[Loop]) -> (Vec<Option<usize>>, Vec<Option<u
 }
 
 /// `from` 块的终结符经唯一一条边跳到 `to` 时传的操作数；有多条边或查不到分支行为时为 `None`
-pub(crate) fn edge_operands(ssa: &SsaCfg<'_>, branches: &BranchTable, from: BlockId, to: BlockId) -> Option<(OpId, usize, Vec<ValueId>)> {
+pub(crate) fn edge_operands(ssa: &StaticSingleAssignment<'_>, branches: &BranchTable, from: BlockId, to: BlockId) -> Option<(OpId, usize, Vec<ValueId>)> {
     let term = ssa.block(from).last_op()?;
     let mut slots = ssa.op(term).successors().iter().enumerate().filter(|&(_, &s)| s == to).map(|(i, _)| i);
     let i = slots.next()?;
@@ -237,7 +237,7 @@ pub(crate) fn edge_operands(ssa: &SsaCfg<'_>, branches: &BranchTable, from: Bloc
 }
 
 /// `op`（可能在嵌套的 region 里）在 region `r` 里所在的块
-pub(crate) fn block_in(ssa: &SsaCfg<'_>, mut op: OpId, r: RegionId) -> Option<BlockId> {
+pub(crate) fn block_in(ssa: &StaticSingleAssignment<'_>, mut op: OpId, r: RegionId) -> Option<BlockId> {
     loop {
         let b = ssa.op(op).parent_block()?;
         if ssa.block(b).parent() == Some(r) {
@@ -248,7 +248,7 @@ pub(crate) fn block_in(ssa: &SsaCfg<'_>, mut op: OpId, r: RegionId) -> Option<Bl
 }
 
 /// 各自然循环的（头，块）：同一个头的每条回边各算一个（[`Loop::latch_body`]）
-pub(crate) fn natural_loops(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<(BlockId, BTreeSet<BlockId>)> {
+pub(crate) fn natural_loops(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Vec<(BlockId, BTreeSet<BlockId>)> {
     let Some(cfg) = Cfg::new(ssa, region) else { return Vec::new() };
     let mut out = Vec::new();
     for l in loops(&cfg) {

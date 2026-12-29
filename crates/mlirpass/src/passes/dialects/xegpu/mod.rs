@@ -9,8 +9,8 @@ mod wg_to_sg;
 
 use alloc::string::String;
 
-use mlircontext::{Attribute, OpId};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, OpId};
+use StaticSingleAssignment;
 use mlirformat::dialects::gpu;
 
 pub use blocking::XeGPUBlocking;
@@ -19,12 +19,12 @@ pub use peephole::XeGPUPeepholeOptimizer;
 pub use wg_to_sg::XeGPUWgToSgDistribute;
 
 /// 外层 `gpu.module` 的 `#xevm.target` 的芯片名（MLIR `xegpu::getChipStr`；没写 `chip` 时为默认 `bmg`）
-pub(crate) fn chip(ssa: &SsaCfg<'_>, op: OpId) -> Option<String> {
+pub(crate) fn chip(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<String> {
     let m = ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<gpu::GPUModuleOp>())?;
     let g = ssa.op(m).get::<gpu::GPUModuleOp>()?;
-    let Some(Attribute::Array(targets)) = &g.targets else { return None };
+    let Some(AttrData::Array(targets)) = &g.targets else { return None };
     targets.iter().find_map(|t| match t {
-        Attribute::Extended { ext, .. } if &*ext.name == "xevm.target" => {
+        AttrData::Extended { ext, .. } if &*ext.name == "xevm.target" => {
             let body = ext.body.as_deref().unwrap_or("");
             Some(match body.find("chip = \"") {
                 Some(i) => body[i + 8..].split('"').next().unwrap_or("").into(),

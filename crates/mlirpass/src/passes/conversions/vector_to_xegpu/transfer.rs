@@ -3,7 +3,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, split_mixed, store_load_ok, tensor_desc, to_target_rank};
@@ -16,11 +17,11 @@ fn minor_identity(map: &AffineMap) -> bool {
 }
 
 /// MLIR `transferPreconditions`
-fn preconditions(base_ty: &Type<'_>, vec_ty: &Type<'_>, mask: &[ValueId], map: &AffineMap, oob: bool) -> bool {
+fn preconditions(base_ty: Ty, vec_ty: Ty, mask: &[ValueId], map: &AffineMap, oob: bool) -> bool {
     if !mask.is_empty() {
         return false;
     }
-    let Ok(m) = MemRefType::try_from(base_ty) else { return false };
+    let Ok(m) = Shaped::memref(base_ty) else { return false };
     let Some((strides, _)) = m.strides_and_offset() else { return false };
     if strides.last() != Some(&1) {
         return false;
@@ -70,51 +71,51 @@ fn permute_strides(map: &AffineMap, strides: &[ValueId]) -> Vec<ValueId> {
 
 /// 逐元素偏移向量（MLIR `computeOffsets(VectorTransferOpInterface ..)`）
 fn transfer_offsets(rw: &mut Rewriter<'_, '_>, map: &AffineMap, vshape: &[i64], indices: &[ValueId], strides: &[ValueId], base: ValueId, before: OpId) -> ValueId {
-    let steps: Vec<ValueId> = vshape.iter().map(|&d| { let result = rw.ssa().interners().legacy_ty(&Type::vector(&[d], &[], Type::Index)); rw.create_value(&vector::StepOp { result, ..Default::default() }, before) }).collect();
+    let steps: Vec<ValueId> = vshape.iter().map(|&d| { let result = rw.ssa().cfg().interners().legacy_ty(&Type::vector(&[d], &[], Ty::INDEX)); rw.create_value(&vector::StepOp { result, ..Default::default() }, before) }).collect();
     let permuted = permute_strides(map, strides);
     let (mrank, vrank) = (permuted.len(), vshape.len());
     let mut mul = Vec::new();
     for i in 0..vrank {
         let s = permuted[mrank - vrank + i];
-        let vt = Type::vector(&[vshape[i]], &[], Type::Index);
-        let vector_ty = rw.ssa().interners().legacy_ty(&vt);
+        let vt = Type::vector(&[vshape[i]], &[], Ty::INDEX);
+        let vector_ty = rw.ssa().cfg().interners().legacy_ty(&vt);
         let b = rw.create_value(&vector::BroadcastOp { source: s, vector: vector_ty, ..Default::default() }, before);
         mul.push(rw.create_value(&arith::MulI { lhs: steps[i], rhs: b, result: vector_ty, ..Default::default() }, before));
     }
-    let full = Type::vector(vshape, &[], Type::Index);
+    let full = Type::vector(vshape, &[], Ty::INDEX);
     let mut bcast = Vec::new();
     for i in 0..vrank {
         let mut sh = vec![1; vrank];
         sh[i] = vshape[i];
-        let result_ty = rw.ssa().interners().legacy_ty(&Type::vector(&sh, &[], Type::Index));
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&Type::vector(&sh, &[], Ty::INDEX));
         let c = rw.create_value(&vector::ShapeCastOp { source: mul[i], result: result_ty, ..Default::default() }, before);
-        bcast.push(rw.create_value(&vector::BroadcastOp { source: c, vector: rw.ssa().interners().legacy_ty(&full), ..Default::default() }, before));
+        bcast.push(rw.create_value(&vector::BroadcastOp { source: c, vector: rw.ssa().cfg().interners().legacy_ty(&full), ..Default::default() }, before));
     }
     let mut local = bcast[0];
     for &b in &bcast[1..] {
-        local = rw.create_value(&arith::AddI { lhs: local, rhs: b, result: rw.ssa().interners().legacy_ty(&full), ..Default::default() }, before);
+        local = rw.create_value(&arith::AddI { lhs: local, rhs: b, result: rw.ssa().cfg().interners().legacy_ty(&full), ..Default::default() }, before);
     }
     let mut base = base;
     for (i, &ix) in indices.iter().enumerate() {
         let c = rw.create_value(&arith::MulI { lhs: ix, rhs: strides[i], result: Ty::INDEX, ..Default::default() }, before);
         base = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: Ty::INDEX, ..Default::default() }, before);
     }
-    let vector_ty = rw.ssa().interners().legacy_ty(&full);
+    let vector_ty = rw.ssa().cfg().interners().legacy_ty(&full);
     let b = rw.create_value(&vector::BroadcastOp { source: base, vector: vector_ty, ..Default::default() }, before);
     rw.create_value(&arith::AddI { lhs: b, rhs: local, result: vector_ty, ..Default::default() }, before)
 }
 
 /// 全真掩码 `vector.constant_mask`
 fn full_mask(rw: &mut Rewriter<'_, '_>, vshape: &[i64], before: OpId) -> ValueId {
-    rw.create_value(&vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(vshape), result: rw.ssa().interners().legacy_ty(&Type::vector(vshape, &[], Type::int(1))), ..Default::default() }, before)
+    rw.create_value(&vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(vshape), result: rw.ssa().cfg().interners().legacy_ty(&Type::vector(vshape, &[], Ty::I1)), ..Default::default() }, before)
 }
 
 /// 0 常量（MLIR `isZeroConstant`）
 fn zero_constant(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let Some(c) = rw.ssa().value(v).defining::<arith::Constant>() else { return false };
     match &c.value {
-        Attribute::Int { .. } => c.value.as_i64() == Some(0),
-        Attribute::Float { .. } => c.value.float_at(rw.ssa().interners().legacy_type(c.result)).is_some_and(|f| f.is_zero()),
+        AttrData::Int { .. } => c.value.as_i64() == Some(0),
+        AttrData::Float { .. } => c.value.float_at(rw.ssa().cfg().interners().legacy_type(c.result)).is_some_and(|f| f.is_zero()),
         _ => false,
     }
 }
@@ -128,17 +129,17 @@ impl<'a> Rule<'a> for TransferReadLowering {
         let Ok(map) = AffineMap::try_from(&r.permutation_map) else { return false };
         let oob = map.has_out_of_bounds_dim(&r.in_bounds);
         let mem_ty = rw.ty_of(r.base);
-        if !preconditions(&mem_ty, rw.ssa().interners().legacy_type(r.vector), &r.mask, &map, oob) {
+        if !preconditions(&mem_ty, rw.ssa().cfg().interners().legacy_type(r.vector), &r.mask, &map, oob) {
             return false;
         }
-        let Some(vshape) = rw.ssa().interners().legacy_type(r.vector).dims() else { return false };
-        let elem = rw.ssa().interners().legacy_type(r.vector).element_type().clone();
+        let Some(vshape) = rw.ssa().cfg().interners().legacy_type(r.vector).dims() else { return false };
+        let elem = rw.ssa().cfg().interners().legacy_type(r.vector).element_type().clone();
         if shared_memory(&mem_ty) {
             if !(vshape.len() == 1 || vshape.len() == 2) || !minor_identity(&map) || oob {
                 return false;
             }
             let Some(mshape) = mem_ty.dims() else { return false };
-            let mem_desc_ty = rw.ssa().interners().legacy_ty(&mem_desc(&mshape, mem_ty.element_type()));
+            let mem_desc_ty = rw.ssa().cfg().interners().legacy_ty(&mem_desc(&mshape, mem_ty.element_type()));
             let md = rw.create_value(&xegpu::CreateMemDescOp { source: r.base, mem_desc: mem_desc_ty, ..Default::default() }, op);
             let offs: Vec<_> = r.indices.iter().map(|&v| as_ofr(rw, v)).collect();
             let (offsets, const_offsets) = split_mixed(&offs);
@@ -157,7 +158,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
         if vshape.len() == 1 && !oob {
             return scattered_load(rw, r, &map, &vshape, op);
         }
-        if !store_load_ok(rw.ssa().interners().legacy_type(r.vector), &mem_ty) || (oob && !zero_constant(rw, r.padding)) {
+        if !store_load_ok(rw.ssa().cfg().interners().legacy_type(r.vector), &mem_ty) || (oob && !zero_constant(rw, r.padding)) {
             return false;
         }
         let n = map.dims;
@@ -167,7 +168,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
         if transpose {
             let k = desc_shape.len();
             desc_shape.swap(k - 1, k - 2);
-            loaded = rw.ssa().interners().legacy_ty(&Type::vector(&desc_shape, &[], elem.clone()));
+            loaded = rw.ssa().cfg().interners().legacy_ty(&Type::vector(&desc_shape, &[], elem.clone()));
         }
         let desc = tensor_desc(&desc_shape, &elem, oob);
         let offs: Vec<_> = r.indices.iter().map(|&v| as_ofr(rw, v)).collect();
@@ -220,7 +221,7 @@ impl<'a> Rule<'a> for TransferWriteLowering {
                 return false;
             }
             let Some(mshape) = mem_ty.dims() else { return false };
-            let mem_desc_ty = rw.ssa().interners().legacy_ty(&mem_desc(&mshape, mem_ty.element_type()));
+            let mem_desc_ty = rw.ssa().cfg().interners().legacy_ty(&mem_desc(&mshape, mem_ty.element_type()));
             let md = rw.create_value(&xegpu::CreateMemDescOp { source: w.base, mem_desc: mem_desc_ty, ..Default::default() }, op);
             let offs: Vec<_> = w.indices.iter().map(|&v| as_ofr(rw, v)).collect();
             let (offsets, const_offsets) = split_mixed(&offs);

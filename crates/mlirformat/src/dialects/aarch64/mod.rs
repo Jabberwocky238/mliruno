@@ -850,6 +850,16 @@ pub struct Aarch64 {
 impl Dialect for Aarch64 {
     const NAMESPACE: &str = "aarch64";
 
+    /// 向量寄存器 `v<排列>`、元组 `v<N>x<排列>`
+    fn declare(ctx: &mut mlircontext::Context) {
+        let mut add = |name: &str| ctx.declare_type(&alloc::format!("aarch64.{name}"), crate::reg::RegType::SYNTAX);
+        reg::NAMES.into_iter().for_each(&mut add);
+        for arr in ["8b", "16b", "4h", "8h", "2s", "4s", "1d", "2d"] {
+            add(&alloc::format!("v{arr}"));
+            (2..=4).for_each(|n| add(&alloc::format!("v{n}x{arr}")));
+        }
+    }
+
     fn ops(&self) -> &OpTable {
         &self.ops
     }

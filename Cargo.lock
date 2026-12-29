@@ -227,17 +227,7 @@ dependencies = [
 
 [[package]]
 name = "mlircontext"
-version = "0.6.0-stage.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb15b9bb68d77e15f0b4d12118bc73cafaeb3989454fb6a9499c9949644a657d"
-dependencies = [
- "fixedbitset",
- "smallvec",
-]
-
-[[package]]
-name = "mlircontext"
-version = "0.6.0"
+version = "0.6.0-stage.4"
 dependencies = [
  "fixedbitset",
  "smallvec",
@@ -261,7 +251,7 @@ name = "mlirformat"
 version = "0.17.0-stage.1"
 dependencies = [
  "functable 0.4.0",
- "mlircontext 0.6.0-stage.3",
+ "mlircontext 0.6.0-stage.4",
  "mlirformat-macros 0.17.0-stage.1",
  "smallvec",
 ]
@@ -293,8 +283,8 @@ version = "0.20.26"
 dependencies = [
  "functable 0.4.0",
  "libm",
- "mlircontext 0.4.13",
- "mlirformat 0.16.20",
+ "mlircontext 0.6.0-stage.4",
+ "mlirformat 0.17.0-stage.1",
  "moremath",
  "smallvec",
  "unoalloc",
@@ -305,8 +295,8 @@ name = "mlirtarget"
 version = "0.4.21"
 dependencies = [
  "functable 0.4.0",
- "mlircontext 0.4.13",
- "mlirformat 0.16.20",
+ "mlircontext 0.6.0-stage.4",
+ "mlirformat 0.17.0-stage.1",
 ]
 
 [[package]]

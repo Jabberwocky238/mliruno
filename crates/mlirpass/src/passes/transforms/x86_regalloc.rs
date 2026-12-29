@@ -15,9 +15,10 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdMap, IntoStatic, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
-use mlirformat::{Reg, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::Reg;
 use unoalloc::{Bits, RegClass};
 
 use crate::behaviors::{MachineOp, Roles};
@@ -78,7 +79,7 @@ impl Pass for X86RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         PreRegAllocStep::run(cx, ssa, op, self, exec)
             .and_then(|()| self.allocate(cx, ssa, op, exec))
             .and_then(|()| PostRaForwardStep::run(cx, ssa, op, self, exec))
@@ -93,7 +94,7 @@ impl Pass for X86RegAlloc {
 /// 分配之后：装进 64 位寄存器的非负、放得进 31 位的常数改用 32 位形式 `mov r32, imm32`（5 字节，写 32 位清高 32 位；同 LLVM
 /// 的 MOV32ri），不用 7 字节的 `mov r64, imm32`（REX.W C7 /0）。只改结果的位宽，编号不变；读它的 op 按各自的宽度读。
 /// 放在分配之后：分配前改成 `r32` 的话与 64 位的拷贝不同宽，拷贝提示不认，实参寄存器前会多出拷贝
-fn short_consts(ssa: &mut SsaCfg<'_>, op: OpId) {
+fn short_consts(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
     for region in bodies(ssa, op) {
         for o in ops(ssa, region) {
             let Some(m) = ssa.op(o).get::<x86::MovRi>() else { continue };
@@ -101,7 +102,7 @@ fn short_consts(ssa: &mut SsaCfg<'_>, op: OpId) {
                 continue;
             }
             let r = ssa.op(o).result(0);
-            let ty = ssa.interners().legacy_ty(&Type::from(Gpr { size: Size::D, ..m.rd }));
+            let ty = ssa.cfg().interners().legacy_ty(&Type::from(Gpr { size: Size::D, ..m.rd }));
             ssa.value_mut(r).set_ty(ty);
         }
     }
@@ -109,7 +110,7 @@ fn short_consts(ssa: &mut SsaCfg<'_>, op: OpId) {
 
 /// `cmovCC dst(=src1), src2` 换成 `cmov!CC dst(=src2), src1`（条件取反、两个源对调，结果相同），新 op 放在原处之前，返回新结果
 fn invert_cmov(cx: &mut Cx<'_, '_>, o: OpId) -> Option<ValueId> {
-    let mut c = Cursor { at: mlirformat::At::Before(o) };
+    let mut c = Cursor { at: mlircontext::At::Before(o) };
     if let Some(m) = cx.ssa.op(o).get::<x86::CmovoRr>() {
         return Some(cx.val(&mut c, &x86::CmovnoRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
@@ -166,7 +167,7 @@ const RSP: u8 = 4;
 const RBP: u8 = 5;
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
-pub(super) fn reg_of(t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+pub(super) fn reg_of(t: Ty) -> Option<(RegClass, Option<u8>)> {
     if let Ok(g) = Gpr::try_from(t) {
         return Some((RegClass::Int, g.num));
     }
@@ -229,7 +230,7 @@ impl<'a> MachineOp<'a> for x86::MovapsRr {
 
 /// `lea rd, [sp + k]`
 impl<'a> MachineOp<'a> for x86::LeaRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
@@ -257,7 +258,7 @@ impl<'a> MachineOp<'a> for x86::CallR64 {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         (self.rsp == sp).then_some(-8)
     }
 }
@@ -290,7 +291,7 @@ impl<'a> MachineOp<'a> for x86::Fallthrough {
 }
 
 impl<'a> MachineOp<'a> for x86::MovRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
@@ -298,79 +299,79 @@ impl<'a> MachineOp<'a> for x86::MovRm {
 impl<'a> MachineOp<'a> for x86::MovMr {
     const STORED_VALUE: Option<fn(&Self) -> Option<ValueId>> = Some(|op| Some(op.src));
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovMi {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovsdRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovsdMr {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovssRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovssMr {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovupsRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovupsMr {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovdquRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovdquMr {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovsxRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovsxdRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::MovzxRm {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
 }
@@ -433,15 +434,15 @@ impl Isa for X86 {
             // 各值在本块里最后一次使用、别的块里有没有用处，问到时求一次：下面的改写只在同一条里对调操作数、把用处换给建在
             // 原处的新 op，不改变"之后还用不用"（上万处使用的值，每条都从头找是平方级的）
             let last: RefCell<IdMap<ValueId, (Option<usize>, bool)>> = RefCell::default();
-            let last_use = |ssa: &SsaCfg<'_>, v: ValueId| {
+            let last_use = |ssa: &StaticSingleAssignment<'_>, v: ValueId| {
                 *last.borrow_mut().entry(v).or_insert_with(|| {
                     let uses = ssa.value(v).uses();
                     (uses.iter().filter_map(|u| order.get(&u.op).copied()).max(), uses.iter().any(|u| ssa.op(u.op).parent_block() != Some(b)))
                 })
             };
             for (at, &o) in ops.iter().enumerate() {
-                let later_here = |ssa: &SsaCfg<'_>, v: ValueId| last_use(ssa, v).0.is_some_and(|k| k > at);
-                let later = |ssa: &SsaCfg<'_>, v: ValueId| last_use(ssa, v).1 || later_here(ssa, v);
+                let later_here = |ssa: &StaticSingleAssignment<'_>, v: ValueId| last_use(ssa, v).0.is_some_and(|k| k > at);
+                let later = |ssa: &StaticSingleAssignment<'_>, v: ValueId| last_use(ssa, v).1 || later_here(ssa, v);
                 // `and r, imm` 的结果没人用、只用它的标志（选指令把 `and` 后的 `cmp 0` 省掉、直接读 `and` 的标志）：换成 `test r, imm`
                 // ——and 两地址会破坏 r，r 之后还要用就得先拷（kern::ops::minmax 奇偶测试 `mov x3, x11; and x3, 1; cmovne`）；
                 // 标志一样（ZF / SF / PF 按结果，CF = OF = 0）
@@ -455,7 +456,7 @@ impl Isa for X86 {
                         Size::D => x86::OpWidth::W32,
                         Size::Q => x86::OpWidth::W64,
                     });
-                    let mut c = Cursor { at: mlirformat::At::Before(o) };
+                    let mut c = Cursor { at: mlircontext::At::Before(o) };
                     let t = cx.val(&mut c, &x86::TestRi { src1: a.src1, imm: a.imm, width, ..Default::default() });
                     cx.ssa.value_mut(f).replace_all_uses(t);
                     cx.ssa.op_mut(o).erase();
@@ -564,12 +565,12 @@ impl Isa for X86 {
         &self.roles
     }
 
-    fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
         reg_of(t)
     }
 
     /// 保留位宽（`Gpr`）、宽度与元素类型（`Vreg`）
-    fn assign(&self, t: &Type<'_>, n: u8) -> Type<'static> {
+    fn assign(&self, t: Ty, n: u8) -> Ty {
         if let Ok(g) = Gpr::try_from(t) {
             return Gpr { num: Some(n), ..g }.into();
         }
@@ -586,7 +587,7 @@ impl Isa for X86 {
         }
     }
 
-    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId {
+    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
         match reg_of(ty) {
             Some((RegClass::Float, _)) => cx.val(c, &x86::MovupsRm { base: Some(base), index: None, addr: disp(off), dst: Vreg::new(VecWidth::X, rd), ..Default::default() }),
             _ => cx.val(c, &x86::MovRm { base: Some(base), addr: disp(off), rd: Gpr::q(rd), ..Default::default() }),

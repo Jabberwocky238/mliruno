@@ -15,8 +15,9 @@
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{ABI, AbiCall, AbiClass, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::ValueId;
+use mlirformat::{ABI, AbiCall, AbiClass};
+use StaticSingleAssignment;
 use mlirformat::dialects::riscv::{self, Lo12, RiscvPsabi};
 
 use crate::passes::conversions::llvm_lower::leaves;
@@ -115,7 +116,7 @@ pub(in crate::passes::conversions) fn va_first_reg<X: RvXlen>(cc: RiscvPsabi<X>,
 
 /// 函数里栈帧对象已占的字节数：`sp_in`（进入时的 sp）的使用者里最深的负偏移（`addi rd, sp_in, -k`，或
 /// `add rd, sp_in, k` 而 `k` 是常量）
-pub(in crate::passes::conversions) fn frame_depth(ssa: &SsaCfg<'_>, sp_in: ValueId) -> u64 {
+pub(in crate::passes::conversions) fn frame_depth(ssa: &StaticSingleAssignment<'_>, sp_in: ValueId) -> u64 {
     let mut deepest = 0i64;
     for u in ssa.value(sp_in).uses() {
         let off = if let Some(a) = ssa.op(u.op).get::<riscv::Addi>() {
@@ -135,7 +136,7 @@ pub(in crate::passes::conversions) fn frame_depth(ssa: &SsaCfg<'_>, sp_in: Value
 }
 
 /// `li` 出来的常量（`lui` / `addi x0` / `lui` + `addi(w)`）
-fn li_value(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
+fn li_value(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
     if let Some(l) = ssa.value(v).defining::<riscv::Lui>() {
         let riscv::Hi20::Imm(h) = l.imm else { return None };
         return Some(i64::from(((h << 12) as u32) as i32));

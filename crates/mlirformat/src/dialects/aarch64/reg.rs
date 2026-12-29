@@ -7,9 +7,10 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attr, Context, Ty, TypeData};
+use mlircontext::{Attr, Context, Ty};
 
-use crate::{Body, Cases, Cursor, McBits, ParseError, PropValue, Reg};
+use crate::{Cases, Cursor, McBits, ParseError, PropValue, Reg};
+use crate::reg::RegType;
 use mlircontext::Slot;
 
 /// 零寄存器的单元（读到时作为常量 0 的 live-in）
@@ -24,32 +25,19 @@ const X: &str = "aarch64.x";
 /// 32 位通用寄存器类型名
 const W: &str = "aarch64.w";
 
-/// 类型正文里的编号，下标即编号
-const NUMS: [&str; 32] = [
-    "<0>", "<1>", "<2>", "<3>", "<4>", "<5>", "<6>", "<7>", "<8>", "<9>", "<10>", "<11>", "<12>", "<13>", "<14>", "<15>", "<16>", "<17>",
-    "<18>", "<19>", "<20>", "<21>", "<22>", "<23>", "<24>", "<25>", "<26>", "<27>", "<28>", "<29>", "<30>", "<31>",
-];
-
 /// 编号为 `num` 的 `!<name>` 类型
 pub(super) fn reg_ty(ctx: &Context, name: &str, num: Option<u8>) -> Ty {
-    match num {
-        None => Body::ty(ctx, name, ""),
-        Some(n) => match NUMS.get(usize::from(n)) {
-            Some(b) => Body::ty(ctx, name, b),
-            None => Body::ty(ctx, name, &format!("<{n}>")),
-        },
-    }
+    RegType { num, elem: None }.ty(ctx, name)
 }
 
-/// 方言类型的名字与编号（正文 `<5>`，没有正文为虚拟寄存器）；不是方言类型、编号不合法为 `Err`
+/// 方言类型的名字与编号；不是方言类型、编号不合法为 `Err`
 pub(super) fn reg_parts(ctx: &Context, t: Ty) -> Result<(&str, Option<u8>), ()> {
-    let TypeData::Extended { name, .. } = ctx.ty_data(t) else { return Err(()) };
-    let num = match Body::text_ty(ctx, t) {
-        None | Some("") => None,
-        Some(b) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim().parse::<u8>().ok().filter(|&n| n <= 31).ok_or(())?),
-    };
-    Ok((ctx.sym_str(*name), num))
+    let (name, r) = RegType::of(ctx, t).filter(|(_, r)| r.elem.is_none() && r.num.is_none_or(|n| n <= 31)).ok_or(())?;
+    Ok((name, r.num))
 }
+
+/// 不是向量的寄存器类型的名字（不带方言前缀），登记用
+pub(super) const NAMES: [&str; 8] = ["x", "w", "nzcv", "b", "h", "s", "d", "q"];
 
 /// 通用寄存器：位宽 + 编号（`None` 为尚未分配的虚拟寄存器）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -795,11 +783,11 @@ impl PropValue for FpSize {
 
 impl Reg for Nzcv {
     fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
-        Body::of_ty(ctx, t, NZCV).map(|_| Self).ok_or(())
+        RegType::named(ctx, t, NZCV).map(|_| Self).ok_or(())
     }
 
     fn ty(self, ctx: &Context) -> Ty {
-        Body::ty(ctx, NZCV, "")
+        RegType::default().ty(ctx, NZCV)
     }
 
     fn asm_name(&self) -> Option<String> {

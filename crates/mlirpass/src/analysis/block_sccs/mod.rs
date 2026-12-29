@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::BlockId;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// LLVM `scc_iterator` 的状态
 pub(crate) struct BlockSccs {
@@ -40,7 +40,7 @@ impl BlockSccs {
     }
 
     /// 从 `entry` 起的强连通分量，按 LLVM `scc_iterator` 的次序逐个给出；图在两次之间可以变（后继现读）
-    pub(crate) fn next(&mut self, ssa: &SsaCfg<'_>) -> Option<Vec<BlockId>> {
+    pub(crate) fn next(&mut self, ssa: &StaticSingleAssignment<'_>) -> Option<Vec<BlockId>> {
         'outer: while let Some(top) = self.visit.len().checked_sub(1) {
             // 走完栈顶的后继
             loop {

@@ -18,9 +18,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, FunctionType, MemRefType, NamedAttr, OpId, ShapedType, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, func, memref};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::behaviors::Change;
 use crate::behaviors::ArgAttrs;
@@ -65,7 +66,7 @@ impl Pass for OneShotBufferize {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let fail = |m: String| PassError::new(self.name(), m);
         if self.options.copy_before_write && self.options.test_analysis_only {
             return Err(fail(String::from("Invalid option: 'copy-before-write' cannot be used with 'test-analysis-only'")));
@@ -88,7 +89,7 @@ struct Run<'p, 'c> {
 }
 
 impl<'p, 'c> Run<'p, 'c> {
-    fn analysis<'r, 'a>(&self, ssa: &'r SsaCfg<'a>) -> BufferAnalysis<'r, 'a>
+    fn analysis<'r, 'a>(&self, ssa: &'r StaticSingleAssignment<'_>) -> BufferAnalysis<'r, 'a>
     where
         'p: 'r,
     {
@@ -96,7 +97,7 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     /// 在 `ssa` 上做一步改写，记下删掉、新建的 op；返回新建的 op
-    fn step<'a, R>(&mut self, ssa: &mut SsaCfg<'a>, f: impl FnOnce(&mut Bufferizer<'_, '_, 'a>) -> R) -> (R, Vec<OpId>) {
+    fn step<'a, R>(&mut self, ssa: &mut StaticSingleAssignment<'_>, f: impl FnOnce(&mut Bufferizer<'_, '_, 'a>) -> R) -> (R, Vec<OpId>) {
         let rw = Rewriter::new(ssa, self.cx.ctx(), self.cx.dialects(), &self.pass.behaviors);
         let mut b = Bufferizer::new(rw, &self.pass.options, &self.pass.table);
         if let Some(s) = &self.state {
@@ -117,7 +118,7 @@ impl<'p, 'c> Run<'p, 'c> {
         (out, inserted)
     }
 
-    fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), Failure> {
+    fn run(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), Failure> {
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
@@ -156,7 +157,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 上游 `bufferizeModuleOp`：按调用顺序逐个缓冲化函数（不分析的函数每次写都先拷贝），
     /// 推断返回值布局时化掉返回处的 `memref.cast`；再缓冲化顶层其余的 op；最后去掉参数上缓冲化用的属性
-    fn bufferize_module(&mut self, ssa: &mut SsaCfg<'_>, module: OpId) -> Result<(), Failure> {
+    fn bufferize_module(&mut self, ssa: &mut StaticSingleAssignment<'_>, module: OpId) -> Result<(), Failure> {
         let (mut funcs, remaining) = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).ordered(module)?;
         funcs.extend(remaining);
         let options = &self.pass.options;
@@ -192,7 +193,7 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     /// 返回值是 `memref.cast` 的取转换前的值，函数结果类型随之改成更精确的（上游 `foldMemRefCasts`）
-    fn fold_casts(&mut self, ssa: &mut SsaCfg<'_>, f: OpId) {
+    fn fold_casts(&mut self, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
         let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
         if ssa.region(fo.body).blocks().is_empty() {
             return;
@@ -201,11 +202,11 @@ impl<'p, 'c> Run<'p, 'c> {
         let Some(&first) = returns.first() else { return };
         // 上游 `unpackCast`：不从无秩转成有秩的转换
         let unpack = |v: ValueId| match ssa.value(v).defining::<memref::CastOp>() {
-            Some(c) if !(MemRefType::try_from(ssa.value(c.source).ty()).is_ok_and(|m| !m.has_rank()) && MemRefType::try_from(ssa.value(v).ty()).is_ok_and(|m| m.has_rank())) => c.source,
+            Some(c) if !(Shaped::memref(ssa.value(c.source).ty()).is_ok_and(|m| !m.has_rank()) && Shaped::memref(ssa.value(v).ty()).is_ok_and(|m| m.has_rank())) => c.source,
             _ => v,
         };
         let n = ssa.op(first).operands().len();
-        let mut types: Vec<Option<Type<'static>>> = Vec::with_capacity(n);
+        let mut types: Vec<Option<Ty>> = Vec::with_capacity(n);
         for i in 0..n {
             let t = ssa.value(unpack(ssa.op(first).operand(i))).ty().owned();
             let same = returns.iter().all(|&r| ssa.value(unpack(ssa.op(r).operand(i))).ty() == &t);
@@ -222,9 +223,9 @@ impl<'p, 'c> Run<'p, 'c> {
             }
         }
         let Some(ft) = fo.function_type.function() else { return };
-        let results: Vec<Type<'static>> = types.into_iter().zip(&ft.results).map(|(t, old)| t.unwrap_or_else(|| old.owned())).collect();
+        let results: Vec<Ty> = types.into_iter().zip(&ft.results).map(|(t, old)| t.unwrap_or_else(|| old.owned())).collect();
         let inputs = ft.inputs.clone();
-        fo.function_type = Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results }));
+        fo.function_type = TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs, results }));
         self.step(ssa, |b| {
             for (r, i, u) in sets {
                 b.rw().set_operand(r, i, u);
@@ -236,7 +237,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 函数边界的分析结果标在 IR 上（上游 `annotateFuncArgAccess`、`annotateEquivalentReturnBbArg`）：
     /// 参数上 `bufferization.access = "read" | "write" | "read-write" | "none"`，
     /// 返回处 `__equivalent_func_args__ = [与各返回值等价的参数下标，没有为 -1]`
-    fn annotate_funcs(&mut self, ssa: &mut SsaCfg<'_>, module: OpId, state: &OneShotState) {
+    fn annotate_funcs(&mut self, ssa: &mut StaticSingleAssignment<'_>, module: OpId, state: &OneShotState) {
         let m = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx());
         let mut equivalents: Vec<(OpId, Vec<i64>)> = Vec::new();
         let mut funcs: Vec<(OpId, func::FuncOp)> = Vec::new();
@@ -272,13 +273,13 @@ impl<'p, 'c> Run<'p, 'c> {
         }
         for (r, found) in equivalents {
             // 属性字典按名字有序
-            let a = NamedAttr { name: Str::from("__equivalent_func_args__"), value: Some(Attribute::Array(found.into_iter().map(Attribute::i64).collect())) };
+            let a = NamedAttr { name: Str::from("__equivalent_func_args__"), value: Some(AttrData::Array(found.into_iter().map(Attribute::i64).collect())) };
             ssa.op_mut(r).edit_attrs(|o, itn| o.set_attr_sorted(itn, a));
         }
     }
 
     /// 上游 `bufferizeOp`：按后序逐个缓冲化 `root` 之下的 op，化掉 `to_buffer(to_tensor)`，删没用的 `to_tensor`，检查遗漏
-    fn bufferize_op(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), Failure> {
+    fn bufferize_op(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), Failure> {
         let mut to_buffer: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<bufferization::ToBufferOp>()).collect();
         let mut work: Vec<OpId> = {
             let a = self.analysis(ssa);
@@ -353,14 +354,14 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 把各张量操作数是否原地标在 op 上：`__inplace_operands_attr__ = ["true" | "false" | "none", ..]`
     /// （上游 `annotateOpsWithBufferizationMarkers`）
-    fn annotate(ssa: &mut SsaCfg<'_>, root: OpId, state: &OneShotState) {
+    fn annotate(ssa: &mut StaticSingleAssignment<'_>, root: OpId, state: &OneShotState) {
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         for o in ops {
             let operands = ssa.op(o).operands();
             if !operands.iter().any(|&v| BufferAnalysis::is_tensor(ssa.value(v).ty())) {
                 continue;
             }
-            let marks: Vec<Attribute<'static>> = operands
+            let marks: Vec<Attr> = operands
                 .iter()
                 .enumerate()
                 .map(|(i, &v)| match (BufferAnalysis::is_tensor(ssa.value(v).ty()), state.in_place(o, i)) {
@@ -369,19 +370,19 @@ impl<'p, 'c> Run<'p, 'c> {
                     (true, false) => Attribute::str("false"),
                 })
                 .collect();
-            Self::set_attr(ssa, o, "__inplace_operands_attr__", Attribute::Array(marks));
+            Self::set_attr(ssa, o, "__inplace_operands_attr__", AttrData::Array(marks));
         }
     }
 
     /// 按名字有序地设置 op 的属性（属性字典有序）
-    fn set_attr(ssa: &mut SsaCfg<'_>, o: OpId, name: &str, value: Attribute<'static>) {
+    fn set_attr(ssa: &mut StaticSingleAssignment<'_>, o: OpId, name: &str, value: Attr) {
         let a = NamedAttr { name: Str::from(String::from(name)), value: Some(value) };
         ssa.op_mut(o).edit_attrs(|op, itn| op.set_attr_sorted(itn, a));
     }
 
     /// 把各张量结果、块参数的别名集合（打印出的值名）标在 op 上：`__opresult_alias_set_attr__ = [[..], ..]`、
     /// `__bbarg_alias_set_attr__ = [[[..], ..], ..]`（每个 region 每个块一组）（上游 `annotateOpsWithAliasSets`）
-    fn annotate_aliases(&self, ssa: &mut SsaCfg<'_>, root: OpId, state: &OneShotState, exec: &MultiThreadExecutor) {
+    fn annotate_aliases(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, state: &OneShotState, exec: &MultiThreadExecutor) {
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut wanted: Vec<ValueId> = Vec::new();
         for &o in &ops {
@@ -404,29 +405,29 @@ impl<'p, 'c> Run<'p, 'c> {
         wanted.dedup();
         let texts = self.cx.dialects().value_names(ssa, &wanted, exec);
         let name = |v: ValueId| wanted.binary_search(&v).map_or_else(|_| String::new(), |i| texts[i].clone());
-        let set = |v: ValueId| Attribute::Array(state.aliases_of(v).into_iter().map(|a| Attribute::str(&name(a))).collect());
-        let mut marks: Vec<(OpId, &str, Attribute<'static>)> = Vec::new();
+        let set = |v: ValueId| AttrData::Array(state.aliases_of(v).into_iter().map(|a| Attribute::str(&name(a))).collect());
+        let mut marks: Vec<(OpId, &str, Attr)> = Vec::new();
         for &o in &ops {
-            let results: Vec<Attribute<'static>> = ssa.op(o).results().iter().filter(|&&v| BufferAnalysis::is_tensor(ssa.value(v).ty())).map(|&v| set(v)).collect();
+            let results: Vec<Attr> = ssa.op(o).results().iter().filter(|&&v| BufferAnalysis::is_tensor(ssa.value(v).ty())).map(|&v| set(v)).collect();
             if !results.is_empty() {
-                marks.push((o, "__opresult_alias_set_attr__", Attribute::Array(results)));
+                marks.push((o, "__opresult_alias_set_attr__", AttrData::Array(results)));
             }
             let mut any = false;
-            let regions: Vec<Attribute<'static>> = ssa
+            let regions: Vec<Attr> = ssa
                 .op(o)
                 .regions()
                 .iter()
                 .map(|&r| {
                     let blocks = ssa.region(r).blocks().iter().map(|&b| {
-                        let args: Vec<Attribute<'static>> = ssa.block(b).args().iter().filter(|&&v| BufferAnalysis::is_tensor(ssa.value(v).ty())).map(|&v| set(v)).collect();
+                        let args: Vec<Attr> = ssa.block(b).args().iter().filter(|&&v| BufferAnalysis::is_tensor(ssa.value(v).ty())).map(|&v| set(v)).collect();
                         any |= !args.is_empty();
-                        Attribute::Array(args)
+                        AttrData::Array(args)
                     });
-                    Attribute::Array(blocks.collect())
+                    AttrData::Array(blocks.collect())
                 })
                 .collect();
             if any {
-                marks.push((o, "__bbarg_alias_set_attr__", Attribute::Array(regions)));
+                marks.push((o, "__bbarg_alias_set_attr__", AttrData::Array(regions)));
             }
         }
         for (o, n, a) in marks {
@@ -435,7 +436,7 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     /// 先序遍历（不进入嵌套的模块），给登记过的 op 解决冲突
-    fn insert_copies(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), Failure> {
+    fn insert_copies(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), Failure> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| !ssa.op(o).ancestors().take_while(|&p| p != root).any(|p| p != o && ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>())).collect();
         for o in ops {
             if self.analysis(ssa).handler(o).is_none() {

@@ -733,7 +733,7 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 
   - 输入在构造 `Target` 时给（结构体持有借用），`emit` 只管写：`ElfObject<'i, 'a>`（`.o`：`ElfObject::new(ElfWriter, &ObjectBuilder, Module)`，在 `elf/`）、
     `Linker`（可执行文件：输入经 `add_object` / `add_elf` / `add_archive` 先给，`Linker` 自身实现 `Target`）、`AsmText<'i, 'a>`（`.s`：`AsmText::new(Module)`）。
-    两个生命周期同 `Module`：`SsaCfg<'a>` 对 `'a` 不变，不能并成一个。
+    两个生命周期同 `Module`：`'i` 是各项输入的借用，`'a` 是 `StaticSingleAssignment<'a>` 对图的借用。
   - `ElfWriter::write(obj, &mut dyn TargetEmitter)` 仍公开（写已建好的 `Object`）；流式写出只经 `ElfObject`；
     `ObjectBuilder::build(exec: &MultiThreadExecutor, Module, &Layout)`。
 

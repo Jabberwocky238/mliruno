@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use moremath::DomTree;
 
@@ -30,7 +30,7 @@ pub(crate) struct BlockFreq {
 
 impl BlockFreq {
     /// `blocks`：region 的块（下标即 `succs` 里的编号，至少一块）；`is_ret(t)`：终结符 `t` 是返回；`weights(t, i)`：终结符 `t` 第 `i` 个后继的权重（没有为 `None`）
-    pub(crate) fn new(ssa: &SsaCfg<'_>, blocks: &[BlockId], succs: &[Vec<usize>], is_ret: impl Fn(OpId) -> bool, weights: impl Fn(OpId, usize) -> Option<u64>) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], succs: &[Vec<usize>], is_ret: impl Fn(OpId) -> bool, weights: impl Fn(OpId, usize) -> Option<u64>) -> Self {
         let n = blocks.len();
         let dom = DomTree::new(succs, 0);
         let dominates = |a: usize, b: usize| -> bool { a == b || dom.dominates(a, b) };

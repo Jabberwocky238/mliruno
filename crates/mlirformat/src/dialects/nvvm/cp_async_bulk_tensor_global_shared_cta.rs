@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Attr;
+use crate::dialects::llvm::LlvmPtr;
 
 #[mlir::op(
     "nvvm.cp.async.bulk.tensor.global.shared.cta",
@@ -9,18 +9,18 @@ use mlircontext::Attr;
 )]
 pub struct CpAsyncBulkTensorSharedCTAToGlobalOp {
     #[name = "tmaDescriptor"]
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub tma_descriptor: ValueId,
     #[name = "srcMem"]
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub src_mem: ValueId,
     #[dtype(is = i32)]
     pub coordinates: Vec<ValueId>,
     #[name = "l2CacheHint"]
     #[dtype(is = i64)]
     pub l2_cache_hint: Option<ValueId>,
-    #[attr(dialect = "nvvm.tma_store_mode", default = "<TILE>")]
-    pub mode: Option<Attr>,
+    #[attr(default = "tile")]
+    pub mode: Option<TMAStoreMode>,
     #[dtype(is = i1)]
     pub predicate: Option<ValueId>,
 }

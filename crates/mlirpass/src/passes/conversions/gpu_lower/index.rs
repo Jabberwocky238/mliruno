@@ -9,9 +9,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, NamedAttr, OpId, Signedness, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Signedness, Ty, ValueId};
 use mlirformat::dialects::{arith, gpu, llvm, rocdl};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::{Build, Cast, LlvmTypes};
 use crate::{Chipset, PassCx, Rewriter, Rule, RuleTable};
@@ -25,11 +25,11 @@ pub(super) fn register_common(t: &mut RuleTable) {
     t.add(GlobalId);
 }
 
-pub(super) const I32: Type<'static> = int(32);
-const I64: Type<'static> = int(64);
+pub(super) const I32: Ty = int(32);
+const I64: Ty = int(64);
 
-const fn int(width: u32) -> Type<'static> {
-    Type::Integer { signedness: Signedness::Signless, width }
+const fn int(width: u32) -> Ty {
+    TypeData::Integer { signedness: Signedness::Signless, width }
 }
 
 pub(super) const LOCAL_SIZE: &str = "__ockl_get_local_size";
@@ -39,19 +39,19 @@ const NUM_GROUPS: &str = "__ockl_get_num_groups";
 const MAX_THREADS_PER_BLOCK_DIM: i64 = 1024;
 
 /// `#llvm.constant_range<iN, lo, hi>`
-pub(super) fn range(bits: u32, lo: i64, hi: i64) -> Attribute<'static> {
+pub(super) fn range(bits: u32, lo: i64, hi: i64) -> Attr {
     let ext = Extended { name: Str::from("llvm.constant_range"), body: Some(Str::from(format!("<i{bits}, {lo}, {hi}>"))), params: Vec::new() };
-    Attribute::Extended { ext: Box::new(ext), ty: None }
+    AttrData::Extended { ext: Box::new(ext), ty: None }
 }
 
 /// 只有一个结果的 `res_attrs`：`[{attrs..}]`
-fn res_attrs(attrs: Vec<NamedAttr<'static>>) -> Attribute<'static> {
-    Attribute::Array(vec![Attribute::Dict(attrs.into_iter().collect())].into_iter().collect())
+fn res_attrs(attrs: Vec<(Sym, Attr)>) -> Attr {
+    AttrData::Array(vec![AttrData::Dict(attrs.into_iter().collect())].into_iter().collect())
 }
 
 /// `#gpu<dim x>` 的维号
-fn dim(a: &Attribute<'_>) -> usize {
-    let Attribute::Extended { ext, .. } = a else { return 0 };
+fn dim(a: Attr) -> usize {
+    let AttrData::Extended { ext, .. } = a else { return 0 };
     match ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').rsplit(' ').next() {
         Some("y") => 1,
         Some("z") => 2,
@@ -70,8 +70,8 @@ pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Op
         } else {
             None
         };
-        let a = a.or_else(|| ssa.op(p).data().attr(ssa.interners(), name).cloned());
-        if let Some(Attribute::DenseArray { values, .. }) = a {
+        let a = a.or_else(|| ssa.op(p).data().attr(ssa.cfg().interners(), name).cloned());
+        if let Some(AttrData::DenseArray { values, .. }) = a {
             return values.get(d).and_then(|&v| v.try_into().ok());
         }
     }
@@ -79,11 +79,11 @@ pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Op
 }
 
 /// Id 类的范围：已知大小或 `upper_bound`（后者优先）给 `[0, n)`
-pub(super) fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
+pub(super) fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attr>) -> Option<Attr> {
     upper_bound(ub).or_else(|| known(rw, op, grid, d)).map(|n| range(32, 0, n))
 }
 
-pub(super) fn upper_bound(a: &Option<Attribute<'_>>) -> Option<i64> {
+pub(super) fn upper_bound(a: &Option<Attr>) -> Option<i64> {
     a.as_ref().and_then(|a| a.as_i64()).and_then(|v| i64::try_from(v).ok())
 }
 
@@ -91,10 +91,10 @@ pub(super) fn upper_bound(a: &Option<Attribute<'_>>) -> Option<i64> {
 pub(super) fn to_index(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, from: u32, t: &LlvmTypes) -> ValueId {
     let bits = t.index_bits();
     if bits > from {
-        let h_res = rw.ssa().interners().legacy_ty(&int(bits));
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(bits));
         Cast::make(rw, op, &llvm::SExtOp { arg: v, res: h_res, ..Default::default() })
     } else if bits < from {
-        let h_res = rw.ssa().interners().legacy_ty(&int(bits));
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(bits));
         Cast::make(rw, op, &llvm::TruncOp { arg: v, res: h_res, ..Default::default() })
     } else {
         v
@@ -140,9 +140,9 @@ impl<'a> Rule<'a> for BlockId {
 /// 调 ockl 取块 / 网格大小（上游 `getKnownOrOcklDim`）；`block`：块大小，没有上界时也给 `[1, 1025)`
 pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize, ub: Option<i64>, block: bool) -> ValueId {
     if let Some(n) = known(rw, op, !block, d) {
-        return Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(n.into(), I64), res: rw.ssa().interners().legacy_ty(&I64), ..Default::default() });
+        return Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(n.into(), I64), res: rw.ssa().cfg().interners().legacy_ty(&I64), ..Default::default() });
     }
-    let c = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((d as i64).into(), I32), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
+    let c = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((d as i64).into(), I32), res: rw.ssa().cfg().interners().legacy_ty(&I32), ..Default::default() });
     let range = match (ub, block) {
         (Some(n), _) => Some(range(64, 1, n + 1)),
         (None, true) => Some(range(64, 1, MAX_THREADS_PER_BLOCK_DIM + 1)),
@@ -150,10 +150,10 @@ pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize
     };
     let res_attrs = range.map(|r| res_attrs(vec![NamedAttr { name: Str::from("llvm.range"), value: Some(r) }]));
     let call = llvm::CallOp {
-        callee: Some(Attribute::SymbolRef(vec![Str::from(String::from(name))])),
+        callee: Some(AttrData::SymbolRef(vec![Str::from(String::from(name))])),
         callee_operands: vec![c],
         res_attrs,
-        result: vec![rw.ssa().interners().legacy_ty(&I64)],
+        result: vec![rw.ssa().cfg().interners().legacy_ty(&I64)],
         ..Default::default()
     };
     Cast::make(rw, op, &call)
@@ -187,8 +187,8 @@ impl<'a> Rule<'a> for GridDim {
 
 /// `mbcnt.lo(-1, 0)` 再 `mbcnt.hi(-1, ·)`（上游 `getLaneId`）
 pub(super) fn lane_id(rw: &mut Rewriter<'_, '_>, op: OpId) -> ValueId {
-    let zero = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), I32), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
-    let minus1 = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((-1i64).into(), I32), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
+    let zero = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), I32), res: rw.ssa().cfg().interners().legacy_ty(&I32), ..Default::default() });
+    let minus1 = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((-1i64).into(), I32), res: rw.ssa().cfg().interners().legacy_ty(&I32), ..Default::default() });
     let attrs = |hi: i64| res_attrs(vec![NamedAttr { name: Str::from("llvm.noundef"), value: None }, NamedAttr { name: Str::from("llvm.range"), value: Some(range(32, 0, hi)) }]);
     let lo = Cast::make(rw, op, &rocdl::MbcntLoOp { in0: minus1, in1: zero, res_attrs: Some(attrs(32)), res: Ty::I32, ..Default::default() });
     Cast::make(rw, op, &rocdl::MbcntHiOp { in0: minus1, in1: lo, res_attrs: Some(attrs(64)), res: Ty::I32, ..Default::default() })
@@ -223,9 +223,9 @@ impl<'a> Rule<'a> for SubgroupSize {
 }
 
 /// 模块 `m` 里调了 ockl 函数时，在开头声明它（`(i32) -> i64`）
-pub(super) fn declare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes) {
-    let called = |ssa: &SsaCfg<'_>, name: &str| {
-        ssa.op(m).preorder().any(|o| ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(&c.callee, Some(Attribute::SymbolRef(p)) if p.len() == 1 && *p[0] == *name)))
+pub(super) fn declare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes) {
+    let called = |ssa: &StaticSingleAssignment<'_>, name: &str| {
+        ssa.op(m).preorder().any(|o| ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(&c.callee, Some(AttrData::SymbolRef(p)) if p.len() == 1 && *p[0] == *name)))
     };
     let mut need = Vec::new();
     for name in [NUM_GROUPS, LOCAL_SIZE] {
@@ -236,7 +236,7 @@ pub(super) fn declare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTyp
     let Some(&r) = ssa.op(m).regions().first() else { return };
     let Some(&top) = ssa.region(r).blocks().first() else { return };
     let existing: Vec<String> = ssa.block(top).ops().filter_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>()).filter_map(|f| match f.sym_name {
-            Attribute::Str { lit, .. } => Some(String::from(&*lit)),
+            AttrData::Str { lit, .. } => Some(String::from(&*lit)),
             _ => None,
         }).collect();
     let mut b = Build::new(ssa, cx.dialects());
@@ -245,7 +245,7 @@ pub(super) fn declare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTyp
             continue;
         }
         let ty = t.func_type(&[I32], &[I64]);
-        b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(name), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
+        b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from(name), ty: None }, function_type: AttrData::Type(ty), ..Default::default() }, At::Start(top));
     }
 }
 

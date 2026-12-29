@@ -49,8 +49,8 @@ fn libc<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, name: &str, args: &[Va
 const INLINE_COPY_BYTES: u64 = 64;
 
 /// 常量长度 `len` 的小复制：全部先读再全部写（重叠的 memmove 也对），替换 `op`；不是小常量返回 `false`
-fn copy_inline<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: &mlircontext::Attribute<'_>) -> bool {
-    let Some(n) = e.rw().ssa().const_int(len).and_then(mlircontext::ApInt::as_u64) else { return false };
+fn copy_inline<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: Attr) -> bool {
+    let Some(n) = e.rw().ssa().const_int(len).and_then(mlirformat::ApInt::as_u64) else { return false };
     if n == 0 || n > INLINE_COPY_BYTES || volatile.as_bool() != Some(false) {
         return false;
     }
@@ -116,8 +116,8 @@ const INLINE_SET_STORES: u64 = 16;
 /// 常量长度 `len`、常量字节 `val` 的小 memset：按字宽写重复字节的常量，不足一字的尾部从 `n - 字宽` 处写、与前一个字重叠；
 /// 不到一字时 1 / 2 / 4 字节写（两次重叠）。替换 `op`；不是小常量返回 `false`（miniz compress_block 的 8 / 24 / 32 / 112 字节
 /// 表清零原来都调 memset@plt，LLVM 全展开）
-fn set_inline<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, val: ValueId, len: ValueId, volatile: &mlircontext::Attribute<'_>) -> bool {
-    let Some(n) = e.rw().ssa().const_int(len).and_then(mlircontext::ApInt::as_u64) else { return false };
+fn set_inline<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, val: ValueId, len: ValueId, volatile: Attr) -> bool {
+    let Some(n) = e.rw().ssa().const_int(len).and_then(mlirformat::ApInt::as_u64) else { return false };
     let Some(b) = e.const_int(val) else { return false };
     let word = u64::from(E::XLEN / 8);
     if n == 0 || n > INLINE_SET_STORES * word || volatile.as_bool() != Some(false) {

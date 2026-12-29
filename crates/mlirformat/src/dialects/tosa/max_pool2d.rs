@@ -19,7 +19,7 @@ pub struct MaxPool2dOp {
 
 impl<'a> IRParse<'a> for MaxPool2dOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        enum_form::parse(ssa, p, "tosa.max_pool2d", "nan_mode")
+        enum_form::parse::<Self, NanPropagationMode>(ssa, p, "tosa.max_pool2d", "nan_mode")
     }
 }
 

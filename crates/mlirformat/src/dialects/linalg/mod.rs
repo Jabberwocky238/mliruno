@@ -5,9 +5,22 @@
 use mlircontext::{AttrData, AttrTrait, Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{AffineExpr, AffineMap, Body, Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
+use crate::{AffineExpr, AffineMap, Body, Cases, Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
 
-#[mlir::dialect("linalg")]
+mod attrs;
+pub use attrs::{BinaryFn, ElementwiseKind, IteratorType, TernaryFn, TypeFn, UnaryFn};
+
+#[mlir::dialect(
+    "linalg",
+    attrs(
+        BinaryFn,
+        ElementwiseKind,
+        IteratorType,
+        TernaryFn,
+        TypeFn,
+        UnaryFn
+    )
+)]
 pub struct LinalgDialect;
 
 impl LinalgDialect {

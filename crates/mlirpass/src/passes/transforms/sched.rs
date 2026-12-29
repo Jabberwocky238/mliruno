@@ -25,8 +25,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, Type, ValueId};
-use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
+use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, Ty, TypeData, ValueId};
+use mlircontext::{At, Def, OpRef, StaticSingleAssignment};
+use mlirformat::{Access, AccessKind, Entry, Table, Typed};
 use unoalloc::RegClass;
 
 use crate::analysis::live_through;
@@ -58,26 +59,26 @@ pub(super) struct Sched {
 }
 
 /// 延迟看字段的 op 实现：给出这条指令的调度信息
-pub(super) trait SchedOp<'a>: Op<'a> {
+pub(super) trait SchedOp<'a>: Op {
     fn sched(&self) -> Sched;
 }
 
 /// [`Model`] 的表项
 trait SchedEntry: Send + Sync {
-    fn sched(&self, op: OpRef<&SsaCfg<'_>>) -> Option<Sched>;
+    fn sched(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<Sched>;
 }
 
 /// 只看 op 名的一项
 struct Fixed(Sched);
 
 impl SchedEntry for Fixed {
-    fn sched(&self, _op: OpRef<&SsaCfg<'_>>) -> Option<Sched> {
+    fn sched(&self, _op: OpRef<&StaticSingleAssignment<'_>>) -> Option<Sched> {
         Some(self.0)
     }
 }
 
 impl<T: for<'a> SchedOp<'a>> SchedEntry for Typed<T> {
-    fn sched(&self, op: OpRef<&SsaCfg<'_>>) -> Option<Sched> {
+    fn sched(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<Sched> {
         op.get::<T>().map(|t| t.sched())
     }
 }
@@ -112,7 +113,7 @@ impl Model {
     }
 
     /// 登记 `T`；登记过的换掉（一个 op 一项，后登记的算数：宿主可以改登记目标表里的 op）
-    fn fixed<T: Op<'static>>(&mut self, kind: Kind, latency: u32) -> &mut Self {
+    fn fixed<T: Op>(&mut self, kind: Kind, latency: u32) -> &mut Self {
         let list = self.table.list_mut(Typed::<T>::name());
         list.clear();
         list.push(Box::new(Fixed(Sched { kind, latency })));
@@ -120,22 +121,22 @@ impl Model {
     }
 
     /// 只读写寄存器的 op，结果延迟 `latency`
-    pub(super) fn pure<T: Op<'static>>(&mut self, latency: u32) -> &mut Self {
+    pub(super) fn pure<T: Op>(&mut self, latency: u32) -> &mut Self {
         self.fixed::<T>(Kind::Pure, latency)
     }
 
     /// 读内存的 op
-    pub(super) fn load<T: Op<'static>>(&mut self, latency: u32) -> &mut Self {
+    pub(super) fn load<T: Op>(&mut self, latency: u32) -> &mut Self {
         self.fixed::<T>(Kind::Load, latency)
     }
 
     /// 写内存的 op
-    pub(super) fn store<T: Op<'static>>(&mut self) -> &mut Self {
+    pub(super) fn store<T: Op>(&mut self) -> &mut Self {
         self.fixed::<T>(Kind::Store, 1)
     }
 
     /// 屏障（结果延迟 `latency`，如调用的返回值）
-    pub(super) fn barrier<T: Op<'static>>(&mut self, latency: u32) -> &mut Self {
+    pub(super) fn barrier<T: Op>(&mut self, latency: u32) -> &mut Self {
         self.fixed::<T>(Kind::Barrier, latency)
     }
 
@@ -145,7 +146,7 @@ impl Model {
         self
     }
 
-    fn sched(&self, ssa: &SsaCfg<'_>, op: OpId) -> Result<Sched, String> {
+    fn sched(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<Sched, String> {
         let name = ssa.op(op).name();
         if let Some(s) = self.table.get(name).and_then(|h| h.sched(ssa.op(op))) {
             return Ok(s);
@@ -158,7 +159,7 @@ impl Model {
 pub(super) trait Target {
     fn model(&self) -> &Model;
     /// 值的寄存器：类与物理编号（`None` 为虚拟）；不是寄存器为 `None`
-    fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)>;
+    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)>;
     /// 认拷贝的事实表（[`Roles::copy_src`]），给 biasPhysReg 用；表里是 `dyn`、不跨线程，每次调度现建
     fn copy_roles(&self) -> Roles;
 }
@@ -171,7 +172,7 @@ enum Res {
 }
 
 /// 值占的唯一资源；虚拟寄存器为 `None`
-fn resource(t: &dyn Target, ty: &Type<'_>) -> Option<Res> {
+fn resource(t: &dyn Target, ty: Ty) -> Option<Res> {
     match t.reg_of(ty) {
         Some((_, None)) => None,
         Some((c, Some(n))) => Some(Res::Phys(c.index() as u8, n)),
@@ -180,7 +181,7 @@ fn resource(t: &dyn Target, ty: &Type<'_>) -> Option<Res> {
 }
 
 /// 虚拟寄存器的类（0 整数，1 浮点）；不是虚拟寄存器为 `None`
-fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
+fn vclass(t: &dyn Target, ty: Ty) -> Option<usize> {
     match t.reg_of(ty)? {
         (RegClass::Int, None) => Some(0),
         (RegClass::Float, None) => Some(1),
@@ -189,7 +190,7 @@ fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
 }
 
 /// 调度 `root` 里每个 `func.func` 的每个块
-pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
+pub(super) fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
     let branches = crate::BranchTable::machine();
     let roles = t.copy_roles();
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
@@ -220,7 +221,7 @@ struct Edge {
 
 /// 一个块里 op 的新次序；`base`：穿过这个块的虚拟寄存器数
 /// 块 `b` 的终结符传给各后继的（后继的块参数，实参）：实参进到块参数（如环的回边：新值替换旧值进下一圈）
-fn loop_carried(ssa: &SsaCfg<'_>, branches: &crate::BranchTable, b: BlockId) -> Vec<(ValueId, ValueId)> {
+fn loop_carried(ssa: &StaticSingleAssignment<'_>, branches: &crate::BranchTable, b: BlockId) -> Vec<(ValueId, ValueId)> {
     let Some(t) = ssa.block(b).ops().last() else { return Vec::new() };
     let mut out = Vec::new();
     for (k, &s) in ssa.op(t).successors().iter().enumerate() {
@@ -235,7 +236,7 @@ fn loop_carried(ssa: &SsaCfg<'_>, branches: &crate::BranchTable, b: BlockId) -> 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], carried: &[(ValueId, ValueId)], roles: &Roles) -> Result<Vec<OpId>, String> {
+fn schedule(ssa: &StaticSingleAssignment<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], carried: &[(ValueId, ValueId)], roles: &Roles) -> Result<Vec<OpId>, String> {
     let model = t.model();
     let n = ops.len();
     let info: Vec<Sched> = ops.iter().map(|&o| model.sched(ssa, o)).collect::<Result<_, _>>()?;
@@ -519,7 +520,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
 }
 
 /// `op` 所在的、属于 `index` 的块顶层 op（嵌套的取祖先）；都不是时返回 `op`
-fn top_in(ssa: &SsaCfg<'_>, op: OpId, index: &IdMap<OpId, usize>) -> OpId {
+fn top_in(ssa: &StaticSingleAssignment<'_>, op: OpId, index: &IdMap<OpId, usize>) -> OpId {
     if index.contains_key(&op) {
         return op;
     }
@@ -544,7 +545,7 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
-        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).region(0);
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();

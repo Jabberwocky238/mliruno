@@ -18,9 +18,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, FunctionType, IdMap, IntoStatic, OpId, ShapedType, Str, Ty, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, TypeData, IdMap, OpId, Sym, Ty, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, arm, func, index, memref, scf, vector};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::{Behaviors, ViewTypes};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -53,7 +54,7 @@ impl Pass for ArmSmeVectorLegalization {
         "arm-sme-vector-legalization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.pre.run(cx, ssa, op, exec)?;
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
@@ -68,23 +69,23 @@ impl Pass for ArmSmeVectorLegalization {
 /// 要拆的类型：（瓦片类型, 瓦片边长（基数）, 行, 列（基数））
 #[derive(Clone)]
 struct Split {
-    tile: Type<'static>,
+    tile: Ty,
     m: i64,
     rows: i64,
     cols: i64,
 }
 
 impl Split {
-    fn of(t: &Type<'_>) -> Option<Self> {
-        let v = VectorType::try_from(t).ok()?;
+    fn of(t: Ty) -> Option<Self> {
+        let v = Shaped::vector(t).ok()?;
         let shape = v.shape()?;
         let [Dim::Scalable(r), Dim::Scalable(c)] = shape[..] else { return None };
         let elem = t.element_type();
         let bits: i64 = match elem {
-            Type::Integer { width, .. } if matches!(width, 8 | 16 | 32 | 64 | 128) => i64::from(*width),
-            Type::Float(FloatKind::F16 | FloatKind::BF16) => 16,
-            Type::Float(FloatKind::F32) => 32,
-            Type::Float(FloatKind::F64) => 64,
+            TypeData::Integer { width, .. } if matches!(width, 8 | 16 | 32 | 64 | 128) => i64::from(*width),
+            TypeData::Float(FloatKind::F16 | FloatKind::BF16) => 16,
+            Ty::F32 => 32,
+            Ty::F64 => 64,
             _ => return None,
         };
         let m = 128 / bits;
@@ -116,22 +117,22 @@ impl Split {
 }
 
 /// 一维瓦片切片类型 `vector<[m]xT>`
-fn slice_type(s: &Split) -> Type<'static> {
+fn slice_type(s: &Split) -> Ty {
     Type::vector(&[s.m], &[true], s.tile.element_type().clone())
 }
 
 /// 值 `v` 要拆
-fn illegal(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
+fn illegal(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
     Split::of(ssa.value(v).ty()).is_some()
 }
 
 /// 掩码可用：没有，或由 `vector.create_mask` 来
-fn mask_ok(ssa: &SsaCfg<'_>, mask: Option<ValueId>) -> bool {
+fn mask_ok(ssa: &StaticSingleAssignment<'_>, mask: Option<ValueId>) -> bool {
     mask.is_none_or(|m| ssa.value(m).defining::<vector::CreateMaskOp>().is_some())
 }
 
 /// 置换映射（每个结果是一维、各不相同、个数等于维数）及它是否恒等
-fn permutation(a: &Attribute<'_>) -> Option<bool> {
+fn permutation(a: Attr) -> Option<bool> {
     let m = AffineMap::try_from(a).ok()?;
     if m.results.len() != m.dims as usize {
         return None;
@@ -151,7 +152,7 @@ fn permutation(a: &Attribute<'_>) -> Option<bool> {
 }
 
 /// 函数里用到要拆类型的 op 都会改写
-fn convertible(ssa: &SsaCfg<'_>, f: OpId) -> bool {
+fn convertible(ssa: &StaticSingleAssignment<'_>, f: OpId) -> bool {
     let ops: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
     let mut any = false;
     for o in ops {
@@ -167,7 +168,7 @@ fn convertible(ssa: &SsaCfg<'_>, f: OpId) -> bool {
         }
         any = true;
         let ok = if let Some(c) = op.get::<arith::Constant>() {
-            matches!(&c.value, Attribute::Builtin { name, body, .. } if name == "dense" && !body.contains('['))
+            matches!(&c.value, AttrData::Builtin { name, body, .. } if name == "dense" && !body.contains('['))
         } else if let Some(p) = op.get::<vector::OuterProductOp>() {
             let masked = op.parent_op().and_then(|m| ssa.op(m).get::<vector::MaskOp>());
             illegal(ssa, op.result(0)) && mask_ok(ssa, masked.map(|m| m.mask)) && p.acc.iter().all(|&a| illegal(ssa, a))
@@ -192,7 +193,7 @@ fn convertible(ssa: &SsaCfg<'_>, f: OpId) -> bool {
 }
 
 /// 改写一个函数
-fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, f: OpId) {
+fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
     let Some(fo) = ssa.op(f).get::<func::FuncOp>() else { return };
     let Some(&entry) = ssa.region(fo.body).blocks().first() else { return };
     let mut map: IdMap<ValueId, Vec<ValueId>> = IdMap::default();
@@ -201,7 +202,7 @@ fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, f: OpId
     let mut old_args = Vec::new();
     for (i, &a) in args.iter().enumerate().rev() {
         let Some(s) = Split::of(ssa.value(a).ty()) else { continue };
-        let tiles: Vec<ValueId> = (0..s.count()).map(|k| { let h_ty = ssa.interners().legacy_ty(&s.tile); ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None) }).collect();
+        let tiles: Vec<ValueId> = (0..s.count()).map(|k| { let h_ty = ssa.cfg().interners().legacy_ty(&s.tile); ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None) }).collect();
         map.insert(a, tiles);
         old_args.push(i);
     }
@@ -227,9 +228,9 @@ fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, f: OpId
     for i in old_args {
         ssa.block_mut(entry).erase_arg(i);
     }
-    let inputs: Vec<Type<'static>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
+    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
     let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
-    let Type::Function(ft) = &fo.function_type else { return };
+    let TypeData::Function(ft) = &fo.function_type else { return };
     let mut results = Vec::new();
     for r in &ft.results {
         match Split::of(r) {
@@ -237,7 +238,7 @@ fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, f: OpId
             None => results.push(r.clone().into_static()),
         }
     }
-    fo.function_type = Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results }));
+    fo.function_type = TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs, results }));
     let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
     rw.update(f, &fo);
 }
@@ -251,7 +252,7 @@ struct At2<'r, 's, 'a> {
 
 impl At2<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() };
+        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() };
         self.rw.create_value(&c, self.before)
     }
 
@@ -290,8 +291,8 @@ impl At2<'_, '_, '_> {
         let m = mask?;
         let cm = self.rw.ssa().value(m).defining::<vector::CreateMaskOp>()?;
         let dims = self.offset(&cm.mask_dim_sizes, &[-row, -col]);
-        let ty = Type::vector(&[s.m, s.m], &[true, true], Type::I1);
-        Some(self.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: dims, result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, self.before))
+        let ty = Type::vector(&[s.m, s.m], &[true, true], Ty::I1);
+        Some(self.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: dims, result: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, self.before))
     }
 }
 
@@ -300,12 +301,12 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<Valu
     let ssa = rw.ssa();
     if let Some(c) = ssa.op(o).get::<arith::Constant>() {
         let r = ssa.op(o).result(0);
-        let Some(s) = Split::of(rw.ssa().interners().legacy_type(c.result)) else { return false };
+        let Some(s) = Split::of(rw.ssa().cfg().interners().legacy_type(c.result)) else { return false };
         let value = match &c.value {
-            Attribute::Builtin { name, body, .. } => Attribute::Builtin { name: name.clone(), body: body.clone(), ty: Some(s.tile.clone()) },
+            AttrData::Builtin { name, body, .. } => AttrData::Builtin { name: name.clone(), body: body.clone(), ty: Some(s.tile.clone()) },
             _ => return false,
         };
-        let h_result = rw.ssa().interners().legacy_ty(&s.tile);
+        let h_result = rw.ssa().cfg().interners().legacy_ty(&s.tile);
         let t = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, o);
         map.insert(r, vec![t; s.count()]);
         return true;
@@ -325,7 +326,7 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<Valu
         return outer(rw, o, &p, None, r, map);
     }
     if let Some(r) = ssa.op(o).get::<vector::TransferReadOp>() {
-        let Some(s) = Split::of(rw.ssa().interners().legacy_type(r.vector)) else { return false };
+        let Some(s) = Split::of(rw.ssa().cfg().interners().legacy_type(r.vector)) else { return false };
         let Some(identity) = permutation(&r.permutation_map) else { return false };
         let res = ssa.op(o).result(0);
         let mut at = At2 { rw, before: o, vscale: None };
@@ -333,7 +334,7 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<Valu
         for (row, col) in s.tiles(!identity) {
             let mask = at.tile_mask(r.mask.first().copied(), &s, row, col);
             let indices = at.offset(&r.indices, &[row, col]);
-            let h10 = at.rw.ssa().interners().legacy_ty(&s.tile);
+            let h10 = at.rw.ssa().cfg().interners().legacy_ty(&s.tile);
             let t = vector::TransferReadOp { indices, mask: mask.into_iter().collect(), vector: h10, ..r.clone() };
             tiles.push(at.rw.create_value(&t, o));
         }
@@ -381,26 +382,26 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<Valu
 
 /// 外积按瓦片拆（MLIR `LegalizeVectorOuterProductOpsByDecomposition`）；`root` 是外积本身或包着它的 `vector.mask`
 fn outer(rw: &mut Rewriter<'_, '_>, root: OpId, p: &vector::OuterProductOp, mask: Option<ValueId>, res: ValueId, map: &mut IdMap<ValueId, Vec<ValueId>>) -> bool {
-    let Some(s) = Split::of(rw.ssa().interners().legacy_type(p.result)) else { return false };
+    let Some(s) = Split::of(rw.ssa().cfg().interners().legacy_type(p.result)) else { return false };
     let acc: Vec<ValueId> = p.acc.first().and_then(|a| map.get(a).cloned()).unwrap_or_default();
     let slice = slice_type(&s);
     let mut at = At2 { rw, before: root, vscale: None };
     let mut tiles = Vec::new();
     for (k, (row, col)) in s.tiles(false).into_iter().enumerate() {
         let m = at.tile_mask(mask, &s, row, col);
-        let pos = |x: i64| Attribute::of_int(i128::from(x), Type::int(64));
-        let h9 = at.rw.ssa().interners().legacy_ty(&slice);
+        let pos = |x: i64| Attribute::of_int(i128::from(x), Ty::I64);
+        let h9 = at.rw.ssa().cfg().interners().legacy_ty(&slice);
         let lhs = at.rw.create_value(&vector::ScalableExtractOp { source: p.lhs, pos: pos(row), result: h9, ..Default::default() }, root);
-        let h8 = at.rw.ssa().interners().legacy_ty(&slice);
+        let h8 = at.rw.ssa().cfg().interners().legacy_ty(&slice);
         let rhs = at.rw.create_value(&vector::ScalableExtractOp { source: p.rhs, pos: pos(col), result: h8, ..Default::default() }, root);
-        let h7 = at.rw.ssa().interners().legacy_ty(&s.tile);
+        let h7 = at.rw.ssa().cfg().interners().legacy_ty(&s.tile);
         let op = vector::OuterProductOp { lhs, rhs, acc: acc.get(k).copied().into_iter().collect(), kind: p.kind.clone(), result: h7, ..Default::default() };
         let inner = at.rw.create(&op, root);
         let v = at.rw.ssa().op(inner).result(0);
         let v = match m {
             None => v,
             Some(mask) => {
-                let h6 = at.rw.ssa().interners().legacy_ty(&s.tile);
+                let h6 = at.rw.ssa().cfg().interners().legacy_ty(&s.tile);
                 let mo = at.rw.create(&vector::MaskOp { mask, results: vec![h6], ..Default::default() }, inner);
                 let b = at.rw.add_block(at.rw.ssa().op(mo).region(0));
                 let y = at.rw.create_at(&vector::YieldOp { operands: vec![v], ..Default::default() }, At::End(b));
@@ -425,10 +426,10 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
     let i = at.rw.add_arg(body, mlircontext::Ty::INDEX);
     let y = at.rw.create_at(&scf::YieldOp::default(), At::End(body));
     let mask = w.mask.first().copied();
-    let slice_mask_ty = Type::vector(&[s.m], &[true], Type::I1);
+    let slice_mask_ty = Type::vector(&[s.m], &[true], Ty::I1);
     let map1 = AffineMap::try_from(&w.permutation_map).ok().map(|m| AffineMap { dims: m.dims, syms: m.syms, results: m.results[1..].to_vec() });
     let in_bounds = match &w.in_bounds {
-        Attribute::Array(xs) => Attribute::Array(xs[1..].to_vec()),
+        AttrData::Array(xs) => AttrData::Array(xs[1..].to_vec()),
         a => a.clone(),
     };
     let mut at = At2 { rw: at.rw, before: y, vscale: at.vscale };
@@ -440,18 +441,18 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
         let store_col = at.add(tile_col, w.indices[1]);
         let slice_mask = mask.map(|m| {
             let mty = at.rw.ssa().value(m).ty();
-            let row_ty = Type::vector(&mty.dims().map_or(vec![], |d| d[1..].to_vec()), &[true], Type::I1);
-            let e = vector::ExtractOp { source: m, dynamic_position: vec![slice_idx], static_position: Attribute::dense_i64(&[Dim::DYNAMIC]), result: at.rw.ssa().interners().legacy_ty(&row_ty), ..Default::default() };
+            let row_ty = Type::vector(&mty.dims().map_or(vec![], |d| d[1..].to_vec()), &[true], Ty::I1);
+            let e = vector::ExtractOp { source: m, dynamic_position: vec![slice_idx], static_position: Attribute::dense_i64(&[Dim::DYNAMIC]), result: at.rw.ssa().cfg().interners().legacy_ty(&row_ty), ..Default::default() };
             let sm = at.rw.create_value(&e, y);
             if row_ty == slice_mask_ty {
                 sm
             } else {
-                let pos = Attribute::of_int(i128::from(*col), Type::int(64));
-                at.rw.create_value(&vector::ScalableExtractOp { source: sm, pos, result: at.rw.ssa().interners().legacy_ty(&slice_mask_ty), ..Default::default() }, y)
+                let pos = Attribute::of_int(i128::from(*col), Ty::I64);
+                at.rw.create_value(&vector::ScalableExtractOp { source: sm, pos, result: at.rw.ssa().cfg().interners().legacy_ty(&slice_mask_ty), ..Default::default() }, y)
             }
         });
         let row_ty = slice_type(s);
-        let e = vector::ExtractOp { source: t, dynamic_position: vec![i], static_position: Attribute::dense_i64(&[Dim::DYNAMIC]), result: at.rw.ssa().interners().legacy_ty(&row_ty), ..Default::default() };
+        let e = vector::ExtractOp { source: t, dynamic_position: vec![i], static_position: Attribute::dense_i64(&[Dim::DYNAMIC]), result: at.rw.ssa().cfg().interners().legacy_ty(&row_ty), ..Default::default() };
         let slice = at.rw.create_value(&e, y);
         let nw = vector::TransferWriteOp {
             value_to_store: slice,
@@ -468,7 +469,7 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
 }
 
 /// 合法的向量类型（MLIR `isLegalVectorType`）：可伸缩维都在定长维右边
-fn legal_vector(t: &Type<'_>) -> bool {
+fn legal_vector(t: Ty) -> bool {
     let Some(shape) = t.shape() else { return true };
     let mut fixed = false;
     for d in shape.iter().rev() {
@@ -490,7 +491,7 @@ impl<'a> Rule<'a> for FoldExtractFromSmeMask {
 
     fn rewrite(&self, x: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(cm) = rw.ssa().value(x.source).defining::<vector::CreateMaskOp>() else { return false };
-        let Some(shape) = rw.ssa().interners().legacy_type(x.result).shape() else { return false };
+        let Some(shape) = rw.ssa().cfg().interners().legacy_type(x.result).shape() else { return false };
         if shape.iter().filter(|d| matches!(d, Dim::Scalable(_))).count() != 2 || cm.mask_dim_sizes.len() != 3 {
             return false;
         }
@@ -515,7 +516,7 @@ impl<'a> Rule<'a> for FoldExtractFromSmeMask {
 }
 
 /// 扩展的种类（`arith.extsi` / `extui` / `extf`）与源
-fn ext_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u8, ValueId)> {
+fn ext_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(u8, ValueId)> {
     let val = ssa.value(v);
     if let Some(e) = val.defining::<arith::ExtSI>() {
         return Some((0, e.input));
@@ -534,7 +535,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
 
     fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src_ty = rw.ssa().value(t.vector).ty();
-        if legal_vector(src_ty) || !legal_vector(rw.ssa().interners().legacy_type(t.result)) {
+        if legal_vector(src_ty) || !legal_vector(rw.ssa().cfg().interners().legacy_type(t.result)) {
             return false;
         }
         let ext = ext_of(rw.ssa(), t.vector);
@@ -545,7 +546,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
         }
         let Some(perm) = t.permutation.ints() else { return false };
         let perm: Vec<usize> = perm.iter().map(|&p| p as usize).collect();
-        let Some(rshape) = rw.ssa().interners().legacy_type(read.vector).shape().map(<[Dim]>::to_vec) else { return false };
+        let Some(rshape) = rw.ssa().cfg().interners().legacy_type(read.vector).shape().map(<[Dim]>::to_vec) else { return false };
         let base_ty = rw.ty_of(read.base);
         let rank = rshape.len();
         let mut at = At2 { rw, before: op, vscale: None };
@@ -573,7 +574,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
             static_offsets: Attribute::dense_i64(&dyns),
             static_sizes: Attribute::dense_i64(&dyns),
             static_strides: Attribute::dense_i64(&dyns),
-            result: at.rw.ssa().interners().legacy_ty(&sub_ty),
+            result: at.rw.ssa().cfg().interners().legacy_ty(&sub_ty),
             ..Default::default()
         };
         let sub = at.rw.create_value(&sub, op);
@@ -582,26 +583,26 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
             let ms = mty.shape().map(<[Dim]>::to_vec).unwrap_or_default();
             let pd: Vec<i64> = perm.iter().map(|&p| match ms[p] { Dim::Static(n) | Dim::Scalable(n) => n, Dim::Dynamic => Dim::DYNAMIC }).collect();
             let ps: Vec<bool> = perm.iter().map(|&p| matches!(ms[p], Dim::Scalable(_))).collect();
-            let rt = Type::vector(&pd, &ps, Type::I1);
-            at.rw.create_value(&vector::TransposeOp { vector: m, permutation: t.permutation.clone(), result: at.rw.ssa().interners().legacy_ty(&rt), ..Default::default() }, op)
+            let rt = Type::vector(&pd, &ps, Ty::I1);
+            at.rw.create_value(&vector::TransposeOp { vector: m, permutation: t.permutation.clone(), result: at.rw.ssa().cfg().interners().legacy_ty(&rt), ..Default::default() }, op)
         });
         let Some(tr_ty) = ViewTypes::transposed(&sub_ty, &perm) else { return false };
         let pmap = AffineMap { dims: rank as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
-        let h2 = at.rw.ssa().interners().legacy_ty(&tr_ty);
+        let h2 = at.rw.ssa().cfg().interners().legacy_ty(&tr_ty);
         let tr = at.rw.create_value(&mlirformat::dialects::memref::TransposeOp { in_: sub, permutation: Attribute::from(&pmap), result: h2, ..Default::default() }, op);
         let in_bounds = match &read.in_bounds {
-            Attribute::Array(xs) if xs.len() == rank => Attribute::Array(perm.iter().map(|&p| xs[p].clone()).collect()),
+            AttrData::Array(xs) if xs.len() == rank => AttrData::Array(perm.iter().map(|&p| xs[p].clone()).collect()),
             a => a.clone(),
         };
         let legal_ty = {
-            let mut v = at.rw.ssa().interners().legacy_type(t.result).clone();
-            if let Type::Shaped(s) = &mut v {
-                let h7 = at.rw.ssa().interners().legacy_type(read.vector).clone();
+            let mut v = at.rw.ssa().cfg().interners().legacy_type(t.result).clone();
+            if let TypeData::Shaped(s) = &mut v {
+                let h7 = at.rw.ssa().cfg().interners().legacy_type(read.vector).clone();
                 s.elem = alloc::boxed::Box::new(h7.element_type().clone().into_static());
             }
             v
         };
-        let h6 = at.rw.ssa().interners().legacy_ty(&legal_ty);
+        let h6 = at.rw.ssa().cfg().interners().legacy_ty(&legal_ty);
         let nr = vector::TransferReadOp { base: tr, indices: vec![zero; rank], mask: mask.into_iter().collect(), in_bounds, vector: h6, ..read.clone() };
         let v = at.rw.create_value(&nr, op);
         let v = match ext {
@@ -628,16 +629,16 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
         }
         let Some(t) = rw.ssa().value(w.value_to_store).defining::<vector::TransposeOp>() else { return false };
         let src_ty = rw.ssa().value(t.vector).ty();
-        let (Some(src), Some(res)) = (src_ty.shape().map(<[Dim]>::to_vec), rw.ssa().interners().legacy_type(t.result).shape().map(<[Dim]>::to_vec)) else { return false };
-        if res.len() != 2 || !legal_vector(src_ty) || legal_vector(rw.ssa().interners().legacy_type(t.result)) {
+        let (Some(src), Some(res)) = (src_ty.shape().map(<[Dim]>::to_vec), rw.ssa().cfg().interners().legacy_type(t.result).shape().map(<[Dim]>::to_vec)) else { return false };
+        if res.len() != 2 || !legal_vector(src_ty) || legal_vector(rw.ssa().cfg().interners().legacy_type(t.result)) {
             return false;
         }
-        let elem = rw.ssa().interners().legacy_type(t.result).element_type().clone().into_static();
+        let elem = rw.ssa().cfg().interners().legacy_type(t.result).element_type().clone().into_static();
         let bits = match &elem {
-            Type::Integer { width, .. } => i64::from(*width),
-            Type::Float(FloatKind::F16 | FloatKind::BF16) => 16,
-            Type::Float(FloatKind::F32) => 32,
-            Type::Float(FloatKind::F64) => 64,
+            TypeData::Integer { width, .. } => i64::from(*width),
+            TypeData::Float(FloatKind::F16 | FloatKind::BF16) => 16,
+            Ty::F32 => 32,
+            Ty::F64 => 64,
             _ => return false,
         };
         let m = 128 / bits;
@@ -652,7 +653,7 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
         let per = rows.min(m);
         let tmap = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(1), AffineExpr::Dim(0)] };
         let mut at = At2 { rw, before: op, vscale: None };
-        let tile = at.rw.ssa().interners().legacy_ty(&tile_ty);
+        let tile = at.rw.ssa().cfg().interners().legacy_ty(&tile_ty);
         let undef = at.rw.create_value(&arm::SmeGetTileOp { tile, ..Default::default() }, op);
         let nslices = at.index(per);
         let cm = mask.and_then(|mk| at.rw.ssa().value(mk).defining::<vector::CreateMaskOp>());
@@ -663,15 +664,15 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
             while c < cols {
                 let mut tile = undef;
                 for d in 0..per {
-                    let h5 = at.rw.ssa().interners().legacy_ty(&row_ty);
+                    let h5 = at.rw.ssa().cfg().interners().legacy_ty(&row_ty);
                     let e = vector::ExtractOp { source: t.vector, static_position: Attribute::dense_i64(&[d + r]), result: h5, ..Default::default() };
                     let mut v = at.rw.create_value(&e, op);
                     if row_ty != slice_ty {
-                        let pos = Attribute::of_int(c as i128, Type::int(64));
-                        let h4 = at.rw.ssa().interners().legacy_ty(&slice_ty);
+                        let pos = Attribute::of_int(c as i128, Ty::I64);
+                        let h4 = at.rw.ssa().cfg().interners().legacy_ty(&slice_ty);
                         v = at.rw.create_value(&vector::ScalableExtractOp { source: v, pos, result: h4, ..Default::default() }, op);
                     }
-                    let h3 = at.rw.ssa().interners().legacy_ty(&tile_ty);
+                    let h3 = at.rw.ssa().cfg().interners().legacy_ty(&tile_ty);
                     let ins = vector::InsertOp { value_to_store: v, dest: tile, static_position: Attribute::dense_i64(&[d]), result: h3, ..Default::default() };
                     tile = at.rw.create_value(&ins, op);
                 }
@@ -686,8 +687,8 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
                     }
                     None => (at.scaled(m), nslices),
                 };
-                let mty = Type::vector(&[m, m], &[true, true], Type::I1);
-                let h2 = at.rw.ssa().interners().legacy_ty(&mty);
+                let mty = Type::vector(&[m, m], &[true, true], Ty::I1);
+                let h2 = at.rw.ssa().cfg().interners().legacy_ty(&mty);
                 let sub_mask = at.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: vec![mrows, mcols], result: h2, ..Default::default() }, op);
                 let drow = at.add(trow, w.indices[0]);
                 let dcol = at.add(tcol, w.indices[1]);
@@ -720,31 +721,31 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
         if base_ty.shaped().is_none_or(|s| s.kind != mlircontext::ShapedKind::MemRef) {
             return false;
         }
-        let Some(shape) = rw.ssa().interners().legacy_type(r.vector).shape().map(<[Dim]>::to_vec) else { return false };
+        let Some(shape) = rw.ssa().cfg().interners().legacy_type(r.vector).shape().map(<[Dim]>::to_vec) else { return false };
         let [Dim::Scalable(n), Dim::Static(1)] = shape[..] else { return false };
-        let elem = rw.ssa().interners().legacy_type(r.vector).element_type().clone().into_static();
+        let elem = rw.ssa().cfg().interners().legacy_type(r.vector).element_type().clone().into_static();
         let col_ty = Type::vector(&[n], &[true], elem.clone());
         let mut at = At2 { rw, before: op, vscale: None };
         let lb = at.index(0);
         let ub = at.scaled(n);
         let step = at.index(1);
-        let zero = if matches!(elem, Type::Float(_)) { "0.000000e+00" } else { "0" };
-        let init_v = Attribute::Builtin { name: Str::from("dense"), body: Str::Owned(alloc::format!("<{zero}>")), ty: Some(col_ty.clone()) };
-        let h1 = at.rw.ssa().interners().legacy_ty(&col_ty);
+        let zero = if matches!(elem, TypeData::Float(_)) { "0.000000e+00" } else { "0" };
+        let init_v = AttrData::Builtin { name: Str::from("dense"), body: Str::Owned(alloc::format!("<{zero}>")), ty: Some(col_ty.clone()) };
+        let h1 = at.rw.ssa().cfg().interners().legacy_ty(&col_ty);
         let init = at.rw.create_value(&arith::Constant { value: init_v, result: h1, ..Default::default() }, op);
-        let col_h = at.rw.ssa().interners().legacy_ty(&col_ty);
+        let col_h = at.rw.ssa().cfg().interners().legacy_ty(&col_ty);
         let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: vec![init], results: vec![col_h], ..Default::default() }, op);
         let body = at.rw.add_block(at.rw.ssa().op(lp).region(0));
         let iv = at.rw.add_arg(body, mlircontext::Ty::INDEX);
-        let h_ty = at.rw.ssa().interners().legacy_ty(&col_ty);
+        let h_ty = at.rw.ssa().cfg().interners().legacy_ty(&col_ty);
         let acc = at.rw.add_arg(body, h_ty);
         let y = at.rw.create_at(&scf::YieldOp::default(), At::End(body));
         let mut inner = At2 { rw: at.rw, before: y, vscale: None };
         let i0 = inner.add(iv, r.indices[0]);
-        let h1 = inner.rw.ssa().interners().legacy_ty(&elem);
+        let h1 = inner.rw.ssa().cfg().interners().legacy_ty(&elem);
         let ld = memref::LoadOp { memref: r.base, indices: vec![i0, r.indices[1]], result: h1, ..Default::default() };
         let x = inner.rw.create_value(&ld, y);
-        let h1 = inner.rw.ssa().interners().legacy_ty(&col_ty);
+        let h1 = inner.rw.ssa().cfg().interners().legacy_ty(&col_ty);
         let ins = vector::InsertOp { value_to_store: x, dest: acc, dynamic_position: vec![iv], static_position: Attribute::dense_i64(&[Dim::DYNAMIC]), result: h1, ..Default::default() };
         let nv = inner.rw.create_value(&ins, y);
         inner.rw.update(y, &scf::YieldOp { results: vec![nv], ..Default::default() });

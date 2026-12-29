@@ -13,7 +13,8 @@ fn dialects() -> Dialects {
 }
 
 fn print(src: &str, generic: bool) -> String {
-    let (ctx, d) = (Context::new(), dialects());
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     d.print(&ctx, &ssa, generic, &crate::test_exec())

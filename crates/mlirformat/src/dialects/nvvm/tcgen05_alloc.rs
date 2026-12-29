@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Tcgen05 alloc operation
 #[mlir::op(
     "nvvm.tcgen05.alloc",
@@ -12,6 +10,6 @@ pub struct Tcgen05AllocOp {
     pub addr: ValueId,
     #[name = "nCols"]
     pub n_cols: ValueId,
-    #[attr(dialect = "nvvm.cta_group", default = "<CTA_1>")]
-    pub group: Option<Attr>,
+    #[attr(default = "cta_1")]
+    pub group: Option<CTAGroupKind>,
 }

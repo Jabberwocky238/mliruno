@@ -13,9 +13,10 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Dim, Extended, OpId, ShapedKind, Str, Traits, Ty, Type};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Sym, Traits, Ty};
+use mlirformat::AffineMap;
 use mlirformat::dialects::{linalg, tensor};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -36,12 +37,12 @@ impl ElementwiseToLinalg {
     }
 }
 
-fn is_scalar_like(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { .. } | Type::Float(_) | Type::Index | Type::Complex(_))
+fn is_scalar_like(t: Ty) -> bool {
+    matches!(t, TypeData::Integer { .. } | TypeData::Float(_) | Ty::INDEX | TypeData::Complex(_))
 }
 
 /// 有秩张量的秩
-fn ranked_tensor(t: &Type<'_>) -> Option<usize> {
+fn ranked_tensor(t: Ty) -> Option<usize> {
     let s = t.shaped()?;
     if s.kind != ShapedKind::Tensor {
         return None;
@@ -50,13 +51,13 @@ fn ranked_tensor(t: &Type<'_>) -> Option<usize> {
 }
 
 /// 上游 `isElementwiseMappableOpOnRankedTensors`
-fn matches(cx: &PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn matches(cx: &PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     let ctx = cx.ctx();
     if ![Traits::ELEMENTWISE, Traits::SCALARIZABLE, Traits::VECTORIZABLE, Traits::TENSORIZABLE].iter().all(|t| ctx.has_trait(op.data(), t)) {
         return false;
     }
-    let tys: Vec<&Type<'_>> = op.operands().iter().map(|&v| ssa.value(v).ty()).collect();
+    let tys: Vec<Ty> = op.operands().iter().map(|&v| ssa.value(v).ty()).collect();
     tys.iter().any(|t| ranked_tensor(t).is_some()) && tys.iter().all(|t| ranked_tensor(t).is_some() || is_scalar_like(t))
 }
 
@@ -65,7 +66,7 @@ impl Pass for ElementwiseToLinalg {
         "convert-elementwise-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| matches(&cx, ssa, o)).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
@@ -79,15 +80,15 @@ impl Pass for ElementwiseToLinalg {
 fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     let operands = rw.ssa().op(o).operands().to_vec();
     let results = rw.ssa().op(o).results().to_vec();
-    let res_tys: Vec<Type<'static>> = results.iter().map(|&r| mlircontext::IntoStatic::into_static(rw.ssa().value(r).ty().clone())).collect();
+    let res_tys: Vec<Ty> = results.iter().map(|&r| IntoStatic::into_static(rw.ssa().value(r).ty().clone())).collect();
     let Some(rank) = res_tys.first().and_then(ranked_tensor) else { return };
     let rank = rank as u32;
-    let id = AffineMap { dims: rank, syms: 0, results: (0..rank).map(mlircontext::AffineExpr::Dim).collect() };
+    let id = AffineMap { dims: rank, syms: 0, results: (0..rank).map(mlirformat::AffineExpr::Dim).collect() };
     let scalar = AffineMap { dims: rank, syms: 0, results: Vec::new() };
-    let mut maps: Vec<Attribute<'static>> =
+    let mut maps: Vec<Attr> =
         operands.iter().map(|&v| Attribute::from(if is_scalar_like(rw.ssa().value(v).ty()) { &scalar } else { &id })).collect();
     maps.extend(res_tys.iter().map(|_| Attribute::from(&id)));
-    let par = Attribute::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from("<parallel>")), params: Vec::new() }), ty: None };
+    let par = AttrData::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from("<parallel>")), params: Vec::new() }), ty: None };
     // 输出
     let before = At::Before(o);
     let mut outputs = Vec::with_capacity(res_tys.len());
@@ -106,17 +107,17 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
                 dynamic_sizes.push(rw.ssa().op(dim).results()[0]);
             }
         }
-        let result_ty = rw.ssa().interners().legacy_ty(&t);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&t);
         let e = rw.create_at(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, before);
         outputs.push(rw.ssa().op(e).results()[0]);
     }
-    let result_tensors = res_tys.iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+    let result_tensors = res_tys.iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
     let g = rw.create_at(
         &linalg::Generic {
             inputs: operands.clone(),
             outputs: outputs.clone(),
-            indexing_maps: Attribute::Array(maps),
-            iterator_types: Attribute::Array(vec![par; rank as usize]),
+            indexing_maps: AttrData::Array(maps),
+            iterator_types: AttrData::Array(vec![par; rank as usize]),
             result_tensors,
             ..Default::default()
         },
@@ -124,23 +125,23 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     );
     let r = rw.ssa().op(g).regions()[0];
     let b = rw.add_block(r);
-    let elem = |t: &Type<'static>| t.shaped().map_or_else(|| t.clone(), |s| (*s.elem).clone());
+    let elem = |t: Ty| t.shaped().map_or_else(|| t.clone(), |s| (*s.elem).clone());
     let mut map = Mapping::new();
     for &v in &operands {
         let t = rw.ty_of(v);
-        let h_ty = rw.ssa().interners().legacy_ty(&elem(t));
+        let h_ty = rw.ssa().cfg().interners().legacy_ty(&elem(t));
         let a = rw.add_arg(b, h_ty);
         map.map_value(v, a);
     }
     for &v in &outputs {
         let t = rw.ty_of(v);
-        let h_ty = rw.ssa().interners().legacy_ty(&elem(t));
+        let h_ty = rw.ssa().cfg().interners().legacy_ty(&elem(t));
         rw.add_arg(b, h_ty);
     }
     let s = rw.clone(o, &mut map, At::End(b));
     let sres = rw.ssa().op(s).results().to_vec();
     for (&v, t) in sres.iter().zip(&res_tys) {
-        let h_ty = rw.ssa().interners().legacy_ty(&elem(t));
+        let h_ty = rw.ssa().cfg().interners().legacy_ty(&elem(t));
         rw.set_result_type(s, v, h_ty);
     }
     rw.create_at(&linalg::Yield { values: sres, ..Default::default() }, At::End(b));

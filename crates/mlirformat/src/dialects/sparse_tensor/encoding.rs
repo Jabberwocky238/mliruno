@@ -8,9 +8,9 @@
 //! map 里的维、符号、层可以起任意名字，读入时换成 `d<i>` / `s<i>`；打印同上游 `print`：`<{ map = [s..](d..) -> (表达式 : 层类型, ..)`，
 //! 再只写非缺省的 `posWidth` / `crdWidth` / `explicitVal` / `implicitVal`。
 
-use mlircontext::{Context, Ty};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Slot, Ty};
 
-use crate::{AffineExpr, AffineMap, Printer};
+use crate::{AffineExpr, AffineMap, Cursor, ParseError, Printer, PropValue, mlir};
 
 /// 层的存储格式（上游 `LevelFormat`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub struct LevelType {
 }
 
 impl LevelType {
-    fn parse(text: &str) -> Option<Self> {
+    fn read(text: &str) -> Option<Self> {
         let text = text.trim();
         let (head, props) = match text.find('(') {
             Some(i) => (text[..i].trim(), Some(text[i + 1..].trim().strip_suffix(')')?)),
@@ -95,6 +95,106 @@ impl LevelType {
     }
 }
 
+/// 存成一个整数：格式、`structured[n, m]` 的两个数、三个性质
+impl PropValue for LevelType {
+    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        let bits = a.and_then(|a| ctx.attr_data(a).as_i64()).ok_or(())?;
+        let field = |shift: u32| ((bits >> shift) & 0xff_ffff) as u32;
+        let format = match bits & 0xf {
+            0 => LevelFormat::Dense,
+            1 => LevelFormat::Batch,
+            2 => LevelFormat::Compressed,
+            3 => LevelFormat::LooseCompressed,
+            4 => LevelFormat::Singleton,
+            5 => LevelFormat::NOutOfM(field(8), field(32)),
+            _ => return Err(()),
+        };
+        Ok(Self { format, nonunique: bits & 0x10 != 0, nonordered: bits & 0x20 != 0, soa: bits & 0x40 != 0 })
+    }
+
+    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
+        let format = match self.format {
+            LevelFormat::Dense => 0,
+            LevelFormat::Batch => 1,
+            LevelFormat::Compressed => 2,
+            LevelFormat::LooseCompressed => 3,
+            LevelFormat::Singleton => 4,
+            LevelFormat::NOutOfM(n, m) => 5 | i64::from(n) << 8 | i64::from(m) << 32,
+        };
+        let value = format | i64::from(self.nonunique) << 4 | i64::from(self.nonordered) << 5 | i64::from(self.soa) << 6;
+        Some(ctx.attr(AttrData::Int { value, ty: None }))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        let at = p.pos();
+        p.ident()?;
+        if p.at(b'[') {
+            p.group_text()?;
+        }
+        if p.at(b'(') {
+            p.group_text()?;
+        }
+        let end = p.pos();
+        p.seek(at);
+        let text = p.text_until(end);
+        Self::read(text).map_or_else(|| p.err("invalid level type"), Ok)
+    }
+
+    fn print(&self, _: &Context, _: &Slot) -> String {
+        self.show()
+    }
+
+    fn present(&self, _: &Context, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Context, _: &Slot) -> Self {
+        Self { format: LevelFormat::Dense, nonunique: false, nonordered: false, soa: false }
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.ws();
+        p.peek().is_some_and(|c| c.is_ascii_alphabetic())
+    }
+}
+
+/// 一维的切片 `#sparse_tensor<slice(1, 4, 1)>`（偏移、大小、步长）；`?` 是动态的
+#[mlir::attr(
+    "sparse_tensor.slice",
+    format = custom
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DimSlice {
+    pub offset: Option<i64>,
+    pub size: Option<i64>,
+    pub stride: Option<i64>,
+}
+
+impl Default for DimSlice {
+    fn default() -> Self {
+        Self { offset: Some(0), size: None, stride: Some(1) }
+    }
+}
+
+impl DimSlice {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        let item = |p: &mut Cursor<'_, '_>| if p.eat("?") { Ok(None) } else { p.number().map(Some) };
+        p.expect("(")?;
+        let offset = item(p)?;
+        p.expect(",")?;
+        let size = item(p)?;
+        p.expect(",")?;
+        let stride = item(p)?;
+        p.expect(")")?;
+        Ok(Self { offset, size, stride })
+    }
+
+    fn print(&self, _: &Context, out: &mut String) {
+        let text = |x: Option<i64>| x.map_or_else(|| String::from("?"), |x| format!("{x}"));
+        out.push_str(&format!("({}, {}, {})", text(self.offset), text(self.size), text(self.stride)));
+    }
+}
+
 /// 稀疏存储的字段种类（上游 `SparseTensorFieldKind`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
@@ -104,19 +204,24 @@ pub enum FieldKind {
     Specifier,
 }
 
-/// 读到的编码
-#[derive(Debug, Clone, PartialEq)]
+/// 编码
+#[mlir::attr(
+    "sparse_tensor.encoding",
+    format = custom
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SparseEncoding {
     /// 维到层的映射（维为 `d<i>`、符号为 `s<i>`）
     pub dim_to_lvl: AffineMap,
     pub lvl_types: Vec<LevelType>,
-    /// 各维的切片（原文，如 `#sparse_tensor<slice(1, 4, 1)>`）；都没写时为空
-    pub dim_slices: Vec<String>,
+    /// 各维的切片；都没写时为空
+    pub dim_slices: Vec<DimSlice>,
     pub pos_width: u32,
     pub crd_width: u32,
-    /// `explicitVal` / `implicitVal` 的原文（规整过空白）
-    pub explicit_val: Option<String>,
-    pub implicit_val: Option<String>,
+    /// 显式存的值都是它
+    pub explicit_val: Option<Attr>,
+    /// 没存的值是它
+    pub implicit_val: Option<Attr>,
 }
 
 /// 在顶层（不在括号里）按 `sep` 切开
@@ -188,35 +293,36 @@ fn rename(expr: &str, dims: &[String], syms: &[String]) -> String {
 }
 
 impl SparseEncoding {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        let body = p.group_text()?;
+        Self::read(p.ctx(), body).map_or_else(|| p.err("invalid sparse tensor encoding"), Ok)
+    }
+
+    fn print(&self, ctx: &Context, out: &mut String) {
+        out.push_str(&self.show(ctx));
+    }
+
     /// 读 `<{ .. }>` 正文；不合语法为 `None`
-    pub fn parse(ctx: &Context, body: &str) -> Option<Self> {
+    fn read(ctx: &Context, body: &str) -> Option<Self> {
         let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim().strip_prefix('{')?.strip_suffix('}')?;
-        let mut enc = SparseEncoding { dim_to_lvl: AffineMap { dims: 0, syms: 0, results: Vec::new() }, lvl_types: Vec::new(), dim_slices: Vec::new(), pos_width: 0, crd_width: 0, explicit_val: None, implicit_val: None };
+        let mut enc = SparseEncoding::default();
         for item in split_top(inner, ',').into_iter().map(str::trim).filter(|s| !s.is_empty()) {
             let (key, value) = item.split_once('=')?;
             let value = value.trim();
             match key.trim() {
-                "map" => enc.parse_map(value)?,
+                "map" => enc.parse_map(ctx, value)?,
                 "posWidth" => enc.pos_width = value.parse().ok()?,
                 "crdWidth" => enc.crd_width = value.parse().ok()?,
-                "explicitVal" => enc.explicit_val = Some(Self::value_text(ctx, value)),
-                "implicitVal" => enc.implicit_val = Some(Self::value_text(ctx, value)),
+                "explicitVal" => enc.explicit_val = Some(Cursor::parse_attr(ctx, value).ok()?),
+                "implicitVal" => enc.implicit_val = Some(Cursor::parse_attr(ctx, value).ok()?),
                 _ => return None,
             }
         }
         Some(enc)
     }
 
-    /// 数值属性按属性的打印规整（`1.0 : f32` → `1.000000e+00 : f32`）；读不了时只规整空白
-    fn value_text(ctx: &Context, value: &str) -> String {
-        match crate::Cursor::parse_attr(ctx, value) {
-            Ok(a) => Printer::attr_text(ctx, a),
-            Err(_) => value.split_whitespace().collect::<Vec<_>>().join(" "),
-        }
-    }
-
     /// `[syms] {lvls} (dims) -> (levels)`
-    fn parse_map(&mut self, text: &str) -> Option<()> {
+    fn parse_map(&mut self, ctx: &Context, text: &str) -> Option<()> {
         let mut rest = text;
         let mut syms: Vec<String> = Vec::new();
         if let Some((s, r)) = take_group(rest, '[', ']') {
@@ -230,12 +336,12 @@ impl SparseEncoding {
         let (_, lvls_text) = r.split_once("->")?;
         let (lvls_text, _) = take_group(lvls_text, '(', ')')?;
         let mut dims: Vec<String> = Vec::new();
-        let mut slices: Vec<Option<String>> = Vec::new();
+        let mut slices: Vec<Option<DimSlice>> = Vec::new();
         for d in split_top(dims_text, ',').into_iter().map(str::trim).filter(|d| !d.is_empty()) {
             match d.split_once(':') {
                 Some((name, slice)) => {
                     dims.push(name.trim().to_string());
-                    slices.push(Some(slice.split_whitespace().collect::<Vec<_>>().join(" ")));
+                    slices.push(Some(DimSlice::of(Cursor::parse_attr(ctx, slice.trim()).ok()?, ctx)?));
                 }
                 None => {
                     dims.push(d.to_string());
@@ -253,7 +359,7 @@ impl SparseEncoding {
                 Some((_, e)) => e.trim(),
                 None => expr_text,
             };
-            self.lvl_types.push(LevelType::parse(ty)?);
+            self.lvl_types.push(LevelType::read(ty)?);
             let renamed = rename(expr_text, &dims, &syms);
             let dn: Vec<String> = (0..dims.len()).map(|i| format!("d{i}")).collect();
             let sn: Vec<String> = (0..syms.len()).map(|i| format!("s{i}")).collect();
@@ -263,13 +369,13 @@ impl SparseEncoding {
         }
         self.dim_to_lvl = AffineMap { dims: dims.len() as u32, syms: syms.len() as u32, results };
         if slices.iter().any(Option::is_some) {
-            self.dim_slices = slices.into_iter().map(|s| s.unwrap_or_else(|| String::from("#sparse_tensor<slice(0, ?, 1)>"))).collect();
+            self.dim_slices = slices.into_iter().map(Option::unwrap_or_default).collect();
         }
         Some(())
     }
 
     /// 上游的打印形式（含两端的 `<` `>`）
-    pub fn show(&self) -> String {
+    fn show(&self, ctx: &Context) -> String {
         let m = &self.dim_to_lvl;
         let dn: Vec<String> = (0..m.dims).map(|i| format!("d{i}")).collect();
         let sn: Vec<String> = (0..m.syms).map(|i| format!("s{i}")).collect();
@@ -277,7 +383,7 @@ impl SparseEncoding {
         if m.syms > 0 {
             out.push_str(&format!("[{}]", sn.join(", ")));
         }
-        let dims: Vec<String> = if self.dim_slices.is_empty() { dn.clone() } else { dn.iter().zip(&self.dim_slices).map(|(d, s)| format!("{d} : {s}")).collect() };
+        let dims: Vec<String> = if self.dim_slices.is_empty() { dn.clone() } else { dn.iter().zip(&self.dim_slices).map(|(d, s)| format!("{d} : {}", Printer::attr_text(ctx, s.attr(ctx)))).collect() };
         out.push_str(&format!("({}) -> (", dims.join(", ")));
         let lvls: Vec<String> = m.results.iter().zip(&self.lvl_types).map(|(e, t)| format!("{} : {}", e.show_with(&dn, &sn), t.show())).collect();
         out.push_str(&lvls.join(", "));
@@ -288,70 +394,14 @@ impl SparseEncoding {
         if self.crd_width != 0 {
             out.push_str(&format!(", crdWidth = {}", self.crd_width));
         }
-        if let Some(v) = &self.explicit_val {
-            out.push_str(&format!(", explicitVal = {v}"));
+        if let Some(v) = self.explicit_val {
+            out.push_str(&format!(", explicitVal = {}", Printer::attr_text(ctx, v)));
         }
-        if let Some(v) = &self.implicit_val {
-            out.push_str(&format!(", implicitVal = {v}"));
+        if let Some(v) = self.implicit_val {
+            out.push_str(&format!(", implicitVal = {}", Printer::attr_text(ctx, v)));
         }
         out.push_str(" }>");
         out
-    }
-
-    /// 读入时规整：`#sparse_tensor.encoding` 的正文换成上游的打印形式；不是它或读不了为 `None`
-    pub fn normalize(ctx: &Context, name: &str, body: &str) -> Option<String> {
-        if name != "sparse_tensor.encoding" {
-            return None;
-        }
-        let out = Self::parse(ctx, body)?.show();
-        (out != body).then_some(out)
-    }
-
-    /// 正文里嵌着的各个 `#sparse_tensor.encoding<..>`（如 `!sparse_tensor.storage_specifier<#sparse_tensor.encoding<..>>`）
-    /// 都换成规整形式；没有要换的为 `None`
-    pub fn normalize_nested(ctx: &Context, body: &str) -> Option<String> {
-        const KEY: &str = "#sparse_tensor.encoding";
-        if !body.contains(KEY) {
-            return None;
-        }
-        let mut out = String::new();
-        let mut rest = body;
-        let mut changed = false;
-        while let Some(i) = rest.find(KEY) {
-            out.push_str(&rest[..i + KEY.len()]);
-            rest = &rest[i + KEY.len()..];
-            // 取配对的 `<..>`（`->` 里的 `>` 不算）
-            let mut depth = 0i32;
-            let mut end = None;
-            let mut prev = ' ';
-            for (k, c) in rest.char_indices() {
-                match c {
-                    '<' => depth += 1,
-                    '>' if prev != '-' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = Some(k + 1);
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                prev = c;
-            }
-            let Some(end) = end else { break };
-            let inner = &rest[..end];
-            match Self::parse(ctx, inner) {
-                Some(e) => {
-                    let n = e.show();
-                    changed |= n != inner;
-                    out.push_str(&n);
-                }
-                None => out.push_str(inner),
-            }
-            rest = &rest[end..];
-        }
-        out.push_str(rest);
-        changed.then_some(out)
     }
 
     /// 位置数组的元素类型（`posWidth` 为 0 时是 index）
@@ -439,7 +489,7 @@ mod tests {
     use super::{Context, SparseEncoding};
 
     fn norm(s: &str) -> String {
-        SparseEncoding::parse(&Context::new(), s).expect("能读").show()
+        SparseEncoding::read(&Context::new(), s).expect("能读").show(&Context::new())
     }
 
     #[test]

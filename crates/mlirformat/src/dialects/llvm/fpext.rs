@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "llvm.fpext",
     format = "$arg (`fastmath` `` $fastmathFlags^)? attr-dict `:` type($arg) `to` type($res)",
@@ -10,7 +8,7 @@ use mlircontext::Attr;
 pub struct FPExtOp {
     pub arg: ValueId,
     #[name = "fastmathFlags"]
-    #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath_flags: Option<FastmathFlags>,
     pub res: Ty,
 }

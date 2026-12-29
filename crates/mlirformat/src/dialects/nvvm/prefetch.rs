@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Brings the cache line containing an address into the specified cache level
 #[mlir::op(
     "nvvm.prefetch",
@@ -10,11 +8,9 @@ use mlircontext::Attr;
 )]
 pub struct PrefetchOp {
     #[name = "cacheLevel"]
-    #[attr(dialect = "nvvm<prefetch_cache_level")]
-    pub cache_level: Option<Attr>,
+    pub cache_level: Option<PrefetchCacheLevel>,
     #[name = "evictPriority"]
-    #[attr(dialect = "nvvm<cache_eviction_priority")]
-    pub evict_priority: Option<Attr>,
+    pub evict_priority: Option<CacheEvictionPriority>,
     pub addr: ValueId,
     pub predicate: Option<ValueId>,
     pub tensormap: bool,

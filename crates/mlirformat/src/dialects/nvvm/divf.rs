@@ -11,8 +11,8 @@ use mlircontext::Attr;
 pub struct DivFOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rnd: Option<Attr>,
+    #[attr(default = "none")]
+    pub rnd: Option<FPRoundingMode>,
     #[attr(default = "false")]
     pub ftz: Option<Attr>,
     #[attr(default = "false")]

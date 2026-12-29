@@ -11,19 +11,19 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, OpId, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::At;
 use mlirformat::dialects::{llvm, xevm};
 
 use crate::passes::conversions::Build;
 use super::cache::Annotator;
 use super::{FuncAttrs, device_call, ext, type_mangling};
 
-fn int(a: &Attribute<'_>) -> i64 {
+fn int(a: Attr) -> i64 {
     a.as_i64().unwrap_or(0)
 }
 
-fn flag(a: &Attribute<'_>) -> bool {
+fn flag(a: Attr) -> bool {
     a.as_bool() == Some(true)
 }
 
@@ -37,26 +37,26 @@ struct Block2d {
     width: i64,
     height: i64,
     v_blocks: i64,
-    cc: Option<Attribute<'static>>,
+    cc: Option<Attr>,
 }
 
 enum Kind {
     /// 结果向量类型、`pack_register`、`transpose`
-    Load(Type<'static>, bool, bool),
+    Load(Ty, bool, bool),
     /// 写入的值
     Store(ValueId),
     Prefetch,
 }
 
-fn i32t() -> Type<'static> {
-    Type::int(32)
+fn i32t() -> Ty {
+    Ty::I32
 }
 
 /// 换掉了就返回 `true`
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     let (blk, kind) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoad2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: int(&r.v_blocks), cc: r.cache_control.clone() };
-        (blk, Kind::Load(b.ssa.interners().legacy_type(r.res).clone(), flag(&r.pack_register), flag(&r.transpose)))
+        (blk, Kind::Load(b.ssa.cfg().interners().legacy_type(r.res).clone(), flag(&r.pack_register), flag(&r.transpose)))
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStore2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: 1, cc: r.cache_control.clone() };
         (blk, Kind::Store(r.stored_val))
@@ -68,12 +68,12 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     };
     let at = At::Before(o);
     let v2 = Type::vector(&[2], &[], i32t());
-    let h_res = b.ssa.interners().legacy_ty(&v2);
+    let h_res = b.ssa.cfg().interners().legacy_ty(&v2);
     let mut coord = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, at);
     let zero = b.llvm_const_bits(32, (0) as u64, at);
     let one = b.llvm_const_bits(32, (1) as u64, at);
-    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);
-    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);
+    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: b.ssa.cfg().interners().legacy_ty(&v2), ..Default::default() }, at);
+    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: b.ssa.cfg().interners().legacy_ty(&v2), ..Default::default() }, at);
     let ptr = ann.annotate(b, o, blk.ptr, blk.cc.as_ref(), !matches!(kind, Kind::Store(_)), at);
     let mut args = vec![ptr, blk.base[0], blk.base[1], blk.base[2], coord];
     let mut name = String::from("intel_sub_group_2d_block_");
@@ -92,12 +92,12 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
         let mut n: i64 = vt.shape().map_or(1, |s| s.iter().map(|d| if let mlircontext::Dim::Static(k) = d { *k } else { 1 }).product());
         if blk.elem_bits == 8 && blk.width == 32 {
             bits = 16;
-            elem = Type::int(16);
+            elem = Ty::I16;
             n /= 2;
         }
         let num = b.llvm_const_bits(32, (n) as u64, at);
-        let h_res = b.ssa.interners().legacy_ty(&crate::passes::conversions::LlvmTypes::new(0).ptr());
-        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: Attribute::Type(elem.clone().into_static()), res: h_res, ..Default::default() }, at);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&crate::passes::conversions::LlvmTypes::new(0).ptr());
+        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: AttrData::Type(elem.clone().into_static()), res: h_res, ..Default::default() }, at);
         args.push(buf);
         dst = Some(buf);
         match &kind {
@@ -131,13 +131,13 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     let name = format!("{name}_{}b_{}r{}x{}c", blk.elem_bits, blk.height, blk.width, blk.v_blocks);
     let p = if dst.is_some() { "P" } else { "" };
     let name = format!("_Z{}{name}PU3AS1viiiDv2_i{p}{elem_id}", name.len());
-    let arg_tys: Vec<Type<'static>> = args.iter().map(|&a| b.ty(a)).collect();
+    let arg_tys: Vec<Ty> = args.iter().map(|&a| b.ty(a)).collect();
     if device_call(b, o, &name, None, &arg_tys, args, &params, fa, false).is_none() {
         return false;
     }
     match (kind, dst) {
         (Kind::Load(t, _, _), Some(buf)) => {
-            let h_res = b.ssa.interners().legacy_ty(&t);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&t);
             let v = b.value(&llvm::LoadOp { addr: buf, res: h_res, ..Default::default() }, at);
             b.ssa.op_mut(o).replace(&[v]);
         }

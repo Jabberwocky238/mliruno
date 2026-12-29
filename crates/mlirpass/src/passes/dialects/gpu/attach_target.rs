@@ -10,9 +10,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Extended, OpId, Str};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Sym};
 use mlirformat::dialects::gpu;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -128,7 +128,7 @@ impl AttachTarget {
     }
 
     /// 目标属性
-    fn target(&self) -> Attribute<'static> {
+    fn target(&self) -> Attr {
         let (triple, chip) = self.kind.defaults();
         let mut ps: Vec<String> = Vec::new();
         if self.opt != 2 {
@@ -158,7 +158,7 @@ impl AttachTarget {
             ps.push(String::from("verifyTarget = false"));
         }
         let body = (!ps.is_empty()).then(|| Str::from(format!("<{}>", ps.join(", "))));
-        Attribute::Extended { ext: Box::new(Extended { name: Str::from(format!("{}.target", self.kind.dialect())), body, params: Vec::new() }), ty: None }
+        AttrData::Extended { ext: Box::new(Extended { name: Str::from(format!("{}.target", self.kind.dialect())), body, params: Vec::new() }), ty: None }
     }
 }
 
@@ -205,7 +205,7 @@ impl Pass for AttachTarget {
         self.name_of()
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let target = self.target();
         let regions: Vec<_> = ssa.op(root).regions().to_vec();
         let mut modules = Vec::new();
@@ -217,20 +217,20 @@ impl Pass for AttachTarget {
         for m in modules {
             let Some(g) = ssa.op(m).get::<gpu::GPUModuleOp>() else { continue };
             let name = match &g.sym_name {
-                Attribute::Str { lit, .. } => lit.to_string(),
+                AttrData::Str { lit, .. } => lit.to_string(),
                 _ => String::new(),
             };
             if !self.module.is_empty() && !regex_search(self.module.as_bytes(), name.as_bytes()) {
                 continue;
             }
             let mut targets = match &g.targets {
-                Some(Attribute::Array(xs)) => xs.clone(),
+                Some(AttrData::Array(xs)) => xs.clone(),
                 _ => Vec::new(),
             };
             if !targets.contains(&target) {
                 targets.push(target.clone());
             }
-            let _ = ssa.op_mut(m).update(&gpu::GPUModuleOp { targets: Some(Attribute::Array(targets)), ..g });
+            let _ = ssa.op_mut(m).update(&gpu::GPUModuleOp { targets: Some(AttrData::Array(targets)), ..g });
         }
         Ok(())
     }

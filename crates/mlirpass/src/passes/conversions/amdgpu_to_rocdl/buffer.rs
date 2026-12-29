@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 use mlirformat::OverflowFlags;
 
@@ -26,39 +26,39 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
 
 const GFX942: Chipset = Chipset::new(9, 4, 2);
 const GFX1250: Chipset = Chipset::new(12, 5, 0);
-const I64: Type<'static> = int(64);
+const I64: Ty = int(64);
 
 /// `boundsCheck` 缺省为真
-fn bounds_check(a: &Option<Attribute<'_>>) -> bool {
-    !matches!(a, Some(Attribute::Bool(false)))
+fn bounds_check(a: &Option<Attr>) -> bool {
+    !matches!(a, Some(AttrData::Bool(false)))
 }
 
-fn extract(rw: &mut Rewriter<'_, '_>, op: OpId, d: ValueId, pos: &[i64], res: Type<'static>) -> ValueId {
-    let h_res = rw.ssa().interners().legacy_ty(&res);
+fn extract(rw: &mut Rewriter<'_, '_>, op: OpId, d: ValueId, pos: &[i64], res: Ty) -> ValueId {
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
     make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(pos), res: h_res, ..Default::default() })
 }
 
-fn mul(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Type<'static>) -> ValueId {
-    let h_res = rw.ssa().interners().legacy_ty(&res);
+fn mul(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
     make(rw, op, &llvm::MulOp { lhs: a, rhs: b, overflow_flags: OverflowFlags::NONE, res: h_res, ..Default::default() })
 }
 
-fn add(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Type<'static>) -> ValueId {
-    let h_res = rw.ssa().interners().legacy_ty(&res);
+fn add(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
     make(rw, op, &llvm::AddOp { lhs: a, rhs: b, overflow_flags: OverflowFlags::NONE, res: h_res, ..Default::default() })
 }
 
 /// 元素字节数（`index` 按转换后的位宽）
 fn elem_bytes(t: &LlvmTypes, lay: &Layout) -> i64 {
     let bits = match &lay.elem {
-        Type::Index => t.index_bits(),
+        Ty::INDEX => t.index_bits(),
         e => bits_of(e).unwrap_or(0),
     };
     i64::from(bits / 8)
 }
 
 /// 标量 / 向量的位宽
-fn bits_of(t: &Type<'_>) -> Option<u32> {
+fn bits_of(t: Ty) -> Option<u32> {
     Some(t.element_type().bit_width()? * u32::try_from(t.element_count()?).ok()?)
 }
 
@@ -95,7 +95,7 @@ fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueI
         let m = mul(rw, op, n, s, t.index());
         max = Some(match max {
             Some(a) => {
-                let h_res = rw.ssa().interners().legacy_ty(&t.index());
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&t.index());
                 make(rw, op, &llvm::UMaxOp { a, b: m, res: h_res, ..Default::default() })
             }
             None => m,
@@ -113,10 +113,10 @@ fn unsigned_to(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> Value
     if vw == w {
         v
     } else if vw > w {
-        let h_res = rw.ssa().interners().legacy_ty(&int(w));
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(w));
         make(rw, op, &llvm::TruncOp { arg: v, res: h_res, ..Default::default() })
     } else {
-        let h_res = rw.ssa().interners().legacy_ty(&int(w));
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(w));
         make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() })
     }
 }
@@ -127,10 +127,10 @@ fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: V
     let stride = match swizzle {
         // MI-300 起：stride 字段第 14 位开 cache swizzle
         Some(s) if c.major == 9 && c >= GFX942 => {
-            let h_res = rw.ssa().interners().legacy_ty(&i16);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&i16);
             let z = make(rw, op, &llvm::ZExtOp { arg: s, res: h_res, ..Default::default() });
             let bit = LlvmConst::new(rw, op).int(&i16, 1 << 14);
-            let h_res = rw.ssa().interners().legacy_ty(&i16);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&i16);
             make(rw, op, &llvm::OrOp { lhs: z, rhs: bit, is_disjoint: true, res: h_res, ..Default::default() })
         }
         _ => LlvmConst::new(rw, op).int(&i16, 0),
@@ -145,7 +145,7 @@ fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: V
         }
     }
     let flags = LlvmConst::new(rw, op).int(&I32, i64::from(flags as i32));
-    make(rw, op, &rocdl::MakeBufferRsrcOp { base, stride, num_records: records, flags, res: rw.ssa().interners().legacy_ty(&t.ptr_in(space)), ..Default::default() })
+    make(rw, op, &rocdl::MakeBufferRsrcOp { base, stride, num_records: records, flags, res: rw.ssa().cfg().interners().legacy_ty(&t.ptr_in(space)), ..Default::default() })
 }
 
 /// `amdgpu.fat_raw_buffer_cast` → `rocdl.make.buffer.rsrc`（地址空间 7）装回 memref 描述符
@@ -158,7 +158,7 @@ impl<'a> Rule<'a> for FatRawBufferCast {
         let t = &self.0;
         let mty = rw.ty_of(r.source);
         let Some(lay) = Layout::of(t, &mty) else { return false };
-        let Some(res_ty) = t.memref_descriptor(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        let Some(res_ty) = t.memref_descriptor(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
         let d = Cast::operand(rw, t, r.source, op);
         let bc = bounds_check(&r.bounds_check);
         let records = match r.valid_bytes {
@@ -175,9 +175,9 @@ impl<'a> Rule<'a> for FatRawBufferCast {
         let shape = (rank > 0).then(|| (extract(rw, op, d, &[3], arr.clone()), extract(rw, op, d, &[4], arr)));
         let swizzle = r.cache_swizzle_stride.map(|s| Cast::operand(rw, t, s, op));
         let fat = make_rsrc(rw, t, base, records, bc, self.1, swizzle, 7, op);
-        let mut v = make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&res_ty), ..Default::default() });
+        let mut v = make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&res_ty), ..Default::default() });
         let set = |rw: &mut Rewriter<'_, '_>, v: ValueId, x: ValueId, p: i64| {
-            let h_res = rw.ssa().interners().legacy_ty(&res_ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&res_ty);
             make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(&[p]), res: h_res, ..Default::default() })
         };
         v = set(rw, v, fat, 0);
@@ -225,7 +225,7 @@ trait RawBufferOp {
     fn parts(&self) -> Parts;
 }
 
-fn index_offset(a: &Option<Attribute<'_>>) -> i64 {
+fn index_offset(a: &Option<Attr>) -> i64 {
     a.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0))
 }
 
@@ -292,7 +292,7 @@ const MAX_VECTOR_BITS: u32 = 128;
 
 impl<'a, T> Rule<'a> for RawBuffer<T>
 where
-    T: RawBufferOp + mlircontext::Op<'a> + 'static,
+    T: RawBufferOp + mlircontext::Op + 'static,
 {
     type Root = T;
 
@@ -316,7 +316,7 @@ where
         // 总宽 ≤ 32 位的向量按标量整数读写；元素不到 32 位而总宽更大的按 i32 向量；cmpswap 的浮点换成整数
         let mut val_ty = llvm_wanted.clone();
         if p.cmp.is_some()
-            && let Type::Float(_) = wanted
+            && let TypeData::Float(_) = wanted
         {
             val_ty = int(wanted.bit_width().unwrap_or(32));
         }
@@ -391,16 +391,16 @@ where
 
         let (offset, res) = (voffset, val_ty.clone());
         let v = match T::KIND {
-            Kind::Load => Some(make(rw, op, &rocdl::RawPtrBufferLoadOp { rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Load => Some(make(rw, op, &rocdl::RawPtrBufferLoadOp { rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
             Kind::Store => {
                 rw.create(&rocdl::RawPtrBufferStoreOp { vdata: args[0], rsrc, offset, soffset, ..Default::default() }, op);
                 None
             }
-            Kind::Fadd => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFaddOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
-            Kind::Fmax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFmaxOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
-            Kind::Smax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicSmaxOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
-            Kind::Umin => Some(make(rw, op, &rocdl::RawPtrBufferAtomicUminOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
-            Kind::Cmpswap => Some(make(rw, op, &rocdl::RawPtrBufferAtomicCmpSwapOp { src: args[0], cmp: args[1], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Fadd => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFaddOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Fmax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFmaxOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Smax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicSmaxOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Umin => Some(make(rw, op, &rocdl::RawPtrBufferAtomicUminOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Cmpswap => Some(make(rw, op, &rocdl::RawPtrBufferAtomicCmpSwapOp { src: args[0], cmp: args[1], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
         };
         match v {
             Some(v) => {

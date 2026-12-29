@@ -4,10 +4,11 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attr, Context, Ty};
+use mlircontext::{Context, Ty, TypeTrait};
 
-use crate::{Body, Constraint};
+use crate::Constraint;
 use crate::shaped::Shaped;
+use crate::dialects::mpi::{CommType, RequestType, RetvalType};
 
 /// `SameBufferElementType(sendbuf, recvbuf)`：两个缓冲区元素类型相同（`ReduceScatterBlockOp::verify`）
 pub struct SameBufferElementType;
@@ -22,18 +23,13 @@ impl Constraint<(Ty, Ty)> for SameBufferElementType {
     }
 }
 
-/// 类型是 `!mpi.<name>`
-fn is_mpi(ctx: &Context, ty: Ty, name: &str) -> bool {
-    Body::name_ty(ctx, ty).and_then(|n| n.strip_prefix("mpi.")) == Some(name)
-}
-
 /// `MPI_Comm`：`!mpi.comm`
 #[allow(non_camel_case_types)]
 pub struct MPI_Comm;
 
 impl crate::TypeConstraint for MPI_Comm {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        is_mpi(ctx, ty, "comm")
+        CommType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -47,7 +43,7 @@ pub struct MPI_Retval;
 
 impl crate::TypeConstraint for MPI_Retval {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        is_mpi(ctx, ty, "retval")
+        RetvalType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -61,7 +57,7 @@ pub struct MPI_Request;
 
 impl crate::TypeConstraint for MPI_Request {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        is_mpi(ctx, ty, "request")
+        RequestType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -69,16 +65,3 @@ impl crate::TypeConstraint for MPI_Request {
     }
 }
 
-/// `MPI_ErrorClassAttr`：`#mpi.errclass<..>`
-#[allow(non_camel_case_types)]
-pub struct MPI_ErrorClassAttr;
-
-impl crate::AttrConstraint for MPI_ErrorClassAttr {
-    fn holds(ctx: &Context, a: Attr) -> bool {
-        Body::name(ctx, a) == Some("mpi.errclass")
-    }
-
-    fn summary() -> String {
-        String::from("MPI error class name")
-    }
-}

@@ -11,8 +11,8 @@ pub struct WmmaF1616x16x128Bf8Fp8Op {
     pub a: ValueId,
     pub b: ValueId,
     #[name = "modC"]
-    #[attr(dialect = "rocdl<wmma_c_modifier", default = "none")]
-    pub mod_c: Option<Attr>,
+    #[attr(default = "none")]
+    pub mod_c: Option<WMMACModifier>,
     pub c: ValueId,
     #[name = "reuseA"]
     #[attr(default = "false")]

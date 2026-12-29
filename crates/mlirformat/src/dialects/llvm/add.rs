@@ -9,7 +9,7 @@ pub struct AddOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "overflowFlags"]
-    #[attr(dialect = "llvm.overflow", default = "<none>")]
-    pub overflow_flags: OverflowFlags,
+    #[attr(default = "none", int = "i32")]
+    pub overflow_flags: IntegerOverflowFlags,
     pub res: Ty,
 }

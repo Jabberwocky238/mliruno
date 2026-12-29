@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, Ty, TypeData, ValueId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ofr {
@@ -18,12 +18,12 @@ impl Ofr {
     }
 
     /// 同 [`Ofr::mixed`]，静态值是 `array<i64: ..>` 属性
-    pub(crate) fn mixed_attr(statics: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<Ofr> {
+    pub(crate) fn mixed_attr(statics: Attr, dynamic: &[ValueId]) -> Vec<Ofr> {
         Self::mixed(&statics.ints().unwrap_or_default(), dynamic)
     }
 
     /// 上游 `dispatchIndexOpFoldResults`：拆成动态值与静态数组属性
-    pub(crate) fn split(xs: &[Ofr]) -> (Vec<ValueId>, Attribute<'static>) {
+    pub(crate) fn split(xs: &[Ofr]) -> (Vec<ValueId>, Attr) {
         let mut dynamic = Vec::new();
         let mut statics = Vec::with_capacity(xs.len());
         for &x in xs {
@@ -35,6 +35,6 @@ impl Ofr {
                 }
             }
         }
-        (dynamic, Attribute::DenseArray { ty: Type::int(64), values: statics.into_boxed_slice() })
+        (dynamic, AttrData::DenseArray { ty: Ty::I64, values: statics.into_boxed_slice() })
     }
 }

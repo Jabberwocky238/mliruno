@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, IdSet, OpId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::CallSites;
 use crate::behaviors::Roles;
@@ -41,7 +41,7 @@ impl CallFacts {
 
     /// 判“调用之后”用的整函数事实。重做（[`Self::remat`]、[`Self::remat_offsets`]）只插、只删不是调用也不是块尾的 op，
     /// 这几样在它们的循环里不变
-    pub(crate) fn new(ssa: &SsaCfg<'_>, blocks: &[BlockId], roles: &Roles) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], roles: &Roles) -> Self {
         let sites = CallSites::new(ssa, blocks, roles);
         let hot = if sites.is_empty() { BTreeSet::new() } else { Self::call_loops(ssa, blocks, roles) };
         Self { sites, hot }
@@ -55,7 +55,7 @@ impl CallFacts {
     /// 走过的块两种答案都记下，同一个定义的下一个用处走到它们就停：很多用处共用一段长路、调用在路的开头时，只记“否”
     /// 会让每个用处都重走一遍。
     /// 只走定义到用处这一段、遇到调用就停：原来为每个定义（后来为每个有定义的块）求出整张集合，块多时是平方级的
-    pub(crate) fn after_call(&self, ssa: &SsaCfg<'_>, a: &mut AfterCall, b: BlockId) -> bool {
+    pub(crate) fn after_call(&self, ssa: &StaticSingleAssignment<'_>, a: &mut AfterCall, b: BlockId) -> bool {
         if a.always || Some(b) == a.home {
             return a.always && (Some(b) != a.home || self.hot.contains(&b));
         }
@@ -86,7 +86,7 @@ impl CallFacts {
 
     /// 含调用的循环里的块：与某个调用块互相可达，即含调用、有环的强连通分量（Tarjan，一遍走完；
     /// 原来从每个调用块各走两遍全图，调用多又不在环里的大函数是平方级的）
-    fn call_loops(ssa: &SsaCfg<'_>, blocks: &[BlockId], roles: &Roles) -> BTreeSet<BlockId> {
+    fn call_loops(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], roles: &Roles) -> BTreeSet<BlockId> {
         let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
         let succs: Vec<Vec<usize>> = blocks
             .iter()

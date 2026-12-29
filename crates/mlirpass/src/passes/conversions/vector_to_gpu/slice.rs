@@ -4,9 +4,10 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, OpId, Traits, ValueId};
+use mlircontext::{OpId, Traits, ValueId};
+use mlirformat::AffineExpr;
 use mlirformat::dialects::{arith, scf, vector};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use super::{K, M, N, fixed_dims, is_gemm, maps, minor_identity, mma_sync, mnk, perm_map, strides, wmma};
 use crate::PassCx;
@@ -30,16 +31,16 @@ impl SetVec {
     }
 }
 
-fn has_vector_result(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn has_vector_result(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     ssa.op(o).results().iter().any(|&r| super::is_vec(ssa.value(r).ty()))
 }
 
-fn has_vector_operand(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn has_vector_operand(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     ssa.op(o).operands().iter().any(|&v| super::is_vec(ssa.value(v).ty()))
 }
 
 /// 后向切片（MLIR `getBackwardSlice`，不含自身；块参数经父 op）
-fn backward(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId, out: &mut SetVec) {
+fn backward(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut SetVec) {
     let mut visited = BTreeSet::new();
     visited.insert(op);
     let mut local = SetVec::default();
@@ -51,7 +52,7 @@ fn backward(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId, out: &mut SetVec) {
     }
 }
 
-fn backward_impl(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId, visited: &mut BTreeSet<OpId>, out: &mut SetVec, root: bool) {
+fn backward_impl(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId, visited: &mut BTreeSet<OpId>, out: &mut SetVec, root: bool) {
     if !root && !has_vector_result(ssa, op) {
         return;
     }
@@ -79,7 +80,7 @@ fn backward_impl(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId, visited: &mut BTree
 }
 
 /// 前向切片（MLIR `getForwardSliceImpl`）：嵌套 op 与结果的使用者
-fn forward_impl(ssa: &SsaCfg<'_>, op: OpId, visited: &mut BTreeSet<OpId>, out: &mut SetVec) {
+fn forward_impl(ssa: &StaticSingleAssignment<'_>, op: OpId, visited: &mut BTreeSet<OpId>, out: &mut SetVec) {
     if !has_vector_operand(ssa, op) {
         return;
     }
@@ -95,7 +96,7 @@ fn forward_impl(ssa: &SsaCfg<'_>, op: OpId, visited: &mut BTreeSet<OpId>, out: &
     out.insert(op);
 }
 
-fn users_forward(ssa: &SsaCfg<'_>, vals: &[ValueId], visited: &mut BTreeSet<OpId>, out: &mut SetVec) {
+fn users_forward(ssa: &StaticSingleAssignment<'_>, vals: &[ValueId], visited: &mut BTreeSet<OpId>, out: &mut SetVec) {
     for &v in vals {
         let users: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).collect();
         for u in users {
@@ -108,7 +109,7 @@ fn users_forward(ssa: &SsaCfg<'_>, vals: &[ValueId], visited: &mut BTreeSet<OpId
 }
 
 /// 一个 op 的前向切片（不含自身）
-fn forward(ssa: &SsaCfg<'_>, op: OpId, out: &mut SetVec) {
+fn forward(ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut SetVec) {
     let mut local = SetVec::default();
     let mut visited = BTreeSet::new();
     if let Some(f) = ssa.op(op).get::<scf::For>() {
@@ -132,7 +133,7 @@ fn forward(ssa: &SsaCfg<'_>, op: OpId, out: &mut SetVec) {
 }
 
 /// 从 `op` 出发的整片（MLIR `getSliceContract`）
-fn slice_of(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId) -> Vec<OpId> {
+fn slice_of(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<OpId> {
     let mut s = SetVec::default();
     s.insert(op);
     let mut i = 0;
@@ -146,7 +147,7 @@ fn slice_of(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId) -> Vec<OpId> {
 }
 
 /// 静态已知的行步长（MLIR `getStaticallyKnownRowStride`）
-pub(super) fn row_stride(ssa: &SsaCfg<'_>, base: ValueId, perm: &mlircontext::AffineMap) -> Option<i64> {
+pub(super) fn row_stride(ssa: &StaticSingleAssignment<'_>, base: ValueId, perm: &mlirformat::AffineMap) -> Option<i64> {
     let ty = ssa.value(base).ty();
     let rank = ty.dims()?.len();
     let st = strides(ty)?;
@@ -171,16 +172,16 @@ pub(super) fn row_stride(ssa: &SsaCfg<'_>, base: ValueId, perm: &mlircontext::Af
     (s != mlircontext::Dim::DYNAMIC).then_some(s)
 }
 
-fn read_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn read_ok_wmma(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let Some(r) = ssa.op(o).get::<vector::TransferReadOp>() else { return false };
     let Some(map) = perm_map(&r.permutation_map) else { return false };
-    if !r.mask.is_empty() || map.has_out_of_bounds_dim(&r.in_bounds) || fixed_dims(ssa.interners().legacy_type(r.vector)).is_none_or(|d| d.len() != 2) {
+    if !r.mask.is_empty() || map.has_out_of_bounds_dim(&r.in_bounds) || fixed_dims(ssa.cfg().interners().legacy_type(r.vector)).is_none_or(|d| d.len() != 2) {
         return false;
     }
     if row_stride(ssa, r.base, &map).is_none() {
         return false;
     }
-    if ssa.interners().legacy_type(r.vector).element_type().int_width().is_some_and(|(w, _)| w == 8) {
+    if ssa.cfg().interners().legacy_type(r.vector).element_type().int_width().is_some_and(|(w, _)| w == 8) {
         let res = ssa.op(o).result(0);
         let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
         if users.len() != 1 || !(ssa.op(users[0]).is::<arith::ExtSI>() || ssa.op(users[0]).is::<arith::ExtUI>()) {
@@ -190,7 +191,7 @@ fn read_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     map.results.contains(&AffineExpr::Dim(map.dims.saturating_sub(1)))
 }
 
-fn write_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn write_ok_wmma(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let Some(w) = ssa.op(o).get::<vector::TransferWriteOp>() else { return false };
     let Some(map) = perm_map(&w.permutation_map) else { return false };
     if map.results.is_empty() || !w.mask.is_empty() || map.has_out_of_bounds_dim(&w.in_bounds) {
@@ -206,10 +207,10 @@ fn write_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 能在 nvgpu 路径上换成 warp 矩阵读写（MLIR `canLowerToWarpMatrixOperation`）
-fn xfer_ok_nvgpu(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn xfer_ok_nvgpu(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let r = ssa.op(o);
     let (base, vec_ty, map, mask, in_bounds, write) = if let Some(x) = r.get::<vector::TransferReadOp>() {
-        (x.base, ssa.interners().legacy_type(x.vector).clone(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), false)
+        (x.base, ssa.cfg().interners().legacy_type(x.vector).clone(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), false)
     } else if let Some(x) = r.get::<vector::TransferWriteOp>() {
         (x.base, ssa.value(x.value_to_store).ty().owned(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), true)
     } else {
@@ -226,12 +227,12 @@ fn xfer_ok_nvgpu(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 第一个 contract 使用者
-pub(super) fn user_contract(ssa: &SsaCfg<'_>, o: OpId) -> Option<OpId> {
+pub(super) fn user_contract(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<OpId> {
     let res = *ssa.op(o).results().first()?;
     ssa.value(res).uses().iter().map(|u| u.op).find(|&u| ssa.op(u).is::<vector::ContractionOp>())
 }
 
-fn supported(_cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId, nv: bool) -> bool {
+fn supported(_cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, nv: bool) -> bool {
     let r = ssa.op(o);
     if r.is::<scf::For>() || r.is::<scf::YieldOp>() {
         return true;
@@ -250,10 +251,10 @@ fn supported(_cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId, nv: bool) -> bool {
         return is_gemm(&c) && maps(&c).is_some_and(|m| m == want);
     }
     if let Some(k) = r.get::<arith::Constant>() {
-        return fixed_dims(ssa.interners().legacy_type(k.result)).is_some_and(|d| d.len() == 2) && mlircontext::Const::try_from(&k.value).is_ok_and(|c| c.elements && c.is_splat());
+        return fixed_dims(ssa.cfg().interners().legacy_type(k.result)).is_some_and(|d| d.len() == 2) && mlirformat::Const::try_from(&k.value).is_ok_and(|c| c.elements && c.is_splat());
     }
     if let Some(b) = r.get::<vector::BroadcastOp>() {
-        return fixed_dims(ssa.interners().legacy_type(b.vector)).is_some_and(|d| d.len() == 2);
+        return fixed_dims(ssa.cfg().interners().legacy_type(b.vector)).is_some_and(|d| d.len() == 2);
     }
     let int_ext = |input: ValueId, res: ValueId| {
         ssa.value(input).defining::<vector::TransferReadOp>().is_some() && ssa.value(res).uses().iter().all(|u| ssa.op(u.op).is::<vector::ContractionOp>())
@@ -271,7 +272,7 @@ fn supported(_cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId, nv: bool) -> bool {
 }
 
 /// 要转换的 op，按程序顺序
-pub(super) fn ops_to_convert(cx: PassCx<'_>, ssa: &SsaCfg<'_>, root: OpId, nv: bool) -> Vec<OpId> {
+pub(super) fn ops_to_convert(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, root: OpId, nv: bool) -> Vec<OpId> {
     let order: Vec<OpId> = ssa.op(root).preorder().collect();
     let pos: BTreeMap<OpId, usize> = order.iter().enumerate().map(|(i, &o)| (o, i)).collect();
     let mut set = BTreeSet::new();

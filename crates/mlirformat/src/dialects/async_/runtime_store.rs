@@ -8,6 +8,6 @@ use super::*;
 )]
 pub struct RuntimeStoreOp {
     pub value: ValueId,
-    #[dtype(stripped = "!async.value")]
+    #[dtype(stripped = ValueType)]
     pub storage: ValueId,
 }

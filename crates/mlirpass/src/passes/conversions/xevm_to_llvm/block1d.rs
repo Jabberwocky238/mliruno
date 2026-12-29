@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use mlircontext::{Dim, OpId, Type};
+use mlircontext::{Dim, OpId, Ty, TypeData};
 use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::dialects::xevm;
 
@@ -14,14 +14,14 @@ use super::cache::Annotator;
 use super::{FuncAttrs, device_call, type_mangling};
 
 /// 指针类型的地址空间（`!llvm.ptr<n>`）
-fn space(t: &Type<'_>) -> u32 {
+fn space(t: Ty) -> u32 {
     t.llvm_ptr_space().unwrap_or(0)
 }
 
 /// 换掉了就返回 `true`
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     let (ptr, val, ty, cc) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoadOp>() {
-        (r.ptr, None, b.ssa.interners().legacy_type(r.res).clone(), r.cache_control.clone())
+        (r.ptr, None, b.ssa.cfg().interners().legacy_type(r.res).clone(), r.cache_control.clone())
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStoreOp>() {
         (r.ptr, Some(r.val), b.ty(r.val), r.cache_control.clone())
     } else {
@@ -38,7 +38,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     }
     let pty = b.ty(ptr);
     let mut name = format!("_Z{}{base}PU3AS{}{}", base.len(), space(&pty), type_mangling(&elem, true));
-    let mut args = vec![ann.annotate(b, o, ptr, cc.as_ref(), val.is_none(), mlirformat::At::Before(o))];
+    let mut args = vec![ann.annotate(b, o, ptr, cc.as_ref(), val.is_none(), mlircontext::At::Before(o))];
     let mut tys = vec![pty];
     if let Some(v) = val {
         name.push_str(&type_mangling(&ty, true));

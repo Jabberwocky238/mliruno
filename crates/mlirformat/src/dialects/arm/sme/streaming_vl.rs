@@ -1,6 +1,5 @@
+use crate::dialects::arm::TypeSize;
 use super::*;
-
-use mlircontext::Attr;
 
 /// `arm.sme.streaming_vl`（上游 `arm_sme.streaming_vl`）：流模式下的向量长度，按 `type_size` 给的元素大小计数
 #[mlir::op(
@@ -9,8 +8,7 @@ use mlircontext::Attr;
     traits(Pure, Index(result))
 )]
 pub struct SmeStreamingVlOp {
-    #[attr(dialect = "arm.sme.type_size")]
-    pub type_size: Attr,
+    pub type_size: TypeSize,
     #[dtype(is = index)]
     pub result: Ty,
 }

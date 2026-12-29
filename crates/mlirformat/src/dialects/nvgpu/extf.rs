@@ -1,3 +1,4 @@
+use crate::dialects::nvvm::FPRoundingMode;
 use super::*;
 
 use mlircontext::Attr;
@@ -11,8 +12,8 @@ use mlircontext::Attr;
 pub struct ExtfOp {
     #[name = "in"]
     pub in_: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<rn>")]
-    pub rnd: Option<Attr>,
+    #[attr(default = "rn")]
+    pub rnd: Option<FPRoundingMode>,
     #[attr(default = "false")]
     pub relu: Option<Attr>,
     pub out: Ty,

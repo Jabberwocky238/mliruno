@@ -7,9 +7,21 @@ use mlircontext::{BlockId, Context, RegionId, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
+mod types;
+pub use types::{IterSpaceType, IteratorType, StorageSpecifierType};
+
 #[mlir::dialect(
     "sparse_tensor",
-    aliases = [("#sparse_tensor.encoding<", "sparse")]
+    aliases = [("#sparse_tensor.encoding<", "sparse")],
+    types(
+        IterSpaceType,
+        IteratorType,
+        StorageSpecifierType
+    ),
+    attrs(
+        DimSlice,
+        SparseEncoding
+    )
 )]
 pub struct SparseTensorDialect;
 
@@ -118,7 +130,7 @@ mod unary;
 mod binary;
 mod foreach;
 
-pub use encoding::{FieldKind, LevelFormat, LevelType, SparseEncoding};
+pub use encoding::{DimSlice, FieldKind, LevelFormat, LevelType, SparseEncoding};
 pub use new::NewOp;
 pub use assemble::AssembleOp;
 pub use disassemble::DisassembleOp;

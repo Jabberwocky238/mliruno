@@ -15,9 +15,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::{Executor, MultiThreadExecutor};
-use mlircontext::{At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Fork, Def, Dim, FloatKind, IdMap, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Syntax, Traits, Ty, TypeData, ValueId};
+use mlircontext::{At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Fork, Def, Dim, FloatKind, IdMap, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Syntax, Traits, Ty, TypeData, ValueId, TypeTrait};
 use smallvec::SmallVec;
-use crate::{AffineMap, AffineSet, ApFloat, Body, Const, Dialects, ParseError, Printer, Scalar, StridedLayout};
+use crate::{AffineMap, AffineSet, ApFloat, Body, Const, Dialects, Location, ParseError, Printer, Scalar, StridedLayout, Shaped};
 
 type R<T> = Result<T, ParseError>;
 
@@ -337,6 +337,19 @@ impl<'s, 'a> Cursor<'s, 'a> {
         s.parse().or_else(|_| self.err("integer out of range"))
     }
 
+    /// 从当前位置到 `end` 的原文，并走到那里
+    pub(crate) fn text_until(&mut self, end: usize) -> &'a str {
+        let start = core::mem::replace(&mut self.pos, end);
+        self.since(start)
+    }
+
+    /// 可以带负号的整数
+    pub(crate) fn signed(&mut self) -> R<i64> {
+        let neg = self.eat("-");
+        let n: u64 = self.number()?;
+        Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
+    }
+
     pub fn ident(&mut self) -> R<&'a str> {
         self.ws();
         match self.peek() {
@@ -449,6 +462,24 @@ impl<'s, 'a> Cursor<'s, 'a> {
         }
         self.pos = save;
         Ok(None)
+    }
+
+    /// 不带 `loc(..)` 外壳的位置（属性的参数）：`fused<..>[..]`、`"名字"(..)`、`"文件":行:列`、`callsite(..)`
+    pub(crate) fn bare_loc(&mut self) -> R<Location> {
+        self.ws();
+        let start = self.pos;
+        loop {
+            match self.peek() {
+                Some(b'"') => drop(self.skip_string()?),
+                Some(b'<' | b'[' | b'(') => drop(self.group()?),
+                Some(c) if c.is_ascii_alphanumeric() || matches!(c, b':' | b'_') => self.pos += 1,
+                _ => break,
+            }
+        }
+        if self.pos == start {
+            return self.err("expected location");
+        }
+        Ok(Location::parse(self.since(start)))
     }
 
     /// 位置里只写了行号的 `"file":line` 补上列号 0（同上游：`FileLineColLoc` 读入后总按 `line:col` 打印）
@@ -587,56 +618,6 @@ impl<'s, 'a> Cursor<'s, 'a> {
         }
     }
 
-    /// DLTI 属性（`#dlti.map` / `dl_spec` / `target_system_spec` / `target_device_spec` / `dl_entry`）：按结构读，body 存成
-    /// 上游打印的样子——容器里各项写 `键 = 值`（容器里的 `#dlti.dl_entry<键, 值>` 也改写成这样），单独的 `dl_entry` 写
-    /// `<键, 值>`；键是字符串或类型，值按属性读（数值等随之规范化）。不是 DLTI 属性时不动游标、返回 `None`
-    fn dlti(&mut self) -> R<Option<Attr>> {
-        const NAMES: [&str; 5] = ["dlti.map", "dlti.dl_spec", "dlti.target_system_spec", "dlti.target_device_spec", "dlti.dl_entry"];
-        let rest = &self.rest()[1..];
-        let Some(name) = NAMES.iter().find(|n| rest.starts_with(**n) && rest.as_bytes().get(n.len()) == Some(&b'<')) else { return Ok(None) };
-        self.pos += 1 + name.len() + 1;
-        let body = if *name == "dlti.dl_entry" {
-            let (k, v) = self.dlti_entry(",")?;
-            self.expect(">")?;
-            format!("<{k}, {v}>")
-        } else {
-            let mut items = Vec::new();
-            if !self.eat(">") {
-                loop {
-                    self.ws();
-                    let (k, v) = if self.rest().starts_with("#dlti.dl_entry<") {
-                        self.pos += "#dlti.dl_entry<".len();
-                        let kv = self.dlti_entry(",")?;
-                        self.expect(">")?;
-                        kv
-                    } else {
-                        self.dlti_entry("=")?
-                    };
-                    items.push(format!("{k} = {v}"));
-                    if self.eat(">") {
-                        break;
-                    }
-                    self.expect(",")?;
-                }
-            }
-            format!("<{}>", items.join(", "))
-        };
-        Ok(Some(Body::attr(&self.ctx, name, &body)))
-    }
-
-    /// DLTI 的一项：键（字符串或类型）、`sep`、值（属性）
-    fn dlti_entry(&mut self, sep: &str) -> R<(String, String)> {
-        let key = if self.at(b'"') {
-            format!("\"{}\"", self.raw_string()?)
-        } else {
-            let t = self.ty()?;
-            Printer::type_text(&self.ctx, t)
-        };
-        self.expect(sep)?;
-        let v = self.attr()?;
-        Ok((key, Printer::attr_text(&self.ctx, v)))
-    }
-
     /// `text` 开头的括号在末尾才合上（`<a> x <b>` 不算）
     pub(crate) fn closes_at_end(ctx: &Context, text: &str) -> bool {
         let d = Dialects::new();
@@ -644,15 +625,14 @@ impl<'s, 'a> Cursor<'s, 'a> {
         p.group().is_ok_and(|g| g.len() == text.len())
     }
 
-    /// 省掉方言前缀的类型（MLIR 的 `parseCustomTypeWithFallback`）：`!` 开头时是完整写法，
-    /// 否则是 `prefix` 之后的 `<..>` 部分（`prefix = "!llvm.ptr"` 时 `<3>` 读成 `!llvm.ptr<3>`）
-    pub fn ty_stripped(&mut self, prefix: &str) -> R<Ty> {
+    /// 省掉方言前缀的类型 `T`（MLIR 的 `parseCustomTypeWithFallback`）：`<` 开头时是 `T` 名字之后的部分，否则是完整写法
+    pub fn ty_stripped<T: TypeTrait>(&mut self) -> R<Ty> {
         self.ws();
         if self.peek() != Some(b'<') {
             return self.ty();
         }
         let body = self.group_text()?;
-        match Cursor::parse_type(&self.ctx, &format!("{prefix}{body}")) {
+        match Cursor::parse_type(&self.ctx, &format!("!{}.{}{body}", T::DIALECT, T::NAME)) {
             Ok(t) => Ok(t),
             Err(e) => self.err(e.message()),
         }
@@ -674,8 +654,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if let Some((name, params)) = self.registered(start, name, body.as_deref().unwrap_or(""), Context::type_syntax)? {
                     return Ok(self.ctx.ty(TypeData::Extended { name, params }));
                 }
-                let normal = body.as_deref().and_then(|b| Body::quant_uniform(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize_nested(&self.ctx, b)));
-                Ok(Body::ty(&self.ctx, name, normal.as_deref().or(body.as_deref()).unwrap_or("")))
+                Ok(Body::ty(&self.ctx, name, body.as_deref().unwrap_or("")))
             }
             _ => self.keyword_ty(),
         }
@@ -733,6 +712,12 @@ impl<'s, 'a> Cursor<'s, 'a> {
         }
         self.expect(">")?;
         Ok(self.ctx.ty(TypeData::Shaped { kind, shape, elem, extras: extras.into() }))
+    }
+
+    /// `4x?xf32`：各维（动态的为 [`Shaped::DYNAMIC`]）与元素类型
+    pub(crate) fn shape_and_elem(&mut self) -> R<(Vec<i64>, Ty)> {
+        let shape = self.dims()?.iter().map(Shaped::dim_len).collect();
+        Ok((shape, self.ty()?))
     }
 
     fn dims(&mut self) -> R<Vec<Dim>> {
@@ -829,19 +814,13 @@ impl<'s, 'a> Cursor<'s, 'a> {
             b'@' => AttrData::SymbolRef(self.symbol_ref()?),
             b'#' => {
                 let start = self.pos;
-                if let Some(a) = self.dlti()? {
-                    return Ok(a);
-                }
                 let (name, body) = self.extended('#')?;
                 if body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
                 }
                 let a = match self.registered(start, name, body.as_deref().unwrap_or(""), Context::attr_syntax)? {
                     Some((name, params)) => self.ctx.attr(AttrData::Extended { name, params, ty: None }),
-                    None => {
-                        let normal = body.as_deref().and_then(|b| crate::Body::fastmath(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize(&self.ctx, name, b)));
-                        Body::attr(&self.ctx, name, normal.as_deref().or(body.as_deref()).unwrap_or(""))
-                    }
+                    None => Body::attr(&self.ctx, name, body.as_deref().unwrap_or("")),
                 };
                 let ty = if bare { None } else { self.opt_ty()? };
                 return Ok(if ty.is_some() { Body::retyped(&self.ctx, a, ty) } else { a });

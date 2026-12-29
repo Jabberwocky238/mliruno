@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Subgroup matrix multiply-add
 #[mlir::op(
     "xevm.mma",
@@ -12,9 +10,7 @@ pub struct MMAOp {
     pub a: ValueId,
     pub b: ValueId,
     pub c: Option<ValueId>,
-    #[attr(dialect = "xevm.mma_shape")]
-    pub shape: Attr,
-    #[attr(dialect = "xevm.mma_types")]
-    pub types: Attr,
+    pub shape: MMAShape,
+    pub types: MMATypes,
     pub d: Ty,
 }

@@ -10,8 +10,10 @@ mod upstream;
 
 use alloc::boxed::Box;
 
-use mlircontext::{Attribute, Const, Context, MemRefType, Op, OpId, Traits, ValueId};
-use mlirformat::{Dialects, SsaCfg};
+use mlircontext::{Attr, AttrData, Context, Op, OpId, Traits, ValueId};
+use mlirformat::{Const, Shaped};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::Dialects;
 
 use super::{Behaviors, Entry, FoldTable, Table, Typed};
 use crate::behaviors::MemEffects;
@@ -42,12 +44,12 @@ impl Speculatability {
 /// 判断时可用的查询：常量操作数、类型
 pub struct SpecCx<'c, 's> {
     ctx: &'c Context,
-    ssa: &'c SsaCfg<'s>,
+    ssa: &'c StaticSingleAssignment<'_>,
     fold: &'c FoldTable,
 }
 
 impl<'c, 's> SpecCx<'c, 's> {
-    pub fn ssa(&self) -> &'c SsaCfg<'s> {
+    pub fn ssa(&self) -> &'c StaticSingleAssignment<'_> {
         self.ssa
     }
 
@@ -59,7 +61,7 @@ impl<'c, 's> SpecCx<'c, 's> {
 
     /// 操作数、结果里都没有 memref（上游 `hasPureTensorSemantics`）
     pub fn tensor_semantics(&self, o: OpId) -> bool {
-        let memref = |v: &ValueId| MemRefType::try_from(self.ssa.value(*v).ty()).is_ok();
+        let memref = |v: &ValueId| Shaped::memref(self.ssa.value(*v).ty()).is_ok();
         !self.ssa.op(o).operands().iter().any(memref) && !self.ssa.op(o).results().iter().any(memref)
     }
 
@@ -73,7 +75,7 @@ impl<'c, 's> SpecCx<'c, 's> {
 }
 
 /// 行为"可推测执行"：按具体 op 结构体实现（上游各 op 的 `getSpeculatability`）
-pub trait Speculate<'a>: Op<'a> {
+pub trait Speculate<'a>: Op {
     /// 这个 op（编号 `o`）能否推测执行
     fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability;
 }
@@ -132,12 +134,12 @@ impl<'b> Speculation<'b> {
     }
 
     /// 上游 `isPure`：可推测执行且没有内存副作用
-    pub(crate) fn pure(&self, ctx: &Context, dialects: &Dialects, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    pub(crate) fn pure(&self, ctx: &Context, dialects: &Dialects, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         self.speculatable(ctx, ssa, o) && dialects.is_free(ctx, ssa, o)
     }
 
     /// 上游 `isSpeculatable`
-    pub(crate) fn speculatable(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    pub(crate) fn speculatable(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         let op = ssa.op(o).data();
         if ctx.has_trait(op, Traits::ALWAYS_SPECULATABLE_IMPL_TRAIT) {
             return true;
@@ -159,13 +161,13 @@ impl<'b> Speculation<'b> {
     }
 
     /// 各 region 顶层的 op 都可推测
-    fn region_speculatable(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    fn region_speculatable(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         ssa.op(o).regions().iter().all(|&r| ssa.region(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|x| self.speculatable(ctx, ssa, x))))
     }
 }
 
 /// 整数常量（标量或 splat）的有符号值
-fn int_of(a: &Attribute<'_>) -> Option<i128> {
+fn int_of(a: Attr) -> Option<i128> {
     let k = Const::try_from(a).ok()?;
     let v = *k.values.first()?;
     if k.values.iter().any(|x| *x != v) {

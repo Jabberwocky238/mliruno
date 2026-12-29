@@ -2,7 +2,8 @@
 
 use functable::MultiThreadExecutor;
 use mlircontext::{Context, OpId};
-use mlirformat::{Dialects, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::Dialects;
 
 use crate::PassError;
 
@@ -59,10 +60,10 @@ pub trait Pass: Send + Sync {
 
     /// 成组按函数跑完模块里各个隔离的子 op 之后，在模块 `op` 上只处理顶层（不进入那些子 op）；缺省什么都不做。
     /// 也会处理模块顶层 op 的按函数 pass（如 cse 删顶层没人用的常量）实现它
-    fn run_top<'a>(&self, _cx: PassCx<'_>, _ssa: &mut SsaCfg<'a>, _op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run_top<'a>(&self, _cx: PassCx<'_>, _ssa: &mut StaticSingleAssignment<'_>, _op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         Ok(())
     }
 
     /// 在 `ssa` 中的 `op` 上运行；需要并行时把子任务交给 `exec`
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError>;
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError>;
 }

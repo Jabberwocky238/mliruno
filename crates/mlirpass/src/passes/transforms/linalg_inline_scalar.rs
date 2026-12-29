@@ -9,9 +9,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, Op as _, OperationState, OpId, TensorType, Ty, Type};
+use mlircontext::{Attr, AttrData, Op as _, Operation, OpId, Ty, TypeData};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};
@@ -39,7 +40,7 @@ impl Pass for LinalgInlineScalarOperands {
         "linalg-inline-scalar-operands"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).is::<linalg::Generic>()).collect();
         for op in work {
             inline_scalars(cx, ssa, op);
@@ -54,14 +55,14 @@ fn constant_results(m: &AffineMap) -> Option<Vec<i64>> {
 }
 
 /// 在 `at` 建 op `name`，返回它
-fn put<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationState<'a>, loc_of: OpId, at: At) -> OpId {
+fn put<'a>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, name: &str, mut st: Operation, loc_of: OpId, at: At) -> OpId {
     st.loc = ssa.op(loc_of).loc().cloned();
     cx.dialects().create_state(ssa, String::from(name), st, at)
 }
 
-fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
+fn inline_scalars(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
     let Some(g) = ssa.op(op).get::<linalg::Generic>() else { return };
-    if g.inputs.iter().chain(&g.outputs).any(|&v| MemRefType::try_from(ssa.value(v).ty()).is_ok()) {
+    if g.inputs.iter().chain(&g.outputs).any(|&v| Shaped::memref(ssa.value(v).ty()).is_ok()) {
         return;
     }
     let Some(maps) = linalg::NamedParts::maps_of(&g.indexing_maps) else { return };
@@ -73,9 +74,9 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
     }
     let &[block] = ssa.region(g.region).blocks() else { return };
     let inputs: Vec<_> = (0..n).filter(|i| !scalars.iter().any(|(s, _)| s == i)).map(|i| g.inputs[i]).collect();
-    let new_maps: Vec<Attribute<'static>> = maps.iter().enumerate().filter(|(i, _)| !scalars.iter().any(|(s, _)| s == i)).map(|(_, m)| Attribute::from(m)).collect();
-    let new = linalg::Generic { inputs, outputs: g.outputs.clone(), indexing_maps: Attribute::Array(new_maps), iterator_types: g.iterator_types.clone(), result_tensors: g.result_tensors.clone(), ..Default::default() };
-    let new = put(cx, ssa, "linalg.generic", new.state(ssa.interners()), op, At::Before(op));
+    let new_maps: Vec<Attr> = maps.iter().enumerate().filter(|(i, _)| !scalars.iter().any(|(s, _)| s == i)).map(|(_, m)| Attribute::from(m)).collect();
+    let new = linalg::Generic { inputs, outputs: g.outputs.clone(), indexing_maps: AttrData::Array(new_maps), iterator_types: g.iterator_types.clone(), result_tensors: g.result_tensors.clone(), ..Default::default() };
+    let new = put(cx, ssa, "linalg.generic", new.state(ssa.cfg().interners()), op, At::Before(op));
     let r = ssa.op(new).region(0);
     ssa.region_mut(g.region).splice(r, 0);
     // 新建的 op 都放在函数体原来的第一个 op 前（同上游：插入点设在块首）
@@ -85,15 +86,15 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
     for (i, idx) in scalars.iter().rev() {
         let value = g.inputs[*i];
         let arg = ssa.block(block).args()[*i];
-        let scalar = if TensorType::try_from(ssa.value(value).ty()).is_ok() {
+        let scalar = if Shaped::tensor(ssa.value(value).ty()).is_ok() {
             let mut indices = Vec::new();
             for &c in idx {
-                let value = Attribute::of_int(c as i128, Type::Index);
-                let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Ty::INDEX, ..Default::default() }.state(ssa.interners()), op, at);
+                let value = Attribute::of_int(c as i128, Ty::INDEX);
+                let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Ty::INDEX, ..Default::default() }.state(ssa.cfg().interners()), op, at);
                 indices.push(ssa.op(k).result(0));
             }
             let elem = ssa.value(value).ty().element_type().owned();
-            let e = put(cx, ssa, "tensor.extract", tensor::ExtractOp { tensor: value, indices, result: ssa.interners().legacy_ty(&elem), ..Default::default() }.state(ssa.interners()), op, at);
+            let e = put(cx, ssa, "tensor.extract", tensor::ExtractOp { tensor: value, indices, result: ssa.cfg().interners().legacy_ty(&elem), ..Default::default() }.state(ssa.cfg().interners()), op, at);
             ssa.op(e).result(0)
         } else {
             value

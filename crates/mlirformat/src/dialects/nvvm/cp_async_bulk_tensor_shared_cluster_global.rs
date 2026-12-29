@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::dialects::llvm::LlvmPtr;
+
 use mlircontext::Attr;
 
 #[mlir::op(
@@ -11,7 +13,7 @@ pub struct CpAsyncBulkTensorGlobalToSharedClusterOp {
     #[name = "dstMem"]
     pub dst_mem: ValueId,
     #[name = "tmaDescriptor"]
-    #[dtype(stripped = "!llvm.ptr")]
+    #[dtype(stripped = LlvmPtr)]
     pub tma_descriptor: ValueId,
     #[dtype(is = i32)]
     pub coordinates: Vec<ValueId>,
@@ -25,13 +27,12 @@ pub struct CpAsyncBulkTensorGlobalToSharedClusterOp {
     #[name = "l2CacheHint"]
     #[dtype(is = i64)]
     pub l2_cache_hint: Option<ValueId>,
-    #[attr(dialect = "nvvm.tma_load_mode", default = "<TILE>")]
-    pub mode: Option<Attr>,
+    #[attr(default = "tile")]
+    pub mode: Option<TMALoadMode>,
     #[name = "isCTAOnly"]
     #[attr(default = "false")]
     pub is_cta_only: Option<Attr>,
-    #[attr(dialect = "nvvm.cta_group")]
-    pub group: Option<Attr>,
+    pub group: Option<CTAGroupKind>,
     #[dtype(is = i1)]
     pub predicate: Option<ValueId>,
 }

@@ -4,10 +4,12 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, Context, Ty};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Ty, TypeTrait};
 
-use crate::{AttrConstraint, AttrField, Body, TypeConstraint};
-use crate::dialects::rocdl::CachePolicy;
+use crate::dialects::llvm::LlvmStruct;
+
+use crate::{AttrConstraint, AttrField, TypeConstraint};
+use crate::dialects::rocdl::{CachePolicy, Gfx12AtomicCachePolicy, Gfx12CachePolicy, Gfx942CachePolicy, PreGfx12CachePolicy};
 
 /// `permlane16.swap` / `permlane32.swap` 的结果：`!llvm.struct<(i32, i32)>`（summary 逐字同上游，少两个空格）
 #[allow(non_camel_case_types)]
@@ -15,25 +17,11 @@ pub struct ROCDL_I32PairStruct;
 
 impl TypeConstraint for ROCDL_I32PairStruct {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        Body::of_ty(ctx, ty, "llvm.struct").is_some_and(|b| b.chars().filter(|c| !c.is_whitespace()).eq("<(i32,i32)>".chars()))
+        LlvmStruct::of(ty, ctx).is_some_and(|s| s.name.is_none() && !s.packed && s.fields.as_deref() == Some(&[Ty::I32, Ty::I32]))
     }
 
     fn summary() -> String {
         String::from("LLVM dialect-compatible struct of 32-bit signless integerand32-bit signless integer")
-    }
-}
-
-/// `RocdlSchedGroupMaskAttr`（`#rocdl<sched_group_mask ..>`）
-#[allow(non_camel_case_types)]
-pub struct RocdlSchedGroupMaskAttr;
-
-impl AttrConstraint for RocdlSchedGroupMaskAttr {
-    fn holds(ctx: &Context, a: Attr) -> bool {
-        Body::name(ctx, a) == Some("rocdl.sched_group_mask") || Body::text(ctx, a).is_some_and(|b| b.starts_with("<sched_group_mask"))
-    }
-
-    fn summary() -> String {
-        String::from("instruction type mask for scheduling barriers")
     }
 }
 
@@ -44,16 +32,9 @@ impl AttrField for CachePolicy {
     }
 }
 
-/// 缓存策略属性（ODS `ROCDL_CachePolicyAttrOf`）：`I32Attr`，或助记符在 `allowed` 里的 `#rocdl<族 标志>`
-fn policy(ctx: &Context, allowed: &[&str], a: Attr) -> bool {
-    match ctx.attr_data(a) {
-        AttrData::Int { ty, .. } | AttrData::WideInt { ty, .. } => ty.is_none_or(|t| t == Ty::I32),
-        AttrData::Extended { ty: None, .. } => Body::of(ctx, a, "rocdl").is_some_and(|body| {
-            let inner = body.strip_prefix('<').unwrap_or(body);
-            allowed.iter().any(|m| inner.split(' ').next() == Some(m))
-        }),
-        _ => false,
-    }
+/// 32 位整数形式的缓存策略（ODS `ROCDL_CachePolicyAttrOf` 总是收）
+fn raw_policy(ctx: &Context, a: Attr) -> bool {
+    matches!(ctx.attr_data(a), AttrData::Int { ty, .. } | AttrData::WideInt { ty, .. } if ty.is_none_or(|t| t == Ty::I32))
 }
 
 /// `ROCDL_PreGfx12CachePolicyCompatAttr`
@@ -62,7 +43,7 @@ pub struct ROCDL_PreGfx12CachePolicyCompatAttr;
 
 impl AttrConstraint for ROCDL_PreGfx12CachePolicyCompatAttr {
     fn holds(ctx: &Context, a: Attr) -> bool {
-        policy(ctx, &["pre_gfx12_cache_policy", "gfx942_cache_policy"], a)
+        raw_policy(ctx, a) || PreGfx12CachePolicy::of(a, ctx).is_some() || Gfx942CachePolicy::of(a, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -76,7 +57,7 @@ pub struct ROCDL_Gfx12NonAtomicCachePolicyCompatAttr;
 
 impl AttrConstraint for ROCDL_Gfx12NonAtomicCachePolicyCompatAttr {
     fn holds(ctx: &Context, a: Attr) -> bool {
-        policy(ctx, &["gfx12_cache_policy"], a)
+        raw_policy(ctx, a) || Gfx12CachePolicy::of(a, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -90,7 +71,7 @@ pub struct ROCDL_NonAtomicBufferCachePolicyCompatAttr;
 
 impl AttrConstraint for ROCDL_NonAtomicBufferCachePolicyCompatAttr {
     fn holds(ctx: &Context, a: Attr) -> bool {
-        policy(ctx, &["pre_gfx12_cache_policy", "gfx942_cache_policy", "gfx12_cache_policy"], a)
+        raw_policy(ctx, a) || PreGfx12CachePolicy::of(a, ctx).is_some() || Gfx942CachePolicy::of(a, ctx).is_some() || Gfx12CachePolicy::of(a, ctx).is_some()
     }
 
     fn summary() -> String {
@@ -104,7 +85,7 @@ pub struct ROCDL_AtomicBufferCachePolicyCompatAttr;
 
 impl AttrConstraint for ROCDL_AtomicBufferCachePolicyCompatAttr {
     fn holds(ctx: &Context, a: Attr) -> bool {
-        policy(ctx, &["pre_gfx12_cache_policy", "gfx942_cache_policy", "gfx12_atomic_cache_policy"], a)
+        raw_policy(ctx, a) || PreGfx12CachePolicy::of(a, ctx).is_some() || Gfx942CachePolicy::of(a, ctx).is_some() || Gfx12AtomicCachePolicy::of(a, ctx).is_some()
     }
 
     fn summary() -> String {

@@ -12,81 +12,70 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, FloatKind, OpId, Type, ValueId};
-use mlirformat::{SsaCfg, Symbol};
-use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, LlvmType, PtrToIntOp, ReturnOp, SubOp};
+use mlircontext::{Attr, AttrData, Context, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
+use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, IntToPtrOp, LlvmArray, LlvmPtr, LlvmStruct, PoisonOp, PtrToIntOp, ReturnOp, SubOp, TruncOp, UndefOp, ZeroOp};
+use mlirformat::{ApFloat, ApInt, Const, Printer, Symbol};
 
-use super::{DataReloc, Global, GlobalData, Init, encode_dense};
+use super::{DataReloc, Global, GlobalData, Init, elem_size, encode_dense, push_bits};
 use crate::{Layout, TargetError};
 
-impl<'a> GlobalData<'a> for GlobalOp {
-    fn global(&self, ssa: &SsaCfg<'a>, _: OpId, layout: &Layout) -> Result<Global, TargetError> {
+impl GlobalData for GlobalOp {
+    fn global(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, layout: &Layout) -> Result<Global, TargetError> {
+        let ctx = ssa.ctx();
         let err = |why: &str| TargetError::new(format!("llvm.mlir.global @{}：{why}", self.sym_name));
-        let ty = &self.global_type;
-        let size = size_of(ty, layout).ok_or_else(|| err(&format!("不支持的类型 {ty}")))?;
-        let init = if let Some(v) = &self.value {
-            let bytes = value_bytes(v, ty, layout).map_err(|e| err(&e))?;
+        let ty = self.global_type;
+        let size = size_of(ctx, ty, layout).ok_or_else(|| err(&unsupported(ctx, ty)))?;
+        let init = if let Some(v) = self.value {
+            let bytes = value_bytes(ctx, v, ty, layout).map_err(|e| err(&e))?;
             if bytes.len() as u64 != size {
                 return Err(err(&format!("初值 {} 字节，类型 {size} 字节", bytes.len())));
             }
-            if !self.constant && bytes.iter().all(|&b| b == 0) { Init::Zero(size) } else { Init::Bytes { bytes, relocs: Vec::new() } }
+            Init::of_bytes(bytes, self.constant)
         } else if let Some(&entry) = ssa.region(self.initializer).blocks().first() {
-            let ret = ssa.block(entry).ops().last().and_then(|o| ssa.op(o).get::<ReturnOp>()).ok_or_else(|| err("initializer 没有以 llvm.return 结束"))?;
+            let ret = ssa.block(entry).last_op().and_then(|o| ssa.op(o).get::<ReturnOp>()).ok_or_else(|| err("initializer 没有以 llvm.return 结束"))?;
             let &[v] = ret.arg.as_slice() else { return Err(err("llvm.return 应返回一个值")) };
             let mut bytes = vec![0u8; size as usize];
             let mut relocs = Vec::new();
-            eval(ssa, v, ty, 0, &mut bytes, &mut relocs, &InitCx { layout, me: &self.sym_name }).map_err(|e| err(&e))?;
+            eval(ssa, v, ty, &mut bytes, &mut relocs, &InitCx { layout, me: &self.sym_name }).map_err(|e| err(&e))?;
             Init::Bytes { bytes, relocs }
         } else {
             Init::External
         };
-        let align = match &self.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).ok_or_else(|| err("坏的 alignment"))?,
-            _ => 1,
+        let align = match self.alignment {
+            Some(a) => ctx.attr_data(a).as_i64().and_then(|v| u64::try_from(v).ok()).ok_or_else(|| err("坏的 alignment"))?,
+            None => 1,
         };
-        let section = match &self.section {
-            Some(Attribute::Str { lit, .. }) => Some(String::from(&**lit)),
+        let section = self.section.and_then(|a| match ctx.attr_data(a) {
+            AttrData::Str { text, .. } => Some(String::from(ctx.sym_str(*text))),
             _ => None,
-        };
-        Ok(Global::new(String::from(&*self.sym_name), self.linkage(), init, align).read_only(self.constant).section(section).thread_local(self.thread_local_))
+        });
+        Ok(Global::new(self.sym_name.as_str(), self.linkage(ctx), init, align).read_only(self.constant).section(section).thread_local(self.thread_local_))
     }
 }
 
-/// 初值属性 `a`（类型为 `ty`）编码成字节：标量按类型的大小，字符串按字节（`\XX` 转义），其余是 `dense`
-fn value_bytes(a: &Attribute<'_>, ty: &Type<'_>, layout: &Layout) -> Result<Vec<u8>, String> {
-    let size = || size_of(ty, layout).map(|n| n as usize).ok_or_else(|| format!("不支持的类型 {ty}"));
-    let order = |mut b: Vec<u8>| {
-        if layout.big_endian {
-            b.reverse();
+fn unsupported(ctx: &Context, ty: Ty) -> String {
+    format!("不支持的类型 {}", Printer::type_text(ctx, ty))
+}
+
+/// 初值属性 `a`（类型为 `ty`）编码成字节：标量按类型的大小，字符串按字节，其余是稠密常量
+fn value_bytes(ctx: &Context, a: Attr, ty: Ty, layout: &Layout) -> Result<Vec<u8>, String> {
+    let bad = || format!("{} 不是 {} 的初值", Printer::attr_text(ctx, a), Printer::type_text(ctx, ty));
+    let bits = match ctx.attr_data(a) {
+        // 字符串里可以有不合 UTF-8 的字节，原样的字节只能从写法里取
+        AttrData::Str { text, .. } => return unescape(Printer::quoted(ctx.sym_str(*text)).trim_matches('"')),
+        AttrData::Builtin { .. } => return encode_dense(ctx, a, layout).map_err(|e| e.to_string()),
+        AttrData::Float { .. } => ApFloat::of_attr(ctx, a, ty).map(|x| u128::from(x.bits)),
+        // 类型不是整数的（指针等）按同样大小的整数读
+        _ => {
+            let size = size_of(ctx, ty, layout).ok_or_else(|| unsupported(ctx, ty))?;
+            let int = if matches!(ctx.ty_data(ty), TypeData::Integer { .. }) { ty } else { ctx.int(u32::try_from(size * 8).map_err(|_| bad())?) };
+            ApInt::of_attr(ctx, a, int).map(ApInt::bits)
         }
-        b
     };
-    match a {
-        // 整数（含浮点类型的 0x 位型写法）：按初值的字节数读成整数（截到位宽），低位字节就是初值
-        Attribute::Int { .. } => {
-            let n = size()?;
-            let w = u32::try_from(n * 8).map_err(|_| format!("不支持的类型 {ty}"))?;
-            let x = a.int_at(&Type::int(w)).ok_or_else(|| format!("坏的整数 {a}"))?.signed();
-            Ok(order(x.to_le_bytes()[..n].to_vec()))
-        }
-        Attribute::Bool(b) => Ok(order({
-            let mut v = vec![0u8; size()?];
-            v[0] = u8::from(*b);
-            v
-        })),
-        Attribute::Float { .. } => {
-            let kind = match size()? {
-                2 => FloatKind::F16,
-                4 => FloatKind::F32,
-                8 => FloatKind::F64,
-                n => return Err(format!("{n} 字节的浮点初值不支持")),
-            };
-            let bits = a.float_at(&Type::Float(kind)).ok_or_else(|| format!("坏的浮点 {a}"))?.bits;
-            Ok(order(bits.to_le_bytes()[..size()?].to_vec()))
-        }
-        Attribute::Str { lit, .. } => unescape(lit),
-        a => dense_bytes(a, layout),
-    }
+    let size = size_of(ctx, ty, layout).ok_or_else(|| unsupported(ctx, ty))?;
+    let mut out = Vec::new();
+    push_bits(&mut out, bits.ok_or_else(bad)?, size, layout).ok_or_else(bad)?;
+    Ok(out)
 }
 
 /// MLIR 字符串字面量的内容（`\XX` 两位十六进制、`\\`、`\"`）还原成字节
@@ -115,17 +104,6 @@ fn unescape(s: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// `dense<..> : tensor<N x T>` 编码成字节
-fn dense_bytes(a: &Attribute<'_>, layout: &Layout) -> Result<Vec<u8>, String> {
-    let Attribute::Builtin { ty: Some(Type::Shaped(s)), .. } = a else { return Err(format!("不支持的初值 {a:?}")) };
-    let mut count = 1u64;
-    for d in s.shape.as_deref().unwrap_or(&[]) {
-        let Dim::Static(n) = d else { return Err("初值的形状不是静态的".into()) };
-        count *= u64::try_from(*n).map_err(|_| "负的维度")?;
-    }
-    encode_dense(a, &s.elem, count, layout).map_err(|e| e.to_string())
-}
-
 /// 求初值时不变的东西：目标的布局、正在求的全局量的名字（相对偏移以它为基准）
 struct InitCx<'a> {
     layout: &'a Layout,
@@ -135,136 +113,123 @@ struct InitCx<'a> {
 /// 把值 `v`（类型为 `ty`）算出来，写进 `bytes[at..]`；地址记进 `relocs`。
 /// 聚合是一条 `insertvalue` 链（一个元素一环，几千上万个元素很常见）：顺着容器走到链头，先写链头，再从里到外写各环放进去的
 /// 值，后写的盖住先写的。放进去的值自己也可以是一条链，待写的都放在 `todo` 里，不占线程栈
-fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, cx: &InitCx<'_>) -> Result<(), String> {
-    let mut todo = vec![(v, ty.to_static(), at)];
+fn eval(ssa: &StaticSingleAssignment<'_>, v: ValueId, ty: Ty, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, cx: &InitCx<'_>) -> Result<(), String> {
+    let ctx = ssa.ctx();
+    let mut todo = vec![(v, ty, 0)];
     while let Some((mut v, ty, at)) = todo.pop() {
         while let Some(ins) = ssa.value(v).defining::<InsertValueOp>() {
-            let pos = ins.position.ints().ok_or("坏的 position")?;
-            let (off, field) = field_at(&ty, &pos, cx.layout).ok_or_else(|| format!("{ty} 里找不到字段 {pos:?}"))?;
+            let pos = Const::ints_of(ctx, ins.position).ok_or("坏的 position")?;
+            let (off, field) = field_at(ctx, ty, &pos, cx.layout).ok_or_else(|| format!("{} 里找不到字段 {pos:?}", Printer::type_text(ctx, ty)))?;
             todo.push((ins.value, field, at + off));
             v = ins.container;
         }
-        eval_leaf(ssa, v, &ty, at, bytes, relocs, cx)?;
+        eval_leaf(ssa, v, ty, at, bytes, relocs, cx)?;
     }
     Ok(())
 }
 
 /// [`eval`] 的一个值，不是 `insertvalue`
-fn eval_leaf(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, cx: &InitCx<'_>) -> Result<(), String> {
-    let Some(op) = ssa.value(v).defining_op() else { return Err("初值用到块参数".into()) };
-    match ssa.op(op).name() {
-        "llvm.mlir.undef" | "llvm.mlir.zero" | "llvm.mlir.poison" => Ok(()),
-        "llvm.mlir.constant" => {
-            let c = ssa.op(op).get::<ConstantOp>().ok_or("坏的 llvm.mlir.constant")?;
-            let b = value_bytes(&c.value, ty, cx.layout)?;
-            let end = at as usize + b.len();
-            bytes.get_mut(at as usize..end).ok_or("常量越界")?.copy_from_slice(&b);
-            Ok(())
-        }
-        "llvm.mlir.addressof" => {
-            let a = ssa.op(op).get::<AddressOfOp>().ok_or("坏的 llvm.mlir.addressof")?;
-            relocs.push(DataReloc::new(at, symbol_of(&a)?, 0));
-            Ok(())
-        }
-        // 相对偏移表的一格：`trunc (sub (ptrtoint @x), (ptrtoint @本全局量)) to i32`（同 LLVM 的相对查找表）。
-        // 链接时算 `x + 这一格的偏移 − 这一格的地址`，就是 `x − 表头`
-        "llvm.trunc" => {
-            let sym = |v: ValueId| {
-                let p = ssa.value(v).defining::<PtrToIntOp>()?;
-                symbol_of(&ssa.value(p.arg).defining::<AddressOfOp>()?).ok()
-            };
-            let d = ssa.value(ssa.op(op).operand(0)).defining::<SubOp>().ok_or("initializer 里的 trunc 只认两个地址之差")?;
-            let (Some(x), Some(base)) = (sym(d.lhs), sym(d.rhs)) else { return Err("initializer 里的 trunc 只认两个地址之差".into()) };
-            if base != cx.me || !matches!(ty, Type::Integer { width: 32, .. }) {
-                return Err("地址之差只认减去本全局量自己、截成 i32 的".into());
-            }
-            relocs.push(DataReloc::pcrel32(at, x, i64::try_from(at).map_err(|_| "偏移太大")?));
-            Ok(())
-        }
-        // 整数当地址：就是那个整数，按指针宽编码。整数只能是常量或零（别的整数运算这里都不认），不会再往下走
-        "llvm.inttoptr" => {
-            let x = ssa.op(op).operand(0);
-            let int = ssa.value(x).ty();
-            let n = size_of(int, cx.layout).ok_or_else(|| format!("不支持的类型 {int}"))? as usize;
-            let w = cx.layout.ptr_bytes as usize;
-            let mut tmp = vec![0u8; n.max(w)];
-            eval_leaf(ssa, x, int, 0, &mut tmp, relocs, cx)?;
-            bytes.get_mut(at as usize..at as usize + w).ok_or("常量越界")?.copy_from_slice(&tmp[..w]);
-            Ok(())
-        }
-        other => Err(format!("initializer 里不认识 {other}")),
+fn eval_leaf(ssa: &StaticSingleAssignment<'_>, v: ValueId, ty: Ty, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, cx: &InitCx<'_>) -> Result<(), String> {
+    let ctx = ssa.ctx();
+    let op = ssa.op(ssa.value(v).defining_op().ok_or("初值用到块参数")?);
+    let mut put = |b: &[u8]| -> Result<(), String> {
+        bytes.get_mut(at as usize..at as usize + b.len()).ok_or("常量越界")?.copy_from_slice(b);
+        Ok(())
+    };
+    if op.is::<UndefOp>() || op.is::<ZeroOp>() || op.is::<PoisonOp>() {
+        return Ok(());
     }
+    if let Some(c) = op.get::<ConstantOp>() {
+        return put(&value_bytes(ctx, c.value, ty, cx.layout)?);
+    }
+    if let Some(a) = op.get::<AddressOfOp>() {
+        relocs.push(DataReloc::new(at, symbol_of(ctx, &a).ok_or("addressof 的不是符号")?, 0));
+        return Ok(());
+    }
+    // 相对偏移表的一格：`trunc (sub (ptrtoint @x), (ptrtoint @本全局量)) to i32`（同 LLVM 的相对查找表）。
+    // 链接时算 `x + 这一格的偏移 − 这一格的地址`，就是 `x − 表头`
+    if let Some(t) = op.get::<TruncOp>() {
+        let sym = |v: ValueId| symbol_of(ctx, &ssa.value(ssa.value(v).defining::<PtrToIntOp>()?.arg).defining::<AddressOfOp>()?);
+        let (x, base) = ssa.value(t.arg).defining::<SubOp>().and_then(|d| Some((sym(d.lhs)?, sym(d.rhs)?))).ok_or("initializer 里的 trunc 只认两个地址之差")?;
+        if base != cx.me || !ctx.ty_data(ty).is_int(32) {
+            return Err("地址之差只认减去本全局量自己、截成 i32 的".into());
+        }
+        relocs.push(DataReloc::pcrel32(at, x, i64::try_from(at).map_err(|_| "偏移太大")?));
+        return Ok(());
+    }
+    // 整数当地址：就是那个整数，按指针宽编码。整数只能是常量或零（别的整数运算这里都不认），不会再往下走
+    if let Some(p) = op.get::<IntToPtrOp>() {
+        let int = ssa.value(p.arg).ty();
+        let n = size_of(ctx, int, cx.layout).ok_or_else(|| unsupported(ctx, int))? as usize;
+        let w = cx.layout.ptr_bytes as usize;
+        let mut tmp = vec![0u8; n.max(w)];
+        eval_leaf(ssa, p.arg, int, 0, &mut tmp, relocs, cx)?;
+        return put(&tmp[..w]);
+    }
+    Err(format!("initializer 里不认识 {}", op.name()))
 }
 
-/// `addressof` 的符号名；不是裸标识符的名字（`@".str"`）带着引号，去掉（同 `sym_name`）
-fn symbol_of(a: &AddressOfOp) -> Result<String, String> {
-    let Attribute::SymbolRef(path) = &a.global_name else { return Err("addressof 的不是符号".into()) };
-    path.last().map(|s| String::from(s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s))).ok_or_else(|| "空的符号".into())
+/// `addressof` 的符号名
+pub(crate) fn symbol_of<'t>(ctx: &'t Context, a: &AddressOfOp) -> Option<&'t str> {
+    let AttrData::SymbolRef(path) = ctx.attr_data(a.global_name) else { return None };
+    path.last().map(|&s| ctx.sym_str(s))
 }
 
 /// llvm 类型的字节数：整数、浮点、指针、数组、结构体（有名字的也认；不是 packed 时按自然对齐补齐）
-fn size_of(ty: &Type<'_>, layout: &Layout) -> Option<u64> {
-    match ty {
-        Type::Integer { width, .. } => return Some(u64::from(*width).div_ceil(8).max(1)),
-        Type::Float(FloatKind::F16 | FloatKind::BF16) => return Some(2),
-        Type::Float(FloatKind::F32) => return Some(4),
-        Type::Float(FloatKind::F64) => return Some(8),
-        _ if ty.llvm_ptr_space().is_some() => return Some(u64::from(layout.ptr_bytes)),
-        _ => {}
+fn size_of(ctx: &Context, ty: Ty, layout: &Layout) -> Option<u64> {
+    if let Some(n) = elem_size(ctx, ty, layout) {
+        return Some(n);
     }
-    if let Some(n) = ty.llvm_array_len() {
-        return Some(n * size_of(&ty.llvm_array_elem()?, layout)?);
+    if LlvmPtr::of(ty, ctx).is_some() {
+        return Some(u64::from(layout.ptr_bytes));
     }
-    let s = ty.llvm_struct_fields()?;
+    if let Some(a) = LlvmArray::of(ty, ctx) {
+        return Some(a.len * size_of(ctx, a.elem, layout)?);
+    }
+    let s = LlvmStruct::of(ty, ctx)?;
     let mut off = 0u64;
-    for f in s.fields.as_ref()? {
-        off = off.next_multiple_of(if s.packed { 1 } else { align_of(f, layout)? }) + size_of(f, layout)?;
+    for &f in s.fields.as_ref()? {
+        off = off.next_multiple_of(if s.packed { 1 } else { align_of(ctx, f, layout)? }) + size_of(ctx, f, layout)?;
     }
-    Some(off.next_multiple_of(if s.packed { 1 } else { align_of(ty, layout)? }))
+    Some(off.next_multiple_of(if s.packed { 1 } else { align_of(ctx, ty, layout)? }))
 }
 
 /// llvm 类型的对齐（同 LLVM 的 RISC-V 数据布局：整数、浮点按自身大小取 2 的幂，最多 16；指针按指针宽）
-fn align_of(ty: &Type<'_>, layout: &Layout) -> Option<u64> {
-    if ty.llvm_ptr_space().is_some() {
-        return Some(u64::from(layout.ptr_bytes));
+fn align_of(ctx: &Context, ty: Ty, layout: &Layout) -> Option<u64> {
+    if let Some(a) = LlvmArray::of(ty, ctx) {
+        return align_of(ctx, a.elem, layout);
     }
-    if ty.llvm_array_len().is_some() {
-        return align_of(&ty.llvm_array_elem()?, layout);
-    }
-    if let Some(s) = ty.llvm_struct_fields() {
+    if let Some(s) = LlvmStruct::of(ty, ctx) {
         if s.packed {
             return Some(1);
         }
-        return s.fields?.iter().map(|f| align_of(f, layout)).try_fold(1, |a, b| Some(a.max(b?)));
+        return s.fields?.iter().map(|&f| align_of(ctx, f, layout)).try_fold(1, |a, b| Some(a.max(b?)));
     }
-    Some(size_of(ty, layout)?.next_power_of_two().min(16))
+    Some(size_of(ctx, ty, layout)?.next_power_of_two().min(16))
 }
 
 /// 聚合类型 `ty` 里按 `pos` 走到的字段：（偏移，字段类型）
-fn field_at(ty: &Type<'_>, pos: &[i64], layout: &Layout) -> Option<(u64, Type<'static>)> {
-    let mut ty = ty.to_static();
+fn field_at(ctx: &Context, mut ty: Ty, pos: &[i64], layout: &Layout) -> Option<(u64, Ty)> {
     let mut off = 0u64;
     for &p in pos {
         let p = usize::try_from(p).ok()?;
-        let next = if ty.llvm_array_len().is_some() {
-            let elem = ty.llvm_array_elem()?;
-            off += p as u64 * size_of(&elem, layout)?;
-            elem
-        } else {
-            let s = ty.llvm_struct_fields()?;
-            let fields = s.fields?;
-            let mut at = 0u64;
-            for (i, f) in fields.iter().enumerate() {
-                at = at.next_multiple_of(if s.packed { 1 } else { align_of(f, layout)? });
-                if i == p {
-                    break;
-                }
-                at += size_of(f, layout)?;
+        if let Some(a) = LlvmArray::of(ty, ctx) {
+            off += p as u64 * size_of(ctx, a.elem, layout)?;
+            ty = a.elem;
+            continue;
+        }
+        let s = LlvmStruct::of(ty, ctx)?;
+        let fields = s.fields?;
+        let mut at = 0u64;
+        for (i, &f) in fields.iter().enumerate() {
+            at = at.next_multiple_of(if s.packed { 1 } else { align_of(ctx, f, layout)? });
+            if i == p {
+                break;
             }
-            off += at;
-            fields.into_iter().nth(p)?
-        };
-        ty = next;
+            at += size_of(ctx, f, layout)?;
+        }
+        off += at;
+        ty = *fields.get(p)?;
     }
     Some((off, ty))
 }

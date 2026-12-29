@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Tcgen05 shift operation
 #[mlir::op(
     "nvvm.tcgen05.shift",
@@ -10,6 +8,6 @@ use mlircontext::Attr;
 )]
 pub struct Tcgen05ShiftOp {
     pub taddr: ValueId,
-    #[attr(dialect = "nvvm.cta_group", default = "<CTA_1>")]
-    pub group: Option<Attr>,
+    #[attr(default = "cta_1")]
+    pub group: Option<CTAGroupKind>,
 }

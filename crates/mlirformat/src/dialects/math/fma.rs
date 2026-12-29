@@ -1,6 +1,5 @@
+use crate::dialects::arith::FastMathFlags;
 use super::*;
-
-use mlircontext::Attr;
 
 #[mlir::op(
     "math.fma",
@@ -11,8 +10,8 @@ pub struct FmaOp {
     pub a: ValueId,
     pub b: ValueId,
     pub c: ValueId,
-    #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath: Option<FastMathFlags>,
     pub roundingmode: Option<crate::dialects::arith::RoundingMode>,
     pub result: Ty,
 }

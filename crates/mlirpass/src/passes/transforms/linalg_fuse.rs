@@ -18,9 +18,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Const, Dim, MemRefType, Op as _, OpId, RegionId, ShapedType, TensorType, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Dim, Op as _, OpId, RegionId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Const, Shaped};
 use mlirformat::dialects::{affine, arith, linalg, tensor};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
 use super::linalg_morph::maps_attr;
@@ -60,7 +61,7 @@ impl Pass for LinalgFuseElementwise {
         "linalg-fuse-elementwise-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }
@@ -73,7 +74,7 @@ struct Gen {
     inputs: Vec<ValueId>,
     outputs: Vec<ValueId>,
     maps: Vec<AffineMap>,
-    iterators: Attribute<'static>,
+    iterators: Attr,
     /// 各循环维是否并行
     parallel: Vec<bool>,
     block: BlockId,
@@ -83,10 +84,10 @@ struct Gen {
 }
 
 impl Gen {
-    fn of(ssa: &SsaCfg<'_>, op: OpId, g: &linalg::Generic) -> Option<Self> {
+    fn of(ssa: &StaticSingleAssignment<'_>, op: OpId, g: &linalg::Generic) -> Option<Self> {
         let maps = linalg::NamedParts::maps_of(&g.indexing_maps)?;
-        let Attribute::Array(iters) = &g.iterator_types else { return None };
-        let parallel = iters.iter().map(|i| matches!(i, Attribute::Extended { ext, .. } if ext.body.as_deref() == Some("<parallel>"))).collect();
+        let AttrData::Array(iters) = &g.iterator_types else { return None };
+        let parallel = iters.iter().map(|i| matches!(i, AttrData::Extended { ext, .. } if ext.body.as_deref() == Some("<parallel>"))).collect();
         let &[block] = ssa.region(g.region).blocks() else { return None };
         Some(Gen {
             op,
@@ -114,18 +115,18 @@ impl Gen {
     }
 
     /// 函数体用到了第 `i` 个操作数（MLIR 的 `payloadUsesValueFromOperand`）
-    fn uses(&self, ssa: &SsaCfg<'_>, i: usize) -> bool {
+    fn uses(&self, ssa: &StaticSingleAssignment<'_>, i: usize) -> bool {
         self.args.get(i).is_some_and(|&a| ssa.value(a).has_uses())
     }
 
     /// 纯张量语义：没有 memref 操作数
-    fn pure_tensor(&self, ssa: &SsaCfg<'_>) -> bool {
-        self.operands().iter().all(|&v| MemRefType::try_from(ssa.value(v).ty()).is_err())
+    fn pure_tensor(&self, ssa: &StaticSingleAssignment<'_>) -> bool {
+        self.operands().iter().all(|&v| Shaped::memref(ssa.value(v).ty()).is_err())
     }
 }
 
-fn ranked_tensor(ty: &Type<'_>) -> bool {
-    TensorType::try_from(ty).is_ok_and(|t| t.has_rank())
+fn ranked_tensor(ty: Ty) -> bool {
+    Shaped::tensor(ty).is_ok_and(|t| t.has_rank())
 }
 
 // ---- affine map 小工具（同上游） ----
@@ -154,8 +155,8 @@ fn bounds_computable(maps: &[AffineMap], loops_zero: bool) -> bool {
 }
 
 /// 新建 generic（函数体空着）；可丢弃的属性由调用者决定
-fn create_generic(rw: &mut Rewriter<'_, '_>, inputs: Vec<ValueId>, outputs: Vec<ValueId>, maps: &[AffineMap], iterators: Attribute<'static>, before: OpId) -> OpId {
-    let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty()).filter(|t| TensorType::try_from(*t).is_ok()).map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+fn create_generic(rw: &mut Rewriter<'_, '_>, inputs: Vec<ValueId>, outputs: Vec<ValueId>, maps: &[AffineMap], iterators: Attr, before: OpId) -> OpId {
+    let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty()).filter(|t| Shaped::tensor(*t).is_ok()).map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
     let g = linalg::Generic { inputs, outputs, indexing_maps: maps_attr(maps), iterator_types: iterators, result_tensors, ..Default::default() };
     rw.create(&g, before)
 }
@@ -177,7 +178,7 @@ fn producer_map_in_fused(arg_map: &AffineMap, producer_result_map: &AffineMap, c
 }
 
 /// 消费者第 `i` 个操作数能与它的生产者融合（`areElementwiseOpsFusable`）；能时返回生产者与它产生这个值的结果序号
-fn fusable(ssa: &SsaCfg<'_>, consumer: &Gen, i: usize) -> Option<(Gen, usize)> {
+fn fusable(ssa: &StaticSingleAssignment<'_>, consumer: &Gen, i: usize) -> Option<(Gen, usize)> {
     if i >= consumer.inputs.len() {
         return None;
     }
@@ -228,7 +229,7 @@ fn fusable(ssa: &SsaCfg<'_>, consumer: &Gen, i: usize) -> Option<(Gen, usize)> {
 }
 
 /// 生产者融合后还要保留的结果（`getPreservedProducerResults`）
-fn preserved_results(ssa: &SsaCfg<'_>, producer: &Gen, consumer: &Gen, fused: usize) -> Vec<bool> {
+fn preserved_results(ssa: &StaticSingleAssignment<'_>, producer: &Gen, consumer: &Gen, fused: usize) -> Vec<bool> {
     let np = producer.inputs.len();
     // 忽略的操作数：(是否生产者, 序号)
     let mut ignore: Vec<(bool, usize)> = vec![(false, fused)];
@@ -318,7 +319,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
         }
     }
     let arg = |rw: &mut Rewriter<'_, '_>, map: &mut Mapping, old: ValueId| {
-        let ty = rw.ssa().value(old).ty_id();
+        let ty = rw.ssa().value(old).ty();
         let new = rw.add_arg(block, ty);
         map.map_value(old, new);
     };
@@ -435,7 +436,7 @@ impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
                 return false;
             }
             let ty = scalar.ty.clone();
-            let h_result = rw.ssa().interners().legacy_ty(&ty);
+            let h_result = rw.ssa().cfg().interners().legacy_ty(&ty);
             let c = rw.create(&arith::Constant { value: scalar.into(), result: h_result, ..Default::default() }, op);
             let cv = rw.ssa().op(c).result(0);
             let inputs: Vec<ValueId> = (0..n).filter(|&k| k != i).map(|k| ge.inputs[k]).collect();
@@ -453,16 +454,16 @@ impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
 }
 
 /// 标量常量，或元素为整数 / 浮点的 splat 常量的元素
-fn scalar_of(a: &Attribute<'_>) -> Option<Const<'static>> {
+fn scalar_of(a: Attr) -> Option<Const<'static>> {
     let c = Const::try_from(&a.owned()).ok()?;
     if c.elements {
         let elem = c.ty.element_type().clone();
-        if !matches!(elem, Type::Integer { .. } | Type::Index | Type::Float(_)) {
+        if !matches!(elem, TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_)) {
             return None;
         }
         return c.splat_value().map(|v| Const::scalar(v, elem));
     }
-    matches!(c.ty, Type::Integer { .. } | Type::Index | Type::Float(_)).then_some(c)
+    matches!(c.ty, TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_)).then_some(c)
 }
 
 struct RemoveOutsDependency;
@@ -478,9 +479,9 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
             if ge.uses(rw.ssa(), n + k) {
                 continue;
             }
-            let ty_id = rw.ssa().value(v).ty_id();
+            let ty_id = rw.ssa().value(v).ty();
             let ty = rw.ty_of(v);
-            let Some(s) = TensorType::try_from(ty).ok().filter(|t| t.has_rank()).map(|t| t.shaped()) else { continue };
+            let Some(s) = Shaped::tensor(ty).ok().filter(|t| t.has_rank()).map(|t| t.shaped()) else { continue };
             // 稀疏张量留给稀疏化
             if !s.extras.is_empty() {
                 continue;
@@ -492,7 +493,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
             let mut dynamic = Vec::new();
             for (d, dim) in shape.iter().enumerate() {
                 if matches!(dim, Dim::Dynamic) {
-                    let c = rw.create(&arith::Constant { value: Attribute::of_int(d as i128, Type::Index), result: Ty::INDEX, ..Default::default() }, op);
+                    let c = rw.create(&arith::Constant { value: Attribute::of_int(d as i128, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, op);
                     let cv = rw.ssa().op(c).result(0);
                     let dm = rw.create(&tensor::DimOp { source: v, index: cv, result: Ty::INDEX, ..Default::default() }, op);
                     dynamic.push(rw.ssa().op(dm).result(0));
@@ -508,7 +509,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
 }
 
 /// 结果没人用、且输出参数要么函数体不读、要么只流进同位置的 yield（`isResultValueDead`）
-fn result_dead(ssa: &SsaCfg<'_>, ge: &Gen, k: usize) -> bool {
+fn result_dead(ssa: &StaticSingleAssignment<'_>, ge: &Gen, k: usize) -> bool {
     if ssa.value(ssa.op(ge.op).results()[k]).has_uses() {
         return false;
     }
@@ -609,7 +610,7 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
         let attrs = ssa.op(op).attrs().to_vec();
         let lib = g.library_call.clone();
         let doc = g.doc.clone();
-        let result_tensors: Vec<Ty> = new_outputs.iter().map(|&v| ssa.value(v).ty()).filter(|t| TensorType::try_from(*t).is_ok()).map(|t| ssa.interners().legacy_ty(t)).collect();
+        let result_tensors: Vec<Ty> = new_outputs.iter().map(|&v| ssa.value(v).ty()).filter(|t| Shaped::tensor(*t).is_ok()).map(|t| ssa.cfg().interners().legacy_ty(t)).collect();
         let (nin, nout) = (new_inputs.len(), new_outputs.len());
         let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: maps_attr(&new_maps), iterator_types: ge.iterators.clone(), doc, library_call: lib, result_tensors, ..Default::default() };
         let mut st = ng.state(rw.ctx().interners());
@@ -622,13 +623,13 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
         let mut in_args: Vec<ValueId> = Vec::new();
         for p in 0..nin {
             let Some(i) = ins_pos.iter().position(|q| *q == Some(p)) else { return false };
-            let ty = rw.ssa().value(ge.args[i]).ty_id();
+            let ty = rw.ssa().value(ge.args[i]).ty();
             in_args.push(rw.add_arg(block, ty));
         }
         let mut out_args: Vec<ValueId> = Vec::new();
         for p in 0..nout {
             let Some(k) = outs_pos.iter().position(|q| *q == Some(p)) else { return false };
-            let ty = rw.ssa().value(ge.args[n + k]).ty_id();
+            let ty = rw.ssa().value(ge.args[n + k]).ty();
             out_args.push(rw.add_arg(block, ty));
         }
         // 原块参数 → 新块参数（丢掉的参数已没有使用，随便给自己）
@@ -717,7 +718,7 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
         for (k, y) in yields.iter().enumerate() {
             let Some(a) = ge.args.iter().position(|x| x == y) else { return false };
             let v = ops[a];
-            let rty_id = rw.ssa().value(rw.ssa().op(op).results()[k]).ty_id();
+            let rty_id = rw.ssa().value(rw.ssa().op(op).results()[k]).ty();
             let rty = rw.ssa().value(rw.ssa().op(op).results()[k]).ty();
             if *rw.ssa().value(v).ty() != *rty {
                 // 动态维变静态：tensor.cast（稀疏转换还没做）
@@ -738,14 +739,14 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
 /// 常量的转置（或复制）在编译期算出（`FoldConstantTranspose`）：一进一出、maps 是置换、函数体只交出输入参数
 fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, output: ValueId, maps: &[AffineMap], body: &[OpId], args: &[ValueId]) -> bool {
     let ssa = rw.ssa();
-    let out_ty_id = ssa.value(output).ty_id();
+    let out_ty_id = ssa.value(output).ty();
     let out_ty = ssa.value(output).ty().owned();
     let in_ty = ssa.value(input).ty();
     let (Some(out_dims), Some(in_dims)) = (out_ty.dims(), in_ty.dims()) else { return false };
-    if out_dims.iter().chain(&in_dims).any(|&d| d < 0) || TensorType::try_from(&out_ty).is_err() {
+    if out_dims.iter().chain(&in_dims).any(|&d| d < 0) || Shaped::tensor(&out_ty).is_err() {
         return false;
     }
-    if out_ty.element_type() != in_ty.element_type() || !matches!(out_ty.element_type(), Type::Integer { .. } | Type::Index | Type::Float(_)) {
+    if out_ty.element_type() != in_ty.element_type() || !matches!(out_ty.element_type(), TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_)) {
         return false;
     }
     if maps.len() != 2 || !maps.iter().all(is_permutation) {

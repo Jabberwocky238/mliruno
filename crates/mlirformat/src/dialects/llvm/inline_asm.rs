@@ -13,8 +13,8 @@ pub struct InlineAsmOp {
     pub constraints: Attr,
     pub has_side_effects: bool,
     pub is_align_stack: bool,
-    #[attr(dialect = "llvm.tailcallkind", default = "<none>")]
-    pub tail_call_kind: Option<Attr>,
+    #[attr(default = "none")]
+    pub tail_call_kind: Option<TailCallKind>,
     pub asm_dialect: Option<AsmDialect>,
     pub operand_attrs: Option<Attr>,
     pub res: Vec<Ty>,

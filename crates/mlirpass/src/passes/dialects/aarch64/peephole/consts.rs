@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use mlirformat::dialects::aarch64 as a64;
 use mlirformat::dialects::aarch64::Gpr;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
 use crate::behaviors::BitsTable;
@@ -14,10 +14,10 @@ use crate::passes::transforms::ext_replaceable as replaceable;
 /// `!aarch64.x<31>` 参数），`movz` 没人用就删：条件选择的两个源、移位寄存器形式的加减与按位运算的两个源、乘加的三个源、
 /// 存数的数据（基址那个位置的 31 号是 sp，不换）。skip_to_escape 的 `movz x19, #0` 占着寄存器活全程，只给 csel / subs 用
 #[inline(never)]
-pub(super) fn zero_operands(ssa: &mut SsaCfg<'_>, region: RegionId) {
+pub(super) fn zero_operands(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
     let blocks = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
-    let x31 = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.wide && g.num == Some(31));
+    let x31 = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.wide && g.num == Some(31));
     let args: Vec<ValueId> = ssa.block(entry).args().to_vec();
     let Some(zr) = args.iter().copied().filter(|&a| x31(ssa, a)).nth(1) else { return };
     for b in blocks {
@@ -44,7 +44,7 @@ pub(super) fn zero_operands(ssa: &mut SsaCfg<'_>, region: RegionId) {
 }
 
 /// op `o` 里 31 号是零寄存器的 operand 位置
-fn zr_slots<'s>(ssa: &'s SsaCfg<'_>, o: OpId) -> &'s [usize] {
+fn zr_slots<'s>(ssa: &'s StaticSingleAssignment<'_>, o: OpId) -> &'s [usize] {
     let op = ssa.op(o);
     if op.is::<a64::Csel>() || op.is::<a64::Csinc>() || op.is::<a64::Csinv>() || op.is::<a64::Csneg>() {
         &[0, 1]
@@ -72,7 +72,7 @@ fn zr_slots<'s>(ssa: &'s SsaCfg<'_>, o: OpId) -> &'s [usize] {
 }
 
 /// 删掉没人用的常量链 `o`（链上前一个值跟着删）
-fn erase_const_chain(ssa: &mut SsaCfg<'_>, o: OpId, table: &BitsTable) {
+fn erase_const_chain(ssa: &mut StaticSingleAssignment<'_>, o: OpId, table: &BitsTable) {
     let inputs = ssa.op(o).operands().to_vec();
     ssa.op_mut(o).erase();
     for x in inputs {
@@ -87,7 +87,7 @@ fn erase_const_chain(ssa: &mut SsaCfg<'_>, o: OpId, table: &BitsTable) {
 
 /// 同一块里同值、同类型的常量物化合成一份：链的最后一条（结果给常量链以外的 op 用）按值查，后面的改用前面的
 #[inline(never)]
-pub(super) fn merge_consts(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable) {
+pub(super) fn merge_consts(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, table: &BitsTable) {
     for b in ssa.region(region).blocks().to_vec() {
         let mut seen: Vec<(u64, ValueId)> = Vec::new();
         for o in ssa.block(b).ops().collect::<Vec<_>>() {

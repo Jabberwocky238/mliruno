@@ -11,6 +11,5 @@ pub struct SetMaxRegisterOp {
     #[name = "regCount"]
     #[attr(int = "i32")]
     pub reg_count: Attr,
-    #[attr(dialect = "nvvm<action")]
-    pub action: Attr,
+    pub action: SetMaxRegisterAction,
 }

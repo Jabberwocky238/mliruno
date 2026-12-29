@@ -25,9 +25,9 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 use unoalloc::RegClass;
 
 use crate::behaviors::{MachineOp, Roles};
@@ -109,7 +109,7 @@ impl<X: RvXlen> Config for RiscvRegAlloc<X> {
         self.fast
     }
 
-    fn allocate(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), String> {
+    fn allocate(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), String> {
         regalloc::run(ssa, cx.dialects(), op, &self.isa(), self.fast, exec)?;
         relax_branches(ssa, cx.dialects(), op);
         Ok(())
@@ -127,7 +127,7 @@ impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
         self.pool.is_empty()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !self.pool.is_empty() {
             riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(self.name(), e))?;
         }
@@ -144,7 +144,7 @@ const BRANCH_RANGE: i64 = 4096;
 
 /// 条件跳转的目标可能超出 ±4 KiB 时改成反着跳过一块、那块里 `j` 到目标（±1 MiB）：块的位置按每条 op
 /// [`OP_BYTES`] 估上界，把超出的都改掉再重新估，直到都放得下（改了只会让别的更远，所以改哪些与次序无关）
-fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpId) {
+fn relax_branches(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, op: OpId) {
     for f in regalloc::funcs(ssa, op) {
         let region = ssa.op(f).region(0);
         loop {
@@ -182,7 +182,7 @@ fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpI
 }
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
-pub(super) fn reg_of(t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+pub(super) fn reg_of(t: Ty) -> Option<(RegClass, Option<u8>)> {
     if let Ok(g) = Gpr::try_from(t) {
         return Some((RegClass::Int, g.num));
     }
@@ -259,7 +259,7 @@ impl<X: RvXlen> Riscv<X> {
 impl<'a> MachineOp<'a> for riscv::Addi {
     const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| matches!(op.imm, Lo12::Imm(0)).then_some(op.rs1));
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.imm)
     }
 }
@@ -271,7 +271,7 @@ impl<'a> MachineOp<'a> for riscv::FsgnjD {
 
 /// `add sp, k`（`k` 是常量）
 impl<'a> MachineOp<'a> for riscv::Add {
-    fn sp_offset(&self, ssa: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, ssa: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         const_of(ssa, if self.rs1 == sp { self.rs2 } else { self.rs1 })
     }
 }
@@ -327,85 +327,85 @@ impl<'a> MachineOp<'a> for riscv::Fallthrough {
 }
 
 impl<'a> MachineOp<'a> for riscv::Lb {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Lbu {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Lh {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Lhu {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Lw {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Lwu {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Ld {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Flw {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Fld {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Sb {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Sh {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Sw {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Sd {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Fsw {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
@@ -416,7 +416,7 @@ impl<'a> MachineOp<'a> for riscv::FsgnjS {
 }
 
 impl<'a> MachineOp<'a> for riscv::Fsd {
-    fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
     }
 }
@@ -471,11 +471,11 @@ impl<X: RvXlen> Isa for Riscv<X> {
         &self.roles
     }
 
-    fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
         reg_of(t)
     }
 
-    fn assign(&self, t: &Type<'_>, n: u8) -> Type<'static> {
+    fn assign(&self, t: Ty, n: u8) -> Ty {
         match reg_of(t) {
             Some((RegClass::Float, _)) => Fpr::f(n).into(),
             Some(_) => Gpr::x(n).into(),
@@ -508,7 +508,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
         }
     }
 
-    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId {
+    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
         let (base, off) = self.addr(cx, c, base, off);
         match reg_of(ty) {
             Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::Flw { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
@@ -548,7 +548,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
     }
 
     /// 整数 ↔ 浮点寄存器的位拷贝：`fmv.w.x` / `fmv.x.w`（RV64 为 `fmv.d.x` / `fmv.x.d`）
-    fn cross_mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, ty: &Type<'_>, dst: u8) -> ValueId {
+    fn cross_mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, ty: Ty, dst: u8) -> ValueId {
         match reg_of(ty) {
             Some((RegClass::Float, _)) => cx.val(c, &X::mv_to_fp(src, Fpr::f(dst))),
             _ => cx.val(c, &X::mv_to_gp(src, Gpr::x(dst))),
@@ -557,7 +557,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
 }
 
 /// `v` 若是由 `x0` 起算的常量（`addi` / `addiw` / `lui` / `slli` 链），它的值
-pub(super) fn const_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
+pub(super) fn const_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
     let Some(o) = ssa.value(v).defining_op() else {
         return (reg_of(ssa.value(v).ty()) == Some((RegClass::Int, Some(0)))).then_some(0);
     };

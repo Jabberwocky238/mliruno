@@ -8,9 +8,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, Str};
+use mlircontext::{Attr, AttrData, OpId, Sym};
 use mlirformat::dialects::llvm::{self, Comdat};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -35,10 +35,10 @@ impl AddComdats {
 }
 
 /// 符号属性的名字（`@f` / `"f"`）
-fn symbol_name(a: &Attribute<'_>) -> Option<String> {
+fn symbol_name(a: Attr) -> Option<String> {
     match a {
-        Attribute::Str { lit, .. } => Some(lit.to_string()),
-        Attribute::SymbolRef(p) => p.first().map(|s| s.trim_start_matches('@').to_string()),
+        AttrData::Str { lit, .. } => Some(lit.to_string()),
+        AttrData::SymbolRef(p) => p.first().map(|s| s.trim_start_matches('@').to_string()),
         _ => None,
     }
 }
@@ -52,7 +52,7 @@ impl Pass for AddComdats {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };
         let funcs: Vec<OpId> = ssa
@@ -76,7 +76,7 @@ impl Pass for AddComdats {
                 }
             }
             None => {
-                let c = rw.create_at(&llvm::ComdatOp { sym_name: Attribute::Str { lit: Str::from(COMDAT), ty: None }, ..Default::default() }, At::Start(top));
+                let c = rw.create_at(&llvm::ComdatOp { sym_name: AttrData::Str { lit: Str::from(COMDAT), ty: None }, ..Default::default() }, At::Start(top));
                 let region = rw.ssa().op(c).region(0);
                 rw.add_block(region)
             }
@@ -84,9 +84,9 @@ impl Pass for AddComdats {
         for f in funcs {
             let Some(mut fo) = rw.ssa().op(f).get::<llvm::LLVMFuncOp>() else { continue };
             let Some(name) = symbol_name(&fo.sym_name) else { continue };
-            let sel = llvm::ComdatSelectorOp { sym_name: Attribute::Str { lit: Str::Owned(name.clone()), ty: None }, comdat: Comdat::Any, ..Default::default() };
+            let sel = llvm::ComdatSelectorOp { sym_name: AttrData::Str { lit: Str::Owned(name.clone()), ty: None }, comdat: Comdat::Any, ..Default::default() };
             rw.create_at(&sel, At::Start(body));
-            fo.comdat = Some(Attribute::SymbolRef(alloc::vec![Str::from(COMDAT), Str::Owned(name)]));
+            fo.comdat = Some(AttrData::SymbolRef(alloc::vec![Str::from(COMDAT), Str::Owned(name)]));
             rw.update(f, &fo);
         }
         Ok(())

@@ -13,7 +13,7 @@ use crate::passes::RvXlen;
 use mlirformat::dialects::riscv::Xlen;
 use alloc::string::String;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm::ICmpPredicate;
 
 use crate::passes::conversions::Cast;
@@ -323,7 +323,7 @@ pub(in crate::passes::conversions) fn icmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>,
 }
 
 /// 选择（值两倍 XLEN 宽）：两半各按 `-c` 掩码选
-pub(in crate::passes::conversions) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cond: ValueId, t: ValueId, f: ValueId, res: &Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cond: ValueId, t: ValueId, f: ValueId, res: Ty) -> bool {
     if wide::<X>(res).is_none() {
         return false;
     }
@@ -338,7 +338,7 @@ pub(in crate::passes::conversions) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_
 }
 
 /// 扩展到两倍 XLEN 宽：低半是零扩展 / 符号扩展到 XLEN 的值，高半是 0 / 符号位
-pub(in crate::passes::conversions) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
     let xlen = X::BITS;
     if wide::<X>(res).is_none() {
         return false;
@@ -359,7 +359,7 @@ pub(in crate::passes::conversions) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_
 }
 
 /// 截断（从两倍 XLEN 宽）：取低半，更窄的再截
-pub(in crate::passes::conversions) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: Ty) -> bool {
     if wide::<X>(rw.ssa().value(arg).ty()).is_none() {
         return false;
     }
@@ -372,7 +372,7 @@ pub(in crate::passes::conversions) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, 
 }
 
 /// 常量（两倍 XLEN 宽）：两半各放进寄存器
-pub(in crate::passes::conversions) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, res: &Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, res: Ty) -> bool {
     if wide::<X>(res).is_none() {
         return false;
     }
@@ -385,7 +385,7 @@ pub(in crate::passes::conversions) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, 
 
 
 /// 浮点的运行库后缀：`f32` 为 `sf`，`f64` 为 `df`
-fn float_suffix(t: &Type<'_>) -> Option<&'static str> {
+fn float_suffix(t: Ty) -> Option<&'static str> {
     match Class::of_xlen::<mlirformat::dialects::riscv::Rv32>(t)? {
         Class::F32 => Some("sf"),
         Class::F64 => Some("df"),
@@ -394,7 +394,7 @@ fn float_suffix(t: &Type<'_>) -> Option<&'static str> {
 }
 
 /// 整数（两倍 XLEN 宽）转浮点：`__float{,un}{di,ti}{sf,df}`
-pub(in crate::passes::conversions) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
     if wide::<X>(rw.ssa().value(arg).ty()).is_none() {
         return false;
     }
@@ -404,7 +404,7 @@ pub(in crate::passes::conversions) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_,
 }
 
 /// 浮点转整数（两倍 XLEN 宽，向零舍入）：`__fix{,uns}{sf,df}{di,ti}`
-pub(in crate::passes::conversions) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
     let xlen = X::BITS;
     if wide::<X>(res).is_none() {
         return false;

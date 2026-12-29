@@ -3,7 +3,7 @@
 //! 不按某一个源方言的 op 写死。
 
 use mlircontext::{Op, OpId, ValueId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::{arith, cf, index};
 
@@ -16,7 +16,7 @@ pub(crate) struct IntCmp {
 }
 
 /// 整数比较的 op
-pub(crate) trait IntCompare<'a>: Op<'a> {
+pub(crate) trait IntCompare<'a>: Op {
     fn int_cmp(&self) -> IntCmp;
 }
 
@@ -63,7 +63,7 @@ impl IntCompare<'_> for index::CmpOp {
 }
 
 /// `op` 是整数比较时的比较（按类型列表查）
-pub(crate) fn int_compare(ssa: &SsaCfg<'_>, op: OpId) -> Option<IntCmp> {
+pub(crate) fn int_compare(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<IntCmp> {
     let o = ssa.op(op);
     if let Some(c) = o.get::<llvm::ICmpOp>() {
         return Some(c.int_cmp());
@@ -75,7 +75,7 @@ pub(crate) fn int_compare(ssa: &SsaCfg<'_>, op: OpId) -> Option<IntCmp> {
 }
 
 /// 条件跳转的 op
-pub(crate) trait CondBranch<'a>: Op<'a> {
+pub(crate) trait CondBranch<'a>: Op {
     /// 条件（i1）
     fn condition(&self) -> ValueId;
 }
@@ -93,7 +93,7 @@ impl CondBranch<'_> for cf::CondBr {
 }
 
 /// `op` 是条件跳转时的条件（按类型列表查）
-pub(crate) fn cond_branch_condition(ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+pub(crate) fn cond_branch_condition(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId> {
     let o = ssa.op(op);
     if let Some(b) = o.get::<llvm::CondBrOp>() {
         return Some(b.condition());
@@ -107,11 +107,11 @@ pub(crate) struct Choice {
     pub(crate) condition: ValueId,
     pub(crate) true_value: ValueId,
     pub(crate) false_value: ValueId,
-    pub(crate) res: mlircontext::Type<'static>,
+    pub(crate) res: Ty,
 }
 
 /// 条件选择的 op
-pub(crate) trait Choose<'a>: Op<'a> {
+pub(crate) trait Choose<'a>: Op {
     fn choice(&self, itn: &mlircontext::Interners) -> Choice;
 }
 
@@ -128,10 +128,10 @@ impl Choose<'_> for arith::Select {
 }
 
 /// `op` 是条件选择时的选择（按类型列表查）
-pub(crate) fn choice(ssa: &SsaCfg<'_>, op: OpId) -> Option<Choice> {
+pub(crate) fn choice(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Choice> {
     let o = ssa.op(op);
     if let Some(s) = o.get::<llvm::SelectOp>() {
-        return Some(s.choice(ssa.interners()));
+        return Some(s.choice(ssa.cfg().interners()));
     }
-    o.get::<arith::Select>().map(|s| s.choice(ssa.interners()))
+    o.get::<arith::Select>().map(|s| s.choice(ssa.cfg().interners()))
 }

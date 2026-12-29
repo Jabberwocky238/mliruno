@@ -11,7 +11,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, MemRefType, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::{amdgpu, arith, linalg, memref, tensor, tosa};
 
 use super::affine_apply::{ComposedApply, Ofr};
@@ -50,7 +51,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
             Ofr::V(v) => v,
             Ofr::C(k) => {
                 let before = self.ap.before();
-                let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+                let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
                 self.rw().create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
             }
         }
@@ -74,7 +75,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         }
         let index = self.value(Ofr::C(d as i64));
         let before = self.ap.before();
-        Some(Ofr::V(if MemRefType::try_from(ty).is_ok() {
+        Some(Ofr::V(if Shaped::memref(ty).is_ok() {
             self.rw().create_value(&memref::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
         } else {
             self.rw().create_value(&tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
@@ -116,7 +117,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
             return self.size_of(x.input, d);
         }
         if let Some(x) = o.get::<tensor::EmptyOp>() {
-            let shape = self.rw().ssa().interners().legacy_type(x.result).dims()?;
+            let shape = self.rw().ssa().cfg().interners().legacy_type(x.result).dims()?;
             let k = shape[..d].iter().filter(|&&s| s == DYNAMIC).count();
             return x.dynamic_sizes.get(k).map(|&s| Ofr::V(s));
         }
@@ -155,10 +156,10 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
             return Some(self.fold(&[src, low, high], true));
         }
         if let Some(x) = o.get::<tensor::ExtractSliceOp>() {
-            return kept_sizes(&Ofr::mixed_attr(&x.static_sizes, &x.sizes), self.rw().ssa().interners().legacy_type(x.result)).get(d).copied();
+            return kept_sizes(&Ofr::mixed_attr(&x.static_sizes, &x.sizes), self.rw().ssa().cfg().interners().legacy_type(x.result)).get(d).copied();
         }
         if let Some(x) = o.get::<memref::SubViewOp>() {
-            return kept_sizes(&Ofr::mixed_attr(&x.static_sizes, &x.sizes), self.rw().ssa().interners().legacy_type(x.result)).get(d).copied();
+            return kept_sizes(&Ofr::mixed_attr(&x.static_sizes, &x.sizes), self.rw().ssa().cfg().interners().legacy_type(x.result)).get(d).copied();
         }
         if let Some(x) = o.get::<tensor::InsertSliceOp>() {
             return self.size_of(x.dest, d);
@@ -173,7 +174,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         // 结果第 d 维是输入第 perms[d] 维
         if let Some(x) = o.get::<tosa::TransposeOp>() {
             let perms: Vec<i64> = match &x.perms {
-                Attribute::DenseArray { values, .. } => values.to_vec(),
+                AttrData::DenseArray { values, .. } => values.to_vec(),
                 other => other.ints()?,
             };
             let p = usize::try_from(*perms.get(d)?).ok()?;
@@ -196,7 +197,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
     }
 
     /// `collapse_shape` 结果第 `d` 组：源这组各维之积
-    fn collapsed(&mut self, src: ValueId, reassociation: &Attribute<'_>, d: usize) -> Option<Ofr> {
+    fn collapsed(&mut self, src: ValueId, reassociation: Attr, d: usize) -> Option<Ofr> {
         let r = Reassociation::parse(reassociation)?;
         let group = r.groups().get(d)?.clone();
         let sizes: Vec<Ofr> = group.iter().map(|&k| self.size_of(src, k)).collect::<Option<_>>()?;
@@ -243,7 +244,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
 const DYNAMIC: i64 = mlircontext::Dim::DYNAMIC;
 
 /// 降秩切片保留下来的各维大小（上游 `getDroppedDims`）：从后往前与结果的维对齐，静态 1 对不上结果的 1 时去掉
-fn kept_sizes(sizes: &[Ofr], result: &Type<'_>) -> Vec<Ofr> {
+fn kept_sizes(sizes: &[Ofr], result: Ty) -> Vec<Ofr> {
     let shape = result.dims().unwrap_or_default();
     let mut pos = shape.len();
     let mut kept = Vec::new();
@@ -299,7 +300,7 @@ impl<'a> Rule<'a> for ResolveMemRefDim {
 }
 
 /// 源是 `tensor.empty` 的重排：按推出的结果形状建 `tensor.empty`，类型更静态时再 `tensor.cast`
-fn empty_of_reshape<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, src: ValueId, result: &Type<'static>) -> bool {
+fn empty_of_reshape<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, src: ValueId, result: Ty) -> bool {
     if rw.ssa().value(src).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()).is_none() {
         return false;
     }
@@ -309,15 +310,15 @@ fn empty_of_reshape<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, src: ValueId, resul
     let dims: Vec<i64> = shape.iter().map(|&s| if let Ofr::C(k) = s { k } else { DYNAMIC }).collect();
     let dynamic_sizes: Vec<ValueId> = shape.iter().filter_map(|&s| if let Ofr::V(v) = s { Some(v) } else { None }).collect();
     let mut ty = result.clone();
-    if let Type::Shaped(s) = &mut ty {
+    if let TypeData::Shaped(s) = &mut ty {
         s.shape = Some(dims.iter().map(|&k| mlircontext::Dim::from(k)).collect());
     }
-    let result_ty = rw.ssa().interners().legacy_ty(&ty);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
     let e = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
     if ty == *result {
         rw.replace(op, &[e]);
     } else {
-        let dest_ty = rw.ssa().interners().legacy_ty(&result);
+        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&result);
         let c = rw.create_value(&tensor::CastOp { source: e, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[c]);
     }
@@ -330,7 +331,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCollapse {
     type Root = tensor::CollapseShapeOp;
 
     fn rewrite(&self, x: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = rw.ssa().interners().legacy_type(x.result).clone();
+        let rty = rw.ssa().cfg().interners().legacy_type(x.result).clone();
         empty_of_reshape(rw, op, x.src, &rty)
     }
 }
@@ -341,7 +342,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithExpand {
     type Root = tensor::ExpandShapeOp;
 
     fn rewrite(&self, x: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = rw.ssa().interners().legacy_type(x.result).clone();
+        let rty = rw.ssa().cfg().interners().legacy_type(x.result).clone();
         empty_of_reshape(rw, op, x.src, &rty)
     }
 }

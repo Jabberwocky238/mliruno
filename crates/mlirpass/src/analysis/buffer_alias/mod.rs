@@ -5,19 +5,19 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, Traits, ValueId};
 use mlirformat::dialects::memref;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Behaviors, BranchCx};
 
 /// 缓冲区的别名，与包着它的控制流是什么
 pub(crate) struct BufferAliases<'r, 'a> {
-    pub(crate) ssa: &'r SsaCfg<'a>,
+    pub(crate) ssa: &'r StaticSingleAssignment<'_>,
     pub(crate) behaviors: &'r Behaviors,
     pub(crate) ctx: &'r mlircontext::Context,
 }
 
 impl<'r, 'a> BufferAliases<'r, 'a> {
-    pub(crate) fn new(ssa: &'r SsaCfg<'a>, behaviors: &'r Behaviors, ctx: &'r mlircontext::Context) -> Self {
+    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'_>, behaviors: &'r Behaviors, ctx: &'r mlircontext::Context) -> Self {
         Self { ssa, behaviors, ctx }
     }
 

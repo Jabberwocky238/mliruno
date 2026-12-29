@@ -9,10 +9,10 @@ use mlircontext::Attr;
 )]
 pub struct WarpgroupMmaOp {
     #[name = "descriptorA"]
-    #[dtype(stripped = "!nvgpu.warpgroup.descriptor")]
+    #[dtype(stripped = WarpgroupMatrixDescriptorType)]
     pub descriptor_a: ValueId,
     #[name = "descriptorB"]
-    #[dtype(stripped = "!nvgpu.warpgroup.descriptor")]
+    #[dtype(stripped = WarpgroupMatrixDescriptorType)]
     pub descriptor_b: ValueId,
     #[name = "waitGroup"]
     #[attr(int = "i64", default = "1")]
@@ -22,9 +22,9 @@ pub struct WarpgroupMmaOp {
     #[name = "transposeB"]
     pub transpose_b: bool,
     #[name = "matrixC"]
-    #[dtype(stripped = "!nvgpu.warpgroup.accumulator")]
+    #[dtype(stripped = WarpgroupAccumulatorType)]
     pub matrix_c: ValueId,
     #[name = "matrixD"]
-    #[dtype(stripped = "!nvgpu.warpgroup.accumulator")]
+    #[dtype(stripped = WarpgroupAccumulatorType)]
     pub matrix_d: Ty,
 }

@@ -2,7 +2,7 @@
 //! 用例与报错文字取自上游 `Dialect/LLVMIR/invalid.mlir`（报错去掉 `'op' op ` 前缀，按包含比对）
 use mlircontext::{Context, Op, StaticSingleAssignment};
 
-use crate::dialects::{builtin, func, llvm};
+use crate::dialects::{builtin, dlti, func, llvm, rocdl};
 use crate::{Dialects, IRVerify};
 
 fn dialects() -> Dialects {
@@ -10,6 +10,8 @@ fn dialects() -> Dialects {
     d.add(builtin::BuiltinDialect::all());
     d.add(func::FuncDialect::all());
     d.add(llvm::LlvmDialect::all());
+    d.add(rocdl::RocdlDialect::all());
+    d.add(dlti::DltiDialect::all());
     d
 }
 

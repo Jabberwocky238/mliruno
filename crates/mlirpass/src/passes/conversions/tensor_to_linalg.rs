@@ -9,9 +9,10 @@ use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, Traits, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Traits, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, linalg, tensor};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::Ofr;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -38,7 +39,7 @@ impl Pass for TensorToLinalg {
         "convert-tensor-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let pads: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for p in pads {
@@ -50,7 +51,7 @@ impl Pass for TensorToLinalg {
 }
 
 /// 混合的填充量；常量的值当静态的（上游 conversion 先折叠 `tensor.pad`）
-fn mixed(rw: &Rewriter<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<Ofr> {
+fn mixed(rw: &Rewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Vec<Ofr> {
     Ofr::mixed_attr(statics, dynamic).into_iter().map(|x| match x {
         Ofr::V(v) => rw.ssa().const_index(v).map_or(Ofr::V(v), Ofr::C),
         c => c,
@@ -58,7 +59,7 @@ fn mixed(rw: &Rewriter<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId]) ->
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
     let c = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
     rw.ssa().op(c).result(0)
 }
@@ -115,7 +116,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
     let at = At::Before(p);
     let low = mixed(rw, &x.static_low, &x.low);
     let high = mixed(rw, &x.static_high, &x.high);
-    let Some(shape) = rw.ssa().interners().legacy_type(x.result).dims() else { return };
+    let Some(shape) = rw.ssa().cfg().interners().legacy_type(x.result).dims() else { return };
     let mut dyn_sizes = Vec::new();
     for d in 0..shape.len() {
         if shape[d] != i64::MIN {
@@ -138,7 +139,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
             {
                 rw.move_before(d, p);
             }
-            let f = rw.create_at(&linalg::Fill { inputs: vec![v], outputs: vec![empty], result_tensors: vec![rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(x.result))], ..Default::default() }, at);
+            let f = rw.create_at(&linalg::Fill { inputs: vec![v], outputs: vec![empty], result_tensors: vec![rw.ssa().cfg().interners().legacy_ty(&rw.ssa().cfg().interners().legacy_type(x.result))], ..Default::default() }, at);
             rw.ssa().op(f).result(0)
         }
         None => {

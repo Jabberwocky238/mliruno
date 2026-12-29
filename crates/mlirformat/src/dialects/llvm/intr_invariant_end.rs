@@ -8,7 +8,7 @@ use mlircontext::Attr;
     traits(LLVM_PointerInAddressSpace<0>(start), LLVM_AnyPointer(ptr), I64Attr(size))
 )]
 pub struct InvariantEndOp {
-    #[dtype(is = "!llvm.ptr")]
+    #[dtype(is = LlvmPtr)]
     pub start: ValueId,
     pub ptr: ValueId,
     #[attr(int = "i64")]

@@ -10,6 +10,6 @@ use mlircontext::Attr;
 )]
 pub struct ConstWitnessOp {
     pub passing: Attr,
-    #[dtype(is = "!shape.witness")]
+    #[dtype(is = WitnessType)]
     pub result: Ty,
 }

@@ -16,17 +16,13 @@ pub struct WMMAMmaOp {
     #[attr(int = "i32")]
     pub k: Attr,
     #[name = "layoutA"]
-    #[attr(dialect = "nvvm.mma_layout")]
-    pub layout_a: Attr,
+    pub layout_a: MMALayout,
     #[name = "layoutB"]
-    #[attr(dialect = "nvvm.mma_layout")]
-    pub layout_b: Attr,
+    pub layout_b: MMALayout,
     #[name = "eltypeA"]
-    #[attr(dialect = "nvvm.mma_type")]
-    pub eltype_a: Attr,
+    pub eltype_a: MMATypes,
     #[name = "eltypeB"]
-    #[attr(dialect = "nvvm.mma_type")]
-    pub eltype_b: Attr,
+    pub eltype_b: MMATypes,
     pub args: Vec<ValueId>,
     pub res: Ty,
 }

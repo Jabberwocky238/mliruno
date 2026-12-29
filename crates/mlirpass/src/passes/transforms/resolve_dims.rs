@@ -8,7 +8,7 @@
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{scf, tensor};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::Reifier;
@@ -37,7 +37,7 @@ impl Pass for ResolveShapedTypeResultDims {
         self.name
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

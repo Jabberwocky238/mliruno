@@ -6,9 +6,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, OpId, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, StaticSingleAssignment, Ty, TypeTrait, ValueId};
 
-use crate::{Body, ContextConstraint, Printer, StructParams, VerifyMsg};
+use crate::dialects::dlti::DlSpec;
+use crate::dialects::llvm::{BlockAddressAttr, LlvmArray, LlvmFunc, LlvmPtr, ModFlagBehavior, ModuleFlag};
+use crate::dialects::rocdl::{BufferOobModeFlag, TBufferOobModeFlag};
+use crate::{Body, Const, ContextConstraint, Printer, VerifyMsg, Linkage};
 use crate::traits::LlvmTy;
 
 /// `llvm.return`：与所在 `llvm.func` 的返回类型一致
@@ -19,33 +22,15 @@ impl ContextConstraint<(&Vec<ValueId>,)> for Return {
         let ctx = ssa.ctx();
         let Some(f) = ssa.op(op).ancestors().find_map(|o| ssa.op(o).get::<crate::dialects::llvm::LLVMFuncOp>()) else { return Ok(()) };
         let AttrData::Type(ft) = ctx.attr_data(f.function_type) else { return Ok(()) };
-        let Some(ret) = func_result(ctx, *ft) else { return Ok(()) };
-        let void = Body::name_ty(ctx, ret) == Some("llvm.void");
-        match (void, arg.first()) {
-            (true, None) => Ok(()),
-            (true, Some(_)) => Err(String::from("expected no operands").into()),
-            (false, None) => Err(String::from("expected 1 operand").into()),
-            (false, Some(v)) if ssa.value(*v).ty() != ret => Err(String::from("mismatching result types").into()),
+        let Some(f) = LlvmFunc::of(*ft, ctx) else { return Ok(()) };
+        match (f.result, arg.first()) {
+            (None, None) => Ok(()),
+            (None, Some(_)) => Err(String::from("expected no operands").into()),
+            (Some(_), None) => Err(String::from("expected 1 operand").into()),
+            (Some(ret), Some(v)) if ssa.value(*v).ty() != ret => Err(String::from("mismatching result types").into()),
             _ => Ok(()),
         }
     }
-}
-
-/// `!llvm.func<ret (args)>` 的返回类型
-fn func_result(ctx: &Context, ft: Ty) -> Option<Ty> {
-    let body = LlvmTy::type_body(ctx, ft, "llvm.func")?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
-    let mut depth = 0i32;
-    for (i, c) in body.char_indices() {
-        match c {
-            '<' | '[' | '{' => depth += 1,
-            '>' | ']' | '}' => depth -= 1,
-            '(' if depth == 0 => return LlvmTy::nested_type(ctx, body[..i].trim()),
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }
 
 /// 上游 `satisfiesLLVMModule`：所在的 op 是模块（`builtin.module`）
@@ -76,23 +61,22 @@ impl ContextConstraint<(&Attr,)> for ModuleFlags {
         let mut seen: Vec<String> = Vec::new();
         for &f in xs {
             // 实现 ModuleFlagAttrInterface 的属性：#llvm.mlir.module_flag，以及 rocdl 的两种 OOB 模式（行为固定为 max）
-            let (behavior, key) = if let Some(inner) = LlvmTy::dialect_word(ctx, f, "llvm.mlir.module_flag") {
-                let mut parts = inner.splitn(3, ',').map(str::trim);
-                (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim_matches('"'))
-            } else if LlvmTy::dialect_word(ctx, f, "rocdl.buffer_oob_mode_flag").is_some() {
-                ("max", "amdgpu.buffer.oob.mode")
-            } else if LlvmTy::dialect_word(ctx, f, "rocdl.tbuffer_oob_mode_flag").is_some() {
-                ("max", "amdgpu.tbuffer.oob.mode")
+            let (behavior, key) = if let Some(m) = ModuleFlag::of(f, ctx) {
+                (m.behavior, m.key)
+            } else if BufferOobModeFlag::of(f, ctx).is_some() {
+                (ModFlagBehavior::max, String::from("amdgpu.buffer.oob.mode"))
+            } else if TBufferOobModeFlag::of(f, ctx).is_some() {
+                (ModFlagBehavior::max, String::from("amdgpu.tbuffer.oob.mode"))
             } else {
                 return Err(String::from("expected a module flag attribute").into());
             };
-            if behavior == "require" {
+            if behavior == ModFlagBehavior::require {
                 continue;
             }
-            if seen.iter().any(|k| k == key) {
+            if seen.contains(&key) {
                 return Err(format!("expected module flag key '{key}' to be unique for non-require flags").into());
             }
-            seen.push(String::from(key));
+            seen.push(key);
         }
         Ok(())
     }
@@ -112,7 +96,7 @@ impl ContextConstraint<(&Vec<ValueId>, &bool)> for Landingpad {
             return Err(VerifyMsg::plain("landingpad instruction expects at least one clause or cleanup attribute"));
         }
         for (i, &v) in operands.iter().enumerate() {
-            if Body::name_ty(ssa.ctx(), ssa.value(v).ty()) == Some("llvm.array") {
+            if LlvmArray::of(ssa.value(v).ty(), ssa.ctx()).is_some() {
                 continue;
             }
             let def = ssa.value(v).defining_op();
@@ -136,16 +120,16 @@ impl ContextConstraint<(&Vec<ValueId>, &bool)> for Landingpad {
 /// `llvm.func`：链接方式、内联属性的搭配、函数里 landingpad / resume 的类型一致
 pub struct Func;
 
-impl ContextConstraint<(&Option<Attr>, &bool, &bool, &bool)> for Func {
-    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (linkage, no_inline, always_inline, optimize_none): (&Option<Attr>, &bool, &bool, &bool)) -> Result<(), crate::VerifyMsg> {
-        let l = linkage.and_then(|a| LlvmTy::dialect_word(ssa.ctx(), a, "llvm.linkage")).unwrap_or("external");
-        if l == "common" {
+impl ContextConstraint<(&Option<Linkage>, &bool, &bool, &bool)> for Func {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (linkage, no_inline, always_inline, optimize_none): (&Option<Linkage>, &bool, &bool, &bool)) -> Result<(), crate::VerifyMsg> {
+        let l = linkage.unwrap_or(Linkage::External);
+        if l == Linkage::Common {
             return Err(String::from("functions cannot have 'common' linkage").into());
         }
         let o = ssa.op(op);
         let external = o.regions().first().is_none_or(|&r| ssa.region(r).blocks().is_empty());
         if external {
-            if l != "external" && l != "extern_weak" {
+            if l != Linkage::External && l != Linkage::ExternWeak {
                 return Err(String::from("external functions must have 'external' or 'extern_weak' linkage").into());
             }
             return Ok(());
@@ -177,13 +161,8 @@ impl ContextConstraint<(&Option<Attr>, &bool, &bool, &bool)> for Func {
 fn ptr_index_bits(ssa: &StaticSingleAssignment<'_>, op: OpId) -> u32 {
     let Some(m) = ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<crate::dialects::builtin::ModuleOp>()) else { return 64 };
     let Some(spec) = ssa.op(m).data().attr(ssa.ctx(), "dlti.dl_spec") else { return 64 };
-    let text = Printer::attr_text(ssa.ctx(), spec);
-    // 两种写法：`#dlti.dl_entry<!llvm.ptr, dense<[..]>>` 与 `#dlti.dl_spec<!llvm.ptr = dense<[..]>>`（地址空间 0，即后面不跟 `<`）
-    let Some(i) = text.match_indices("!llvm.ptr").map(|(i, _)| i + "!llvm.ptr".len()).find(|&i| text[i..].trim_start().starts_with([',', '='])) else { return 64 };
-    let Some(j) = text[i..].find("dense<[") else { return 64 };
-    let rest = &text[i + j + "dense<[".len()..];
-    let nums: Vec<u32> = rest.split(']').next().unwrap_or("").split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    nums.get(3).or(nums.first()).copied().unwrap_or(64)
+    let sizes = DlSpec::of(spec, ssa.ctx()).and_then(|s| s.type_entry(ssa.ctx(), LlvmPtr::default().ty(ssa.ctx()))).and_then(|a| Const::of(ssa.ctx(), a)?.ints(ssa.ctx())).unwrap_or_default();
+    sizes.get(3).or(sizes.first()).and_then(|&n| u32::try_from(n).ok()).unwrap_or(64)
 }
 
 /// `llvm.ptrtoaddr`：结果整数位宽等于数据布局里指针的下标位宽
@@ -198,29 +177,21 @@ impl ContextConstraint<(Ty,)> for PtrToAddr {
     }
 }
 
-/// `#llvm.blockaddress<function = @f, tag = <id = n>>` 里的函数名与标签号
-fn block_addr(ctx: &Context, a: Attr) -> Option<(&str, &str)> {
-    let f = crate::Cursor::parse_attr(ctx, a.struct_param(ctx, "function")?).ok()?;
-    let AttrData::SymbolRef(path) = ctx.attr_data(f) else { return None };
-    let [f] = **path else { return None };
-    let id = a.struct_nested_param(ctx, "tag", "id")?;
-    Some((ctx.sym_str(f), id))
-}
-
 /// `llvm.blockaddress`：引用的函数里有同号的 `llvm.blocktag`
 pub struct BlockAddress;
 
-impl ContextConstraint<(&Attr,)> for BlockAddress {
-    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (a,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
+impl ContextConstraint<(&BlockAddressAttr,)> for BlockAddress {
+    fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (a,): (&BlockAddressAttr,)) -> Result<(), crate::VerifyMsg> {
         let missing = || String::from("expects an existing block label target in the referenced function");
         let ctx = ssa.ctx();
-        let Some((f, id)) = block_addr(ctx, *a) else { return Err(missing().into()) };
+        let AttrData::SymbolRef(path) = ctx.attr_data(a.function) else { return Err(missing().into()) };
+        let [f] = **path else { return Err(missing().into()) };
         let func = ssa.block(ssa.cfg().top()).ops().flat_map(|t| ssa.op(t).preorder()).find(|&o| {
-            ssa.op(o).get::<crate::dialects::llvm::LLVMFuncOp>().is_some_and(|g| Body::str(ctx, g.sym_name) == Some(f))
+            ssa.op(o).get::<crate::dialects::llvm::LLVMFuncOp>().is_some_and(|g| Body::str(ctx, g.sym_name) == Some(ctx.sym_str(f)))
         });
         let Some(func) = func else { return Err(missing().into()) };
         let found = ssa.op(func).preorder().any(|o| {
-            ssa.op(o).get::<crate::dialects::llvm::BlockTagOp>().is_some_and(|t| Printer::attr_text(ctx, t.tag).split("id = ").nth(1).and_then(|x| x.split('>').next()).map(str::trim) == Some(id))
+            ssa.op(o).get::<crate::dialects::llvm::BlockTagOp>().is_some_and(|t| t.tag == a.tag)
         });
         if found { Ok(()) } else { Err(missing().into()) }
     }

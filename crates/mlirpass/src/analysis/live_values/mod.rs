@@ -9,9 +9,10 @@ pub(crate) use region::RegionLive;
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, IdSet, OpId, Traits, ValueId};
+use mlircontext::{Attr, AttrData, Context, IdSet, OpId, Traits, ValueId};
 use mlirformat::dialects::func;
-use mlirformat::{Dialects, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::Dialects;
 
 use super::Reach;
 use crate::behaviors::MemEffects;
@@ -22,7 +23,7 @@ pub(crate) struct LiveValues<'s, 'a> {
     pub(crate) ctx: &'s Context,
     pub(crate) dialects: &'s Dialects,
     pub(crate) b: &'s Behaviors,
-    pub(crate) ssa: &'s SsaCfg<'a>,
+    pub(crate) ssa: &'s StaticSingleAssignment<'_>,
     pub(crate) reach: &'s Reach,
     pub(crate) live: IdSet<ValueId>,
 }
@@ -50,7 +51,7 @@ impl<'s, 'a> LiveValues<'s, 'a> {
     }
 
     pub(crate) fn cx(&self) -> BranchCx<'_, 'a> {
-        BranchCx::new(self.ssa, &|_| None::<Cow<'_, Attribute<'a>>>, false)
+        BranchCx::new(self.ssa, &|_| None::<Cow<'_, Attr>>, false)
     }
 
     /// 不动点：活块里的 op 反复从后往前看，直到没有值再变活

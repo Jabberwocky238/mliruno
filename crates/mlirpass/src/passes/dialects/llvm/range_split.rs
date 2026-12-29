@@ -16,10 +16,11 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, BlockId, OpId, RegionId, Traits, Type, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{At, Def, Mapping, SsaCfg};
+use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 
@@ -49,7 +50,7 @@ impl Pass for RangeCheckSplit {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -75,7 +76,7 @@ struct Check {
 }
 
 /// `v` 在循环 `l` 外定义
-fn outside(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, v: ValueId) -> bool {
+fn outside(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, v: ValueId) -> bool {
     let b = match ssa.value(v).def() {
         Def::Arg(b, _) => b,
         Def::Result(o, _) => match ssa.op(o).parent_block() {
@@ -88,7 +89,7 @@ fn outside(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, v: ValueId) -> bool {
 }
 
 /// `cond_br` 的条件留在循环里时是 `x <u m`：（x, m）。`stay_true` 是留在循环里的那边是不是真分支
-fn below(ssa: &SsaCfg<'_>, cond: ValueId, stay_true: bool) -> Option<(ValueId, ValueId)> {
+fn below(ssa: &StaticSingleAssignment<'_>, cond: ValueId, stay_true: bool) -> Option<(ValueId, ValueId)> {
     use ICmpPredicate as P;
     let c = ssa.value(cond).defining::<llvm::ICmpOp>()?;
     match (c.predicate, stay_true) {
@@ -99,7 +100,7 @@ fn below(ssa: &SsaCfg<'_>, cond: ValueId, stay_true: bool) -> Option<(ValueId, V
 }
 
 /// `x` 是 `iv` 或 `iv + k`（k 非负常量）：k
-fn offset_of(ssa: &SsaCfg<'_>, x: ValueId, iv: ValueId) -> Option<u64> {
+fn offset_of(ssa: &StaticSingleAssignment<'_>, x: ValueId, iv: ValueId) -> Option<u64> {
     if x == iv {
         return Some(0);
     }
@@ -110,7 +111,7 @@ fn offset_of(ssa: &SsaCfg<'_>, x: ValueId, iv: ValueId) -> Option<u64> {
 }
 
 /// 在 region `r` 里分一个循环；分了返回真
-fn split_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
+fn split_one(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
     let Some(cfg) = Cfg::new(ssa, r) else { return false };
     for l in loops(&cfg) {
         if try_split(cx, ssa, r, &cfg, &l) {
@@ -120,7 +121,7 @@ fn split_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
     false
 }
 
-fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
     let Some(entering) = l.entering(cfg) else { return false };
     let (hb, pb) = (cfg.blocks[l.header], cfg.blocks[entering]);
     let Some(pt) = ssa.block(pb).last_op() else { return false };
@@ -165,7 +166,7 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
             _ => return false,
         };
         let Some((x, m)) = below(ssa, cb.condition, stay == 0) else { return false };
-        if !outside(ssa, cfg, l, m) || ssa.value(m).ty_id() != ssa.value(iv).ty_id() {
+        if !outside(ssa, cfg, l, m) || ssa.value(m).ty() != ssa.value(iv).ty() {
             return false;
         }
         let Some(k) = offset_of(ssa, x, iv) else { return false };
@@ -174,16 +175,16 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
     if checks.is_empty() || size > MAX_OPS {
         return false;
     }
-    let ty: Type<'static> = mlircontext::IntoStatic::into_static(ssa.value(iv).ty().clone());
+    let ty: Ty = IntoStatic::into_static(ssa.value(iv).ty().clone());
     // 入口处算主循环的上界
     let at = At::Before(pt);
     let mut b = Build::new(ssa, cx.dialects());
-    let h_res = b.ssa.interners().legacy_ty(&ty);
-    let k_of = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((v as i64) as i128, ty.clone()), res: h_res, ..Default::default() }, at);
+    let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
+    let k_of = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int((v as i64) as i128, ty.clone()), res: h_res, ..Default::default() }, at);
     let umin = |b: &mut Build<'_, '_>, x: ValueId, y: ValueId| {
         let h_res = mlircontext::Ty::I1;
         let lt = b.value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: ICmpPredicate::Ult, res: h_res, ..Default::default() }, at);
-        b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+        b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
     };
     let mut end = n;
     for c in &checks {
@@ -196,10 +197,10 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
             let kc = k_of(&mut b, c.k);
             let h_res = mlircontext::Ty::I1;
             let ge = b.value(&llvm::ICmpOp { lhs: c.m, rhs: kc, predicate: ICmpPredicate::Uge, res: h_res, ..Default::default() }, at);
-            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
             let sub = b.value(&llvm::SubOp { lhs: c.m, rhs: kc, res: h_res, ..Default::default() }, at);
             let z = k_of(&mut b, 0);
-            b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+            b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
         };
         end = umin(&mut b, end, lim);
     }
@@ -212,7 +213,7 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
         let nb = ssa.region_mut(r).add_block();
         map.map_block(blk, nb);
         for v in ssa.block(blk).args().to_vec() {
-            let t = ssa.value(v).ty_id();
+            let t = ssa.value(v).ty();
             let nv = ssa.block_mut(nb).add_arg(t, None);
             map.map_value(v, nv);
         }
@@ -270,7 +271,7 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(RangeCheckSplit::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         // 复制出来的主循环要支配正确（回边上传的值是复制品，不是原循环里的）
-        let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
+        let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
         crate::Verifier::new().verify(&ctx, &ssa, top).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())

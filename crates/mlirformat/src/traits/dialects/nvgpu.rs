@@ -6,11 +6,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrTrait, Context, FloatKind, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrTrait, Context, FloatKind, ShapedKind, Ty, TypeData, TypeTrait};
 
+use crate::dialects::nvvm::{FPRoundingMode, SaturationMode};
 use crate::dialects::gpu::AddressSpace;
-use crate::{Body, Const, Constraint, Printer, VerifyMsg};
+use crate::{Const, Constraint, Printer, VerifyMsg};
 use crate::shaped::Shaped;
+use crate::dialects::nvgpu::{DeviceAsyncTokenType, MBarrierGroupType, MBarrierTokenType, TensorMapDescriptorType, TensorMapInterleaveKind, TensorMapSwizzleKind, WarpgroupAccumulatorType, WarpgroupMatrixDescriptorType};
 
 /// 上游 `kWarpSize`
 const WARP_SIZE: i64 = 32;
@@ -29,11 +31,6 @@ const TMA_LASTDIM_BYTE: i64 = 16;
 
 /// 上游 `kWgmmaSizeM`
 const WGMMA_SIZE_M: i64 = 64;
-
-/// 方言枚举属性 `#name<取值>` 的取值
-fn case_of<'t>(ctx: &'t Context, a: Attr, name: &str) -> Option<&'t str> {
-    Body::of(ctx, a, name)?.strip_prefix('<')?.strip_suffix('>')
-}
 
 /// 上游 `NVGPUDialect::hasSharedMemoryAddressSpace`：地址空间是整数 3 或 `#gpu.address_space<workgroup>`
 fn shared(ctx: &Context, ty: Ty) -> bool {
@@ -69,56 +66,31 @@ fn last_dim_unit_stride(ctx: &Context, ty: Ty) -> bool {
     m.strides_and_offset(ctx).is_none_or(|(s, _)| s.last().is_none_or(|&x| x == 1))
 }
 
-/// nvgpu 类型正文 `key = value, ..` 里 `key` 的值（只看顶层逗号）
-fn param<'b>(ctx: &'b Context, ty: Ty, key: &str) -> Option<&'b str> {
-    let body = Body::text_ty(ctx, ty)?;
-    let body = body.trim().strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
-    let mut depth = 0i32;
-    let mut start = 0usize;
-    let mut parts = Vec::new();
-    for (i, c) in body.char_indices() {
-        match c {
-            '<' | '(' | '[' | '{' => depth += 1,
-            '>' | ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                parts.push(&body[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&body[start..]);
-    parts.into_iter().find_map(|p| {
-        let (k, v) = p.split_once('=')?;
-        (k.trim() == key).then(|| v.trim())
-    })
-}
-
 /// `!nvgpu.tensormap.descriptor` / `!nvgpu.warpgroup.descriptor` 的 `tensor`（memref）
 fn tensor_of(ctx: &Context, ty: Ty) -> Option<Ty> {
-    crate::Cursor::parse_type(ctx, param(ctx, ty, "tensor")?).ok()
+    TensorMapDescriptorType::of(ty, ctx).map(|t| t.tensor).or_else(|| WarpgroupMatrixDescriptorType::of(ty, ctx).map(|t| t.tensor))
 }
 
 /// `!nvgpu.warpgroup.accumulator` 的 `fragmented`（vector）
 fn fragmented(ctx: &Context, ty: Ty) -> Option<Ty> {
-    crate::Cursor::parse_type(ctx, param(ctx, ty, "fragmented")?).ok()
+    WarpgroupAccumulatorType::of(ty, ctx).map(|t| t.fragmented)
 }
 
 /// 上游 `getSwizzleBytes`
-fn swizzle_bytes(kind: &str) -> i64 {
+fn swizzle_bytes(kind: TensorMapSwizzleKind) -> i64 {
     match kind {
-        "swizzle_32b" => 32,
-        "swizzle_64b" => 64,
-        "swizzle_128b" => 128,
-        _ => 0,
+        TensorMapSwizzleKind::swizzle_32b => 32,
+        TensorMapSwizzleKind::swizzle_64b => 64,
+        TensorMapSwizzleKind::swizzle_128b => 128,
+        TensorMapSwizzleKind::none => 0,
     }
 }
 
 /// 上游 `verifyTmaDescriptorWithMemref`：描述符本身，以及（给了时）与目的 / 源 memref 的一致
 fn tma_descriptor(ctx: &Context, desc: Ty, memref: Option<Ty>) -> Result<(), crate::VerifyMsg> {
-    let Some(d) = tensor_of(ctx, desc) else { return Ok(()) };
-    let interleave = param(ctx, desc, "interleave").unwrap_or("none").to_ascii_lowercase();
-    if !matches!(interleave.as_str(), "none" | "interleave_none") {
+    let Some(t) = TensorMapDescriptorType::of(desc, ctx) else { return Ok(()) };
+    let d = t.tensor;
+    if t.interleave != TensorMapInterleaveKind::none {
         return Err(VerifyMsg::plain(String::from("Interleave options are not supported yet.")));
     }
     if !shared(ctx, d) {
@@ -133,10 +105,9 @@ fn tma_descriptor(ctx: &Context, desc: Ty, memref: Option<Ty>) -> Result<(), cra
             return Err(VerifyMsg::plain(format!("the tensor map descriptor must have dimensions between 1 and {MAX_TMA_DIMENSION} but it is {dim}")));
         }
     }
-    let swizzle = param(ctx, desc, "swizzle").unwrap_or("none").to_ascii_lowercase();
-    if ds.len() > 1 && !matches!(swizzle.as_str(), "none" | "swizzle_none") {
+    if ds.len() > 1 && t.swizzle != TensorMapSwizzleKind::none {
         let last = elem_bits(ctx, d) * ds.last().copied().unwrap_or(0) / 8;
-        let expect = swizzle_bytes(&swizzle);
+        let expect = swizzle_bytes(t.swizzle);
         if last != expect {
             return Err(VerifyMsg::plain(format!("the tensormap descriptor must have last dimension of {expect} bytes but it is {last} bytes")));
         }
@@ -374,12 +345,12 @@ pub struct WarpgroupGenerateDescriptor;
 
 impl Constraint<(Ty,)> for WarpgroupGenerateDescriptor {
     fn check(ctx: &Context, (tensor_map,): (Ty,)) -> Result<(), crate::VerifyMsg> {
-        let t = tensor_map;
-        tma_descriptor(ctx, t, None)?;
-        if param(ctx, t, "swizzle").map(str::to_ascii_lowercase).as_deref() != Some("swizzle_128b") {
+        tma_descriptor(ctx, tensor_map, None)?;
+        let Some(t) = TensorMapDescriptorType::of(tensor_map, ctx) else { return Ok(()) };
+        if t.swizzle != TensorMapSwizzleKind::swizzle_128b {
             return Err(VerifyMsg::plain(String::from("supports only swizzle_128b is supported for the time being")));
         }
-        if !matches!(param(ctx, t, "interleave").map(str::to_ascii_lowercase).as_deref(), None | Some("none") | Some("interleave_none")) {
+        if t.interleave != TensorMapInterleaveKind::none {
             return Err(VerifyMsg::plain(String::from("supports only none is supported for the time being")));
         }
         Ok(())
@@ -482,24 +453,19 @@ impl Constraint<(Ty,)> for WarpgroupMmaInitAccumulator {
 /// `nvgpu.rcp`：`RcpOp::verify`
 pub struct Rcp;
 
-impl Constraint<(&Option<Attr>, &Option<Attr>, &Option<Attr>)> for Rcp {
-    fn check(ctx: &Context, (&rounding, &approx, &ftz): (&Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Option<FPRoundingMode>, &Option<Attr>, &Option<Attr>)> for Rcp {
+    fn check(ctx: &Context, (&rounding, &approx, &ftz): (&Option<FPRoundingMode>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
         let on = |a: Option<Attr>| a.and_then(|a| ctx.attr_data(a).as_bool()).unwrap_or(false);
         if !on(approx) || !on(ftz) {
             return Err(String::from("has a limitation. non-approx or non-ftz is not supported yet.").into());
         }
         if let Some(r) = rounding
-            && rnd(ctx, Some(r)) != "none"
+            && r != FPRoundingMode::none
         {
-            return Err(format!("has a limitation. {} is not supported yet.", Printer::attr_text(ctx, r)).into());
+            return Err(format!("has a limitation. {} is not supported yet.", Printer::attr_text(ctx, r.attr(ctx))).into());
         }
         Ok(())
     }
-}
-
-/// 舍入模式（`#nvvm.fp_rnd_mode<..>`，没写为 `default`），小写
-fn rnd(ctx: &Context, a: Option<Attr>) -> String {
-    a.and_then(|x| case_of(ctx, x, "nvvm.fp_rnd_mode")).map_or_else(|| String::from("rn"), str::to_ascii_lowercase)
 }
 
 /// 上游 `verifyConversionShapes`
@@ -516,13 +482,14 @@ fn conversion_shapes(ctx: &Context, i: Ty, o: Ty) -> Result<(), crate::VerifyMsg
 /// `nvgpu.truncf`：`TruncfOp::verify`
 pub struct NvgpuTruncf;
 
-impl Constraint<(Ty, &Option<Attr>, Option<Ty>, Ty)> for NvgpuTruncf {
-    fn check(ctx: &Context, (input, &rnd_attr, random_bits, out): (Ty, &Option<Attr>, Option<Ty>, Ty)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &Option<FPRoundingMode>, Option<Ty>, Ty)> for NvgpuTruncf {
+    fn check(ctx: &Context, (input, &rnd, random_bits, out): (Ty, &Option<FPRoundingMode>, Option<Ty>, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
         let (src, dst) = (Shaped::elem_of(i, ctx), Shaped::elem_of(out, ctx));
         let (sw, dw) = (Shaped::bit_width_of(src, ctx).map_or(0, i64::from), Shaped::bit_width_of(dst, ctx).map_or(0, i64::from));
-        let r = rnd(ctx, rnd_attr);
-        let shown = rnd_attr.map_or_else(|| String::from("#nvvm.fp_rnd_mode<rn>"), |a| Printer::attr_text(ctx, a));
+        use FPRoundingMode::{rn, rp, rs, rz};
+        let r = rnd.unwrap_or(rn);
+        let shown = Printer::attr_text(ctx, r.attr(ctx));
         conversion_shapes(ctx, i, out)?;
         if sw <= dw {
             return Err(format!("result type '{dst}' must be narrower than operand type '{src}'", dst = Printer::type_text(ctx, dst), src = Printer::type_text(ctx, src)).into());
@@ -531,10 +498,10 @@ impl Constraint<(Ty, &Option<Attr>, Option<Ty>, Ty)> for NvgpuTruncf {
             return Err(format!("input type must be 64/32/16 bitwidth, but got {sw}").into());
         }
         if float(ctx, dst, FloatKind::F8E8M0FNU) {
-            if r != "rz" && r != "rp" {
+            if r != rz && r != rp {
                 return Err(format!("expects RZ or RP rounding mode when result type is e8m0, but got {shown}").into());
             }
-        } else if r == "rs" {
+        } else if r == rs {
             if !(sw == 32 && dw == 16) {
                 return Err(format!("RS (stochastic) rounding is only supported for f32->f16/bf16, got '{src}' -> '{dst}'", src = Printer::type_text(ctx, src), dst = Printer::type_text(ctx, dst)).into());
             }
@@ -542,17 +509,17 @@ impl Constraint<(Ty, &Option<Attr>, Option<Ty>, Ty)> for NvgpuTruncf {
                 return Err(String::from("random_bits operand is required with RS rounding").into());
             }
         } else if float(ctx, src, FloatKind::F64) && dw >= 16 {
-            if r != "rn" {
+            if r != rn {
                 return Err(format!("expects RN rounding mode for f64 input, but got {shown}").into());
             }
         } else if sw == 32 && dw == 16 {
-            if r != "rn" && r != "rz" {
+            if r != rn && r != rz {
                 return Err(format!("expects RN or RZ rounding mode for f32 to f16/bf16, but got {shown}").into());
             }
-        } else if r != "rn" {
+        } else if r != rn {
             return Err(format!("expects RN rounding mode, but got {shown}").into());
         }
-        if random_bits.is_some() && r != "rs" {
+        if random_bits.is_some() && r != rs {
             return Err(String::from("random_bits can only be used with RS rounding mode").into());
         }
         Ok(())
@@ -562,8 +529,8 @@ impl Constraint<(Ty, &Option<Attr>, Option<Ty>, Ty)> for NvgpuTruncf {
 /// `nvgpu.extf`：`ExtfOp::verify`
 pub struct NvgpuExtf;
 
-impl Constraint<(Ty, &Option<Attr>, &Option<Attr>, Ty)> for NvgpuExtf {
-    fn check(ctx: &Context, (input, &rnd_attr, &relu, out): (Ty, &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &Option<FPRoundingMode>, &Option<Attr>, Ty)> for NvgpuExtf {
+    fn check(ctx: &Context, (input, &rnd, &relu, out): (Ty, &Option<FPRoundingMode>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
         let (src, dst) = (Shaped::elem_of(i, ctx), Shaped::elem_of(out, ctx));
         let (sw, dw) = (Shaped::bit_width_of(src, ctx).map_or(0, i64::from), Shaped::bit_width_of(dst, ctx).map_or(0, i64::from));
@@ -577,9 +544,8 @@ impl Constraint<(Ty, &Option<Attr>, &Option<Attr>, Ty)> for NvgpuExtf {
         if float(ctx, src, FloatKind::F8E8M0FNU) && !float(ctx, dst, FloatKind::BF16) && !float(ctx, dst, FloatKind::F32) {
             return Err(String::from("expects bf16 or f32 output type when input type is e8m0.").into());
         }
-        if rnd(ctx, rnd_attr) != "rn" {
-            let shown = rnd_attr.map_or_else(|| String::from("#nvvm.fp_rnd_mode<rn>"), |a| Printer::attr_text(ctx, a));
-            return Err(format!("expects RN rounding mode, but got {shown}").into());
+        if let Some(r) = rnd.filter(|r| *r != FPRoundingMode::rn) {
+            return Err(format!("expects RN rounding mode, but got {}", Printer::attr_text(ctx, r.attr(ctx))).into());
         }
         if relu.and_then(|a| ctx.attr_data(a).as_bool()) == Some(true) && float(ctx, dst, FloatKind::BF16) {
             return Err(String::from("relu is not supported for bf16 destination").into());
@@ -588,18 +554,13 @@ impl Constraint<(Ty, &Option<Attr>, &Option<Attr>, Ty)> for NvgpuExtf {
     }
 }
 
-/// nvgpu 的类型是不是 `!nvgpu.<name>`
-fn nvgpu_type(ctx: &Context, ty: Ty, name: &str) -> bool {
-    Body::name_ty(ctx, ty) == Some(name)
-}
-
 /// ODS `NVGPU_DeviceAsyncToken`
 #[allow(non_camel_case_types)]
 pub struct NVGPU_DeviceAsyncToken;
 
 impl crate::TypeConstraint for NVGPU_DeviceAsyncToken {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        nvgpu_type(ctx, ty, "nvgpu.device.async.token")
+        DeviceAsyncTokenType::of(ty, ctx).is_some()
     }
     fn summary() -> String {
         String::from("device async token type")
@@ -612,7 +573,7 @@ pub struct NVGPU_MBarrierGroup;
 
 impl crate::TypeConstraint for NVGPU_MBarrierGroup {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        nvgpu_type(ctx, ty, "nvgpu.mbarrier.group")
+        MBarrierGroupType::of(ty, ctx).is_some()
     }
     fn summary() -> String {
         String::from("mbarrier barrier type")
@@ -625,7 +586,7 @@ pub struct NVGPU_MBarrierToken;
 
 impl crate::TypeConstraint for NVGPU_MBarrierToken {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        nvgpu_type(ctx, ty, "nvgpu.mbarrier.token")
+        MBarrierTokenType::of(ty, ctx).is_some()
     }
     fn summary() -> String {
         String::new()
@@ -638,7 +599,7 @@ pub struct NVGPU_TensorMapDescriptor;
 
 impl crate::TypeConstraint for NVGPU_TensorMapDescriptor {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        nvgpu_type(ctx, ty, "nvgpu.tensormap.descriptor")
+        TensorMapDescriptorType::of(ty, ctx).is_some()
     }
     fn summary() -> String {
         String::from("TensorMap descriptor")
@@ -663,15 +624,13 @@ impl crate::TypeConstraint for NVGPU_FloatLike {
 }
 
 /// `truncf` 的 `sat`：NVVM 饱和模式里只许 `none` / `satfinite`
-#[allow(non_camel_case_types)]
-pub struct NVGPU_SatMode;
+pub struct NvgpuSatMode;
 
-impl crate::AttrConstraint for NVGPU_SatMode {
-    fn holds(ctx: &Context, a: Attr) -> bool {
-        matches!(case_of(ctx, a, "nvvm.sat_mode").map(str::trim), Some("none" | "satfinite"))
-    }
-
-    fn summary() -> String {
-        String::from("Describes the saturation mode whose value is one of {none, satfinite}")
+impl Constraint<(&Option<SaturationMode>,)> for NvgpuSatMode {
+    fn check(_: &Context, (sat,): (&Option<SaturationMode>,)) -> Result<(), String> {
+        if *sat == Some(SaturationMode::sat) {
+            return Err(String::from("attribute 'sat' failed to satisfy constraint: Describes the saturation mode whose value is one of {none, satfinite}"));
+        }
+        Ok(())
     }
 }

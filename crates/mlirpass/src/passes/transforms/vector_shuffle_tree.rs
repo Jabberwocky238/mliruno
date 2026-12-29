@@ -8,9 +8,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::vector;
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -41,7 +42,7 @@ impl Pass for LowerVectorToFromElementsToShuffleTree {
         "lower-vector-to-from-elements-to-shuffle-tree"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -59,7 +60,7 @@ fn dup_last_if_odd<T: Clone>(v: &mut Vec<T>) {
 }
 
 /// 一维向量的长度
-fn len1(ty: &Type<'_>) -> Option<usize> {
+fn len1(ty: Ty) -> Option<usize> {
     match ty.dims()?.as_slice() {
         [d] => usize::try_from(*d).ok(),
         _ => None,
@@ -73,10 +74,10 @@ impl<'a> Rule<'a> for ShuffleTree {
 
     fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        if rw.ssa().interners().legacy_type(r.dest).dims().is_none_or(|d| d.len() != 1) || VectorType::try_from(rw.ssa().interners().legacy_type(r.dest)).is_ok_and(|v| v.is_scalable()) {
+        if rw.ssa().cfg().interners().legacy_type(r.dest).dims().is_none_or(|d| d.len() != 1) || Shaped::vector(rw.ssa().cfg().interners().legacy_type(r.dest)).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
-        let Some(out_len) = len1(rw.ssa().interners().legacy_type(r.dest)) else { return false };
+        let Some(out_len) = len1(rw.ssa().cfg().interners().legacy_type(r.dest)) else { return false };
         // 每个元素：（来源 to_elements 在 `defs` 中的序号，结果序号）
         let mut defs: Vec<OpId> = Vec::new();
         let mut elems: Vec<(usize, usize)> = Vec::new();
@@ -97,7 +98,7 @@ impl<'a> Rule<'a> for ShuffleTree {
         if defs.len() == 1 && elems.iter().enumerate().all(|(i, &(_, k))| i == k) && elems.len() == in_lens[0] {
             return false;
         }
-        let elem_ty = rw.ssa().interners().legacy_type(r.dest).element_type().clone();
+        let elem_ty = rw.ssa().cfg().interners().legacy_type(r.dest).element_type().clone();
 
         // 各层的区间与宽度
         let levels = 1 + (usize::BITS - (defs.len() - 1).leading_zeros()).max(1) as usize;
@@ -166,7 +167,7 @@ impl<'a> Rule<'a> for ShuffleTree {
                     }
                 }
                 let vector = Type::vector(&[n as i64], &[], elem_ty.clone());
-                let vector_ty = rw.ssa().interners().legacy_ty(&vector);
+                let vector_ty = rw.ssa().cfg().interners().legacy_ty(&vector);
                 let s = rw.create_value(&vector::Shuffle { v1: inputs[i], v2: inputs[i + 1], mask: Attribute::dense_i64(&mask), vector: vector_ty, ..Default::default() }, op);
                 outs.push(s);
                 out_masks.push(mask);

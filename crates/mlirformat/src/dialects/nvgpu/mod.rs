@@ -6,7 +6,30 @@ use mlircontext::{Context, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-#[mlir::dialect("nvgpu")]
+mod attrs;
+pub use attrs::{RcpRoundingMode, TensorMapInterleaveKind, TensorMapL2PromoKind, TensorMapOOBKind, TensorMapSwizzleKind};
+
+mod types;
+pub use types::{DeviceAsyncTokenType, MBarrierGroupType, MBarrierTokenType, TensorMapDescriptorType, WarpgroupAccumulatorType, WarpgroupMatrixDescriptorType};
+
+#[mlir::dialect(
+    "nvgpu",
+    types(
+        DeviceAsyncTokenType,
+        MBarrierGroupType,
+        MBarrierTokenType,
+        TensorMapDescriptorType,
+        WarpgroupAccumulatorType,
+        WarpgroupMatrixDescriptorType
+    ),
+    attrs(
+        RcpRoundingMode,
+        TensorMapInterleaveKind,
+        TensorMapL2PromoKind,
+        TensorMapOOBKind,
+        TensorMapSwizzleKind
+    )
+)]
 pub struct NvgpuDialect;
 
 impl NvgpuDialect {
@@ -71,7 +94,7 @@ mod warpgroup_mma_init_accumulator;
 mod warpgroup_mma;
 mod warpgroup_mma_store;
 
-use crate::traits::{DeviceAsyncCopy, MmaSparseSync, NVGPU_DeviceAsyncToken, NVGPU_FloatLike, NVGPU_MBarrierGroup, NVGPU_MBarrierToken, NVGPU_SatMode, NVGPU_TensorMapDescriptor, NvgpuExtf, NvgpuLdMatrix, NvgpuMmaSync, NvgpuTruncf, Rcp, SameAbElement, TmaAsync, TmaCreateDescriptor, WarpgroupGenerateDescriptor, WarpgroupMma, WarpgroupMmaInitAccumulator, WarpgroupMmaStore};
+use crate::traits::{DeviceAsyncCopy, MmaSparseSync, NVGPU_DeviceAsyncToken, NVGPU_FloatLike, NVGPU_MBarrierGroup, NVGPU_MBarrierToken, NvgpuSatMode, NVGPU_TensorMapDescriptor, NvgpuExtf, NvgpuLdMatrix, NvgpuMmaSync, NvgpuTruncf, Rcp, SameAbElement, TmaAsync, TmaCreateDescriptor, WarpgroupGenerateDescriptor, WarpgroupMma, WarpgroupMmaInitAccumulator, WarpgroupMmaStore};
 pub use device_async_copy::DeviceAsyncCopyOp;
 pub use device_async_create_group::DeviceAsyncCreateGroupOp;
 pub use device_async_wait::DeviceAsyncWaitOp;

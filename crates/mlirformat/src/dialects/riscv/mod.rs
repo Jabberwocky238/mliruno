@@ -1062,6 +1062,10 @@ impl<X: Xlen> Riscv<X> {
 impl<X: Xlen> Dialect for Riscv<X> {
     const NAMESPACE: &str = "riscv";
 
+    fn declare(ctx: &mut mlircontext::Context) {
+        [reg::X, reg::F, reg::FRM].into_iter().for_each(|name| ctx.declare_type(name, crate::reg::RegType::SYNTAX));
+    }
+
     fn ops(&self) -> &OpTable {
         &self.ops
     }

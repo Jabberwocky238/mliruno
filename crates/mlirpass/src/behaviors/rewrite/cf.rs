@@ -8,8 +8,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::collections::HashSet;
 
-use mlircontext::{ApInt, Attribute, BlockId, Const, IntoStatic, OpId, Signedness, Type, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, BlockId, OpId, Signedness, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const};
+use StaticSingleAssignment;
 use mlirformat::dialects::{arith, cf, ub};
 
 use super::{Rewriter, Rule, RuleTable};
@@ -30,7 +31,7 @@ pub(super) fn register(t: &mut RuleTable) {
 
 
 /// 块唯一的一条入边的来源块（MLIR 的 `getSinglePredecessor`：同一块来的两条边也不算）
-fn single_pred(ssa: &SsaCfg<'_>, b: BlockId) -> Option<BlockId> {
+fn single_pred(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Option<BlockId> {
     match ssa.block(b).preds() {
         [u] => ssa.op(u.op).parent_block(),
         _ => None,
@@ -38,20 +39,20 @@ fn single_pred(ssa: &SsaCfg<'_>, b: BlockId) -> Option<BlockId> {
 }
 
 /// 所有入边都来自同一块时的那个块（MLIR 的 `getUniquePredecessor`）
-fn unique_pred(ssa: &SsaCfg<'_>, b: BlockId) -> Option<BlockId> {
+fn unique_pred(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Option<BlockId> {
     let mut it = ssa.block(b).preds().iter().map(|u| ssa.op(u.op).parent_block());
     let first = it.next()??;
     it.all(|p| p == Some(first)).then_some(first)
 }
 
 /// 块 `b` 末尾的 `cf.br`
-fn br_of(ssa: &SsaCfg<'_>, b: BlockId) -> Option<(OpId, cf::Br)> {
+fn br_of(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Option<(OpId, cf::Br)> {
     let t = ssa.block(b).last_op()?;
     Some((t, ssa.op(t).get::<cf::Br>()?))
 }
 
 /// 后继 `succ` 只有一个无条件跳转时，越过它：得出新的后继与传给它的操作数（MLIR 的 `collapseBranch`）
-fn collapse(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(BlockId, Vec<ValueId>)> {
+fn collapse(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(BlockId, Vec<ValueId>)> {
     if ssa.block(succ).len() != 1 {
         return None;
     }
@@ -77,7 +78,7 @@ fn collapse(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Bl
         .dest_operands
         .iter()
         .map(|&v| match ssa.value(v).def() {
-            mlirformat::Def::Arg(b, i) if b == succ => operands[i as usize],
+            mlircontext::Def::Arg(b, i) if b == succ => operands[i as usize],
             _ => v,
         })
         .collect();
@@ -196,7 +197,7 @@ impl<'a> Rule<'a> for BrCanonicalize {
         let parent = ssa.op(op).parent_block();
         let succ = r.dest;
         // 后继只有这一条入边：把它并进来
-        if Some(succ) != parent && ssa.block(succ).preds().len() == 1 && !r.dest_operands.iter().any(|&v| matches!(ssa.value(v).def(), mlirformat::Def::Arg(b, _) if b == succ)) {
+        if Some(succ) != parent && ssa.block(succ).preds().len() == 1 && !r.dest_operands.iter().any(|&v| matches!(ssa.value(v).def(), mlircontext::Def::Arg(b, _) if b == succ)) {
             let Some(parent) = parent else { return false };
             rw.erase(op);
             rw.merge_blocks(succ, parent, &r.dest_operands);
@@ -281,7 +282,7 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                 merged.push(t);
                 continue;
             }
-            let result_id = rw.ssa().value(t).ty_id();
+            let result_id = rw.ssa().value(t).ty();
             let s = rw.create(
                 &arith::Select {
                     condition: r.condition,
@@ -339,7 +340,7 @@ impl CondBranchTruthPropagation {
             let k = *c.get_or_insert_with(|| {
                 let n = rw.create(
                     &arith::Constant {
-                        value: Const::int(ApInt::new(1, i128::from(value)), Type::I1).into(),
+                        value: Const::int(ApInt::new(1, i128::from(value)), Ty::I1).into(),
                         result: mlircontext::Ty::I1,
                         ..Default::default()
                     },
@@ -423,8 +424,8 @@ pub(crate) struct Case {
 }
 
 /// `case_values` 里各个值的写法（`dense<42>` 是 `n` 个 42）
-fn case_values(a: Option<&Attribute<'_>>, n: usize) -> Vec<String> {
-    let Some(Attribute::Builtin { body, .. }) = a else { return Vec::new() };
+fn case_values(a: Option<Attr>, n: usize) -> Vec<String> {
+    let Some(AttrData::Builtin { body, .. }) = a else { return Vec::new() };
     let inner = body.trim_start_matches('<').trim_end_matches('>').trim();
     match inner.strip_prefix('[') {
         Some(list) => list.trim_end_matches(']').split(',').map(|v| v.trim().to_string()).collect(),
@@ -450,7 +451,7 @@ pub(crate) fn cases(s: &cf::Switch) -> Vec<Case> {
 }
 
 /// 分支值截断到 `ty` 位宽后的位模式（不是整数时按 64 位）
-pub(crate) fn case_bits(value: &str, ty: &Type<'_>) -> Option<u128> {
+pub(crate) fn case_bits(value: &str, ty: Ty) -> Option<u128> {
     let v: i128 = match value {
         "true" => 1,
         "false" => 0,
@@ -462,7 +463,7 @@ pub(crate) fn case_bits(value: &str, ty: &Type<'_>) -> Option<u128> {
 }
 
 /// 按分支新建 `cf.switch`（分支值沿用原来的写法）
-pub(crate) fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: BlockId, default_operands: Vec<ValueId>, cases: Vec<Case>) -> cf::Switch {
+pub(crate) fn make_switch(ssa: &StaticSingleAssignment<'_>, flag: ValueId, default_destination: BlockId, default_operands: Vec<ValueId>, cases: Vec<Case>) -> cf::Switch {
     let flag_ty = ssa.value(flag).ty().clone().into_static();
     let case_values = (!cases.is_empty()).then(|| {
         let vs: Vec<&str> = cases.iter().map(|c| c.value.as_str()).collect();
@@ -471,7 +472,7 @@ pub(crate) fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: 
         } else {
             alloc::format!("<[{}]>", vs.join(", "))
         };
-        Attribute::Builtin {
+        AttrData::Builtin {
             name: "dense".into(),
             body: body.into(),
             ty: Some(mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}x{}>", vs.len(), flag_ty))),
@@ -483,7 +484,7 @@ pub(crate) fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: 
         default_operands,
         default_destination,
         case_values,
-        case_operand_segments: mlircontext::NamedAttr::of("case_operand_segments", mlircontext::Attribute::dense_i32(&sizes)).value.expect("a dense array"),
+        case_operand_segments: NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array"),
         ..Default::default()
     };
     for c in cases {

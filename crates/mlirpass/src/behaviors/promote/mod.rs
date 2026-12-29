@@ -19,17 +19,17 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{BlockId, Op, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, Op, OpId, RegionId, Ty, TypeData, ValueId};
 use mlirformat::dialects;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 /// 行为"分配一个可提升的槽"：按具体 op 实现
-pub trait Allocation<'a>: Op<'a> {
+pub trait Allocation<'a>: Op {
     /// 可提升时：槽（指针值）与其中元素的类型
-    fn slot(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<(ValueId, Type<'static>)>;
+    fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)>;
 
     /// 在 `at` 处建出槽在第一次写之前读到的值（类型 `elem`）；建不出为 `None`
-    fn default_value(&self, ssa: &mut SsaCfg<'a>, at: At, elem: &Type<'static>) -> Option<ValueId>;
+    fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId>;
 }
 
 /// 访存 op 对一个槽做了什么
@@ -49,52 +49,52 @@ pub enum Access {
 }
 
 /// 行为"访问槽"：按具体 op 实现
-pub trait SlotAccess<'a>: Op<'a> {
+pub trait SlotAccess<'a>: Op {
     /// 本 op（位于 `op`）对槽 `slot` 的访问；用法不可提升为 `None`
-    fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access>;
+    fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access>;
 
     /// 读：槽里当前的值 `reaching`（类型为槽的元素类型）变成本 op 读到的值，类型不同时在 op 前插转换；缺省原样
-    fn loaded(&self, _ssa: &mut SsaCfg<'a>, _op: OpId, reaching: ValueId) -> ValueId {
+    fn loaded(&self, _ssa: &mut StaticSingleAssignment<'_>, _op: OpId, reaching: ValueId) -> ValueId {
         reaching
     }
 
     /// 写：写完后槽里的值，写的类型与槽不同时在 op 前插转换（窄的写与 `reaching` 拼起来）；缺省是写入的值（`None`）
-    fn stored(&self, _ssa: &mut SsaCfg<'a>, _op: OpId, _reaching: ValueId) -> Option<ValueId> {
+    fn stored(&self, _ssa: &mut StaticSingleAssignment<'_>, _op: OpId, _reaching: ValueId) -> Option<ValueId> {
         None
     }
 }
 
 /// 行为"子 region 里的槽可以提升"：按具体 op 实现（MLIR `PromotableRegionOpInterface`）
-pub trait PromotableRegion<'a>: Op<'a> {
+pub trait PromotableRegion<'a>: Op {
     /// 子 region `region` 能否提升（`has_stores`：里面写了槽）
-    fn promotable(&self, ssa: &SsaCfg<'a>, op: OpId, region: RegionId, has_stores: bool) -> bool;
+    fn promotable(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool;
 
     /// 进入前：槽里的值是 `reaching`，给出各要处理的子 region 入口处槽里的值；可以原地改 op（加迭代参数、块参数）
-    fn setup(&self, ssa: &mut SsaCfg<'a>, op: OpId, elem: &Type<'static>, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)>;
+    fn setup(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)>;
 
     /// 子 region 都处理完后：`at_end` 是各块出口处槽里的值，给出 op 之后槽里的值；可以把 op 换成多了结果的新 op
-    fn finalize(&self, ssa: &mut SsaCfg<'a>, op: OpId, elem: &Type<'static>, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId;
+    fn finalize(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId;
 }
 
 pub trait RegionHandler: Send + Sync {
-    fn promotable(&self, ssa: &SsaCfg<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool;
-    fn setup(&self, ssa: &mut SsaCfg<'_>, op: OpId, elem: &Type<'static>, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)>;
-    fn finalize(&self, ssa: &mut SsaCfg<'_>, op: OpId, elem: &Type<'static>, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId;
+    fn promotable(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool;
+    fn setup(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)>;
+    fn finalize(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId;
 }
 
 impl<T: for<'a> PromotableRegion<'a>> RegionHandler for Typed<T> {
-    fn promotable(&self, ssa: &SsaCfg<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool {
+    fn promotable(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool {
         ssa.op(op).get::<T>().is_some_and(|t| t.promotable(ssa, op, region, has_stores))
     }
 
-    fn setup(&self, ssa: &mut SsaCfg<'_>, op: OpId, elem: &Type<'static>, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
+    fn setup(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
         match ssa.op(op).get::<T>() {
             Some(t) => t.setup(ssa, op, elem, reaching, has_stores),
             None => Vec::new(),
         }
     }
 
-    fn finalize(&self, ssa: &mut SsaCfg<'_>, op: OpId, elem: &Type<'static>, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
         match ssa.op(op).get::<T>() {
             Some(t) => t.finalize(ssa, op, elem, reaching, has_stores, at_end),
             None => reaching,
@@ -109,39 +109,39 @@ impl<T: for<'a> PromotableRegion<'a> + 'static> Entry<T> for dyn RegionHandler {
 }
 
 pub trait AllocHandler: Send + Sync {
-    fn slot(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, Type<'static>)>;
-    fn default_value(&self, ssa: &mut SsaCfg<'_>, op: OpId, at: At, elem: &Type<'static>) -> Option<ValueId>;
+    fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)>;
+    fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, at: At, elem: Ty) -> Option<ValueId>;
 }
 
 pub trait AccessHandler: Send + Sync {
-    fn access(&self, ssa: &SsaCfg<'_>, op: OpId, slot: ValueId) -> Option<Access>;
-    fn loaded(&self, ssa: &mut SsaCfg<'_>, op: OpId, reaching: ValueId) -> ValueId;
-    fn stored(&self, ssa: &mut SsaCfg<'_>, op: OpId, reaching: ValueId) -> Option<ValueId>;
+    fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access>;
+    fn loaded(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId;
+    fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId>;
 }
 
 impl<T: for<'a> Allocation<'a>> AllocHandler for Typed<T> {
-    fn slot(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, Type<'static>)> {
+    fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)> {
         ssa.op(op).get::<T>()?.slot(ssa, op)
     }
 
-    fn default_value(&self, ssa: &mut SsaCfg<'_>, op: OpId, at: At, elem: &Type<'static>) -> Option<ValueId> {
+    fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, at: At, elem: Ty) -> Option<ValueId> {
         ssa.op(op).get::<T>()?.default_value(ssa, at, elem)
     }
 }
 
 impl<T: for<'a> SlotAccess<'a>> AccessHandler for Typed<T> {
-    fn access(&self, ssa: &SsaCfg<'_>, op: OpId, slot: ValueId) -> Option<Access> {
+    fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access> {
         ssa.op(op).get::<T>()?.access(ssa, op, slot)
     }
 
-    fn loaded(&self, ssa: &mut SsaCfg<'_>, op: OpId, reaching: ValueId) -> ValueId {
+    fn loaded(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
         match ssa.op(op).get::<T>() {
             Some(t) => t.loaded(ssa, op, reaching),
             None => reaching,
         }
     }
 
-    fn stored(&self, ssa: &mut SsaCfg<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+    fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
         ssa.op(op).get::<T>()?.stored(ssa, op, reaching)
     }
 }
@@ -207,46 +207,46 @@ impl PromoteTable {
     }
 
     /// `op` 的子 region `region` 能否提升；没登记为 `false`
-    pub(crate) fn region_promotable(&self, ssa: &SsaCfg<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool {
+    pub(crate) fn region_promotable(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool {
         self.regions.handler(ssa, op).is_some_and(|h| h.promotable(ssa, op, region, has_stores))
     }
 
     /// 见 [`PromotableRegion::setup`]
-    pub(crate) fn setup_region(&self, ssa: &mut SsaCfg<'_>, op: OpId, elem: &Type<'static>, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
+    pub(crate) fn setup_region(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
         let name = String::from(&**ssa.op(op).data().name());
         self.regions.get(&name).map_or_else(Vec::new, |h| h.setup(ssa, op, elem, reaching, has_stores))
     }
 
     /// 见 [`PromotableRegion::finalize`]
-    pub(crate) fn finalize_region(&self, ssa: &mut SsaCfg<'_>, op: OpId, elem: &Type<'static>, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    pub(crate) fn finalize_region(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
         let name = String::from(&**ssa.op(op).data().name());
         self.regions.get(&name).map_or(reaching, |h| h.finalize(ssa, op, elem, reaching, has_stores, at_end))
     }
 
     /// `op` 分出的可提升的槽与元素类型；不是登记的分配 op 或不可提升为 `None`
-    pub(crate) fn slot(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, Type<'static>)> {
+    pub(crate) fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)> {
         self.allocs.handler(ssa, op)?.slot(ssa, op)
     }
 
     /// 由分配 op `op` 在 `at` 处建出槽的初值
-    pub(crate) fn default_value(&self, ssa: &mut SsaCfg<'_>, op: OpId, at: At, elem: &Type<'static>) -> Option<ValueId> {
+    pub(crate) fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, at: At, elem: Ty) -> Option<ValueId> {
         let name = String::from(&**ssa.op(op).data().name());
         self.allocs.get(&name)?.default_value(ssa, op, at, elem)
     }
 
     /// `op` 对槽 `slot` 的访问；没登记或不可提升为 `None`
-    pub(crate) fn access(&self, ssa: &SsaCfg<'_>, op: OpId, slot: ValueId) -> Option<Access> {
+    pub(crate) fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access> {
         self.accesses.handler(ssa, op)?.access(ssa, op, slot)
     }
 
     /// 读 op `op` 读到的值（槽里当前是 `reaching`），见 [`SlotAccess::loaded`]
-    pub(crate) fn loaded(&self, ssa: &mut SsaCfg<'_>, op: OpId, reaching: ValueId) -> ValueId {
+    pub(crate) fn loaded(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
         let name = String::from(&**ssa.op(op).data().name());
         self.accesses.get(&name).map_or(reaching, |h| h.loaded(ssa, op, reaching))
     }
 
     /// 写 op `op` 写完后槽里的值，见 [`SlotAccess::stored`]
-    pub(crate) fn stored(&self, ssa: &mut SsaCfg<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+    pub(crate) fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
         let name = String::from(&**ssa.op(op).data().name());
         self.accesses.get(&name)?.stored(ssa, op, reaching)
     }

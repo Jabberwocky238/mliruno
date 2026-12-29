@@ -41,8 +41,8 @@ fn run_ir(ir: &str) -> String {
     ds.print_asm(&ctx, &ssa, region).unwrap()
 }
 
-fn func_region(ssa: &mlirformat::SsaCfg<'_>) -> mlircontext::RegionId {
-    let tops: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+fn func_region(ssa: &StaticSingleAssignment<'_>) -> mlircontext::RegionId {
+    let tops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
     let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
     ssa.op(f).region(0)
 }

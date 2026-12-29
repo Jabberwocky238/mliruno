@@ -7,7 +7,7 @@ use super::*;
     traits(AnyTypeOf<NVGPU_MBarrierGroup>(barriers), Index(mbar_id), AnyTypeOf<(I32, I64)>(mbarrier_pointer))
 )]
 pub struct MBarrierGetOp {
-    #[dtype(stripped = "!nvgpu.mbarrier.group")]
+    #[dtype(stripped = MBarrierGroupType)]
     pub barriers: ValueId,
     #[name = "mbarId"]
     #[dtype(is = index)]

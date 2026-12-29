@@ -17,7 +17,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{ABI, AbiCall, AbiClass, AbiLoc, Attribute, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlirformat::{ABI, AbiCall, AbiClass, AbiLoc};
 use mlirformat::dialects::aarch64::{self, Aapcs64, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
 use mlirformat::dialects::llvm;
 
@@ -51,7 +52,7 @@ pub(super) struct Conv<A> {
 
 impl<A: ABI> Conv<A> {
     /// 按参数属性 `attrs`（`arg_attrs`，`n` 个实参）定 `sret` 与各实参的扩展
-    pub(super) fn of_attrs(attrs: Option<&Attribute<'_>>, n: usize) -> Self {
+    pub(super) fn of_attrs(attrs: Option<Attr>, n: usize) -> Self {
         Self {
             abi: core::marker::PhantomData,
             sret: has_attr(attrs, 0, "llvm.sret"),
@@ -78,7 +79,7 @@ pub(super) fn reg(c: Class, n: u8) -> DataReg {
 type LeafParts = (Vec<i64>, Vec<Class>);
 
 /// 聚合类型的各叶子：（位置，占的寄存器）；有放不进寄存器的叶子时为 `None`
-fn leaf_parts(t: &mlircontext::Type<'_>) -> Option<Vec<LeafParts>> {
+fn leaf_parts(t: Ty) -> Option<Vec<LeafParts>> {
     let class = |t: Ty| match t {
         Ty::Int(w) if w <= 64 => Some(alloc::vec![Class::X(w)]),
         Ty::Int(128) => Some(alloc::vec![Class::X(64), Class::X(64)]),
@@ -271,7 +272,7 @@ fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_,
         return false;
     }
     let (name, args) = match &r.callee {
-        Some(Attribute::SymbolRef(path)) => match path.last() {
+        Some(AttrData::SymbolRef(path)) => match path.last() {
             Some(n) => (Some(String::from(&**n)), &r.callee_operands[..]),
             None => return false,
         },
@@ -329,18 +330,18 @@ impl<A: ABI + 'static> CallShape<A> {
     fn of(
         rw: &Rewriter<'_, '_>,
         op: OpId,
-        result: &[mlircontext::Type<'_>],
-        callee: &Option<Attribute<'_>>,
+        result: &[Ty],
+        callee: &Option<Attr>,
         callee_operands: &[ValueId],
-        var_callee_type: &Option<Attribute<'_>>,
-        arg_attrs: Option<&Attribute<'_>>,
+        var_callee_type: &Option<Attr>,
+        arg_attrs: Option<Attr>,
     ) -> Option<Self> {
         if result.len() > 1 {
             return None;
         }
         let fixed = match var_callee_type {
             None => None,
-            Some(Attribute::Type(mlircontext::Type::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
+            Some(AttrData::Type(TypeData::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
             Some(_) => return None,
         };
         let leaves: Vec<LeafParts> = match result.first() {
@@ -359,7 +360,7 @@ impl<A: ABI + 'static> CallShape<A> {
             }
         }
         let (target, args) = match callee {
-            Some(Attribute::SymbolRef(path)) => (Ok(String::from(&**path.last()?)), callee_operands.to_vec()),
+            Some(AttrData::SymbolRef(path)) => (Ok(String::from(&**path.last()?)), callee_operands.to_vec()),
             Some(_) => return None,
             None => {
                 let (&f, rest) = callee_operands.split_first()?;
@@ -418,7 +419,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Call<A> {
         if r.is_musttail() {
             return must_tail::<A>(r, op, rw);
         }
-        let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        let results: Vec<Ty> = r.result.iter().map(|&t| rw.ssa().cfg().interners().legacy_type(t).clone()).collect();
         let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(vals) = emit_call(&mut e, shape.target.clone(), &shape.args, &shape.conv, &shape.rets()) else { return false };
@@ -439,7 +440,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        let results: Vec<Ty> = r.result.iter().map(|&t| rw.ssa().cfg().interners().legacy_type(t).clone()).collect();
         let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let rets = shape.rets();
         let Some(mut implicit_defs) = ret_regs::<A>(&rets) else { return false };

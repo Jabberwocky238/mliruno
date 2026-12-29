@@ -5,26 +5,18 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Context, StaticSingleAssignment, Sym, Ty, ValueId};
 
-use super::{UnnamedAddr, Visibility};
-use crate::{Body, Cases, Cursor, ParseError, Printer};
+use super::{CConv, TailCallKind, UnnamedAddr, Visibility};
+use crate::{Body, Cases, Cursor, Linkage, ParseError, Printer};
 use crate::traits::LlvmTy;
-
-/// `#llvm.linkage<..>` 的取值
-const LINKAGES: [&str; 11] = ["private", "internal", "available_externally", "linkonce", "weak", "common", "appending", "extern_weak", "linkonce_odr", "weak_odr", "external"];
 
 /// `llvm.mlir.global` / `llvm.mlir.alias` 符号前面的部分（MLIR 的 `parseCommonGlobalAndAlias`）
 pub(super) struct Common {
-    pub(super) linkage: Attr,
+    pub(super) linkage: Linkage,
     pub(super) visibility: Visibility,
     pub(super) thread_local: bool,
     pub(super) unnamed_addr: UnnamedAddr,
     /// 只有允许时（`constant` 参数）才读
     pub(super) constant: bool,
-}
-
-/// 方言属性 `#<dialect><<word>>`，如 `#llvm.linkage<external>`
-pub(super) fn dialect_attr(ctx: &Context, dialect: &str, word: &str) -> Attr {
-    Body::attr(ctx, dialect, &alloc::format!("<{word}>"))
 }
 
 /// 字符串属性写成 `"..."`；不是字符串的照属性写
@@ -34,7 +26,7 @@ pub(super) fn str_text(ctx: &Context, a: Attr) -> String {
 
 /// 读 `linkage? visibility? thread_local? unnamed_addr? constant?`（顺序同 MLIR：链接属性只能在最前）
 pub(super) fn parse_common(p: &mut Cursor<'_, '_>, constant: bool) -> Result<Common, ParseError> {
-    let mut c = Common { linkage: dialect_attr(p.ctx(), "llvm.linkage", "external"), visibility: Visibility::Default, thread_local: false, unnamed_addr: UnnamedAddr::None, constant: false };
+    let mut c = Common { linkage: Linkage::External, visibility: Visibility::Default, thread_local: false, unnamed_addr: UnnamedAddr::None, constant: false };
     let mut first = true;
     loop {
         p.ws();
@@ -46,8 +38,8 @@ pub(super) fn parse_common(p: &mut Cursor<'_, '_>, constant: bool) -> Result<Com
             p.seek(start);
             break;
         };
-        if first && LINKAGES.contains(&word) {
-            c.linkage = dialect_attr(p.ctx(), "llvm.linkage", word);
+        if first && let Some(l) = Linkage::from_word(word) {
+            c.linkage = l;
         } else if let Some(v) = Visibility::from_word(word).filter(|&v| v != Visibility::Default) {
             c.visibility = v;
         } else if word == "thread_local" {
@@ -65,9 +57,9 @@ pub(super) fn parse_common(p: &mut Cursor<'_, '_>, constant: bool) -> Result<Com
     Ok(c)
 }
 
-/// 写 [`parse_common`] 读的部分（不含 `constant`），每项后带一个空格；链接属性不是 `#llvm.linkage<..>` 时为 `None`
-pub(super) fn print_common(ctx: &Context, linkage: Attr, visibility: Visibility, thread_local: bool, unnamed_addr: UnnamedAddr) -> Option<String> {
-    let mut out = String::from(LlvmTy::dialect_word(ctx, linkage, "llvm.linkage")?);
+/// 写 [`parse_common`] 读的部分（不含 `constant`），每项后带一个空格
+pub(super) fn print_common(linkage: Linkage, visibility: Visibility, thread_local: bool, unnamed_addr: UnnamedAddr) -> String {
+    let mut out = String::from(linkage.word());
     out.push(' ');
     for (on, word) in [(visibility != Visibility::Default, visibility.word()), (thread_local, "thread_local"), (unnamed_addr != UnnamedAddr::None, unnamed_addr.word())] {
         if on {
@@ -75,7 +67,7 @@ pub(super) fn print_common(ctx: &Context, linkage: Attr, visibility: Visibility,
             out.push(' ');
         }
     }
-    Some(out)
+    out
 }
 
 /// 字符串内容 `text` 的字节数：不合法 UTF-8 的字节 b 存成字符 `U+10FF00 + b`，算一个
@@ -147,26 +139,25 @@ pub(super) fn print_position(ctx: &Context, a: Attr) -> String {
     alloc::format!("[{}]", pos.join(", "))
 }
 
-/// 尾调用种类的关键字（`#llvm.tailcallkind<..>`）
-const TAIL_CALL_KINDS: [&str; 4] = ["none", "tail", "musttail", "notail"];
-
-/// 调用前的 `cconv? tailcallkind?`（`tail` 为假时只读调用约定，如 `llvm.invoke`）：返回 `#llvm.cconv<..>`、`#llvm.tailcallkind<..>`
-pub(super) fn parse_call_keywords(p: &mut Cursor<'_, '_>, tail: bool) -> Result<(Option<Attr>, Option<Attr>), ParseError> {
+/// 调用前的 `cconv? tailcallkind?`（`tail` 为假时只读调用约定，如 `llvm.invoke`）
+pub(super) fn parse_call_keywords(p: &mut Cursor<'_, '_>, tail: bool) -> Result<(Option<CConv>, Option<TailCallKind>), ParseError> {
     let (mut cconv, mut kind) = (None, None);
     p.ws();
     if p.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
         let w = p.ident()?;
-        if tail && TAIL_CALL_KINDS.contains(&w) {
-            kind = Some(dialect_attr(p.ctx(), "llvm.tailcallkind", w));
-        } else {
-            cconv = Some(dialect_attr(p.ctx(), "llvm.cconv", w));
+        kind = TailCallKind::from_word(w).filter(|_| tail);
+        if kind.is_none() {
+            cconv = CConv::from_word(w);
+            if cconv.is_none() {
+                return p.err(alloc::format!("unknown calling convention '{w}'"));
+            }
             p.ws();
             if tail && p.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
                 let w = p.ident()?;
-                if !TAIL_CALL_KINDS.contains(&w) {
+                kind = TailCallKind::from_word(w);
+                if kind.is_none() {
                     return p.err(alloc::format!("unknown tail call kind '{w}'"));
                 }
-                kind = Some(dialect_attr(p.ctx(), "llvm.tailcallkind", w));
             }
         }
     }
@@ -174,13 +165,9 @@ pub(super) fn parse_call_keywords(p: &mut Cursor<'_, '_>, tail: bool) -> Result<
 }
 
 /// 调用前的 `cconv tailcallkind `（取缺省值的不写）
-pub(super) fn print_call_keywords(ctx: &Context, cconv: Option<Attr>, kind: Option<Attr>) -> String {
+pub(super) fn print_call_keywords(cconv: Option<CConv>, kind: Option<TailCallKind>) -> String {
     let mut out = String::new();
-    if let Some(w) = cconv.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.cconv")).filter(|w| *w != "ccc") {
-        out.push_str(w);
-        out.push(' ');
-    }
-    if let Some(w) = kind.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.tailcallkind")).filter(|w| *w != "none") {
+    for w in [cconv.filter(|c| *c != CConv::ccc).map(CConv::word), kind.filter(|k| *k != TailCallKind::none).map(TailCallKind::word)].into_iter().flatten() {
         out.push_str(w);
         out.push(' ');
     }
@@ -208,8 +195,6 @@ pub(super) fn parse_vararg(ctx: &Context, p: &mut Cursor<'_, '_>) -> Result<Opti
     p.expect("(")?;
     let t = p.ty()?;
     p.expect(")")?;
-    // 类型体按 MLIR 的写法规范化（`!llvm.struct<..>` 在里面写成 `struct<..>`）
-    let t = llvm_func_parts(ctx, t).map_or(t, |(ins, res, va)| llvm_func_type(ctx, &ins, res, va));
     Ok(Some(ctx.attr(AttrData::Type(t))))
 }
 
@@ -325,61 +310,17 @@ pub(super) fn print_call_sig(ssa: &StaticSingleAssignment<'_>, fnptr: Option<Val
     out
 }
 
-/// `!llvm.func<ret (args, ...)>`：结果为空时 `void`；元素类型按 llvm 类型体的写法去掉 `!llvm.` 前缀
-pub(super) fn llvm_func_type(ctx: &Context, inputs: &[Ty], result: Option<Ty>, variadic: bool) -> Ty {
-    let short = |t: Ty| {
-        let s = Printer::type_text(ctx, t);
-        String::from(s.strip_prefix("!llvm.").unwrap_or(&s))
-    };
-    let mut args: Vec<String> = inputs.iter().copied().map(short).collect();
-    if variadic {
-        args.push(String::from("..."));
-    }
-    let ret = result.map_or_else(|| String::from("void"), short);
-    let body = alloc::format!("<{ret} ({})>", args.join(", "));
-    Body::ty(ctx, "llvm.func", &body)
-}
-
-/// [`llvm_func_type`] 的反面：参数类型、结果类型（`void` 为 `None`）、是否变参；不是 `!llvm.func` 时为 `None`
-pub(super) fn llvm_func_parts(ctx: &Context, ty: Ty) -> Option<(Vec<Ty>, Option<Ty>, bool)> {
-    let body = Body::of_ty(ctx, ty, "llvm.func")?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
-    // 结果类型与参数表之间：最外层的 ` (`
-    let (mut depth, mut split) = (0i32, None);
-    for (i, c) in body.char_indices() {
-        match c {
-            '<' | '[' | '{' => depth += 1,
-            '>' | ']' | '}' => depth -= 1,
-            '(' if depth == 0 && split.is_none() && body[..i].ends_with(' ') => split = Some(i),
-            _ => {}
-        }
-    }
-    let i = split?;
-    let ret = body[..i].trim();
-    let params = body[i..].strip_prefix('(')?.strip_suffix(')')?;
-    let mut variadic = false;
-    let mut inputs = Vec::new();
-    for a in LlvmTy::split_top(params) {
-        if a == "..." {
-            variadic = true;
-        } else {
-            inputs.push(LlvmTy::nested_type(ctx, a)?);
-        }
-    }
-    let result = if ret == "void" { None } else { Some(LlvmTy::nested_type(ctx, ret)?) };
-    Some((inputs, result, variadic))
-}
-
 /// `llvm.func` 符号前的 `linkage? visibility? unnamed_addr? cconv?`
 pub(super) struct FuncKeywords {
-    pub(super) linkage: Attr,
+    pub(super) linkage: Linkage,
     pub(super) visibility: Visibility,
     pub(super) unnamed_addr: UnnamedAddr,
-    pub(super) cconv: Attr,
+    pub(super) cconv: CConv,
 }
 
 /// 读 [`FuncKeywords`]（MLIR `LLVMFuncOp::parse` 的顺序：链接、可见性、unnamed_addr、调用约定，各自可省）
 pub(super) fn parse_func_keywords(p: &mut Cursor<'_, '_>) -> Result<FuncKeywords, ParseError> {
-    let mut k = FuncKeywords { linkage: dialect_attr(p.ctx(), "llvm.linkage", "external"), visibility: Visibility::Default, unnamed_addr: UnnamedAddr::None, cconv: dialect_attr(p.ctx(), "llvm.cconv", "ccc") };
+    let mut k = FuncKeywords { linkage: Linkage::External, visibility: Visibility::Default, unnamed_addr: UnnamedAddr::None, cconv: CConv::ccc };
     let mut stage = 0;
     loop {
         p.ws();
@@ -387,8 +328,8 @@ pub(super) fn parse_func_keywords(p: &mut Cursor<'_, '_>) -> Result<FuncKeywords
             break;
         }
         let word = p.ident()?;
-        if stage < 1 && LINKAGES.contains(&word) {
-            k.linkage = dialect_attr(p.ctx(), "llvm.linkage", word);
+        if stage < 1 && let Some(l) = Linkage::from_word(word) {
+            k.linkage = l;
             stage = 1;
         } else if stage < 2 && let Some(v) = Visibility::from_word(word) {
             k.visibility = v;
@@ -396,8 +337,8 @@ pub(super) fn parse_func_keywords(p: &mut Cursor<'_, '_>) -> Result<FuncKeywords
         } else if stage < 3 && let Some(u) = UnnamedAddr::from_word(word) {
             k.unnamed_addr = u;
             stage = 3;
-        } else if stage < 4 {
-            k.cconv = dialect_attr(p.ctx(), "llvm.cconv", word);
+        } else if stage < 4 && let Some(c) = CConv::from_word(word) {
+            k.cconv = c;
             stage = 4;
         } else {
             return p.err(alloc::format!("unexpected `{word}`"));

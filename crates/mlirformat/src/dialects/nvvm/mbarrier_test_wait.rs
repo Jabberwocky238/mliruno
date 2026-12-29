@@ -12,8 +12,8 @@ pub struct MBarrierTestWaitOp {
     pub addr: ValueId,
     #[name = "stateOrPhase"]
     pub state_or_phase: ValueId,
-    #[attr(dialect = "nvvm.mem_scope", default = "<CTA>")]
-    pub scope: Option<Attr>,
+    #[attr(default = "cta")]
+    pub scope: Option<MemScopeKind>,
     #[attr(default = "false")]
     pub relaxed: Option<Attr>,
     pub res: Ty,

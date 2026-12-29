@@ -9,11 +9,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Context, ShapedKind, Ty, TypeData, AttrTrait, TypeTrait};
 
-use crate::{Body, Const, Constraint, Printer, VerifyMsg};
+use crate::dialects::xegpu::CachePolicy;
+use crate::{Const, Constraint, Printer, VerifyMsg};
 use crate::dialects::xegpu::{DistributeLayout, LayoutAttr, MemDesc, TensorDesc};
 use crate::shaped::Shaped;
+use crate::dialects::xegpu::NbarrierType;
 
 /// `!xegpu.tensor_desc<形状x元素, 属性..>` 的信息
 struct TDesc {
@@ -112,17 +114,15 @@ fn distributable_layout(l: &LayoutAttr, shape: &[i64]) -> bool {
 }
 
 /// 缓存提示：读的（`isReadHintOrNone`）/ 写的（`isWriteHintOrNone`）
-fn hint_ok(ctx: &Context, a: Option<Attr>, read: bool) -> bool {
-    let Some(a) = a else { return true };
-    let inner = Body::text(ctx, a).and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>'));
-    let kind = inner.and_then(|b| b.split_whitespace().last()).unwrap_or("");
-    if read { matches!(kind, "cached" | "uncached" | "streaming" | "read_invalidate") } else { matches!(kind, "cached" | "uncached" | "write_back" | "write_through") }
+fn hint_ok(hint: Option<CachePolicy>, read: bool) -> bool {
+    use CachePolicy::{cached, read_invalidate, streaming, uncached, write_back, write_through};
+    hint.is_none_or(|h| if read { matches!(h, cached | uncached | streaming | read_invalidate) } else { matches!(h, cached | uncached | write_back | write_through) })
 }
 
-fn hints(ctx: &Context, l1: Option<Attr>, l2: Option<Attr>, l3: Option<Attr>, read: bool) -> Result<(), crate::VerifyMsg> {
+fn hints(ctx: &Context, l1: Option<CachePolicy>, l2: Option<CachePolicy>, l3: Option<CachePolicy>, read: bool) -> Result<(), crate::VerifyMsg> {
     for (n, h) in [("l1_hint", l1), ("l2_hint", l2), ("l3_hint", l3)] {
-        if !hint_ok(ctx, h, read) {
-            return Err(format!("invalid {n}: {}", h.map(|a| Printer::attr_text(ctx, a)).unwrap_or_default()).into());
+        if !hint_ok(h, read) {
+            return Err(format!("invalid {n}: {}", h.map(|h| Printer::attr_text(ctx, h.attr(ctx))).unwrap_or_default()).into());
         }
     }
     Ok(())
@@ -176,8 +176,8 @@ impl Constraint<(Ty, &[Ty], &[Ty], &Option<Attr>, &Option<Attr>, Ty)> for Create
 /// `xegpu.prefetch_nd`：`PrefetchNdOp::verify`
 pub struct PrefetchNd;
 
-impl Constraint<(Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for PrefetchNd {
-    fn check(ctx: &Context, (td, offsets, &consts, &l1, &l2, &l3, &layout): (Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &[Ty], &Attr, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>)> for PrefetchNd {
+    fn check(ctx: &Context, (td, offsets, &consts, &l1, &l2, &l3, &layout): (Ty, &[Ty], &Attr, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
         let Some(t) = tdesc(ctx, td) else { return Ok(()) };
         hints(ctx, l1, l2, l3, true)?;
         if offsets_len(ctx, offsets, consts) != t.shape.len() {
@@ -195,8 +195,8 @@ impl Constraint<(Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, 
 /// `xegpu.load_nd`：`LoadNdOp::verify`
 pub struct LoadNd;
 
-impl Constraint<(Ty, &[Ty], &Attr, &bool, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)> for LoadNd {
-    fn check(ctx: &Context, (td, offsets, &consts, packed, &transpose, &l1, &l2, &l3, &layout, value): (Ty, &[Ty], &Attr, &bool, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &[Ty], &Attr, &bool, &Option<Attr>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>, Ty)> for LoadNd {
+    fn check(ctx: &Context, (td, offsets, &consts, packed, &transpose, &l1, &l2, &l3, &layout, value): (Ty, &[Ty], &Attr, &bool, &Option<Attr>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
         let ty = td;
         let Some(t) = tdesc(ctx, ty) else { return Ok(()) };
         if !is_vector(ctx, value) {
@@ -252,8 +252,8 @@ impl Constraint<(Ty, &[Ty], &Attr, &bool, &Option<Attr>, &Option<Attr>, &Option<
 /// `xegpu.store_nd`：`StoreNdOp::verify`
 pub struct StoreNd;
 
-impl Constraint<(Ty, Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for StoreNd {
-    fn check(ctx: &Context, (value, td, offsets, &consts, &l1, &l2, &l3, &layout): (Ty, Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty, &[Ty], &Attr, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>)> for StoreNd {
+    fn check(ctx: &Context, (value, td, offsets, &consts, &l1, &l2, &l3, &layout): (Ty, Ty, &[Ty], &Attr, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
         let ty = td;
         let Some(t) = tdesc(ctx, ty) else { return Ok(()) };
         let val = value;
@@ -294,8 +294,8 @@ impl Constraint<(Ty, Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Att
 /// `xegpu.prefetch`：`PrefetchOp::verify`
 pub struct XegpuPrefetch;
 
-impl Constraint<(Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for XegpuPrefetch {
-    fn check(ctx: &Context, (source, offsets, &l1, &l2, &l3, &align, &layout): (Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>, &Option<Attr>)> for XegpuPrefetch {
+    fn check(ctx: &Context, (source, offsets, &l1, &l2, &l3, &align, &layout): (Ty, Ty, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
         hints(ctx, l1, l2, l3, true)?;
         let int = Shaped::int_width_of(source, ctx).is_some();
         if int && align.is_none() {
@@ -377,7 +377,7 @@ fn gather_scatter(ctx: &Context, offsets: Ty, mask: Ty, value: Ty, chunk: i64) -
 }
 
 /// `xegpu.load` / `xegpu.store`：`LoadGatherOp::verify` / `StoreScatterOp::verify` 共用
-fn gather(ctx: &Context, mem: Ty, offsets: Ty, mask: Ty, value: Ty, chunk: Option<Attr>, hs: (Option<Attr>, Option<Attr>, Option<Attr>), read: bool, layout: Option<Attr>, cont: Option<Attr>) -> Result<(), crate::VerifyMsg> {
+fn gather(ctx: &Context, mem: Ty, offsets: Ty, mask: Ty, value: Ty, chunk: Option<Attr>, hs: (Option<CachePolicy>, Option<CachePolicy>, Option<CachePolicy>), read: bool, layout: Option<Attr>, cont: Option<Attr>) -> Result<(), crate::VerifyMsg> {
     hints(ctx, hs.0, hs.1, hs.2, read)?;
     let chunk = chunk.and_then(|a| ctx.attr_data(a).as_i64()).unwrap_or(1);
     let m = mem;
@@ -397,8 +397,8 @@ fn gather(ctx: &Context, mem: Ty, offsets: Ty, mask: Ty, value: Ty, chunk: Optio
 /// `xegpu.load`：`LoadGatherOp::verify`
 pub struct LoadGather;
 
-impl Constraint<(Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)> for LoadGather {
-    fn check(ctx: &Context, (source, offsets, mask, &chunk, &l1, &l2, &l3, &layout, &cont, value): (Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty, Ty, &Option<Attr>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>, &Option<Attr>, Ty)> for LoadGather {
+    fn check(ctx: &Context, (source, offsets, mask, &chunk, &l1, &l2, &l3, &layout, &cont, value): (Ty, Ty, Ty, &Option<Attr>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
         gather(ctx, source, offsets, mask, value, chunk, (l1, l2, l3), true, layout, cont)
     }
 }
@@ -406,8 +406,8 @@ impl Constraint<(Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Optio
 /// `xegpu.store`：`StoreScatterOp::verify`
 pub struct StoreScatter;
 
-impl Constraint<(Ty, Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for StoreScatter {
-    fn check(ctx: &Context, (value, dest, offsets, mask, &chunk, &l1, &l2, &l3, &layout, &cont): (Ty, Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty, Ty, Ty, &Option<Attr>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>, &Option<Attr>)> for StoreScatter {
+    fn check(ctx: &Context, (value, dest, offsets, mask, &chunk, &l1, &l2, &l3, &layout, &cont): (Ty, Ty, Ty, Ty, &Option<Attr>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<CachePolicy>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
         let v = value;
         gather(ctx, dest, offsets, mask, v, chunk, (l1, l2, l3), false, layout, cont)
     }
@@ -682,7 +682,7 @@ pub struct XeGPU_Nbarrier;
 
 impl crate::TypeConstraint for XeGPU_Nbarrier {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        Body::name_ty(ctx, ty) == Some("xegpu.nbarrier")
+        NbarrierType::of(ty, ctx).is_some()
     }
     fn summary() -> String {
         String::from("!xegpu.nbarrier a custom XeGPU type representing a barrier.")
@@ -698,23 +698,6 @@ impl Constraint<(&Attr,)> for AllocNbarrier {
             AttrData::Int { ty, .. } | AttrData::WideInt { ty, .. } if ty.is_none_or(|t| Shaped::int_width_of(t, ctx) == Some((64, mlircontext::Signedness::Signless))) => Ok(()),
             _ => Err(String::from("attribute 'nbarrier_num' failed to satisfy constraint: 64-bit signless integer attribute").into()),
         }
-    }
-}
-
-/// `xegpu.fence`：`memory_kind` 是 `XeGPU_MemorySpaceAttr`（global / slm），`fence_scope` 是 `XeGPU_FenceScopeAttr`（workgroup / gpu）
-pub struct XegpuFence;
-
-impl Constraint<(&Attr, &Attr)> for XegpuFence {
-    fn check(ctx: &Context, (&kind, &scope): (&Attr, &Attr)) -> Result<(), crate::VerifyMsg> {
-        // 枚举值是文字里最后一个词（`#xegpu.memory_space<global>`、`#xegpu<memory_space global>` 或裸的 `global`）
-        let case = |a: Attr| Printer::attr_text(ctx, a).rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').find(|w| !w.is_empty()).unwrap_or("").to_ascii_lowercase();
-        if !matches!(case(kind).as_str(), "global" | "slm") {
-            return Err(String::from("attribute 'memory_kind' failed to satisfy constraint: Describe the location of data described by a `TensorDesc`:\n                 Global device memory (`Global`) or Shared local memory (`SLM`).").into());
-        }
-        if !matches!(case(scope).as_str(), "workgroup" | "gpu") {
-            return Err(String::from("attribute 'fence_scope' failed to satisfy constraint: Describes the scope of fence.").into());
-        }
-        Ok(())
     }
 }
 
@@ -739,7 +722,7 @@ fn tdesc_type(ctx: &Context, ty: Ty) -> Result<(), crate::VerifyMsg> {
             return Err(VerifyMsg::plain(String::from("expected layout rank to match tensor rank")));
         }
         if !distributable_layout(l, shape) {
-            return Err(VerifyMsg::plain(format!("cannot distribute [{}] using {}", shape.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "), l.text())));
+            return Err(VerifyMsg::plain(format!("cannot distribute [{}] using {}", shape.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "), Printer::attr_text(ctx, l.attr(ctx)))));
         }
     }
     Ok(())

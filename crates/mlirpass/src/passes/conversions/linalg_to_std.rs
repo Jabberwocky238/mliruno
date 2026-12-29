@@ -13,9 +13,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, FunctionType, NamedAttr, OpId, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, ValueId};
 use mlirformat::dialects::{func, linalg, memref};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Build;
 use crate::passes::GeneralizeTable;
@@ -33,8 +33,8 @@ impl Default for LinalgToStandard {
 }
 
 /// 全动态 strided 布局（保留内存空间）
-fn dynamic_layout(t: &Type<'_>) -> Type<'static> {
-    if !matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::MemRef) {
+fn dynamic_layout(t: Ty) -> Ty {
+    if !matches!(t, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::MemRef) {
         return t.owned();
     }
     let space = t.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
@@ -42,9 +42,9 @@ fn dynamic_layout(t: &Type<'_>) -> Type<'static> {
 }
 
 /// 类型拼进函数名（上游 `appendMangledType`）；拼不了为 `None`
-fn mangle(t: &Type<'_>) -> Option<String> {
+fn mangle(t: Ty) -> Option<String> {
     match t {
-        Type::Shaped(s) if s.kind == mlircontext::ShapedKind::MemRef => {
+        TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::MemRef => {
             let mut out = String::from("view");
             for &d in &t.dims()? {
                 if d == i64::MIN {
@@ -59,11 +59,11 @@ fn mangle(t: &Type<'_>) -> Option<String> {
             }
             Some(out)
         }
-        Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Vector => {
+        TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Vector => {
             let dims: Vec<String> = t.dims()?.iter().map(|d| alloc::format!("{d}")).collect();
             Some(alloc::format!("vector{}{}", dims.join("x"), mangle(&s.elem)?))
         }
-        Type::Integer { signedness: mlircontext::Signedness::Signless, .. } | Type::Index | Type::Float(_) => Some(alloc::format!("{t}")),
+        TypeData::Integer { signedness: mlircontext::Signedness::Signless, .. } | Ty::INDEX | TypeData::Float(_) => Some(alloc::format!("{t}")),
         _ => None,
     }
 }
@@ -77,14 +77,14 @@ impl Pass for LinalgToStandard {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && (ssa.op(o).is::<linalg::Generic>() || self.table.contains(ssa.op(o).name()))).collect();
         let Some(&top) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Ok(()) };
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {
             let name = match b.ssa.op(o).get::<linalg::Generic>() {
                 Some(g) => match g.library_call {
-                    Some(Attribute::Str { lit, .. }) => String::from(&*lit),
+                    Some(AttrData::Str { lit, .. }) => String::from(&*lit),
                     _ => return Err(PassError::new(self.name(), "No library call defined for op").at(o)),
                 },
                 None => {
@@ -101,12 +101,12 @@ impl Pass for LinalgToStandard {
                 return Err(PassError::new(self.name(), "Library call for linalg operation can be generated only for ops that have void return types").at(o));
             }
             let operands = b.ssa.op(o).operands().to_vec();
-            let types: Vec<Type<'static>> = operands.iter().map(|&v| dynamic_layout(b.ssa.value(v).ty())).collect();
+            let types: Vec<Ty> = operands.iter().map(|&v| dynamic_layout(b.ssa.value(v).ty())).collect();
             let exists = b.ssa.block(top).ops().any(|f| b.ssa.op(f).get::<func::FuncOp>().is_some_and(|f| f.sym_name == name));
             if !exists {
                 let decl = func::FuncOp {
                     sym_name: name.clone(),
-                    function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs: types.clone(), results: Vec::new() })),
+                    function_type: TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs: types.clone(), results: Vec::new() })),
                     sym_visibility: Some(String::from("private")),
                     attrs: alloc::vec![NamedAttr { name: Str::from("llvm.emit_c_interface"), value: None }],
                     ..Default::default()
@@ -119,10 +119,10 @@ impl Pass for LinalgToStandard {
                 if b.ssa.value(v).ty() == t {
                     args.push(v);
                 } else {
-                    args.push(b.value(&memref::CastOp { source: v, dest: b.ssa.interners().legacy_ty(&t), ..Default::default() }, At::Before(o)));
+                    args.push(b.value(&memref::CastOp { source: v, dest: b.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, At::Before(o)));
                 }
             }
-            let callee = Attribute::SymbolRef(alloc::vec![Str::from(name)].into());
+            let callee = AttrData::SymbolRef(alloc::vec![Str::from(name)].into());
             b.op(&func::Call { callee, operands: args, ..Default::default() }, At::Before(o));
             b.ssa.op_mut(o).erase();
         }

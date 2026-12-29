@@ -4,9 +4,9 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Type};
+use mlircontext::{OpId, Ty, TypeData};
 use mlirformat::dialects::tensor;
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::{Ofr, Reifier};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -27,12 +27,12 @@ impl Pass for ReifyResultShapes {
         "reify-result-shapes"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>() || ssa.op(o).is::<tensor::ConcatOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
             let r = rw.ssa().op(o).result(0);
-            let old_id = rw.ssa().value(r).ty_id();
+            let old_id = rw.ssa().value(r).ty();
             let old = rw.ty_of(r);
             let Some(dims) = old.dims() else { continue };
             let Some(shape) = Reifier::new(&mut rw, o).shape(r) else { continue };
@@ -40,12 +40,12 @@ impl Pass for ReifyResultShapes {
             if new_dims == dims {
                 continue;
             }
-            let Type::Shaped(s) = old else { continue };
-            let Type::Shaped(t) = Type::tensor(&new_dims, (*s.elem).clone()) else { continue };
-            let new_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { extras: s.extras.clone(), ..*t }));
+            let TypeData::Shaped(s) = old else { continue };
+            let TypeData::Shaped(t) = Type::tensor(&new_dims, (*s.elem).clone()) else { continue };
+            let new_ty = TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { extras: s.extras.clone(), ..*t }));
             let n = rw.clone(o, &mut Mapping::default(), At::Before(o));
             let nr = rw.ssa().op(n).result(0);
-            let h_ty = rw.ssa().interners().legacy_ty(&new_ty);
+            let h_ty = rw.ssa().cfg().interners().legacy_ty(&new_ty);
             rw.set_result_type(n, nr, h_ty);
             let c = rw.create_value(&tensor::CastOp { source: nr, dest: old_id, ..Default::default() }, o);
             rw.replace(o, &[c]);

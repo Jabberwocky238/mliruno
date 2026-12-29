@@ -5,9 +5,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{FloatKind, OpId, Ty, Type};
+use mlircontext::{FloatKind, OpId, Ty, TypeData};
 use mlirformat::dialects::{emitc, math};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -35,15 +35,15 @@ impl Pass for MathToEmitC {
         "convert-math-to-emitc"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
             let Some(name) = callee(rw.ssa(), o) else { continue };
             let ssa = rw.ssa();
-            let f32_or_f64 = |t: &Type<'_>| matches!(t, Type::Float(FloatKind::F32 | FloatKind::F64));
+            let f32_or_f64 = |t: Ty| matches!(t, TypeData::Float(FloatKind::F32 | FloatKind::F64));
             let operands = ssa.op(o).operands().to_vec();
-            let results: Vec<Type<'static>> = ssa.op(o).results().iter().map(|&r| ssa.value(r).ty().owned()).collect();
+            let results: Vec<Ty> = ssa.op(o).results().iter().map(|&r| ssa.value(r).ty().owned()).collect();
             if !operands.iter().all(|&v| f32_or_f64(ssa.value(v).ty())) || !results.iter().all(|t| f32_or_f64(t)) {
                 // 同上游：除 `roundeven` / `sqrt` 外都标成了非法，转不了就报错
                 if name != "roundeven" && name != "sqrt" {
@@ -54,10 +54,10 @@ impl Pass for MathToEmitC {
             }
             let callee = match self.target {
                 LanguageTarget::Cpp11 => alloc::format!("std::{name}"),
-                LanguageTarget::C99 if matches!(ssa.value(operands[0]).ty(), Type::Float(FloatKind::F32)) => alloc::format!("{name}f"),
+                LanguageTarget::C99 if matches!(ssa.value(operands[0]).ty(), Ty::F32) => alloc::format!("{name}f"),
                 LanguageTarget::C99 => String::from(name),
             };
-            let result_ty: Vec<Ty> = (&results).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+            let result_ty: Vec<Ty> = (&results).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
             rw.replace_with(o, &emitc::CallOpaqueOp { callee, arg_operands: operands, result: result_ty, ..Default::default() });
         }
         Ok(())
@@ -65,7 +65,7 @@ impl Pass for MathToEmitC {
 }
 
 /// op 对应的 libm 函数名
-fn callee(ssa: &SsaCfg<'_>, o: OpId) -> Option<&'static str> {
+fn callee(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<&'static str> {
     let op = ssa.op(o);
     let name = if op.is::<math::FloorOp>() {
         "floor"

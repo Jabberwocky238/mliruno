@@ -830,6 +830,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     d.add(bz);
     d.add(ix);
     d.add(u);
+    d.add(mlirformat::dialects::dlti::DltiDialect::all());
     d.add(cx);
     d.add(b);
     d.add(c);

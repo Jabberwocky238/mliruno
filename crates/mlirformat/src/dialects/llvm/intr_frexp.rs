@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "llvm.intr.frexp",
     format = "`(` $val `)` attr-dict `:` functional-type($val, $res)",
@@ -10,7 +8,7 @@ use mlircontext::Attr;
 pub struct FractionExpOp {
     pub val: ValueId,
     #[name = "fastmathFlags"]
-    #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath_flags: Option<FastmathFlags>,
     pub res: Ty,
 }

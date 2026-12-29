@@ -7,57 +7,57 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, Extended, FloatKind, IntoStatic, OpId, ShapedKind, Signedness, Str, Type, ValueId};
+use mlircontext::{Dim, TypeData, AttrData, FloatKind, OpId, ShapedKind, Signedness, Sym, Ty, ValueId};
 use mlirformat::dialects::emitc;
 
 use crate::Rewriter;
 
 /// 名为 `emitc.<name>` 的 emitc 类型，`body` 为尖括号里的原文（含尖括号）
-pub(super) fn emitc_type(name: &str, body: Option<String>) -> Type<'static> {
-    Type::Extended(Box::new(Extended { name: Str::from(format!("emitc.{name}")), body: body.map(Str::from), params: Vec::new() }))
+pub(super) fn emitc_type(name: &str, body: Option<String>) -> Ty {
+    TypeData::Extended(Box::new(Extended { name: Str::from(format!("emitc.{name}")), body: body.map(Str::from), params: Vec::new() }))
 }
 
 /// `!emitc.size_t`
-pub(super) fn size_t() -> Type<'static> {
+pub(super) fn size_t() -> Ty {
     emitc_type("size_t", None)
 }
 
 /// `!emitc.ptrdiff_t`
-pub(super) fn ptrdiff_t() -> Type<'static> {
+pub(super) fn ptrdiff_t() -> Ty {
     emitc_type("ptrdiff_t", None)
 }
 
 /// emitc 类型 `t` 的名字（去掉 `emitc.`）
-fn emitc_name<'t>(t: &'t Type<'_>) -> Option<&'t str> {
+fn emitc_name<'t>(t: Ty) -> Option<&'t str> {
     t.extended()?.name.strip_prefix("emitc.")
 }
 
 /// `size_t` / `ssize_t` / `ptrdiff_t`（上游 `isPointerWideType`）
-pub(super) fn is_pointer_wide(t: &Type<'_>) -> bool {
+pub(super) fn is_pointer_wide(t: Ty) -> bool {
     matches!(emitc_name(t), Some("size_t" | "ssize_t" | "ptrdiff_t"))
 }
 
 /// 上游 `isSupportedIntegerType`：1、8、16、32、64 位整数
-pub(super) fn is_supported_int(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { width: 1 | 8 | 16 | 32 | 64, .. })
+pub(super) fn is_supported_int(t: Ty) -> bool {
+    matches!(t, TypeData::Integer { width: 1 | 8 | 16 | 32 | 64, .. })
 }
 
 /// 上游 `isSupportedFloatType`：f16、bf16、f32、f64
-pub(super) fn is_supported_float(t: &Type<'_>) -> bool {
-    matches!(t, Type::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64))
+pub(super) fn is_supported_float(t: Ty) -> bool {
+    matches!(t, TypeData::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64))
 }
 
 /// 上游 `isSupportedEmitCType`
-fn is_supported(t: &Type<'_>) -> bool {
+fn is_supported(t: Ty) -> bool {
     match t {
-        Type::Index => true,
-        Type::Integer { .. } => is_supported_int(t),
-        Type::Float(_) => is_supported_float(t),
-        Type::Tuple(ts) => ts.iter().all(|t| emitc_name(t) != Some("array") && is_supported(t)),
-        Type::Shaped(s) if s.kind == ShapedKind::Tensor => {
+        Ty::INDEX => true,
+        TypeData::Integer { .. } => is_supported_int(t),
+        TypeData::Float(_) => is_supported_float(t),
+        TypeData::Tuple(ts) => ts.iter().all(|t| emitc_name(t) != Some("array") && is_supported(t)),
+        TypeData::Shaped(s) if s.kind == ShapedKind::Tensor => {
             s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_)))) && emitc_name(&s.elem) != Some("array") && is_supported(&s.elem)
         }
-        Type::Extended(_) => match emitc_name(t) {
+        TypeData::Extended(_) => match emitc_name(t) {
             Some("opaque" | "ptr" | "array" | "size_t" | "ssize_t" | "ptrdiff_t") => true,
             _ => false,
         },
@@ -82,16 +82,16 @@ impl EmitcTypes {
     }
 
     /// 转换后的类型；转不了时为 `None`
-    pub(super) fn convert(self, t: &Type<'_>) -> Option<Type<'static>> {
+    pub(super) fn convert(self, t: Ty) -> Option<Ty> {
         convert(t, self.size_t)
     }
 }
 
-fn convert(t: &Type<'_>, size_t_index: bool) -> Option<Type<'static>> {
-    if size_t_index && *t == Type::Index {
+fn convert(t: Ty, size_t_index: bool) -> Option<Ty> {
+    if size_t_index && *t == Ty::INDEX {
         return Some(size_t());
     }
-    if let Type::Shaped(s) = t
+    if let TypeData::Shaped(s) = t
         && s.kind == ShapedKind::MemRef
     {
         // 静态形状、恒等布局、没有长度为 0 的维
@@ -111,10 +111,10 @@ fn convert(t: &Type<'_>, size_t_index: bool) -> Option<Type<'static>> {
 }
 
 /// 上游 `adaptIntegralTypeSignedness`：整数改成要的有无符号；`size_t` 与 `ptrdiff_t` 互换；其余原样
-pub(super) fn with_signedness(t: &Type<'_>, unsigned: bool) -> Type<'static> {
+pub(super) fn with_signedness(t: Ty, unsigned: bool) -> Ty {
     match t {
-        Type::Integer { signedness, width } if (*signedness == Signedness::Unsigned) != unsigned => {
-            Type::Integer { signedness: if unsigned { Signedness::Unsigned } else { Signedness::Signed }, width: *width }
+        TypeData::Integer { signedness, width } if (*signedness == Signedness::Unsigned) != unsigned => {
+            TypeData::Integer { signedness: if unsigned { Signedness::Unsigned } else { Signedness::Signed }, width: *width }
         }
         _ if is_pointer_wide(t) && (emitc_name(t) == Some("size_t")) != unsigned => {
             if unsigned { size_t() } else { ptrdiff_t() }
@@ -124,11 +124,11 @@ pub(super) fn with_signedness(t: &Type<'_>, unsigned: bool) -> Type<'static> {
 }
 
 /// 上游 `adaptValueType`：`v` 不是 `ty` 类型时插 `emitc.cast`（在 `before` 之前）
-pub(super) fn adapt(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: &Type<'static>, before: OpId) -> ValueId {
+pub(super) fn adapt(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Ty, before: OpId) -> ValueId {
     if *rw.ssa().value(v).ty() == *ty {
         return v;
     }
-    let dest_ty = rw.ssa().interners().legacy_ty(&ty);
+    let dest_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
     let c = rw.create(&emitc::CastOp { source: v, dest: dest_ty, ..Default::default() }, before);
     rw.ssa().op(c).result(0)
 }

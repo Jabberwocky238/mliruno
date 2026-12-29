@@ -8,7 +8,11 @@ use mlircontext::{Attr, BlockId, Context, RegionId, StaticSingleAssignment, Sym,
 #[allow(unused_imports)]
 use crate::ir::Args;
 #[allow(unused_imports)]
-use crate::{Cursor, IRParse, IRPrint, mlir, OverflowFlags, ParseError, Printer};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+
+mod attrs;
+use crate::Linkage;
+pub use attrs::{AccessGroup, AliasScope, AliasScopeDomain, BlockAddressAttr, BlockTagAttr, CConv, ConstantRange, DIExpression, DIFile, DIFlags, DILabel, DILocalVariable, DenormalFPEnv, DenormalModeKind, Dereferenceable, FastmathFlags, FramePointerKind, FunctionEntryCount, IntegerOverflowFlags, LoopAnnotation, LoopDistribute, LoopInterleave, LoopLICM, LoopPeeled, LoopPipeline, LoopUnroll, LoopUnrollAndJam, LoopUnswitch, LoopVectorize, MemoryEffects, ModFlagBehavior, ModRefInfo, ModuleFlag, ProfileCountType, TailCallKind, TargetFeatures, UWTableKind, VScaleRange, VecTypeHint, ZeroAttr};
 
 #[mlir::dialect(
     "llvm",
@@ -50,7 +54,58 @@ use crate::{Cursor, IRParse, IRPrint, mlir, OverflowFlags, ParseError, Printer};
         ("#llvm.tbaa_tag<", "tbaa_tag"),
         ("#llvm.mmra_tag<", "mmra_tag"),
         ("#llvm.tbaa_root", "tbaa_root")
-    ]
+    ],
+    types(
+        LlvmArray,
+        LlvmByte,
+        LlvmFunc,
+        LlvmLabel,
+        LlvmMetadata,
+        LlvmPpcFp128,
+        LlvmPtr,
+        LlvmStruct,
+        LlvmTarget,
+        LlvmVoid,
+        LlvmX86Amx
+    ),
+    attrs(
+        AccessGroup,
+        AliasScope,
+        AliasScopeDomain,
+        BlockAddressAttr,
+        BlockTagAttr,
+        CConv,
+        ConstantRange,
+        DIExpression,
+        DIFile,
+        DILabel,
+        DILocalVariable,
+        DenormalFPEnv,
+        Dereferenceable,
+        FastmathFlags,
+        FramePointerKind,
+        FunctionEntryCount,
+        IntegerOverflowFlags,
+        Linkage,
+        LoopAnnotation,
+        LoopDistribute,
+        LoopInterleave,
+        LoopLICM,
+        LoopPeeled,
+        LoopPipeline,
+        LoopUnroll,
+        LoopUnrollAndJam,
+        LoopUnswitch,
+        LoopVectorize,
+        MemoryEffects,
+        ModuleFlag,
+        TailCallKind,
+        TargetFeatures,
+        UWTableKind,
+        VScaleRange,
+        VecTypeHint,
+        ZeroAttr
+    )
 )]
 pub struct LlvmDialect;
 
@@ -360,13 +415,11 @@ impl LlvmDialect {
 }
 
 mod common;
-mod llvm_attr;
 mod llvm_type;
-pub use llvm_attr::LlvmAttr;
-pub use llvm_type::{LlvmArray, LlvmFunc, LlvmPtr, LlvmStruct};
+pub use llvm_type::{LlvmArray, LlvmByte, LlvmFunc, LlvmLabel, LlvmMetadata, LlvmPpcFp128, LlvmPtr, LlvmStruct, LlvmTarget, LlvmVoid, LlvmX86Amx};
 #[cfg(test)]
 mod test_verify;
-use crate::traits::{AtomicLoad, AtomicStore, Bitcast, BlockTag, Constant, DbgLabel, ExtOp, ExtractValue, Gep, GlobalCtors, GlobalDtors, IFuncLinkage, LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, LlvmFence, MaskedGather, MaskedScatter, NoAliasScopeDecl, OperandBundles, Sincos, Token, Zero};
+use crate::traits::{AtomicLoad, AtomicStore, Bitcast, Constant, ExtOp, ExtractValue, Gep, GlobalCtors, GlobalDtors, IFuncLinkage, LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, LlvmFence, MaskedGather, MaskedScatter, OperandBundles, Sincos, Token, Zero};
 use crate::verifys::{BlockAddress, Func, Landingpad, LinkerOptions, ModuleFlags, PtrToAddr, Return};
 mod enums;
 pub use enums::*;

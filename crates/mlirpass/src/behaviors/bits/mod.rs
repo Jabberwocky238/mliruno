@@ -16,8 +16,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{IdMap, Op, OpId, RegionId, Type, ValueId};
-use mlirformat::{Entry, SsaCfg, Table, Typed};
+use mlircontext::{IdMap, Op, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{Entry, Table, Typed};
 
 use super::BranchTable;
 
@@ -79,9 +80,9 @@ pub(crate) struct Ext {
 }
 
 /// 整数位的行为（缺省：什么也不知道、要全部位）
-pub(crate) trait Bits<'a>: Op<'a> {
+pub(crate) trait Bits<'a>: Op {
     /// 结果（第一个）的已知位；操作数的已知位经 `k` 问
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::UNKNOWN
     }
 
@@ -108,26 +109,26 @@ pub(crate) trait Bits<'a>: Op<'a> {
 
 /// [`BitsTable`] 的表项：知道具体类型
 trait BitsHandler: Send + Sync {
-    fn known(&self, ssa: &SsaCfg<'_>, op: OpId, k: &KnownMap) -> Known;
-    fn demand(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId, r: u8) -> u8;
-    fn ext(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Ext>;
-    fn constant(&self, ssa: &SsaCfg<'_>, op: OpId, table: &BitsTable) -> Option<u64>;
+    fn known(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, k: &KnownMap) -> Known;
+    fn demand(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, v: ValueId, r: u8) -> u8;
+    fn ext(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Ext>;
+    fn constant(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, table: &BitsTable) -> Option<u64>;
 }
 
 impl<T: for<'a> Bits<'a>> BitsHandler for Typed<T> {
-    fn known(&self, ssa: &SsaCfg<'_>, op: OpId, k: &KnownMap) -> Known {
+    fn known(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, k: &KnownMap) -> Known {
         ssa.op(op).get::<T>().map_or(Known::UNKNOWN, |t| t.known(ssa, k))
     }
 
-    fn demand(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId, r: u8) -> u8 {
+    fn demand(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, v: ValueId, r: u8) -> u8 {
         ssa.op(op).get::<T>().map_or(64, |t| t.demand(v, r))
     }
 
-    fn ext(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Ext> {
+    fn ext(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Ext> {
         ssa.op(op).get::<T>()?.ext()
     }
 
-    fn constant(&self, ssa: &SsaCfg<'_>, op: OpId, table: &BitsTable) -> Option<u64> {
+    fn constant(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, table: &BitsTable) -> Option<u64> {
         let t = ssa.op(op).get::<T>()?;
         let prev = match t.constant_input() {
             Some(v) => Some(table.constant(ssa, ssa.value(v).defining_op()?)?),
@@ -187,23 +188,23 @@ impl BitsTable {
         self
     }
 
-    fn width_of(&self, ty: &Type<'_>) -> Option<u8> {
-        let Type::Extended(e) = ty else { return None };
+    fn width_of(&self, ty: Ty) -> Option<u8> {
+        let TypeData::Extended(e) = ty else { return None };
         self.narrow.iter().find(|(n, _)| **n == *e.name).map(|&(_, b)| b)
     }
 
     /// `op` 是不是扩展
-    pub(crate) fn ext(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Ext> {
+    pub(crate) fn ext(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Ext> {
         self.table.handler(ssa, op)?.ext(ssa, op)
     }
 
     /// `op` 物化的常量值（沿 `movk` 链往前）
-    pub(crate) fn constant(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<u64> {
+    pub(crate) fn constant(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<u64> {
         self.table.handler(ssa, op)?.constant(ssa, op, self)
     }
 
     /// 区域 `region` 里各值的已知位（前向；块参数取各前驱传来的值的交汇；没有前驱的块参数未知）
-    pub(crate) fn known(&self, ssa: &SsaCfg<'_>, region: RegionId, branches: &BranchTable) -> KnownMap {
+    pub(crate) fn known(&self, ssa: &StaticSingleAssignment<'_>, region: RegionId, branches: &BranchTable) -> KnownMap {
         let blocks = ssa.region(region).blocks().to_vec();
         let ops: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
         let mut k = KnownMap { map: IdMap::default(), default: Known::BOTTOM };
@@ -258,7 +259,7 @@ impl BitsTable {
     }
 
     /// 区域 `region` 里各 op 结果的所需位（后向，从 0 往上涨到不动点；不认识的使用者要全部 64 位）
-    pub(crate) fn demanded(&self, ssa: &SsaCfg<'_>, region: RegionId) -> IdMap<ValueId, u8> {
+    pub(crate) fn demanded(&self, ssa: &StaticSingleAssignment<'_>, region: RegionId) -> IdMap<ValueId, u8> {
         let ops: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
         let mut dem: IdMap<ValueId, u8> = IdMap::default();
         loop {
@@ -289,7 +290,7 @@ impl BitsTable {
 
     /// 扩展消除（各机器方言的 ext-elim 共用）：`root` 里每个函数反复做 [`Self::eliminate`]，删一个扩展可能让另一个
     /// 也能删（链、所需位变小），做到不再变（至多 8 遍）
-    pub(crate) fn eliminate_funcs(&self, ssa: &mut SsaCfg<'_>, root: OpId, branches: &BranchTable, replaceable: impl Fn(&SsaCfg<'_>, ValueId, ValueId) -> bool) {
+    pub(crate) fn eliminate_funcs(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, branches: &BranchTable, replaceable: impl Fn(&StaticSingleAssignment<'_>, ValueId, ValueId) -> bool) {
         let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
@@ -304,7 +305,7 @@ impl BitsTable {
     /// 扩展消除的一遍（`replaceable`：扩展的结果能不能直接换成源值）：先按已知位删、合并扩展链（都不改值本身），有改动就返回（下一遍重算）；
     /// 没有时再按所需位删（会改高位，已知位由此过时，所以放在最后）。有改动返回 `true`
     #[inline(never)]
-    fn eliminate(&self, ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchTable, replaceable: impl Fn(&SsaCfg<'_>, ValueId, ValueId) -> bool) -> bool {
+    fn eliminate(&self, ssa: &mut StaticSingleAssignment<'_>, region: RegionId, branches: &BranchTable, replaceable: impl Fn(&StaticSingleAssignment<'_>, ValueId, ValueId) -> bool) -> bool {
         let ops: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
         let known = self.known(ssa, region, branches);
         let mut changed = false;

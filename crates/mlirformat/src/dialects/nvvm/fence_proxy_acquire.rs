@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Uni-directional proxy fence operation with acquire semantics
 #[mlir::op(
     "nvvm.fence.proxy.acquire",
@@ -9,15 +7,14 @@ use mlircontext::Attr;
     traits(LLVM_PointerInAddressSpace<0>(addr), I32(size), FenceProxyUni(from_proxy, to_proxy))
 )]
 pub struct FenceProxyAcquireOp {
-    #[attr(dialect = "nvvm.mem_scope")]
-    pub scope: Attr,
+    pub scope: MemScopeKind,
     pub addr: ValueId,
     #[dtype(is = i32)]
     pub size: ValueId,
     #[name = "fromProxy"]
-    #[attr(dialect = "nvvm.proxy_kind", default = "<GENERIC>")]
-    pub from_proxy: Option<Attr>,
+    #[attr(default = "generic")]
+    pub from_proxy: Option<ProxyKind>,
     #[name = "toProxy"]
-    #[attr(dialect = "nvvm.proxy_kind", default = "<TENSORMAP>")]
-    pub to_proxy: Option<Attr>,
+    #[attr(default = "tensormap")]
+    pub to_proxy: Option<ProxyKind>,
 }

@@ -1,11 +1,10 @@
 use super::*;
 
-use mlircontext::{Attr, AttrData, Context};
+use mlircontext::{Attr, AttrData, Context, TypeTrait};
 
-use super::common::{dialect_attr, llvm_func_parts, llvm_func_type, parse_func_keywords};
+use super::common::parse_func_keywords;
 use crate::ir::Args;
 use crate::{Body, Cases};
-use crate::traits::LlvmTy;
 
 /// `llvm.func linkage? visibility? unnamed_addr? cconv? @name(args, ...?) -> res? vscale_range(a, b)? comdat(@c)? attributes {..}? body?`。
 /// 手写，照 MLIR `LLVMFuncOp::parse` / `print`：函数类型存成 `!llvm.func<ret (args)>`，没有结果时为 `void`。
@@ -18,12 +17,12 @@ pub struct LLVMFuncOp {
     pub sym_name: Attr,
     pub sym_visibility: Option<Attr>,
     pub function_type: Attr,
-    #[attr(dialect = "llvm.linkage", default = "<external>")]
-    pub linkage: Option<Attr>,
+    #[attr(default = "external")]
+    pub linkage: Option<Linkage>,
     pub dso_local: bool,
     #[name = "CConv"]
-    #[attr(dialect = "llvm.cconv", default = "<ccc>")]
-    pub c_conv: Option<Attr>,
+    #[attr(default = "ccc")]
+    pub c_conv: Option<CConv>,
     pub comdat: Option<Attr>,
     pub convergent: bool,
     pub personality: Option<Attr>,
@@ -32,10 +31,8 @@ pub struct LLVMFuncOp {
     pub passthrough: Option<Attr>,
     pub arg_attrs: Option<Attr>,
     pub res_attrs: Option<Attr>,
-    #[attr(dialect = "llvm.function_entry_count")]
-    pub function_entry_count: Option<Attr>,
-    #[attr(dialect = "llvm.memory_effects")]
-    pub memory_effects: Option<Attr>,
+    pub function_entry_count: Option<FunctionEntryCount>,
+    pub memory_effects: Option<MemoryEffects>,
     #[attr(default = "0")]
     pub visibility_: Option<Visibility>,
     pub arm_streaming: bool,
@@ -50,19 +47,15 @@ pub struct LLVMFuncOp {
     pub unnamed_addr: Option<UnnamedAddr>,
     #[attr(int = "i64")]
     pub alignment: Option<Attr>,
-    #[attr(dialect = "llvm.vscale_range")]
-    pub vscale_range: Option<Attr>,
-    #[attr(dialect = "llvm.framePointerKind")]
-    pub frame_pointer: Option<Attr>,
+    pub vscale_range: Option<VScaleRange>,
+    pub frame_pointer: Option<FramePointerKind>,
     pub target_cpu: Option<Attr>,
     pub tune_cpu: Option<Attr>,
     pub reciprocal_estimates: Option<Attr>,
     pub prefer_vector_width: Option<Attr>,
-    #[attr(dialect = "llvm.target_features")]
-    pub target_features: Option<Attr>,
+    pub target_features: Option<TargetFeatures>,
     pub no_signed_zeros_fp_math: Option<Attr>,
-    #[attr(dialect = "llvm.denormal_fpenv")]
-    pub denormal_fpenv: Option<Attr>,
+    pub denormal_fpenv: Option<DenormalFPEnv>,
     pub fp_contract: Option<Attr>,
     pub instrument_function_entry: Option<Attr>,
     pub instrument_function_exit: Option<Attr>,
@@ -88,16 +81,14 @@ pub struct LLVMFuncOp {
     pub save_reg_params: bool,
     pub zero_call_used_regs: Option<Attr>,
     pub default_func_attrs: Option<Attr>,
-    #[attr(dialect = "llvm.vec_type_hint")]
-    pub vec_type_hint: Option<Attr>,
+    pub vec_type_hint: Option<VecTypeHint>,
     #[attr(dense = "i32")]
     pub work_group_size_hint: Option<Attr>,
     #[attr(dense = "i32")]
     pub reqd_work_group_size: Option<Attr>,
     #[attr(int = "i32")]
     pub intel_reqd_sub_group_size: Option<Attr>,
-    #[attr(dialect = "llvm.uwtableKind")]
-    pub uwtable_kind: Option<Attr>,
+    pub uwtable_kind: Option<UWTableKind>,
     pub use_sample_profile: Option<Attr>,
     pub body: RegionId,
 }
@@ -115,14 +106,14 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
         if results.len() > 1 {
             return p.err("failed to construct function type: expected zero or one function result");
         }
-        let function_type = ctx.attr(AttrData::Type(llvm_func_type(ctx, &args.types, results.first().copied(), variadic)));
+        let function_type = ctx.attr(AttrData::Type(super::LlvmFunc { inputs: args.types.clone(), result: results.first().copied(), variadic }.ty(ctx)));
         let vscale_range = if p.eat_kw("vscale_range") {
             p.expect("(")?;
             let lo: i64 = p.number()?;
             p.expect(",")?;
             let hi: i64 = p.number()?;
             p.expect(")")?;
-            Some(dialect_attr(p.ctx(), "llvm.vscale_range", &alloc::format!("minRange = {lo} : i32, maxRange = {hi} : i32")))
+            Some(VScaleRange { minRange: Body::int_attr(p.ctx(), lo, Ty::I32), maxRange: Body::int_attr(p.ctx(), hi, Ty::I32) })
         } else {
             None
         };
@@ -161,8 +152,8 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
 impl IRPrint for LLVMFuncOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
-        if let Some(w) = self.linkage.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.linkage")).filter(|w| *w != "external") {
-            out.push_str(w);
+        if let Some(w) = self.linkage.filter(|l| *l != Linkage::External) {
+            out.push_str(w.word());
             out.push(' ');
         }
         for w in [self.visibility_.unwrap_or(Visibility::Default).word(), self.unnamed_addr.unwrap_or(UnnamedAddr::None).word()] {
@@ -171,17 +162,17 @@ impl IRPrint for LLVMFuncOp {
                 out.push(' ');
             }
         }
-        if let Some(w) = self.c_conv.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.cconv")).filter(|w| *w != "ccc") {
-            out.push_str(w);
+        if let Some(w) = self.c_conv.filter(|c| *c != CConv::ccc) {
+            out.push_str(w.word());
             out.push(' ');
         }
         let name = Body::str(ctx, self.sym_name).map_or_else(|| Printer::attr_text(ctx, self.sym_name), String::from);
         out.push_str(&Printer::symbol_text(&name));
         let ty = match ctx.attr_data(self.function_type) {
-            AttrData::Type(t) => llvm_func_parts(ctx, *t),
+            AttrData::Type(t) => super::LlvmFunc::of(*t, ctx),
             _ => None,
         };
-        let (inputs, result, variadic) = ty.unwrap_or_default();
+        let (inputs, result, variadic) = ty.map(|f| (f.inputs, f.result, f.variadic)).unwrap_or_default();
         let entry = ssa.region(self.body).blocks().first().copied();
         let mut args = Args::print(p, ssa, entry, &inputs, &self.arg_attrs);
         if variadic {
@@ -190,7 +181,7 @@ impl IRPrint for LLVMFuncOp {
         }
         out.push_str(&args);
         out.push_str(&Args::print_results(ctx, result.as_slice(), &self.res_attrs));
-        if let Some(r) = self.vscale_range.and_then(|a| vscale_bounds(ctx, a)) {
+        if let Some(r) = self.vscale_range.and_then(|r| Some((ctx.attr_data(r.minRange).as_i64()?, ctx.attr_data(r.maxRange).as_i64()?))) {
             out.push_str(&alloc::format!(" vscale_range({}, {})", r.0, r.1));
         }
         if let Some(c) = &self.comdat {
@@ -203,22 +194,6 @@ impl IRPrint for LLVMFuncOp {
         }
         out
     }
-}
-
-/// `#llvm.vscale_range<minRange = a : i32, maxRange = b : i32>` 的 `(a, b)`
-fn vscale_bounds(ctx: &Context, a: Attr) -> Option<(i64, i64)> {
-    let body = LlvmTy::dialect_word(ctx, a, "llvm.vscale_range")?;
-    let num = |key: &str| -> Option<i64> {
-        let rest = &body[body.find(key)? + key.len()..];
-        let rest = rest.trim_start().strip_prefix('=')?.trim_start();
-        let end = rest.find(|c: char| !c.is_ascii_digit() && c != '-').unwrap_or(rest.len());
-        rest[..end].parse().ok()
-    };
-    Some((num("minRange")?, num("maxRange")?))
-}
-
-fn linkage_word(ctx: &Context, a: Option<Attr>) -> crate::Linkage {
-    a.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.linkage")).and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
 }
 
 /// 符号：链接属性取 `linkage` 字段（缺省 `external`）
@@ -234,8 +209,8 @@ impl crate::Symbol for LLVMFuncOp {
     }
 
     #[inline]
-    fn linkage(&self, ctx: &mlircontext::Context) -> crate::Linkage {
-        linkage_word(ctx, self.linkage)
+    fn linkage(&self, _: &mlircontext::Context) -> crate::Linkage {
+        self.linkage.unwrap_or(Linkage::External)
     }
 
     fn name_at(ssa: &mlircontext::StaticSingleAssignment<'_>, op: mlircontext::OpId) -> Option<String> {
@@ -243,6 +218,7 @@ impl crate::Symbol for LLVMFuncOp {
     }
 
     fn linkage_at(ssa: &mlircontext::StaticSingleAssignment<'_>, op: mlircontext::OpId) -> Option<crate::Linkage> {
-        ssa.op(op).is::<Self>().then(|| linkage_word(ssa.ctx(), Self::linkage_of(ssa, op)))
+        let o = ssa.op(op);
+        o.is::<Self>().then(|| o.data().prop(ssa.ctx(), "linkage").and_then(|a| <Linkage as mlircontext::AttrTrait>::of(a, ssa.ctx())).unwrap_or(Linkage::External))
     }
 }

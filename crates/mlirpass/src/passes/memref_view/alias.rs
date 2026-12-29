@@ -4,7 +4,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, MemRefType, OpId, ShapedType, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, memref};
 
 use crate::Rewriter;
@@ -26,7 +27,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
     }
 
     /// 别名 op 的源与折过去的下标；`memref` 不是 subview / expand_shape / collapse_shape 时没有
-    pub(crate) fn resolve(&mut self, memref: ValueId, map: &Attribute<'_>, indices: &[ValueId]) -> Option<(ValueId, Vec<ValueId>)> {
+    pub(crate) fn resolve(&mut self, memref: ValueId, map: Attr, indices: &[ValueId]) -> Option<(ValueId, Vec<ValueId>)> {
         let ssa = self.b.rw().ssa();
         let d = ssa.value(memref).defining_op()?;
         let op = ssa.op(d);
@@ -46,7 +47,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
     }
 
     /// 上游 `expandToUnderlyingIndices`：把映射的每个结果算成一个下标值
-    fn expand_indices(&mut self, map: &Attribute<'_>, indices: &[ValueId]) -> Option<Vec<ValueId>> {
+    fn expand_indices(&mut self, map: Attr, indices: &[ValueId]) -> Option<Vec<ValueId>> {
         let map = AffineMap::try_from(map).ok()?;
         let ofrs: Vec<Ofr> = indices.iter().map(|&v| Ofr::V(v)).collect();
         let mut out = Vec::with_capacity(map.results.len());
@@ -73,7 +74,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
         Some(out)
     }
 
-    fn create(&mut self, t: &impl mlircontext::Op<'a>) -> OpId {
+    fn create(&mut self, t: &impl mlircontext::Op) -> OpId {
         let before = self.b.before();
         self.b.rw().create(t, before)
     }
@@ -104,7 +105,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
         let (meta, rank) = StridedMetadata::op(self.b.rw().ssa(), x.src, src_ty)?;
         let m = self.create(&meta);
         // 上游 `getConstifiedMixedSizes`：静态维取常量
-        let shape: Vec<Dim> = MemRefType::try_from(src_ty).ok()?.shape()?.to_vec();
+        let shape: Vec<Dim> = Shaped::memref(src_ty).ok()?.shape()?.to_vec();
         let sizes: Vec<Ofr> = (0..rank).map(|i| if let Dim::Static(n) = shape[i] { Ofr::C(n) } else { Ofr::V(self.b.rw().ssa().op(m).result(2 + i)) }).collect();
         let groups = Reassociation::parse(&x.reassociation)?;
         let mut out = Vec::new();

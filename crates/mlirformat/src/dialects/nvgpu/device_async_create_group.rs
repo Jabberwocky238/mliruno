@@ -10,6 +10,6 @@ pub struct DeviceAsyncCreateGroupOp {
     #[name = "inputTokens"]
     pub input_tokens: Vec<ValueId>,
     #[name = "asyncToken"]
-    #[dtype(is = "!nvgpu.device.async.token")]
+    #[dtype(is = DeviceAsyncTokenType)]
     pub async_token: Ty,
 }

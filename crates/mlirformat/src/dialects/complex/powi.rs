@@ -1,6 +1,5 @@
+use crate::dialects::arith::FastMathFlags;
 use super::*;
-
-use mlircontext::Attr;
 
 #[mlir::op(
     "complex.powi",
@@ -10,7 +9,6 @@ use mlircontext::Attr;
 pub struct PowiOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(dialect = "arith.fastmath")]
-    pub fastmath: Option<Attr>,
+    pub fastmath: Option<FastMathFlags>,
     pub result: Ty,
 }

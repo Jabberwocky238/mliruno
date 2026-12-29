@@ -12,10 +12,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{FunctionType, IntoStatic, OpId, Traits, Type, ValueId};
+use mlircontext::{TypeData, OpId, Traits, Ty, ValueId};
 use mlirformat::dialects::{func, shard};
 use mlircontext::BlockId;
-use mlirformat::{Mapping, SsaCfg};
+use mlircontext::{Mapping, StaticSingleAssignment};
 
 use crate::behaviors::{CombineTable, PartitionTable, Partitioner, Sharding};
 use crate::{Pass, PassCx, PassError};
@@ -56,23 +56,23 @@ fn fail(op: OpId, msg: String) -> PassError {
 }
 
 /// 秩大于 0 的有秩张量
-fn ranked_nonzero(ty: &Type<'_>) -> bool {
-    matches!(ty, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor && s.dims().is_some_and(|d| !d.is_empty()))
+fn ranked_nonzero(ty: Ty) -> bool {
+    matches!(ty, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor && s.dims().is_some_and(|d| !d.is_empty()))
 }
 
 /// 有秩张量（秩可为 0）
-fn ranked(ty: &Type<'_>) -> bool {
-    matches!(ty, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor && s.shape.is_some())
+fn ranked(ty: Ty) -> bool {
+    matches!(ty, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor && s.shape.is_some())
 }
 
 /// 值 `v` 由 `shard.shard` 定义时的那个 op
-fn shard_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, shard::ShardOp)> {
+fn shard_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(OpId, shard::ShardOp)> {
     let d = ssa.value(v).defining_op()?;
     Some((d, ssa.op(d).get::<shard::ShardOp>()?))
 }
 
 /// 上游 `checkFullyAnnotated(Block &)`：用到的张量块参数恰一处使用，且是 `shard.shard`
-fn check_block(ssa: &SsaCfg<'_>, b: BlockId, index: usize, func: OpId) -> Result<(), PassError> {
+fn check_block(ssa: &StaticSingleAssignment<'_>, b: BlockId, index: usize, func: OpId) -> Result<(), PassError> {
     for (n, &a) in ssa.block(b).args().iter().enumerate() {
         let uses = ssa.value(a).uses();
         if !ranked_nonzero(ssa.value(a).ty()) || uses.is_empty() {
@@ -89,7 +89,7 @@ fn check_block(ssa: &SsaCfg<'_>, b: BlockId, index: usize, func: OpId) -> Result
 }
 
 /// 上游 `checkFullyAnnotated(Operation *)`
-fn check_op(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), PassError> {
+fn check_op(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
     if cx.ctx().has_trait(ssa.op(op).data(), Traits::CONSTANT_LIKE) {
         return Ok(());
     }
@@ -120,7 +120,7 @@ fn check_op(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), PassError>
 }
 
 /// 上游 `getOperandShardings`：秩大于 0 的有秩张量操作数取定义它的 `shard.shard` 的分片
-fn operand_shardings(ssa: &SsaCfg<'_>, op: OpId) -> Vec<Sharding> {
+fn operand_shardings(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Sharding> {
     ssa.op(op)
         .operands()
         .iter()
@@ -135,7 +135,7 @@ fn operand_shardings(ssa: &SsaCfg<'_>, op: OpId) -> Vec<Sharding> {
 
 /// 上游 `getResultShardings`：恰一处使用、使用者是 `shard.shard` 时取它的分片；
 /// 0 维张量没有标注时取操作数里 `shard.sharding` 的网格
-fn result_shardings(ssa: &SsaCfg<'_>, op: OpId) -> Vec<Sharding> {
+fn result_shardings(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Sharding> {
     ssa.op(op)
         .results()
         .iter()
@@ -183,7 +183,7 @@ fn partition_op(cx: PassCx<'_>, table: &PartitionTable, p: &mut Partitioner<'_, 
             Some((_, src)) => {
                 let from = Sharding::of(ssa, src.sharding).unwrap_or_default();
                 let to = Sharding::of(ssa, s.sharding).unwrap_or_default();
-                let unsharded = cx.ctx().interners().legacy_type(ssa.value(src.src).ty_id());
+                let unsharded = cx.ctx().interners().legacy_type(ssa.value(src.src).ty());
                 let sharded = p.mapped(s.src);
                 p.reshard(sharded, unsharded, &from, &to).map_err(|m| fail(op, m))?
             }
@@ -223,7 +223,7 @@ impl Pass for ShardPartition {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(mut f) = ssa.op(op).get::<func::FuncOp>() else { return Ok(()) };
         let module = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<mlirformat::dialects::builtin::ModuleOp>());
         let all = ssa.region(f.body).blocks().to_vec();
@@ -253,7 +253,7 @@ impl Pass for ShardPartition {
             }
             let nb = ssa.region_mut(f.body).add_block();
             for (&a, ty) in args.iter().zip(tys) {
-                let h_ty = ssa.interners().legacy_ty(&ty);
+                let h_ty = ssa.cfg().interners().legacy_ty(&ty);
                 let na = ssa.block_mut(nb).add_arg(h_ty, None);
                 map.map_value(a, na);
             }
@@ -270,7 +270,7 @@ impl Pass for ShardPartition {
         if let (Some(r), Some(&entry)) = (ret, body.first()) {
             let inputs = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
             let results = ssa.op(r).operands().iter().map(|&v| ssa.value(v).ty().clone().into_static()).collect();
-            f.function_type = Type::Function(Box::new(FunctionType { inputs, results }));
+            f.function_type = TypeData::Function(Box::new(FunctionType { inputs, results }));
             ssa.op_mut(op).update(&f).map_err(|e| fail(op, format!("{e:?}")))?;
         }
         Ok(())

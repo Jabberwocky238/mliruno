@@ -1,6 +1,5 @@
+use crate::dialects::arm::TileSliceLayout;
 use super::*;
-
-use mlircontext::Attr;
 
 /// `arm.sme.tile_load`（上游 `arm_sme.tile_load`）：从内存读整个瓦片（可带填充值与掩码）
 #[mlir::op(
@@ -16,7 +15,7 @@ pub struct SmeTileLoadOp {
     pub padding: Option<ValueId>,
     #[dtype(i1 = result)]
     pub mask: Option<ValueId>,
-    #[attr(dialect = "arm.sme.layout", default = "<horizontal>")]
-    pub layout: Option<Attr>,
+    #[attr(default = "horizontal")]
+    pub layout: Option<TileSliceLayout>,
     pub result: Ty,
 }

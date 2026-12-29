@@ -14,9 +14,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, IntoStatic, OpId, ShapedKind, Ty, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, memref, ub, vector, x86};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::behaviors::{strides_and_offset, ViewTypes};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -47,16 +48,16 @@ impl Pass for VectorToAmx {
         "convert-vector-to-amx"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
 
 /// 整数 / 浮点元素的位宽
-fn elem_bits(t: &Type<'_>) -> Option<i64> {
+fn elem_bits(t: Ty) -> Option<i64> {
     match t {
-        Type::Integer { width, .. } => Some(i64::from(*width)),
-        Type::Float(k) => Some(match k {
+        TypeData::Integer { width, .. } => Some(i64::from(*width)),
+        TypeData::Float(k) => Some(match k {
             FloatKind::F16 | FloatKind::BF16 => 16,
             FloatKind::F32 => 32,
             FloatKind::F64 => 64,
@@ -67,7 +68,7 @@ fn elem_bits(t: &Type<'_>) -> Option<i64> {
 }
 
 /// 形状放得进 AMX 瓦片（MLIR `verifyAmxShape`）
-fn amx_shape(t: &Type<'_>) -> bool {
+fn amx_shape(t: Ty) -> bool {
     let (Some(shape), Some(bits)) = (t.static_shape(), elem_bits(t.element_type())) else { return false };
     if shape.len() != 2 && shape.len() != 3 {
         return false;
@@ -92,27 +93,27 @@ fn dim_at(m: &AffineMap, i: usize) -> Option<u32> {
 }
 
 /// `vector.contract` 是 VNNI 打包的 AMX 乘法（MLIR `validateOperands` + `isAmxVnniLayout`）
-fn amx_contract(ssa: &SsaCfg<'_>, c: &vector::ContractionOp) -> bool {
+fn amx_contract(ssa: &StaticSingleAssignment<'_>, c: &vector::ContractionOp) -> bool {
     if c.kind.as_ref().is_some_and(|k| k.enum_word() != Some("add")) {
         return false;
     }
     let (lt, rt, at) = (ssa.value(c.lhs).ty(), ssa.value(c.rhs).ty(), ssa.value(c.acc).ty());
-    if VectorType::try_from(at).is_err() {
+    if Shaped::vector(at).is_err() {
         return false;
     }
     let (le, re, ae) = (lt.element_type(), rt.element_type(), at.element_type());
-    let i = |t: &Type<'_>, w: u32| matches!(t, Type::Integer { width, .. } if *width == w);
-    let f = |t: &Type<'_>, k: FloatKind| *t == Type::Float(k);
+    let i = |t: Ty, w: u32| matches!(t, TypeData::Integer { width, .. } if *width == w);
+    let f = |t: Ty, k: FloatKind| *t == TypeData::Float(k);
     let types = (i(ae, 32) && i(le, 8) && i(re, 8)) || (f(ae, FloatKind::F32) && ((f(le, FloatKind::F16) && f(re, FloatKind::F16)) || (f(le, FloatKind::BF16) && f(re, FloatKind::BF16))));
     let ranks = at.static_shape().is_some_and(|s| s.len() == 2) && lt.static_shape().is_some_and(|s| s.len() == 3) && rt.static_shape().is_some_and(|s| s.len() == 3);
     if !types || !ranks || !amx_shape(lt) || !amx_shape(rt) || !amx_shape(at) {
         return false;
     }
-    let Attribute::Array(ms) = &c.indexing_maps else { return false };
+    let AttrData::Array(ms) = &c.indexing_maps else { return false };
     let maps: Option<Vec<AffineMap>> = ms.iter().map(|m| AffineMap::try_from(m).ok()).collect();
     let Some(maps) = maps else { return false };
     let [a, b, acc] = &maps[..] else { return false };
-    let Attribute::Array(its) = &c.iterator_types else { return false };
+    let AttrData::Array(its) = &c.iterator_types else { return false };
     let reduction: Vec<bool> = its.iter().map(|t| t.enum_word() == Some("reduction")).collect();
     if a.dims != 4 || a.results.len() != 3 || b.results.len() != 3 || reduction.len() != 4 || reduction.iter().filter(|&&r| r).count() != 2 {
         return false;
@@ -124,22 +125,22 @@ fn amx_contract(ssa: &SsaCfg<'_>, c: &vector::ContractionOp) -> bool {
 }
 
 /// 维分组属性（整数不带类型）
-fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
+fn groups_attr(gs: &[Vec<usize>]) -> Attr {
     let int = |i: usize| Attribute::bare_int(i as i64);
-    Attribute::Array(gs.iter().map(|g| Attribute::Array(g.iter().map(|&i| int(i)).collect())).collect())
+    AttrData::Array(gs.iter().map(|g| AttrData::Array(g.iter().map(|&i| int(i)).collect())).collect())
 }
 
 /// 恒等布局的静态 memref
-fn memref_type(shape: &[i64], elem: Type<'static>) -> Type<'static> {
+fn memref_type(shape: &[i64], elem: Ty) -> Ty {
     let mut t = Type::tensor(shape, elem);
-    if let Type::Shaped(s) = &mut t {
+    if let TypeData::Shaped(s) = &mut t {
         s.kind = ShapedKind::MemRef;
     }
     t
 }
 
 /// `!x86.amx.tile<行x列x元素>`
-fn tile_type(rows: i64, cols: i64, elem: &Type<'_>) -> Type<'static> {
+fn tile_type(rows: i64, cols: i64, elem: Ty) -> Ty {
     mlirformat::Cursor::fixed_type(&alloc::format!("!x86.amx.tile<{rows}x{cols}x{elem}>"))
 }
 
@@ -151,11 +152,11 @@ struct Emit<'r, 's, 'a> {
 
 impl Emit<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() };
+        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() };
         self.rw.create_value(&c, self.before)
     }
 
-    fn ty(&self, v: ValueId) -> Type<'static> {
+    fn ty(&self, v: ValueId) -> Ty {
         self.rw.ssa().value(v).ty().clone().into_static()
     }
 
@@ -166,7 +167,7 @@ impl Emit<'_, '_, '_> {
         let mut gs: Vec<Vec<usize>> = (0..rank - 2).map(|i| vec![i]).collect();
         gs.push(vec![rank - 2, rank - 1]);
         let result = ViewTypes::collapsed(&ty, &gs)?;
-        Some(self.rw.create_value(&memref::CollapseShapeOp { src: m, reassociation: groups_attr(&gs), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.before))
+        Some(self.rw.create_value(&memref::CollapseShapeOp { src: m, reassociation: groups_attr(&gs), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.before))
     }
 
     /// 从 `base[indices]` 取出 `vshape` 的子视图（前面补 1 维到 memref 的秩），打包的再并最后两维
@@ -186,7 +187,7 @@ impl Emit<'_, '_, '_> {
             static_offsets: Attribute::dense_i64(&offs),
             static_sizes: Attribute::dense_i64(&sizes),
             static_strides: Attribute::dense_i64(&ones),
-            result: self.rw.ssa().interners().legacy_ty(&result),
+            result: self.rw.ssa().cfg().interners().legacy_ty(&result),
             ..Default::default()
         };
         let v = self.rw.create_value(&sub, self.before);
@@ -194,22 +195,22 @@ impl Emit<'_, '_, '_> {
     }
 }
 
-fn attr_i64(a: &Attribute<'_>) -> Option<i64> {
+fn attr_i64(a: Attr) -> Option<i64> {
     match a {
-        a @ Attribute::Int { .. } => a.as_i64(),
+        a @ AttrData::Int { .. } => a.as_i64(),
         _ => None,
     }
 }
 
 /// 界内、次恒等、不带掩码的 transfer 能直接对应瓦片存取（MLIR `loadStoreFromTransfer` 的检查）
-fn transfer_ok(ssa: &SsaCfg<'_>, base: ValueId, map: &Attribute<'_>, in_bounds: &Attribute<'_>, mask: &[ValueId], vshape: &[i64], packed: bool) -> bool {
+fn transfer_ok(ssa: &StaticSingleAssignment<'_>, base: ValueId, map: Attr, in_bounds: Attr, mask: &[ValueId], vshape: &[i64], packed: bool) -> bool {
     if !mask.is_empty() {
         return false;
     }
     let Ok(m) = AffineMap::try_from(map) else { return false };
     let (n, k) = (m.dims as usize, m.results.len());
     let minor = k <= n && m.results.iter().enumerate().all(|(i, e)| matches!(e, AffineExpr::Dim(d) if *d as usize == n - k + i));
-    let inb = matches!(in_bounds, Attribute::Array(xs) if xs.iter().all(|x| matches!(x, Attribute::Bool(true))));
+    let inb = matches!(in_bounds, AttrData::Array(xs) if xs.iter().all(|x| matches!(x, AttrData::Bool(true))));
     if !minor || !inb {
         return false;
     }
@@ -258,11 +259,11 @@ fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
         if let Some(src) = at.view(r.base, &r.indices, &shape, packed) {
             let rank = at.ty(src).shape()?.len();
             let z = at.index(0);
-            return Some(at.rw.create_value(&x86::TileLoadOp { base: src, indices: vec![z; rank], res: at.rw.ssa().interners().legacy_ty(&tile), ..Default::default() }, rop));
+            return Some(at.rw.create_value(&x86::TileLoadOp { base: src, indices: vec![z; rank], res: at.rw.ssa().cfg().interners().legacy_ty(&tile), ..Default::default() }, rop));
         }
     }
     let buf_ty = memref_type(&shape, elem);
-    let buf_ty = e.rw.ssa().interners().legacy_ty(&buf_ty);
+    let buf_ty = e.rw.ssa().cfg().interners().legacy_ty(&buf_ty);
     let buf = e.rw.create_value(&memref::AllocaOp { memref: buf_ty, ..Default::default() }, e.before);
     let z = e.index(0);
     let id = AffineMap { dims: shape.len() as u32, syms: 0, results: (0..shape.len() as u32).map(AffineExpr::Dim).collect() };
@@ -271,12 +272,12 @@ fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
         base: buf,
         indices: vec![z; shape.len()],
         permutation_map: Attribute::from(&id),
-        in_bounds: Attribute::Array(vec![Attribute::Bool(true); shape.len()]),
+        in_bounds: AttrData::Array(vec![AttrData::Bool(true); shape.len()]),
         ..Default::default()
     };
     e.rw.create(&w, e.before);
     let buf = if packed { e.collapse_last(buf)? } else { buf };
-    Some(e.rw.create_value(&x86::TileLoadOp { base: buf, indices: vec![z, z], res: e.rw.ssa().interners().legacy_ty(&tile), ..Default::default() }, e.before))
+    Some(e.rw.create_value(&x86::TileLoadOp { base: buf, indices: vec![z, z], res: e.rw.ssa().cfg().interners().legacy_ty(&tile), ..Default::default() }, e.before))
 }
 
 /// VNNI 的 `vector.contract` → AMX 瓦片乘（MLIR `ContractionToAMX`）
@@ -291,9 +292,9 @@ impl<'a> Rule<'a> for ContractionToAmx {
         }
         let mut e = Emit { rw, before: op };
         let (Some(lhs), Some(rhs), Some(acc)) = (load_tile(&mut e, c.lhs), load_tile(&mut e, c.rhs), load_tile(&mut e, c.acc)) else { return false };
-        let res = e.rw.ssa().interners().legacy_ty(&e.ty(acc));
-        let res_ty = e.rw.ssa().interners().legacy_type(c.result).clone();
-        let float = matches!(res_ty.element_type(), Type::Float(_));
+        let res = e.rw.ssa().cfg().interners().legacy_ty(&e.ty(acc));
+        let res_ty = e.rw.ssa().cfg().interners().legacy_type(c.result).clone();
+        let float = matches!(res_ty.element_type(), TypeData::Float(_));
         let mul = if float {
             e.rw.create_value(&x86::TileMulFOp { lhs, rhs, acc, res, ..Default::default() }, op)
         } else {
@@ -323,11 +324,11 @@ impl<'a> Rule<'a> for ContractionToAmx {
         }
         // 存进新缓冲再读出来（MLIR `storeTile`）
         let elem = res_ty.element_type().clone().into_static();
-        let h1 = e.rw.ssa().interners().legacy_ty(&memref_type(&shape, elem.clone()));
+        let h1 = e.rw.ssa().cfg().interners().legacy_ty(&memref_type(&shape, elem.clone()));
         let buf = e.rw.create_value(&memref::AllocaOp { memref: h1, ..Default::default() }, op);
         let z = e.index(0);
         e.rw.create(&x86::TileStoreOp { base: buf, indices: vec![z, z], val: mul, ..Default::default() }, op);
-        let h1 = e.rw.ssa().interners().legacy_ty(&elem);
+        let h1 = e.rw.ssa().cfg().interners().legacy_ty(&elem);
         let pad = e.rw.create_value(&ub::PoisonOp { result: h1, ..Default::default() }, op);
         let id = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0), AffineExpr::Dim(1)] };
         let r = vector::TransferReadOp {
@@ -335,7 +336,7 @@ impl<'a> Rule<'a> for ContractionToAmx {
             indices: vec![z, z],
             padding: pad,
             permutation_map: Attribute::from(&id),
-            in_bounds: Attribute::Array(vec![Attribute::Bool(true); 2]),
+            in_bounds: AttrData::Array(vec![AttrData::Bool(true); 2]),
             vector: c.result.clone(),
             ..Default::default()
         };

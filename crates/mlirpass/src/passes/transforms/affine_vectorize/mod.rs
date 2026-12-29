@@ -28,7 +28,7 @@ use alloc::vec::Vec;
 
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -69,7 +69,7 @@ impl Pass for AffineVectorize {
         "affine-super-vectorize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !self.fastest.is_empty() && self.fastest.len() != self.sizes.len() {
             return Err(PassError::new(self.name(), "Fastest varying pattern specified with different size than the vector size."));
         }
@@ -91,7 +91,7 @@ impl Pass for AffineVectorize {
 }
 
 impl AffineVectorize {
-    fn vectorize_func(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId) {
+    fn vectorize_func(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId) {
         let an = AffineLoops { cx, ssa, combine: self.behaviors.combine() };
         let mut parallel = BTreeSet::new();
         let mut reductions: BTreeMap<OpId, Vec<Reduction>> = BTreeMap::new();

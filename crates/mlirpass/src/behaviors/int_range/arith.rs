@@ -3,8 +3,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, OpId};
+use mlirformat::{ApInt, Const};
+use StaticSingleAssignment;
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 
 use super::infer::CmpPred;
@@ -60,14 +61,14 @@ impl From<CmpIPredicate> for CmpPred {
 
 /// 常量：标量取它的值，整数 dense 取各元素的并
 impl<'a> InferIntRange<'a> for arith::Constant {
-    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        let w = ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.result));
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        let w = ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.result));
         if w == 0 {
             return vec![None];
         }
         let r = match &self.value {
-            Attribute::Bool(b) => Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(*b)))),
-            Attribute::Int { .. } => self.value.int_at(&mlircontext::Type::int(w)).map(ConstantIntRanges::constant),
+            AttrData::Bool(b) => Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(*b)))),
+            AttrData::Int { .. } => self.value.int_at(&Type::int(w)).map(ConstantIntRanges::constant),
             a => Const::elements_attr(a).and_then(|c| {
                 let n = if c.is_splat() { 1 } else { c.values.len() };
                 let mut out: Option<ConstantIntRanges> = None;
@@ -83,20 +84,20 @@ impl<'a> InferIntRange<'a> for arith::Constant {
 }
 
 impl<'a> InferIntRange<'a> for arith::ExtUI {
-    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.ext_ui(ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out))))]
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| r.ext_ui(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out))))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::ExtSI {
-    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.ext_si(ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out))))]
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| r.ext_si(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out))))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::TruncI {
-    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.trunc(ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out))))]
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| r.trunc(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out))))]
     }
 }
 
@@ -111,31 +112,31 @@ fn cast(r: ConstantIntRanges, dest: u32, signed: bool) -> ConstantIntRanges {
 }
 
 impl<'a> InferIntRange<'a> for arith::IndexCast {
-    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out)), true))]
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out)), true))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::IndexCastUI {
-    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out)), false))]
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out)), false))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::CmpI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::of_truth(ConstantIntRanges::evaluate(self.predicate.into(), &a[0], &a[1])))]
     }
 
-    fn narrow(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Vec<Option<ConstantIntRanges>> {
+    fn narrow(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Vec<Option<ConstantIntRanges>> {
         narrow_cmp(self.predicate.into(), args, truth)
     }
 }
 
 /// 条件已知时取那一边；否则两边的并（有一边还不知道时取整个范围）
 impl<'a> InferIntRange<'a> for arith::Select {
-    fn infer(&self, ssa: &SsaCfg<'a>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         if let Some(c) = args[0].and_then(|r| r.constant_value()) {
             return vec![if c.is_zero() { args[2] } else { args[1] }];
         }
@@ -150,140 +151,140 @@ impl<'a> InferIntRange<'a> for arith::Select {
 }
 
 impl<'a> InferIntRange<'a> for arith::AddI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::add(&a, self.overflow_flags))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::SubI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::sub(&a, self.overflow_flags))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::MulI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::mul(&a, self.overflow_flags))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::DivUI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::div_u(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::DivSI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::div_s(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::CeilDivUI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::ceil_div_u(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::CeilDivSI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::ceil_div_s(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::FloorDivSI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::floor_div_s(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::RemUI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::rem_u(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::RemSI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::rem_s(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::AndI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::and(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::OrI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::or(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::XOrI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::xor(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::MaxSI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::max_s(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::MaxUI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::max_u(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::MinSI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::min_s(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::MinUI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::min_u(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::ShLI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::shl(&a, self.overflow_flags))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::ShRUI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::shr_u(&a))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::ShRSI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::shr_s(&a))]
     }

@@ -56,8 +56,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Table, Typed};
-use mlircontext::{BlockId, Context, Op, OperationState, OpId, RegionId, Ty, Type, ValueId};
-use mlirformat::{At, Dialects, Mapping, SsaCfg};
+use mlircontext::{BlockId, Context, Op, Operation, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
+use mlirformat::Dialects;
 
 use crate::Behaviors;
 
@@ -73,7 +74,7 @@ pub(crate) use vector::masking as vector_masking;
 /// 一条改写规则：根是 `Root` 类型的 op
 pub trait Rule<'a>: Send + Sync {
     /// 根 op
-    type Root: Op<'a>;
+    type Root: Op;
     /// 优先级：同一个根上大的先试（MLIR 的 benefit；DRR 规则是源模式里 op 的个数）
     const BENEFIT: u16 = 1;
 
@@ -83,7 +84,7 @@ pub trait Rule<'a>: Send + Sync {
     /// 便宜的预判，不转换出根结构体：为假时 [`Self::rewrite`] 一定匹配不上（规则自己最先查的条件，如被调者的名字）。
     /// 一个根上所有规则都答假时驱动不转换结构体（转换要复制 op 的全部属性：统筹采样 regex_lite release 里 CallOp 根
     /// 约 2.4%）。默认为真
-    fn may_match(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> bool {
+    fn may_match(&self, _ssa: &StaticSingleAssignment<'_>, _op: OpId) -> bool {
         true
     }
 }
@@ -102,7 +103,7 @@ pub(crate) enum Change {
 /// 规则改 IR 的唯一途径：包着 SSA，记下每一处改动
 
 pub struct Rewriter<'s, 'a> {
-    ssa: &'s mut SsaCfg<'a>,
+    ssa: &'s mut StaticSingleAssignment<'_>,
     ctx: &'s Context,
     dialects: &'s Dialects,
     behaviors: &'s Behaviors,
@@ -132,7 +133,7 @@ pub(crate) struct DomFacts {
     pub(crate) region: RegionId,
     pub(crate) index: mlircontext::IdMap<BlockId, usize>,
     blocks: Vec<BlockId>,
-    /// 算的时候 IR 的控制流版本（[`SsaCfg::cfg_version`]）：版本没变就照样对
+    /// 算的时候 IR 的控制流版本（[`StaticSingleAssignment::cfg_version`]）：版本没变就照样对
     version: u64,
     /// 按序号的后继 / 前驱，扁平存放：第 i 块的后继是 `succ_idx[succ_off[i]..succ_off[i + 1]]`（不在本 region 的后继不算；
     /// 可能有重复边），前驱同理（按前驱序号递增）。重算时原地清空再填，不为每块分配
@@ -178,7 +179,7 @@ impl DomFacts {
 
     /// 在自己的缓冲区上重算 region `r` 的支配关系（各 `Vec` 清空保容量，不整个丢掉重建）：块按 region 里的次序编号，
     /// 后继取各块终结符的后继。region 没有块时为假（此时内容作废，版本记成永不命中）
-    fn rebuild(&mut self, ssa: &SsaCfg<'_>, r: RegionId) -> bool {
+    fn rebuild(&mut self, ssa: &StaticSingleAssignment<'_>, r: RegionId) -> bool {
         let Self { region, index, blocks, version, succ_off, succ_idx, pred_off, pred_idx, fill, dom, loop_heads, .. } = self;
         *region = r;
         *version = u64::MAX;
@@ -240,7 +241,7 @@ impl DomFacts {
         }
         loop_heads.clear();
         loop_heads.resize_with(n, || core::cell::Cell::new(0));
-        *version = ssa.cfg_version();
+        *version = ssa.cfg().version();
         true
     }
 
@@ -262,7 +263,7 @@ impl DomFacts {
     /// 第 `i` 块是循环头：有回边进来，即某个前驱块被它支配（从入口出发、不经过它走不到）；自环、入口块有前驱也算。
     /// 不经过它从入口走得到的块超过 [`Self::LOOP_WALK`] 个时当作是（照原来遍历的截断，判断结果逐个相同）。
     /// 前驱按 op 的后继用处数（不只终结符），与原来的遍历一致
-    fn compute_loop_header(&self, ssa: &SsaCfg<'_>, bi: usize) -> bool {
+    fn compute_loop_header(&self, ssa: &StaticSingleAssignment<'_>, bi: usize) -> bool {
         let b = self.blocks[bi];
         let preds: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
         if preds.contains(&b) {
@@ -287,7 +288,7 @@ impl DomFacts {
     pub(crate) const LOOP_WALK: usize = 1024;
 
     /// `b` 是这个 region 的循环头（见 [`Self::compute_loop_header`]，第一次问到时算、记下）；不在这个 region 的块为 `None`
-    pub(crate) fn loop_header(&self, ssa: &SsaCfg<'_>, b: BlockId) -> Option<bool> {
+    pub(crate) fn loop_header(&self, ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Option<bool> {
         let &i = self.index.get(&b)?;
         let c = &self.loop_heads[i];
         if c.get() == 0 {
@@ -298,7 +299,7 @@ impl DomFacts {
 
     /// debug 构建核对：控制流（块与次序、各块终结符的后继）与算的时候一样
     #[cfg(debug_assertions)]
-    fn matches(&self, ssa: &SsaCfg<'_>) -> bool {
+    fn matches(&self, ssa: &StaticSingleAssignment<'_>) -> bool {
         let blocks = ssa.region(self.region).blocks();
         if blocks != self.blocks.as_slice() {
             return false;
@@ -329,7 +330,7 @@ impl DomFacts {
     }
 }
 
-/// 重写驱动持有的支配关系缓存：记下算的时候 IR 的控制流版本（[`SsaCfg::cfg_version`]），版本没变就照用，变了才重算。
+/// 重写驱动持有的支配关系缓存：记下算的时候 IR 的控制流版本（[`StaticSingleAssignment::cfg_version`]），版本没变就照用，变了才重算。
 /// 编译速度：多数改写不动控制流，命中只比一个整数（原来每次改 IR 都作废、下次查询逐块核对后继，O(块数)，
 /// regex_lite 的 canonicalize 里 DomMemo::get 累计 9.4%）
 #[derive(Debug, Default)]
@@ -352,15 +353,15 @@ impl Drop for DomMemo {
 
 impl DomMemo {
     /// region `r` 的支配关系：缓存的是这个 region 的、且 IR 的控制流版本没变就用，否则现算、存下
-    pub(crate) fn get(&self, ssa: &SsaCfg<'_>, r: RegionId) -> Option<core::cell::Ref<'_, DomFacts>> {
-        let hit = self.slot.borrow().as_ref().is_some_and(|f| f.region == r && f.version == ssa.cfg_version());
+    pub(crate) fn get(&self, ssa: &StaticSingleAssignment<'_>, r: RegionId) -> Option<core::cell::Ref<'_, DomFacts>> {
+        let hit = self.slot.borrow().as_ref().is_some_and(|f| f.region == r && f.version == ssa.cfg().version());
         #[cfg(debug_assertions)]
         {
             let [g, b, s] = self.stats.get();
             let switch = !hit && self.slot.borrow().as_ref().is_some_and(|f| f.region != r);
             self.stats.set([g + 1, b + u64::from(!hit), s + u64::from(switch)]);
         }
-        // 版本没变而控制流变了：有改控制流的入口漏了加版本（见 SsaCfg::cfg_version）
+        // 版本没变而控制流变了：有改控制流的入口漏了加版本（见 StaticSingleAssignment::cfg_version）
         #[cfg(debug_assertions)]
         if hit {
             assert!(self.slot.borrow().as_ref().is_some_and(|f| f.matches(ssa)), "控制流变了而 cfg_version 没变");
@@ -377,9 +378,9 @@ impl DomMemo {
 }
 
 impl<'s, 'a> Rewriter<'s, 'a> {
-    pub(crate) fn new(ssa: &'s mut SsaCfg<'a>, ctx: &'s Context, dialects: &'s Dialects, behaviors: &'s Behaviors) -> Self {
+    pub(crate) fn new(ssa: &'s mut StaticSingleAssignment<'_>, ctx: &'s Context, dialects: &'s Dialects, behaviors: &'s Behaviors) -> Self {
         // `ty_of` 拿 IR 里的句柄到 `ctx` 的表里取
-        assert!(ctx.interners().same(ssa.interners()), "IR 不是由这个 Context 建的");
+        assert!(ctx.interners().same(ssa.cfg().interners()), "IR 不是由这个 Context 建的");
         Self {
             ssa,
             ctx,
@@ -427,7 +428,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 读 IR
-    pub fn ssa(&self) -> &SsaCfg<'a> {
+    pub fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.ssa
     }
 
@@ -436,8 +437,8 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 值的类型的结构：经 `Context` 的驻留表借出，不占着 IR，改过 IR 之后照样能用。比较类型用句柄（`ty_id`）
-    pub fn ty_of(&self, v: ValueId) -> &'s Type<'static> {
-        self.ctx.interners().legacy_type(self.ssa.value(v).ty_id())
+    pub fn ty_of(&self, v: ValueId) -> Ty {
+        self.ctx.interners().legacy_type(self.ssa.value(v).ty())
     }
 
     /// 方言注册表（副作用等按 op 查的事实经它取）
@@ -451,31 +452,31 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 在 `before` 之前新建单结果 op `t`，返回它的结果
-    pub fn create_value<T: Op<'a>>(&mut self, t: &T, before: OpId) -> ValueId {
+    pub fn create_value<T: Op>(&mut self, t: &T, before: OpId) -> ValueId {
         let n = self.create(t, before);
         self.ssa.op(n).result(0)
     }
 
     /// 在 `root` 之前新建单结果 op `t`，用它的结果替换 `root`；总是返回 `true`（规则里可以直接 `return`）
-    pub fn replace_with<T: Op<'a>>(&mut self, root: OpId, t: &T) -> bool {
+    pub fn replace_with<T: Op>(&mut self, root: OpId, t: &T) -> bool {
         let v = self.create_value(t, root);
         self.replace(root, &[v]);
         true
     }
 
     /// 在 `before` 之前新建 op `t`，返回它
-    pub fn create<T: Op<'a>>(&mut self, t: &T, before: OpId) -> OpId {
+    pub fn create<T: Op>(&mut self, t: &T, before: OpId) -> OpId {
         self.create_at(t, At::Before(before))
     }
 
     /// 在 `at` 处新建 op `t`，返回它（op 的 region 是新建的空 region）
-    pub fn create_at<T: Op<'a>>(&mut self, t: &T, at: At) -> OpId {
+    pub fn create_at<T: Op>(&mut self, t: &T, at: At) -> OpId {
         // `concat` 的容量正好：名字转成定长的 `Str` 时不必再分配一次
-        self.create_state([T::DIALECT, ".", T::NAME].concat(), t.state(self.ssa.interners()), at)
+        self.create_state([T::DIALECT, ".", T::NAME].concat(), t.state(self.ssa.cfg().interners()), at)
     }
 
     /// 在 `at` 处按完整 op 名与状态新建 op（登记的 op 编号由名字查出）
-    pub(crate) fn create_state(&mut self, name: String, st: OperationState<'a>, at: At) -> OpId {
+    pub(crate) fn create_state(&mut self, name: String, st: Operation, at: At) -> OpId {
         let op = self.dialects.create_state(self.ssa, name, st, at);
         self.log.push(Change::Inserted(op));
         op
@@ -523,7 +524,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             map.map_block(b, nb);
             for a in self.ssa.block(b).args().to_vec() {
                 if map.value(a) == a {
-                    let ty = self.ssa.value(a).ty_id();
+                    let ty = self.ssa.value(a).ty();
                     let na = self.ssa.block_mut(nb).add_arg(ty, None);
                     map.map_value(a, na);
                 }
@@ -549,7 +550,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 把 op `t`（与 `op` 同名、分组不变）原地写回 `op`
-    pub fn update<T: Op<'a>>(&mut self, op: OpId, t: &T) -> bool {
+    pub fn update<T: Op>(&mut self, op: OpId, t: &T) -> bool {
         let ok = self.ssa.op_mut(op).update(t).is_ok();
         if ok {
             self.log.push(Change::Modified(op));
@@ -564,8 +565,8 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 给 `op` 加（或换掉同名的）可丢弃属性 `name`
-    pub(crate) fn set_attr(&mut self, op: OpId, name: &'static str, value: mlircontext::Attribute<'a>) {
-        self.ssa.op_mut(op).edit_attrs(|o, itn| o.set_attr(itn, mlircontext::NamedAttr { name: name.into(), value: Some(value) }));
+    pub(crate) fn set_attr(&mut self, op: OpId, name: &'static str, value: Attr) {
+        self.ssa.op_mut(op).edit_attrs(|o, itn| o.set_attr(itn, NamedAttr { name: name.into(), value: Some(value) }));
         self.log.push(Change::Modified(op));
     }
 
@@ -672,7 +673,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 把方言 `ns` 的一段汇编（可有标签与段内跳转）整段编成机器码：内联汇编对编译器是不透明的一段（同 LLVM 的集成汇编器），
     /// 段内的标签只在段内解析。返回（字节，段内先用后定义的寄存器的类型，段内写到的寄存器的类型），见 [`Dialects::parse_asm`]。
     /// 读不通、引用段外符号时报错；读进来的 op 编码后就删掉
-    pub fn assemble_asm(&mut self, ns: &str, src: &str) -> Result<(Vec<u8>, Vec<mlircontext::Type<'a>>, Vec<mlircontext::Type<'a>>), String> {
+    pub fn assemble_asm(&mut self, ns: &str, src: &str) -> Result<(Vec<u8>, Vec<Ty>, Vec<Ty>), String> {
         let r = self.ssa.create_region();
         let res = self.assemble_in(ns, src, r);
         let blocks = self.ssa.region(r).blocks().to_vec();
@@ -681,7 +682,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         res
     }
 
-    fn assemble_in(&mut self, ns: &str, src: &str, r: RegionId) -> Result<(Vec<u8>, Vec<mlircontext::Type<'a>>, Vec<mlircontext::Type<'a>>), String> {
+    fn assemble_in(&mut self, ns: &str, src: &str, r: RegionId) -> Result<(Vec<u8>, Vec<Ty>, Vec<Ty>), String> {
         self.dialects.parse_asm(ns, self.ctx, self.ssa, r, src).map_err(|e| String::from(e.message()))?;
         let (bytes, fixups) = self.dialects.print_mc(self.ctx, self.ssa, r, 0, 0).map_err(|e| String::from(e.message()))?.into_parts();
         if !fixups.is_empty() {
@@ -742,7 +743,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 删 `op`（`leaf`：它没有 region）时，其中的 op `x` 的操作数的定义 op 里，删后值最多还剩一个使用者的
     /// （它可能可以删掉，或有新的化简机会），按操作数的先后交给 `f`；定义在 `op` 之内的不算
-    pub(crate) fn revisit_after_erase(ssa: &SsaCfg<'_>, op: OpId, x: OpId, leaf: bool, mut f: impl FnMut(OpId)) {
+    pub(crate) fn revisit_after_erase(ssa: &StaticSingleAssignment<'_>, op: OpId, x: OpId, leaf: bool, mut f: impl FnMut(OpId)) {
         for &v in ssa.op(x).operands() {
             let Some(d) = ssa.value(v).defining_op() else { continue };
             if d == op || (!leaf && ssa.op(d).ancestors().any(|a| a == op)) {
@@ -765,7 +766,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 /// 根类型为 `T` 的一条规则（去掉生命周期参数后的样子，好放进同一张列表）
 trait RootRule<T>: Send + Sync {
     fn rewrite<'a>(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
-    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool;
+    fn may_match(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool;
     /// 规则的类型名（规则导出用）
     fn name(&self) -> &'static str;
 }
@@ -779,7 +780,7 @@ impl<T, R: for<'a> Rule<'a, Root = T>> RootRule<T> for R {
         Rule::rewrite(self, root, op, rw)
     }
 
-    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    fn may_match(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         Rule::may_match(self, ssa, op)
     }
 }
@@ -800,7 +801,7 @@ struct Rules<T: 'static> {
     defers: Vec<Box<Defer>>,
 }
 
-impl<T: for<'a> Op<'a> + 'static> RootRules for Rules<T> {
+impl<T: Op + 'static> RootRules for Rules<T> {
     fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 预判都答假的根不转换结构体；答假的规则不试（它的 rewrite 一定返回假、不改 IR，结果相同）
         if !self.list.iter().any(|(_, r)| r.may_match(rw.ssa(), op)) {
@@ -903,7 +904,7 @@ impl RuleTable {
     }
 
     /// 根类型为 `T` 的规则组（没有时建一个空的）
-    fn group<T: for<'a> Op<'a> + 'static>(&mut self) -> &mut Rules<T> {
+    fn group<T: Op + 'static>(&mut self) -> &mut Rules<T> {
         let groups = self.rules.list_mut(Typed::<T>::name());
         if groups.is_empty() {
             groups.push(Box::new(Rules::<T> { list: Vec::new(), defers: Vec::new() }));
@@ -916,13 +917,13 @@ impl RuleTable {
 
     /// 登记延后：`defer(op, rw)` 为真时根为 `T` 的 `op` 先不转换（哪条规则都不试），由吃掉它的规则（如 aarch64 掩码合并的
     /// 外层 `xor` 连同内层的 `and` / `xor` 一起选）删掉。没人删的，选指令收尾报"没能转换"
-    pub(crate) fn defer<T: for<'a> Op<'a> + 'static>(&mut self, defer: impl Fn(OpId, &mut Rewriter<'_, '_>) -> bool + Send + Sync + 'static) -> &mut Self {
+    pub(crate) fn defer<T: Op + 'static>(&mut self, defer: impl Fn(OpId, &mut Rewriter<'_, '_>) -> bool + Send + Sync + 'static) -> &mut Self {
         self.group::<T>().defers.push(Box::new(defer));
         self
     }
 
     /// 登记一条规则；同优先级的排在已登记的之后
-    pub fn add<T: for<'a> Op<'a> + 'static, R: for<'a> Rule<'a, Root = T> + 'static>(&mut self, rule: R) -> &mut Self {
+    pub fn add<T: Op + 'static, R: for<'a> Rule<'a, Root = T> + 'static>(&mut self, rule: R) -> &mut Self {
         let rules = self.group::<T>();
         let b = <R as Rule<'static>>::BENEFIT;
         let at = rules.list.iter().position(|h| h.0 < b).unwrap_or(rules.list.len());

@@ -6,7 +6,26 @@ use mlircontext::{Context, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-#[mlir::dialect("xegpu")]
+mod attrs;
+pub use attrs::{CachePolicy, FenceScope, MemorySpace};
+
+#[mlir::dialect(
+    "xegpu",
+    types(
+        MemDesc,
+        NbarrierType,
+        TensorDesc
+    ),
+    attrs(
+        BlockTensorDesc,
+        CachePolicy,
+        FenceScope,
+        LayoutAttr,
+        MemLayout,
+        MemorySpace,
+        SliceAttr
+    )
+)]
 pub struct XegpuDialect;
 
 impl XegpuDialect {
@@ -62,11 +81,13 @@ mod layout_attr;
 mod tensor_desc;
 mod mem_desc;
 
-use crate::traits::{AllocNbarrier, AtomicRmw, ConvertLayout, CreateMemDesc, CreateNdDesc, Dpas, DpasMx, LoadGather, LoadMatrix, LoadMatrixElem, LoadNd, PrefetchNd, StoreMatrix, StoreMatrixElem, StoreNd, StoreScatter, TensorDescType, XeGPU_GatherScatterBaseAddrType, XeGPU_Nbarrier, XeGPU_SlmMemRef, XegpuFence, XegpuPrefetch, XegpuTruncf};
+use crate::traits::{AllocNbarrier, AtomicRmw, ConvertLayout, CreateMemDesc, CreateNdDesc, Dpas, DpasMx, LoadGather, LoadMatrix, LoadMatrixElem, LoadNd, PrefetchNd, StoreMatrix, StoreMatrixElem, StoreNd, StoreScatter, TensorDescType, XeGPU_GatherScatterBaseAddrType, XeGPU_Nbarrier, XeGPU_SlmMemRef, XegpuPrefetch, XegpuTruncf};
 pub use alloc_nbarrier::AllocNbarrierOp;
-pub use layout_attr::{DistributeLayout, LayoutAttr};
-pub use tensor_desc::TensorDesc;
-pub use mem_desc::MemDesc;
+pub use layout_attr::{DistributeLayout, LayoutAttr, SliceAttr};
+pub use tensor_desc::{BlockTensorDesc, TensorDesc};
+pub use mem_desc::{MemDesc, MemLayout};
+mod types;
+pub use types::NbarrierType;
 pub use atomic_rmw::AtomicRMWOp;
 pub use convert_layout::ConvertLayoutOp;
 pub use create_mem_desc::CreateMemDescOp;

@@ -15,7 +15,7 @@ use core::fmt::Write as _;
 use std::io::Write as _;
 
 use mlircontext::{OpId, ValueId};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 /// 改写前往下展开的层数
 const SRC_DEPTH: u32 = 8;
@@ -53,7 +53,7 @@ fn quote(out: &mut String, s: &str) {
 }
 
 /// 值 `v` 的表达式写进 `out`。`stop` 为 `None` 时是改写前：叶子记进 `leaves`；为 `Some` 时是改写后：其中的值一律当叶子
-fn term(ssa: &SsaCfg<'_>, v: ValueId, depth: u32, stop: Option<&[ValueId]>, leaves: &mut Vec<ValueId>, out: &mut String) {
+fn term(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32, stop: Option<&[ValueId]>, leaves: &mut Vec<ValueId>, out: &mut String) {
     let val = ssa.value(v);
     // 能展开的定义：llvm 方言里没有 region / 后继的单结果 op
     let open = val.defining_op().filter(|&d| {
@@ -90,7 +90,7 @@ fn term(ssa: &SsaCfg<'_>, v: ValueId, depth: u32, stop: Option<&[ValueId]>, leav
     out.push_str(",\"ty\":");
     quote(out, &alloc::format!("{}", val.ty()));
     out.push_str(",\"props\":{");
-    for (i, (name, attr)) in o.data().prop_list(ssa.interners()).enumerate() {
+    for (i, (name, attr)) in o.data().prop_list(ssa.cfg().interners()).enumerate() {
         if i > 0 {
             out.push(',');
         }
@@ -109,7 +109,7 @@ fn term(ssa: &SsaCfg<'_>, v: ValueId, depth: u32, stop: Option<&[ValueId]>, leav
 }
 
 /// 改写前：记下根 `op` 的表达式。根不是单结果的不导出
-pub(crate) fn before(ssa: &SsaCfg<'_>, op: OpId) -> Option<Before> {
+pub(crate) fn before(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Before> {
     let &[result] = ssa.op(op).results() else { return None };
     let mut src = String::new();
     let mut leaves = Vec::new();
@@ -118,7 +118,7 @@ pub(crate) fn before(ssa: &SsaCfg<'_>, op: OpId) -> Option<Before> {
 }
 
 /// 改写后：`rule` 是生效的规则，`replaced` 是这次改写里"旧值的使用全部改成新值"的记录（先后次序），`alive`：根 op 还在
-pub(crate) fn after(mut file: &std::fs::File, ssa: &SsaCfg<'_>, b: Before, rule: &str, replaced: &[(ValueId, ValueId)], alive: bool) {
+pub(crate) fn after(mut file: &std::fs::File, ssa: &StaticSingleAssignment<'_>, b: Before, rule: &str, replaced: &[(ValueId, ValueId)], alive: bool) {
     let mut v = b.result;
     let mut moved = false;
     for &(old, new) in replaced {

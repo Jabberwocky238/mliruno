@@ -896,9 +896,9 @@ impl Gen<'_> {
                 }
             });
         }
-        // `#[dtype(stripped = "..")]`：省掉方言前缀的写法
+        // `#[dtype(stripped = T)]`：省掉方言前缀的写法
         let read = match &f.stripped {
-            Some(prefix) => quote!(p.ty_stripped(#prefix)),
+            Some(t) => quote!(p.ty_stripped::<#t>()),
             None => quote!(p.ty()),
         };
         Ok(match target.arity {
@@ -1216,7 +1216,7 @@ impl Gen<'_> {
                 let x = self.at(x);
                 one(quote!(#ctx.attr_data(#x).own_type().unwrap_or_default()))
             }
-            Infer::IsTy(t) => one(quote!(<#t as #root::TypeTrait>::ty(&#t, #ctx))),
+            Infer::IsTy(t) => one(quote!(<#t as #root::TypeTrait>::ty(&<#t as ::core::default::Default>::default(), #ctx))),
             Infer::Is(t) => one(quote!(#root::Cursor::fixed_type(#ctx, #t))),
             Infer::El(x) => {
                 let x = self.at(x);
@@ -1358,9 +1358,9 @@ impl Gen<'_> {
                 let f = self.field(n)?;
                 let ts = self.types_of(f)?;
                 match &f.stripped {
-                    Some(prefix) => quote! {
+                    Some(of) => quote! {
                         #lead
-                        out.push_str(&#ts.iter().map(|&t| #root::Printer::type_stripped(ssa.ctx(), t, #prefix)).collect::<::std::vec::Vec<_>>().join(", "));
+                        out.push_str(&#ts.iter().map(|&t| #root::Printer::type_stripped::<#of>(ssa.ctx(), t)).collect::<::std::vec::Vec<_>>().join(", "));
                     },
                     None => quote! {
                         #lead

@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::AffineInvariance;
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
@@ -32,7 +32,7 @@ impl AffineLoopInvariantCodeMotion {
     }
 
     /// 上游 `runOnAffineForOp`：要外提的 op（按原顺序）
-    fn hoistable(&self, cx: PassCx<'_>, ssa: &SsaCfg<'_>, lp: OpId, f: affine::ForOp) -> Vec<OpId> {
+    fn hoistable(&self, cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, lp: OpId, f: affine::ForOp) -> Vec<OpId> {
         let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
         let guaranteed = AffineForLoop::new(composer, f.clone()).static_trip_count().is_some_and(|n| n > 0);
         let mut inv = AffineInvariance::new(cx.ctx(), cx.dialects(), ssa, lp, f.region);
@@ -61,7 +61,7 @@ impl Pass for AffineLoopInvariantCodeMotion {
         "affine-loop-invariant-code-motion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 后序：内层循环先处理
         for lp in ssa.op(root).postorder() {
             let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { continue };

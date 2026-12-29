@@ -2,9 +2,9 @@
 //! 之后 `convert-func-to-llvm` 会为它们生成 `_mlir_ciface_<名字>` 包装函数。已有这个属性的不重复加。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{NamedAttr, OpId, Str};
+use mlircontext::{Attr, Sym, OpId};
 use mlirformat::dialects::func;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::Split;
 use crate::{Pass, PassCx, PassError};
@@ -27,10 +27,10 @@ impl Pass for RequestCWrappers {
         "llvm-request-c-wrappers"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: alloc::vec::Vec<OpId> = core::iter::once(op).chain(Split::ops_within(ssa, op, &[])).filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if !ssa.op(f).data().has_attr(ssa.interners(), EMIT_C_INTERFACE) {
+            if !ssa.op(f).data().has_attr(ssa.cfg().interners(), EMIT_C_INTERFACE) {
                 ssa.op_mut(f).edit_attrs(|o, itn| o.push_attr(itn, NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None }));
             }
         }

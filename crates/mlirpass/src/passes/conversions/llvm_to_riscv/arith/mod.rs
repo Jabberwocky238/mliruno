@@ -25,10 +25,10 @@ use crate::passes::RvXlen;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{FunctionType, IntoStatic, OpId, Type};
+use mlircontext::{TypeData, OpId, Ty};
 use mlirformat::dialects::{arith, func, index};
 use mlirformat::dialects::riscv;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::passes::conversions::instruction_select::{InstructionSelect, SelectTarget};
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
@@ -95,7 +95,7 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
     }
 
     /// 块参数按调用约定换成寄存器；帧对象（入口块里静态大小的 `memref.alloca`）先放好，见 [`memref::frame_objects`]
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         // 声明（没有函数体）
         if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
             return Ok(false);
@@ -107,7 +107,7 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
     }
 
     /// 常量最后
-    fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
+    fn round(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> u8 {
         let o = ssa.op(o);
         if o.is::<arith::Constant>() || o.is::<index::ConstantOp>() || o.is::<index::BoolConstantOp>() { 2 } else { 0 }
     }
@@ -121,7 +121,7 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
         removable(name)
     }
 
-    fn is_func(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    fn is_func(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         ssa.op(o).is::<func::FuncOp>()
     }
 
@@ -130,7 +130,7 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
     }
 
     /// 函数头：签名换成入口块参数的类型、常量池；整个模块一起做时没有函数体的声明删掉（调用按符号名），只跑在单个函数上时不删
-    fn header(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, single: bool) {
+    fn header(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, single: bool) {
         if !single && ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
             ssa.op_mut(f).erase();
             return;
@@ -151,11 +151,11 @@ fn is_source(name: &str) -> bool {
 }
 
 /// 函数头：签名换成入口块参数的类型、没有结果
-fn signature(ssa: &mut SsaCfg<'_>, f: OpId) {
+fn signature(ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
     let Some(&entry) = ssa.region(ssa.op(f).region(0)).blocks().first() else { return };
-    let inputs: Vec<Type<'static>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
+    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
     let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
-    fo.function_type = Type::Function(Box::new(FunctionType { inputs, results: Vec::new() }));
+    fo.function_type = TypeData::Function(Box::new(FunctionType { inputs, results: Vec::new() }));
     // 同一个 op 换属性，不会失败
     let _ = ssa.op_mut(f).update(&fo);
 }

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::TypeTrait;
+
 /// `llvm.landingpad cleanup? (catch %v : t)* (filter %v : !llvm.array<..>)* attr-dict : type`。
 /// 手写，照 MLIR `LandingpadOp::parse` / `print`：数组类型的子句打印成 `filter`，其余为 `catch`。
 #[mlir::op(
@@ -41,7 +43,7 @@ impl IRPrint for LandingpadOp {
         let mut out = String::from(if self.cleanup { " cleanup " } else { " " });
         for &v in &self.operand {
             let t = ssa.value(v).ty();
-            let filter = crate::Body::of_ty(ssa.ctx(), t, "llvm.array").is_some();
+            let filter = LlvmArray::of(t, ssa.ctx()).is_some();
             out.push_str(&alloc::format!("({} {} : {}) ", if filter { "filter" } else { "catch" }, p.value(v), Printer::type_text(ssa.ctx(), t)));
         }
         let dict = p.attr_dict(ssa.ctx(), &self.attrs, &[]);

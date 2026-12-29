@@ -10,9 +10,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Extended, OpId, Str};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Sym};
 use mlirformat::dialects::{arith, math};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -21,8 +21,8 @@ use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
 
 /// fastmath 属性的标志位
-fn flags(a: &Option<Attribute<'_>>) -> u8 {
-    let Some(Attribute::Extended { ext, .. }) = a else { return 0 };
+fn flags(a: &Option<Attr>) -> u8 {
+    let Some(AttrData::Extended { ext, .. }) = a else { return 0 };
     let Some(inner) = ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_suffix('>')) else { return 0 };
     inner.split(',').map(str::trim).fold(0, |acc, w| {
         acc | match w {
@@ -33,12 +33,12 @@ fn flags(a: &Option<Attribute<'_>>) -> u8 {
 }
 
 /// 标志位做成 `#arith.fastmath<..>`；没有标志为 `None`（缺省不写）
-fn fastmath(bits: u8) -> Option<Attribute<'static>> {
+fn fastmath(bits: u8) -> Option<Attr> {
     if bits == 0 {
         return None;
     }
     let body = if bits == 0x7f { String::from("<fast>") } else { alloc::format!("<{}>", FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect::<Vec<_>>().join(",")) };
-    Some(Attribute::Extended { ext: Box::new(Extended { name: Str::from("arith.fastmath"), body: Some(Str::from(body)), params: Vec::new() }), ty: None })
+    Some(AttrData::Extended { ext: Box::new(Extended { name: Str::from("arith.fastmath"), body: Some(Str::from(body)), params: Vec::new() }), ty: None })
 }
 
 const CONTRACT: u8 = 1 << 5;
@@ -63,7 +63,7 @@ impl Pass for MathUpliftToFma {
         "math-uplift-to-fma"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -113,7 +113,7 @@ impl Pass for MathSincosFusion {
         "math-sincos-fusion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

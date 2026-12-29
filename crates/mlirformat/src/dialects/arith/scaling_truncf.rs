@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "arith.scaling_truncf",
     format = "$in `,` $scale ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($in) `,` type($scale) `to` type($out)",
@@ -12,7 +10,6 @@ pub struct ScalingTruncF {
     pub input: ValueId,
     pub scale: ValueId,
     pub roundingmode: Option<RoundingMode>,
-    #[attr(dialect = "arith.fastmath")]
-    pub fastmath: Option<Attr>,
+    pub fastmath: Option<FastMathFlags>,
     pub out: Ty,
 }

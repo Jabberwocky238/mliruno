@@ -10,9 +10,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, RegionId, Traits, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, RegionId, Traits, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, SsaCfg, SymbolOp, Table};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::{SymbolOp, Table};
 
 use crate::passes::conversions::Build;
 
@@ -38,7 +39,7 @@ impl Pass for TailCallElim {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -47,7 +48,7 @@ impl Pass for TailCallElim {
         let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return Ok(()) };
         let symbols: Table<dyn SymbolOp> = Table::symbols();
         let Some(name) = symbols.symbol_name(ssa.op(op)) else { return Ok(()) };
-        if matches!(&f.function_type, Attribute::Type(t) if llvm::LlvmType::llvm_func_vararg(t) == Some(true)) {
+        if matches!(&f.function_type, AttrData::Type(t) if llvm::LlvmType::llvm_func_vararg(t) == Some(true)) {
             return Ok(());
         }
         eliminate(cx, ssa, f.body, &name);
@@ -66,7 +67,7 @@ enum Acc {
 }
 
 impl Acc {
-    fn of(ssa: &SsaCfg<'_>, o: OpId) -> Option<(Self, ValueId, ValueId)> {
+    fn of(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(Self, ValueId, ValueId)> {
         let op = ssa.op(o);
         if let Some(x) = op.get::<llvm::AddOp>() {
             Some((Self::Add, x.lhs, x.rhs))
@@ -93,13 +94,13 @@ impl Acc {
     }
 
     /// 在 `at` 处建 `lhs OP rhs`（不带溢出标志）
-    fn build(self, b: &mut Build<'_, '_>, lhs: ValueId, rhs: ValueId, ty: Type<'static>, at: At) -> ValueId {
+    fn build(self, b: &mut Build<'_, '_>, lhs: ValueId, rhs: ValueId, ty: Ty, at: At) -> ValueId {
         match self {
-            Self::Add => b.value(&llvm::AddOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
-            Self::Mul => b.value(&llvm::MulOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
-            Self::And => b.value(&llvm::AndOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
-            Self::Or => b.value(&llvm::OrOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
-            Self::Xor => b.value(&llvm::XOrOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::Add => b.value(&llvm::AddOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::Mul => b.value(&llvm::MulOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::And => b.value(&llvm::AndOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::Or => b.value(&llvm::OrOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::Xor => b.value(&llvm::XOrOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
         }
     }
 }
@@ -114,7 +115,7 @@ struct Site {
 }
 
 /// 块 `b` 只有一个 `llvm.return`，返回它唯一的参数（或什么都不返回）
-fn is_return_block(ssa: &SsaCfg<'_>, b: mlircontext::BlockId) -> bool {
+fn is_return_block(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId) -> bool {
     let mut ops = ssa.block(b).ops();
     let (Some(o), None) = (ops.next(), ops.next()) else { return false };
     let Some(r) = ssa.op(o).get::<llvm::ReturnOp>() else { return false };
@@ -126,17 +127,17 @@ fn is_return_block(ssa: &SsaCfg<'_>, b: mlircontext::BlockId) -> bool {
 }
 
 /// 对本函数的直接调用
-fn self_call(ssa: &SsaCfg<'_>, o: OpId, name: &str) -> bool {
-    ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(&c.callee, Some(Attribute::SymbolRef(p)) if p.len() == 1 && &*p[0] == name) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty())
+fn self_call(ssa: &StaticSingleAssignment<'_>, o: OpId, name: &str) -> bool {
+    ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(&c.callee, Some(AttrData::SymbolRef(p)) if p.len() == 1 && &*p[0] == name) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty())
 }
 
 /// 块里终结符前的那个 op
-fn before(ssa: &SsaCfg<'_>, o: OpId) -> Option<OpId> {
+fn before(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<OpId> {
     ssa.op(o).prev()
 }
 
 /// 块 `b` 是不是尾调用位置
-fn site(ssa: &SsaCfg<'_>, b: mlircontext::BlockId, name: &str) -> Option<Site> {
+fn site(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId, name: &str) -> Option<Site> {
     let term = ssa.block(b).last_op()?;
     // 返回的值（无返回值时为 None）
     let ret: Option<ValueId> = if let Some(r) = ssa.op(term).get::<llvm::ReturnOp>() {
@@ -189,7 +190,7 @@ fn site(ssa: &SsaCfg<'_>, b: mlircontext::BlockId, name: &str) -> Option<Site> {
     Some(Site { term, call, acc: Some((prev, k, x)) })
 }
 
-fn eliminate(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, body: RegionId, name: &str) {
+fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionId, name: &str) {
     let blocks = ssa.region(body).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
     if blocks.iter().any(|&b| ssa.block(b).ops().any(|o| ssa.op(o).preorder().any(|x| ssa.op(x).is::<llvm::AllocaOp>()))) {
@@ -209,20 +210,20 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, body: RegionId, name: &str) {
             kind = Some(k);
         }
     }
-    let ret_ty: Option<Type<'static>> = sites.iter().find_map(|s| s.acc.map(|(o, _, _)| mlircontext::IntoStatic::into_static(ssa.op(o).results().first().map(|&r| ssa.value(r).ty().clone()).expect("a result"))));
+    let ret_ty: Option<Ty> = sites.iter().find_map(|s| s.acc.map(|(o, _, _)| IntoStatic::into_static(ssa.op(o).results().first().map(|&r| ssa.value(r).ty().clone()).expect("a result"))));
     // 新入口：接函数参数，跳到原入口（成了循环头）
-    let arg_tys: Vec<mlircontext::Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty_id()).collect();
+    let arg_tys: Vec<mlircontext::Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     let new_entry = ssa.region_mut(body).insert_block(0);
     let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| ssa.block_mut(new_entry).add_arg(t, None)).collect();
     let acc = match (kind, &ret_ty) {
         (Some(k), Some(ty)) => {
             let w = ty.scalar_int_width().unwrap_or(64);
             let id = k.identity(w);
-            let value = if w == 1 { Attribute::Bool(id & 1 == 1) } else { Attribute::of_int(id as i128, ty.clone()) };
-            let h1 = ssa.interners().legacy_ty(&ty);
+            let value = if w == 1 { AttrData::Bool(id & 1 == 1) } else { Attribute::of_int(id as i128, ty.clone()) };
+            let h1 = ssa.cfg().interners().legacy_ty(&ty);
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: h1, ..Default::default() }, At::End(new_entry));
             init.push(c);
-            Some((k, { let h_ty = ssa.interners().legacy_ty(&ty); ssa.block_mut(entry).add_arg(h_ty, None) }, ty.clone()))
+            Some((k, { let h_ty = ssa.cfg().interners().legacy_ty(&ty); ssa.block_mut(entry).add_arg(h_ty, None) }, ty.clone()))
         }
         _ => None,
     };

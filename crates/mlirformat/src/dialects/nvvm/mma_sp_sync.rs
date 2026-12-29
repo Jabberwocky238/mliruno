@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Attr;
+use mlircontext::{Attr, AttrTrait};
 
 /// cooperative sparse matrix-multiply and accumulate
 ///
@@ -11,21 +11,16 @@ use mlircontext::Attr;
     traits(LLVM_Type(operand_a, operand_b, operand_c), I32(sparse_metadata, sparsity_selector), LLVM_AnyStruct(res), MmaSpSync(shape, int_overflow_behavior, multiplicand_a_ptx_type, operand_a, operand_b, operand_c, sparse_metadata, sparsity_selector, res))
 )]
 pub struct MmaSpOp {
-    #[attr(dialect = "nvvm.shape")]
-    pub shape: Attr,
+    pub shape: MMAShape,
     #[name = "intOverflowBehavior"]
-    #[attr(dialect = "nvvm.mma_int_overflow")]
-    pub int_overflow_behavior: Option<Attr>,
+    pub int_overflow_behavior: Option<MMAIntOverflow>,
     #[name = "multiplicandAPtxType"]
-    #[attr(dialect = "nvvm.mma_type")]
-    pub multiplicand_a_ptx_type: Option<Attr>,
+    pub multiplicand_a_ptx_type: Option<MMATypes>,
     #[name = "multiplicandBPtxType"]
-    #[attr(dialect = "nvvm.mma_type")]
-    pub multiplicand_b_ptx_type: Option<Attr>,
+    pub multiplicand_b_ptx_type: Option<MMATypes>,
     #[name = "orderedMetadata"]
     pub ordered_metadata: bool,
-    #[attr(dialect = "nvvm.mma_kind")]
-    pub kind: Option<Attr>,
+    pub kind: Option<MMAKind>,
     #[name = "operandA"]
     pub operand_a: Vec<ValueId>,
     #[name = "operandB"]
@@ -65,24 +60,20 @@ impl<'a> IRParse<'a> for MmaSpOp {
         // 单元属性没有值，按名字看在不在
         op.ordered_metadata = attrs.iter().position(|&(n, _)| ssa.ctx().sym_str(n) == "orderedMetadata").map(|i| attrs.remove(i)).is_some();
         let ctx = ssa.ctx();
-        let mut take = |name: &str| MmaOp::take(ctx, &mut attrs, name);
-        let Some(shape) = take("shape") else { return p.err("nvvm.mma.sp.sync needs `shape`") };
+        let Some(shape) = MmaOp::take(ctx, &mut attrs, "shape") else { return p.err("nvvm.mma.sp.sync needs `shape`") };
         op.shape = shape;
-        op.int_overflow_behavior = take("intOverflowBehavior");
-        op.kind = take("kind");
+        op.int_overflow_behavior = MmaOp::take(ctx, &mut attrs, "intOverflowBehavior");
+        op.kind = MmaOp::take(ctx, &mut attrs, "kind");
         // 读时 A、B 按乘数推断（同上游 `isAccumulator = index >= 2`）
         for (i, name) in ["multiplicandAPtxType", "multiplicandBPtxType"].into_iter().enumerate() {
-            let v = match take(name) {
-                Some(v) => v,
-                None => match MmaOp::infer_mma_type(&Printer::type_text(ctx, types[i]), false) {
-                    Some(w) => MmaOp::mma_type_attr(ctx, w),
-                    None => return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred")),
-                },
-            };
+            let v = MmaOp::take(ctx, &mut attrs, name).or_else(|| MmaOp::infer_mma_type(ctx, types[i], false));
+            if v.is_none() {
+                return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred"));
+            }
             if i == 0 {
-                op.multiplicand_a_ptx_type = Some(v);
+                op.multiplicand_a_ptx_type = v;
             } else {
-                op.multiplicand_b_ptx_type = Some(v);
+                op.multiplicand_b_ptx_type = v;
             }
         }
         attrs.retain(|&(n, _)| ctx.sym_str(n) != "operandSegmentSizes");
@@ -95,7 +86,7 @@ impl<'a> IRParse<'a> for MmaSpOp {
 impl IRPrint for MmaSpOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
-        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(ctx, ssa.value(*v).ty()));
+        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| ssa.value(*v).ty());
         let mut out = String::new();
         for (name, vs) in [("A", &self.operand_a), ("B", &self.operand_b), ("C", &self.operand_c)] {
             out.push_str(&MmaOp::print_frag(p, name, vs));
@@ -104,20 +95,20 @@ impl IRPrint for MmaSpOp {
         out.push_str(&MmaOp::print_frag(p, "selector", &[self.sparsity_selector]));
         let mut all = self.attrs.clone();
         let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (ctx.sym(name), a)));
-        put("shape", Some(self.shape));
-        put("intOverflowBehavior", self.int_overflow_behavior);
-        put("kind", self.kind);
+        put("shape", Some(self.shape.attr(ctx)));
+        put("intOverflowBehavior", self.int_overflow_behavior.map(|x| x.attr(ctx)));
+        put("kind", self.kind.map(|x| x.attr(ctx)));
         put("orderedMetadata", self.ordered_metadata.then_some(Attr::UNIT));
-        let inferable = |vs: &Vec<ValueId>| first_ty(vs).is_some_and(|t| MmaOp::infer_mma_type(&t, false).is_some());
+        let inferable = |vs: &Vec<ValueId>| first_ty(vs).is_some_and(|t| MmaOp::infer_mma_type(ctx, t, false).is_some());
         if !inferable(&self.operand_a) {
-            put("multiplicandAPtxType", self.multiplicand_a_ptx_type);
+            put("multiplicandAPtxType", self.multiplicand_a_ptx_type.map(|x| x.attr(ctx)));
         }
         if !inferable(&self.operand_b) {
-            put("multiplicandBPtxType", self.multiplicand_b_ptx_type);
+            put("multiplicandBPtxType", self.multiplicand_b_ptx_type.map(|x| x.attr(ctx)));
         }
         all.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
         out.push_str(&p.attr_dict(ctx, &all, &["operandSegmentSizes"]));
-        let tys: Vec<String> = [&self.operand_a, &self.operand_b, &self.operand_c].iter().map(|vs| first_ty(vs).unwrap_or_default()).collect();
+        let tys: Vec<String> = [&self.operand_a, &self.operand_b, &self.operand_c].iter().map(|vs| first_ty(vs).map_or_else(String::new, |t| Printer::type_text(ctx, t))).collect();
         out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(ctx, self.res)));
         out
     }

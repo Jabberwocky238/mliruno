@@ -4,7 +4,6 @@ use mlircontext::{Attr, AttrData};
 
 use super::common::{parse_common, print_common};
 use crate::Body;
-use crate::traits::LlvmTy;
 
 /// `llvm.mlir.alias linkage visibility? thread_local? unnamed_addr? @name attr-dict : type { 初值 }`。
 /// 手写，照 MLIR `AliasOp::parse` / `print`。
@@ -15,8 +14,7 @@ use crate::traits::LlvmTy;
 pub struct AliasOp {
     pub alias_type: Attr,
     pub sym_name: Attr,
-    #[attr(dialect = "llvm.linkage")]
-    pub linkage: Attr,
+    pub linkage: Linkage,
     pub dso_local: bool,
     pub thread_local_: bool,
     pub unnamed_addr: Option<UnnamedAddr>,
@@ -53,9 +51,9 @@ impl<'a> IRParse<'a> for AliasOp {
 
 impl IRPrint for AliasOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let common = print_common(ssa.ctx(), self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
+        let common = print_common(self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
         let mut out = String::from(" ");
-        out.push_str(&common.unwrap_or_else(|| alloc::format!("{} ", Printer::attr_text(ssa.ctx(), self.linkage))));
+        out.push_str(&common);
         let name = Body::str(ssa.ctx(), self.sym_name).map_or_else(|| Printer::attr_text(ssa.ctx(), self.sym_name), String::from);
         out.push_str(&Printer::symbol_text(&name));
         out.push_str(&p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]), &[]));
@@ -79,7 +77,7 @@ impl crate::Symbol for AliasOp {
     }
 
     #[inline]
-    fn linkage(&self, ctx: &mlircontext::Context) -> crate::Linkage {
-        LlvmTy::dialect_word(ctx, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+    fn linkage(&self, _: &mlircontext::Context) -> crate::Linkage {
+        self.linkage
     }
 }

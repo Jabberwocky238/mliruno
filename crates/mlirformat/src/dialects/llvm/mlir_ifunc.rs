@@ -2,9 +2,7 @@ use super::*;
 
 use mlircontext::{Attr, AttrData};
 
-use super::common::dialect_attr;
 use crate::{Body, Cases};
-use crate::traits::LlvmTy;
 
 /// `llvm.mlir.ifunc linkage visibility? unnamed_addr? @name : ifunc-type, resolver-type @resolver attr-dict`。
 /// 手写：上游格式里有 `custom<LLVMLinkage>`。
@@ -18,8 +16,7 @@ pub struct IFuncOp {
     pub i_func_type: Attr,
     pub resolver: Attr,
     pub resolver_type: Attr,
-    #[attr(dialect = "llvm.linkage")]
-    pub linkage: Attr,
+    pub linkage: Linkage,
     pub dso_local: bool,
     #[attr(int = "i32", default = "0")]
     pub address_space: Option<Attr>,
@@ -31,7 +28,7 @@ pub struct IFuncOp {
 
 impl<'a> IRParse<'a> for IFuncOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut linkage = dialect_attr(p.ctx(), "llvm.linkage", "external");
+        let mut linkage = Linkage::External;
         let (mut visibility, mut unnamed_addr, mut stage) = (Visibility::Default, UnnamedAddr::None, 0);
         loop {
             p.ws();
@@ -40,7 +37,8 @@ impl<'a> IRParse<'a> for IFuncOp {
             }
             let w = p.ident()?;
             if stage < 1 && !matches!(w, "hidden" | "protected" | "unnamed_addr" | "local_unnamed_addr") {
-                linkage = dialect_attr(p.ctx(), "llvm.linkage", w);
+                let Some(l) = Linkage::from_word(w) else { return p.err(alloc::format!("unknown linkage '{w}'")) };
+                linkage = l;
                 stage = 1;
             } else if stage < 2 && let Some(v) = Visibility::from_word(w) {
                 visibility = v;
@@ -79,7 +77,7 @@ impl<'a> IRParse<'a> for IFuncOp {
 impl IRPrint for IFuncOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
-        out.push_str(LlvmTy::dialect_word(ssa.ctx(), self.linkage, "llvm.linkage").unwrap_or("external"));
+        out.push_str(self.linkage.word());
         out.push(' ');
         for w in [self.visibility_.unwrap_or(Visibility::Default).word(), self.unnamed_addr.unwrap_or(UnnamedAddr::None).word()] {
             if !w.is_empty() {
@@ -108,7 +106,7 @@ impl crate::Symbol for IFuncOp {
     }
 
     #[inline]
-    fn linkage(&self, ctx: &mlircontext::Context) -> crate::Linkage {
-        LlvmTy::dialect_word(ctx, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+    fn linkage(&self, _: &mlircontext::Context) -> crate::Linkage {
+        self.linkage
     }
 }

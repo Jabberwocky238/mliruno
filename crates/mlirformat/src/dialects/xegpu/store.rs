@@ -15,12 +15,9 @@ pub struct StoreScatterOp {
     pub mask: ValueId,
     #[attr(int = "i64")]
     pub chunk_size: Option<Attr>,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l1_hint: Option<Attr>,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l2_hint: Option<Attr>,
-    #[attr(dialect = "xegpu.cache_hint")]
-    pub l3_hint: Option<Attr>,
+    pub l1_hint: Option<CachePolicy>,
+    pub l2_hint: Option<CachePolicy>,
+    pub l3_hint: Option<CachePolicy>,
     pub layout: Option<Attr>,
     #[attr(int = "i64")]
     pub contiguity: Option<Attr>,

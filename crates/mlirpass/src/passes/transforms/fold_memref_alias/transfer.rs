@@ -2,7 +2,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, MemRefType, OpId, ShapedType, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
 
 use crate::passes::affine_apply::Ofr;
@@ -17,12 +18,12 @@ pub(super) fn register(t: &mut RuleTable) {
 trait Transfer: Clone {
     fn base(&self) -> ValueId;
     fn indices(&self) -> &[ValueId];
-    fn permutation_map(&self) -> &Attribute<'static>;
-    fn in_bounds(&self) -> &Attribute<'static>;
+    fn permutation_map(&self) -> Attr;
+    fn in_bounds(&self) -> Attr;
     fn masked(&self) -> bool;
-    fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Type<'static>;
+    fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Ty;
     /// 换成 `base[indices]`、置换映射 `map` 的同一个 op
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>, map: Attribute<'static>) -> Self;
+    fn moved(&self, base: ValueId, indices: Vec<ValueId>, map: Attr) -> Self;
 }
 
 impl Transfer for vector::TransferReadOp {
@@ -32,19 +33,19 @@ impl Transfer for vector::TransferReadOp {
     fn indices(&self) -> &[ValueId] {
         &self.indices
     }
-    fn permutation_map(&self) -> &Attribute<'static> {
+    fn permutation_map(&self) -> Attr {
         &self.permutation_map
     }
-    fn in_bounds(&self) -> &Attribute<'static> {
+    fn in_bounds(&self) -> Attr {
         &self.in_bounds
     }
     fn masked(&self) -> bool {
         !self.mask.is_empty()
     }
-    fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Type<'static> {
-        rw.ssa().interners().legacy_type(self.vector).clone()
+    fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Ty {
+        rw.ssa().cfg().interners().legacy_type(self.vector).clone()
     }
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attribute<'static>) -> Self {
+    fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attr) -> Self {
         Self { base, indices, permutation_map, ..self.clone() }
     }
 }
@@ -56,20 +57,20 @@ impl Transfer for vector::TransferWriteOp {
     fn indices(&self) -> &[ValueId] {
         &self.indices
     }
-    fn permutation_map(&self) -> &Attribute<'static> {
+    fn permutation_map(&self) -> Attr {
         &self.permutation_map
     }
-    fn in_bounds(&self) -> &Attribute<'static> {
+    fn in_bounds(&self) -> Attr {
         &self.in_bounds
     }
     fn masked(&self) -> bool {
         !self.mask.is_empty()
     }
-    fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Type<'static> {
-        use mlircontext::IntoStatic;
+    fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Ty {
+        use IntoStatic;
         rw.ssa().value(self.value_to_store).ty().clone().into_static()
     }
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attribute<'static>) -> Self {
+    fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attr) -> Self {
         Self { base, indices, permutation_map, ..self.clone() }
     }
 }
@@ -87,11 +88,11 @@ fn minor_identity(rank: usize, n: usize) -> AffineMap {
     AffineMap { dims: rank as u32, syms: 0, results: (rank - n..rank).map(|d| AffineExpr::Dim(d as u32)).collect() }
 }
 
-fn rank_of(t: &Type<'_>) -> Option<usize> {
-    if let Ok(m) = MemRefType::try_from(t) {
+fn rank_of(t: Ty) -> Option<usize> {
+    if let Ok(m) = Shaped::memref(t) {
         return m.shape().map(<[Dim]>::len);
     }
-    VectorType::try_from(t).ok()?.shape().map(<[Dim]>::len)
+    Shaped::vector(t).ok()?.shape().map(<[Dim]>::len)
 }
 
 struct TransferOfAlias<T>(core::marker::PhantomData<fn() -> T>);
@@ -104,7 +105,7 @@ impl<T> TransferOfAlias<T> {
 
 impl<'a, T> Rule<'a> for TransferOfAlias<T>
 where
-    T: Transfer + mlircontext::Op<'a> + 'static,
+    T: Transfer + mlircontext::Op + 'static,
 {
     type Root = T;
 
@@ -116,7 +117,7 @@ where
         }
         let Some(vec_rank) = rank_of(&r.vector_type(rw)) else { return false };
         let ty_of = |rw: &Rewriter<'_, 'a>, v: ValueId| {
-            use mlircontext::IntoStatic;
+            use IntoStatic;
             rw.ssa().value(v).ty().clone().into_static()
         };
         let def = rw.ssa().op(d);

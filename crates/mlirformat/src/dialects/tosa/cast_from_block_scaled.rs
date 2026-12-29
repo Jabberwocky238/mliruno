@@ -14,7 +14,7 @@ pub struct CastFromBlockScaledOp {
 
 impl<'a> IRParse<'a> for CastFromBlockScaledOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        enum_form::parse(ssa, p, "tosa.cast_from_block_scaled", "block_size")
+        enum_form::parse::<Self, BlockSize>(ssa, p, "tosa.cast_from_block_scaled", "block_size")
     }
 }
 

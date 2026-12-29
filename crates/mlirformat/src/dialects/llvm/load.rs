@@ -19,8 +19,7 @@ pub struct LoadOp {
     #[attr(default = "0")]
     pub ordering: Option<AtomicOrdering>,
     pub syncscope: Option<Attr>,
-    #[attr(dialect = "llvm.dereferenceable")]
-    pub dereferenceable: Option<Attr>,
+    pub dereferenceable: Option<Dereferenceable>,
     pub access_groups: Option<Attr>,
     pub alias_scopes: Option<Attr>,
     pub noalias_scopes: Option<Attr>,

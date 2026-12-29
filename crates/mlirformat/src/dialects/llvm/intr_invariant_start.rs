@@ -11,6 +11,6 @@ pub struct InvariantStartOp {
     pub ptr: ValueId,
     #[attr(int = "i64")]
     pub size: Attr,
-    #[dtype(is = "!llvm.ptr")]
+    #[dtype(is = LlvmPtr)]
     pub res: Ty,
 }

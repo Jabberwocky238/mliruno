@@ -5,13 +5,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// 活着的一段：（块，从第几个 op 起，到第几个 op 止（含））
 pub(crate) type LiveSpan = (BlockId, usize, usize);
 
 /// `k` 个对象各自活着的区间。`ops`：各块的 op；`mark`：标记 op → （第几个对象，是开始？）
-pub(crate) fn slot_lifetimes(ssa: &SsaCfg<'_>, blocks: &[BlockId], ops: &[Vec<OpId>], mark: &IdMap<OpId, (usize, bool)>, k: usize) -> Vec<Vec<LiveSpan>> {
+pub(crate) fn slot_lifetimes(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], ops: &[Vec<OpId>], mark: &IdMap<OpId, (usize, bool)>, k: usize) -> Vec<Vec<LiveSpan>> {
     let mut spans: Vec<Vec<LiveSpan>> = vec![Vec::new(); k];
     // 前向数据流：块出口活着的
     let block_ix: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();

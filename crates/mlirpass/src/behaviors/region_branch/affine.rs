@@ -3,14 +3,15 @@
 use smallvec::smallvec;
 use core::ops::Range;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, OpId};
+use mlirformat::{AffineExpr, AffineMap};
+use StaticSingleAssignment;
 use mlirformat::dialects::affine;
 
 use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
 
 /// 只有一个常量结果的界（MLIR `getConstantBound` 用到的 `isSingleConstant`）
-fn single_constant(map: &Attribute<'_>) -> Option<i64> {
+fn single_constant(map: Attr) -> Option<i64> {
     match AffineMap::try_from(map).ok()?.results.as_slice() {
         [AffineExpr::Const(c)] => Some(*c),
         _ => None}
@@ -41,7 +42,7 @@ impl<'a> RegionBranch<'a> for affine::ForOp {
         at..at + self.inits.len()
     }
 
-    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 1..ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()).map_or(1, |&b| ssa.block(b).args().len()),
             Successor::Parent => 0..ssa.op(op).results().len()}
@@ -61,7 +62,7 @@ impl<'a> RegionBranch<'a> for affine::IfOp {
         smallvec![Successor::Region(0), if else_empty { Successor::Parent } else { Successor::Region(1) }]
     }
 
-    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
             Successor::Parent => 0..ssa.op(op).results().len()}

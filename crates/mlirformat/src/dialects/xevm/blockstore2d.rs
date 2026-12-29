@@ -23,6 +23,5 @@ pub struct BlockStore2dOp {
     #[attr(int = "i32")]
     pub tile_height: Attr,
     pub stored_val: ValueId,
-    #[attr(dialect = "xevm.store_cache_control")]
-    pub cache_control: Option<Attr>,
+    pub cache_control: Option<StoreCacheControl>,
 }

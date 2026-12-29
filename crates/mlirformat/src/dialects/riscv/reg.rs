@@ -9,12 +9,12 @@ use alloc::string::String;
 
 use mlircontext::{Context, Ty};
 
-use crate::Body;
+use crate::reg::RegType;
 
 /// 通用寄存器类型名
-const X: &str = "riscv.x";
+pub(super) const X: &str = "riscv.x";
 /// 浮点寄存器类型名
-const F: &str = "riscv.f";
+pub(super) const F: &str = "riscv.f";
 
 /// ABI 名，下标即编号（汇编打印用这些名字，同 llvm-mc）
 const ABI: [&str; 32] = [
@@ -32,7 +32,7 @@ const FABI: [&str; 32] = [
 const F_UNIT: u32 = 32;
 
 /// 浮点舍入模式寄存器类型名
-const FRM: &str = "riscv.frm";
+pub(super) const FRM: &str = "riscv.frm";
 
 /// 浮点舍入模式寄存器（`fcsr.frm`）的单元
 const FRM_UNIT: u32 = 64;
@@ -113,28 +113,12 @@ impl Gpr {
 
 /// `!<name>` 或 `!<name><n>` 的编号
 fn num_of(ctx: &Context, t: Ty, name: &str) -> Result<Option<u8>, ()> {
-    let b = Body::of_ty(ctx, t, name).ok_or(())?;
-    if b.is_empty() {
-        return Ok(None);
-    }
-    b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim().parse::<u8>().ok().filter(|&n| n <= 31).map(Some).ok_or(())
+    RegType::named(ctx, t, name).filter(|r| r.elem.is_none() && r.num.is_none_or(|n| n <= 31)).map(|r| r.num).ok_or(())
 }
-
-/// 类型正文里的编号，下标即编号
-const NUMS: [&str; 32] = [
-    "<0>", "<1>", "<2>", "<3>", "<4>", "<5>", "<6>", "<7>", "<8>", "<9>", "<10>", "<11>", "<12>", "<13>", "<14>", "<15>", "<16>", "<17>",
-    "<18>", "<19>", "<20>", "<21>", "<22>", "<23>", "<24>", "<25>", "<26>", "<27>", "<28>", "<29>", "<30>", "<31>",
-];
 
 /// 编号为 `num` 的 `!<name>` 类型
 fn type_of(ctx: &Context, name: &str, num: Option<u8>) -> Ty {
-    match num {
-        None => Body::ty(ctx, name, ""),
-        Some(n) => match NUMS.get(usize::from(n)) {
-            Some(b) => Body::ty(ctx, name, b),
-            None => Body::ty(ctx, name, &alloc::format!("<{n}>")),
-        },
-    }
+    RegType { num, elem: None }.ty(ctx, name)
 }
 
 impl Reg for Gpr {
@@ -315,11 +299,11 @@ pub struct Frm;
 
 impl crate::Reg for Frm {
     fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
-        Body::of_ty(ctx, t, FRM).map(|_| Self).ok_or(())
+        RegType::named(ctx, t, FRM).map(|_| Self).ok_or(())
     }
 
     fn ty(self, ctx: &Context) -> Ty {
-        Body::ty(ctx, FRM, "")
+        RegType::default().ty(ctx, FRM)
     }
 
     fn asm_name(&self) -> Option<String> {

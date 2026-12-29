@@ -6,8 +6,9 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Context, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{Context, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
+use StaticSingleAssignment;
 use mlirformat::dialects::affine;
 
 use super::Ofr;
@@ -16,12 +17,12 @@ use crate::Behaviors;
 
 /// 只读：借用 IR 算出合并、规范化后的（映射，操作数）
 pub(crate) struct MapComposer<'c, 's, 'a> {
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'_>,
     valid: AffineValidity<'c, 's, 'a>,
 }
 
 impl<'c, 's, 'a> MapComposer<'c, 's, 'a> {
-    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s SsaCfg<'a>, behaviors: &'c Behaviors) -> Self {
+    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s StaticSingleAssignment<'_>, behaviors: &'c Behaviors) -> Self {
         Self { ssa, valid: AffineValidity::new(ctx, dialects, ssa, behaviors) }
     }
 

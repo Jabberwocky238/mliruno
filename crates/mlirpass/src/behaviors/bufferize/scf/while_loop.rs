@@ -9,9 +9,9 @@ use crate::BufferizeError;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, Ty, Type, ValueId};
+use mlircontext::{BlockId, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{bufferization, scf};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use crate::behaviors::bufferize::{Alias, BufferAnalysis, Bufferize, Bufferizer, Relation, TensorCopies};
 use super::LoopArg;
@@ -27,18 +27,18 @@ struct WhileLoop {
 }
 
 impl WhileLoop {
-    fn new(ssa: &SsaCfg<'_>, w: &scf::While) -> Option<Self> {
+    fn new(ssa: &StaticSingleAssignment<'_>, w: &scf::While) -> Option<Self> {
         let &before = ssa.region(w.before).blocks().first()?;
         let &after = ssa.region(w.after).blocks().first()?;
         Some(Self { before, after, condition: ssa.block(before).last_op()?, yield_: ssa.block(after).last_op()? })
     }
 
     /// `scf.condition` 送出的第 `j` 个值（操作数 0 是条件）
-    fn condition_arg(&self, ssa: &SsaCfg<'_>, j: usize) -> Option<ValueId> {
+    fn condition_arg(&self, ssa: &StaticSingleAssignment<'_>, j: usize) -> Option<ValueId> {
         ssa.op(self.condition).operands().get(j + 1).copied()
     }
 
-    fn yielded(&self, ssa: &SsaCfg<'_>, j: usize) -> Option<ValueId> {
+    fn yielded(&self, ssa: &StaticSingleAssignment<'_>, j: usize) -> Option<ValueId> {
         ssa.op(self.yield_).operands().get(j).copied()
     }
 
@@ -57,7 +57,7 @@ impl WhileLoop {
     fn relation(&self, a: &BufferAnalysis<'_, '_>, op: OpId, j: usize) -> Relation {
         let ssa = a.ssa();
         let (Some(&arg), Some(&r)) = (ssa.block(self.before).args().get(j), ssa.op(op).results().get(j)) else { return Relation::Unknown };
-        if ssa.value(r).ty_id() != ssa.value(arg).ty_id() {
+        if ssa.value(r).ty() != ssa.value(arg).ty() {
             return Relation::Unknown;
         }
         let eq = |x: ValueId, y: Option<ValueId>| y.is_some_and(|y| a.equivalent(x, y));
@@ -66,17 +66,17 @@ impl WhileLoop {
     }
 
     /// 把块 `blk` 的张量参数改成 `types` 里的缓冲区类型，块开头依次用 `to_tensor` 包回
-    fn retype_args(b: &mut Bufferizer<'_, '_, '_>, blk: BlockId, types: &[Type<'static>]) {
+    fn retype_args(b: &mut Bufferizer<'_, '_, '_>, blk: BlockId, types: &[Ty]) {
         let args = b.ssa().block(blk).args().to_vec();
         let mut at = At::Start(blk);
         for (&v, ty) in args.iter().zip(types) {
-            let tensor_id = b.ssa().value(v).ty_id();
+            let tensor_id = b.ssa().value(v).ty();
             let tensor = b.ssa().value(v).ty().owned();
             if !BufferAnalysis::is_tensor(&tensor) {
                 continue;
             }
             let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            let h1 = b.ssa().interners().legacy_ty(&ty);
+            let h1 = b.ssa().cfg().interners().legacy_ty(&ty);
             b.rw().set_arg_type(v, h1);
             let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, at);
             at = At::After(t);
@@ -101,7 +101,7 @@ impl<'a> Bufferize<'a> for scf::While {
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
         let ssa = a.ssa();
         let Some(&value) = ssa.op(op).results().get(i) else { return Vec::new() };
-        if ssa.value(ssa.op(op).operand(i)).ty_id() != ssa.value(value).ty_id() {
+        if ssa.value(ssa.op(op).operand(i)).ty() != ssa.value(value).ty() {
             return Vec::new();
         }
         let Some(w) = WhileLoop::new(ssa, self) else { return Vec::new() };
@@ -114,7 +114,7 @@ impl<'a> Bufferize<'a> for scf::While {
     }
 
     /// before 块参数按初值与 yield 的值；after 块参数与结果按 `scf.condition` 送出的值
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let ssa = a.ssa();
         let w = WhileLoop::new(ssa, self).ok_or_else(|| BufferizeError::from("'scf.while' 缺块或终结符"))?;
         let j = match ssa.value(v).def() {
@@ -188,13 +188,13 @@ impl<'a> Bufferize<'a> for scf::While {
             let ty = b.buffer_type(arg)?;
             inits.push(if b.ssa().value(buffer).ty() == &ty { buffer } else { b.cast(ty, buffer, op) });
         }
-        let before_types: Vec<Type<'static>> = inits.iter().map(|&v| b.ssa().value(v).ty().owned()).collect();
+        let before_types: Vec<Ty> = inits.iter().map(|&v| b.ssa().value(v).ty().owned()).collect();
         let mut after_types = Vec::with_capacity(after_args.len());
         for &v in &after_args {
             let ty = b.ssa().value(v).ty();
             after_types.push(if BufferAnalysis::is_tensor(ty) { b.buffer_type(v)? } else { ty.owned() });
         }
-        let results_ty: Vec<Ty> = (&after_types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let results_ty: Vec<Ty> = (&after_types).iter().map(|t| b.rw().ssa().cfg().interners().legacy_ty(t)).collect();
         let new = b.rw().create(&scf::While { inits, results: results_ty, ..Default::default() }, op);
         let (nb, na) = (b.ssa().op(new).region(0), b.ssa().op(new).region(1));
         b.rw().inline_region(self.before, nb);

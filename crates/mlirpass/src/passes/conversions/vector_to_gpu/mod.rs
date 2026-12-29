@@ -15,9 +15,10 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, scf, vector};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
@@ -49,7 +50,7 @@ impl Pass for VectorToGpu {
         "convert-vector-to-gpu"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.prepare.run(cx, ssa, op, exec)?;
         let ops = slice::ops_to_convert(cx, ssa, op, self.use_nvgpu);
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
@@ -92,11 +93,11 @@ impl Mapping {
 }
 
 /// 是向量类型
-fn is_vec(ty: &Type<'_>) -> bool {
+fn is_vec(ty: Ty) -> bool {
     ty.shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::Vector)
 }
 
-fn fixed_dims(ty: &Type<'_>) -> Option<Vec<i64>> {
+fn fixed_dims(ty: Ty) -> Option<Vec<i64>> {
     if !is_vec(ty) {
         return None;
     }
@@ -105,7 +106,7 @@ fn fixed_dims(ty: &Type<'_>) -> Option<Vec<i64>> {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 次恒等：结果是最内的几维、按顺序（MLIR `isMinorIdentity`）
@@ -115,8 +116,8 @@ fn minor_identity(map: &AffineMap) -> bool {
 }
 
 /// memref 的各维步长（静态布局）
-fn strides(ty: &Type<'_>) -> Option<Vec<i64>> {
-    MemRefType::try_from(ty).ok()?.strides_and_offset().map(|(s, _)| s)
+fn strides(ty: Ty) -> Option<Vec<i64>> {
+    Shaped::memref(ty).ok()?.strides_and_offset().map(|(s, _)| s)
 }
 
 /// 读写的下标加上按 `offset_map` 算出的偏移：置换图里每个维结果对应的下标换成 `d_n + offset_map 的第 i 个结果`，
@@ -139,7 +140,7 @@ fn xfer_indices(rw: &mut Rewriter<'_, '_>, perm: &AffineMap, indices: &[ValueId]
 }
 
 /// 置换图（读写 op 的 `permutation_map`）
-fn perm_map(a: &Attribute<'_>) -> Option<AffineMap> {
+fn perm_map(a: Attr) -> Option<AffineMap> {
     AffineMap::try_from(a).ok()
 }
 
@@ -158,14 +159,14 @@ fn convert_for(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
     let mut inits = f.init_args.clone();
     inits.extend(&extra);
     let mut results_ty = f.results.clone();
-    results_ty.extend(extra.iter().map(|&v| rw.ssa().value(v).ty_id()));
+    results_ty.extend(extra.iter().map(|&v| rw.ssa().value(v).ty()));
     let n = rw.create(&scf::For { init_args: inits, results: results_ty, ..f.clone() }, op);
     let (a, b) = (rw.ssa().op(op).region(0), rw.ssa().op(n).region(0));
     rw.swap_regions(a, b);
     let Some(&body) = rw.ssa().region(b).blocks().first() else { return false };
     for &v in &extra {
         let t = rw.ty_of(v);
-        let h_ty = rw.ssa().interners().legacy_ty(&t);
+        let h_ty = rw.ssa().cfg().interners().legacy_ty(&t);
         rw.add_arg(body, h_ty);
     }
     let (olds, news) = (rw.ssa().op(op).results().to_vec(), rw.ssa().op(n).results().to_vec());
@@ -198,9 +199,9 @@ fn convert_yield(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> bool {
 }
 
 /// 迭代器类型（`parallel` / `reduction`）
-fn iterators<'x>(a: &'x Attribute<'_>) -> Vec<&'x str> {
+fn iterators<'x>(a: Attr) -> Vec<&'x str> {
     match a {
-        Attribute::Array(xs) => xs.iter().map(|x| x.case_of("vector.iterator_type").unwrap_or("")).collect(),
+        AttrData::Array(xs) => xs.iter().map(|x| x.case_of("vector.iterator_type").unwrap_or("")).collect(),
         _ => Vec::new(),
     }
 }
@@ -208,7 +209,7 @@ fn iterators<'x>(a: &'x Attribute<'_>) -> Vec<&'x str> {
 /// contract 的三个下标图
 fn maps(c: &vector::ContractionOp) -> Option<Vec<AffineMap>> {
     match &c.indexing_maps {
-        Attribute::Array(xs) => xs.iter().map(|x| AffineMap::try_from(x).ok()).collect(),
+        AttrData::Array(xs) => xs.iter().map(|x| AffineMap::try_from(x).ok()).collect(),
         _ => None,
     }
 }

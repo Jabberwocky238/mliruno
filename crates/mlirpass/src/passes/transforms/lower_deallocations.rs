@@ -15,9 +15,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, FunctionType, OpId, Shaped, ShapedKind, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Sym, Ty, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -43,7 +44,7 @@ impl Pass for LowerDeallocations {
         "bufferization-lower-deallocations"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let fail = |m: &str| PassError::new(self.name(), String::from(m));
         if !ssa.op(root).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(root).is::<func::FuncOp>() {
             return Err(fail("root operation must be a builtin.module or a function").at(root));
@@ -103,17 +104,17 @@ struct Lowering<'r, 's, 'a> {
 
 impl<'s, 'a> Lowering<'_, 's, 'a> {
     /// 最近的符号表（模块）
-    fn symbol_table(ssa: &SsaCfg<'_>, op: OpId) -> Option<OpId> {
+    fn symbol_table(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<OpId> {
         ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>())
     }
 
     /// 一维动态 memref 类型
-    fn dyn_memref(elem: Type<'static>) -> Type<'static> {
+    fn dyn_memref(elem: Ty) -> Ty {
         Self::memref(Dim::Dynamic, elem)
     }
 
-    fn memref(d: Dim, elem: Type<'static>) -> Type<'static> {
-        Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![d]), elem: alloc::boxed::Box::new(elem), extras: Vec::new() }))
+    fn memref(d: Dim, elem: Ty) -> Ty {
+        TypeData::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![d]), elem: alloc::boxed::Box::new(elem), extras: Vec::new() }))
     }
 
     fn result(&self, o: OpId) -> ValueId {
@@ -126,7 +127,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     fn boolean(&mut self, b: bool) -> ValueId {
-        let o = self.rw.create_at(&arith::Constant { value: Attribute::Bool(b), result: Ty::I1, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::Constant { value: AttrData::Bool(b), result: Ty::I1, ..Default::default() }, self.at);
         self.result(o)
     }
 
@@ -145,20 +146,20 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         self.result(o)
     }
 
-    fn alloc(&mut self, n: usize, elem: Type<'static>) -> ValueId {
-        let memref_ty = self.rw.ssa().interners().legacy_ty(&Self::memref(Dim::Static(n as i64), elem));
+    fn alloc(&mut self, n: usize, elem: Ty) -> ValueId {
+        let memref_ty = self.rw.ssa().cfg().interners().legacy_ty(&Self::memref(Dim::Static(n as i64), elem));
         let o = self.rw.create_at(&memref::AllocOp { memref: memref_ty, ..Default::default() }, self.at);
         self.result(o)
     }
 
-    fn cast_dynamic(&mut self, m: ValueId, elem: Type<'static>) -> ValueId {
-        let dest_ty = self.rw.ssa().interners().legacy_ty(&Self::dyn_memref(elem));
+    fn cast_dynamic(&mut self, m: ValueId, elem: Ty) -> ValueId {
+        let dest_ty = self.rw.ssa().cfg().interners().legacy_ty(&Self::dyn_memref(elem));
         let o = self.rw.create_at(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, self.at);
         self.result(o)
     }
 
-    fn load(&mut self, m: ValueId, i: ValueId, elem: Type<'static>) -> ValueId {
-        let result_ty = self.rw.ssa().interners().legacy_ty(&elem);
+    fn load(&mut self, m: ValueId, i: ValueId, elem: Ty) -> ValueId {
+        let result_ty = self.rw.ssa().cfg().interners().legacy_ty(&elem);
         let o = self.rw.create_at(&memref::LoadOp { memref: m, indices: alloc::vec![i], result: result_ty, ..Default::default() }, self.at);
         self.result(o)
     }
@@ -214,9 +215,9 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     /// 一般情形：经 `@dealloc_helper` 算出每个要释放的是否释放、每个保留值的所有权
     fn general(&mut self, x: &bufferization::DeallocOp) -> Vec<ValueId> {
         let (n, k) = (x.memrefs.len(), x.retained.len());
-        let to_dealloc = self.alloc(n, Type::Index);
-        let conds = self.alloc(x.conditions.len(), Type::I1);
-        let to_retain = self.alloc(k, Type::Index);
+        let to_dealloc = self.alloc(n, Ty::INDEX);
+        let conds = self.alloc(x.conditions.len(), Ty::I1);
+        let to_retain = self.alloc(k, Ty::INDEX);
         for (i, &m) in x.memrefs.iter().enumerate() {
             let p = self.base_pointer(m);
             let c = self.index(i as i64);
@@ -231,16 +232,16 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
             let c = self.index(i as i64);
             self.store(p, to_retain, c);
         }
-        let cast_dealloc = self.cast_dynamic(to_dealloc, Type::Index);
-        let cast_conds = self.cast_dynamic(conds, Type::I1);
-        let cast_retain = self.cast_dynamic(to_retain, Type::Index);
-        let dealloc_out = self.alloc(n, Type::I1);
-        let retain_out = self.alloc(k, Type::I1);
-        let cast_dealloc_out = self.cast_dynamic(dealloc_out, Type::I1);
-        let cast_retain_out = self.cast_dynamic(retain_out, Type::I1);
+        let cast_dealloc = self.cast_dynamic(to_dealloc, Ty::INDEX);
+        let cast_conds = self.cast_dynamic(conds, Ty::I1);
+        let cast_retain = self.cast_dynamic(to_retain, Ty::INDEX);
+        let dealloc_out = self.alloc(n, Ty::I1);
+        let retain_out = self.alloc(k, Ty::I1);
+        let cast_dealloc_out = self.cast_dynamic(dealloc_out, Ty::I1);
+        let cast_retain_out = self.cast_dynamic(retain_out, Ty::I1);
         self.rw.create_at(
             &func::Call {
-                callee: Attribute::SymbolRef(alloc::vec![Str::from(String::from("dealloc_helper"))]),
+                callee: AttrData::SymbolRef(alloc::vec![Str::from(String::from("dealloc_helper"))]),
                 operands: alloc::vec![cast_dealloc, cast_retain, cast_conds, cast_dealloc_out, cast_retain_out],
                 ..Default::default()
             },
@@ -248,13 +249,13 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         );
         for (i, &m) in x.memrefs.iter().enumerate() {
             let c = self.index(i as i64);
-            let should = self.load(dealloc_out, c, Type::I1);
+            let should = self.load(dealloc_out, c, Ty::I1);
             self.guarded_dealloc(should, m);
         }
         let mut out = Vec::with_capacity(k);
         for i in 0..k {
             let c = self.index(i as i64);
-            out.push(self.load(retain_out, c, Type::I1));
+            out.push(self.load(retain_out, c, Ty::I1));
         }
         for m in [to_dealloc, to_retain, conds, dealloc_out, retain_out] {
             self.rw.create_at(&memref::DeallocOp { memref: m, ..Default::default() }, self.at);
@@ -264,8 +265,8 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
 
     /// `scf.for %i = %lb to %ub step %s iter_args(..)`：返回（op，体块，归纳变量，迭代参数）；体在 `at` 处继续建
     fn for_loop(&mut self, lb: ValueId, ub: ValueId, step: ValueId, init: Vec<ValueId>) -> (OpId, mlircontext::BlockId, ValueId, Vec<ValueId>) {
-        let results = alloc::vec![Type::I1; init.len()];
-        let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+        let results = alloc::vec![Ty::I1; init.len()];
+        let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
         let o = self.rw.create_at(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: init.clone(), results: results_ty, ..Default::default() }, self.at);
         let r = self.rw.ssa().op(o).regions()[0];
         let b = self.rw.add_block(r);
@@ -278,16 +279,16 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     fn build_helper(rw: &mut Rewriter<'s, 'a>, table: OpId, at_start: bool) {
         let Some(&r) = rw.ssa().op(table).regions().first() else { return };
         let Some(&body) = rw.ssa().region(r).blocks().first() else { return };
-        let (idx, bit) = (Self::dyn_memref(Type::Index), Self::dyn_memref(Type::I1));
+        let (idx, bit) = (Self::dyn_memref(Ty::INDEX), Self::dyn_memref(Ty::I1));
         let inputs = alloc::vec![idx.clone(), idx, bit.clone(), bit.clone(), bit];
         let sig = FunctionType { inputs: inputs.clone(), results: Vec::new() };
         let f = rw.create_at(
-            &func::FuncOp { sym_name: String::from("dealloc_helper"), function_type: Type::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() },
+            &func::FuncOp { sym_name: String::from("dealloc_helper"), function_type: TypeData::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() },
             if at_start { At::Start(body) } else { At::End(body) },
         );
         let fr = rw.ssa().op(f).regions()[0];
         let entry = rw.add_block(fr);
-        let args: Vec<ValueId> = inputs.into_iter().map(|t| { let h_ty = rw.ssa().interners().legacy_ty(&t); rw.add_arg(entry, h_ty) }).collect();
+        let args: Vec<ValueId> = inputs.into_iter().map(|t| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&t); rw.add_arg(entry, h_ty) }).collect();
         let (to_dealloc, to_retain, conds, dealloc_out, retain_out) = (args[0], args[1], args[2], args[3], args[4]);
         let mut l = Lowering { rw, at: At::End(entry) };
         let c0 = l.index(0);
@@ -308,17 +309,17 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         // 逐个要释放的
         let (_, outer_b, outer, _) = l.for_loop(c0, dealloc_size, c1, Vec::new());
         l.at = At::End(outer_b);
-        let to_dealloc_v = l.load(to_dealloc, outer, Type::Index);
-        let cond = l.load(conds, outer, Type::I1);
+        let to_dealloc_v = l.load(to_dealloc, outer, Ty::INDEX);
+        let cond = l.load(conds, outer, Ty::I1);
         let outer_at = l.at;
         // 与保留值比：别名时所有权并上条件；累计是否都不别名
         let (lp, b, i, acc) = l.for_loop(c0, retain_size, c1, alloc::vec![t]);
         l.at = At::End(b);
-        let rv = l.load(to_retain, i, Type::Index);
+        let rv = l.load(to_retain, i, Ty::INDEX);
         let does_alias = l.cmp(arith::CmpIPredicate::eq, rv, to_dealloc_v);
         let then_b = l.if_then(does_alias);
         let loop_at = core::mem::replace(&mut l.at, At::End(then_b));
-        let rc = l.load(retain_out, i, Type::I1);
+        let rc = l.load(retain_out, i, Ty::I1);
         let o = l.rw.create_at(&arith::OrI { lhs: rc, rhs: cond, result: Ty::I1, ..Default::default() }, l.at);
         let agg = l.result(o);
         l.store(agg, retain_out, i);
@@ -332,7 +333,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         // 与之前要释放的比
         let (lp, b, i, acc) = l.for_loop(c0, outer, c1, alloc::vec![no_retain_alias]);
         l.at = At::End(b);
-        let pv = l.load(to_dealloc, i, Type::Index);
+        let pv = l.load(to_dealloc, i, Ty::INDEX);
         let not_alias = l.cmp(arith::CmpIPredicate::ne, pv, to_dealloc_v);
         let y = l.and(acc[0], not_alias);
         l.yield_(alloc::vec![y]);

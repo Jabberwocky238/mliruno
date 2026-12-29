@@ -4,24 +4,24 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// 块间回边（上游 `Backedges`）
 pub(crate) struct Backedges<'s, 'a> {
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'_>,
     visited: BTreeSet<BlockId>,
     edges: BTreeSet<(BlockId, BlockId)>,
 }
 
 impl<'s, 'a> Backedges<'s, 'a> {
-    pub(crate) fn count(ssa: &'s SsaCfg<'a>, op: OpId) -> usize {
+    pub(crate) fn count(ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> usize {
         let mut b = Self { ssa, visited: BTreeSet::new(), edges: BTreeSet::new() };
         b.op(op);
         b.edges.len()
     }
 
     fn op(&mut self, o: OpId) {
-        let cur = self.ssa.op(o).parent_block().unwrap_or_else(|| self.ssa.top());
+        let cur = self.ssa.op(o).parent_block().unwrap_or_else(|| self.ssa.cfg().top());
         for &s in self.ssa.op(o).successors() {
             self.block(s, cur);
         }

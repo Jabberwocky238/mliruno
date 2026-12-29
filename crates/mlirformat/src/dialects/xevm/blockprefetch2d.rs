@@ -24,6 +24,5 @@ pub struct BlockPrefetch2dOp {
     pub tile_height: Attr,
     #[attr(int = "i32")]
     pub v_blocks: Attr,
-    #[attr(dialect = "xevm.load_cache_control")]
-    pub cache_control: Option<Attr>,
+    pub cache_control: Option<LoadCacheControl>,
 }

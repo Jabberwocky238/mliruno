@@ -9,7 +9,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, OpId, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith};
 
 use crate::passes::MapComposer;
@@ -26,7 +27,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// MLIR `SimplifyAffineOp` 的公共部分：合并、规范化（映射，下标）；没有变化时为 `None`
-fn simplify_map(rw: &Rewriter<'_, '_>, map: &Attribute<'_>, indices: &[ValueId]) -> Option<(Attribute<'static>, Vec<ValueId>)> {
+fn simplify_map(rw: &Rewriter<'_, '_>, map: Attr, indices: &[ValueId]) -> Option<(Attr, Vec<ValueId>)> {
     let old = AffineMap::try_from(map).ok()?;
     let mut m = old.clone();
     let mut ops = indices.to_vec();
@@ -123,7 +124,7 @@ impl<'a> Rule<'a> for DropLinearizeLeadingZero {
 }
 
 /// 循环界规范化后的（映射，操作数）；`lower` 为下界（常量界取最大，上界取最小）。没有变化时为 `None`
-fn simplify_bound(rw: &Rewriter<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], lower: bool) -> Option<(Attribute<'static>, Vec<ValueId>)> {
+fn simplify_bound(rw: &Rewriter<'_, '_>, map: Attr, operands: &[ValueId], lower: bool) -> Option<(Attr, Vec<ValueId>)> {
     let old = AffineMap::try_from(map).ok()?;
     let mut m = old.clone();
     let mut ops = operands.to_vec();

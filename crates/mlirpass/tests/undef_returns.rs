@@ -21,7 +21,7 @@ fn select(pass: impl Pass + 'static, body: &str) -> usize {
     let ir = format!("llvm.func @f(%a: i64) -> !llvm.struct<(i64, i64)> {{\n  %u = llvm.mlir.undef : !llvm.struct<(i64, i64)>\n{body}\n}}\n");
     let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap();
     PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    let func = ssa.block(ssa.top()).ops().next().unwrap();
+    let func = ssa.block(ssa.cfg().top()).ops().next().unwrap();
     let entry = ssa.region(ssa.op(func).region(0)).blocks()[0];
     ssa.block(entry).ops().count()
 }

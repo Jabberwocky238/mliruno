@@ -9,21 +9,22 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Dim, Extended, IntoStatic, OpId, Scalar, ShapedType, Str, Ty, Type, ValueId, VectorType};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Sym, Ty, ValueId};
+use mlirformat::{Const, Scalar, Shaped};
+use StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::arith::{binary, bool_scalar, filled, int_at, konst, unary};
 use super::{Fold, Folded, Materialize};
 
 impl<'a> Fold<'a> for llvm::ConstantOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         Some(alloc::vec![Folded::Attr(self.value.clone())])
     }
 }
 
 /// 常量容器里第 `i` 个元素（MLIR `extractElementAt`）：一维元素常量、数组属性；`#llvm.zero` / `undef` / `poison` 取出来还是自己
-fn element_at(a: &Attribute<'_>, i: usize) -> Option<Attribute<'static>> {
+fn element_at(a: Attr, i: usize) -> Option<Attr> {
     if let Some(k) = Const::elements_attr(a) {
         if k.ty.dims()?.len() != 1 || i >= k.ty.element_count()? {
             return None;
@@ -32,21 +33,21 @@ fn element_at(a: &Attribute<'_>, i: usize) -> Option<Attribute<'static>> {
         return Some(k.at(i).into_attr(elem).into_static());
     }
     match a {
-        Attribute::Array(xs) => xs.get(i).map(|x| x.clone().into_static()),
+        AttrData::Array(xs) => xs.get(i).map(|x| x.clone().into_static()),
         _ if is_marker(a, "llvm.zero") || is_marker(a, "llvm.undef") || is_marker(a, "llvm.poison") => Some(a.clone().into_static()),
         _ => None,
     }
 }
 
 /// 位置属性（`array<i64: ..>`）
-fn positions(pos: &[i64]) -> Attribute<'static> {
+fn positions(pos: &[i64]) -> Attr {
     Attribute::dense_array(64, &pos[..])
 }
 
 /// 沿 `insertvalue` 链找 `extractvalue` 的来源（MLIR `ExtractValueOp::fold` 的第三段）：
 /// 正好插在这个位置得插入的值；插入位置是取的位置的前缀就进到插入的值里接着找；取的位置是插入位置的前缀就停；
 /// 不相交就沿容器往前。返回 `Ok(值)` 或停下时的（容器, 剩下的位置）
-fn trace(ssa: &SsaCfg<'_>, mut c: ValueId, want: &[i64]) -> Option<Result<ValueId, (ValueId, Vec<i64>)>> {
+fn trace(ssa: &StaticSingleAssignment<'_>, mut c: ValueId, want: &[i64]) -> Option<Result<ValueId, (ValueId, Vec<i64>)>> {
     let mut want = want.to_vec();
     while let Some(ins) = ssa.value(c).defining::<llvm::InsertValueOp>() {
         let at = ins.position.ints()?;
@@ -67,7 +68,7 @@ fn trace(ssa: &SsaCfg<'_>, mut c: ValueId, want: &[i64]) -> Option<Result<ValueI
 }
 
 impl<'a> Fold<'a> for llvm::ExtractValueOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, consts: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>> {
         if ssa.value(self.container).defining::<llvm::ExtractValueOp>().is_some() {
             return None;
         }
@@ -85,7 +86,7 @@ impl<'a> Fold<'a> for llvm::ExtractValueOp {
     }
 
     /// 取自另一个 `extractvalue` 时并成一个；沿 `insertvalue` 链能跳过一段时改取更早的容器
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+    fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let want = self.position.ints()?;
         if let Some(prev) = ssa.value(self.container).defining::<llvm::ExtractValueOp>() {
             let mut pos = prev.position.ints()?;
@@ -99,7 +100,7 @@ impl<'a> Fold<'a> for llvm::ExtractValueOp {
 
 /// MLIR `foldChainableCast`：同类型的转换得原值；`cast(cast(x : T0 → T1) → T0)` 得 `x`；
 /// `cast(cast(x : T0 → T1) → T2)` 原地改成 `cast(x → T2)`
-fn chainable(ssa: &SsaCfg<'_>, arg: ValueId, res: &Type<'_>, prev: Option<ValueId>) -> Option<Vec<Folded>> {
+fn chainable(ssa: &StaticSingleAssignment<'_>, arg: ValueId, res: Ty, prev: Option<ValueId>) -> Option<Vec<Folded>> {
     if ssa.value(arg).ty() == res {
         return Some(alloc::vec![Folded::Value(arg)]);
     }
@@ -108,22 +109,22 @@ fn chainable(ssa: &SsaCfg<'_>, arg: ValueId, res: &Type<'_>, prev: Option<ValueI
 }
 
 impl<'a> Fold<'a> for llvm::BitcastOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        chainable(ssa, self.arg, ssa.interners().legacy_type(self.res), ssa.value(self.arg).defining::<llvm::BitcastOp>().map(|p| p.arg))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        chainable(ssa, self.arg, ssa.cfg().interners().legacy_type(self.res), ssa.value(self.arg).defining::<llvm::BitcastOp>().map(|p| p.arg))
     }
 
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+    fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let prev = ssa.value(self.arg).defining::<llvm::BitcastOp>()?;
         Some(Self { arg: prev.arg, ..self.clone() })
     }
 }
 
 impl<'a> Fold<'a> for llvm::AddrSpaceCastOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        chainable(ssa, self.arg, ssa.interners().legacy_type(self.res), ssa.value(self.arg).defining::<llvm::AddrSpaceCastOp>().map(|p| p.arg))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        chainable(ssa, self.arg, ssa.cfg().interners().legacy_type(self.res), ssa.value(self.arg).defining::<llvm::AddrSpaceCastOp>().map(|p| p.arg))
     }
 
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+    fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let prev = ssa.value(self.arg).defining::<llvm::AddrSpaceCastOp>()?;
         Some(Self { arg: prev.arg, ..self.clone() })
     }
@@ -131,20 +132,20 @@ impl<'a> Fold<'a> for llvm::AddrSpaceCastOp {
 
 /// `icmp eq/ne`：两边相同得真 / 假；`alloca` 与空指针比得假 / 真；空指针在左时原地换到右边（MLIR `ICmpOp::fold`）
 impl<'a> Fold<'a> for llvm::ICmpOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let eq = match self.predicate {
             ICmpPredicate::Eq => true,
             ICmpPredicate::Ne => false,
             _ => return None,
         };
         if self.lhs == self.rhs {
-            return filled(bool_scalar(eq), ssa.interners().legacy_type(self.res));
+            return filled(bool_scalar(eq), ssa.cfg().interners().legacy_type(self.res));
         }
         let alloca = ssa.value(self.lhs).defining::<llvm::AllocaOp>().is_some();
-        (alloca && ssa.value(self.rhs).defining::<llvm::ZeroOp>().is_some()).then(|| filled(bool_scalar(!eq), ssa.interners().legacy_type(self.res)))?
+        (alloca && ssa.value(self.rhs).defining::<llvm::ZeroOp>().is_some()).then(|| filled(bool_scalar(!eq), ssa.cfg().interners().legacy_type(self.res)))?
     }
 
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+    fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let swap = matches!(self.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
             && ssa.value(self.lhs).defining::<llvm::ZeroOp>().is_some()
             && ssa.value(self.rhs).defining::<llvm::AllocaOp>().is_some();
@@ -155,20 +156,20 @@ impl<'a> Fold<'a> for llvm::ICmpOp {
 /// 一个常量 0 下标、类型不变的 `getelementptr` 得基址；常量的动态下标原地挪进 `rawConstantIndices`（MLIR `GEPOp::fold`）
 impl<'a> Fold<'a> for llvm::GEPOp {
     /// 有动态下标（可能是常量），或唯一的下标是 0
-    fn may_fold(ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    fn may_fold(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         ssa.op(op).operands().len() > 1 || llvm::GEPOp::raw_constant_indices_of(ssa, op).and_then(|r| r.ints()).is_some_and(|r| r[..] == [0])
     }
 
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, consts: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let raw = self.raw_constant_indices.ints()?;
-        if ssa.value(self.base).ty_id() != self.res || raw.len() != 1 {
+        if ssa.value(self.base).ty() != self.res || raw.len() != 1 {
             return None;
         }
         let zero = if raw[0] == GEP_DYNAMIC { konst(consts, 1)?.scalar_int()?.is_zero() } else { raw[0] == 0 };
         zero.then(|| alloc::vec![Folded::Value(self.base)])
     }
 
-    fn fold_in_place(&self, _: &SsaCfg<'a>, _: OpId, consts: &[Option<&Attribute<'_>>]) -> Option<Self> {
+    fn fold_in_place(&self, _: &StaticSingleAssignment<'_>, _: OpId, consts: &[Option<Attr>]) -> Option<Self> {
         let mut raw = self.raw_constant_indices.ints()?;
         let mut dynamic = Vec::new();
         let mut k = 0;
@@ -188,7 +189,7 @@ impl<'a> Fold<'a> for llvm::GEPOp {
             }
         }
         let values = raw.into();
-        changed.then(|| Self { dynamic_indices: dynamic, raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values }, ..self.clone() })
+        changed.then(|| Self { dynamic_indices: dynamic, raw_constant_indices: AttrData::DenseArray { ty: Ty::I32, values }, ..self.clone() })
     }
 }
 
@@ -197,23 +198,23 @@ const GEP_DYNAMIC: i64 = i32::MIN as i64;
 
 /// 单元素向量取第 0 个得第一个源（MLIR `ShuffleVectorOp::fold`）
 impl<'a> Fold<'a> for llvm::ShuffleVectorOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let one = VectorType::try_from(ssa.value(self.v1).ty()).is_ok_and(|v| v.shape().is_some_and(|d| d == [Dim::Static(1)]));
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let one = Shaped::vector(ssa.value(self.v1).ty()).is_ok_and(|v| v.shape().is_some_and(|d| d == [Dim::Static(1)]));
         (one && self.mask.ints()? == [0]).then(|| alloc::vec![Folded::Value(self.v1)])
     }
 }
 
 impl<'a> Fold<'a> for llvm::ZExtOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = ssa.interners().legacy_type(self.res).elem_int_width()?;
-        unary(c, ssa.interners().legacy_type(self.res), |s| Some(Scalar::Int(s.int()?.zext(w))))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let w = ssa.cfg().interners().legacy_type(self.res).elem_int_width()?;
+        unary(c, ssa.cfg().interners().legacy_type(self.res), |s| Some(Scalar::Int(s.int()?.zext(w))))
     }
 }
 
 /// 移位量在位宽内时常量折叠（超出的上游留作 poison 待办，这里也不折）
 impl<'a> Fold<'a> for llvm::ShlOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        binary(c, ssa.interners().legacy_type(self.res), |a, b| {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        binary(c, ssa.cfg().interners().legacy_type(self.res), |a, b| {
             let (a, b) = (a.int()?, b.int()?);
             (b.unsigned() < u128::from(a.width)).then(|| Scalar::Int(a.shl(b.unsigned() as u32)))
         })
@@ -222,41 +223,41 @@ impl<'a> Fold<'a> for llvm::ShlOp {
 
 /// `x | 0` 是 `x`（JS 的 `x | 0`）；两边都是常量时折叠
 impl<'a> Fold<'a> for llvm::OrOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         for (i, x) in [(1, self.lhs), (0, self.rhs)] {
-            if int_at(c, i).is_some_and(mlircontext::ApInt::is_zero) {
+            if int_at(c, i).is_some_and(mlirformat::ApInt::is_zero) {
                 return Some(alloc::vec![Folded::Value(x)]);
             }
         }
-        binary(c, ssa.interners().legacy_type(self.res), |a, b| Some(Scalar::Int(a.int()?.or(b.int()?))))
+        binary(c, ssa.cfg().interners().legacy_type(self.res), |a, b| Some(Scalar::Int(a.int()?.or(b.int()?))))
     }
 }
 
 /// `llvm.mlir.addressof @g` 的值是符号 `@g`（`AddressOfOp::fold`），物化回 `addressof`
 impl<'a> Fold<'a> for llvm::AddressOfOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         Some(alloc::vec![Folded::Attr(self.global_name.clone())])
     }
 }
 
 impl<'a> Materialize<'a> for llvm::AddressOfOp {
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, h: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(h);
-        (matches!(value, Attribute::SymbolRef(_)) && is_ptr(ty)).then(|| Self { global_name: value.clone(), res: h, ..Default::default() })
+    fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
+        let ty = ssa.cfg().interners().legacy_type(h);
+        (matches!(value, AttrData::SymbolRef(_)) && is_ptr(ty)).then(|| Self { global_name: value.clone(), res: h, ..Default::default() })
     }
 }
 
 /// `llvm.dso_local_equivalent @f` 的值是 `#llvm.dso_local_equivalent<@f>`（`DSOLocalEquivalentOp::fold`）
 impl<'a> Fold<'a> for llvm::DSOLocalEquivalentOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ext = Extended { name: Str::Owned("llvm.dso_local_equivalent".into()), body: None, params: alloc::vec![self.function_name.clone()] };
-        Some(alloc::vec![Folded::Attr(Attribute::Extended { ext: alloc::boxed::Box::new(ext), ty: None })])
+        Some(alloc::vec![Folded::Attr(AttrData::Extended { ext: alloc::boxed::Box::new(ext), ty: None })])
     }
 }
 
 impl<'a> Materialize<'a> for llvm::DSOLocalEquivalentOp {
-    fn materialize(_: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
-        let Attribute::Extended { ext, .. } = value else { return None };
+    fn materialize(_: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
+        let AttrData::Extended { ext, .. } = value else { return None };
         let [f] = &ext.params[..] else { return None };
         (ext.name == "llvm.dso_local_equivalent").then(|| Self { function_name: f.clone(), res: ty, ..Default::default() })
     }
@@ -264,79 +265,79 @@ impl<'a> Materialize<'a> for llvm::DSOLocalEquivalentOp {
 
 /// `llvm.mlir.metadata_as_value` 的值是它包的元数据（`MetadataAsValueOp::fold`），物化回自己（结果是 `!llvm.metadata`）
 impl<'a> Fold<'a> for llvm::MetadataAsValueOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         Some(alloc::vec![Folded::Attr(self.metadata.clone())])
     }
 }
 
 impl<'a> Materialize<'a> for llvm::MetadataAsValueOp {
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, h: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(h);
-        let md = matches!(ty, Type::Extended(e) if e.name == "llvm.metadata");
+    fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
+        let ty = ssa.cfg().interners().legacy_type(h);
+        let md = matches!(ty, TypeData::Extended(e) if e.name == "llvm.metadata");
         md.then(|| Self { metadata: value.clone(), res: h, ..Default::default() })
     }
 }
 
 /// `llvm.mlir.zero`：整数 / 浮点得内建的 0，其余得 `#llvm.zero`（`ZeroOp::fold`），后者物化回 `llvm.mlir.zero`
 impl<'a> Fold<'a> for llvm::ZeroOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if matches!(ssa.interners().legacy_type(self.res), Type::Integer { .. } | Type::Float(_)) {
-            let z = Scalar::zero(ssa.interners().legacy_type(self.res))?;
-            return Some(alloc::vec![Folded::Attr(z.into_attr(ssa.interners().legacy_type(self.res).clone()).into_static())]);
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        if matches!(ssa.cfg().interners().legacy_type(self.res), TypeData::Integer { .. } | TypeData::Float(_)) {
+            let z = Scalar::zero(ssa.cfg().interners().legacy_type(self.res))?;
+            return Some(alloc::vec![Folded::Attr(z.into_attr(ssa.cfg().interners().legacy_type(self.res).clone()).into_static())]);
         }
         Some(alloc::vec![Folded::Attr(marker("llvm.zero"))])
     }
 }
 
 impl<'a> Materialize<'a> for llvm::ZeroOp {
-    fn materialize(_: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+    fn materialize(_: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         is_marker(value, "llvm.zero").then(|| Self { res: ty, ..Default::default() })
     }
 }
 
 /// `!llvm.ptr`（任意地址空间）
-fn is_ptr(ty: &Type<'_>) -> bool {
-    matches!(ty, Type::Extended(e) if e.name == "llvm.ptr")
+fn is_ptr(ty: Ty) -> bool {
+    matches!(ty, TypeData::Extended(e) if e.name == "llvm.ptr")
 }
 
 /// `#llvm.poison` / `#llvm.undef`（MLIR `LLVM::PoisonAttr` / `UndefAttr`，与 `#ub.poison` 不同）
-fn marker(name: &str) -> Attribute<'static> {
-    Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Owned(name.into()), body: None, params: Vec::new() }), ty: None }
+fn marker(name: &str) -> Attr {
+    AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Owned(name.into()), body: None, params: Vec::new() }), ty: None }
 }
 
-fn is_marker(a: &Attribute<'_>, name: &str) -> bool {
-    matches!(a, Attribute::Extended { ext, .. } if ext.name == name && ext.body.is_none())
+fn is_marker(a: Attr, name: &str) -> bool {
+    matches!(a, AttrData::Extended { ext, .. } if ext.name == name && ext.body.is_none())
 }
 
 /// `llvm.mlir.poison` 的值是 `#llvm.poison`（`PoisonOp::fold`），因此算常量，canonicalize 合并、上提它
 impl<'a> Fold<'a> for llvm::PoisonOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         Some(alloc::vec![Folded::Attr(marker("llvm.poison"))])
     }
 }
 
 /// `llvm.mlir.undef` 的值是 `#llvm.undef`（`UndefOp::fold`）
 impl<'a> Fold<'a> for llvm::UndefOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         Some(alloc::vec![Folded::Attr(marker("llvm.undef"))])
     }
 }
 
 impl<'a> Materialize<'a> for llvm::PoisonOp {
-    fn materialize(_: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+    fn materialize(_: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         is_marker(value, "llvm.poison").then(|| Self { res: ty, ..Default::default() })
     }
 }
 
 impl<'a> Materialize<'a> for llvm::UndefOp {
-    fn materialize(_: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+    fn materialize(_: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         is_marker(value, "llvm.undef").then(|| Self { res: ty, ..Default::default() })
     }
 }
 
 impl<'a> Materialize<'a> for llvm::ConstantOp {
-    fn materialize(_: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
-        if !matches!(value, Attribute::Bool(_) | Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Builtin { .. }) {
+    fn materialize(_: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
+        if !matches!(value, AttrData::Bool(_) | AttrData::Int { .. } | AttrData::Float { .. } | AttrData::Builtin { .. }) {
             return None;
         }
         Some(Self {

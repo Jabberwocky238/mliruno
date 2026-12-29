@@ -2,7 +2,7 @@
 //! 存数只读数据的低位、扩展只读源的低位、低位只依赖低位的运算（加减乘、逻辑运算），以及 `w` 形式的运算只读操作数的低 32 位。
 
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlircontext::ValueId;
 
 use super::{Bits, BitsTable, Ext, Known, KnownMap};
@@ -52,7 +52,7 @@ impl<'a> Bits<'a> for aarch64::Ubfm {
         (self.immr == 0 && self.imms < 63).then_some(Ext { src: self.rn, width: self.imms + 1, signed: false })
     }
 
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         let src = k.get(self.rn).zero;
         if self.imms == 63 {
             // `lsr #immr`
@@ -79,7 +79,7 @@ impl<'a> Bits<'a> for aarch64::Sbfm {
         (self.immr == 0 && self.imms < 63).then_some(Ext { src: self.rn, width: self.imms + 1, signed: true })
     }
 
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         self.ext().map_or(Known::UNKNOWN, |e| Known::sext(e.width))
     }
 
@@ -89,7 +89,7 @@ impl<'a> Bits<'a> for aarch64::Sbfm {
 }
 
 impl<'a> Bits<'a> for aarch64::Movz {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         self.constant(None).map_or(Known::UNKNOWN, Known::constant)
     }
 
@@ -100,7 +100,7 @@ impl<'a> Bits<'a> for aarch64::Movz {
 }
 
 impl<'a> Bits<'a> for aarch64::Movn {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         self.constant(None).map_or(Known::UNKNOWN, Known::constant)
     }
 
@@ -123,7 +123,7 @@ impl<'a> Bits<'a> for aarch64::Movk {
 }
 
 impl<'a> Bits<'a> for aarch64::AndImm {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::zext(bits(self.imm))
     }
 
@@ -133,79 +133,79 @@ impl<'a> Bits<'a> for aarch64::AndImm {
 }
 
 impl<'a> Bits<'a> for aarch64::Ldrb {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::zext(8)
     }
 }
 
 impl<'a> Bits<'a> for aarch64::LdarB {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::zext(8)
     }
 }
 
 impl<'a> Bits<'a> for aarch64::LdarH {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::zext(16)
     }
 }
 
 impl<'a> Bits<'a> for aarch64::LdrbReg {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::zext(8)
     }
 }
 
 impl<'a> Bits<'a> for aarch64::Ldrh {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::zext(16)
     }
 }
 
 impl<'a> Bits<'a> for aarch64::LdrhReg {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::zext(16)
     }
 }
 
 impl<'a> Bits<'a> for aarch64::Ldrsb {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         if wide_gpr(&self.rt) == Some(true) { Known::sext(8) } else { Known::UNKNOWN }
     }
 }
 
 impl<'a> Bits<'a> for aarch64::LdrsbReg {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         if self.rt.wide { Known::sext(8) } else { Known::UNKNOWN }
     }
 }
 
 impl<'a> Bits<'a> for aarch64::Ldrsh {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         if wide_gpr(&self.rt) == Some(true) { Known::sext(16) } else { Known::UNKNOWN }
     }
 }
 
 impl<'a> Bits<'a> for aarch64::LdrshReg {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         if self.rt.wide { Known::sext(16) } else { Known::UNKNOWN }
     }
 }
 
 impl<'a> Bits<'a> for aarch64::Ldrsw {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::sext(32)
     }
 }
 
 impl<'a> Bits<'a> for aarch64::LdrswReg {
-    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
         Known::sext(32)
     }
 }
 
 impl<'a> Bits<'a> for aarch64::Csel {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         k.get(self.rn).join(k.get(self.rm))
     }
 
@@ -215,7 +215,7 @@ impl<'a> Bits<'a> for aarch64::Csel {
 }
 
 impl<'a> Bits<'a> for aarch64::Csinc {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         // cond ? rn : rm + 1（`cset` 是两边都为零寄存器）
         let (a, b) = (k.get(self.rn), k.get(self.rm));
         if b.zero < 63 { Known::zext(a.zero.max(b.zero + 1)) } else { Known::UNKNOWN }
@@ -227,7 +227,7 @@ impl<'a> Bits<'a> for aarch64::Csinc {
 }
 
 impl<'a> Bits<'a> for aarch64::AndShift {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         if self.amount == 0 { Known::zext(k.get(self.rn).zero.min(k.get(self.rm).zero)) } else { Known::UNKNOWN }
     }
 
@@ -237,7 +237,7 @@ impl<'a> Bits<'a> for aarch64::AndShift {
 }
 
 impl<'a> Bits<'a> for aarch64::OrrShift {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         if self.amount == 0 { Known::zext(k.get(self.rn).zero.max(k.get(self.rm).zero)) } else { Known::UNKNOWN }
     }
 
@@ -247,7 +247,7 @@ impl<'a> Bits<'a> for aarch64::OrrShift {
 }
 
 impl<'a> Bits<'a> for aarch64::EorShift {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         if self.amount == 0 { Known::zext(k.get(self.rn).zero.max(k.get(self.rm).zero)) } else { Known::UNKNOWN }
     }
 
@@ -257,7 +257,7 @@ impl<'a> Bits<'a> for aarch64::EorShift {
 }
 
 impl<'a> Bits<'a> for aarch64::AddShift {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         // 进位最多多一位
         if self.amount == 0 { Known::zext((k.get(self.rn).zero.max(k.get(self.rm).zero) + 1).min(64)) } else { Known::UNKNOWN }
     }
@@ -298,7 +298,7 @@ impl<'a> Bits<'a> for aarch64::Msub {
 }
 
 impl<'a> Bits<'a> for aarch64::Lsrv {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         Known::zext(k.get(self.rn).zero)
     }
 
@@ -320,7 +320,7 @@ impl<'a> Bits<'a> for aarch64::Asrv {
 }
 
 impl<'a> Bits<'a> for aarch64::Udiv {
-    fn known(&self, _ssa: &SsaCfg<'_>, k: &KnownMap) -> Known {
+    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         Known::zext(k.get(self.rn).zero)
     }
 

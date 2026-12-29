@@ -12,6 +12,6 @@ pub struct SendOp {
     pub tag: ValueId,
     pub dest: ValueId,
     pub comm: ValueId,
-    #[dtype(stripped = "!mpi.retval")]
+    #[dtype(stripped = RetvalType)]
     pub retval: Option<Ty>,
 }

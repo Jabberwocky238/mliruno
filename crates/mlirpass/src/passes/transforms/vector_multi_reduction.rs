@@ -5,9 +5,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Const, Dim, IntoStatic, OpId, Scalar, ShapedType, Ty, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlirformat::{Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, vector};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::behaviors::{vector_combine, vector_masking};
@@ -60,7 +61,7 @@ impl Pass for LowerVectorMultiReduction {
         "lower-vector-multi-reduction"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.stages.iter().try_for_each(|s| s.run(cx, ssa, op, exec))
     }
 }
@@ -68,8 +69,8 @@ impl Pass for LowerVectorMultiReduction {
 // ---------------------------------------------------------------- 辅助
 
 /// 向量的（各维长度，各维是否可伸缩）
-fn shape(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<bool>)> {
-    let s = VectorType::try_from(ty).ok()?.shaped();
+fn shape(ty: Ty) -> Option<(Vec<i64>, Vec<bool>)> {
+    let s = Shaped::vector(ty).ok()?.shaped();
     let dims = s.shape.as_ref()?;
     Some((dims.iter().map(i64::from).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
 }
@@ -84,7 +85,7 @@ fn mask_op(rw: &mut Rewriter<'_, '_>, inner: OpId, mask: Option<ValueId>) -> Val
     let v = rw.ssa().op(inner).result(0);
     let Some(mask) = mask else { return v };
     let ty = rw.ty_of(v);
-    let results_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+    let results_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
     let results_ty: Vec<Ty> = (&results_ty).iter().map(|t| *t).collect();
     let m = rw.create(&vector::MaskOp { mask, results: results_ty, ..Default::default() }, inner);
     let b = rw.add_block(rw.ssa().op(m).region(0));
@@ -98,11 +99,11 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perm: &[i64], before: OpId) 
     let d: Vec<i64> = perm.iter().map(|&p| d[p as usize]).collect();
     let s: Vec<bool> = perm.iter().map(|&p| s[p as usize]).collect();
     let result = Type::vector(&d, &s, rw.ty_of(v).element_type().clone());
-    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(perm), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
+    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(perm), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
-fn shape_cast(rw: &mut Rewriter<'_, '_>, source: ValueId, result: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&vector::ShapeCastOp { source, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
+fn shape_cast(rw: &mut Rewriter<'_, '_>, source: ValueId, result: Ty, before: OpId) -> ValueId {
+    rw.create_value(&vector::ShapeCastOp { source, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 /// `v[i]`
@@ -110,14 +111,14 @@ fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, i: i64, before: OpId) -> Value
     let ty = rw.ty_of(v);
     let (d, s) = shape(&ty).unwrap_or_default();
     let result = if d.len() <= 1 { ty.element_type().clone() } else { Type::vector(&d[1..], &s[1..], ty.element_type().clone()) };
-    rw.create_value(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[i]), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
+    rw.create_value(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[i]), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 /// 新的 `multi_reduction`（`red` 是各维是否归约），被遮罩时包进 `vector.mask`
 fn multi_reduction(rw: &mut Rewriter<'_, '_>, r: &vector::MultiDimReductionOp, source: ValueId, acc: ValueId, red: &[bool], mask: Option<ValueId>, before: OpId) -> ValueId {
     let dims: Vec<i64> = red.iter().enumerate().filter(|&(_, &b)| b).map(|(i, _)| i as i64).collect();
     let dest = rw.ty_of(acc);
-    let dest_ty = rw.ssa().interners().legacy_ty(&dest);
+    let dest_ty = rw.ssa().cfg().interners().legacy_ty(&dest);
     let o = rw.create(&vector::MultiDimReductionOp { source, acc, kind: r.kind.clone(), reduction_dims: Attribute::dense_i64(&dims), dest: dest_ty, ..Default::default() }, before);
     mask_op(rw, o, mask)
 }
@@ -256,17 +257,17 @@ impl<'a> Rule<'a> for TwoDimToReduction {
             return false;
         }
         let dest = r.dest.clone();
-        let Some(z) = Scalar::zero(rw.ssa().interners().legacy_type(dest).element_type()) else { return false };
+        let Some(z) = Scalar::zero(rw.ssa().cfg().interners().legacy_type(dest).element_type()) else { return false };
         let (root, mask) = root(rw, op);
-        let value = Attribute::from(Const::splat(z, rw.ssa().interners().legacy_type(dest).clone()));
-        let h_result = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(dest));
+        let value = Attribute::from(Const::splat(z, rw.ssa().cfg().interners().legacy_type(dest).clone()));
+        let h_result = rw.ssa().cfg().interners().legacy_ty(&rw.ssa().cfg().interners().legacy_type(dest));
         let mut result = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, root);
-        let elem = rw.ssa().interners().legacy_type(dest).element_type().clone();
+        let elem = rw.ssa().cfg().interners().legacy_type(dest).element_type().clone();
         for i in 0..d[0] {
             let v = extract(rw, r.source, i, root);
             let a = extract(rw, r.acc, i, root);
             let m = mask.map(|m| extract(rw, m, i, root));
-            let dest_ty = rw.ssa().interners().legacy_ty(&elem);
+            let dest_ty = rw.ssa().cfg().interners().legacy_ty(&elem);
             let o = rw.create(&vector::ReductionOp { vector: v, acc: alloc::vec![a], kind: r.kind.clone(), dest: dest_ty, ..Default::default() }, root);
             let x = mask_op(rw, o, m);
             result = rw.create_value(&vector::InsertOp { value_to_store: x, dest: result, static_position: Attribute::dense_i64(&[i]), result: dest, ..Default::default() }, root);

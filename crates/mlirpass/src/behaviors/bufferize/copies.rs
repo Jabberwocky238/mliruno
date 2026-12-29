@@ -3,7 +3,8 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ShapedType, TensorType, ValueId};
+use mlircontext::{OpId, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::tensor;
 
 use super::Bufferizer;
@@ -27,7 +28,7 @@ impl<'b, 'r, 's, 'a> TensorCopies<'b, 'r, 's, 'a> {
             let ssa = a.ssa();
             for (i, &v) in ssa.op(op).operands().iter().enumerate() {
                 let ty = ssa.value(v).ty();
-                let Ok(t) = TensorType::try_from(ty) else { continue };
+                let Ok(t) = Shaped::tensor(ty) else { continue };
                 if a.in_place(op, i) {
                     continue;
                 }
@@ -40,7 +41,7 @@ impl<'b, 'r, 's, 'a> TensorCopies<'b, 'r, 's, 'a> {
                     _ => None,
                 };
                 match single {
-                    Some(r) if !a.writes(op, i) && a.aliasing_operands(r).len() == 1 && TensorType::try_from(ssa.value(r).ty()).is_ok_and(|t| t.has_rank()) => {
+                    Some(r) if !a.writes(op, i) && a.aliasing_operands(r).len() == 1 && Shaped::tensor(ssa.value(r).ty()).is_ok_and(|t| t.has_rank()) => {
                         values.push((r, !a.can_omit_copy(op, i)));
                     }
                     _ => operands.push((i, !a.can_omit_copy(op, i))),

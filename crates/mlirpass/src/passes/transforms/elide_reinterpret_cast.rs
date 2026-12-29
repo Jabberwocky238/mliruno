@@ -12,9 +12,10 @@ use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, ApInt, Attribute, Const, MemRefType, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::{arith, memref, scf};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::Ofr;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -41,7 +42,7 @@ impl Pass for ElideReinterpretCast {
         "memref-elide-reinterpret-cast"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::CopyOp>() || ssa.op(o).is::<memref::LoadOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
@@ -58,8 +59,8 @@ impl Pass for ElideReinterpretCast {
     }
 }
 
-fn identity_layout(ty: &Type<'_>) -> bool {
-    MemRefType::try_from(ty).is_ok_and(|m| m.layout().is_none_or(|l| AffineMap::try_from(l).is_ok_and(|a| a.is_identity())))
+fn identity_layout(ty: Ty) -> bool {
+    Shaped::memref(ty).is_ok_and(|m| m.layout().is_none_or(|l| AffineMap::try_from(l).is_ok_and(|a| a.is_identity())))
 }
 
 /// 恒等布局的步长
@@ -72,7 +73,7 @@ fn identity_strides(shape: &[i64]) -> Vec<i64> {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
     let c = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
     rw.ssa().op(c).result(0)
 }
@@ -84,10 +85,10 @@ struct DimsAndOffsets {
     offsets: Option<Vec<i64>>,
 }
 
-fn dims_and_offsets(ssa: &SsaCfg<'_>, rc: &memref::ReinterpretCastOp) -> Option<DimsAndOffsets> {
+fn dims_and_offsets(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCastOp) -> Option<DimsAndOffsets> {
     let src_ty = ssa.value(rc.source).ty();
     let src = src_ty.static_shape()?;
-    let res = ssa.interners().legacy_type(rc.result).static_shape()?;
+    let res = ssa.cfg().interners().legacy_type(rc.result).static_shape()?;
     if src.len() != res.len() || !identity_layout(src_ty) {
         return None;
     }
@@ -145,7 +146,7 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
     let Some(d) = dims_and_offsets(ssa, &rc) else { return false };
     let dst = rc.source;
     let Some(dst_shape) = ssa.value(dst).ty().static_shape() else { return false };
-    let Some(res_shape) = rw.ssa().interners().legacy_type(rc.result).static_shape() else { return false };
+    let Some(res_shape) = rw.ssa().cfg().interners().legacy_type(rc.result).static_shape() else { return false };
     if let Some(offs) = &d.offsets
         && res_shape.iter().enumerate().any(|(i, &n)| offs[i] + n > dst_shape[i])
     {
@@ -197,7 +198,7 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
         }
     }
     let elem = rw.ssa().value(x.source).ty().element_type().owned();
-    let result_ty = rw.ssa().interners().legacy_ty(&elem);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&elem);
     let l = rw.create_at(&memref::LoadOp { memref: x.source, indices: load_idx, result: result_ty, ..Default::default() }, here);
     let val = rw.ssa().op(l).result(0);
     rw.create_at(&memref::StoreOp { value: val, memref: dst, indices: store_idx, ..Default::default() }, here);
@@ -210,7 +211,7 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
 }
 
 /// 只增删单位维时源维与结果维的对应（上游 `getNonUnitDimMapping`）
-fn non_unit_mapping(ssa: &SsaCfg<'_>, rc: &memref::ReinterpretCastOp) -> Option<Vec<(usize, usize)>> {
+fn non_unit_mapping(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCastOp) -> Option<Vec<(usize, usize)>> {
     let offs = Ofr::mixed_attr(&rc.static_offsets, &rc.offsets);
     if !matches!(offs.as_slice(), [Ofr::C(0)]) {
         return None;
@@ -221,7 +222,7 @@ fn non_unit_mapping(ssa: &SsaCfg<'_>, rc: &memref::ReinterpretCastOp) -> Option<
         return None;
     }
     let input = ssa.value(rc.source).ty().dims()?;
-    let output = ssa.interners().legacy_type(rc.result).dims()?;
+    let output = ssa.cfg().interners().legacy_type(rc.result).dims()?;
     let (mut i, mut o) = (0, 0);
     let mut out = Vec::new();
     while i < input.len() || o < output.len() {

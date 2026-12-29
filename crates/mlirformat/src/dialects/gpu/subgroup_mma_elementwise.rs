@@ -8,6 +8,6 @@ use super::*;
 pub struct SubgroupMmaElementwiseOp {
     pub args: Vec<ValueId>,
     #[name = "opType"]
-    pub op_type: MmaElementwiseOp,
+    pub op_type: MMAElementwiseOp,
     pub res: Ty,
 }

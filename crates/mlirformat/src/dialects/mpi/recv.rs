@@ -12,6 +12,6 @@ pub struct RecvOp {
     pub tag: ValueId,
     pub source: ValueId,
     pub comm: ValueId,
-    #[dtype(stripped = "!mpi.retval")]
+    #[dtype(stripped = RetvalType)]
     pub retval: Option<Ty>,
 }

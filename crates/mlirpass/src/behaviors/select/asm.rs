@@ -6,7 +6,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::Attribute;
+use Attribute;
 use mlirformat::dialects::llvm::InlineAsmOp;
 
 /// 寄存器的号：（是否浮点 / 向量寄存器，编号）
@@ -44,9 +44,9 @@ impl AsmTemplate {
         Some(Self { src: Self::local_labels(&src)?, outs, ins })
     }
 
-    fn text(a: &Attribute<'_>) -> Option<String> {
+    fn text(a: Attr) -> Option<String> {
         match a {
-            Attribute::Str { lit, .. } => Some(Self::unescape(lit)),
+            AttrData::Str { lit, .. } => Some(Self::unescape(lit)),
             _ => None,
         }
     }

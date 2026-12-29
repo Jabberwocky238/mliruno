@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Str};
+use mlircontext::{Attr, AttrData, Sym};
 use mlirformat::dialects::func::FuncOp;
 
 /// 函数 `f` 的参数属性
@@ -17,17 +17,17 @@ impl<'f> ArgAttrs<'f> {
     }
 
     /// 第 `i` 个参数的属性 `name`
-    pub(crate) fn get<'x>(f: &'x FuncOp, i: usize, name: &str) -> Option<&'x Attribute<'static>> {
-        let Some(Attribute::Array(ds)) = &f.arg_attrs else { return None };
-        let Some(Attribute::Dict(d)) = ds.get(i) else { return None };
+    pub(crate) fn get<'x>(f: &'x FuncOp, i: usize, name: &str) -> Option<Attr> {
+        let Some(AttrData::Array(ds)) = &f.arg_attrs else { return None };
+        let Some(AttrData::Dict(d)) = ds.get(i) else { return None };
         d.iter().find(|a| a.name == name)?.value.as_ref()
     }
 
     /// 各参数的字典，补齐到参数个数
-    fn dicts(&mut self) -> Vec<Vec<NamedAttr<'static>>> {
+    fn dicts(&mut self) -> Vec<Vec<(Sym, Attr)>> {
         let n = self.f.function_type.function().map_or(0, |t| t.inputs.len());
-        let mut out: Vec<Vec<NamedAttr<'static>>> = match self.f.arg_attrs.take() {
-            Some(Attribute::Array(ds)) => ds.into_iter().map(|d| if let Attribute::Dict(d) = d { d } else { Vec::new() }).collect(),
+        let mut out: Vec<Vec<(Sym, Attr)>> = match self.f.arg_attrs.take() {
+            Some(AttrData::Array(ds)) => ds.into_iter().map(|d| if let AttrData::Dict(d) = d { d } else { Vec::new() }).collect(),
             _ => Vec::new(),
         };
         out.resize_with(n.max(out.len()), Vec::new);
@@ -35,7 +35,7 @@ impl<'f> ArgAttrs<'f> {
     }
 
     /// 设第 `i` 个参数的属性 `name`（字典按名字有序）
-    pub(crate) fn set(&mut self, i: usize, name: &str, value: Attribute<'static>) {
+    pub(crate) fn set(&mut self, i: usize, name: &str, value: Attr) {
         let mut ds = self.dicts();
         let d = &mut ds[i];
         d.retain(|a| a.name != name);

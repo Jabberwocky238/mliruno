@@ -15,9 +15,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Extended, FloatKind, IntoStatic, OpId, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId};
 use mlirformat::dialects::arith;
-use mlirformat::{At, Def, Mapping, SsaCfg};
+use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -51,11 +51,11 @@ impl Widening {
     }
 
     /// 换成目标类型（元素类型也换）；不涉及时为 `None`
-    fn convert(&self, t: &Type<'_>) -> Option<Type<'static>> {
+    fn convert(&self, t: Ty) -> Option<Ty> {
         match t {
-            Type::Float(k) if self.widens(*k) => Some(Type::Float(self.target)),
-            Type::Shaped(_) => match t.element_type() {
-                Type::Float(k) if self.widens(*k) => Some(t.with_element(Type::Float(self.target)).into_static()),
+            TypeData::Float(k) if self.widens(*k) => Some(TypeData::Float(self.target)),
+            TypeData::Shaped(_) => match t.element_type() {
+                TypeData::Float(k) if self.widens(*k) => Some(t.with_element(TypeData::Float(self.target)).into_static()),
                 _ => None,
             },
             _ => None,
@@ -105,14 +105,14 @@ impl Pass for MathExtendToSupportedTypes {
         "math-extend-to-supported-types"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.0.run(cx, ssa, op);
         Ok(())
     }
 }
 
-fn contract() -> Option<Attribute<'static>> {
-    Some(Attribute::Extended { ext: Box::new(Extended { name: Str::from("arith.fastmath"), body: Some(Str::from("<contract>")), params: Vec::new() }), ty: None })
+fn contract() -> Option<Attr> {
+    Some(AttrData::Extended { ext: Box::new(Extended { name: Str::from("arith.fastmath"), body: Some(Str::from("<contract>")), params: Vec::new() }), ty: None })
 }
 
 impl Pass for ArithEmulateUnsupportedFloats {
@@ -120,14 +120,14 @@ impl Pass for ArithEmulateUnsupportedFloats {
         "arith-emulate-unsupported-floats"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.0.run(cx, ssa, op);
         Ok(())
     }
 }
 
 impl Widening {
-    fn run(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
+    fn run(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && self.candidate(ssa.op(o).name()) && ssa.op(o).regions().is_empty()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         // 值 → 扩到目标类型的值
@@ -149,7 +149,7 @@ impl Widening {
                             Def::Arg(b, _) => At::Start(b),
                             Def::Forward => continue,
                         };
-                        let out_ty = rw.ssa().interners().legacy_ty(&to);
+                        let out_ty = rw.ssa().cfg().interners().legacy_ty(&to);
                         let e = rw.create_at(&arith::ExtF { input: v, out: out_ty, fastmath: contract(), ..Default::default() }, at);
                         let w = rw.ssa().op(e).result(0);
                         widened.insert(v, w);
@@ -163,13 +163,13 @@ impl Widening {
             let mut repl = Vec::with_capacity(olds.len());
             let mut at = At::After(new);
             for (&old, &n) in olds.iter().zip(&news) {
-                let old_ty_id = rw.ssa().value(old).ty_id();
+                let old_ty_id = rw.ssa().value(old).ty();
                 let old_ty = rw.ty_of(old);
                 let Some(to) = self.convert(old_ty) else {
                     repl.push(n);
                     continue;
                 };
-                let h_ty = rw.ssa().interners().legacy_ty(&to);
+                let h_ty = rw.ssa().cfg().interners().legacy_ty(&to);
                 rw.set_result_type(new, n, h_ty);
                 let t = rw.create_at(&arith::TruncF { input: n, out: old_ty_id, fastmath: contract(), ..Default::default() }, at);
                 at = At::After(t);

@@ -48,7 +48,8 @@ fn dialects() -> Dialects {
 
 /// generic、custom 各自读入后按两种写法打印，都要与 mlir-opt 一致
 fn round_trip(generic: &str, custom: &str) {
-    let (ctx, d) = (Context::new(), dialects());
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare(&mut ctx);
     for (what, src) in [("generic", generic), ("custom", custom)] {
         let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);
@@ -199,7 +200,8 @@ fn successor_operands_and_attrs() {
 /// 剩下的 3 个值又不能平分给两组时读不到，不会读到别的字段的值
 #[test]
 fn field_readers_follow_the_segments() {
-    let (ctx, d) = (Context::new(), dialects());
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare(&mut ctx);
     let src = "module {\n  func.func @f(%arg0: i1, %arg1: i32, %arg2: i64) {\n    cf.cond_br %arg0, ^bb1(%arg1, %arg2 : i32, i64), ^bb2(%arg2 : i64)\n  ^bb1(%0: i32, %1: i64):\n    return\n  ^bb2(%2: i64):\n    return\n  }\n}\n";
     let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);

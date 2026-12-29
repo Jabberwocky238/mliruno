@@ -48,7 +48,8 @@ fn dialects() -> Dialects {
 
 /// generic、custom 各自读入后按两种写法打印，都要与 mlir-opt 一致
 fn round_trip(generic: &str, custom: &str) {
-    let (ctx, d) = (Context::new(), dialects());
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare(&mut ctx);
     for (what, src) in [("generic", generic), ("custom", custom)] {
         let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);

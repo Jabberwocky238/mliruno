@@ -18,10 +18,11 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, OpId, RegionId, Traits, ValueId};
+use mlircontext::{Attr, AttrData, OpId, RegionId, Traits, ValueId};
+use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::InductionRanges;
 use crate::passes::conversions::Build;
@@ -65,7 +66,7 @@ impl Pass for IndVarSimplify {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -91,8 +92,8 @@ impl Pass for IndVarSimplify {
             let decided = InductionRanges::new(ssa, &cfg, r, &self.branches).decide();
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
-                let ty = ssa.value(res).ty_id();
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: ty, ..Default::default() }, At::Before(o));
+                let ty = ssa.value(res).ty();
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: AttrData::Bool(k), res: ty, ..Default::default() }, At::Before(o));
                 ssa.value_mut(res).replace_all_uses(c);
                 ssa.op_mut(o).erase();
             }
@@ -105,7 +106,7 @@ impl IndVarSimplify {
     /// 同步步进的整数归纳变量合并（同 LLVM IndVarSimplify 删冗余的归纳变量）：同一循环头的块参数 a、b，回边上各传自己加同一个
     /// 常数 C、进入值都是常量（相差 d）或是同一个值（d = 0）时，b 恒等于 a + d（模 2^w 精确，回绕也成立）：b 的用处换成
     /// a + d，之后 b 没人用、由区域化简删掉。bench 的 input()（Range 的下标与 Vec 的写入位置每圈都加 1）：每圈少一次 add、一个寄存器
-    fn merge_ivs(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
+    fn merge_ivs(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             let [latch] = l.latches[..] else { continue };
@@ -152,8 +153,8 @@ impl IndVarSimplify {
                     if !ssa.value(b).has_uses() {
                         continue;
                     }
-                    let ty_id = ssa.value(b).ty_id();
-                    let ty = mlircontext::IntoStatic::into_static(ssa.value(b).ty().clone());
+                    let ty_id = ssa.value(b).ty();
+                    let ty = IntoStatic::into_static(ssa.value(b).ty().clone());
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = if d == 0 {
                         args[i]
@@ -182,7 +183,7 @@ impl IndVarSimplify {
                     // 进入值可能是只有一个前驱的块（前置块）的块参数：追到那条边上传进来的值
                     let resolve = |mut v: ValueId| {
                         for _ in 0..4 {
-                            let mlirformat::Def::Arg(blk, n) = ssa.value(v).def() else { break };
+                            let mlircontext::Def::Arg(blk, n) = ssa.value(v).def() else { break };
                             let [pu] = ssa.block(blk).preds() else { break };
                             let Some(pb) = ssa.op(pu.op).parent_block() else { break };
                             let Some((_, _, ins)) = edge_operands(ssa, &self.branches, pb, blk) else { break };
@@ -209,7 +210,7 @@ impl IndVarSimplify {
                         continue;
                     }
                     let b = args[j];
-                    let ty = ssa.value(b).ty_id();
+                    let ty = ssa.value(b).ty();
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = if d == 0 {
                         args[i]
@@ -218,7 +219,7 @@ impl IndVarSimplify {
                             base: args[i],
                             dynamic_indices: alloc::vec::Vec::new(),
                             raw_constant_indices: Attribute::dense_array(32, &[d]),
-                            elem_type: Attribute::Type(mlircontext::Type::int(8)),
+                            elem_type: AttrData::Type(Ty::I8),
                             res: ty,
                             ..Default::default()
                         };
@@ -244,7 +245,7 @@ impl IndVarSimplify {
                     // b 的用处（除了它自己回边上的 b + C）换成 a + d
                     let (a, b) = (args[i], args[j]);
                     let nb = ssa.value(next[j]).defining_op();
-                    let uses: Vec<mlirformat::Use> = ssa.value(b).uses().iter().filter(|u| Some(u.op) != nb).copied().collect();
+                    let uses: Vec<mlircontext::Use> = ssa.value(b).uses().iter().filter(|u| Some(u.op) != nb).copied().collect();
                     if uses.is_empty() {
                         continue;
                     }
@@ -259,11 +260,11 @@ impl IndVarSimplify {
                         D::Const(ApInt::low_bits(b.wrapping_sub(a), wi))
                     } else {
                         let Some(pt) = ssa.block(pb).last_op() else { continue };
-                        let ty = ssa.value(args[j]).ty_id();
+                        let ty = ssa.value(args[j]).ty();
                         D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
                     };
-                    let ty_id = ssa.value(b).ty_id();
-                    let ty = mlircontext::IntoStatic::into_static(ssa.value(b).ty().clone());
+                    let ty_id = ssa.value(b).ty();
+                    let ty = IntoStatic::into_static(ssa.value(b).ty().clone());
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = match d {
                         D::Const(0) => a,
@@ -291,7 +292,7 @@ impl IndVarSimplify {
     /// 出口条件换成 `icmp uge / ult i, c0 + N / s`。两者同步，i 不超过 `c0 + N / s`，所以等价；之后约束消除与本 pass 的
     /// 范围分析能从出口分支的另一侧得到 `i < c0 + N / s`（切片迭代器 `chunks_exact` + `enumerate` 里的下标越界检查）。
     /// 改了返回真（CFG 要重算）
-    fn lftr(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
+    fn lftr(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             let [latch] = l.latches[..] else { continue };
@@ -329,8 +330,8 @@ impl IndVarSimplify {
                     (end <= ApInt::low_bits(u64::MAX, w)).then_some((a, end))
                 });
                 let Some((i, end)) = counter else { continue };
-                let ty_id = ssa.value(i).ty_id();
-                let ty = mlircontext::IntoStatic::into_static(ssa.value(i).ty().clone());
+                let ty_id = ssa.value(i).ty();
+                let ty = IntoStatic::into_static(ssa.value(i).ty().clone());
                 let pred = if cmp.predicate == ICmpPredicate::Eq { ICmpPredicate::Uge } else { ICmpPredicate::Ult };
                 let mut b = Build::new(ssa, cx.dialects());
                 let k = b.value(&llvm::ConstantOp { value: Attribute::of_int(end as i128, ty.clone()), res: ty_id, ..Default::default() }, At::Before(term));

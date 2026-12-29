@@ -6,13 +6,27 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attr, AttrData, BlockId, Context, RegionId, StaticSingleAssignment, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Context, RegionId, StaticSingleAssignment, Ty, TypeData, ValueId, Dim, ShapedKind, TypeTrait};
 
 use crate::ir::Args;
 #[allow(unused_imports)]
 use crate::{Body, Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-#[mlir::dialect("emitc")]
+mod types;
+pub use types::{ArrayType, LValueType, OpaqueType, PointerType, PtrDiffTType, SignedSizeTType, SizeTType};
+
+#[mlir::dialect(
+    "emitc",
+    types(
+        ArrayType,
+        LValueType,
+        OpaqueType,
+        PointerType,
+        PtrDiffTType,
+        SignedSizeTType,
+        SizeTType
+    )
+)]
 pub struct EmitcDialect;
 
 impl EmitcDialect {
@@ -200,22 +214,14 @@ pub enum ClassType {
 
 /// `!emitc.lvalue<T>` 的 `T`（`emitc.load` 的结果类型，上游 `LValueType::getValueType`）；不是左值类型时为它本身
 fn lvalue_value_type(ctx: &Context, t: Ty) -> Ty {
-    if let Some(inner) = Body::of_ty(ctx, t, "emitc.lvalue").and_then(|b| b.strip_prefix('<')?.strip_suffix('>'))
-        && let Ok(t) = crate::Cursor::parse_type(ctx, inner)
-    {
-        return t;
-    }
-    t
+    LValueType::of(t, ctx).map_or(t, |l| l.value)
 }
 
 /// 初值按什么类型读（上游 `getInitializerTypeForGlobal`）：`!emitc.array<..>` 按同形状的 tensor，其余按它本身
 fn initializer_type(ctx: &Context, t: Ty) -> Ty {
-    if let Some(body) = Body::of_ty(ctx, t, "emitc.array")
-        && let Ok(t) = crate::Cursor::parse_type(ctx, &format!("tensor{body}"))
-    {
-        return t;
-    }
-    t
+    let Some(a) = ArrayType::of(t, ctx) else { return t };
+    let shape = a.shape.iter().map(|&d| u64::try_from(d).map_or(Dim::Dynamic, |_| Dim::Static(d))).collect();
+    ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(shape), elem: a.elem, extras: Default::default() })
 }
 
 /// `type [= value]`（`emitc.global` / `emitc.field` 的 custom 片段）：初值不写类型，按 [`initializer_type`] 补上

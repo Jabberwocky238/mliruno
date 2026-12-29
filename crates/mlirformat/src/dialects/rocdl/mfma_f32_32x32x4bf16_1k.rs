@@ -15,7 +15,6 @@ pub struct MfmaF3232x32x4bf161kOp {
     pub cbsz: Attr,
     #[attr(int = "i32")]
     pub abid: Attr,
-    #[attr(dialect = "rocdl<mfma_perm_b")]
-    pub blgp: Attr,
+    pub blgp: MFMAPermB,
     pub res: Ty,
 }

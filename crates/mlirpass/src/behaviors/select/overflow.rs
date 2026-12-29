@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, ValueId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlirformat::dialects::llvm;
 
 use super::{branch, cond_branch_condition, pass_args, value_width, ISel, ISelTarget, Select, SelectRule, Test};
@@ -20,7 +20,7 @@ struct Overflow {
 }
 
 /// `op` 是带溢出标志的加减时的内容（按类型列表查）
-fn overflow_of(ssa: &SsaCfg<'_>, op: OpId) -> Option<Overflow> {
+fn overflow_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Overflow> {
     let o = ssa.op(op);
     let (lhs, rhs, sub, signed) = if let Some(x) = o.get::<llvm::SAddWithOverflowOp>() {
         (x.operand0, x.operand1, false, true)
@@ -43,7 +43,7 @@ struct Fields {
 }
 
 impl Fields {
-    fn of(ssa: &SsaCfg<'_>, op: OpId) -> Option<Self> {
+    fn of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Self> {
         let mut f = Self { values: Vec::new(), bits: Vec::new() };
         for u in ssa.value(ssa.op(op).result(0)).uses() {
             match ssa.op(u.op).get::<llvm::ExtractValueOp>()?.position.ints()?[..] {
@@ -56,7 +56,7 @@ impl Fields {
     }
 
     /// 溢出位只当同一块里一个条件跳转的条件时：那个跳转，与能不能把整个运算推迟到跳转跟前（[`late`]）
-    fn branch(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(OpId, bool)> {
+    fn branch(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(OpId, bool)> {
         let [bit] = self.bits[..] else { return None };
         let v = ssa.op(bit).result(0);
         let [u] = ssa.value(v).uses() else { return None };
@@ -66,7 +66,7 @@ impl Fields {
 }
 
 /// `x` 的结果在跳转 `br` 之前没有真正的用处：在本块里只给 `br` 当块参数，或先扩展 / 截断（不改标志，能跟着挪到加减之后）再这样用
-fn late(ssa: &SsaCfg<'_>, x: OpId, br: OpId) -> bool {
+fn late(ssa: &StaticSingleAssignment<'_>, x: OpId, br: OpId) -> bool {
     let home = ssa.op(br).parent_block();
     ssa.value(ssa.op(x).result(0)).uses().iter().all(|w| {
         let o = ssa.op(w.op);

@@ -3,7 +3,8 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{MemRefType, Type, ValueId};
+use mlircontext::{Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 
 use crate::behaviors::bufferize::BufferAnalysis;
 
@@ -16,13 +17,13 @@ pub(super) struct LoopArg {
 
 impl LoopArg {
     /// 终结符送回的值的缓冲区类型：终结符已缓冲化（值是 memref）时就是它的类型
-    pub(super) fn yielded_type(a: &BufferAnalysis<'_, '_>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    pub(super) fn yielded_type(a: &BufferAnalysis<'_, '_>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let ty = a.ssa().value(v).ty();
-        if MemRefType::try_from(ty).is_ok() { Ok(ty.owned()) } else { a.buffer_type_in(v, stack) }
+        if Shaped::memref(ty).is_ok() { Ok(ty.owned()) } else { a.buffer_type_in(v, stack) }
     }
 
     /// 初值与送回值的缓冲区类型相同时取它，否则取全动态布局；迭代参数已在求两次时取初值的，免得绕圈
-    pub(super) fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    pub(super) fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let init = a.buffer_type_in(self.init, stack)?;
         if stack.iter().filter(|&&v| v == self.arg).count() >= 2 {
             return Ok(init);

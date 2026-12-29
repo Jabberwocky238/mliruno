@@ -8,8 +8,8 @@
 //! - `fence`：`mfence`；单线程作用域（`atomic_signal_fence`）不出指令。
 
 
-use mlircontext::{OpId, RegionId, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp};
 use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
 
@@ -111,7 +111,7 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
         let Some(r) = b.ssa.op(o).get::<llvm::AtomicRMWOp>() else { continue };
         let res = b.ssa.op(o).result(0);
         let ty = b.ty(res);
-        if !matches!(ty, Type::Integer { width: 8 | 16 | 32 | 64, .. }) {
+        if !matches!(ty, TypeData::Integer { width: 8 | 16 | 32 | 64, .. }) {
             continue;
         }
         let pred = match r.bin_op {
@@ -125,10 +125,10 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
         let Some(init_block) = b.ssa.op(o).parent_block() else { continue };
         let Some(next) = b.ssa.op(o).next() else { continue };
         let loop_block = b.ssa.op_mut(o).split_block();
-        let h_ty = b.ssa.interners().legacy_ty(&ty);
+        let h_ty = b.ssa.cfg().interners().legacy_ty(&ty);
         let old = b.ssa.block_mut(loop_block).add_arg(h_ty, None);
         let end_block = b.ssa.op_mut(next).split_block();
-        let t = b.ssa.interners().legacy_ty(&ty);
+        let t = b.ssa.cfg().interners().legacy_ty(&ty);
         // 前半块：读旧值，跳进循环
         let init = b.value(&llvm::LoadOp { addr: r.ptr, res: t, ..Default::default() }, At::End(init_block));
         b.op(&llvm::BrOp { dest: loop_block, dest_operands: alloc::vec![init], ..Default::default() }, At::End(init_block));
@@ -144,7 +144,7 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
             (AtomicBinOp::Xor, _) => b.value(&llvm::XOrOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at),
             _ => {
                 let a = b.value(&llvm::AndOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at);
-                let m1 = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(-1, ty.clone()), res: t, ..Default::default() }, at);
+                let m1 = b.value(&llvm::ConstantOp { value: Attribute::of_int(-1, ty.clone()), res: t, ..Default::default() }, at);
                 b.value(&llvm::XOrOp { lhs: a, rhs: m1, res: t, ..Default::default() }, at)
             }
         };
@@ -154,8 +154,8 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
             llvm::AtomicOrdering::AcqRel => llvm::AtomicOrdering::Acquire,
             o => o,
         };
-        let pair = crate::passes::conversions::arith_to_llvm::llvm_struct(&[ty.clone(), Type::I1]);
-        let pair = b.ssa.interners().legacy_ty(&pair);
+        let pair = crate::passes::conversions::arith_to_llvm::llvm_struct(&[ty.clone(), Ty::I1]);
+        let pair = b.ssa.cfg().interners().legacy_ty(&pair);
         let cx = b.value(&llvm::AtomicCmpXchgOp { ptr: r.ptr, cmp: old, val: new, success_ordering: r.ordering, failure_ordering: failure, res: pair, ..Default::default() }, at);
         let seen = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(&[0]), res: t, ..Default::default() }, at);
         let ok = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() }, at);

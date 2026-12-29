@@ -1,6 +1,7 @@
 //! `affine.store` 的目标是 subview / expand_shape / collapse_shape 时改写源（上游 `AffineStoreOpOf*Folder`）。
 
-use mlircontext::{AffineMap, Attribute, OpId};
+use mlircontext::{Attr, AttrData, OpId};
+use mlirformat::AffineMap;
 use mlirformat::dialects::affine;
 
 use crate::passes::memref_view::AliasFolder;

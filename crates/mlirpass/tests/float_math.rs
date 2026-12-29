@@ -115,7 +115,7 @@ fn x86_asm(ir: &str) -> String {
     let exec = one_thread();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    let f = ssa.block(ssa.top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
+    let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
     ds.print_asm(&ctx, &ssa, ssa.op(f).region(0)).unwrap()
 }
 

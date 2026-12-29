@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -33,7 +33,7 @@ impl Default for LoopInvariantCodeMotion {
 impl LoopInvariantCodeMotion {
     /// 循环 op 的循环 region：上游实现 `LoopLikeOpInterface` 的 op 按 [`upstream_loop_regions`](Self::upstream_loop_regions)；
     /// 其余登记了 region 分支行为的 op，能绕回自身的 region 都算（外部方言的循环由此认出）
-    fn loop_regions(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
+    fn loop_regions(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<RegionId> {
         let named = Self::upstream_loop_regions(ssa, op);
         if !named.is_empty() {
             return named;
@@ -47,7 +47,7 @@ impl LoopInvariantCodeMotion {
     }
 
     /// 上游循环 op 的循环 region（上游 `getLoopRegions`）；不是循环为空
-    pub(super) fn upstream_loop_regions(ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
+    pub(super) fn upstream_loop_regions(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<RegionId> {
         let regions = ssa.op(op).regions();
         match &**ssa.op(op).data().name() {
             "scf.for" | "scf.forall" | "scf.parallel" | "affine.for" | "affine.parallel" => regions.iter().take(1).copied().collect(),
@@ -71,7 +71,7 @@ impl Pass for LoopInvariantCodeMotion {
         "loop-invariant-code-motion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         // 后序：内层先于外层
         let loops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| !self.loop_regions(ssa, o).is_empty()).collect();
@@ -85,7 +85,7 @@ impl Pass for LoopInvariantCodeMotion {
 }
 
 /// `anc` 是 `op` 自身或它的某层外层 op
-fn is_ancestor(ssa: &SsaCfg<'_>, anc: OpId, op: OpId) -> bool {
+fn is_ancestor(ssa: &StaticSingleAssignment<'_>, anc: OpId, op: OpId) -> bool {
     let mut cur = Some(op);
     while let Some(c) = cur {
         if c == anc {
@@ -97,7 +97,7 @@ fn is_ancestor(ssa: &SsaCfg<'_>, anc: OpId, op: OpId) -> bool {
 }
 
 /// 定义 `v` 的 region 所属的 op（结果：定义 op 所在 region 的父 op；块参数：块所在 region 的父 op）
-fn value_scope_op(ssa: &SsaCfg<'_>, v: ValueId) -> Option<OpId> {
+fn value_scope_op(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<OpId> {
     match ssa.value(v).def() {
         Def::Result(d, _) => ssa.op(d).parent_op(),
         Def::Arg(b, _) => ssa.region(ssa.block(b).parent()?).parent(),
@@ -106,13 +106,13 @@ fn value_scope_op(ssa: &SsaCfg<'_>, v: ValueId) -> Option<OpId> {
 }
 
 /// op 所在的 region
-fn region_of(ssa: &SsaCfg<'_>, op: OpId) -> Option<RegionId> {
+fn region_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<RegionId> {
     ssa.block(ssa.op(op).parent_block()?).parent()
 }
 
 impl LoopInvariantCodeMotion {
     /// 上游 `moveLoopInvariantCode(LoopLikeOpInterface)`
-    fn hoist(&self, ctx: &Context, dialects: &mlirformat::Dialects, ssa: &mut SsaCfg<'_>, l: OpId) {
+    fn hoist(&self, ctx: &Context, dialects: &mlirformat::Dialects, ssa: &mut StaticSingleAssignment<'_>, l: OpId) {
         for r in self.loop_regions(ssa, l) {
             let mut work: VecDeque<OpId> = VecDeque::new();
             for &b in ssa.region(r).blocks() {
@@ -140,7 +140,7 @@ impl LoopInvariantCodeMotion {
 }
 
 /// 上游 `canBeHoisted`：不是终结符；它和内部的 op 用到的值，除了定义在它内部的，都定义在循环 `l` 外面
-fn can_be_hoisted(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, l: OpId) -> bool {
+fn can_be_hoisted(ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId, l: OpId) -> bool {
     if ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
         return false;
     }

@@ -5,8 +5,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Shaped, ShapedKind, ShapedType, Str, TensorType, Type};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Sym, Ty, TypeData};
+use mlirformat::Shaped;
+use mlircontext::At;
 use mlirformat::dialects::{arith, memref};
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, LayoutMap, Relation};
@@ -31,8 +32,8 @@ impl<'a> Bufferize<'a> for arith::Constant {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let ty = &b.ssa().interners().legacy_type(self.result).clone();
-        if !TensorType::try_from(ty).is_ok_and(|t| t.has_rank()) {
+        let ty = &b.ssa().cfg().interners().legacy_type(self.result).clone();
+        if !Shaped::tensor(ty).is_ok_and(|t| t.has_rank()) {
             return Err(BufferizeError::from(""));
         }
         let Some(space) = b.analysis().default_memory_space(ty) else { return Err(BufferizeError::from("could not infer memory space")) };
@@ -60,7 +61,7 @@ impl<'a> Bufferize<'a> for arith::Constant {
                     k += 1;
                 }
                 let mut memref_ty = BufferAnalysis::memref_of(ty, LayoutMap::Identity, None);
-                if let (Type::Shaped(m), Some(space)) = (&mut memref_ty, space) {
+                if let (TypeData::Shaped(m), Some(space)) = (&mut memref_ty, space) {
                     m.extras.push(space);
                 }
                 let g = memref::GlobalOp {
@@ -76,7 +77,7 @@ impl<'a> Bufferize<'a> for arith::Constant {
                 g
             }
         };
-        let get = memref::GetGlobalOp { name: Attribute::SymbolRef(alloc::vec![Str::from(global.sym_name)]), result: b.ssa().interners().legacy_ty(&global.type_), ..Default::default() };
+        let get = memref::GetGlobalOp { name: AttrData::SymbolRef(alloc::vec![Str::from(global.sym_name)]), result: b.ssa().cfg().interners().legacy_ty(&global.type_), ..Default::default() };
         b.replace_with(op, &get);
         Ok(())
     }
@@ -99,13 +100,13 @@ impl<'a> Bufferize<'a> for arith::IndexCast {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let source = b.buffer(self.input)?;
         let Some(s) = b.ssa().value(source).ty().shaped() else { return Err(BufferizeError::from("")) };
-        let out = Type::Shaped(alloc::boxed::Box::new(Shaped {
+        let out = TypeData::Shaped(alloc::boxed::Box::new(Shaped {
             kind: ShapedKind::MemRef,
             shape: s.shape.clone(),
-            elem: alloc::boxed::Box::new(b.ssa().interners().legacy_type(self.out).element_type().clone()),
+            elem: alloc::boxed::Box::new(b.ssa().cfg().interners().legacy_type(self.out).element_type().clone()),
             extras: s.extras.iter().map(Attribute::owned).collect(),
         }));
-        let h = b.ssa().interners().legacy_ty(&out);
+        let h = b.ssa().cfg().interners().legacy_ty(&out);
         b.replace_with(op, &arith::IndexCast { input: source, out: h, ..Default::default() });
         Ok(())
     }
@@ -125,7 +126,7 @@ impl<'a> Bufferize<'a> for arith::Select {
         alloc::vec![Alias { value: a.ssa().op(op).result(0), relation: Relation::Equivalent, definite: false }]
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: mlircontext::ValueId, stack: &mut Vec<mlircontext::ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: mlircontext::ValueId, stack: &mut Vec<mlircontext::ValueId>) -> Result<Ty, BufferizeError> {
         let t = a.buffer_type_in(self.true_value, stack)?;
         let f = a.buffer_type_in(self.false_value, stack)?;
         if t == f {
@@ -135,7 +136,7 @@ impl<'a> Bufferize<'a> for arith::Select {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        if b.ssa().value(self.condition).ty_id() != mlircontext::Ty::I1 {
+        if b.ssa().value(self.condition).ty() != mlircontext::Ty::I1 {
             return Err(BufferizeError::from("'arith.select' op only i1 condition values are supported"));
         }
         let mut t = b.buffer(self.true_value)?;
@@ -150,7 +151,7 @@ impl<'a> Bufferize<'a> for arith::Select {
                 f = b.cast(target, f, op);
             }
         }
-        let result_id = b.ssa().value(t).ty_id();
+        let result_id = b.ssa().value(t).ty();
         b.replace_with(op, &arith::Select { condition: self.condition, true_value: t, false_value: f, result: result_id, ..Default::default() });
         Ok(())
     }

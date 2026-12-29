@@ -3,8 +3,8 @@
 
 use alloc::vec;
 
-use mlircontext::{Attribute, OpId, Type};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData};
+use mlircontext::At;
 use mlirformat::dialects::llvm;
 
 use crate::passes::conversions::{Build, LlvmTypes};
@@ -40,8 +40,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
     let fa = FuncAttrs { no_unwind: true, will_return: true, ..Default::default() };
     let call = match dim {
         Some(d) => {
-            let i32t = Type::int(32);
-            let h_res = b.ssa.interners().legacy_ty(&i32t);
+            let i32t = Ty::I32;
+            let h_res = b.ssa.cfg().interners().legacy_ty(&i32t);
             let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(d.into(), i32t.clone()), res: h_res, ..Default::default() }, At::Before(o));
             device_call(b, o, &mangle(base, &[i32t.clone()], &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
         }

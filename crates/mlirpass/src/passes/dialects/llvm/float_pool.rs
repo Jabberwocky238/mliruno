@@ -16,9 +16,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, Extended, FloatKind, OpId, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, FloatKind, OpId, Sym, Ty, ValueId};
 use mlirformat::dialects::{builtin, llvm};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use crate::behaviors::FpWidth;
@@ -60,7 +60,7 @@ impl FloatConstantPool {
 /// 常量只当 Rust `as`（浮点转整数）夹紧链的界限用：每个使用都是 `fcmp oge x, c` / `fcmp olt x, c`，且 `x` 直接被
 /// `fptosi` / `fptoui` 转换。
 /// aarch64 选指令把整条链折成一条饱和的 `fcvtz*`（`saturating_cast`），界限要是常量才认得出，不进池
-fn cast_bound(ssa: &SsaCfg<'_>, c: ValueId) -> bool {
+fn cast_bound(ssa: &StaticSingleAssignment<'_>, c: ValueId) -> bool {
     let users = ssa.value(c).uses();
     !users.is_empty()
         && users.iter().all(|u| {
@@ -73,9 +73,9 @@ fn cast_bound(ssa: &SsaCfg<'_>, c: ValueId) -> bool {
 }
 
 /// 常量 op 的（位型, 宽度）；不是 `f32` / `f64` 常量为 `None`
-fn float_const(ssa: &SsaCfg<'_>, op: OpId) -> Option<(u64, FpWidth)> {
+fn float_const(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(u64, FpWidth)> {
     let c = ssa.op(op).get::<llvm::ConstantOp>()?;
-    let fw = FpWidth::of(ssa.interners().legacy_type(c.res))?;
+    let fw = FpWidth::of(ssa.cfg().interners().legacy_type(c.res))?;
     let bits = fw.const_bits(&c.value)?.cast_unsigned();
     Some((if fw == FpWidth::F64 { bits } else { bits & 0xffff_ffff }, fw))
 }
@@ -85,7 +85,7 @@ impl Pass for FloatConstantPool {
         "llvm-float-const-pool"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());
         }
@@ -94,7 +94,7 @@ impl Pass for FloatConstantPool {
         let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr");
         for f in funcs {
             let fname = match ssa.op(f).get::<llvm::LLVMFuncOp>().map(|x| x.sym_name) {
-                Some(Attribute::Str { lit, .. }) => String::from(&*lit),
+                Some(AttrData::Str { lit, .. }) => String::from(&*lit),
                 _ => continue,
             };
             // 要进池的常量：（op, 位型, 宽度）
@@ -129,9 +129,9 @@ impl Pass for FloatConstantPool {
                     global_type: mlirformat::Cursor::fixed_type(&format!("!llvm.array<{n} x i64>")),
                     constant: true,
                     sym_name: name.clone(),
-                    linkage: Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
-                    value: Some(Attribute::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", body.join(", "))), ty: Some(mlirformat::Cursor::fixed_type(&format!("tensor<{n}xi64>"))) }),
-                    alignment: Some(Attribute::of_int(8, Type::int(64))),
+                    linkage: AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
+                    value: Some(AttrData::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", body.join(", "))), ty: Some(mlirformat::Cursor::fixed_type(&format!("tensor<{n}xi64>"))) }),
+                    alignment: Some(Attribute::of_int(8, Ty::I64)),
                     ..Default::default()
                 },
                 At::Before(f),
@@ -144,29 +144,29 @@ impl Pass for FloatConstantPool {
                 let base = match bases.iter().find(|(x, _)| *x == blk) {
                     Some(&(_, v)) => v,
                     None => {
-                        let h_res = b.ssa.interners().legacy_ty(&ptr);
-                        let v = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]), res: h_res, ..Default::default() }, at);
+                        let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
+                        let v = b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(alloc::vec![Str::from(name.clone())]), res: h_res, ..Default::default() }, at);
                         bases.push((blk, v));
                         v
                     }
                 };
                 let i = slots.iter().position(|&s| s == bits).expect("上面放进去了");
-                let h_res = b.ssa.interners().legacy_ty(&ptr);
+                let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
                 let p = b.value(
                     &llvm::GEPOp {
                         base,
                         raw_constant_indices: Attribute::dense_array(32, &[i]),
-                        elem_type: Attribute::Type(Type::int(64)),
+                        elem_type: AttrData::Type(Ty::I64),
                         res: h_res,
                         ..Default::default()
                     },
                     at,
                 );
-                let ty = Type::Float(match fw {
+                let ty = TypeData::Float(match fw {
                     FpWidth::F64 => FloatKind::F64,
                     FpWidth::F32 => FloatKind::F32,
                 });
-                let h_res = b.ssa.interners().legacy_ty(&ty);
+                let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
                 let v = b.value(&llvm::LoadOp { addr: p, res: h_res, ..Default::default() }, at);
                 b.ssa.op_mut(c).replace(&[v]);
             }

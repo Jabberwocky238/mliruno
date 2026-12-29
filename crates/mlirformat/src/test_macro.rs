@@ -9,7 +9,7 @@ use mlircontext::{Attr, AttrData, AttrTrait, Context, ControlFlowGraph, Op, OpId
 
 use crate::dialects::aarch64::Gpr;
 use crate::dialects::riscv::Gpr as RvGpr;
-use crate::{AffineMap, AffineSet, Dialect, Dialects, OpTable, Printer, PropValue, mlir};
+use crate::{AffineMap, AffineSet, Dialect, Dialects, Printer, PropValue, mlir};
 
 #[mlir::op(
     "t.addi",
@@ -20,8 +20,8 @@ pub struct AddI {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "overflowFlags"]
-    #[attr(dialect = "t.overflow", default = "<none>")]
-    pub overflow_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub overflow_flags: Overflow,
     pub result: Ty,
 }
 
@@ -127,27 +127,45 @@ pub struct Wide {
 pub struct Two {
     pub a: Vec<ValueId>,
     pub b: Vec<ValueId>,
-    #[attr(dialect = "t<mode", default = "fast")]
-    pub mode: Option<Attr>,
+    #[attr(default = "fast")]
+    pub mode: Mode,
     pub tag: String,
 }
 
-#[derive(Default)]
-struct T {
-    ops: OpTable,
+/// 标志
+#[mlir::attr(
+    "t.overflow",
+    format = "`<` $value `>`",
+    bits = ", "
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum Overflow {
+    none = 0,
+    nsw = 1,
+    nuw = 2,
 }
 
-impl Dialect for T {
-    const NAMESPACE: &str = "t";
-
-    fn ops(&self) -> &OpTable {
-        &self.ops
-    }
-
-    fn ops_mut(&mut self) -> &mut OpTable {
-        &mut self.ops
-    }
+/// 不带尖括号的枚举 `#t<mode fast>`
+#[mlir::attr(
+    "t.mode",
+    format = "$value"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum Mode {
+    fast,
+    slow,
 }
+
+#[mlir::dialect(
+    "t",
+    attrs(
+        Mode,
+        Overflow
+    )
+)]
+struct T;
 
 fn dialects() -> Dialects {
     let mut t = T::default();
@@ -164,7 +182,8 @@ fn dialects() -> Dialects {
 }
 
 fn round_trip(custom: &str, generic: &str) {
-    let (d, ctx) = (dialects(), Context::new());
+    let (d, mut ctx) = (dialects(), Context::new());
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, custom, &crate::test_exec()).unwrap_or_else(|e| panic!("parse custom: {e}"));
     let ir = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(d.print(&ctx, &ir, false, &crate::test_exec()), custom);
@@ -358,7 +377,7 @@ fn field_readers_read_the_field() {
         ungroup_operands(&mut ir, ops[3]);
     }
     assert_eq!((AddI::lhs_of(&ir, ops[5]), AddI::rhs_of(&ir, ops[5])), (Some(v[4]), Some(v[4])));
-    assert_eq!(AddI::overflow_flags_of(&ir, ops[5]).map(|a| Printer::attr_text(ir.ctx(), a)).as_deref(), Some("#t.overflow<nsw>"));
+    assert_eq!(ir.op(ops[5]).get::<AddI>().map(|a| a.overflow_flags), Some(Overflow::nsw));
     assert_eq!(Ret::operands_of(&ir, ops[6]), Some(&v[2..4]));
 }
 
@@ -370,7 +389,6 @@ fn field_readers_refuse_another_op() {
     let ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();
     assert_eq!((AddI::lhs_of(&ir, ops[1]), AddI::rhs_of(&ir, ops[1])), (None, None));
-    assert_eq!(AddI::overflow_flags_of(&ir, ops[1]), None);
     assert_eq!((Fsel::flags_of(&ir, ops[1]), Fsel::dynamic_of(&ir, ops[1])), (None, None));
     assert_eq!(Ret::operands_of(&ir, ops[1]), None);
     assert_eq!(Neg::x_of(&ir, ops[2]), None);
@@ -379,11 +397,12 @@ fn field_readers_refuse_another_op() {
 /// `to_op`：properties 按槽位次序、分段属性在最后，可丢弃属性照带；`from_op` 读回同一个结构体，分组并掉后按分段属性重新分
 #[test]
 fn op_to_operation_and_back() {
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    dialects().declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let v: Vec<ValueId> = (0..3).map(|_| ssa.forward(Ty::I32)).collect();
-    let two = Two { a: vec![v[0]], b: vec![v[1], v[2]], mode: None, tag: "x\"y".into(), attrs: vec![(ctx.sym("foo"), Attr::UNIT)] };
+    let two = Two { a: vec![v[0]], b: vec![v[1], v[2]], mode: Mode::fast, tag: "x\"y".into(), attrs: vec![(ctx.sym("foo"), Attr::UNIT)] };
     let mut op = two.to_op(&ctx);
     let sizes = ctx.attr(AttrData::DenseArray { elem: Ty::I32, values: Box::new([1, 2]) });
     assert_eq!(op.named::<Two>(&ctx).map(|(n, _)| n).collect::<Vec<_>>(), ["mode", "tag", "operandSegmentSizes", "foo"]);
@@ -391,10 +410,10 @@ fn op_to_operation_and_back() {
     // 缺省值写成属性，读回时就是它
     let mode = op.prop_at(0);
     assert_eq!(mode.map(|a| Printer::attr_text(&ctx, a)).as_deref(), Some("#t<mode fast>"));
-    let whole = Two { mode, ..two };
+    let whole = two;
     assert_eq!(Two::from_op(&op, &ctx), Some(whole.clone()));
-    ctx.declare_slots(0, Two::SLOTS, Two::SEGMENTS);
-    op.set_kind(Some(0));
+    ctx.declare_slots(100, Two::SLOTS, Two::SEGMENTS);
+    op.set_kind(Some(100));
     op.set_group_sizes(Part::Operands, [3]);
     assert_eq!(Two::from_op(&op, &ctx), Some(whole));
     // 反例：分段之和对不上、属性的种类不对、别的 op
@@ -406,17 +425,21 @@ fn op_to_operation_and_back() {
     assert!(Neg::from_op(&op, &ctx).is_none());
 }
 
-/// 与缺省值相等的属性不算出现；带类型的、名字不同的、没写的不是它
+/// 与缺省值相等的不算出现
 #[test]
 fn default_values_are_not_present() {
-    let ctx = Context::new();
-    let attr = |text| crate::Cursor::parse_attr(&ctx, text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    let mut ctx = Context::new();
+    dialects().declare(&mut ctx);
+    let ctx = &ctx;
     let (flags, mode) = (&AddI::SLOTS[2], &Two::SLOTS[2]);
-    for (slot, same, others) in [(flags, "#t.overflow<none>", ["#t.overflow<nsw>", "#u.overflow<none>", "#t.overflow<none> : i32"]), (mode, "#t<mode fast>", ["#t<mode slow>", "#t<fast>", "1 : i32"])] {
-        assert_eq!(<Attr as PropValue>::absent(&ctx, slot), attr(same));
-        assert!(!attr(same).present(&ctx, slot), "{same}");
-        for o in others {
-            assert!(attr(o).present(&ctx, slot), "{o}");
-        }
+    assert_eq!((Overflow::absent(ctx, flags), Mode::absent(ctx, mode)), (Overflow::none, Mode::fast));
+    assert!(!Overflow::none.present(ctx, flags) && !Mode::fast.present(ctx, mode));
+    assert!(Overflow::nsw.present(ctx, flags) && Mode::slow.present(ctx, mode));
+    // 写了的按写的读；名字不同、带类型、不是枚举的都读不出
+    let attr = |text| crate::Cursor::parse_attr(ctx, text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    assert_eq!(<Overflow as PropValue>::from_attr(ctx, Some(attr("#t.overflow<nsw, nuw>")), flags), Ok(Overflow::nsw | Overflow::nuw));
+    for text in ["#u.overflow<none>", "#t.overflow<none> : i32", "#t<mode fast>", "1 : i32"] {
+        assert_eq!(<Overflow as PropValue>::from_attr(ctx, Some(attr(text)), flags), Err(()), "{text}");
     }
+    assert!(crate::Cursor::parse_attr(ctx, "#t<mode quick>").is_err());
 }

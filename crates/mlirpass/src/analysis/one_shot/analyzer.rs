@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, OpId, RegionId, Traits, ValueId};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use crate::analysis::BlockDominance;
 use super::OneShotConfig;
@@ -14,14 +14,14 @@ use crate::{BufferAnalysis, Heuristic, OneShotState, Traversal};
 
 /// 一次原地分析
 pub(crate) struct OneShotAnalyzer<'r, 'a> {
-    ssa: &'r SsaCfg<'a>,
+    ssa: &'r StaticSingleAssignment<'_>,
     pass: OneShotConfig<'r>,
     ctx: &'r Context,
     state: OneShotState,
 }
 
 impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
-    pub(crate) fn new(ssa: &'r SsaCfg<'a>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
+    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'_>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
         Self { ssa, pass, ctx, state: OneShotState::new() }
     }
 

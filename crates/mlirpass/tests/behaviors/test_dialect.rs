@@ -1,7 +1,7 @@
 //! test 方言：只在测试里，用来检验行为（behavior）与 trait 位能否由外部方言接入、接入后是否生效。
 //! 每个 op 只为一个检验点而设；行为由测试按需登记进 pass 的表，trait 位写在 op 的 `traits(..)` 里。
 
-use mlircontext::{Attribute, BlockId, RegionId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, RegionId, Ty, ValueId};
 use mlirformat::mlir;
 
 #[mlir::dialect("test")]
@@ -129,7 +129,7 @@ pub struct Add {
     traits(Pure, ConstantLike)
 )]
 pub struct Constant {
-    pub value: Attribute<'static>,
+    pub value: Attr,
     #[dtype(of = value)]
     pub result: Ty,
 }

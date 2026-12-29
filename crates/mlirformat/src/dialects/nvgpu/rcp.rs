@@ -1,3 +1,4 @@
+use crate::dialects::nvvm::FPRoundingMode;
 use super::*;
 
 use mlircontext::Attr;
@@ -11,8 +12,8 @@ use mlircontext::Attr;
 pub struct RcpOp {
     #[name = "in"]
     pub in_: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<NONE>")]
-    pub rounding: Option<Attr>,
+    #[attr(default = "none")]
+    pub rounding: Option<FPRoundingMode>,
     #[attr(default = "false")]
     pub approx: Option<Attr>,
     #[attr(default = "false")]

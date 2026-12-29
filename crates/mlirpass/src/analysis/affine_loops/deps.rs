@@ -3,7 +3,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, OpId, ValueId};
+use mlircontext::{OpId, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 
 use super::AffineLoops;
 

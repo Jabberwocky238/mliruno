@@ -18,9 +18,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, TypeData, ValueId};
+use mlirformat::{AffineBin, AffineExpr, AffineMap, AffineSet};
 use mlirformat::dialects::{affine, arith, memref, scf, vector};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::{Build, Split};
 use crate::{Pass, PassCx, PassError};
@@ -40,10 +41,10 @@ impl Pass for AffineToScf {
         "lower-affine"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
         let behaviors = crate::behaviors::Behaviors::upstream();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
+        Split::run(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
             // 同 MLIR 的部分转换：合法方言（arith / memref / scf / vector）以外、也不是 affine 的 op 先试折叠（见
             // `fold_first`），例如 `llvm.extractvalue` 沿 `insertvalue` 链取到的值；affine op 照上游只展开不折
             for o in Split::ops_within(ssa, root, skip) {
@@ -64,7 +65,7 @@ impl AffineToScf {
     }
 
     /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 affine op
-    fn work(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
+    fn work(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
         let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name().starts_with("affine.")).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {
@@ -93,7 +94,7 @@ impl AffineToScf {
             } else if let Some(x) = b.ssa.op(o).get::<affine::LoadOp>() {
                 let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };
                 let ty = b.ty(b.ssa.op(o).result(0));
-                let result_ty = b.ssa.interners().legacy_ty(&ty);
+                let result_ty = b.ssa.cfg().interners().legacy_ty(&ty);
                 let v = b.value(&memref::LoadOp { memref: x.memref, indices, result: result_ty, ..Default::default() }, at);
                 b.ssa.op_mut(o).replace(&[v]);
             } else if let Some(x) = b.ssa.op(o).get::<affine::StoreOp>() {
@@ -103,7 +104,7 @@ impl AffineToScf {
             } else if let Some(x) = b.ssa.op(o).get::<affine::VectorLoadOp>() {
                 let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };
                 let ty = b.ty(b.ssa.op(o).result(0));
-                let result_ty = b.ssa.interners().legacy_ty(&ty);
+                let result_ty = b.ssa.cfg().interners().legacy_ty(&ty);
                 let v = b.value(&vector::LoadOp { base: x.memref, indices, result: result_ty, ..Default::default() }, at);
                 b.ssa.op_mut(o).replace(&[v]);
             } else if let Some(x) = b.ssa.op(o).get::<affine::VectorStoreOp>() {
@@ -148,12 +149,12 @@ impl AffineToScf {
     }
 }
 
-fn map_of(a: &Attribute<'_>) -> Option<AffineMap> {
+fn map_of(a: Attr) -> Option<AffineMap> {
     AffineMap::try_from(a).ok()
 }
 
 /// 访存 op 的下标：映射作用在下标操作数上
-fn indices(b: &mut Build<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], at: At) -> Option<Vec<ValueId>> {
+fn indices(b: &mut Build<'_, '_>, map: Attr, operands: &[ValueId], at: At) -> Option<Vec<ValueId>> {
     let map = map_of(map)?;
     let mut e = Expand::new(b, operands, map.dims, at);
     Some(map.results.iter().map(|r| e.expr(r)).collect())
@@ -182,7 +183,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
             .iter()
             .map(|&v| {
                 let c = b.ssa.op(b.ssa.value(v).defining_op()?).get::<arith::Constant>()?;
-                if !matches!(c.value, Attribute::Int { .. }) {
+                if !matches!(c.value, AttrData::Int { .. }) {
                     return None;
                 }
                 c.value.as_i64()
@@ -219,7 +220,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
     fn constant(&mut self, v: i64) -> ValueId {
         self.b.value(
             &arith::Constant {
-                value: Attribute::of_int(v as i128, Type::Index),
+                value: Attribute::of_int(v as i128, Ty::INDEX),
                 result: Ty::INDEX,
                 ..Default::default()
             },
@@ -344,7 +345,7 @@ fn take_region(b: &mut Build<'_, '_>, from: RegionId, to: OpId, i: usize) -> Reg
     r
 }
 
-fn result_types(b: &Build<'_, '_>, op: OpId) -> Vec<Type<'static>> {
+fn result_types(b: &Build<'_, '_>, op: OpId) -> Vec<Ty> {
     b.ssa.op(op).results().iter().map(|&v| b.ty(v)).collect()
 }
 
@@ -355,7 +356,7 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &affine::ForOp) {
     let upper_bound = Expand::new(b, &f.upper_bound_operands, ub.dims, at).fold(&ub.results, false);
     let step = Expand::new(b, &[], 0, at).constant(f.step_value());
     let results = result_types(b, op);
-    let results_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+    let results_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect();
     let n = b.op(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results: results_ty, ..Default::default() }, at);
     let r = take_region(b, f.region, n, 0);
     yields_to_scf(b, r);
@@ -382,11 +383,11 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
         }
         match acc {
             Some(a) => a,
-            None => e.b.value(&arith::Constant { value: Attribute::Bool(true), result: Ty::I1, ..Default::default() }, at),
+            None => e.b.value(&arith::Constant { value: AttrData::Bool(true), result: Ty::I1, ..Default::default() }, at),
         }
     };
     let results = result_types(b, op);
-    let results_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+    let results_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect();
     let n = b.op(&scf::If { condition, results: results_ty, ..Default::default() }, at);
     let t = take_region(b, i.then_region, n, 0);
     let e = take_region(b, i.else_region, n, 1);
@@ -412,16 +413,16 @@ fn bounds(b: &mut Build<'_, '_>, (lm, lg, lo): (&AffineMap, &[i64], &[ValueId]),
 }
 
 /// 整数数组属性 `[1, 2]`（`steps`、`reductions`）
-fn ints(a: &Attribute<'_>) -> Vec<i64> {
+fn ints(a: Attr) -> Vec<i64> {
     match a {
-        Attribute::Array(xs) => xs.iter().filter_map(Attribute::as_i64).collect(),
+        AttrData::Array(xs) => xs.iter().filter_map(Attribute::as_i64).collect(),
         _ => Vec::new(),
     }
 }
 
 /// 界的分组 `dense<[1, 2]> : tensor<2xi32>` / 等值的 `dense<1> : tensor<Nxi32>`：每组的表达式个数
-fn groups(a: &Attribute<'_>) -> Vec<i64> {
-    let Attribute::Builtin { name, body, ty: Some(t) } = a else { return Vec::new() };
+fn groups(a: Attr) -> Vec<i64> {
+    let AttrData::Builtin { name, body, ty: Some(t) } = a else { return Vec::new() };
     let n = t.shape().and_then(|s| s.first()).map_or(0, |d| if let mlircontext::Dim::Static(k) = d { *k as usize } else { 0 });
     let inner = body.trim().trim_start_matches('<').trim_end_matches('>').trim();
     if &**name != "dense" || inner.is_empty() {
@@ -457,10 +458,10 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
     for (&k, &r) in kinds.iter().zip(&results) {
         let ty = b.ty(r);
         let Some(value) = identity(k, &ty) else { return };
-        init_vals.push(b.value(&arith::Constant { value, result: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at));
+        init_vals.push(b.value(&arith::Constant { value, result: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at));
     }
-    let tys: Vec<Type<'static>> = results.iter().map(|&r| b.ty(r)).collect();
-    let results_ty: Vec<Ty> = (&tys).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+    let tys: Vec<Ty> = results.iter().map(|&r| b.ty(r)).collect();
+    let results_ty: Vec<Ty> = (&tys).iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect();
     let n = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, init_vals, results: results_ty, ..Default::default() }, at);
     let r = take_region(b, p.region, n, 0);
     let last = *b.ssa.region(r).blocks().last().expect("循环体有块");
@@ -477,9 +478,9 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
         for (i, (&k, ty)) in kinds.iter().zip(&tys).enumerate() {
             let rr = b.ssa.op(red).region(i);
             let blk = b.ssa.region_mut(rr).add_block();
-            let h_ty = b.ssa.interners().legacy_ty(&ty);
+            let h_ty = b.ssa.cfg().interners().legacy_ty(&ty);
             let lhs = b.ssa.block_mut(blk).add_arg(h_ty, None);
-            let h_ty = b.ssa.interners().legacy_ty(&ty);
+            let h_ty = b.ssa.cfg().interners().legacy_ty(&ty);
             let rhs = b.ssa.block_mut(blk).add_arg(h_ty, None);
             let v = reduction(b, k, lhs, rhs, ty, At::End(blk));
             b.op(&scf::ReduceReturnOp { result: v, ..Default::default() }, At::End(blk));
@@ -491,31 +492,31 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
 }
 
 /// 归约的单位元（同 MLIR `arith::getIdentityValueAttr`，不限有限值）；`kind` 是 `AtomicRMWKind` 的编号
-fn identity(kind: i64, ty: &Type<'static>) -> Option<Attribute<'static>> {
+fn identity(kind: i64, ty: Ty) -> Option<Attr> {
     crate::behaviors::Combiner::of_atomic_rmw(kind)?.identity_attr(ty)
 }
 
 /// 归约运算（同 MLIR `arith::getReductionOp`）
-fn reduction(b: &mut Build<'_, '_>, kind: i64, lhs: ValueId, rhs: ValueId, ty: &Type<'static>, at: At) -> ValueId {
+fn reduction(b: &mut Build<'_, '_>, kind: i64, lhs: ValueId, rhs: ValueId, ty: Ty, at: At) -> ValueId {
     use memref::AtomicRMWKind as K;
     use mlirformat::Cases;
     let result = ty.clone();
     match K::from_index(kind).expect("归约种类合法") {
-        K::addf => b.value(&arith::AddF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::addi => b.value(&arith::AddI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::andi => b.value(&arith::AndI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::maximumf => b.value(&arith::MaximumF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::maxnumf => b.value(&arith::MaxNumF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::maxs => b.value(&arith::MaxSI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::maxu => b.value(&arith::MaxUI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::minimumf => b.value(&arith::MinimumF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::minnumf => b.value(&arith::MinNumF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::mins => b.value(&arith::MinSI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::minu => b.value(&arith::MinUI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::mulf => b.value(&arith::MulF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::muli => b.value(&arith::MulI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::ori => b.value(&arith::OrI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
-        K::xori => b.value(&arith::XOrI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::addf => b.value(&arith::AddF { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::addi => b.value(&arith::AddI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::andi => b.value(&arith::AndI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::maximumf => b.value(&arith::MaximumF { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::maxnumf => b.value(&arith::MaxNumF { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::maxs => b.value(&arith::MaxSI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::maxu => b.value(&arith::MaxUI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::minimumf => b.value(&arith::MinimumF { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::minnumf => b.value(&arith::MinNumF { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::mins => b.value(&arith::MinSI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::minu => b.value(&arith::MinUI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::mulf => b.value(&arith::MulF { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::muli => b.value(&arith::MulI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::ori => b.value(&arith::OrI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
+        K::xori => b.value(&arith::XOrI { lhs, rhs, result: b.ssa.cfg().interners().legacy_ty(&result), ..Default::default() }, at),
         K::assign => rhs,
     }
 }
@@ -551,7 +552,7 @@ fn lower_dma_start(b: &mut Build<'_, '_>, op: OpId, x: &affine::DmaStartOp) -> b
 }
 
 /// 基（静态部分里 `i64::MIN` 处取动态值）：常量或值
-fn basis(b: &mut Build<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId], at: At) -> Vec<ValueId> {
+fn basis(b: &mut Build<'_, '_>, statics: Attr, dynamic: &[ValueId], at: At) -> Vec<ValueId> {
     let mut dyn_it = dynamic.iter();
     let mut e = Expand::new(b, &[], 0, at);
     statics

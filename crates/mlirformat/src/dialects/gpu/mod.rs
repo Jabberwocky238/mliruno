@@ -10,7 +10,7 @@ use crate::{Body, Cursor, DynamicSizes, IRParse, IRPrint, mlir, ParseError, Prin
 
 mod attrs;
 mod types;
-pub use attrs::{AddressSpace, AllReduceOperation, BarrierScope, BroadcastType, CompilationTarget, Dimension, GPUBlockMapping, GPULaneMapping, GPUMappingMask, GPUMemorySpaceMapping, GPUThreadMapping, GPUWarpMapping, GPUWarpgroupMapping, MappingId, MmaElementwiseOp, Object, ParallelLoopDimMapping, Processor, Prune2To4SpMatFlag, SelectObject, ShuffleMode, SpGEMMWorkEstimationOrComputeKind, TransposeMode};
+pub use attrs::{AddressSpace, AllReduceOperation, BarrierScope, BroadcastType, CompilationTarget, Dimension, GPUBlockMapping, GPULaneMapping, GPUMappingMask, GPUMemorySpaceMapping, GPUThreadMapping, GPUWarpMapping, GPUWarpgroupMapping, MappingId, MMAElementwiseOp, Object, ParallelLoopDimMapping, Processor, Prune2To4SpMatFlag, SelectObject, ShuffleMode, SpGEMMWorkEstimationOrComputeKind, TransposeMode};
 pub use types::{AsyncToken, MmaMatrix, NamedBarrier, SparseDnTensorHandle, SparseSpGEMMOpHandle, SparseSpMatHandle};
 use crate::traits::{AnyIntegerOrFloat, GPUObjectArrayAttr, GPU_AsyncToken, GPU_DynamicSharedMemRef, GPU_MMAMatrix, GPU_MMAMemRef, GPU_MMAStoreSrc, GPU_NamedBarrier, GPU_PrintfArg, GPU_SparseDnTensorHandle, GPU_SparseSpGEMMOpHandle, GPU_SparseSpMatHandle, GpuAllocSymbols, MemcpyCompatible, MmaLoad, MmaStore, NamedBarrierScope};
 use crate::verifys::{DynamicSharedMemory, GpuReturn};
@@ -37,7 +37,7 @@ use crate::verifys::{DynamicSharedMemory, GpuReturn};
         GPUThreadMapping,
         GPUWarpMapping,
         GPUWarpgroupMapping,
-        MmaElementwiseOp,
+        MMAElementwiseOp,
         Object,
         ParallelLoopDimMapping,
         Prune2To4SpMatFlag,

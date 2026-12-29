@@ -18,7 +18,7 @@ use core::marker::PhantomData;
 use functable::MultiThreadExecutor;
 use mlircontext::{Op, OpId, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use smallvec::SmallVec;
 
 use super::llvm_lower::header;
@@ -27,9 +27,9 @@ use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, Rule, RuleTable, VecOp
 
 /// 选指令时把这个 op 当成同义的 op 来选（下游方言里与 arith 等同义的 op，如 `calvx.s.addi` ≅ `arith.addi`）。
 /// 经 [`InstructionSelect::select_as`] 登记
-pub trait SelectAs<'a>: Op<'a> {
+pub trait SelectAs<'a>: Op {
     /// 同义的 op：操作数、结果一一对应（个数、次序、类型都相同）
-    type As: Op<'a>;
+    type As: Op;
 
     /// 同义的 op（属性——谓词、fastmath、overflow 等——在这里换成它的写法）
     fn select_as(&self) -> Self::As;
@@ -71,10 +71,10 @@ pub trait SelectTarget: Send + Sync {
     }
 
     /// 函数 `f` 的函数体走规则之前的准备；`Ok(false)` 时函数体没有要转换的（声明）
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError>;
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError>;
 
     /// op `o` 的转换轮次：0 其余的 op，1 标量常量的铺满（倒着做），2 常量
-    fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
+    fn round(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> u8 {
         if ssa.op(o).is::<llvm::ConstantOp>() { 2 } else { 0 }
     }
 
@@ -84,16 +84,16 @@ pub trait SelectTarget: Send + Sync {
     }
 
     /// 整个模块一起做时，函数 `f` 换函数头之前
-    fn before_header(&self, _cx: PassCx<'_>, _ssa: &mut SsaCfg<'_>, _f: OpId) {}
+    fn before_header(&self, _cx: PassCx<'_>, _ssa: &mut StaticSingleAssignment<'_>, _f: OpId) {}
 
     /// 收尾时、[`ReconcileUnrealizedCasts`] 之前接上目标自己认得的成对转换
-    fn join(&self, _ssa: &mut SsaCfg<'_>, _root: OpId) {}
+    fn join(&self, _ssa: &mut StaticSingleAssignment<'_>, _root: OpId) {}
 
     /// 结果没人用就能删的目标指令（目标方言里没有副作用的）
     fn removable(&self, name: &str) -> bool;
 
     /// 函数 op（缺省 `llvm.func`；arith → riscv 是 `func.func`）
-    fn is_func(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    fn is_func(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         ssa.op(o).is::<llvm::LLVMFuncOp>()
     }
 
@@ -103,7 +103,7 @@ pub trait SelectTarget: Send + Sync {
     }
 
     /// 函数头（缺省：有函数体的 `llvm.func` 换成 `func.func`，声明删掉）；`single` 时 pass 只跑在这一个函数上
-    fn header(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, _single: bool) {
+    fn header(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, _single: bool) {
         header(cx, ssa, f);
     }
 
@@ -164,19 +164,19 @@ impl<T: SelectTarget> Pass for InstructionSelect<T> {
         self.target.per_function()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.target.is_func(ssa, op) {
             return self.one(cx, ssa, op, exec);
         }
         let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
+        Split::run(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
         self.finish(cx, ssa, op, exec)
     }
 }
 
 impl<T: SelectTarget> InstructionSelect<T> {
     /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
-    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
         self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
         let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
@@ -194,7 +194,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
 
     /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
     /// 函数体与函数头
-    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
+    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
         if self.target.is_func(ssa, root) {
             return self.body(pass, cx, ssa, root).map_err(|e| e.or_at(root));
         }
@@ -210,7 +210,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
     }
 
     /// 函数 `f` 的函数体
-    fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
+    fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<(), PassError> {
         if !self.target.prologue(pass, cx, ssa, f, &self.behaviors)? {
             return Ok(());
         }
@@ -231,7 +231,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
     }
 
     /// 收尾：目标的成对转换、[`ReconcileUnrealizedCasts`]、删死指令
-    fn finish(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn finish(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.target.join(ssa, root);
         ReconcileUnrealizedCasts::new().run(cx, ssa, root, exec)?;
         dead_code(ssa, root, |name| self.target.removable(name));
@@ -241,7 +241,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
 
 /// 对函数 `f` 里的 op 按轮次（`round`：0 其余，1 铺满，2 常量）逐个试 `rules`：第 0 轮按次序；第 1 轮倒着、
 /// 第 2 轮按次序，这两轮结果没人用的直接删掉
-pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, rules: &RuleTable, behaviors: &Behaviors, round: impl Fn(&SsaCfg<'_>, OpId) -> u8) {
+pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, rules: &RuleTable, behaviors: &Behaviors, round: impl Fn(&StaticSingleAssignment<'_>, OpId) -> u8) {
     let mut rounds: [Vec<OpId>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for o in Split::ops_within(ssa, f, &[]) {
         rounds[usize::from(round(ssa, o).min(2))].push(o);
@@ -268,8 +268,8 @@ pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, rules:
 }
 
 /// 删掉 `root` 里结果都没人用、`removable` 的 op，连同因此没人用了的；`removable` 的 op 不带 region
-fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId, removable: impl Fn(&str) -> bool) {
-    let dead = |ssa: &SsaCfg<'_>, o: OpId| {
+fn dead_code(ssa: &mut StaticSingleAssignment<'_>, root: OpId, removable: impl Fn(&str) -> bool) {
+    let dead = |ssa: &StaticSingleAssignment<'_>, o: OpId| {
         let o = ssa.op(o);
         removable(o.name()) && !o.results().is_empty() && o.results().iter().all(|&r| !ssa.value(r).has_uses())
     };

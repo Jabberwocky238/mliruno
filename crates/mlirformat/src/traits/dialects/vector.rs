@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, AttrTrait, Dim, Context, ShapedKind, Ty, TypeData};
 
+use crate::Cases;
+use crate::dialects::vector::{CombiningKind, IteratorType, PrintPunctuation};
 use crate::{AffineExpr, AffineMap, Body, Const, Constraint, Printer};
 use crate::shaped::Shaped;
 use crate::traits::type_constraint;
@@ -38,24 +40,15 @@ fn valid_index(i: i64, size: i64) -> bool {
 }
 
 /// 上游 `isSupportedCombiningKind`
-fn supported_kind(ctx: &Context, kind: &str, elem: Ty) -> bool {
+fn supported_kind(ctx: &Context, kind: CombiningKind, elem: Ty) -> bool {
     let int = matches!(ctx.ty_data(elem), TypeData::Integer { .. } | TypeData::Index);
     let float = matches!(ctx.ty_data(elem), TypeData::Float(_));
+    use CombiningKind as K;
     match kind {
-        "add" | "mul" => int || float,
-        "minui" | "minsi" | "maxui" | "maxsi" | "and" | "or" | "xor" => int,
-        "minnumf" | "maxnumf" | "minimumf" | "maximumf" => float,
-        _ => false,
+        K::add | K::mul => int || float,
+        K::minui | K::minsi | K::maxui | K::maxsi | K::and | K::or | K::xor => int,
+        K::minnumf | K::maxnumf | K::minimumf | K::maximumf => float,
     }
-}
-
-/// 方言枚举属性 `#name<取值>` 的取值
-fn case_of<'t>(ctx: &'t Context, a: Attr, name: &str) -> Option<&'t str> {
-    Body::of(ctx, a, name)?.strip_prefix('<')?.strip_suffix('>')
-}
-
-fn kind_name(ctx: &Context, a: Attr) -> &str {
-    case_of(ctx, a, "vector.kind").unwrap_or("")
 }
 
 fn scalable_dim(n: i64, s: bool) -> String {
@@ -396,14 +389,13 @@ impl Constraint<(&[Ty], Ty)> for CreateMask {
 /// `vector.reduction`：`ReductionOp::verify`
 pub struct Reduction;
 
-impl Constraint<(Ty, &Attr, Ty)> for Reduction {
-    fn check(ctx: &Context, (source, &kind, dest): (Ty, &Attr, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, &CombiningKind, Ty)> for Reduction {
+    fn check(ctx: &Context, (source, &k, dest): (Ty, &CombiningKind, Ty)) -> Result<(), String> {
         if let Some(r) = rank(ctx, source).filter(|r| *r > 1) {
             return Err(format!("unsupported reduction rank: {r}"));
         }
-        let k = kind_name(ctx, kind);
         if !supported_kind(ctx, k, dest) {
-            return Err(format!("unsupported reduction type '{dest}' for kind '{k}'", dest = Printer::type_text(ctx, dest)));
+            return Err(format!("unsupported reduction type '{dest}' for kind '{k}'", dest = Printer::type_text(ctx, dest), k = k.word()));
         }
         Ok(())
     }
@@ -435,8 +427,8 @@ impl Constraint<(Ty, &Attr, Ty)> for MultiReduction {
 /// `vector.outerproduct`：`OuterProductOp::verify`
 pub struct OuterProduct;
 
-impl Constraint<(Ty, Ty, &[Ty], &Option<Attr>, Ty)> for OuterProduct {
-    fn check(ctx: &Context, (lhs, rhs, acc, &kind, result): (Ty, Ty, &[Ty], &Option<Attr>, Ty)) -> Result<(), String> {
+impl Constraint<(Ty, Ty, &[Ty], &Option<CombiningKind>, Ty)> for OuterProduct {
+    fn check(ctx: &Context, (lhs, rhs, acc, &kind, result): (Ty, Ty, &[Ty], &Option<CombiningKind>, Ty)) -> Result<(), String> {
         let (Some((l, ls)), Some((r, _))) = (vector(ctx, lhs), vector(ctx, result)) else { return Ok(()) };
         if l.len() != 1 {
             return Err(String::from("expected 1-d vector for operand #1"));
@@ -471,7 +463,7 @@ impl Constraint<(Ty, Ty, &[Ty], &Option<Attr>, Ty)> for OuterProduct {
         if acc.first().is_some_and(|a| *a != result) {
             return Err(String::from("expected operand #3 of same type as result type"));
         }
-        let k = kind.map_or("add", |a| kind_name(ctx, a));
+        let k = kind.unwrap_or(CombiningKind::add);
         if !supported_kind(ctx, k, Shaped::elem_of(result, ctx)) {
             return Err(String::from("unsupported outerproduct type"));
         }
@@ -737,7 +729,7 @@ impl Constraint<(Ty, Ty, Ty, &Attr, &Attr, Ty)> for Contract {
             am.push(m);
         }
         // 收缩维：迭代器是 reduction、lhs 与 rhs 的映射都用到它（上游 getContractingDimMap）
-        let reduction = |d: usize| its.get(d).and_then(|&x| case_of(ctx, x, "vector.iterator_type")) == Some("reduction");
+        let reduction = |d: usize| its.get(d).and_then(|&x| IteratorType::of(x, ctx)) == Some(IteratorType::reduction);
         let uses = |m: &AffineMap, d: usize| m.results.iter().any(|e| matches!(e, AffineExpr::Dim(x) if *x as usize == d));
         if !(0..n).any(|d| reduction(d) && uses(&am[0], d) && uses(&am[1], d)) {
             return Err(String::from("expected at least one contracting dimension pair"));
@@ -763,9 +755,9 @@ impl Constraint<(&Attr, Ty)> for ScalableExtract {
 /// `vector.print`：打印字符串时不能给 source、标点只能是缺省的换行（ODS 的 PredOpTrait）
 pub struct PrintString;
 
-impl Constraint<(&[Ty], &Option<Attr>, &Option<Attr>)> for PrintString {
-    fn check(ctx: &Context, (source, &punct, &lit): (&[Ty], &Option<Attr>, &Option<Attr>)) -> Result<(), String> {
-        let newline = punct.is_none_or(|p| case_of(ctx, p, "vector.punctuation") == Some("newline"));
+impl Constraint<(&[Ty], &Option<PrintPunctuation>, &Option<Attr>)> for PrintString {
+    fn check(_: &Context, (source, &punct, &lit): (&[Ty], &Option<PrintPunctuation>, &Option<Attr>)) -> Result<(), String> {
+        let newline = punct.is_none_or(|p| p == PrintPunctuation::newline);
         if lit.is_some() && (!source.is_empty() || !newline) {
             return Err(String::from("failed to verify that `source` or `punctuation` are not set when printing strings"));
         }

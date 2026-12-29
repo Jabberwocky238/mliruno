@@ -8,9 +8,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Extended, NamedAttr, OpId, Str};
+use mlircontext::{Attr, AttrData, TypeData, Sym, OpId};
 use mlirformat::dialects::scf;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -57,17 +57,17 @@ fn processor(level: usize, dim: usize) -> &'static str {
     }
 }
 
-fn dim_map(p: &str) -> Attribute<'static> {
+fn dim_map(p: &str) -> Attr {
     let body = format!("<processor = {p}, map = (d0) -> (d0), bound = (d0) -> (d0)>");
-    Attribute::Extended { ext: Box::new(Extended { name: Str::from("gpu.loop_dim_map"), body: Some(Str::from(body)), params: Vec::new() }), ty: None }
+    AttrData::Extended { ext: Box::new(Extended { name: Str::from("gpu.loop_dim_map"), body: Some(Str::from(body)), params: Vec::new() }), ty: None }
 }
 
-fn has_mapping(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    ssa.op(o).data().has_attr(ssa.interners(), "mapping")
+fn has_mapping(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
+    ssa.op(o).data().has_attr(ssa.cfg().interners(), "mapping")
 }
 
 /// MLIR `mapParallelOp`
-fn map(ssa: &mut SsaCfg<'_>, o: OpId, level: usize, policy: MappingPolicy) {
+fn map(ssa: &mut StaticSingleAssignment<'_>, o: OpId, level: usize, policy: MappingPolicy) {
     let Some(p) = ssa.op(o).get::<scf::ParallelOp>() else { return };
     let nested_in_parallel = ssa.op(o).ancestors().any(|a| ssa.op(a).is::<scf::ParallelOp>());
     if has_mapping(ssa, o) || (level == 0 && nested_in_parallel) {
@@ -75,7 +75,7 @@ fn map(ssa: &mut SsaCfg<'_>, o: OpId, level: usize, policy: MappingPolicy) {
     }
     let n = p.lower_bound.len();
     let to_map = n.min(HW_IDS);
-    let attrs: Vec<Attribute<'static>> = (0..n)
+    let attrs: Vec<Attr> = (0..n)
         .map(|i| {
             let hw = if i < to_map {
                 match policy {
@@ -88,7 +88,7 @@ fn map(ssa: &mut SsaCfg<'_>, o: OpId, level: usize, policy: MappingPolicy) {
             dim_map(processor(level, hw))
         })
         .collect();
-    ssa.op_mut(o).edit_attrs(|op, itn| op.push_attr(itn, NamedAttr { name: Str::from(String::from("mapping")), value: Some(Attribute::Array(attrs)) }));
+    ssa.op_mut(o).edit_attrs(|op, itn| op.push_attr(itn, NamedAttr { name: Str::from(String::from("mapping")), value: Some(AttrData::Array(attrs)) }));
     let next = (level + 1).min(2);
     let body: Vec<OpId> = ssa.region(p.region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
     for c in body {
@@ -103,7 +103,7 @@ impl Pass for GpuMapParallelLoops {
         "gpu-map-parallel-loops"
     }
 
-    fn run<'a>(&self, _: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
         let loops: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
         for o in loops {
             map(ssa, o, 0, self.policy);

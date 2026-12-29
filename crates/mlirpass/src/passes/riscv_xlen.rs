@@ -12,9 +12,9 @@ pub trait RvXlen: Xlen + 'static {
     /// 通用寄存器的位宽（寄存器分配的溢出槽按它算）
     type Width: unoalloc::RegWidth;
     /// 读一个寄存器宽：`lw` / `ld`
-    type LoadWord: for<'a> Op<'a>;
+    type LoadWord: Op;
     /// 写一个寄存器宽：`sw` / `sd`
-    type StoreWord: for<'a> Op<'a>;
+    type StoreWord: Op;
     /// `f64` 能在通用寄存器与浮点寄存器之间直接搬（RV64 的 `fmv.x.d` / `fmv.d.x`）；RV32 没有，`f64` 的位样式按一对
     /// 32 位寄存器放（经栈搬）
     const FMV_D: bool;
@@ -27,11 +27,11 @@ pub trait RvXlen: Xlen + 'static {
     fn li_value(k: i64) -> i64;
 
     /// 寄存器分配用：`lui` 之后加低 12 位、结果按 32 位符号扩展：`addi`（RV32）/ `addiw`（RV64）
-    type AddImmWord: for<'a> Op<'a>;
+    type AddImmWord: Op;
     /// 寄存器分配用：整数 → 浮点寄存器按寄存器宽的位拷贝：`fmv.w.x` / `fmv.d.x`
-    type MvToFp: for<'a> Op<'a>;
+    type MvToFp: Op;
     /// 寄存器分配用：浮点 → 整数寄存器按寄存器宽的位拷贝：`fmv.x.w` / `fmv.x.d`
-    type MvToGp: for<'a> Op<'a>;
+    type MvToGp: Op;
 
     /// 选指令的窄整数约定：RV32 [`SignExt`]，RV64 [`SignExtW`]（`i32` 用 `*w`）
     type HighBits: HighBits;
@@ -41,9 +41,9 @@ pub trait RvXlen: Xlen + 'static {
     fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> Self::AddImmWord;
 
     /// 选指令用：立即数移位（RV32 的移位量 5 位，是单独的 op `*_rv32`）
-    type Slli: for<'a> Op<'a>;
-    type Srli: for<'a> Op<'a>;
-    type Srai: for<'a> Op<'a>;
+    type Slli: Op;
+    type Srli: Op;
+    type Srai: Op;
     fn slli(rs1: ValueId, rd: Gpr, shamt: u8) -> Self::Slli;
     fn srli(rs1: ValueId, rd: Gpr, shamt: u8) -> Self::Srli;
     fn srai(rs1: ValueId, rd: Gpr, shamt: u8) -> Self::Srai;

@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Context, ShapedKind, TypeData};
+use mlircontext::{AttrTrait, Context, ShapedKind, TypeData};
 
 /// `vector.outerproduct %lhs, %rhs[, %acc {attrs}] : vector<..>, vector<..> | t`
 ///
@@ -14,8 +14,8 @@ pub struct OuterProductOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     pub acc: Vec<ValueId>,
-    #[attr(dialect = "vector.kind", default = "<add>")]
-    pub kind: Option<Attr>,
+    #[attr(default = "add")]
+    pub kind: Option<CombiningKind>,
     pub result: Ty,
 }
 
@@ -39,12 +39,11 @@ impl<'a> IRParse<'a> for OuterProductOp {
         }
         for (name, value) in p.opt_dict()? {
             match ssa.ctx().sym_str(name) {
-                // 只写名字的算没给值
-                "kind" => op.kind = Some(value).filter(|v| *v != Attr::UNIT),
+                "kind" => op.kind = CombiningKind::of(value, ssa.ctx()),
                 _ => op.attrs.push((name, value)),
             }
         }
-        op.kind = op.kind.or_else(|| Some(Body::attr(ssa.ctx(), "vector.kind", "<add>")));
+        op.kind = op.kind.or(Some(CombiningKind::add));
         p.expect(":")?;
         let lhs_ty = p.ty()?;
         p.expect(",")?;
@@ -68,7 +67,7 @@ impl IRPrint for OuterProductOp {
             out.push_str(&format!(", {}", p.value(acc)));
             let mut attrs = self.attrs.clone();
             if let Some(k) = self.kind {
-                attrs.push((ctx.sym("kind"), k));
+                attrs.push((ctx.sym("kind"), k.attr(ctx)));
                 attrs.sort_by_key(|a| ctx.sym_str(a.0));
             }
             out.push_str(&p.attr_dict(ctx, &attrs, &[]));

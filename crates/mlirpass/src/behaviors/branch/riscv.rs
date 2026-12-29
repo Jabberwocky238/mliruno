@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, ValueId};
+use mlircontext::{Attr, AttrData, ValueId};
 use mlirformat::dialects::riscv;
 
 use super::Branch;
@@ -16,7 +16,7 @@ impl<'a> Branch<'a> for riscv::J {
         self.dest_args = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }
@@ -30,7 +30,7 @@ impl<'a> Branch<'a> for riscv::Fallthrough {
         self.dest_args = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }

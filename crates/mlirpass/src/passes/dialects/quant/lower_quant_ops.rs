@@ -12,10 +12,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, Extended, IntoStatic, OpId, Scalar, ShapedKind, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Sym, Ty, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Scalar};
 use mlirformat::dialects::quant::{QuantParams, UniformQuantized};
 use mlirformat::dialects::{arith, linalg, quant, shape, tensor};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -41,7 +42,7 @@ impl Pass for LowerQuantOps {
         "lower-quant-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<quant::QuantizeCastOp>() || ssa.op(o).is::<quant::DequantizeCastOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
@@ -54,8 +55,8 @@ impl Pass for LowerQuantOps {
     }
 }
 
-fn tensor_of(shape: Vec<Dim>, elem: Type<'static>) -> Type<'static> {
-    Type::Shaped(Box::new(mlircontext::Shaped { kind: ShapedKind::Tensor, shape: Some(shape), elem: Box::new(elem), extras: Vec::new() }))
+fn tensor_of(shape: Vec<Dim>, elem: Ty) -> Ty {
+    TypeData::Shaped(Box::new(mlirformat::Shaped { kind: ShapedKind::Tensor, shape: Some(shape), elem: Box::new(elem), extras: Vec::new() }))
 }
 
 fn statics(dims: &[i64]) -> Vec<Dim> {
@@ -63,9 +64,9 @@ fn statics(dims: &[i64]) -> Vec<Dim> {
 }
 
 /// 元素换成 `elem`（标量就是 `elem`）
-fn with_elem(t: &Type<'_>, elem: &Type<'static>) -> Type<'static> {
+fn with_elem(t: Ty, elem: Ty) -> Ty {
     match t.shaped() {
-        Some(s) => Type::Shaped(Box::new(mlircontext::Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(elem.clone()), extras: Vec::new() })),
+        Some(s) => TypeData::Shaped(Box::new(mlirformat::Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(elem.clone()), extras: Vec::new() })),
         None => elem.clone(),
     }
 }
@@ -97,21 +98,21 @@ struct Lower<'r, 's, 'a> {
 }
 
 impl<'a> Lower<'_, '_, 'a> {
-    fn val<T: mlircontext::Op<'a>>(&mut self, t: &T) -> ValueId {
+    fn val<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         let o = self.rw.create_at(t, self.at);
         self.rw.ssa().op(o).result(0)
     }
 
-    fn ty(&self, v: ValueId) -> Type<'static> {
+    fn ty(&self, v: ValueId) -> Ty {
         self.rw.ssa().value(v).ty().clone().into_static()
     }
 
-    fn constant(&mut self, value: Attribute<'static>, ty: Type<'static>) -> ValueId {
-        self.val(&arith::Constant { value, result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
+    fn constant(&mut self, value: Attr, ty: Ty) -> ValueId {
+        self.val(&arith::Constant { value, result: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
     }
 
     fn index(&mut self, k: i64) -> ValueId {
-        self.constant(Attribute::of_int(i128::from(k), Type::Index), Type::Index)
+        self.constant(Attribute::of_int(i128::from(k), Ty::INDEX), Ty::INDEX)
     }
 
     /// 上游 `tensor::getMixedSizes` 里的动态维（`tensor.dim`）
@@ -128,20 +129,20 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     /// 上游 `getScalarOrTensorConstant`：`reference` 是张量时把标量 `s` 铺成同形状
-    fn splat(&mut self, s: ValueId, reference: &Type<'static>, sizes: &[ValueId]) -> ValueId {
+    fn splat(&mut self, s: ValueId, reference: Ty, sizes: &[ValueId]) -> ValueId {
         if reference.shaped().is_none() {
             return s;
         }
         let t = with_elem(reference, &self.ty(s));
-        self.val(&tensor::SplatOp { input: s, dynamic_sizes: sizes.to_vec(), aggregate: self.rw.ssa().interners().legacy_ty(&t), ..Default::default() })
+        self.val(&tensor::SplatOp { input: s, dynamic_sizes: sizes.to_vec(), aggregate: self.rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() })
     }
 
-    fn int_to_float(&mut self, v: ValueId, to: Type<'static>, signed: bool) -> ValueId {
-        if signed { self.val(&arith::SIToFP { input: v, out: self.rw.ssa().interners().legacy_ty(&to), ..Default::default() }) } else { self.val(&arith::UIToFP { input: v, out: self.rw.ssa().interners().legacy_ty(&to), ..Default::default() }) }
+    fn int_to_float(&mut self, v: ValueId, to: Ty, signed: bool) -> ValueId {
+        if signed { self.val(&arith::SIToFP { input: v, out: self.rw.ssa().cfg().interners().legacy_ty(&to), ..Default::default() }) } else { self.val(&arith::UIToFP { input: v, out: self.rw.ssa().cfg().interners().legacy_ty(&to), ..Default::default() }) }
     }
 
     fn is_zero(&self, v: ValueId) -> bool {
-        self.rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| (matches!(&c.value, Attribute::Int { .. }) && c.value.as_i64() == Some(0)))
+        self.rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| (matches!(&c.value, AttrData::Int { .. }) && c.value.as_i64() == Some(0)))
     }
 
     /// 上游 `quantizeValue` / `dequantizeValue`
@@ -150,42 +151,42 @@ impl<'a> Lower<'_, '_, 'a> {
         let scale = self.splat(scale, &in_ty, sizes);
         let scale_ty = self.ty(scale);
         if self.quantize {
-            let scaled = self.val(&arith::DivF { lhs: input, rhs: scale, result: self.rw.ssa().interners().legacy_ty(&in_ty), ..Default::default() });
+            let scaled = self.val(&arith::DivF { lhs: input, rhs: scale, result: self.rw.ssa().cfg().interners().legacy_ty(&in_ty), ..Default::default() });
             let mut stored = scaled;
             if !self.is_zero(zero) {
                 let z = self.splat(zero, &in_ty, sizes);
                 let z = self.int_to_float(z, scale_ty.clone(), q.signed);
-                stored = self.val(&arith::AddF { lhs: scaled, rhs: z, result: self.rw.ssa().interners().legacy_ty(&in_ty), ..Default::default() });
+                stored = self.val(&arith::AddF { lhs: scaled, rhs: z, result: self.rw.ssa().cfg().interners().legacy_ty(&in_ty), ..Default::default() });
             }
             let st = with_elem(&in_ty, &q.storage());
-            let int = if q.signed { self.val(&arith::FPToSI { input: stored, out: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() }) } else { self.val(&arith::FPToUI { input: stored, out: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() }) };
+            let int = if q.signed { self.val(&arith::FPToSI { input: stored, out: self.rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() }) } else { self.val(&arith::FPToUI { input: stored, out: self.rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() }) };
             let Some((lo, hi)) = q.bounds else { return int };
             let lo = self.constant(Attribute::of_int(i128::from(lo), q.storage()), q.storage());
             let hi = self.constant(Attribute::of_int(i128::from(hi), q.storage()), q.storage());
             let lo = self.splat(lo, &st, sizes);
             let hi = self.splat(hi, &st, sizes);
             return if q.signed {
-                let m = self.val(&arith::MaxSI { lhs: int, rhs: lo, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() });
-                self.val(&arith::MinSI { lhs: m, rhs: hi, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() })
+                let m = self.val(&arith::MaxSI { lhs: int, rhs: lo, result: self.rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
+                self.val(&arith::MinSI { lhs: m, rhs: hi, result: self.rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() })
             } else {
-                let m = self.val(&arith::MaxUI { lhs: int, rhs: lo, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() });
-                self.val(&arith::MinUI { lhs: m, rhs: hi, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() })
+                let m = self.val(&arith::MaxUI { lhs: int, rhs: lo, result: self.rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
+                self.val(&arith::MinUI { lhs: m, rhs: hi, result: self.rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() })
             };
         }
         let mut r = self.int_to_float(input, scale_ty.clone(), q.signed);
         if !self.is_zero(zero) {
             let z = self.splat(zero, &in_ty, sizes);
             let z = self.int_to_float(z, scale_ty.clone(), q.signed);
-            r = self.val(&arith::SubF { lhs: r, rhs: z, result: self.rw.ssa().interners().legacy_ty(&scale_ty), ..Default::default() });
+            r = self.val(&arith::SubF { lhs: r, rhs: z, result: self.rw.ssa().cfg().interners().legacy_ty(&scale_ty), ..Default::default() });
         }
-        self.val(&arith::MulF { lhs: r, rhs: scale, result: self.rw.ssa().interners().legacy_ty(&scale_ty), ..Default::default() })
+        self.val(&arith::MulF { lhs: r, rhs: scale, result: self.rw.ssa().cfg().interners().legacy_ty(&scale_ty), ..Default::default() })
     }
 
     /// 无秩张量摊平：`axis` 为 `Some((轴, 长))` 时摊成 `?x长x?`，否则摊成一维；返回摊平后的值与原形状
     fn flatten(&mut self, input: ValueId, axis: Option<(usize, i64)>) -> (ValueId, ValueId) {
-        let extent = tensor_of(vec![Dim::Dynamic], Type::Index);
-        let elem = self.ty(input).shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Type::NoneType);
-        let extent = self.rw.ssa().interners().legacy_ty(&extent);
+        let extent = tensor_of(vec![Dim::Dynamic], Ty::INDEX);
+        let elem = self.ty(input).shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Ty::NONE);
+        let extent = self.rw.ssa().cfg().interners().legacy_ty(&extent);
         let shape = self.val(&shape::ShapeOfOp { arg: input, result: extent, ..Default::default() });
         let (sizes, flat) = match axis {
             None => {
@@ -205,22 +206,22 @@ impl<'a> Lower<'_, '_, 'a> {
                 (vec![nl, n, nr], vec![Dim::Dynamic, Dim::Static(len), Dim::Dynamic])
             }
         };
-        let st = tensor_of(vec![Dim::Static(sizes.len() as i64)], Type::Index);
-        let s = self.val(&tensor::FromElementsOp { elements: sizes, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() });
-        let v = self.val(&tensor::ReshapeOp { source: input, shape: s, result: self.rw.ssa().interners().legacy_ty(&tensor_of(flat, elem)), ..Default::default() });
+        let st = tensor_of(vec![Dim::Static(sizes.len() as i64)], Ty::INDEX);
+        let s = self.val(&tensor::FromElementsOp { elements: sizes, result: self.rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
+        let v = self.val(&tensor::ReshapeOp { source: input, shape: s, result: self.rw.ssa().cfg().interners().legacy_ty(&tensor_of(flat, elem)), ..Default::default() });
         (v, shape)
     }
 
     fn unflatten(&mut self, v: ValueId, shape: ValueId) -> ValueId {
-        let elem = self.ty(v).shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Type::NoneType);
-        let t = Type::Shaped(Box::new(mlircontext::Shaped { kind: ShapedKind::Tensor, shape: None, elem: Box::new(elem), extras: Vec::new() }));
-        self.val(&tensor::ReshapeOp { source: v, shape, result: self.rw.ssa().interners().legacy_ty(&t), ..Default::default() })
+        let elem = self.ty(v).shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Ty::NONE);
+        let t = TypeData::Shaped(Box::new(mlirformat::Shaped { kind: ShapedKind::Tensor, shape: None, elem: Box::new(elem), extras: Vec::new() }));
+        self.val(&tensor::ReshapeOp { source: v, shape, result: self.rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() })
     }
 
     /// 常量张量（`leaves` 是元素的文字）
-    fn dense(&mut self, shape: &[i64], leaves: &[String], elem: Type<'static>) -> ValueId {
+    fn dense(&mut self, shape: &[i64], leaves: &[String], elem: Ty) -> ValueId {
         let t = tensor_of(statics(shape), elem);
-        let a = Attribute::Builtin { name: Str::from("dense"), body: Str::from(dense_body(shape, leaves)), ty: Some(t.clone()) };
+        let a = AttrData::Builtin { name: Str::from("dense"), body: Str::from(dense_body(shape, leaves)), ty: Some(t.clone()) };
         self.constant(a, t)
     }
 
@@ -231,30 +232,30 @@ impl<'a> Lower<'_, '_, 'a> {
         let elem = if self.quantize { q.storage() } else { q.expressed.clone() };
         let sizes = self.dynamic_sizes(input);
         let out_ty = with_elem(&in_ty, &elem);
-        let init = self.val(&tensor::EmptyOp { dynamic_sizes: sizes, result: self.rw.ssa().interners().legacy_ty(&out_ty), ..Default::default() });
+        let init = self.val(&tensor::EmptyOp { dynamic_sizes: sizes, result: self.rw.ssa().cfg().interners().legacy_ty(&out_ty), ..Default::default() });
         let id = AffineMap { dims: rank, syms: 0, results: (0..rank).map(AffineExpr::Dim).collect() };
-        let par = Attribute::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from("<parallel>")), params: Vec::new() }), ty: None };
+        let par = AttrData::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from("<parallel>")), params: Vec::new() }), ty: None };
         let g = self.rw.create_at(
             &linalg::Generic {
                 inputs: vec![input, scales, zeros],
                 outputs: vec![init],
-                indexing_maps: Attribute::Array(vec![Attribute::from(&id), Attribute::from(&map), Attribute::from(&map), Attribute::from(&id)]),
-                iterator_types: Attribute::Array(vec![par; rank as usize]),
-                result_tensors: vec![self.rw.ssa().interners().legacy_ty(&out_ty)],
+                indexing_maps: AttrData::Array(vec![Attribute::from(&id), Attribute::from(&map), Attribute::from(&map), Attribute::from(&id)]),
+                iterator_types: AttrData::Array(vec![par; rank as usize]),
+                result_tensors: vec![self.rw.ssa().cfg().interners().legacy_ty(&out_ty)],
                 ..Default::default()
             },
             self.at,
         );
         let r = self.rw.ssa().op(g).regions()[0];
         let b = self.rw.add_block(r);
-        let in_elem = in_ty.shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Type::NoneType);
-        let h_ty = self.rw.ssa().interners().legacy_ty(&in_elem);
+        let in_elem = in_ty.shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Ty::NONE);
+        let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&in_elem);
         let a_in = self.rw.add_arg(b, h_ty);
-        let h_ty = self.rw.ssa().interners().legacy_ty(&q.expressed);
+        let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&q.expressed);
         let a_s = self.rw.add_arg(b, h_ty);
-        let h_ty = self.rw.ssa().interners().legacy_ty(&q.storage());
+        let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&q.storage());
         let a_z = self.rw.add_arg(b, h_ty);
-        let h_ty = self.rw.ssa().interners().legacy_ty(&elem);
+        let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&elem);
         self.rw.add_arg(b, h_ty);
         let saved = self.at;
         self.at = At::End(b);
@@ -326,18 +327,18 @@ impl<'a> Lower<'_, '_, 'a> {
         let scalar = qty.shaped().map_or(qty.clone(), |s| s.elem.as_ref().clone().into_static());
         let Some(q) = UniformQuantized::of(&scalar) else { return false };
         // 本 pass 只展开表达类型是 f16 / bf16 / f32 / f64 的
-        if !matches!(q.expressed, Type::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64)) {
+        if !matches!(q.expressed, TypeData::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64)) {
             return false;
         }
         let res_ty = self.ty(result);
         if self.quantize {
             let Some(r) = self.quantized(&q, input) else { return false };
-            let result = self.rw.ssa().interners().legacy_ty(&res_ty);
+            let result = self.rw.ssa().cfg().interners().legacy_ty(&res_ty);
             let s = self.val(&quant::StorageCastOp { input: r, result, ..Default::default() });
             self.rw.replace(o, &[s]);
         } else {
             let st = with_elem(&qty, &q.storage());
-            let result = self.rw.ssa().interners().legacy_ty(&st);
+            let result = self.rw.ssa().cfg().interners().legacy_ty(&st);
             let stored = self.val(&quant::StorageCastOp { input, result, ..Default::default() });
             let Some(r) = self.quantized(&q, stored) else { return false };
             self.rw.replace(o, &[r]);

@@ -20,11 +20,12 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Context, OpId, Operation, Part, Slot, SlotArity, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Attr, Context, OpId, Operation, Part, Slot, SlotArity, StaticSingleAssignment, Ty, ValueId, TypeTrait};
 use smallvec::SmallVec;
 
-use crate::{Body, PropValue};
+use crate::PropValue;
 use crate::shaped::Shaped;
+use crate::dialects::llvm::LlvmPtr;
 
 /// 读、写、分配还是释放
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,7 +125,7 @@ impl Access {
 
     /// 值的类型是内建的缓冲区（memref、unranked memref、`!llvm.ptr`；方言另登记的见 `Dialects::is_buffer`）：单参数的 `Reads(x)` / `Writes(x)` / `Frees(x)` 只对它们算
     pub fn is_buffer(ctx: &Context, t: Ty) -> bool {
-        Shaped::memref(t, ctx).is_some() || Body::name_ty(ctx, t) == Some("llvm.ptr")
+        Shaped::memref(t, ctx).is_some() || LlvmPtr::of(t, ctx).is_some()
     }
 
     /// 读缺省内存（可以和别的同样的读合并）

@@ -16,7 +16,8 @@ fn dialects() -> Dialects {
 
 /// 读入 `src`，对第一个 `T` 跑校验
 fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
-    let (ctx, d) = (Context::new(), dialects());
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");

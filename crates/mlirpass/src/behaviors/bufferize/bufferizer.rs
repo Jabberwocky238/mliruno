@@ -4,9 +4,10 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, MemRefType, Op, OpId, ShapedType, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Op, OpId, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::buffer_cast::BufferCast;
 use super::{BufferAnalysis, BufferizeOptions, BufferizeTable, OneShotState};
@@ -31,7 +32,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         self
     }
 
-    pub fn ssa(&self) -> &SsaCfg<'a> {
+    pub fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.rw.ssa()
     }
 
@@ -57,7 +58,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     }
 
     /// 张量值 `v` 缓冲化后的类型
-    pub fn buffer_type(&self, v: ValueId) -> Result<Type<'static>, BufferizeError> {
+    pub fn buffer_type(&self, v: ValueId) -> Result<Ty, BufferizeError> {
         self.analysis().buffer_type(v)
     }
 
@@ -72,7 +73,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
             Def::Arg(b, _) => At::Start(b),
             Def::Forward => return Err(BufferizeError::from("值还没有定义")),
         };
-        let buffer_ty = self.rw.ssa().interners().legacy_ty(&buffer);
+        let buffer_ty = self.rw.ssa().cfg().interners().legacy_ty(&buffer);
         let op = self.rw.create_at(&bufferization::ToBufferOp { tensor: v, buffer: buffer_ty, ..Default::default() }, at);
         Ok(self.ssa().op(op).result(0))
     }
@@ -82,7 +83,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         let results = self.ssa().op(op).results().to_vec();
         let mut with = Vec::with_capacity(values.len());
         for (&r, &v) in results.iter().zip(values) {
-            let ty_id = self.ssa().value(r).ty_id();
+            let ty_id = self.ssa().value(r).ty();
             let ty = self.ssa().value(r).ty();
             if !BufferAnalysis::is_tensor(ty) {
                 with.push(v);
@@ -97,7 +98,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     }
 
     /// 在 `op` 前建 `t`，以它的结果替换 `op`（上游 `replaceOpWithNewBufferizedOp`）
-    pub fn replace_with<T: Op<'a>>(&mut self, op: OpId, t: &T) {
+    pub fn replace_with<T: Op>(&mut self, op: OpId, t: &T) {
         let n = self.rw.create(t, op);
         let vs = self.ssa().op(n).results().to_vec();
         self.replace(op, &vs);
@@ -105,14 +106,14 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 在 `before` 前建 index 常量
     pub fn index(&mut self, i: i64, before: OpId) -> ValueId {
-        let value = Attribute::of_int(i as i128, Type::Index);
+        let value = Attribute::of_int(i as i128, Ty::INDEX);
         self.rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
     }
 
     /// `v` 各动态维的大小（memref 用 `memref.dim`，张量用 `tensor.dim`）（上游 `populateDynamicDimSizes`）
     pub fn dynamic_dims(&mut self, v: ValueId, before: OpId) -> Vec<ValueId> {
         let ty = self.ssa().value(v).ty().clone();
-        let memref = MemRefType::try_from(&ty).is_ok();
+        let memref = Shaped::memref(&ty).is_ok();
         let Some(shape) = ty.shape() else { return Vec::new() };
         let mut out = Vec::new();
         for (i, d) in shape.iter().enumerate() {
@@ -152,9 +153,9 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     /// 在 `before` 前为张量 `v` 新分配一个同形状的张量（`bufferization.alloc_tensor`）；`copy` 时拷贝内容，
     /// 否则动态维按 `v` 的定义 op 推出（`tensor.empty` 直接取），推不出时用 `tensor.dim`（上游 `allocateTensorForShapedValue`）
     pub fn allocate_tensor(&mut self, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, BufferizeError> {
-        let ty_id = self.ssa().value(v).ty_id();
+        let ty_id = self.ssa().value(v).ty();
         let ty = self.ssa().value(v).ty();
-        if !mlircontext::TensorType::try_from(ty).is_ok_and(|t| t.has_rank()) {
+        if !Shaped::tensor(ty).is_ok_and(|t| t.has_rank()) {
             return Err(BufferizeError::from("copying of unranked tensors is not implemented"));
         }
         let mut t = bufferization::AllocTensorOp { result: ty_id, ..Default::default() };
@@ -174,7 +175,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     /// 在 `before` 前为 `v`（还没定义好的 op 结果）新分配同形状的张量，动态维用给出的 `dynamic`（上游
     /// `allocateTensorForShapedValue` 里由 op 自己给出形状的情形）；内存空间按 `v` 的缓冲区类型
     pub fn allocate_tensor_sized(&mut self, v: ValueId, dynamic: Vec<ValueId>, before: OpId) -> Result<ValueId, BufferizeError> {
-        let ty = self.ssa().value(v).ty_id();
+        let ty = self.ssa().value(v).ty();
         let buffer = self.buffer_type(v)?;
         let memory_space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
         let t = bufferization::AllocTensorOp { result: ty, dynamic_sizes: dynamic, memory_space, ..Default::default() };
@@ -182,9 +183,9 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     }
 
     /// 新分配 `ty` 类型的缓冲区（上游 `defaultCreateAlloc`）
-    pub fn alloc(&mut self, ty: Type<'static>, dynamic: Vec<ValueId>, before: OpId) -> ValueId {
+    pub fn alloc(&mut self, ty: Ty, dynamic: Vec<ValueId>, before: OpId) -> ValueId {
         let alignment = (self.options.alignment != 0).then(|| Attribute::i64(self.options.alignment as i64));
-        self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, before)
+        self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, before)
     }
 
     /// 拷贝缓冲区（上游 `defaultCreateMemCpy`）
@@ -193,12 +194,12 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     }
 
     /// 转换缓冲区类型（上游 `defaultCreateCast`）
-    pub fn cast(&mut self, dest: Type<'static>, v: ValueId, before: OpId) -> ValueId {
-        self.rw.create_value(&memref::CastOp { source: v, dest: self.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, before)
+    pub fn cast(&mut self, dest: Ty, v: ValueId, before: OpId) -> ValueId {
+        self.rw.create_value(&memref::CastOp { source: v, dest: self.rw.ssa().cfg().interners().legacy_ty(&dest), ..Default::default() }, before)
     }
 
     /// 能保证转换成功时 `memref.cast`，否则分配新缓冲区再拷贝（上游 `castOrReallocMemRefValue`）
-    pub fn cast_or_realloc(&mut self, v: ValueId, dest: Type<'static>, before: OpId) -> Option<ValueId> {
+    pub fn cast_or_realloc(&mut self, v: ValueId, dest: Ty, before: OpId) -> Option<ValueId> {
         BufferCast { rw: &mut self.rw, alignment: self.options.alignment }.cast_or_realloc(v, dest, before)
     }
 

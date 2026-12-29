@@ -3,7 +3,7 @@
 //! 复制全部先读再全部写（重叠的 memmove 也对）。8 字节起的按字宽展开在公共规则里。
 
 use alloc::vec::Vec;
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId};
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel as _;
@@ -15,8 +15,8 @@ type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 常量长度、非 volatile、不到 8 字节：（每次的字节数，各次的偏移）
-fn small(rw: &Rewriter<'_, '_>, len: ValueId, volatile: &Attribute<'_>) -> Option<(u8, Vec<i32>)> {
-    let n = rw.ssa().const_int(len).and_then(mlircontext::ApInt::as_u64)?;
+fn small(rw: &Rewriter<'_, '_>, len: ValueId, volatile: Attr) -> Option<(u8, Vec<i32>)> {
+    let n = rw.ssa().const_int(len).and_then(mlirformat::ApInt::as_u64)?;
     if n == 0 || n >= 8 || volatile.as_bool() != Some(false) {
         return None;
     }
@@ -30,7 +30,7 @@ fn small(rw: &Rewriter<'_, '_>, len: ValueId, volatile: &Attribute<'_>) -> Optio
 }
 
 /// 小复制：替换 `op`；不是小常量返回 `false`、不改 IR
-fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: &Attribute<'_>) -> bool {
+fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: Attr) -> bool {
     let Some((w, offs)) = small(rw, len, volatile) else { return false };
     let Some(k) = A64::narrow_kind(w) else { return false };
     let mut e = Emit::new(rw, op);

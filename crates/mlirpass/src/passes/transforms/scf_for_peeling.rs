@@ -11,9 +11,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineExpr, AffineMap, Attribute, NamedAttr, OpId, Str, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Sym, OpId, Ty, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, scf};
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::affine_apply::{MapComposer, Ofr};
@@ -51,7 +52,7 @@ impl Pass for ForLoopPeeling {
         "scf-for-loop-peeling"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)?;
         // 删掉标记
         for o in ssa.op(root).preorder().collect::<Vec<_>>() {
@@ -65,12 +66,12 @@ impl Pass for ForLoopPeeling {
     }
 }
 
-fn has_label(a: &NamedAttr<'_>) -> bool {
+fn has_label(a: &(Sym, Attr)) -> bool {
     &*a.name == PEELED || &*a.name == PARTIAL
 }
 
-fn label(name: &'static str) -> NamedAttr<'static> {
-    NamedAttr { name: Str::from(name), value: Some(Attribute::Unit) }
+fn label(name: &'static str) -> (Sym, Attr) {
+    NamedAttr { name: Str::from(name), value: Some(AttrData::Unit) }
 }
 
 /// 上游 `ForLoopPeelingPattern`
@@ -172,7 +173,7 @@ impl<'a> Rule<'a> for Peel {
             return false;
         }
         // 界不是 index 时 affine.apply 不能用
-        if rw.ssa().value(r.lower_bound).ty_id() != mlircontext::Ty::INDEX {
+        if rw.ssa().value(r.lower_bound).ty() != mlircontext::Ty::INDEX {
             return false;
         }
         if self.peel_front {

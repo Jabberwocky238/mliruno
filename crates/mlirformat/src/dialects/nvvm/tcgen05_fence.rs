@@ -1,14 +1,10 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Tcgen05 fence operations
 #[mlir::op(
     "nvvm.tcgen05.fence",
-    format = "$kind attr-dict",
-    traits(AnyAttrOf<(NVVM_Tcgen05FenceKindAttr,)>(kind))
+    format = "$kind attr-dict"
 )]
 pub struct Tcgen05FenceOp {
-    #[attr(dialect = "nvvm.tcgen05_fence")]
-    pub kind: Attr,
+    pub kind: Tcgen05FenceKind,
 }

@@ -8,10 +8,10 @@
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::llvm_lower::{Leaf, leaf_value, leaves};
 use crate::layout::LlvmTy as Ty;
@@ -23,13 +23,13 @@ use crate::behaviors::FpWidth;
 use crate::{Rewriter, Rule};
 
 /// 聚合类型 `t` 的各叶子；不是聚合为 `None`
-pub(super) fn leaves_of<X: crate::passes::RvXlen>(t: &Type<'_>) -> Option<Vec<Leaf>> {
+pub(super) fn leaves_of<X: crate::passes::RvXlen>(t: Ty) -> Option<Vec<Leaf>> {
     let ty = Ty::of_xlen::<X::Ptr>(t)?;
     is_aggregate(&ty).then(|| leaves(&ty))
 }
 
 /// 聚合值 `v` 的各叶子（llvm 值，`None` 为没填过）；不是 `insertvalue` 链拼出来的为 `None`
-pub(super) fn split(ssa: &SsaCfg<'_>, v: ValueId, leaves: &[Leaf]) -> Option<Vec<Option<ValueId>>> {
+pub(super) fn split(ssa: &StaticSingleAssignment<'_>, v: ValueId, leaves: &[Leaf]) -> Option<Vec<Option<ValueId>>> {
     leaves.iter().map(|(path, _, _)| leaf_value(ssa, v, path)).collect()
 }
 
@@ -56,7 +56,7 @@ pub(super) fn split_filled<X: RvXlen>(rw: &mut Rewriter<'_, '_>, before: OpId, v
 }
 
 /// `insertvalue` 的位置
-fn position(path: &[i64]) -> Attribute<'static> {
+fn position(path: &[i64]) -> Attr {
     Attribute::dense_array(64, &path[..])
 }
 
@@ -66,19 +66,19 @@ fn join(rw: &mut Rewriter<'_, '_>, before: OpId, t: &Ty, xs: &[ValueId]) -> Opti
     if let [x] = xs[..] {
         return Some(Cast::to(rw, x, &t, before));
     }
-    let outputs = alloc::vec![rw.ssa().interners().legacy_ty(&t)];
+    let outputs = alloc::vec![rw.ssa().cfg().interners().legacy_ty(&t)];
     let c = rw.create(&UnrealizedConversionCast { inputs: xs.to_vec(), outputs, ..Default::default() }, before);
     Some(rw.ssa().op(c).result(0))
 }
 
 /// 各叶子在寄存器里的部分（`parts[i]` 为第 i 个叶子的，见 `Class::parts`）拼成 `ty` 类型的聚合值，插在 `before` 前
-pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: &Type<'static>, leaves: &[Leaf], parts: &[Vec<ValueId>]) -> Option<ValueId> {
-    let h_res = rw.ssa().interners().legacy_ty(&ty);
+pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: Ty, leaves: &[Leaf], parts: &[Vec<ValueId>]) -> Option<ValueId> {
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
     let undef = rw.create(&llvm::UndefOp { res: h_res, ..Default::default() }, before);
     let mut cur = rw.ssa().op(undef).result(0);
     for ((path, lt, _), xs) in leaves.iter().zip(parts) {
         let x = join(rw, before, lt, xs)?;
-        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
         let ins = rw.create(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: h_res, ..Default::default() }, before);
         cur = rw.ssa().op(ins).result(0);
     }
@@ -96,12 +96,12 @@ pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext
             i += 1;
             continue;
         };
-        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
         let mut cur = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, At::Before(first));
         for (k, (path, lt, _)) in leaves.iter().enumerate() {
-            let h_ty = b.ssa.interners().legacy_ty(&lt.ir()?);
+            let h_ty = b.ssa.cfg().interners().legacy_ty(&lt.ir()?);
             let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None);
-            cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, At::Before(first));
+            cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, At::Before(first));
         }
         b.ssa.value_mut(a).replace_uses_if(cur, |_| true);
         b.ssa.block_mut(entry).erase_arg(i);
@@ -120,7 +120,7 @@ impl<'a, X: RvXlen> Rule<'a> for ExtractValue<X> {
 
     fn rewrite(&self, r: &llvm::ExtractValueOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 取出的得是叶子：取子聚合时链上更深处的 `insertvalue` 不算数
-        if Ty::of_xlen::<X::Ptr>(rw.ssa().interners().legacy_type(r.res)).is_none_or(|t| is_aggregate(&t)) {
+        if Ty::of_xlen::<X::Ptr>(rw.ssa().cfg().interners().legacy_type(r.res)).is_none_or(|t| is_aggregate(&t)) {
             return false;
         }
         let Some(pos) = r.position.ints() else { return false };

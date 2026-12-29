@@ -12,7 +12,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, GprW, GprX, Lo12};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
@@ -221,7 +221,7 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
     fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(def) = rw.ssa().value(r.global).defining_op() else { return false };
         let Some(a) = rw.ssa().op(def).get::<llvm::AddressOfOp>() else { return false };
-        let Attribute::SymbolRef(path) = &a.global_name else { return false };
+        let AttrData::SymbolRef(path) = &a.global_name else { return false };
         let Some(name) = path.last() else { return false };
         let sym = aarch64::Symbol { name: alloc::string::String::from(&**name), addend: 0 };
         let mut e = Emit::new(rw, op);
@@ -245,7 +245,7 @@ pub(crate) enum MemAddr {
 }
 
 /// 读写的种类：寄存器类，掩码向量与放不进寄存器的不做
-pub(super) fn mem_kind(t: &mlircontext::Type<'_>) -> Option<Class> {
+pub(super) fn mem_kind(t: Ty) -> Option<Class> {
     let c = Class::of(t)?;
     bytes(c)?;
     (!is_mask(t)).then_some(c)
@@ -384,13 +384,13 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
     let mut off = 0u64;
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
-        let Attribute::Type(elem) = &a.elem_type else { continue };
+        let AttrData::Type(elem) = &a.elem_type else { continue };
         let Some((size, natural)) = Ty::slot::<crate::P64>(elem) else { continue };
         let mut e = Emit::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
+            Some(a @ AttrData::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
             _ => natural,
         }
         .max(1);

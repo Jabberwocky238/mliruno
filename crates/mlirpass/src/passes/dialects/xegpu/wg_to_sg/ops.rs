@@ -8,9 +8,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Dim, OpId, Scalar, Shaped, ShapedKind, Traits, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Traits, Ty, TypeData, ValueId};
+use mlirformat::{Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
-use mlirformat::{At, Mapping};
+use mlircontext::{At, Mapping};
 
 use crate::passes::dialects::xegpu::common::{Ofr, mixed, split_mixed};
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr, TensorDesc};
@@ -18,24 +19,24 @@ use super::coords::{self, Bin, as_ofr};
 use super::Cx;
 use crate::behaviors::vector_combine;
 
-fn ints(a: &Attribute<'_>) -> Vec<i64> {
+fn ints(a: Attr) -> Vec<i64> {
     a.ints().unwrap_or_default()
 }
 
-fn of(a: Option<&Attribute<'_>>) -> Option<Layout> {
+fn of(a: Option<Attr>) -> Option<Layout> {
     a.and_then(Layout::of)
 }
 
-fn wg(a: Option<&Attribute<'_>>) -> Option<Layout> {
+fn wg(a: Option<Attr>) -> Option<Layout> {
     of(a).filter(Layout::for_workgroup)
 }
 
 /// 去掉 `sg_layout`、`sg_data` 后的布局属性
-fn drop_sg(l: Option<&Layout>) -> Option<Attribute<'static>> {
+fn drop_sg(l: Option<&Layout>) -> Option<Attr> {
     l.and_then(Layout::drop_sg_layout_and_data).map(|l| l.attr())
 }
 
-fn ty(c: &Cx<'_, '_, '_>, v: ValueId) -> Type<'static> {
+fn ty(c: &Cx<'_, '_, '_>, v: ValueId) -> Ty {
     c.rw.ssa().value(v).ty().owned()
 }
 
@@ -71,13 +72,13 @@ pub(super) fn convert(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     } else if r.is::<vector::StepOp>() {
         step(c, op)
     } else if r.is::<vector::ShapeCastOp>() {
-        unary(c, op, |c, s, t| c.rw.create_value(&vector::ShapeCastOp { source: s, result: c.rw.ssa().interners().legacy_ty(&t), ..Default::default() }, op))
+        unary(c, op, |c, s, t| c.rw.create_value(&vector::ShapeCastOp { source: s, result: c.rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
     } else if r.is::<vector::BitCastOp>() {
-        unary(c, op, |c, s, t| c.rw.create_value(&vector::BitCastOp { source: s, result: c.rw.ssa().interners().legacy_ty(&t), ..Default::default() }, op))
+        unary(c, op, |c, s, t| c.rw.create_value(&vector::BitCastOp { source: s, result: c.rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
     } else if let Some(t) = r.get::<vector::TransposeOp>() {
         let perm = t.permutation.clone();
         c.info.opnd(op, 0).is_some_and(Layout::for_workgroup)
-            && unary(c, op, move |c, s, t| c.rw.create_value(&vector::TransposeOp { vector: s, permutation: perm.clone(), result: c.rw.ssa().interners().legacy_ty(&t), ..Default::default() }, op))
+            && unary(c, op, move |c, s, t| c.rw.create_value(&vector::TransposeOp { vector: s, permutation: perm.clone(), result: c.rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
     } else if r.is::<vector::MultiDimReductionOp>() {
         multi_reduction(c, op)
     } else if r.is::<vector::ConstantMaskOp>() || r.is::<vector::CreateMaskOp>() {
@@ -114,18 +115,18 @@ fn create_nd(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(cn) = c.rw.ssa().op(op).get::<xegpu::CreateNdDescOp>() else { return false };
     let res = c.rw.ssa().op(op).result(0);
     let Some(l) = c.info.wg(res).cloned() else { return false };
-    let Some(mut d) = TensorDesc::of(c.rw.ssa().interners().legacy_type(cn.tensor_desc)) else { return false };
+    let Some(mut d) = TensorDesc::of(c.rw.ssa().cfg().interners().legacy_type(cn.tensor_desc)) else { return false };
     let (sub, n) = l.sg_shape_and_count(&d.shape);
     d.shape = sub;
     d.layout = l.drop_sg_layout_and_data();
     let t = d.ty();
-    let ps = (0..n).map(|_| c.rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: c.rw.ssa().interners().legacy_ty(&t), ..cn.clone() }, op)).collect();
+    let ps = (0..n).map(|_| c.rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: c.rw.ssa().cfg().interners().legacy_ty(&t), ..cn.clone() }, op)).collect();
     c.st.set(res, ps);
     true
 }
 
 /// `load_nd` / `store_nd` / `prefetch_nd` 共用：描述符布局、原偏移、各块偏移
-fn nd_offsets(c: &mut Cx<'_, '_, '_>, op: OpId, desc: ValueId, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Option<Vec<Vec<Ofr>>> {
+fn nd_offsets(c: &mut Cx<'_, '_, '_>, op: OpId, desc: ValueId, statics: Attr, dynamic: &[ValueId]) -> Option<Vec<Vec<Ofr>>> {
     let l = c.info.wg(desc)?.clone();
     let orig = mixed(&ints(statics), dynamic);
     let shape = TensorDesc::of(&ty(c, desc))?.shape;
@@ -136,7 +137,7 @@ fn load_nd(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(l) = c.rw.ssa().op(op).get::<xegpu::LoadNdOp>() else { return false };
     let Some(offs) = nd_offsets(c, op, l.tensor_desc, &l.const_offsets, &l.offsets) else { return false };
     let layout = drop_sg(of(l.layout.as_ref()).as_ref());
-    let elem = c.rw.ssa().interners().legacy_type(l.value).element_type().owned();
+    let elem = c.rw.ssa().cfg().interners().legacy_type(l.value).element_type().owned();
     let mut ps = Vec::new();
     for (d, off) in c.st.pieces(l.tensor_desc).into_iter().zip(offs) {
         let Some(dt) = TensorDesc::of(&ty(c, d)) else { return false };
@@ -148,7 +149,7 @@ fn load_nd(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             packed: false,
             transpose: None,
             layout: layout.clone(),
-            value: c.rw.ssa().interners().legacy_ty(&Type::vector(&dt.shape, &[], elem.clone())),
+            value: c.rw.ssa().cfg().interners().legacy_ty(&Type::vector(&dt.shape, &[], elem.clone())),
             ..l.clone()
         };
         ps.push(c.rw.create_value(&n, op));
@@ -190,7 +191,7 @@ fn dpas_shape(c: &Cx<'_, '_, '_>, a: ValueId, b: ValueId) -> Option<Vec<i64>> {
 
 fn dpas(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(d) = c.rw.ssa().op(op).get::<xegpu::DpasOp>() else { return false };
-    if fixed_vector_dims(c.rw.ssa().interners().legacy_type(d.result)).is_none_or(|r| r.len() < 2) || wg(d.layout_cd.as_ref()).is_none() {
+    if fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(d.result)).is_none_or(|r| r.len() < 2) || wg(d.layout_cd.as_ref()).is_none() {
         return false;
     }
     let (Some(la), Some(lb), Some(lc)) = (of(d.layout_a.as_ref()), of(d.layout_b.as_ref()), of(d.layout_cd.as_ref())) else { return false };
@@ -211,7 +212,7 @@ fn dpas(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
                 layout_a: drop_sg(Some(&la)),
                 layout_b: drop_sg(Some(&lb)),
                 layout_cd: drop_sg(Some(&lc)),
-                result: c.rw.ssa().interners().legacy_ty(&Type::vector(&shape, &[], c.rw.ssa().interners().legacy_type(d.result).element_type().owned())),
+                result: c.rw.ssa().cfg().interners().legacy_ty(&Type::vector(&shape, &[], c.rw.ssa().cfg().interners().legacy_type(d.result).element_type().owned())),
                 ..Default::default()
             };
             ps.push(c.rw.create_value(&n, op));
@@ -223,7 +224,7 @@ fn dpas(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn dpas_mx(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(d) = c.rw.ssa().op(op).get::<xegpu::DpasMxOp>() else { return false };
-    if fixed_vector_dims(c.rw.ssa().interners().legacy_type(d.result)).is_none_or(|r| r.len() < 2) || wg(d.layout_cd.as_ref()).is_none() {
+    if fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(d.result)).is_none_or(|r| r.len() < 2) || wg(d.layout_cd.as_ref()).is_none() {
         return false;
     }
     let ls = [&d.layout_a, &d.layout_b, &d.layout_cd, &d.layout_a_scale, &d.layout_b_scale].map(|x| of(x.as_ref()));
@@ -253,7 +254,7 @@ fn dpas_mx(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
                 layout_cd: drop_sg(ls[2].as_ref()),
                 layout_a_scale: drop_sg(ls[3].as_ref()),
                 layout_b_scale: drop_sg(ls[4].as_ref()),
-                result: c.rw.ssa().interners().legacy_ty(&Type::vector(&shape, &[], c.rw.ssa().interners().legacy_type(d.result).element_type().owned())),
+                result: c.rw.ssa().cfg().interners().legacy_ty(&Type::vector(&shape, &[], c.rw.ssa().cfg().interners().legacy_type(d.result).element_type().owned())),
                 ..Default::default()
             };
             ps.push(c.rw.create_value(&n, op));
@@ -264,7 +265,7 @@ fn dpas_mx(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 }
 
 /// 结果的工作组布局与子组块类型、块数
-fn result_split(c: &Cx<'_, '_, '_>, op: OpId) -> Option<(Layout, Vec<i64>, Type<'static>, usize)> {
+fn result_split(c: &Cx<'_, '_, '_>, op: OpId) -> Option<(Layout, Vec<i64>, Ty, usize)> {
     let res = c.rw.ssa().op(op).result(0);
     let l = c.info.wg(res)?.clone();
     let t = ty(c, res);
@@ -281,7 +282,7 @@ fn broadcast(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let mut ps = Vec::new();
     for _ in 0..n / src.len().max(1) {
         for &s in &src {
-            ps.push(c.rw.create_value(&vector::BroadcastOp { source: s, vector: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op));
+            ps.push(c.rw.create_value(&vector::BroadcastOp { source: s, vector: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op));
         }
     }
     c.st.set(c.rw.ssa().op(op).result(0), ps);
@@ -289,7 +290,7 @@ fn broadcast(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 }
 
 /// 结果逐块、源逐块一一对应的 op（`shape_cast`、`bitcast`、`transpose`）
-fn unary(c: &mut Cx<'_, '_, '_>, op: OpId, mut make: impl FnMut(&mut Cx<'_, '_, '_>, ValueId, Type<'static>) -> ValueId) -> bool {
+fn unary(c: &mut Cx<'_, '_, '_>, op: OpId, mut make: impl FnMut(&mut Cx<'_, '_, '_>, ValueId, Ty) -> ValueId) -> bool {
     let Some((_, _, nt, _)) = result_split(c, op) else { return false };
     let src = c.rw.ssa().op(op).operand(0);
     if fixed_vector_dims(&ty(c, src)).is_none() {
@@ -303,7 +304,7 @@ fn unary(c: &mut Cx<'_, '_, '_>, op: OpId, mut make: impl FnMut(&mut Cx<'_, '_, 
 fn interleave(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(i) = c.rw.ssa().op(op).get::<vector::InterleaveOp>() else { return false };
     let Some((_, _, nt, _)) = result_split(c, op) else { return false };
-    let ps = c.st.pieces(i.lhs).into_iter().zip(c.st.pieces(i.rhs)).map(|(l, r)| c.rw.create_value(&vector::InterleaveOp { lhs: l, rhs: r, result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op)).collect();
+    let ps = c.st.pieces(i.lhs).into_iter().zip(c.st.pieces(i.rhs)).map(|(l, r)| c.rw.create_value(&vector::InterleaveOp { lhs: l, rhs: r, result: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op)).collect();
     c.st.set(c.rw.ssa().op(op).result(0), ps);
     true
 }
@@ -320,8 +321,8 @@ fn deinterleave(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         if let Some(x) = dims.last_mut() {
             *x /= 2;
         }
-        let t = Type::vector(&dims, &[], c.rw.ssa().interners().legacy_type(d.res1).element_type().owned());
-        let n = c.rw.create(&vector::DeinterleaveOp { source: s, res1: c.rw.ssa().interners().legacy_ty(&t), res2: c.rw.ssa().interners().legacy_ty(&t), ..Default::default() }, op);
+        let t = Type::vector(&dims, &[], c.rw.ssa().cfg().interners().legacy_type(d.res1).element_type().owned());
+        let n = c.rw.create(&vector::DeinterleaveOp { source: s, res1: c.rw.ssa().cfg().interners().legacy_ty(&t), res2: c.rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op);
         a.push(c.rw.ssa().op(n).result(0));
         b.push(c.rw.ssa().op(n).result(1));
     }
@@ -361,7 +362,7 @@ fn elementwise(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             c.rw.set_operand(k, j, l[i]);
         }
         let kr = c.rw.ssa().op(k).result(0);
-        let h_ty = c.rw.ssa().interners().legacy_ty(&nt);
+        let h_ty = c.rw.ssa().cfg().interners().legacy_ty(&nt);
         c.rw.set_result_type(k, kr, h_ty);
         c.st.strip.push(k);
         ps.push(kr);
@@ -371,28 +372,28 @@ fn elementwise(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 }
 
 /// `memref<字节数xi8, 3>`（共享本地内存）
-fn slm_type(bytes: i64) -> Type<'static> {
-    Type::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(vec![Dim::from(bytes)]), elem: Box::new(Type::int(8)), extras: vec![Attribute::integer(3, Type::int(64))] }))
+fn slm_type(bytes: i64) -> Ty {
+    TypeData::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(vec![Dim::from(bytes)]), elem: Box::new(Ty::I8), extras: vec![Attribute::integer(3, Ty::I64)] }))
 }
 
 /// `!xegpu.mem_desc<形状x元素>`
-fn mem_desc_type(shape: &[i64], elem: &Type<'_>) -> Type<'static> {
+fn mem_desc_type(shape: &[i64], elem: Ty) -> Ty {
     xegpu::MemDesc { shape: shape.to_vec(), elem: elem.to_static(), mem_layout: None }.ty()
 }
 
-fn elem_bytes(t: &Type<'_>) -> Option<i64> {
+fn elem_bytes(t: Ty) -> Option<i64> {
     Some(i64::from(t.bit_width()?) / 8)
 }
 
 /// 共享本地内存的 `alloca` + `create_mem_desc`
-fn slm(c: &mut Cx<'_, '_, '_>, shape: &[i64], elem: &Type<'_>, op: OpId) -> Option<ValueId> {
+fn slm(c: &mut Cx<'_, '_, '_>, shape: &[i64], elem: Ty, op: OpId) -> Option<ValueId> {
     let bytes = shape.iter().product::<i64>() * elem_bytes(elem)?;
-    let slm = c.rw.ssa().interners().legacy_ty(&slm_type(bytes));
+    let slm = c.rw.ssa().cfg().interners().legacy_ty(&slm_type(bytes));
     let a = c.rw.create_value(&memref::AllocaOp { memref: slm, ..Default::default() }, op);
-    Some(c.rw.create_value(&xegpu::CreateMemDescOp { source: a, mem_desc: c.rw.ssa().interners().legacy_ty(&mem_desc_type(shape, elem)), ..Default::default() }, op))
+    Some(c.rw.create_value(&xegpu::CreateMemDescOp { source: a, mem_desc: c.rw.ssa().cfg().interners().legacy_ty(&mem_desc_type(shape, elem)), ..Default::default() }, op))
 }
 
-fn dyn_offsets(vs: &[ValueId]) -> (Vec<ValueId>, Attribute<'static>) {
+fn dyn_offsets(vs: &[ValueId]) -> (Vec<ValueId>, Attr) {
     let xs: Vec<Ofr> = vs.iter().map(|&v| Ofr::V(v)).collect();
     split_mixed(&xs)
 }
@@ -401,7 +402,7 @@ fn convert_layout(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(cl) = c.rw.ssa().op(op).get::<xegpu::ConvertLayoutOp>() else { return false };
     let (Some(input), Some(target)) = (wg(Some(&cl.input_layout)), wg(Some(&cl.target_layout))) else { return false };
     let res = c.rw.ssa().op(op).result(0);
-    let Some(shape) = fixed_vector_dims(c.rw.ssa().interners().legacy_type(cl.result)) else {
+    let Some(shape) = fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(cl.result)) else {
         c.st.set(res, vec![cl.source]);
         return true;
     };
@@ -411,13 +412,13 @@ fn convert_layout(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         if let (Some(i), Some(t)) = (i, t) {
             for p in &mut ps {
                 let pt = ty(c, *p);
-                *p = c.rw.create_value(&xegpu::ConvertLayoutOp { source: *p, input_layout: i.attr(), target_layout: t.attr(), result: c.rw.ssa().interners().legacy_ty(&pt), ..Default::default() }, op);
+                *p = c.rw.create_value(&xegpu::ConvertLayoutOp { source: *p, input_layout: i.attr(), target_layout: t.attr(), result: c.rw.ssa().cfg().interners().legacy_ty(&pt), ..Default::default() }, op);
             }
         }
         c.st.set(res, ps);
         return true;
     }
-    let elem = c.rw.ssa().interners().legacy_type(cl.result).element_type().owned();
+    let elem = c.rw.ssa().cfg().interners().legacy_type(cl.result).element_type().owned();
     let Some(md) = slm(c, &shape, &elem, op) else { return false };
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(stores) = coords::coords(c.rw, &input, id, &shape, op) else { return false };
@@ -432,7 +433,7 @@ fn convert_layout(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let mut ps = Vec::new();
     for cs in loads {
         let (dynamic, statics) = dyn_offsets(&cs);
-        ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets: dynamic, const_offsets: statics, layout: layout.clone(), res: c.rw.ssa().interners().legacy_ty(&lt), ..Default::default() }, op));
+        ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets: dynamic, const_offsets: statics, layout: layout.clone(), res: c.rw.ssa().cfg().interners().legacy_ty(&lt), ..Default::default() }, op));
     }
     c.st.set(res, ps);
     true
@@ -440,7 +441,7 @@ fn convert_layout(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(k) = c.rw.ssa().op(op).get::<arith::Constant>() else { return false };
-    let Some(wg_shape) = fixed_vector_dims(c.rw.ssa().interners().legacy_type(k.result)) else { return false };
+    let Some(wg_shape) = fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(k.result)) else { return false };
     let Some((l, sub, nt, n)) = result_split(c, op) else { return false };
     let Ok(cv) = Const::try_from(&k.value) else { return false };
     if !cv.elements {
@@ -449,7 +450,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let res = c.rw.ssa().op(op).result(0);
     if cv.is_splat() {
         let a = Attribute::from(Const::splat(cv.values[0], nt.clone()));
-        let ps = (0..n).map(|_| c.rw.create_value(&arith::Constant { value: a.clone(), result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op)).collect();
+        let ps = (0..n).map(|_| c.rw.create_value(&arith::Constant { value: a.clone(), result: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op)).collect();
         c.st.set(res, ps);
         return true;
     }
@@ -458,7 +459,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         c.st.set(res, vec![v]);
         return true;
     }
-    if *c.rw.ssa().interners().legacy_type(k.result).element_type() != Type::Index || wg_shape.len() > 2 {
+    if *c.rw.ssa().cfg().interners().legacy_type(k.result).element_type() != Ty::INDEX || wg_shape.len() > 2 {
         return false;
     }
     let vals: Option<Vec<i64>> = cv.values.iter().map(|s| s.int().map(|x| x.signed() as i64)).collect();
@@ -477,7 +478,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let (tr, tc) = if sub.len() == 1 { (1, sub[0]) } else { (sub[0], sub[sub.len() - 1]) };
     let base_vals: Vec<Scalar> = (0..tr).flat_map(|r| (0..tc).map(move |q| (r, q))).map(|(r, q)| cv.values[(r * cols + q) as usize]).collect();
     let base_attr = Attribute::from(Const { ty: nt.clone(), values: base_vals, elements: true });
-    let base = c.rw.create_value(&arith::Constant { value: base_attr, result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
+    let base = c.rw.create_value(&arith::Constant { value: base_attr, result: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op);
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &wg_shape, op) else { return false };
     let mut strides = vec![c.rw.index_const(col_stride, At::Before(op))];
@@ -491,17 +492,17 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             let m = coords::bin(c.rw, Bin::Mul, o[i], s, op);
             acc = coords::bin(c.rw, Bin::Add, acc, m, op);
         }
-        let b = c.rw.create_value(&vector::BroadcastOp { source: acc, vector: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
-        let h = c.rw.ssa().interners().legacy_ty(&nt);
+        let b = c.rw.create_value(&vector::BroadcastOp { source: acc, vector: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op);
+        let h = c.rw.ssa().cfg().interners().legacy_ty(&nt);
         ps.push(c.rw.create_value(&arith::AddI { lhs: base, rhs: b, result: h, ..Default::default() }, op));
     }
     c.st.set(res, ps);
     true
 }
 
-fn chunk_attr(a: Option<&Attribute<'_>>) -> Attribute<'static> {
+fn chunk_attr(a: Option<Attr>) -> Attr {
     let k = a.and_then(|a| a.as_i64()).map_or(1, i128::from);
-    Attribute::integer(k, Type::int(64))
+    Attribute::integer(k, Ty::I64)
 }
 
 /// `load` / `store` 的偏移与遮罩都已分好块且形状相同
@@ -514,13 +515,13 @@ fn gathered(c: &Cx<'_, '_, '_>, offsets: ValueId, mask: ValueId) -> Option<(Vec<
 fn load_gather(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(l) = c.rw.ssa().op(op).get::<xegpu::LoadGatherOp>() else { return false };
     let Some(layout) = wg(l.layout.as_ref()) else { return false };
-    let Some(shape) = fixed_vector_dims(c.rw.ssa().interners().legacy_type(l.value)) else { return false };
+    let Some(shape) = fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(l.value)) else { return false };
     let Some((os, ms)) = gathered(c, l.offsets, l.mask) else { return false };
-    let nt = Type::vector(&layout.sg_shape_and_count(&shape).0, &[], c.rw.ssa().interners().legacy_type(l.value).element_type().owned());
+    let nt = Type::vector(&layout.sg_shape_and_count(&shape).0, &[], c.rw.ssa().cfg().interners().legacy_type(l.value).element_type().owned());
     let new_layout = drop_sg(Some(&layout));
     let mut ps = Vec::new();
     for (o, m) in os.into_iter().zip(ms) {
-        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(l.chunk_size.as_ref())), layout: new_layout.clone(), contiguity: None, value: c.rw.ssa().interners().legacy_ty(&nt), ..l.clone() };
+        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(l.chunk_size.as_ref())), layout: new_layout.clone(), contiguity: None, value: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..l.clone() };
         ps.push(c.rw.create_value(&n, op));
     }
     c.st.set(c.rw.ssa().op(op).result(0), ps);
@@ -545,15 +546,15 @@ fn store_scatter(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 fn load_matrix(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(l) = c.rw.ssa().op(op).get::<xegpu::LoadMatrixOp>() else { return false };
     let Some(layout) = wg(l.layout.as_ref()) else { return false };
-    let Some(shape) = fixed_vector_dims(c.rw.ssa().interners().legacy_type(l.res)) else { return false };
+    let Some(shape) = fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(l.res)) else { return false };
     let orig = mixed(&ints(&l.const_offsets), &l.offsets);
     let Some(offs) = offsets_list(c, op, &layout, &orig, &shape) else { return false };
-    let nt = Type::vector(&layout.sg_shape_and_count(&shape).0, &[], c.rw.ssa().interners().legacy_type(l.res).element_type().owned());
+    let nt = Type::vector(&layout.sg_shape_and_count(&shape).0, &[], c.rw.ssa().cfg().interners().legacy_type(l.res).element_type().owned());
     let new_layout = drop_sg(Some(&layout));
     let mut ps = Vec::new();
     for off in offs {
         let (dynamic, statics) = split_mixed(&off);
-        ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: l.mem_desc, offsets: dynamic, const_offsets: statics, subgroup_block_io: false, layout: new_layout.clone(), res: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op));
+        ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: l.mem_desc, offsets: dynamic, const_offsets: statics, subgroup_block_io: false, layout: new_layout.clone(), res: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op));
     }
     c.st.set(c.rw.ssa().op(op).result(0), ps);
     true
@@ -575,15 +576,15 @@ fn store_matrix(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn step(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(s) = c.rw.ssa().op(op).get::<vector::StepOp>() else { return false };
-    let Some(shape) = fixed_vector_dims(c.rw.ssa().interners().legacy_type(s.result)) else { return false };
+    let Some(shape) = fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(s.result)) else { return false };
     let Some((l, _, nt, _)) = result_split(c, op) else { return false };
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &shape, op) else { return false };
-    let steps = c.rw.create_value(&vector::StepOp { result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
+    let steps = c.rw.create_value(&vector::StepOp { result: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op);
     let mut ps = Vec::new();
     for o in offs {
-        let b = c.rw.create_value(&vector::BroadcastOp { source: o[0], vector: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
-        let h = c.rw.ssa().interners().legacy_ty(&nt);
+        let b = c.rw.create_value(&vector::BroadcastOp { source: o[0], vector: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op);
+        let h = c.rw.ssa().cfg().interners().legacy_ty(&nt);
         ps.push(c.rw.create_value(&arith::AddI { lhs: steps, rhs: b, result: h, ..Default::default() }, op));
     }
     c.st.set(c.rw.ssa().op(op).result(0), ps);
@@ -612,7 +613,7 @@ fn mask(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             let nn = c.rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Ty::INDEX, ..Default::default() }, op);
             dims.push(c.rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Ty::INDEX, ..Default::default() }, op));
         }
-        ps.push(c.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: dims, result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op));
+        ps.push(c.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: dims, result: c.rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, op));
     }
     c.st.set(res, ps);
     true
@@ -643,7 +644,7 @@ fn combine(c: &mut Cx<'_, '_, '_>, kind: &str, a: ValueId, acc: ValueId, op: OpI
 }
 
 /// 归约的中性元（MLIR `createReductionNeutralValue`）
-fn neutral(c: &mut Cx<'_, '_, '_>, ty: &Type<'static>, kind: &str, op: OpId) -> Option<ValueId> {
+fn neutral(c: &mut Cx<'_, '_, '_>, ty: Ty, kind: &str, op: OpId) -> Option<ValueId> {
     let elem = ty.element_type().owned();
     let elem = if fixed_vector_dims(ty).is_some() { elem } else { ty.clone() };
     let lit = match kind {
@@ -655,7 +656,7 @@ fn neutral(c: &mut Cx<'_, '_, '_>, ty: &Type<'static>, kind: &str, op: OpId) -> 
     };
     let s = Scalar::parse(lit, &elem)?;
     let value = if fixed_vector_dims(ty).is_some() { Attribute::from(Const::splat(s, ty.clone())) } else { Attribute::from(Const { ty: ty.clone(), values: vec![s], elements: false }) };
-    Some(c.rw.create_value(&arith::Constant { value, result: c.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, op))
+    Some(c.rw.create_value(&arith::Constant { value, result: c.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, op))
 }
 
 fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
@@ -669,17 +670,17 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let red = ints(&m.reduction_dims);
     let srcs = c.st.pieces(m.source);
     let Some(sg_src) = fixed_vector_dims(&ty(c, srcs[0])) else { return false };
-    let elem = c.rw.ssa().interners().legacy_type(m.dest).element_type().owned();
-    let scalar = fixed_vector_dims(c.rw.ssa().interners().legacy_type(m.dest)).is_none();
-    let dst = match fixed_vector_dims(c.rw.ssa().interners().legacy_type(m.dest)) {
+    let elem = c.rw.ssa().cfg().interners().legacy_type(m.dest).element_type().owned();
+    let scalar = fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(m.dest)).is_none();
+    let dst = match fixed_vector_dims(c.rw.ssa().cfg().interners().legacy_type(m.dest)) {
         Some(d) => Type::vector(&layout.sg_shape_and_count(&d).0, &[], elem.clone()),
-        None => c.rw.ssa().interners().legacy_type(m.dest).clone(),
+        None => c.rw.ssa().cfg().interners().legacy_type(m.dest).clone(),
     };
-    let elem = if scalar { c.rw.ssa().interners().legacy_type(m.dest).clone() } else { elem };
+    let elem = if scalar { c.rw.ssa().cfg().interners().legacy_type(m.dest).clone() } else { elem };
     let mut locals = Vec::new();
     for &s in &srcs {
         let Some(n) = neutral(c, &dst, &kind, op) else { return false };
-        locals.push(c.rw.create_value(&vector::MultiDimReductionOp { source: s, acc: n, dest: c.rw.ssa().interners().legacy_ty(&dst), ..m.clone() }, op));
+        locals.push(c.rw.create_value(&vector::MultiDimReductionOp { source: s, acc: n, dest: c.rw.ssa().cfg().interners().legacy_ty(&dst), ..m.clone() }, op));
     }
     let cross: Vec<i64> = red.iter().copied().filter(|&d| sg_layout[d as usize] > 1 && sg_data[d as usize] < src_shape[d as usize]).collect();
     let accs = c.st.pieces(m.acc);
@@ -701,9 +702,9 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         .iter()
         .map(|&l| {
             if scalar {
-                c.rw.create_value(&vector::BroadcastOp { source: l, vector: c.rw.ssa().interners().legacy_ty(&st_ty), ..Default::default() }, op)
+                c.rw.create_value(&vector::BroadcastOp { source: l, vector: c.rw.ssa().cfg().interners().legacy_ty(&st_ty), ..Default::default() }, op)
             } else {
-                c.rw.create_value(&vector::ShapeCastOp { source: l, result: c.rw.ssa().interners().legacy_ty(&st_ty), ..Default::default() }, op)
+                c.rw.create_value(&vector::ShapeCastOp { source: l, result: c.rw.ssa().cfg().interners().legacy_ty(&st_ty), ..Default::default() }, op)
             }
         })
         .collect();
@@ -733,13 +734,13 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         .into_iter()
         .map(|cs| {
             let (dynamic, statics) = dyn_offsets(&cs);
-            c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets: dynamic, const_offsets: statics, res: c.rw.ssa().interners().legacy_ty(&lt), ..Default::default() }, op)
+            c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets: dynamic, const_offsets: statics, res: c.rw.ssa().cfg().interners().legacy_ty(&lt), ..Default::default() }, op)
         })
         .collect();
     let Some(n) = neutral(c, &dst, &kind, op) else { return false };
     let mut ps = Vec::new();
     for (i, x) in loaded.into_iter().enumerate() {
-        let f = c.rw.create_value(&vector::MultiDimReductionOp { source: x, acc: n, dest: c.rw.ssa().interners().legacy_ty(&dst), ..m.clone() }, op);
+        let f = c.rw.create_value(&vector::MultiDimReductionOp { source: x, acc: n, dest: c.rw.ssa().cfg().interners().legacy_ty(&dst), ..m.clone() }, op);
         let Some(v) = combine(c, &kind, f, accs[i.min(accs.len() - 1)], op) else { return false };
         ps.push(v);
     }

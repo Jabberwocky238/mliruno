@@ -186,6 +186,12 @@ impl<M: X86Mode> Dialect for X86<M> {
     const NAMESPACE: &str = "x86";
     const GENERIC: Option<crate::GenericFn> = Some(reg_form);
 
+    fn declare(ctx: &mut mlircontext::Context) {
+        for name in ["r8", "r16", "r32", "r64", "eflags", "x87", "xmm", "ymm", "zmm", "k", "mm", "tmm"] {
+            ctx.declare_type(&alloc::format!("x86.{name}"), crate::reg::RegType::SYNTAX);
+        }
+    }
+
     fn ops(&self) -> &OpTable {
         &self.ops
     }

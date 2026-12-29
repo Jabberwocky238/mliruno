@@ -9,6 +9,6 @@ use super::*;
 pub struct RuntimeCreateGroupOp {
     #[dtype(is = index)]
     pub size: ValueId,
-    #[dtype(stripped = "!async.group")]
+    #[dtype(stripped = GroupType)]
     pub result: Ty,
 }

@@ -10,6 +10,6 @@ pub struct AllGatherOp {
     pub sendbuf: ValueId,
     pub recvbuf: ValueId,
     pub comm: ValueId,
-    #[dtype(stripped = "!mpi.retval")]
+    #[dtype(stripped = RetvalType)]
     pub retval: Option<Ty>,
 }

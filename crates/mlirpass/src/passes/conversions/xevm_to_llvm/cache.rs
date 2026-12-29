@@ -6,8 +6,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Str, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeData, ValueId};
+use mlircontext::At;
 use mlirformat::dialects::llvm;
 
 use crate::passes::conversions::Build;
@@ -20,7 +20,7 @@ pub(super) struct Annotator {
 }
 
 /// `#xevm.load_cache_control<..>` / `#xevm.store_cache_control<..>` 的 (L1, L3) 控制值；缺省（`Use_Default`）为 `None`
-fn levels(cc: &Attribute<'_>, load: bool) -> Option<(i64, i64)> {
+fn levels(cc: Attr, load: bool) -> Option<(i64, i64)> {
     let s = cc.inner()?.trim();
     if s == "Use_Default" {
         return None;
@@ -53,7 +53,7 @@ fn levels(cc: &Attribute<'_>, load: bool) -> Option<(i64, i64)> {
     })
 }
 
-fn ptr1() -> Type<'static> {
+fn ptr1() -> Ty {
     mlirformat::Cursor::fixed_type("!llvm.ptr<1>")
 }
 
@@ -65,8 +65,8 @@ impl Annotator {
         full.push('\0');
         let found = b.ssa.block(top).ops().find_map(|g| {
             let g = b.ssa.op(g).get::<llvm::GlobalOp>()?;
-            let meta = matches!(&g.section, Some(Attribute::Str { lit, .. }) if **lit == *"llvm.metadata");
-            let same = matches!(&g.value, Some(Attribute::Str { lit, .. }) if **lit == *full);
+            let meta = matches!(&g.section, Some(AttrData::Str { lit, .. }) if **lit == *"llvm.metadata");
+            let same = matches!(&g.value, Some(AttrData::Str { lit, .. }) if **lit == *full);
             (meta && same).then(|| g.sym_name.clone())
         });
         let name = match found {
@@ -79,22 +79,22 @@ impl Annotator {
                     constant: true,
                     sym_name: name.clone(),
                     linkage: ext("llvm.linkage", "<private>"),
-                    value: Some(Attribute::Str { lit: Str::from(full), ty: None }),
-                    alignment: Some(Attribute::of_int(1.into(), Type::int(64))),
-                    addr_space: Some(Attribute::of_int(1.into(), Type::int(32))),
+                    value: Some(AttrData::Str { lit: Str::from(full), ty: None }),
+                    alignment: Some(Attribute::of_int(1.into(), Ty::I64)),
+                    addr_space: Some(Attribute::of_int(1.into(), Ty::I32)),
                     unnamed_addr: Some(llvm::UnnamedAddr::UnnamedAddr),
-                    section: Some(Attribute::Str { lit: Str::from("llvm.metadata"), ty: None }),
+                    section: Some(AttrData::Str { lit: Str::from("llvm.metadata"), ty: None }),
                     ..Default::default()
                 };
                 b.op(&g, At::Start(top));
                 name
             }
         };
-        Some(b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: b.ssa.interners().legacy_ty(&ptr1()), ..Default::default() }, at))
+        Some(b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(alloc::vec![Str::from(name)]), res: b.ssa.cfg().interners().legacy_ty(&ptr1()), ..Default::default() }, at))
     }
 
     /// 按缓存控制 `cc` 给 `ptr` 套注解；无须注解时原样返回
-    pub(super) fn annotate(&mut self, b: &mut Build<'_, '_>, op: OpId, ptr: ValueId, cc: Option<&Attribute<'_>>, load: bool, at: At) -> ValueId {
+    pub(super) fn annotate(&mut self, b: &mut Build<'_, '_>, op: OpId, ptr: ValueId, cc: Option<Attr>, load: bool, at: At) -> ValueId {
         let Some((l1, l3)) = cc.and_then(|c| levels(c, load)) else { return ptr };
         let key = if load { 6442 } else { 6443 };
         let mut payloads: Vec<String> = Vec::new();
@@ -105,14 +105,14 @@ impl Annotator {
         }
         let Some(file) = self.string(b, op, "", ".str.file", at) else { return ptr };
         let h_res = mlircontext::Ty::I32;
-        let line = b.value(&llvm::ConstantOp { value: Attribute::of_int(0.into(), Type::int(32)), res: h_res, ..Default::default() }, at);
-        let h_res = b.ssa.interners().legacy_ty(&ptr1());
+        let line = b.value(&llvm::ConstantOp { value: Attribute::of_int(0.into(), Ty::I32), res: h_res, ..Default::default() }, at);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&ptr1());
         let null = b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, at);
         let ty = b.ty(ptr);
         let mut cur = ptr;
         for p in payloads {
             let Some(s) = self.string(b, op, &p, ".str.cachecontrol", at) else { return cur };
-            cur = b.value(&llvm::PtrAnnotation { ptr: cur, annotation: s, file_name: file, line, attr: null, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at);
+            cur = b.value(&llvm::PtrAnnotation { ptr: cur, annotation: s, file_name: file, line, attr: null, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at);
         }
         cur
     }
@@ -126,7 +126,7 @@ impl Annotator {
         } else {
             return false;
         };
-        let Some(cc) = b.ssa.op(o).data().attr(b.ssa.interners(), "cache_control").cloned() else { return false };
+        let Some(cc) = b.ssa.op(o).data().attr(b.ssa.cfg().interners(), "cache_control").cloned() else { return false };
         let cc = Some(cc);
         let ptr = b.ssa.op(o).operands()[idx];
         let np = self.annotate(b, o, ptr, cc.as_ref(), load, At::Before(o));

@@ -132,10 +132,10 @@ fn check_order(e: &Elf) {
 /// aarch64：走完整流程（汇编读进 func.func → print_mc → Object → ELF）
 #[test]
 fn aarch64_from_module() {
-    use mlircontext::{Context, Op};
+    use mlircontext::{At, Context, ControlFlowGraph, StaticSingleAssignment};
     use mlirformat::dialects::aarch64::Aarch64 as Isa;
     use mlirformat::dialects::func::{FuncDialect, FuncOp};
-    use mlirformat::{At, Dialect, Dialects, SsaCfg};
+    use mlirformat::{Dialect, Dialects};
 
     let mut ds = Dialects::new();
     ds.add(Isa::default());
@@ -143,8 +143,9 @@ fn aarch64_from_module() {
     f.register_op::<FuncOp>();
     ds.add(f);
     let ctx = Context::new();
-    let mut ssa = SsaCfg::new(&ctx);
-    let top = ssa.top();
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
+    let top = ssa.cfg().top();
     for (name, vis, src) in [
         ("f", None, Some("bl ext\nadrp x0, sym\nadd x0, x0, :lo12:sym\nldr x1, [x0, :lo12:sym]\nret\n")),
         ("g", Some("private"), Some("bl f\nret\n")),
@@ -155,10 +156,9 @@ fn aarch64_from_module() {
             sym_visibility: vis.map(Into::into),
             ..FuncOp::default()
         };
-        let op = ssa.create("func.func", func.state(ssa.interners()));
-        ssa.op_mut(op).insert(At::End(top));
+        let op = ds.create_op(&mut ssa, &func, At::End(top));
         if let Some(src) = src {
-            let r = ssa.op(op).region(0);
+            let r = ssa.op(op).regions()[0];
             ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
         }
     }

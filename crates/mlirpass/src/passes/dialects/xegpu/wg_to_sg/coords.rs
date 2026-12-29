@@ -5,11 +5,11 @@
 //! 在原地新建一个常量；这里照做，保证输出的 op 序列与上游一致。
 
 use crate::analysis::{tile_offsets, LayoutOps};
-use mlircontext::ApInt;
+use mlirformat::ApInt;
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{arith, gpu, index, scf};
 
 use crate::passes::dialects::xegpu::common::{Ofr, index};
@@ -73,13 +73,13 @@ pub(super) fn fold_bin(rw: &mut Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId
 
 /// 不折叠直接建
 pub(super) fn bin(rw: &mut Rewriter<'_, '_>, k: Bin, lhs: ValueId, rhs: ValueId, before: OpId) -> ValueId {
-    let result = Type::Index;
+    let result = Ty::INDEX;
     match k {
-        Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
-        Bin::Sub => rw.create_value(&arith::SubI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
-        Bin::Mul => rw.create_value(&arith::MulI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
-        Bin::RemU => rw.create_value(&arith::RemUI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
-        Bin::DivU => rw.create_value(&arith::DivUI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::Sub => rw.create_value(&arith::SubI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::Mul => rw.create_value(&arith::MulI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::RemU => rw.create_value(&arith::RemUI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::DivU => rw.create_value(&arith::DivUI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
     }
 }
 
@@ -125,8 +125,8 @@ pub(super) fn sg_id(rw: &mut Rewriter<'_, '_>, op: OpId, layout: Option<&Layout>
 fn range_of(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(i64, i64)> {
     let ssa = rw.ssa();
     ssa.op(op).ancestors().filter(|&p| ssa.op(p).is::<scf::If>()).find_map(|p| {
-        let a = ssa.op(p).data().attr(ssa.interners(), "sg_id_range")?.clone();
-        let mlircontext::Attribute::Extended { ext, .. } = a else { return None };
+        let a = ssa.op(p).data().attr(ssa.cfg().interners(), "sg_id_range")?.clone();
+        let AttrData::Extended { ext, .. } = a else { return None };
         let body = ext.body.as_deref()?;
         let inner = body.trim().strip_prefix("<[")?.strip_suffix("]>")?;
         let mut it = inner.split(',').map(|x| x.split(':').next().unwrap_or("").trim().parse::<i64>().ok());

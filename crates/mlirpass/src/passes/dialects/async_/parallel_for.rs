@@ -11,16 +11,17 @@
 //! - 同上游的贪心驱动：改写后整个模块做一遍折叠（常量合并、提到作用域开头，删掉死 op）。
 
 use functable::MultiThreadExecutor;
-use mlircontext::ApInt;
+use mlirformat::ApInt;
 use crate::analysis::used_values_defined_above;
 use crate::consts::ConstQuery;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, FloatKind, FunctionType, OpId, RegionId, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, FloatKind, TypeData, OpId, RegionId, Sym, Ty, ValueId};
 use mlirformat::dialects::{arith, async_, func, scf};
-use mlirformat::{At, Cursor, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
+use mlirformat::Cursor;
 
 use super::to_runtime::{clone_constants_into, module_body, token_ty, Names};
 use crate::passes::conversions::Build;
@@ -58,7 +59,7 @@ impl Pass for AsyncParallelFor {
         "async-parallel-for"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(body) = module_body(ssa, root) else { return Ok(()) };
         let mut r = Rewrite { cx, pass: self, module: body, names: Names::new(ssa, body) };
         let ops: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
@@ -92,49 +93,49 @@ struct Rewrite<'c, 'p> {
 }
 
 impl<'c> Rewrite<'c, '_> {
-    fn b<'s, 'a>(&self, ssa: &'s mut SsaCfg<'a>) -> Build<'s, 'a>
+    fn b<'s, 'a>(&self, ssa: &'s mut StaticSingleAssignment<'_>) -> Build<'s, 'a>
     where
         'c: 's,
     {
         Build::new(ssa, self.cx.dialects())
     }
 
-    fn index(&self, ssa: &mut SsaCfg<'_>, v: i64, at: At) -> ValueId {
-        self.b(ssa).value(&arith::Constant { value: Attribute::of_int(v.into(), Type::Index), result: Ty::INDEX, ..Default::default() }, at)
+    fn index(&self, ssa: &mut StaticSingleAssignment<'_>, v: i64, at: At) -> ValueId {
+        self.b(ssa).value(&arith::Constant { value: Attribute::of_int(v.into(), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at)
     }
 
-    fn f32(&self, ssa: &mut SsaCfg<'_>, v: f32, at: At) -> ValueId {
-        let value = Attribute::from_float(mlircontext::ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }, Type::Float(FloatKind::F32));
-        let h1 = ssa.interners().legacy_ty(&Type::Float(FloatKind::F32));
+    fn f32(&self, ssa: &mut StaticSingleAssignment<'_>, v: f32, at: At) -> ValueId {
+        let value = Attribute::from_float(mlirformat::ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }, Ty::F32);
+        let h1 = ssa.cfg().interners().legacy_ty(Ty::F32);
         self.b(ssa).value(&arith::Constant { value, result: h1, ..Default::default() }, at)
     }
 
-    fn bin<T: for<'x> mlircontext::Op<'x>>(&self, ssa: &mut SsaCfg<'_>, t: &T, at: At) -> ValueId {
+    fn bin<T: for<'x> mlircontext::Op>(&self, ssa: &mut StaticSingleAssignment<'_>, t: &T, at: At) -> ValueId {
         self.b(ssa).value(t, at)
     }
 
-    fn sub(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
+    fn sub(&self, ssa: &mut StaticSingleAssignment<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
         self.bin(ssa, &arith::SubI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, at)
     }
 
-    fn add(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
+    fn add(&self, ssa: &mut StaticSingleAssignment<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
         self.bin(ssa, &arith::AddI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, at)
     }
 
-    fn mul(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
+    fn mul(&self, ssa: &mut StaticSingleAssignment<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
         self.bin(ssa, &arith::MulI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, at)
     }
 
-    fn cmp(&self, ssa: &mut SsaCfg<'_>, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
+    fn cmp(&self, ssa: &mut StaticSingleAssignment<'_>, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
         self.bin(ssa, &arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, at)
     }
 
-    fn ceildiv(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
+    fn ceildiv(&self, ssa: &mut StaticSingleAssignment<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
         self.bin(ssa, &arith::CeilDivSI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, at)
     }
 
     /// `createOrFold<arith::SubIOp>`
-    fn sub_or_fold(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
+    fn sub_or_fold(&self, ssa: &mut StaticSingleAssignment<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
         match (ssa.const_int(lhs).and_then(ApInt::as_i64), ssa.const_int(rhs).and_then(ApInt::as_i64)) {
             (Some(a), Some(b)) => self.index(ssa, a - b, at),
             (_, Some(0)) => lhs,
@@ -144,7 +145,7 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// `createOrFold<arith::CeilDivSIOp>`
-    fn ceildiv_or_fold(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
+    fn ceildiv_or_fold(&self, ssa: &mut StaticSingleAssignment<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
         match (ssa.const_int(lhs).and_then(ApInt::as_i64), ssa.const_int(rhs).and_then(ApInt::as_i64)) {
             (Some(a), Some(b)) if b != 0 => {
                 let q = a / b + i64::from(a % b != 0 && ((a < 0) == (b < 0)));
@@ -156,12 +157,12 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// 只有 `scf.yield` 的块
-    fn yield_at(&self, ssa: &mut SsaCfg<'_>, results: Vec<ValueId>, at: At) {
+    fn yield_at(&self, ssa: &mut StaticSingleAssignment<'_>, results: Vec<ValueId>, at: At) {
         self.b(ssa).op(&scf::YieldOp { results, ..Default::default() }, at);
     }
 
     /// `scf.if cond`，两个 region 各有一个空块；返回（then 块，else 块）
-    fn if_op(&self, ssa: &mut SsaCfg<'_>, condition: ValueId, at: At) -> (BlockId, BlockId) {
+    fn if_op(&self, ssa: &mut StaticSingleAssignment<'_>, condition: ValueId, at: At) -> (BlockId, BlockId) {
         let o = self.b(ssa).op(&scf::If { condition, ..Default::default() }, at);
         let rs = ssa.op(o).regions().to_vec();
         let t = ssa.region_mut(rs[0]).add_block();
@@ -170,7 +171,7 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// `scf.for lb to ub step s`（无迭代参数）；返回（体块，归纳变量）
-    fn for_op(&self, ssa: &mut SsaCfg<'_>, lower_bound: ValueId, upper_bound: ValueId, step: ValueId, at: At) -> (BlockId, ValueId) {
+    fn for_op(&self, ssa: &mut StaticSingleAssignment<'_>, lower_bound: ValueId, upper_bound: ValueId, step: ValueId, at: At) -> (BlockId, ValueId) {
         let o = self.b(ssa).op(&scf::For { lower_bound, upper_bound, step, ..Default::default() }, at);
         let r = ssa.op(o).regions()[0];
         let body = ssa.region_mut(r).add_block();
@@ -179,8 +180,8 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// `async.execute { call @callee(operands); async.yield }`，并加进 `group`
-    fn execute_call(&self, ssa: &mut SsaCfg<'_>, callee: &str, operands: Vec<ValueId>, group: ValueId, at: At) {
-        let h3 = ssa.interners().legacy_ty(&token_ty());
+    fn execute_call(&self, ssa: &mut StaticSingleAssignment<'_>, callee: &str, operands: Vec<ValueId>, group: ValueId, at: At) {
+        let h3 = ssa.cfg().interners().legacy_ty(&token_ty());
         let e = self.b(ssa).op(&async_::ExecuteOp { token: h3, ..Default::default() }, at);
         let r = ssa.op(e).regions()[0];
         let body = ssa.region_mut(r).add_block();
@@ -192,20 +193,20 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// 私有函数 `@name(inputs)`（不重名），放在模块末尾；返回（名字，入口块，参数）
-    fn new_func(&mut self, ssa: &mut SsaCfg<'_>, name: &str, inputs: Vec<Type<'static>>) -> (String, BlockId, Vec<ValueId>) {
+    fn new_func(&mut self, ssa: &mut StaticSingleAssignment<'_>, name: &str, inputs: Vec<Ty>) -> (String, BlockId, Vec<ValueId>) {
         let name = self.names.unique(name);
         let f = self.b(ssa).op(
-            &func::FuncOp { sym_name: name.clone(), function_type: Type::Function(Box::new(FunctionType { inputs: inputs.clone(), results: Vec::new() })), sym_visibility: Some(String::from("private")), ..Default::default() },
+            &func::FuncOp { sym_name: name.clone(), function_type: TypeData::Function(Box::new(FunctionType { inputs: inputs.clone(), results: Vec::new() })), sym_visibility: Some(String::from("private")), ..Default::default() },
             At::End(self.module),
         );
         let r: RegionId = ssa.op(f).regions()[0];
         let entry = ssa.region_mut(r).add_block();
-        let args = inputs.into_iter().map(|t| { let h_ty = ssa.interners().legacy_ty(&t); ssa.block_mut(entry).add_arg(h_ty, None) }).collect();
+        let args = inputs.into_iter().map(|t| { let h_ty = ssa.cfg().interners().legacy_ty(&t); ssa.block_mut(entry).add_arg(h_ty, None) }).collect();
         (name, entry, args)
     }
 
     /// 上游 `delinearize`：从后往前取余、整除
-    fn delinearize(&self, ssa: &mut SsaCfg<'_>, mut index: ValueId, trip_counts: &[ValueId], at: At) -> Vec<ValueId> {
+    fn delinearize(&self, ssa: &mut StaticSingleAssignment<'_>, mut index: ValueId, trip_counts: &[ValueId], at: At) -> Vec<ValueId> {
         let mut coords = alloc::vec![index; trip_counts.len()];
         for i in (0..trip_counts.len()).rev() {
             coords[i] = self.bin(ssa, &arith::RemSI { lhs: index, rhs: trip_counts[i], result: Ty::INDEX, ..Default::default() }, at);
@@ -215,19 +216,19 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// 上游 `createParallelComputeFunction`
-    fn compute_function(&mut self, ssa: &mut SsaCfg<'_>, op: OpId, bounds: &Bounds, aligned: usize) -> Compute {
+    fn compute_function(&mut self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, bounds: &Bounds, aligned: usize) -> Compute {
         let p = ssa.op(op).get::<scf::ParallelOp>().expect("scf.parallel");
         let n = p.lower_bound.len();
         let captures = used_values_defined_above(ssa, p.region);
-        let mut inputs = alloc::vec![Type::Index; 2 + 4 * n];
-        inputs.extend(captures.iter().map(|&v| mlircontext::IntoStatic::into_static(ssa.value(v).ty().clone())));
+        let mut inputs = alloc::vec![Ty::INDEX; 2 + 4 * n];
+        inputs.extend(captures.iter().map(|&v| IntoStatic::into_static(ssa.value(v).ty().clone())));
         let name = if aligned > 0 { "parallel_compute_fn_with_aligned_loops" } else { "parallel_compute_fn" };
         let (name, entry, args) = self.new_func(ssa, name, inputs);
         let at = At::End(entry);
         let (block_index, block_size) = (args[0], args[1]);
         let c0 = self.index(ssa, 0, at);
         let c1 = self.index(ssa, 1, at);
-        let values = |r: &Self, ssa: &mut SsaCfg<'_>, args: &[ValueId], attrs: &[Option<i64>]| -> Vec<ValueId> {
+        let values = |r: &Self, ssa: &mut StaticSingleAssignment<'_>, args: &[ValueId], attrs: &[Option<i64>]| -> Vec<ValueId> {
             args.iter().zip(attrs).map(|(&a, k)| k.map_or(a, |k| r.index(ssa, k, at))).collect()
         };
         let trip_counts = values(self, ssa, &args[2..2 + n], &bounds.trip_counts);
@@ -257,7 +258,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// 上游 `workLoopBuilder` 的第 `i` 层循环体
     #[allow(clippy::too_many_arguments)]
-    fn work_loop(&self, ssa: &mut SsaCfg<'_>, c: &Nest, i: usize, body: BlockId, iv: ValueId, ivs: &mut [ValueId], is_first: &mut [ValueId], is_last: &mut [ValueId]) {
+    fn work_loop(&self, ssa: &mut StaticSingleAssignment<'_>, c: &Nest, i: usize, body: BlockId, iv: ValueId, ivs: &mut [ValueId], is_first: &mut [ValueId], is_last: &mut [ValueId]) {
         let at = At::End(body);
         let scaled = self.mul(ssa, iv, c.steps[i], at);
         ivs[i] = self.add(ssa, c.lower[i], scaled, at);
@@ -297,9 +298,9 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// 上游 `createAsyncDispatchFunction`
-    fn dispatch_function(&mut self, ssa: &mut SsaCfg<'_>, compute: &Compute) -> String {
+    fn dispatch_function(&mut self, ssa: &mut StaticSingleAssignment<'_>, compute: &Compute) -> String {
         // 组、起始块号，接着是计算函数的参数（块号作为结束块号）
-        let mut inputs = alloc::vec![Cursor::fixed_type("!async.group"), Type::Index];
+        let mut inputs = alloc::vec![Cursor::fixed_type("!async.group"), Ty::INDEX];
         inputs.extend(self.compute_types(ssa, &compute.func));
         let (name, entry, args) = self.new_func(ssa, "async_dispatch_fn", inputs);
         let at = At::End(entry);
@@ -334,11 +335,11 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// 函数 `name` 的参数类型
-    fn compute_types(&self, ssa: &SsaCfg<'_>, name: &str) -> Vec<Type<'static>> {
+    fn compute_types(&self, ssa: &StaticSingleAssignment<'_>, name: &str) -> Vec<Ty> {
         for o in ssa.block(self.module).ops() {
             if let Some(f) = ssa.op(o).get::<func::FuncOp>() {
                 if f.sym_name == name {
-                    if let Type::Function(t) = f.function_type {
+                    if let TypeData::Function(t) = f.function_type {
                         return t.inputs;
                     }
                 }
@@ -358,7 +359,7 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// 上游 `doAsyncDispatch`
-    fn async_dispatch(&mut self, ssa: &mut SsaCfg<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
+    fn async_dispatch(&mut self, ssa: &mut StaticSingleAssignment<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
         let dispatch = self.dispatch_function(ssa, compute);
         let c0 = self.index(ssa, 0, at);
         let c1 = self.index(ssa, 1, at);
@@ -370,7 +371,7 @@ impl<'c> Rewrite<'c, '_> {
         self.yield_at(ssa, Vec::new(), At::End(t));
         let ea = At::End(e);
         let size = self.sub(ssa, block_count, c1, ea);
-        let h2 = ssa.interners().legacy_ty(&Cursor::fixed_type("!async.group"));
+        let h2 = ssa.cfg().interners().legacy_ty(&Cursor::fixed_type("!async.group"));
         let group = self.b(ssa).value(&async_::CreateGroupOp { size, result: h2, ..Default::default() }, ea);
         let mut operands = alloc::vec![group, c0, block_count, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
@@ -381,11 +382,11 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// 上游 `doSequentialDispatch`
-    fn sequential_dispatch(&mut self, ssa: &mut SsaCfg<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
+    fn sequential_dispatch(&mut self, ssa: &mut StaticSingleAssignment<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
         let c0 = self.index(ssa, 0, at);
         let c1 = self.index(ssa, 1, at);
         let size = self.sub(ssa, block_count, c1, at);
-        let h1 = ssa.interners().legacy_ty(&Cursor::fixed_type("!async.group"));
+        let h1 = ssa.cfg().interners().legacy_ty(&Cursor::fixed_type("!async.group"));
         let group = self.b(ssa).value(&async_::CreateGroupOp { size, result: h1, ..Default::default() }, at);
         let (body, iv) = self.for_op(ssa, c1, block_count, c1, at);
         let mut operands = alloc::vec![iv, block_size];
@@ -400,7 +401,7 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn dispatch(&mut self, ssa: &mut SsaCfg<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
+    fn dispatch(&mut self, ssa: &mut StaticSingleAssignment<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
         if self.pass.async_dispatch {
             self.async_dispatch(ssa, p, compute, block_size, block_count, trip_counts, at);
         } else {
@@ -409,7 +410,7 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     /// 上游 `AsyncParallelForRewrite::matchAndRewrite`
-    fn rewrite(&mut self, ssa: &mut SsaCfg<'_>, op: OpId) {
+    fn rewrite(&mut self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
         let Some(p) = ssa.op(op).get::<scf::ParallelOp>() else { return };
         if !p.init_vals.is_empty() {
             return;
@@ -514,6 +515,6 @@ struct Nest {
     body: RegionId,
 }
 
-fn sym(name: &str) -> Attribute<'static> {
-    Attribute::SymbolRef(alloc::vec![Str::from(String::from(name))])
+fn sym(name: &str) -> Attr {
+    AttrData::SymbolRef(alloc::vec![Str::from(String::from(name))])
 }

@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Context};
+use mlircontext::{Attr, Context, TypeTrait};
 
 #[mlir::op(
     "llvm.cmpxchg",
@@ -55,7 +55,8 @@ fn result_type_inferred() {
     let mut d = Dialects::new();
     d.add(crate::dialects::builtin::BuiltinDialect::all());
     d.add(LlvmDialect::all());
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    d.declare(&mut ctx);
     for (what, src) in [("generic", generic), ("custom", custom)] {
         let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);

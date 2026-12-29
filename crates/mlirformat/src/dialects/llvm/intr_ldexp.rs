@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "llvm.intr.ldexp",
     format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)",
@@ -11,7 +9,7 @@ pub struct LoadExpOp {
     pub val: ValueId,
     pub power: ValueId,
     #[name = "fastmathFlags"]
-    #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath_flags: Option<FastmathFlags>,
     pub res: Ty,
 }

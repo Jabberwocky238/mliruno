@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Uni-directional proxy fence operation with sync_restrict
 #[mlir::op(
     "nvvm.fence.proxy.sync_restrict",
@@ -9,12 +7,11 @@ use mlircontext::Attr;
     traits(FenceProxySyncRestrict(from_proxy, to_proxy))
 )]
 pub struct FenceProxySyncRestrictOp {
-    #[attr(dialect = "nvvm.mem_order")]
-    pub order: Attr,
+    pub order: MemOrderKind,
     #[name = "fromProxy"]
-    #[attr(dialect = "nvvm.proxy_kind", default = "<GENERIC>")]
-    pub from_proxy: Option<Attr>,
+    #[attr(default = "generic")]
+    pub from_proxy: Option<ProxyKind>,
     #[name = "toProxy"]
-    #[attr(dialect = "nvvm.proxy_kind", default = "<async>")]
-    pub to_proxy: Option<Attr>,
+    #[attr(default = "async")]
+    pub to_proxy: Option<ProxyKind>,
 }

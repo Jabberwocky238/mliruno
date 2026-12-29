@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Vote across thread group
 #[mlir::op(
     "nvvm.vote.sync",
@@ -13,7 +11,6 @@ pub struct VoteSyncOp {
     pub mask: ValueId,
     #[dtype(is = i1)]
     pub pred: ValueId,
-    #[attr(dialect = "nvvm<vote_sync_kind")]
-    pub kind: Attr,
+    pub kind: VoteSyncKind,
     pub res: Ty,
 }

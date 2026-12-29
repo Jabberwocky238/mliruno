@@ -33,21 +33,21 @@ impl<'a> IRParse<'a> for FillRng2d {
         let i1 = b.cast(p, ssa, i1, 2, false);
         let i0 = b.index(p, ssa, 0);
         let i0 = b.cast(p, ssa, i0, 2, false);
-        let r = b.binary(p, ssa, "add", i0, seed);
-        let r = b.binary(p, ssa, "mul", r, mult);
-        let r1 = b.binary(p, ssa, "add", r, incr);
-        let r = b.binary(p, ssa, "add", i1, r1);
-        let r = b.binary(p, ssa, "mul", r, mult);
-        let r2 = b.binary(p, ssa, "add", r, incr);
+        let r = b.binary(p, ssa, ElementwiseKind::add, i0, seed);
+        let r = b.binary(p, ssa, ElementwiseKind::mul, r, mult);
+        let r1 = b.binary(p, ssa, ElementwiseKind::add, r, incr);
+        let r = b.binary(p, ssa, ElementwiseKind::add, i1, r1);
+        let r = b.binary(p, ssa, ElementwiseKind::mul, r, mult);
+        let r2 = b.binary(p, ssa, ElementwiseKind::add, r, incr);
         // (offset + f64(rand2)) * ((max - min) * inv_range) + min
         let offset = b.constant(p, ssa, "2147483647.0", Ty::F64);
         let inv = b.constant(p, ssa, "2.3283063999999999E-10", Ty::F64);
         let rf = b.cast(p, ssa, r2, 0, false);
-        let x = b.binary(p, ssa, "add", rf, offset);
-        let range = b.binary(p, ssa, "sub", max, min);
-        let scale = b.binary(p, ssa, "mul", range, inv);
-        let y = b.binary(p, ssa, "mul", x, scale);
-        let y = b.binary(p, ssa, "add", y, min);
+        let x = b.binary(p, ssa, ElementwiseKind::add, rf, offset);
+        let range = b.binary(p, ssa, ElementwiseKind::sub, max, min);
+        let scale = b.binary(p, ssa, ElementwiseKind::mul, range, inv);
+        let y = b.binary(p, ssa, ElementwiseKind::mul, x, scale);
+        let y = b.binary(p, ssa, ElementwiseKind::add, y, min);
         let out = b.cast(p, ssa, y, 3, false);
         let region = b.finish(p, ssa, &[out]);
         Ok(Self { inputs: n.inputs, outputs: n.outputs, region, result_tensors: n.results, attrs: n.attrs })

@@ -202,8 +202,9 @@ fn ir_round_trip() {
                umaddl x12, w11, w10, x9\numnegl x13, w12, w11\nsmulh x14, x13, x12\numulh x15, x14, x13\n\
                csel x16, x15, x14, eq\ncset x17, ne\ncinv x18, x17, le\ncneg x19, x18, gt\n\
                ccmp x19, x18, #4, ne\nccmn x19, #5, #8, al\nadc x20, x19, x18\nadcs x21, x20, x19\nngc x22, x21\nsbcs x23, x22, x21\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -231,8 +232,9 @@ fn branches() {
                .Ldone:\n\tb.ne .Lend\n\tmov x0, x1\n\tbl foo\n\tblr x2\n.Lend:\n\tret\n";
     let words: [u32; 10] = [0xB400_00A0, 0xD100_0400, 0x9100_0821, 0x371F_FFC1, 0xB5FF_FFA0, 0x5400_0081, 0xAA01_03E0, 0x9400_0000, 0xD63F_0040, 0xD65F_03C0];
     let expect: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -340,8 +342,9 @@ fn symbols() {
         Aarch64Fixups::LDST8_LO12, Aarch64Fixups::LDST16_LO12, Aarch64Fixups::LDST16_LO12, Aarch64Fixups::LDST32_LO12, Aarch64Fixups::LDST64_LO12, Aarch64Fixups::LDST8_LO12, Aarch64Fixups::LDST16_LO12, Aarch64Fixups::LDST32_LO12,
     ];
     let expect: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -428,8 +431,9 @@ fn fp_round_trip() {
                fcvt d11, h10\nfneg d12, d11\nfrintm d13, d12\nfmov d14, d13\nfnmsub d15, d14, d13, d12\nfdiv s16, s15, s14\n\
                scvtf d17, x0\nfcvtzs w1, d17\nfmov w2, s16\nfmov d18, x2\nucvtf h19, w1\nfcvtau x3, h19\n\
                str d18, [sp, #-16]!\nldr q20, [sp], #16\nldur h21, [x3, #-2]\nstr s16, [x3, #8]\nldr b22, [x3, #4095]\nfmov d23, #0.50000000\nfadd d24, d23, d23\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -465,8 +469,9 @@ fn ldst_merged() {
 
     let src = "ldur x0, [x1, #8]\nldr x2, [x1, #-8]\nldr q0, [x1, :lo12:foo]\nstr d1, [sp, :lo12:bar+8]\nldrb w3, [x1, :lo12:foo]\nstur s2, [x1, #4]\n";
     let printed = "ldur x0, [x1, #8]\nldur x2, [x1, #-8]\nldr q0, [x1, :lo12:foo]\nstr d1, [sp, :lo12:bar+8]\nldrb w3, [x1, :lo12:foo]\nstur s2, [x1, #4]\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -528,8 +533,9 @@ fn case_insensitive() {
 #[test]
 fn implicit_operands() {
     let src = "mov x0, #5\nbl foo\nblr x17\nret\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -588,8 +594,9 @@ fn alu_ir_text() {
     let src = "add x0, x1, #5\nadd x0, x1, #1, lsl #12\nadds x2, x1, #7\nsub w3, w4, #9\nsubs x5, x6, x7, lsl #3\nadd x0, x1, w2, uxtw #2\n\
                and x8, x1, #0xff\nands x9, x8, #0xf0\nbic x10, x1, x0, asr #4\nubfx x3, x10, #4, #8\nbfi x3, x10, #4, #8\n\
                movz x4, #0x12, lsl #16\nmovk x4, #0x34\nrev x5, x4\nextr x6, x5, x4, #7\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -654,8 +661,9 @@ fn ldst_ir_text() {
                ldr x12, [x1, x0, lsl #3]\nldrb w13, [x1, w0, uxtw]\nstr x12, [x1, x0]\nstrh w13, [x1, w0, sxtw #1]\n\
                prfm pldl1keep, [x1, #8]\nprfum pldl1keep, [x1, #8]\nprfm pstl2strm, [x1, x0, lsl #3]\n\
                ldr x14, foo+8\nldrsw x15, #12\nprfm pldl1keep, #-4\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -742,8 +750,9 @@ fn convert_ir_text() {
     let src = "adrp x0, foo\nadr x9, #12\nadd x2, x0, :tprel_hi12:bar, lsl #12\nadd x8, x2, :tprel_lo12_nc:bar\n\
                fcvt d1, s0\nfrintz d2, d1\nscvtf d3, x1\nucvtf s4, w1\nfmov d5, x1\nfmov s6, w1\nfcvtzs x3, d1\nfcvtnu w4, s0\nfmov x5, d1\nfmov d7, #1.0\n\
                cmp x0, #1\nmrs x6, NZCV\nmsr NZCV, x6\nmrs x7, TPIDR_EL0\nmsr TPIDR_EL0, x7\n";
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {

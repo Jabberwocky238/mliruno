@@ -11,7 +11,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{FloatKind, OpId, Type, ValueId};
+use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::{HighBits, ISel, Ret, int_cond, wide_of};
@@ -97,12 +97,12 @@ fn hi_zero_at<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, de
     // 逻辑右移至少 xlen 位：高半是 0（u128 的 `x >> 64`）
     if let Some(sh) = ssa.value(v).defining::<llvm::LShrOp>() {
         return ssa.value(sh.rhs).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
-            a @ mlircontext::Attribute::Int { .. } => a.int_at(&mlircontext::Type::int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >= u128::from(xlen) && k.unsigned() < 2 * u128::from(xlen)),
+            a @ AttrData::Int { .. } => a.int_at(&Type::int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >= u128::from(xlen) && k.unsigned() < 2 * u128::from(xlen)),
             _ => false,
         });
     }
     ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
-        a @ mlircontext::Attribute::Int { .. } => a.int_at(&mlircontext::Type::int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >> xlen == 0),
+        a @ AttrData::Int { .. } => a.int_at(&Type::int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >> xlen == 0),
         _ => false,
     })
 }
@@ -342,7 +342,7 @@ pub(super) fn plain(o: Option<llvm::AtomicOrdering>) -> bool {
 
 /// 取数：两次 64 位读（低半在低地址）
 pub(super) fn wide_load<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::LoadOp) -> bool {
-    if !wide_of::<E>(e.ir().interners().legacy_type(r.res)) || !plain(r.ordering) {
+    if !wide_of::<E>(e.ir().cfg().interners().legacy_type(r.res)) || !plain(r.ordering) {
         return false;
     }
     let Some(addr) = e.get(r.addr) else { return false };
@@ -397,16 +397,16 @@ pub(super) fn reverse<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, x: Value
 }
 
 /// 浮点类型的库函数后缀与类
-pub(super) fn float(t: &Type<'_>) -> Option<(&'static str, Ret)> {
+pub(super) fn float(t: Ty) -> Option<(&'static str, Ret)> {
     match t {
-        Type::Float(FloatKind::F32) => Some(("sf", Ret::F32)),
-        Type::Float(FloatKind::F64) => Some(("df", Ret::F64)),
+        Ty::F32 => Some(("sf", Ret::F32)),
+        Ty::F64 => Some(("df", Ret::F64)),
         _ => None,
     }
 }
 
 /// 两倍寄存器宽的整数转浮点：`__float{un,}{ti,di}{sf,df}`（RV32 的 `i64` 是 `di`）
-pub(super) fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(super) fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
     if !wide_of::<E>(e.rw().ssa().value(arg).ty()) {
         return false;
     }

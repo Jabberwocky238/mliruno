@@ -13,7 +13,8 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{ApFloat, Attribute, Extended, FloatKind, OpId, Str, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId};
+use mlirformat::{ApFloat, Shaped};
 use mlirformat::dialects::{gpu, llvm, nvvm};
 use mlirformat::dialects::llvm::{FCmpPredicate, LlvmType};
 use mlirformat::Cursor;
@@ -38,7 +39,7 @@ struct Mma {
 }
 
 impl Mma {
-    fn of(ty: &Type<'_>) -> Option<Self> {
+    fn of(ty: Ty) -> Option<Self> {
         use mlircontext::Signedness::{Signed, Signless, Unsigned};
         let m = gpu::MmaMatrix::of(ty)?;
         let [rows, cols] = m.shape[..] else { return None };
@@ -49,13 +50,13 @@ impl Mma {
             _ => return None,
         };
         let eltype = match m.elem {
-            Type::Float(FloatKind::F16) => "f16",
-            Type::Float(FloatKind::F32) if frag == "c" => "f32",
-            Type::Float(FloatKind::F32) => "tf32",
-            Type::Float(FloatKind::F64) => "f64",
-            Type::Integer { signedness: Signed, width: 8 } => "s8",
-            Type::Integer { signedness: Unsigned, width: 8 } => "u8",
-            Type::Integer { signedness: Signless, width: 32 } => "s32",
+            Ty::F16 => "f16",
+            Ty::F32 if frag == "c" => "f32",
+            Ty::F32 => "tf32",
+            Ty::F64 => "f64",
+            TypeData::Integer { signedness: Signed, width: 8 } => "s8",
+            TypeData::Integer { signedness: Unsigned, width: 8 } => "u8",
+            TypeData::Integer { signedness: Signless, width: 32 } => "s32",
             _ => return None,
         };
         Some(Self { rows, cols, eltype, frag })
@@ -88,10 +89,10 @@ impl Mma {
     }
 
     /// 转成的 llvm 类型：f64 的 a / b 是单个 f64，其余是同元素结构体
-    fn llvm(&self) -> Option<Type<'static>> {
+    fn llvm(&self) -> Option<Ty> {
         let (e, n) = self.parts()?;
         if e == "f64" && n == 1 {
-            return Some(Type::Float(mlircontext::FloatKind::F64));
+            return Some(TypeData::Float(mlircontext::FloatKind::F64));
         }
         let fields: Vec<&str> = core::iter::repeat_n(e, n).collect();
         Some(Cursor::fixed_type(&format!("!llvm.struct<({})>", fields.join(", "))))
@@ -99,7 +100,7 @@ impl Mma {
 }
 
 /// `!gpu.mma_matrix` 转成的 llvm 类型（同上游 `convertMMAToLLVMType`）
-pub(in crate::passes::conversions) fn mma_llvm_type(ty: &Type<'_>) -> Option<Type<'static>> {
+pub(in crate::passes::conversions) fn mma_llvm_type(ty: Ty) -> Option<Ty> {
     Mma::of(ty)?.llvm()
 }
 
@@ -133,31 +134,31 @@ fn mnk(t: &Mma) -> Option<(i64, i64, i64)> {
     }
 }
 
-fn nvvm_attr(name: &str, v: &str) -> Attribute<'static> {
-    Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from(format!("nvvm.{name}")), body: Some(Str::from(format!("<{v}>"))), params: Vec::new() }), ty: None }
+fn nvvm_attr(name: &str, v: &str) -> Attr {
+    AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from(format!("nvvm.{name}")), body: Some(Str::from(format!("<{v}>"))), params: Vec::new() }), ty: None }
 }
 
-fn i32_attr(v: i64) -> Attribute<'static> {
+fn i32_attr(v: i64) -> Attr {
     Attribute::of_int(v.into(), I32)
 }
 
-fn layout(transpose: bool) -> Attribute<'static> {
+fn layout(transpose: bool) -> Attr {
     nvvm_attr("mma_layout", if transpose { "col" } else { "row" })
 }
 
 /// 结构体的字段个数（不是结构体：`None`）
-fn field_count(ty: &Type<'_>) -> Option<usize> {
+fn field_count(ty: Ty) -> Option<usize> {
     literal_struct_fields(ty).map(|f| f.len())
 }
 
 /// 字面、不 packed 的 `!llvm.struct<(..)>` 的字段类型
-fn literal_struct_fields(ty: &Type<'_>) -> Option<Vec<Type<'static>>> {
+fn literal_struct_fields(ty: Ty) -> Option<Vec<Ty>> {
     ty.llvm_struct_fields().filter(|s| s.name.is_none() && !s.packed)?.fields
 }
 
 /// 结构体的字段类型
-fn field_type(ty: &Type<'_>) -> Type<'static> {
-    literal_struct_fields(ty).and_then(|f| f.into_iter().next()).unwrap_or(Type::NoneType)
+fn field_type(ty: Ty) -> Ty {
+    literal_struct_fields(ty).and_then(|f| f.into_iter().next()).unwrap_or(Ty::NONE)
 }
 
 /// 把转换后的片段 `v`（结构体）拆成标量；不是结构体就是它自己
@@ -169,7 +170,7 @@ fn unpack(rw: &mut Rewriter<'_, '_>, v: ValueId, op: OpId, out: &mut Vec<ValueId
     };
     let ft = field_type(&ty);
     for i in 0..n {
-        let h_res = rw.ssa().interners().legacy_ty(&ft);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&ft);
         out.push(Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(&[i as i64]), res: h_res, ..Default::default() }));
     }
 }
@@ -180,10 +181,10 @@ impl<'a> Rule<'a> for Load {
     type Root = gpu::SubgroupMmaLoadMatrixOp;
 
     fn rewrite(&self, r: &gpu::SubgroupMmaLoadMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(t) = Mma::of(rw.ssa().interners().legacy_type(r.res)) else { return false };
+        let Some(t) = Mma::of(rw.ssa().cfg().interners().legacy_type(r.res)) else { return false };
         let (Some((m, n, k)), Some(res)) = (mnk(&t), t.llvm()) else { return false };
         let Some(ptr) = element_ptr(rw, &self.0, r.src_memref, &r.indices, 0, op) else { return false };
-        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
+        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: rw.ssa().cfg().interners().legacy_ty(&I32), ..Default::default() });
         let v = Cast::make(
             rw,
             op,
@@ -196,7 +197,7 @@ impl<'a> Rule<'a> for Load {
                 layout: layout(r.transpose),
                 eltype: nvvm_attr("mma_type", t.eltype),
                 frag: nvvm_attr("mma_frag", t.frag),
-                res: rw.ssa().interners().legacy_ty(&res),
+                res: rw.ssa().cfg().interners().legacy_ty(&res),
                 ..Default::default()
             },
         );
@@ -218,7 +219,7 @@ impl<'a> Rule<'a> for Store {
         let mut args = Vec::new();
         unpack(rw, src, op, &mut args);
         let Some(ptr) = element_ptr(rw, &self.0, r.dst_memref, &r.indices, 0, op) else { return false };
-        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
+        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: rw.ssa().cfg().interners().legacy_ty(&I32), ..Default::default() });
         rw.create(
             &nvvm::WMMAStoreOp {
                 ptr,
@@ -267,7 +268,7 @@ impl<'a> Rule<'a> for Compute {
                 eltype_a: nvvm_attr("mma_type", a.eltype),
                 eltype_b: nvvm_attr("mma_type", c.eltype),
                 args,
-                res: rw.ssa().interners().legacy_ty(&res),
+                res: rw.ssa().cfg().interners().legacy_ty(&res),
                 ..Default::default()
             },
         );
@@ -282,25 +283,25 @@ impl<'a> Rule<'a> for Constant {
     type Root = gpu::SubgroupMmaConstantMatrixOp;
 
     fn rewrite(&self, r: &gpu::SubgroupMmaConstantMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(st) = Mma::of(rw.ssa().interners().legacy_type(r.res)).and_then(|t| t.llvm()) else { return false };
+        let Some(st) = Mma::of(rw.ssa().cfg().interners().legacy_type(r.res)).and_then(|t| t.llvm()) else { return false };
         let mut cst = Cast::operand(rw, &self.0, r.value, op);
         let Some(n) = field_count(&st) else {
             Cast::replace(rw, op, &[cst]);
             return true;
         };
         let ft = field_type(&st);
-        if let Some(lanes) = VectorType::try_from(&ft).ok().and_then(|_| ft.static_shape()?.first().copied()) {
-            let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&ft), ..Default::default() });
+        if let Some(lanes) = Shaped::vector(&ft).ok().and_then(|_| ft.static_shape()?.first().copied()) {
+            let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&ft), ..Default::default() });
             for i in 0..lanes {
-                let idx = Cast::make(rw, op, &llvm::ConstantOp { value: i32_attr(i), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
-                let h_res = rw.ssa().interners().legacy_ty(&ft);
+                let idx = Cast::make(rw, op, &llvm::ConstantOp { value: i32_attr(i), res: rw.ssa().cfg().interners().legacy_ty(&I32), ..Default::default() });
+                let h_res = rw.ssa().cfg().interners().legacy_ty(&ft);
                 v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: cst, position: idx, res: h_res, ..Default::default() });
             }
             cst = v;
         }
-        let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+        let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
         for i in 0..n {
-            let h_res = rw.ssa().interners().legacy_ty(&st);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&st);
             m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: cst, position: positions(&[i as i64]), res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[m]);
@@ -313,33 +314,33 @@ fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: &str, a: ValueId, b: ValueId, op: 
     let ty = rw.ty_of(a);
     Some(match kind {
         "addf" => {
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             Cast::make(rw, op, &llvm::FAddOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
         }
         "mulf" => {
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             Cast::make(rw, op, &llvm::FMulOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
         }
         "divf" => {
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             Cast::make(rw, op, &llvm::FDivOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
         }
         "maxf" | "minf" => {
             // 向量时比较结果是同形状的 i1 向量
             let (i1, et) = match ty.shape() {
-                Some(_) => (ty.with_element(Type::int(1)), ty.element_type().clone()),
-                None => (Type::int(1), ty.clone()),
+                Some(_) => (ty.with_element(Ty::I1), ty.element_type().clone()),
+                None => (Ty::I1, ty.clone()),
             };
             let pred = if kind == "minf" { FCmpPredicate::Olt } else { FCmpPredicate::Ogt };
-            let h_res = rw.ssa().interners().legacy_ty(&i1);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&i1);
             let cmp = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: pred, res: h_res, ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             let sel = Cast::make(rw, op, &llvm::SelectOp { condition: cmp, true_value: a, false_value: b, res: h_res, ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&i1);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&i1);
             let uno = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: FCmpPredicate::Uno, res: h_res, ..Default::default() });
-            let Type::Float(kind @ (FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) = et else { return None };
-            let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::from_float(ApFloat::nan(kind), et), res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let TypeData::Float(kind @ (FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) = et else { return None };
+            let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::from_float(ApFloat::nan(kind), et), res: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             Cast::make(rw, op, &llvm::SelectOp { condition: uno, true_value: nan, false_value: sel, res: h_res, ..Default::default() })
         }
         _ => return None,
@@ -356,7 +357,7 @@ impl<'a> Rule<'a> for Elementwise {
         if !matches!(kind.as_str(), "addf" | "mulf" | "divf" | "maxf" | "minf") || r.args.len() != 2 {
             return false;
         }
-        let Some(st) = Mma::of(rw.ssa().interners().legacy_type(r.res)).and_then(|t| t.llvm()) else { return false };
+        let Some(st) = Mma::of(rw.ssa().cfg().interners().legacy_type(r.res)).and_then(|t| t.llvm()) else { return false };
         let args: Vec<ValueId> = r.args.iter().map(|&v| Cast::operand(rw, &self.0, v, op)).collect();
         let Some(n) = field_count(&st) else {
             let Some(v) = scalar_op(rw, &kind, args[0], args[1], op) else { return false };
@@ -364,12 +365,12 @@ impl<'a> Rule<'a> for Elementwise {
             return true;
         };
         let ft = field_type(&st);
-        let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+        let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
         for i in 0..n {
-            let h_res = rw.ssa().interners().legacy_ty(&ft);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ft);
             let parts: Vec<ValueId> = args.iter().map(|&a| Cast::make(rw, op, &llvm::ExtractValueOp { container: a, position: positions(&[i as i64]), res: h_res, ..Default::default() })).collect();
             let Some(v) = scalar_op(rw, &kind, parts[0], parts[1], op) else { return false };
-            let h_res = rw.ssa().interners().legacy_ty(&st);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&st);
             m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: v, position: positions(&[i as i64]), res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[m]);

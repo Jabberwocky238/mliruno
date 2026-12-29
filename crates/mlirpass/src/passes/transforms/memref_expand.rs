@@ -5,9 +5,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, memref};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
@@ -21,7 +22,7 @@ impl Pass for MemRefExpand {
         "memref-expand"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let reshapes: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| ssa.op(o).is::<memref::ReshapeOp>()).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for r in reshapes {
@@ -32,7 +33,7 @@ impl Pass for MemRefExpand {
 }
 
 fn index(b: &mut Build<'_, '_>, k: i64, at: OpId) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
     b.value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, At::Before(at))
 }
 
@@ -42,7 +43,7 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
     if rank < 0 {
         return;
     }
-    let Some(dims) = b.ssa.interners().legacy_type(r.result).dims() else { return };
+    let Some(dims) = b.ssa.cfg().interners().legacy_type(r.result).dims() else { return };
     let rank = rank as usize;
     let shape_elem = b.ssa.value(r.shape).ty().element_type().clone().into_static();
     let at = At::Before(op);
@@ -55,9 +56,9 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
         let dynamic = dims[i] == i64::MIN;
         let size = if dynamic {
             let c = index(b, i as i64, op);
-            let result_ty = b.ssa.interners().legacy_ty(&shape_elem);
+            let result_ty = b.ssa.cfg().interners().legacy_ty(&shape_elem);
             let mut s = b.value(&memref::LoadOp { memref: r.shape, indices: vec![c], result: result_ty, ..Default::default() }, at);
-            if shape_elem != Type::Index {
+            if shape_elem != Ty::INDEX {
                 s = b.value(&arith::IndexCast { input: s, out: Ty::INDEX, ..Default::default() }, at);
             }
             sizes[i] = Ok(s);
@@ -78,7 +79,7 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
             }
         }
     }
-    let split = |xs: &[Result<ValueId, i64>]| -> (Vec<ValueId>, Attribute<'static>) {
+    let split = |xs: &[Result<ValueId, i64>]| -> (Vec<ValueId>, Attr) {
         let dynamic = xs.iter().filter_map(|x| x.ok()).collect();
         let stat: Vec<i64> = xs.iter().map(|x| x.err().unwrap_or(i64::MIN)).collect();
         (dynamic, Attribute::dense_i64(&stat))

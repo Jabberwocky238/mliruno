@@ -13,9 +13,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{llvm, nvvm};
-use mlirformat::{At, SsaCfg, StructParams};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::StructParams;
 
 use self::ptx::{Mod, Ptx};
 use super::Build;
@@ -36,7 +37,7 @@ impl Pass for NvvmToLlvm {
         "convert-nvvm-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name().starts_with("nvvm.")).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {
@@ -51,14 +52,14 @@ impl Pass for NvvmToLlvm {
 /// 要交给生成器的值：已有的值，或还不存在的写出值（只知类型）
 enum Arg {
     Val(ValueId, Mod),
-    Out(Type<'static>),
+    Out(Ty),
 }
 
 /// 一个 op 的 PTX 描述
 struct Spec {
     ptx: String,
     args: Vec<Arg>,
-    results: Vec<Type<'static>>,
+    results: Vec<Ty>,
     predicate: bool,
     manual: bool,
 }
@@ -166,10 +167,10 @@ fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
     }
     if let Some(r) = b.ssa.op(o).get::<nvvm::InlinePtxOp>() {
         let mut args: Vec<Arg> = r.read_write_args.iter().map(|&v| Arg::Val(v, Mod::ReadWrite)).collect();
-        args.extend(r.write_only_args.iter().map(|&t| Arg::Out(b.ssa.interners().legacy_type(t).clone())));
+        args.extend(r.write_only_args.iter().map(|&t| Arg::Out(b.ssa.cfg().interners().legacy_type(t).clone())));
         args.extend(reads(r.read_only_args.iter().copied()));
         args.extend(reads(r.predicate));
-        return Some(Spec { ptx: r.ptx_code.clone(), args, results: r.write_only_args.iter().map(|&t| b.ssa.interners().legacy_type(t).clone()).collect(), predicate: r.predicate.is_some(), manual: false });
+        return Some(Spec { ptx: r.ptx_code.clone(), args, results: r.write_only_args.iter().map(|&t| b.ssa.cfg().interners().legacy_type(t).clone()).collect(), predicate: r.predicate.is_some(), manual: false });
     }
     if let Some(r) = b.ssa.op(o).get::<nvvm::WgmmaMmaAsyncOp>() {
         return Some(wgmma(b, o, &r));
@@ -178,17 +179,17 @@ fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
 }
 
 /// 枚举属性 `#nvvm.x<v>` 的 `v`
-fn word<'t>(a: &'t Attribute<'_>) -> &'t str {
+fn word<'t>(a: Attr) -> &'t str {
     a.enum_word().unwrap_or("")
 }
 
 /// `#nvvm.shape<m = 64, n = 32, k = 16>` 的某一维
-fn shape_dim(a: &Attribute<'_>, key: &str) -> i64 {
+fn shape_dim(a: Attr, key: &str) -> i64 {
     a.struct_param(key).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 fn const_i32(b: &mut Build<'_, '_>, o: OpId, v: i64) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(32)), res: mlircontext::Ty::I32, ..Default::default() }, At::Before(o))
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Ty::I32), res: mlircontext::Ty::I32, ..Default::default() }, At::Before(o))
 }
 
 /// wgmma.mma_async：自己编号占位符（同上游 `WgmmaMmaAsyncOp::getPtx` / `getAsmValues`）
@@ -213,7 +214,7 @@ fn wgmma(b: &mut Build<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
         ptx.push_str(&format!(", ${},  ${}", c + 5, c + 6));
     }
     ptx.push_str(";\n}\n");
-    let mut args = alloc::vec![Arg::Out(b.ssa.interners().legacy_type(r.results).clone()), Arg::Val(r.inouts, Mod::ReadWrite), Arg::Val(r.descriptor_a, Mod::Read), Arg::Val(r.descriptor_b, Mod::Read)];
+    let mut args = alloc::vec![Arg::Out(b.ssa.cfg().interners().legacy_type(r.results).clone()), Arg::Val(r.inouts, Mod::ReadWrite), Arg::Val(r.descriptor_a, Mod::Read), Arg::Val(r.descriptor_b, Mod::Read)];
     let scale_d = i64::from(word(&r.scale_d) == "one");
     args.push(Arg::Val(const_i32(b, o, scale_d), Mod::Read));
     if td != "s32" {
@@ -223,11 +224,11 @@ fn wgmma(b: &mut Build<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
         }
     }
     if f16 {
-        let col = |a: &Attribute<'_>| i64::from(word(a) == "col");
+        let col = |a: Attr| i64::from(word(a) == "col");
         let la = col(&r.layout_a);
         let lb = 1 - col(&r.layout_b);
         args.push(Arg::Val(const_i32(b, o, la), Mod::Read));
         args.push(Arg::Val(const_i32(b, o, lb), Mod::Read));
     }
-    Spec { ptx, args, results: alloc::vec![b.ssa.interners().legacy_type(r.results).clone()], predicate: false, manual: true }
+    Spec { ptx, args, results: alloc::vec![b.ssa.cfg().interners().legacy_type(r.results).clone()], predicate: false, manual: true }
 }

@@ -26,8 +26,8 @@ use core::marker::PhantomData;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId};
+use mlircontext::At;
 use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 
 use crate::{Rewriter, Rule};
@@ -89,7 +89,7 @@ impl<T, O> SelectRule<T, O> {
     }
 }
 
-impl<'a, T: ISelTarget, O: Select<'a> + mlircontext::Op<'a>> Rule<'a> for SelectRule<T, O> {
+impl<'a, T: ISelTarget, O: Select<'a> + mlircontext::Op> Rule<'a> for SelectRule<T, O> {
     type Root = O;
 
     fn rewrite(&self, r: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -268,7 +268,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
 
     fn rw(&mut self) -> &mut Rewriter<'s, 'a>;
     /// 只读的 IR（`rw` 要可变借用；查常量、类型用这个）
-    fn ir(&self) -> &mlirformat::SsaCfg<'a>;
+    fn ir(&self) -> &StaticSingleAssignment<'_>;
     /// 用 `with`（寄存器里的值）替换 `op` 的结果（还没转换的使用者经类型转换取回）
     fn replace(&mut self, op: OpId, with: &[ValueId]);
     /// 用 `parts`（一个 `i128` 结果的低半、高半，或调库函数的结果）替换 `op` 的结果
@@ -292,7 +292,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     }
 
     /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
-    fn width_of(t: &Type<'_>) -> Option<u32>;
+    fn width_of(t: Ty) -> Option<u32>;
     /// 放得进加减 / 比较的立即数
     fn imm_arith(k: i64) -> bool;
     /// 放得进比较（[`ISel::cmp_imm`]）的立即数；缺省同 [`ISel::imm_arith`]（aarch64 还认"12 位左移 12"）
@@ -312,12 +312,12 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     /// 2^64 回绕），再按 [`ISel::width_of`] 的位宽规范化；还认别的常量 op 的目标覆盖它（riscv）
     fn const_int(&self, v: ValueId) -> Option<i64> {
         let c = self.ir().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        let w = Self::width_of(self.ir().interners().legacy_type(c.res))?;
-        let raw = c.value.int_at(&Type::int(64))?.signed() as i64;
+        let w = Self::width_of(self.ir().cfg().interners().legacy_type(c.res))?;
+        let raw = c.value.int_at(Ty::I64)?.signed() as i64;
         Some(crate::passes::normalize(raw, w))
     }
     /// llvm 类型的布局（指针宽由目标定：aarch64 / x86 64 位，riscv 是 XLEN）
-    fn layout_ty(t: &Type<'_>) -> Option<crate::layout::LlvmTy>;
+    fn layout_ty(t: Ty) -> Option<crate::layout::LlvmTy>;
     /// getelementptr 的一个动态下标：`acc + v·scale`（`v` 还没转换；`scale` 非 0）
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId>;
     /// `v` 是 `x - d`（`d` 为正的立即数）时的（x，d）；目标没有时 `None`
@@ -438,7 +438,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     type MemKind: Copy;
     type Addr;
     /// llvm 类型 `t` 的读（`load`）/ 写的种类；`None` 是公共读写不做（聚合、掩码、放不进寄存器的，留给目标自己的规则）
-    fn mem_kind(t: &Type<'_>, load: bool) -> Option<Self::MemKind>;
+    fn mem_kind(t: Ty, load: bool) -> Option<Self::MemKind>;
     /// 一个寄存器宽的整数（64 位目标 8 字节，RV32 4 字节）
     fn word_kind() -> Self::MemKind;
     /// `op`（llvm.load）的结果只给符号扩展用：取数直接符号扩展（aarch64 `ldrs*`）
@@ -472,7 +472,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn atomic_rmw(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicRMWOp) -> bool;
     fn cmpxchg(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicCmpXchgOp) -> bool;
     /// 原子序 `o`（作用域 `scope`）的读（`load`）/ 写之前（`after` 为假）/ 之后要的屏障
-    fn mem_fence(&mut self, o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, load: bool, after: bool);
+    fn mem_fence(&mut self, o: Option<AtomicOrdering>, scope: Option<Attr>, load: bool, after: bool);
 
     /// 调库函数 `name`，结果放在 `rets` 类的寄存器里
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>>;
@@ -533,8 +533,8 @@ impl Features {
 }
 
 /// 寄存器宽 `E::XLEN` 两倍的整数（64 位目标的 `i128`、RV32 的 `i64`）：拆成一对放（见 `wide.rs`）
-pub(crate) fn wide_of<'s, 'a: 's, E: ISel<'s, 'a>>(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { width, .. } if *width == 2 * E::XLEN)
+pub(crate) fn wide_of<'s, 'a: 's, E: ISel<'s, 'a>>(t: Ty) -> bool {
+    matches!(t, TypeData::Integer { width, .. } if *width == 2 * E::XLEN)
 }
 
 /// 浮点二元运算

@@ -3,8 +3,8 @@
 
 use core::ops::Range;
 
-use mlircontext::{Attribute, OpId};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, OpId};
+use StaticSingleAssignment;
 use mlirpass::{BranchCx, Point, RegionBranch, RegionTerminator, Sccp, Successor};
 use smallvec::{SmallVec, smallvec};
 
@@ -18,13 +18,13 @@ impl<'a> RegionBranch<'a> for If {
             return smallvec![Successor::Parent];
         }
         match cx.operand_constant(self.condition).as_deref() {
-            Some(Attribute::Bool(true)) => smallvec![Successor::Region(0)],
-            Some(Attribute::Bool(false)) => smallvec![Successor::Region(1)],
+            Some(AttrData::Bool(true)) => smallvec![Successor::Region(0)],
+            Some(AttrData::Bool(false)) => smallvec![Successor::Region(1)],
             _ => smallvec![Successor::Region(0), Successor::Region(1)],
         }
     }
 
-    fn inputs(&self, _: &SsaCfg<'a>, _: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, _: &StaticSingleAssignment<'_>, _: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
             Successor::Parent => 0..1,

@@ -16,10 +16,8 @@ pub struct WMMAStoreOp {
     pub n: Attr,
     #[attr(int = "i32")]
     pub k: Attr,
-    #[attr(dialect = "nvvm.mma_layout")]
-    pub layout: Attr,
-    #[attr(dialect = "nvvm.mma_type")]
-    pub eltype: Attr,
+    pub layout: MMALayout,
+    pub eltype: MMATypes,
     pub args: Vec<ValueId>,
     #[dtype(is = i32)]
     pub stride: ValueId,

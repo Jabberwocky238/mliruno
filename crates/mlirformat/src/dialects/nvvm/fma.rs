@@ -12,10 +12,9 @@ pub struct FmaOp {
     pub a: ValueId,
     pub b: ValueId,
     pub c: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode")]
-    pub rnd: Attr,
-    #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attr>,
+    pub rnd: FPRoundingMode,
+    #[attr(default = "none")]
+    pub sat: Option<SaturationMode>,
     #[attr(default = "false")]
     pub ftz: Option<Attr>,
     #[attr(default = "false")]

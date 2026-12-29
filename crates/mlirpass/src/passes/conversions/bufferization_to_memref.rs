@@ -12,9 +12,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::transforms::LowerDeallocations;
 use crate::{Behaviors, BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
@@ -41,7 +42,7 @@ impl Pass for BufferizationToMemRef {
         "convert-bufferization-to-memref"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let fail = |m: String| PassError::new(self.name(), m);
         if !ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(op).is::<func::FuncOp>() {
             return Err(fail(String::from("root operation must be a builtin.module or a function")).at(op));
@@ -50,7 +51,7 @@ impl Pass for BufferizationToMemRef {
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for c in clones {
             let Some(x) = rw.ssa().op(c).get::<bufferization::CloneOp>() else { continue };
-            let output = rw.ssa().interners().legacy_type(x.output).clone();
+            let output = rw.ssa().cfg().interners().legacy_type(x.output).clone();
             let at = At::Before(c);
             let Some(shape) = output.dims() else {
                 let alloc = unranked(&mut rw, &x, at);
@@ -80,11 +81,11 @@ impl Pass for BufferizationToMemRef {
                 let dim = rw.create_at(&memref::DimOp { source: x.input, index: k, result: Ty::INDEX, ..Default::default() }, at);
                 dyn_sizes.push(rw.ssa().op(dim).result(0));
             }
-            let memref_ty = rw.ssa().interners().legacy_ty(&alloc_ty);
+            let memref_ty = rw.ssa().cfg().interners().legacy_ty(&alloc_ty);
             let a = rw.create_at(&memref::AllocOp { dynamic_sizes: dyn_sizes, memref: memref_ty, ..Default::default() }, at);
             let mut alloc = rw.ssa().op(a).result(0);
             if alloc_ty != output {
-                let dest_ty = rw.ssa().interners().legacy_ty(&output);
+                let dest_ty = rw.ssa().cfg().interners().legacy_ty(&output);
                 let cast = rw.create_at(&memref::CastOp { source: alloc, dest: dest_ty, ..Default::default() }, at);
                 alloc = rw.ssa().op(cast).result(0);
             }
@@ -103,20 +104,20 @@ impl Pass for BufferizationToMemRef {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
     let o = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
     rw.ssa().op(o).result(0)
 }
 
 /// 无秩的 clone：逐维取长度存进 `memref<?xindex>`、乘出总长，分配一维的再 `memref.reshape` 回去
 fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> ValueId {
-    let output = rw.ssa().interners().legacy_type(x.output).clone();
+    let output = rw.ssa().cfg().interners().legacy_type(x.output).clone();
     let zero = index(rw, 0, at);
     let one = index(rw, 1, at);
     let r = rw.create_at(&memref::RankOp { memref: x.input, result: Ty::INDEX, ..Default::default() }, at);
     let rank = rw.ssa().op(r).result(0);
-    let shape_ty = BufferAnalysis::memref_of(&Type::tensor(&[i64::MIN], Type::Index), LayoutMap::Identity, None);
-    let memref_ty = rw.ssa().interners().legacy_ty(&shape_ty);
+    let shape_ty = BufferAnalysis::memref_of(&Type::tensor(&[i64::MIN], Ty::INDEX), LayoutMap::Identity, None);
+    let memref_ty = rw.ssa().cfg().interners().legacy_ty(&shape_ty);
     let sh = rw.create_at(&memref::AllocaOp { dynamic_sizes: vec![rank], memref: memref_ty, ..Default::default() }, at);
     let shape = rw.ssa().op(sh).result(0);
     let results_ty: Vec<Ty> = vec![Ty::INDEX];
@@ -133,10 +134,10 @@ fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> Va
     rw.create_at(&scf::YieldOp { results: vec![m], ..Default::default() }, end);
     let size = rw.ssa().op(f).result(0);
     let flat = BufferAnalysis::memref_of(&Type::tensor(&[i64::MIN], output.element_type().owned()), LayoutMap::Identity, None);
-    let memref_ty = rw.ssa().interners().legacy_ty(&flat);
+    let memref_ty = rw.ssa().cfg().interners().legacy_ty(&flat);
     let a = rw.create_at(&memref::AllocOp { dynamic_sizes: vec![size], memref: memref_ty, ..Default::default() }, at);
     let a = rw.ssa().op(a).result(0);
-    let result_ty = rw.ssa().interners().legacy_ty(&output);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&output);
     let re = rw.create_at(&memref::ReshapeOp { source: a, shape, result: result_ty, ..Default::default() }, at);
     rw.ssa().op(re).result(0)
 }

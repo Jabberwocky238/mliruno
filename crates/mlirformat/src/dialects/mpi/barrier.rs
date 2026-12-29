@@ -8,6 +8,6 @@ use super::*;
 )]
 pub struct BarrierOp {
     pub comm: ValueId,
-    #[dtype(stripped = "!mpi.retval")]
+    #[dtype(stripped = RetvalType)]
     pub retval: Option<Ty>,
 }

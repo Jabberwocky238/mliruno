@@ -7,9 +7,10 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, ShapedType, Type, ValueId, VectorType};
+use mlircontext::{Dim, OpId, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{scf, vector, xegpu};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 
@@ -19,12 +20,12 @@ mod snapshot;
 pub(crate) use ops::{tile_offsets, LayoutOps};
 pub(crate) use snapshot::LayoutSnapshot;
 
-fn of(a: Option<&mlircontext::Attribute<'_>>) -> Option<Layout> {
+fn of(a: Option<Attr>) -> Option<Layout> {
     a.and_then(Layout::of)
 }
 
 /// 锚点 op 的结果布局；不是锚点时为 `None`
-fn anchor_result(ssa: &SsaCfg<'_>, op: OpId) -> Option<Option<Layout>> {
+fn anchor_result(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Option<Layout>> {
     let r = ssa.op(op);
     if let Some(l) = r.get::<xegpu::LoadNdOp>() {
         return Some(of(l.layout.as_ref()));
@@ -51,7 +52,7 @@ fn anchor_result(ssa: &SsaCfg<'_>, op: OpId) -> Option<Option<Layout>> {
 }
 
 /// 锚点 op（自带布局，MLIR `AnchorLayoutInterface`）
-pub(crate) fn is_layout_anchor(ssa: &SsaCfg<'_>, op: OpId) -> bool {
+pub(crate) fn is_layout_anchor(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
     anchor_result(ssa, op).is_some()
 }
 
@@ -64,7 +65,7 @@ fn anchor_name(name: &str) -> bool {
 }
 
 /// 锚点 op 第 `idx` 个操作数的布局；不是锚点时为 `None`
-fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layout>> {
+fn anchor_operand(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize) -> Option<Option<Layout>> {
     let r = ssa.op(op);
     if let Some(d) = r.get::<xegpu::DpasOp>() {
         return Some(match idx {
@@ -118,16 +119,16 @@ fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layou
 }
 
 /// `chunk_size`（缺省 1）
-pub(crate) fn chunk_size(a: Option<&mlircontext::Attribute<'_>>) -> i64 {
+pub(crate) fn chunk_size(a: Option<Attr>) -> i64 {
     a.and_then(|a| a.as_i64()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
 }
 
 /// 描述符类型自带的布局
-fn tdesc_layout(ty: &Type<'_>) -> Option<Layout> {
+fn tdesc_layout(ty: Ty) -> Option<Layout> {
     TensorDesc::of(ty)?.layout
 }
 
-fn is_vector(ty: &Type<'_>) -> bool {
+fn is_vector(ty: Ty) -> bool {
     fixed_vector_dims(ty).is_some()
 }
 
@@ -140,7 +141,7 @@ pub(crate) struct XeGpuLayouts {
 
 impl XeGpuLayouts {
     /// 值的布局（MLIR `getDistributeLayoutAttr(Value)`）
-    pub(crate) fn value(&mut self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Layout> {
+    pub(crate) fn value(&mut self, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Layout> {
         if let Some(l) = self.values.get(&v) {
             return l.clone();
         }
@@ -155,7 +156,7 @@ impl XeGpuLayouts {
         l
     }
 
-    fn compute(&mut self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Layout> {
+    fn compute(&mut self, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Layout> {
         let ty = ssa.value(v).ty();
         match ssa.value(v).def() {
             Def::Result(op, i) => {
@@ -177,13 +178,13 @@ impl XeGpuLayouts {
     }
 
     /// 第一个带布局的使用点（MLIR `getLayoutFromUsePoints`）
-    fn from_uses(&mut self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Layout> {
+    fn from_uses(&mut self, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Layout> {
         let uses: Vec<(OpId, usize)> = ssa.value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
         uses.into_iter().find_map(|(op, idx)| self.operand(ssa, op, idx))
     }
 
     /// 操作数的布局（MLIR `getDistributeLayoutAttr(OpOperand)`，含反推出来的临时布局）
-    pub(crate) fn operand(&mut self, ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Layout> {
+    pub(crate) fn operand(&mut self, ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize) -> Option<Layout> {
         if let Some(l) = anchor_operand(ssa, op, idx) {
             return l;
         }
@@ -254,12 +255,12 @@ impl XeGpuLayouts {
     }
 }
 
-fn ints(a: &mlircontext::Attribute<'_>) -> Vec<i64> {
+fn ints(a: Attr) -> Vec<i64> {
     a.ints().unwrap_or_default()
 }
 
 /// 从结果布局推操作数布局
-fn infer_source(ssa: &SsaCfg<'_>, op: OpId, idx: usize, res: Layout, res_ty: &Type<'_>, src_ty: &Type<'_>) -> Option<Layout> {
+fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Layout, res_ty: Ty, src_ty: Ty) -> Option<Layout> {
     let r = ssa.op(op);
     if r.is::<vector::MultiDimReductionOp>() {
         // 结果是切掉归约维的切片布局，源就是它的父布局；累加值同结果
@@ -327,8 +328,8 @@ fn infer_source(ssa: &SsaCfg<'_>, op: OpId, idx: usize, res: Layout, res_ty: &Ty
 }
 
 /// 定长向量的各维；有可伸缩维时为 `None`
-pub(crate) fn fixed_vector_dims(ty: &Type<'_>) -> Option<Vec<i64>> {
-    let s = VectorType::try_from(ty).ok()?.shaped();
+pub(crate) fn fixed_vector_dims(ty: Ty) -> Option<Vec<i64>> {
+    let s = Shaped::vector(ty).ok()?.shaped();
     let dims = s.shape.as_ref()?;
     if dims.iter().any(|d| matches!(d, Dim::Scalable(_))) {
         return None;

@@ -10,14 +10,15 @@
 //! 整数是两个部分），约定给每个部分一个位置（[`AbiLoc`]）。寄存器用硬件编号（riscv 的 `a0` 是 10、x86-64 的 `rdi` 是 7、
 //! aarch64 的 `x0` 是 0），由各目标换成自己的寄存器类型。
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, BlockId, Context, OpId, Operation, Part, RegionId, StaticSingleAssignment, Traits, Ty, ValueId};
+use mlircontext::{At, Attr, AttrData, BlockId, Context, OpId, Operation, Part, RegionId, StaticSingleAssignment, Syntax, Traits, Ty, TypeData, ValueId};
 
-use crate::{Dialects, ParseError, PrintError, Printer};
+use crate::{Cursor, Dialects, ParseError, PrintError, Printer};
 
 /// 寄存器类型：`!aarch64.x<5>`、`!riscv.x<10>` 这类值类型在 Rust 里的样子。
 pub trait Reg: Sized + Copy + Default {
@@ -59,6 +60,78 @@ pub trait Reg: Sized + Copy + Default {
     /// 物理编号；虚拟寄存器报错
     fn num_in(&self, op: &str) -> Result<i64, PrintError> {
         self.num().map(i64::from).ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
+    }
+}
+
+/// 寄存器类型的参数 `!x86.zmm<1, f32>`：编号（没有是虚拟寄存器），带的元素类型；存成零到两个参数。
+/// 类型的名字由目标方言给，方言用 [`Self::SYNTAX`] 登记它们
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RegType {
+    pub(crate) num: Option<u8>,
+    pub(crate) elem: Option<Ty>,
+}
+
+impl RegType {
+    pub(crate) const SYNTAX: Syntax = Syntax {
+        parse: |ctx, text| Cursor::read_params(ctx, text, |p| Self::parse(p).map(|r| r.params(ctx))),
+        print: |ctx, params, out| {
+            let Some(r) = Self::from_params(ctx, params) else { return };
+            let parts: Vec<String> = r.num.map(|n| format!("{n}")).into_iter().chain(r.elem.map(|t| Printer::type_text(ctx, t))).collect();
+            if !parts.is_empty() {
+                out.push_str(&format!("<{}>", parts.join(", ")));
+            }
+        },
+    };
+
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        let mut r = Self::default();
+        if !p.eat("<") {
+            return Ok(r);
+        }
+        p.ws();
+        if p.peek().is_some_and(|c| c.is_ascii_digit()) {
+            r.num = Some(p.number()?);
+        }
+        if r.num.is_none() || p.eat(",") {
+            r.elem = Some(p.ty()?);
+        }
+        p.expect(">")?;
+        Ok(r)
+    }
+
+    fn params(self, ctx: &Context) -> Box<[Attr]> {
+        let num = self.num.map(|n| ctx.attr(AttrData::Int { value: n.into(), ty: None }));
+        num.into_iter().chain(self.elem.map(|t| ctx.attr(AttrData::Type(t)))).collect()
+    }
+
+    fn from_params(ctx: &Context, params: &[Attr]) -> Option<Self> {
+        let mut r = Self::default();
+        for &a in params {
+            match ctx.attr_data(a) {
+                AttrData::Int { value, .. } => r.num = Some(u8::try_from(*value).ok()?),
+                AttrData::Type(t) => r.elem = Some(*t),
+                _ => return None,
+            }
+        }
+        Some(r)
+    }
+
+    /// 方言类型的名字与参数；不是寄存器类型的写法为 `None`
+    pub(crate) fn of(ctx: &Context, t: Ty) -> Option<(&str, Self)> {
+        match ctx.ty_data(t) {
+            TypeData::Extended { name, params } => Some((ctx.sym_str(*name), Self::from_params(ctx, params)?)),
+            _ => None,
+        }
+    }
+
+    /// 名为 `name` 的寄存器类型的参数
+    pub(crate) fn named(ctx: &Context, t: Ty, name: &str) -> Option<Self> {
+        Self::of(ctx, t).filter(|r| r.0 == name).map(|r| r.1)
+    }
+
+    /// 类型 `!name<编号, 元素类型>`
+    pub(crate) fn ty(self, ctx: &Context, name: &str) -> Ty {
+        ctx.ty(TypeData::Extended { name: ctx.sym(name), params: self.params(ctx) })
     }
 }
 

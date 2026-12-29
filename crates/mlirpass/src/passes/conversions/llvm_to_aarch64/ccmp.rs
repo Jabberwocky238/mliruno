@@ -5,7 +5,7 @@
 //! （[`RuleTable::defer`]），出完链由 [`erase_chain`] 删。公共规则照 LLVM 拆成两次跳转的（[`split_root`]）不归这里。
 
 use crate::behaviors::{branch, from_read, icmp, in_logic_tree, int_compare, int_cond, logic_of, pass_args, split_root, AnyExt, HighBits, Test, cond_branch_condition};
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::llvm::ICmpPredicate;
 
@@ -17,7 +17,7 @@ use crate::{Rewriter, Rule, RuleTable};
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
 
 /// 放在通用寄存器里的整数 / 指针的位宽
-fn width(t: &Type<'_>) -> Option<u32> {
+fn width(t: Ty) -> Option<u32> {
     Class::of(t).and_then(Class::width)
 }
 

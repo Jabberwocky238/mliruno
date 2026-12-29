@@ -1,3 +1,5 @@
+use crate::dialects::nvvm::SaturationMode;
+use crate::dialects::nvvm::FPRoundingMode;
 use super::*;
 
 use mlircontext::Attr;
@@ -6,15 +8,15 @@ use mlircontext::Attr;
 #[mlir::op(
     "nvgpu.truncf",
     format = "$in (`,` $random_bits^)? attr-dict `:` type($in) `to` type($out)",
-    traits(Pure, NvgpuTruncf(in_, rnd, random_bits, out), AnyTypeOf<NVGPU_FloatLike>(in_), AnyTypeOf<NVGPU_FloatLike>(out), AnyAttrOf<(NVGPU_SatMode,)>(sat))
+    traits(Pure, NvgpuTruncf(in_, rnd, random_bits, out), AnyTypeOf<NVGPU_FloatLike>(in_), AnyTypeOf<NVGPU_FloatLike>(out), NvgpuSatMode(sat))
 )]
 pub struct TruncfOp {
     #[name = "in"]
     pub in_: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<rn>")]
-    pub rnd: Option<Attr>,
-    #[attr(dialect = "nvvm.sat_mode", default = "<satfinite>")]
-    pub sat: Option<Attr>,
+    #[attr(default = "rn")]
+    pub rnd: Option<FPRoundingMode>,
+    #[attr(default = "satfinite")]
+    pub sat: Option<SaturationMode>,
     #[attr(default = "false")]
     pub relu: Option<Attr>,
     #[dtype(is = i32)]

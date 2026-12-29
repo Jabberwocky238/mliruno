@@ -4,12 +4,12 @@ use alloc::vec::Vec;
 
 use mlirformat::dialects::aarch64 as a64;
 use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12, Nzcv};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
 /// op `o` 写 NZCV：结果里有标志，或调用 / 系统调用（标志不跨它们保存）。已删的 op（各窥孔按事先收集的列表扫描，
 /// 前面合并时删掉的还在列表里）不写
-fn writes_flags(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn writes_flags(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     if !ssa.op(o).exists() {
         return false;
     }
@@ -18,14 +18,14 @@ fn writes_flags(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 调用 / 系统调用（标志不跨它们保存；也绝不合并：两次一样的调用不是同一个值）
-fn is_call(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn is_call(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     op.is::<a64::Bl>() || op.is::<a64::Blr>() || op.is::<a64::Invoke>() || op.is::<a64::TailB>() || op.is::<a64::TailBr>() || op.is::<a64::Svc>() || op.is::<a64::Hvc>() || op.is::<a64::Brk>()
 }
 
 /// 能合并的只有纯比较（白名单）：只写 NZCV、没有别的结果（cmp / cmn / tst 的数值结果是零寄存器）、无副作用、不读内存。
 /// `adds` / `subs` 等有数值结果的也写 NZCV，不当比较合并；调用永远不合并
-fn is_compare(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn is_compare(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     if !ssa.op(o).exists() {
         return false;
     }
@@ -55,7 +55,7 @@ fn is_compare(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 沿寄存器拷贝（`add x, x, #0`，虚拟寄存器之间）找到原值
-fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
+fn copy_root(ssa: &StaticSingleAssignment<'_>, mut v: ValueId) -> ValueId {
     while let Some(a) = ssa.value(v).defining::<AddImm>()
         && a.imm == Lo12::Imm(0)
         && !a.lsl12
@@ -70,7 +70,7 @@ fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
 /// （同一个减法）。比较在前、或减法的结果只在比较之后用时放在比较处；否则放在减法处，要求两者之间不写标志。bsearch 等倒数循环的
 /// `sub x8, x3, #4; cmp x3, #4; b.ne`（LLVM 一条 `subs`）
 #[inline(never)]
-pub(super) fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn sub_with_cmp(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{SubImm, SubsImm};
     for b in ssa.region(region).blocks().to_vec() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -82,7 +82,7 @@ pub(super) fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &ml
             if cmp.rd.num != Some(31) || ssa.value(ssa.op(c).result(0)).has_uses() {
                 continue;
             }
-            let same = |ssa: &SsaCfg<'_>, o: OpId| {
+            let same = |ssa: &StaticSingleAssignment<'_>, o: OpId| {
                 ssa.op(o).get::<SubImm>().is_some_and(|x| x.rn == cmp.rn && x.imm12 == cmp.imm12 && x.lsl12 == cmp.lsl12 && x.rd.num.is_none() && x.rd.wide == cmp.rd.wide)
             };
             // 找同一块里同操作数、同立即数的 `sub`
@@ -109,7 +109,7 @@ pub(super) fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &ml
                 c
             };
             let rd = ssa.op(s).get::<SubImm>().map(|x| x.rd).unwrap_or_default();
-            let n = dialects.create_op(ssa, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12, ..Default::default() }, mlirformat::At::Before(at));
+            let n = dialects.create_op(ssa, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12, ..Default::default() }, mlircontext::At::Before(at));
             let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
             let (sv, cf) = (ssa.op(s).result(0), ssa.op(c).result(1));
             ssa.value_mut(sv).replace_all_uses(v);
@@ -124,7 +124,7 @@ pub(super) fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &ml
 /// lt / gt / le）用：`and` 换成 `ands r, a, #m`，标志直接给原比较的使用者（同 LLVM AArch64 的 optimizeCompareInstr）。
 /// `ands` 的 C、V 都是 0，`cmp r, #0` 的 C 是 1、V 是 0：N、Z、V 一样，只看 C 的（hs / lo / hi / ls）不能换
 #[inline(never)]
-pub(super) fn and_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn and_into_cmp(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AndImm, AndsImm, SubsImm};
     for b in ssa.region(region).blocks().to_vec() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -148,7 +148,7 @@ pub(super) fn and_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &ml
             if x.rd.num.is_some() || x.rd.wide != cmp.rd.wide || ops[i + 1..j].iter().any(|&o| writes_flags(ssa, o)) {
                 continue;
             }
-            let n = dialects.create_op(ssa, &AndsImm { rn: x.rn, rd: x.rd, imm: x.imm, ..Default::default() }, mlirformat::At::Before(d));
+            let n = dialects.create_op(ssa, &AndsImm { rn: x.rn, rd: x.rd, imm: x.imm, ..Default::default() }, mlircontext::At::Before(d));
             let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
             ssa.value_mut(r).replace_all_uses(v);
             ssa.value_mut(flags).replace_all_uses(f);
@@ -159,7 +159,7 @@ pub(super) fn and_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &ml
 }
 
 /// 读标志的 op 的条件码（条件跳转、条件选择、条件比较）
-fn cond_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<u8> {
+fn cond_of(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<u8> {
     let op = ssa.op(o);
     op.get::<a64::BCond>()
         .map(|x| x.cond.0)
@@ -178,7 +178,7 @@ fn cond_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<u8> {
 /// 把减法挪到比较跟前合成 `subs r, a, #k`（Z、N 与 `cmp r, #0` 相同，C、V 不同所以只认这几种条件码；中间隔着调用
 /// 也行，调用不读写 `r`），同 LLVM 循环计数 `adds; b.ne`
 #[inline(never)]
-pub(super) fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn sink_sub_into_cmp(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AddsImm, BCond, Csel, Csinc, SubImm, SubsImm};
     for b in ssa.region(region).blocks().to_vec() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -224,9 +224,9 @@ pub(super) fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects
                 continue;
             }
             let n = if sub {
-                dialects.create_op(ssa, &SubsImm { rn: a, rd, imm12: k, lsl12: false, ..Default::default() }, mlirformat::At::Before(c))
+                dialects.create_op(ssa, &SubsImm { rn: a, rd, imm12: k, lsl12: false, ..Default::default() }, mlircontext::At::Before(c))
             } else {
-                dialects.create_op(ssa, &AddsImm { rn: a, rd, imm12: k, lsl12: false, ..Default::default() }, mlirformat::At::Before(c))
+                dialects.create_op(ssa, &AddsImm { rn: a, rd, imm12: k, lsl12: false, ..Default::default() }, mlircontext::At::Before(c))
             };
             let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
             ssa.value_mut(r).replace_all_uses(v);
@@ -238,7 +238,7 @@ pub(super) fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects
 }
 
 /// 比较 `o` 与前面的 `p` 一样（同名、同属性、操作数同值），`o` 的数值结果（`cmp` 即 `subs zr, …` 丢弃的差）没人用
-fn same_compare(ssa: &SsaCfg<'_>, p: OpId, o: OpId) -> bool {
+fn same_compare(ssa: &StaticSingleAssignment<'_>, p: OpId, o: OpId) -> bool {
     ssa.op(p).name() == ssa.op(o).name()
         && ssa.op(p).operands().len() == ssa.op(o).operands().len()
         && ssa.op(p).operands().iter().zip(ssa.op(o).operands()).all(|(&x, &y)| copy_root(ssa, x) == copy_root(ssa, y))
@@ -248,7 +248,7 @@ fn same_compare(ssa: &SsaCfg<'_>, p: OpId, o: OpId) -> bool {
 }
 
 /// `o` 写的 NZCV
-fn flags_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<ValueId> {
+fn flags_of(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<ValueId> {
     ssa.op(o).results().iter().copied().find(|&r| Nzcv::try_from(ssa.value(r).ty()).is_ok())
 }
 
@@ -257,7 +257,7 @@ fn flags_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<ValueId> {
 /// （同 LLVM 把读同一个标志的 op 排在一起；调度保持 NZCV 的先后，不会再排回去）。u128 按变量移位要测 `s & 64`、给几个
 /// `csel` 用（ryu format64）
 #[inline(never)]
-pub(super) fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, ctx: &mlircontext::Context) {
+pub(super) fn merge_flags_across(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects, ctx: &mlircontext::Context) {
     for b in ssa.region(region).blocks().to_vec() {
         'again: loop {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -319,7 +319,7 @@ pub(super) fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId, dialect
                 let mut after = ops[last];
                 for k in i + 1..=last {
                     if mv[k] {
-                        ssa.op_mut(ops[k]).move_to(mlirformat::At::After(after));
+                        ssa.op_mut(ops[k]).move_to(mlircontext::At::After(after));
                         after = ops[k];
                     }
                 }
@@ -340,9 +340,9 @@ pub(super) fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId, dialect
 /// 不划算（`cset; cbz` 换成 `cmp; b.cond` 一样多，比较的操作数还要活得更久；展开的循环里同一个 `cset` 给八处入口
 /// 用时反而每处多一条）
 #[inline(never)]
-pub(super) fn cset_branch(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn cset_branch(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{BCond, Cbnz, Cbz, Cond, Csinc};
-    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+    let zr = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
     for b in ssa.region(region).blocks().to_vec() {
         let Some(t) = ssa.block(b).ops().last() else { continue };
         // `attrs`：可丢弃属性（分支权重）原样带到新分支
@@ -364,7 +364,7 @@ pub(super) fn cset_branch(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mli
             _ => continue,
         };
         let cond = if on_zero { s.cond.0 } else { s.cond.0 ^ 1 };
-        dialects.create_op(ssa, &BCond { flags, cond: Cond(cond), dest, dest_args, fall, fall_args, attrs }, mlirformat::At::Before(t));
+        dialects.create_op(ssa, &BCond { flags, cond: Cond(cond), dest, dest_args, fall, fall_args, attrs }, mlircontext::At::Before(t));
         ssa.op_mut(t).erase();
         if !ssa.value(rt).has_uses()
             && let Some(d) = ssa.value(rt).defining_op()
@@ -379,9 +379,9 @@ pub(super) fn cset_branch(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mli
 /// `r` 没人用了 `cset` 也删。b64 internal_decode 分块循环开头的 `cmp x7, #0; cset x6, ne; cmp x6, xzr; csel … ne` ×4、ryu
 /// format64 入口的 `cset; cmp x0, xzr; csel`（同 LLVM 直接用原来的标志）
 #[inline(never)]
-pub(super) fn cset_retest(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn cset_retest(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{BCond, Cond, Csel, Csinc, Csinv, Csneg, SubsImm, SubsShift};
-    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+    let zr = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
     for b in ssa.region(region).blocks().to_vec() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for (j, &c) in ops.iter().enumerate() {
@@ -433,19 +433,19 @@ pub(super) fn cset_retest(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mli
                 let op = ssa.op(u);
                 let n = if let Some(x) = op.get::<BCond>() {
                     let cond = map(x.cond.0);
-                    dialects.create_op(ssa, &BCond { flags: f, cond, ..x }, mlirformat::At::Before(u))
+                    dialects.create_op(ssa, &BCond { flags: f, cond, ..x }, mlircontext::At::Before(u))
                 } else if let Some(x) = op.get::<Csel>() {
                     let cond = map(x.cond.0);
-                    dialects.create_op(ssa, &Csel { flags: f, cond, ..x }, mlirformat::At::Before(u))
+                    dialects.create_op(ssa, &Csel { flags: f, cond, ..x }, mlircontext::At::Before(u))
                 } else if let Some(x) = op.get::<Csinc>() {
                     let cond = map(x.cond.0);
-                    dialects.create_op(ssa, &Csinc { flags: f, cond, ..x }, mlirformat::At::Before(u))
+                    dialects.create_op(ssa, &Csinc { flags: f, cond, ..x }, mlircontext::At::Before(u))
                 } else if let Some(x) = op.get::<Csinv>() {
                     let cond = map(x.cond.0);
-                    dialects.create_op(ssa, &Csinv { flags: f, cond, ..x }, mlirformat::At::Before(u))
+                    dialects.create_op(ssa, &Csinv { flags: f, cond, ..x }, mlircontext::At::Before(u))
                 } else if let Some(x) = op.get::<Csneg>() {
                     let cond = map(x.cond.0);
-                    dialects.create_op(ssa, &Csneg { flags: f, cond, ..x }, mlirformat::At::Before(u))
+                    dialects.create_op(ssa, &Csneg { flags: f, cond, ..x }, mlircontext::At::Before(u))
                 } else {
                     continue;
                 };
@@ -467,10 +467,10 @@ pub(super) fn cset_retest(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mli
 /// `csel r, x, y, c` 其中 `y = x + 1`（`add y, x, #1`，只给这里用）：`csinc r, x, x, c`（成立取 x，否则 x + 1）；
 /// 反过来 `x = y + 1` 时 `csinc r, y, y, !c`（同 LLVM 的 `cinc`，fcmp 里 `if x > m {..} else { s += 1 }`）
 #[inline(never)]
-pub(super) fn csel_inc_to_csinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn csel_inc_to_csinc(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{Cond, Csel, Csinc};
     // `v` 是只给 `user` 用的 `add v, base, #1`：base
-    let inc = |ssa: &SsaCfg<'_>, v: ValueId, user: OpId| -> Option<ValueId> {
+    let inc = |ssa: &StaticSingleAssignment<'_>, v: ValueId, user: OpId| -> Option<ValueId> {
         let a = ssa.value(v).defining::<AddImm>()?;
         let [u] = ssa.value(v).uses() else { return None };
         (u.op == user && a.imm == Lo12::Imm(1) && !a.lsl12 && a.rd.num.is_none()).then_some(a.rn)
@@ -491,7 +491,7 @@ pub(super) fn csel_inc_to_csinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects
             } else {
                 continue;
             };
-            let n = dialects.create_op(ssa, &Csinc { rn: x, rm: x, flags: s.flags, rd: s.rd, cond: Cond(cond), ..Default::default() }, mlirformat::At::Before(o));
+            let n = dialects.create_op(ssa, &Csinc { rn: x, rm: x, flags: s.flags, rd: s.rd, cond: Cond(cond), ..Default::default() }, mlircontext::At::Before(o));
             let (old, new) = (ssa.op(o).result(0), ssa.op(n).result(0));
             ssa.value_mut(old).replace_all_uses(new);
             ssa.op_mut(o).erase();
@@ -505,9 +505,9 @@ pub(super) fn csel_inc_to_csinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects
 }
 
 #[inline(never)]
-pub(super) fn cset_add_to_cinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+pub(super) fn cset_add_to_cinc(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AddShift, Csinc};
-    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+    let zr = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
     for b in ssa.region(region).blocks().to_vec() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         let pos = |o: OpId| ops.iter().position(|&x| x == o);
@@ -540,7 +540,7 @@ pub(super) fn cset_add_to_cinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects:
             } else {
                 continue;
             };
-            let n = dialects.create_op(ssa, &Csinc { rn: x, rm: x, flags: s.flags, rd: add.rd, cond: s.cond, ..Default::default() }, mlirformat::At::Before(at));
+            let n = dialects.create_op(ssa, &Csinc { rn: x, rm: x, flags: s.flags, rd: add.rd, cond: s.cond, ..Default::default() }, mlircontext::At::Before(at));
             let r = ssa.op(n).result(0);
             let old = ssa.op(a).result(0);
             ssa.value_mut(old).replace_all_uses(r);
@@ -552,7 +552,7 @@ pub(super) fn cset_add_to_cinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects:
 
 /// 同一块里相邻两次一样的比较（中间没有别的写标志的 op）：后面的结果都换成前面的、删掉后面的
 #[inline(never)]
-pub(super) fn merge_flags(ssa: &mut SsaCfg<'_>, region: RegionId) {
+pub(super) fn merge_flags(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
     for b in ssa.region(region).blocks().to_vec() {
         let mut last: Option<OpId> = None;
         for o in ssa.block(b).ops().collect::<Vec<_>>() {

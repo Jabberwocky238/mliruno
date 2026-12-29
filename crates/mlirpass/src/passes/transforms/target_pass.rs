@@ -7,8 +7,8 @@ use alloc::string::String;
 use core::marker::PhantomData;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Type};
-use mlirformat::SsaCfg;
+use mlircontext::{OpId, Ty, TypeData};
+use StaticSingleAssignment;
 
 use crate::analysis::Accesses;
 use super::machine::{copy_prop, dead_slot_stores, drop_outgoing_args, redundant_slot_loads, redundant_slot_stores};
@@ -19,10 +19,10 @@ use crate::{Pass, PassCx, PassError};
 pub(super) trait Step: 'static {
     const NAME: &str;
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, exec: &MultiThreadExecutor) -> Result<(), String>;
+    fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config, exec: &MultiThreadExecutor) -> Result<(), String>;
 }
 
-type Run = dyn Fn(PassCx<'_>, &mut SsaCfg<'_>, OpId, &MultiThreadExecutor) -> Result<(), String> + Send + Sync;
+type Run = dyn Fn(PassCx<'_>, &mut StaticSingleAssignment<'_>, OpId, &MultiThreadExecutor) -> Result<(), String> + Send + Sync;
 
 /// 步骤 `K` 用在某个目标上；目标收在闭包里，类型不带目标
 pub struct TargetPass<K> {
@@ -45,7 +45,7 @@ impl<K: Step> Pass for TargetPass<K> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         (self.run)(cx, ssa, op, exec).map_err(|e| PassError::new(K::NAME, e))
     }
 }
@@ -59,13 +59,13 @@ pub struct RegAllocStep;
 impl Step for RegAllocStep {
     const NAME: &str = "regalloc-only";
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, exec: &MultiThreadExecutor) -> Result<(), String> {
+    fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config, exec: &MultiThreadExecutor) -> Result<(), String> {
         target.allocate(cx, ssa, op, exec)
     }
 }
 
 /// 看栈槽的几步都跑完：删掉分配器记在函数上给它们用的出参区
-pub(super) fn finish(ssa: &mut SsaCfg<'_>, op: OpId) {
+pub(super) fn finish(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
     for r in bodies(ssa, op) {
         drop_outgoing_args(ssa, r);
     }
@@ -80,7 +80,7 @@ pub struct DeadSlotElimStep;
 impl Step for DeadSlotElimStep {
     const NAME: &str = "dead-slot-elim";
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
+    fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
         let isa = &target.isa();
         for region in bodies(ssa, op) {
             let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(t) == sp_class(isa));
@@ -99,12 +99,12 @@ pub struct PostRaForwardStep;
 impl Step for PostRaForwardStep {
     const NAME: &str = "post-ra-forward";
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
+    fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
         let isa = &target.isa();
         let (roles, regs) = (isa.roles(), isa.regs(true));
-        let phys = |t: &Type<'_>| isa.reg_of(t).and_then(|(c, n)| Some((c, n?)));
+        let phys = |t: Ty| isa.reg_of(t).and_then(|(c, n)| Some((c, n?)));
         for region in bodies(ssa, op) {
-            let plain = |ssa: &SsaCfg<'_>, o| roles.plain_operands(ssa, o);
+            let plain = |ssa: &StaticSingleAssignment<'_>, o| roles.plain_operands(ssa, o);
             let saved = |(c, n)| regs.is_callee(c, n);
             copy_prop(ssa, region, roles, phys, plain, regs.sp, saved);
             // 复制传播可能换掉访存的基址，之后再查；删多余的写不影响其余 op 的

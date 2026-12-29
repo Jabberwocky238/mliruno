@@ -10,7 +10,17 @@
 
 use crate::mlir;
 
-#[mlir::dialect("arm")]
+mod attrs;
+pub use attrs::{CombiningKind, TileSliceLayout, TypeSize};
+
+#[mlir::dialect(
+    "arm",
+    attrs(
+        CombiningKind,
+        TileSliceLayout,
+        TypeSize
+    )
+)]
 pub struct ArmDialect;
 
 impl ArmDialect {

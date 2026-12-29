@@ -2,11 +2,11 @@
 
 #![allow(non_camel_case_types)]
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 
-use mlircontext::{Attr, FloatKind, Context, ShapedKind, Ty, TypeData};
+use mlircontext::{FloatKind, Context, ShapedKind, Ty, TypeData};
 
-use crate::{Constraint, Printer};
+use crate::Constraint;
 use crate::shaped::Shaped;
 
 /// 类型的查询，`traits` 与 `verifys` 里的约束共用
@@ -110,24 +110,6 @@ pub struct XevmExtf;
 impl Constraint<(Ty, Ty)> for XevmExtf {
     fn check(ctx: &Context, (src, dst): (Ty, Ty)) -> Result<(), String> {
         convert(ctx, src, dst, false)
-    }
-}
-
-/// `xevm.memfence`：`scope` 是 `XeVM_MemScopeAttr`，`addrspace` 是 `XeVM_AddrSpaceAttr`
-pub struct Memfence;
-
-impl Constraint<(&Attr, &Option<Attr>)> for Memfence {
-    fn check(ctx: &Context, (&scope, &addrspace): (&Attr, &Option<Attr>)) -> Result<(), String> {
-        let case = |a: Attr| Printer::attr_text(ctx, a).rsplit('<').next().unwrap_or("").trim_end_matches('>').trim().to_string();
-        if !matches!(case(scope).as_str(), "lane" | "subgroup" | "workgroup" | "cluster" | "device" | "system") {
-            return Err(String::from("attribute 'scope' failed to satisfy constraint: Describe memory scopes"));
-        }
-        if let Some(a) = addrspace
-            && !matches!(case(a).as_str(), "private" | "global" | "constant" | "shared" | "generic")
-        {
-            return Err(String::from("attribute 'addrspace' failed to satisfy constraint: Describe address spaces"));
-        }
-        Ok(())
     }
 }
 

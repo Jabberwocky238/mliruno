@@ -9,7 +9,7 @@ pub struct ShLI {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "overflowFlags"]
-    #[attr(dialect = "arith.overflow", default = "<none>")]
-    pub overflow_flags: OverflowFlags,
+    #[attr(default = "none")]
+    pub overflow_flags: IntegerOverflowFlags,
     pub result: Ty,
 }

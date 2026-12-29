@@ -13,7 +13,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, ValueId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// 块级活跃性（上游 `Liveness`）：值在块入口 / 出口是否活着；嵌套 region 里的使用算在外层块里
 pub(crate) struct BlockLiveness {
@@ -22,7 +22,7 @@ pub(crate) struct BlockLiveness {
 }
 
 impl BlockLiveness {
-    pub(crate) fn new(ssa: &SsaCfg<'_>, root: OpId) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, root: OpId) -> Self {
         let blocks: Vec<BlockId> = ssa.op(root).preorder().flat_map(|o| ssa.op(o).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().copied()).collect::<Vec<_>>()).collect();
         let mut defs: BTreeMap<BlockId, BTreeSet<ValueId>> = BTreeMap::new();
         let mut uses: BTreeMap<BlockId, BTreeSet<ValueId>> = BTreeMap::new();
@@ -97,7 +97,7 @@ impl BlockLiveness {
     }
 
     /// `op` 在 `region` 里的祖先块
-    fn ancestor_block(ssa: &SsaCfg<'_>, op: OpId, region: Option<RegionId>) -> Option<BlockId> {
+    fn ancestor_block(ssa: &StaticSingleAssignment<'_>, op: OpId, region: Option<RegionId>) -> Option<BlockId> {
         let mut x = op;
         loop {
             let b = ssa.op(x).parent_block()?;

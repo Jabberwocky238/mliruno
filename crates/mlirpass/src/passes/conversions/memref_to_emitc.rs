@@ -11,10 +11,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Const, Dim, IntoStatic, OpId, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Sym, Ty, TypeData, ValueId};
+use mlirformat::Const;
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{emitc, memref};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::emitc_lower::{EmitcTypes, emitc_type, size_t};
 use super::{Build, Cast, Lowering};
@@ -54,7 +55,7 @@ impl MemRefToEmitC {
     }
 
     /// 转换后补 `emitc.include`（同上游 `ConvertMemRefToEmitCPass` 的收尾）
-    fn add_includes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, lower_to_cpp: bool) {
+    fn add_includes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, lower_to_cpp: bool) {
         let Some(&r) = ssa.op(op).regions().first() else { return };
         let Some(&body) = ssa.region(r).blocks().first() else { return };
         let mut have: Vec<String> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<emitc::IncludeOp>()).filter(|i| i.is_standard_include).map(|i| i.include).collect();
@@ -89,7 +90,7 @@ impl Pass for MemRefToEmitC {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)?;
         Self::add_includes(cx, ssa, op, self.lower_to_cpp);
         Ok(())
@@ -109,19 +110,19 @@ pub(super) fn add_rules(t: &mut RuleTable, types: EmitcTypes) {
 }
 
 /// 静态形状、恒等布局、没有长度为 0 的维时的各维长度（上游 `isMemRefTypeLegalForEmitC`）
-fn legal_shape(t: &Type<'_>) -> Option<Vec<i64>> {
+fn legal_shape(t: Ty) -> Option<Vec<i64>> {
     let s = t.shaped()?;
     let dims: Vec<i64> = s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<_>>()?;
     (s.extras.is_empty() && !dims.contains(&0)).then_some(dims)
 }
 
-fn elem_of(t: &Type<'_>) -> Option<Type<'static>> {
+fn elem_of(t: Ty) -> Option<Ty> {
     Some(t.shaped()?.elem.as_ref().clone().into_static())
 }
 
-fn alignment(a: &Option<Attribute<'_>>) -> Option<i64> {
+fn alignment(a: &Option<Attr>) -> Option<i64> {
     match a {
-        Some(a @ Attribute::Int { .. }) => a.as_i64(),
+        Some(a @ AttrData::Int { .. }) => a.as_i64(),
         _ => None,
     }
 }
@@ -130,35 +131,35 @@ fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
     rw.ssa().op(o).result(0)
 }
 
-fn ptr(t: &Type<'static>) -> Type<'static> {
+fn ptr(t: Ty) -> Ty {
     emitc_type("ptr", Some(format!("<{t}>")))
 }
 
-fn lvalue(t: &Type<'static>) -> Type<'static> {
+fn lvalue(t: Ty) -> Ty {
     emitc_type("lvalue", Some(format!("<{t}>")))
 }
 
-fn void_ptr() -> Type<'static> {
+fn void_ptr() -> Ty {
     ptr(&emitc_type("opaque", Some(String::from("<\"void\">"))))
 }
 
-fn is(t: &Type<'_>, name: &str) -> bool {
+fn is(t: Ty, name: &str) -> bool {
     t.extended().is_some_and(|e| e.name.strip_prefix("emitc.") == Some(name))
 }
 
-fn index_attr(n: i64) -> Attribute<'static> {
-    Attribute::of_int(n as i128, Type::Index)
+fn index_attr(n: i64) -> Attr {
+    Attribute::of_int(n as i128, Ty::INDEX)
 }
 
-fn constant(rw: &mut Rewriter<'_, '_>, attr: Attribute<'static>, result: Type<'static>, before: OpId) -> ValueId {
-    let result_ty = rw.ssa().interners().legacy_ty(&result);
+fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&result);
     let c = rw.create(&emitc::ConstantOp { value: attr, result: result_ty, ..Default::default() }, before);
     value(rw, c)
 }
 
 /// `#emitc.opaque<"">`：不初始化
-fn no_init() -> Attribute<'static> {
-    Attribute::Extended { ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("emitc.opaque"), body: Some(Str::from("<\"\">")), params: Vec::new() }), ty: None }
+fn no_init() -> Attr {
+    AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("emitc.opaque"), body: Some(Str::from("<\"\">")), params: Vec::new() }), ty: None }
 }
 
 /// 操作数换成转换后的类型
@@ -180,23 +181,23 @@ fn memref_pointer(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
 }
 
 /// 上游 `calculateMemrefTotalSizeBytes`：`sizeof(元素) * 元素个数`
-fn total_size(rw: &mut Rewriter<'_, '_>, dims: &[i64], elem: &Type<'static>, before: OpId) -> ValueId {
-    let result_ty: Vec<Ty> = (&vec![size_t()]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
-    let size = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), args: Some(Attribute::Array(vec![Attribute::Type(elem.clone())])), result: result_ty, ..Default::default() }, before);
+fn total_size(rw: &mut Rewriter<'_, '_>, dims: &[i64], elem: Ty, before: OpId) -> ValueId {
+    let result_ty: Vec<Ty> = (&vec![size_t()]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+    let size = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), args: Some(AttrData::Array(vec![AttrData::Type(elem.clone())])), result: result_ty, ..Default::default() }, before);
     let size = value(rw, size);
-    let n = constant(rw, index_attr(dims.iter().product()), Type::Index, before);
-    let result_ty = rw.ssa().interners().legacy_ty(&size_t());
+    let n = constant(rw, index_attr(dims.iter().product()), Ty::INDEX, before);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&size_t());
     let m = rw.create(&emitc::MulOp { lhs: size, rhs: n, result: result_ty, ..Default::default() }, before);
     value(rw, m)
 }
 
 /// 上游 `createPointerFromEmitcArray`：`&a[0][0]..`
-fn array_pointer(rw: &mut Rewriter<'_, '_>, a: ValueId, rank: usize, elem: &Type<'static>, before: OpId) -> ValueId {
-    let zero = constant(rw, index_attr(0), Type::Index, before);
-    let result_ty = rw.ssa().interners().legacy_ty(&lvalue(elem));
+fn array_pointer(rw: &mut Rewriter<'_, '_>, a: ValueId, rank: usize, elem: Ty, before: OpId) -> ValueId {
+    let zero = constant(rw, index_attr(0), Ty::INDEX, before);
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&lvalue(elem));
     let s = rw.create(&emitc::SubscriptOp { value: a, indices: vec![zero; rank], result: result_ty, ..Default::default() }, before);
     let s = value(rw, s);
-    let result_ty = rw.ssa().interners().legacy_ty(&ptr(elem));
+    let result_ty = rw.ssa().cfg().interners().legacy_ty(&ptr(elem));
     let p = rw.create(&emitc::AddressOfOp { reference: s, result: result_ty, ..Default::default() }, before);
     value(rw, p)
 }
@@ -204,16 +205,16 @@ fn array_pointer(rw: &mut Rewriter<'_, '_>, a: ValueId, rank: usize, elem: &Type
 /// 上游 `computeRowMajorLinearIndex`
 fn linear_index(rw: &mut Rewriter<'_, '_>, dims: &[i64], indices: &[ValueId], before: OpId) -> ValueId {
     let Some((&first, rest)) = indices.split_first() else {
-        return constant(rw, index_attr(0), Type::Index, before);
+        return constant(rw, index_attr(0), Ty::INDEX, before);
     };
     let ty = rw.ty_of(first);
     let mut lin = first;
     for (&d, &i) in dims.iter().skip(1).zip(rest) {
         let size = constant(rw, index_attr(d), ty.clone(), before);
-        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let m = rw.create(&emitc::MulOp { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, before);
         let m = value(rw, m);
-        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let a = rw.create(&emitc::AddOp { lhs: m, rhs: i, result: result_ty, ..Default::default() }, before);
         lin = value(rw, a);
     }
@@ -221,18 +222,18 @@ fn linear_index(rw: &mut Rewriter<'_, '_>, dims: &[i64], indices: &[ValueId], be
 }
 
 /// `load` / `store` 的左值：数组直接按下标取；指针按行主序线性下标取
-fn element(rw: &mut Rewriter<'_, '_>, types: EmitcTypes, mem: ValueId, indices: &[ValueId], elem: &Type<'static>, op: OpId) -> Option<ValueId> {
+fn element(rw: &mut Rewriter<'_, '_>, types: EmitcTypes, mem: ValueId, indices: &[ValueId], elem: Ty, op: OpId) -> Option<ValueId> {
     let mem_ty = rw.ty_of(mem);
     let dims = legal_shape(&mem_ty);
     let m = operand(rw, types, mem, op)?;
     let idx: Vec<ValueId> = indices.iter().map(|&i| operand(rw, types, i, op)).collect::<Option<_>>()?;
     let p = memref_pointer(rw, m);
     let s = match p {
-        None if is(rw.ty_of(m), "array") => rw.create(&emitc::SubscriptOp { value: m, indices: idx, result: rw.ssa().interners().legacy_ty(&lvalue(elem)), ..Default::default() }, op),
+        None if is(rw.ty_of(m), "array") => rw.create(&emitc::SubscriptOp { value: m, indices: idx, result: rw.ssa().cfg().interners().legacy_ty(&lvalue(elem)), ..Default::default() }, op),
         None => return None,
         Some(p) => {
             let lin = linear_index(rw, &dims?, &idx, op);
-            rw.create(&emitc::SubscriptOp { value: p, indices: vec![lin], result: rw.ssa().interners().legacy_ty(&lvalue(elem)), ..Default::default() }, op)
+            rw.create(&emitc::SubscriptOp { value: p, indices: vec![lin], result: rw.ssa().cfg().interners().legacy_ty(&lvalue(elem)), ..Default::default() }, op)
         }
     };
     Some(value(rw, s))
@@ -245,21 +246,21 @@ impl<'a> Rule<'a> for AllocaRule {
     type Root = memref::AllocaOp;
 
     fn rewrite(&self, r: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().interners().legacy_type(r.memref).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_))))) {
+        if !rw.ssa().cfg().interners().legacy_type(r.memref).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_))))) {
             return false;
         }
         if alignment(&r.alignment).unwrap_or(1) > 1 {
             return false;
         }
-        let Some(ty) = self.0.convert(rw.ssa().interners().legacy_type(r.memref)) else { return false };
-        if rw.ssa().interners().legacy_type(r.memref).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(Vec::is_empty)) {
-            let Some(elem) = elem_of(rw.ssa().interners().legacy_type(r.memref)).and_then(|e| self.0.convert(&e)) else { return false };
-            let result_ty = rw.ssa().interners().legacy_ty(&lvalue(&elem));
+        let Some(ty) = self.0.convert(rw.ssa().cfg().interners().legacy_type(r.memref)) else { return false };
+        if rw.ssa().cfg().interners().legacy_type(r.memref).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(Vec::is_empty)) {
+            let Some(elem) = elem_of(rw.ssa().cfg().interners().legacy_type(r.memref)).and_then(|e| self.0.convert(&e)) else { return false };
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&lvalue(&elem));
             let var = rw.create(&emitc::VariableOp { value: no_init(), result: result_ty, ..Default::default() }, op);
             let var = value(rw, var);
-            return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: var, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+            return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: var, result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
         }
-        Cast::replace_with(rw, op, &emitc::VariableOp { value: no_init(), result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
+        Cast::replace_with(rw, op, &emitc::VariableOp { value: no_init(), result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
     }
 }
 
@@ -270,9 +271,9 @@ impl<'a> Rule<'a> for AllocRule {
     type Root = memref::AllocOp;
 
     fn rewrite(&self, r: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(dims) = legal_shape(rw.ssa().interners().legacy_type(r.memref)) else { return false };
-        let Some(elem) = elem_of(rw.ssa().interners().legacy_type(r.memref)).and_then(|e| self.0.convert(&e)) else { return false };
-        let Some(ty) = self.0.convert(rw.ssa().interners().legacy_type(r.memref)) else { return false };
+        let Some(dims) = legal_shape(rw.ssa().cfg().interners().legacy_type(r.memref)) else { return false };
+        let Some(elem) = elem_of(rw.ssa().cfg().interners().legacy_type(r.memref)).and_then(|e| self.0.convert(&e)) else { return false };
+        let Some(ty) = self.0.convert(rw.ssa().cfg().interners().legacy_type(r.memref)) else { return false };
         let total = total_size(rw, &dims, &elem, op);
         let (callee, args) = match alignment(&r.alignment) {
             Some(a) => {
@@ -281,14 +282,14 @@ impl<'a> Rule<'a> for AllocRule {
             }
             None => ("malloc", vec![total]),
         };
-        let result_ty: Vec<Ty> = (&vec![void_ptr()]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let result_ty: Vec<Ty> = (&vec![void_ptr()]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
         let call = rw.create(&emitc::CallOpaqueOp { callee: String::from(callee), arg_operands: args, result: result_ty, ..Default::default() }, op);
         let call = value(rw, call);
-        let dest_ty = rw.ssa().interners().legacy_ty(&ptr(&elem));
+        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&ptr(&elem));
         let c = rw.create(&emitc::CastOp { source: call, dest: dest_ty, ..Default::default() }, op);
         let mut v = value(rw, c);
         if ty != ptr(&elem) {
-            let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(&ty)];
+            let h_outputs = alloc::vec![rw.ssa().cfg().interners().legacy_ty(&ty)];
             let u = rw.create(&UnrealizedConversionCast { inputs: vec![v], outputs: h_outputs, ..Default::default() }, op);
             v = value(rw, u);
         }
@@ -306,7 +307,7 @@ impl<'a> Rule<'a> for DeallocRule {
     fn rewrite(&self, r: &memref::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(m) = operand(rw, self.0, r.memref, op) else { return false };
         let Some(p) = memref_pointer(rw, m) else { return false };
-        let dest_ty = rw.ssa().interners().legacy_ty(&void_ptr());
+        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&void_ptr());
         let c = rw.create(&emitc::CastOp { source: p, dest: dest_ty, ..Default::default() }, op);
         let c = value(rw, c);
         rw.create(&emitc::CallOpaqueOp { callee: String::from("free"), arg_operands: vec![c], ..Default::default() }, op);
@@ -328,14 +329,14 @@ impl<'a> Rule<'a> for CopyRule {
         let (Some(src), Some(dst)) = (operand(rw, self.0, r.source, op), operand(rw, self.0, r.target, op)) else { return false };
         if dims.is_empty() {
             let (Some(sp), Some(dp)) = (memref_pointer(rw, src), memref_pointer(rw, dst)) else { return false };
-            let zero = constant(rw, index_attr(0), Type::Index, op);
-            let result_ty = rw.ssa().interners().legacy_ty(&lvalue(&elem));
+            let zero = constant(rw, index_attr(0), Ty::INDEX, op);
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&lvalue(&elem));
             let s = rw.create(&emitc::SubscriptOp { value: sp, indices: vec![zero], result: result_ty, ..Default::default() }, op);
             let s = value(rw, s);
-            let result_ty = rw.ssa().interners().legacy_ty(&elem);
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&elem);
             let v = rw.create(&emitc::LoadOp { operand: s, result: result_ty, ..Default::default() }, op);
             let v = value(rw, v);
-            let result_ty = rw.ssa().interners().legacy_ty(&lvalue(&elem));
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&lvalue(&elem));
             let d = rw.create(&emitc::SubscriptOp { value: dp, indices: vec![zero], result: result_ty, ..Default::default() }, op);
             let d = value(rw, d);
             rw.create(&emitc::AssignOp { var: d, value: v, ..Default::default() }, op);
@@ -372,7 +373,7 @@ impl<'a> Rule<'a> for GlobalRule {
             Some("private") => true,
             _ => return false,
         };
-        let mut init = r.initial_value.clone().filter(|a| *a != Attribute::Unit);
+        let mut init = r.initial_value.clone().filter(|a| *a != AttrData::Unit);
         if shape.is_empty() {
             let Some(elem) = self.0.convert(&s.elem) else { return false };
             ty = elem;
@@ -386,20 +387,20 @@ impl<'a> Rule<'a> for GlobalRule {
 }
 
 /// 元素属性 `a`（类型取 memref `t` 对应的张量）是 splat 时取出那个元素
-fn splat(a: Attribute<'static>, t: &Type<'_>) -> Attribute<'static> {
+fn splat(a: Attr, t: Ty) -> Attr {
     let typed = match &a {
-        Attribute::Builtin { name, body, ty: None } => {
+        AttrData::Builtin { name, body, ty: None } => {
             let Some(s) = t.shaped() else { return a };
             let mut tensor = s.clone();
             tensor.kind = mlircontext::ShapedKind::Tensor;
             tensor.extras.clear();
-            Attribute::Builtin { name: name.clone(), body: body.clone(), ty: Some(Type::Shaped(alloc::boxed::Box::new(tensor.into_static()))) }
+            AttrData::Builtin { name: name.clone(), body: body.clone(), ty: Some(TypeData::Shaped(alloc::boxed::Box::new(tensor.into_static()))) }
         }
         _ => a.clone(),
     };
     let Ok(c) = Const::try_from(&typed) else { return a };
     let Some(v) = c.splat_value() else { return a };
-    v.into_attr(t.shaped().map_or(Type::NoneType, |s| s.elem.as_ref().clone())).into_static()
+    v.into_attr(t.shaped().map_or(Ty::NONE, |s| s.elem.as_ref().clone())).into_static()
 }
 
 /// `memref.get_global` → `emitc.get_global`（秩 0 的再取地址）
@@ -409,15 +410,15 @@ impl<'a> Rule<'a> for GetGlobalRule {
     type Root = memref::GetGlobalOp;
 
     fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = self.0.convert(rw.ssa().interners().legacy_type(r.result)) else { return false };
-        if rw.ssa().interners().legacy_type(r.result).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(Vec::is_empty)) {
-            let Some(elem) = elem_of(rw.ssa().interners().legacy_type(r.result)).and_then(|e| self.0.convert(&e)) else { return false };
-            let result_ty = rw.ssa().interners().legacy_ty(&lvalue(&elem));
+        let Some(ty) = self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
+        if rw.ssa().cfg().interners().legacy_type(r.result).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(Vec::is_empty)) {
+            let Some(elem) = elem_of(rw.ssa().cfg().interners().legacy_type(r.result)).and_then(|e| self.0.convert(&e)) else { return false };
+            let result_ty = rw.ssa().cfg().interners().legacy_ty(&lvalue(&elem));
             let g = rw.create(&emitc::GetGlobalOp { name: r.name.clone(), result: result_ty, ..Default::default() }, op);
             let g = value(rw, g);
-            return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: g, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+            return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: g, result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
         }
-        Cast::replace_with(rw, op, &emitc::GetGlobalOp { name: r.name.clone(), result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
+        Cast::replace_with(rw, op, &emitc::GetGlobalOp { name: r.name.clone(), result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
     }
 }
 
@@ -428,9 +429,9 @@ impl<'a> Rule<'a> for LoadRule {
     type Root = memref::LoadOp;
 
     fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = self.0.convert(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        let Some(ty) = self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
         let Some(s) = element(rw, self.0, r.memref, &r.indices, &ty, op) else { return false };
-        Cast::replace_with(rw, op, &emitc::LoadOp { operand: s, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
+        Cast::replace_with(rw, op, &emitc::LoadOp { operand: s, result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
     }
 }
 

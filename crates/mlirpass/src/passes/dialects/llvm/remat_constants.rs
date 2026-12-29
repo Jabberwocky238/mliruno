@@ -14,9 +14,9 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 
@@ -28,16 +28,16 @@ use crate::{Pass, PassCx, PassError};
 const HOIST_LIMIT: usize = 8;
 
 /// 64 位以内的整数常量（mov / movn + 至多三条 movk；同 LLVM `MOVi64imm` 可重新物化）
-fn reg_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn reg_int(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
-    matches!(c.value, mlircontext::Attribute::Int { .. })
-        && ssa.interners().legacy_type(c.res).scalar_int_width().is_some_and(|w| w <= 64)
+    matches!(c.value, AttrData::Int { .. })
+        && ssa.cfg().interners().legacy_type(c.res).scalar_int_width().is_some_and(|w| w <= 64)
 }
 
 /// 绝对值小于 4096 的整数常量
-fn small_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn small_int(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
-    matches!(c.value, mlircontext::Attribute::Int { .. }) && c.value.as_i64().is_some_and(|v| v.unsigned_abs() < 4096)
+    matches!(c.value, AttrData::Int { .. }) && c.value.as_i64().is_some_and(|v| v.unsigned_abs() < 4096)
 }
 
 /// 便宜常量按块复制
@@ -56,9 +56,9 @@ impl Default for RematerializeConstants {
 }
 
 /// 可以随处复制的常量 op
-fn cheap(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn cheap(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
-    op.is::<llvm::ZeroOp>() || op.is::<llvm::AddressOfOp>() || op.get::<llvm::ConstantOp>().is_some_and(|c| matches!(c.value, mlircontext::Attribute::Int { .. } | mlircontext::Attribute::Float { .. } | mlircontext::Attribute::Bool(_))) || pool_load(ssa, o)
+    op.is::<llvm::ZeroOp>() || op.is::<llvm::AddressOfOp>() || op.get::<llvm::ConstantOp>().is_some_and(|c| matches!(c.value, AttrData::Int { .. } | AttrData::Float { .. } | AttrData::Bool(_))) || pool_load(ssa, o)
 }
 
 /// `llvm.switch` 带常量实参的边拆开：新块里只有一条 `llvm.br ^去向(实参..)`，switch 改去新块、不带实参；去向与实参都相同的边
@@ -67,7 +67,7 @@ fn cheap(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 常量原来算在 switch 所在的块：各路的常量在分支之前全部物化，活过整棵比较树。gimli 的 `DwAt::static_string`
 /// （281 路，各传一个串的地址和长度）入口先做 281 对 adrp / add，寄存器占满后 switch 的值溢出到栈上、每次比较前读回
 /// （14136 字节；LLVM 4768）。拆开后常量由下面的按块复制落到新块里，只在走到这一路时物化
-fn split_switch_edges<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, r: RegionId) {
+fn split_switch_edges<'a>(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, r: RegionId) {
     let switches: Vec<OpId> = ssa.region(r).blocks().iter().filter_map(|&b| ssa.block(b).last_op()).filter(|&o| ssa.op(o).is::<llvm::SwitchOp>()).collect();
     for sw in switches {
         let Some(mut s) = ssa.op(sw).get::<llvm::SwitchOp>() else { continue };
@@ -83,7 +83,7 @@ fn split_switch_edges<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, r: RegionId) {
             edges.push((d, head.to_vec()));
             rest = tail;
         }
-        let constant = |ssa: &SsaCfg<'_>, v: ValueId| ssa.value(v).defining_op().is_some_and(|o| cheap(ssa, o));
+        let constant = |ssa: &StaticSingleAssignment<'_>, v: ValueId| ssa.value(v).defining_op().is_some_and(|o| cheap(ssa, o));
         if !edges.iter().any(|(_, ops)| ops.iter().any(|&v| constant(ssa, v))) {
             continue;
         }
@@ -118,18 +118,18 @@ fn split_switch_edges<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, r: RegionId) {
 /// 读浮点常量池（`llvm-float-const-pool` 的 `load (gep @__fp_pool.*[常量])`）：池是只读常量，读可以随处复制
 /// （同 LLVM 把常量池的读当可重新物化）。池在中端开头建，GVN / LICM 把各块的读合并、提到入口，
 /// libm 的 rem_pio2 一进函数就读出全部 15 个常量；这里按块复制回用到它的块（基址的 adrp 仍留在原处）
-fn pool_load(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn pool_load(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let Some(addr) = llvm::LoadOp::addr_of(ssa, o) else { return false };
     if crate::analysis::ordered(ssa, o) != Some(false) {
         return false;
     }
     let Some(g) = ssa.value(addr).defining::<llvm::GEPOp>().filter(|g| g.dynamic_indices.is_empty()) else { return false };
     let Some(a) = ssa.value(g.base).defining::<llvm::AddressOfOp>() else { return false };
-    matches!(&a.global_name, mlircontext::Attribute::SymbolRef(p) if p.len() == 1 && p[0].starts_with("__fp_pool."))
+    matches!(&a.global_name, AttrData::SymbolRef(p) if p.len() == 1 && p[0].starts_with("__fp_pool."))
 }
 
 /// `users` 里在块 `blk` 中（直接在块里，不看嵌套 region）的、最靠前的那个
-fn first_use_in(ssa: &SsaCfg<'_>, blk: mlircontext::BlockId, users: impl Iterator<Item = OpId>) -> Option<OpId> {
+fn first_use_in(ssa: &StaticSingleAssignment<'_>, blk: mlircontext::BlockId, users: impl Iterator<Item = OpId>) -> Option<OpId> {
     let mut best: Option<OpId> = None;
     for o in users {
         if ssa.op(o).parent_block() != Some(blk) {
@@ -152,7 +152,7 @@ impl Pass for RematerializeConstants {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -190,7 +190,7 @@ impl Pass for RematerializeConstants {
                     .filter(|&o| cheap(ssa, o) && ssa.op(o).operands().is_empty())
                     .collect();
                 for c in in_loop {
-                    ssa.op_mut(c).move_to(mlirformat::At::Start(entry));
+                    ssa.op_mut(c).move_to(mlircontext::At::Start(entry));
                 }
             }
             let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(ssa, o)).collect();
@@ -237,7 +237,7 @@ impl Pass for RematerializeConstants {
                 }
                 // 保持 by_block 原来的次序（开关关着时产物逐字节不变）
                 let mut groups: Vec<(usize, Vec<(OpId, usize)>)> = by_block.into_iter().collect();
-                let dear = ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(k.value, mlircontext::Attribute::Int { .. })) && !stay_in;
+                let dear = ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(k.value, AttrData::Int { .. })) && !stay_in;
                 if dear && groups.len() >= 2 {
                     // 各用处块（与 home 里剩下的用处）的最近公共支配者
                     let left_home = ssa.value(res).uses().len() > groups.iter().map(|g| g.1.len()).sum::<usize>();

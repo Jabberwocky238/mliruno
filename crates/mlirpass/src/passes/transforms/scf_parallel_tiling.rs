@@ -15,9 +15,10 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -53,7 +54,7 @@ impl ScfParallelLoopTiling {
 }
 
 /// 上游 `getInnermostParallelLoops`：返回 `op` 之下有没有 `scf.parallel`
-fn innermost(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<OpId>) -> bool {
+fn innermost(ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut Vec<OpId>) -> bool {
     let mut any = false;
     for &r in ssa.op(op).regions() {
         for &b in ssa.region(r).blocks() {
@@ -77,7 +78,7 @@ impl Pass for ScfParallelLoopTiling {
         "scf-parallel-loop-tiling"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.tile_sizes.contains(&0) {
             return Err(PassError::new(self.name(), "tile size cannot be 0"));
         }
@@ -94,7 +95,7 @@ impl Pass for ScfParallelLoopTiling {
     }
 }
 
-fn value<'a, T: mlircontext::Op<'a>>(rw: &mut Rewriter<'_, 'a>, t: &T, at: At) -> ValueId {
+fn value<'a, T: mlircontext::Op>(rw: &mut Rewriter<'_, 'a>, t: &T, at: At) -> ValueId {
     let o = rw.create_at(t, at);
     rw.ssa().op(o).results()[0]
 }
@@ -165,7 +166,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
         let ivs: Vec<ValueId> = (0..n).map(|_| rw.add_arg(b, mlircontext::Ty::INDEX)).collect();
         let term = rw.create_at(&scf::ReduceOp::default(), At::End(b));
         let at = At::Before(term);
-        let mut inbound = value(rw, &arith::Constant { value: Attribute::Bool(true), result: Ty::I1, ..Default::default() }, at);
+        let mut inbound = value(rw, &arith::Constant { value: AttrData::Bool(true), result: Ty::I1, ..Default::default() }, at);
         for i in 0..n {
             let m = value(rw, &arith::MulI { lhs: ivs[i], rhs: x.step[i], result: Ty::INDEX, ..Default::default() }, at);
             let idx = value(rw, &arith::AddI { lhs: m, rhs: outer_ivs[i], result: Ty::INDEX, ..Default::default() }, at);

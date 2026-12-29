@@ -11,9 +11,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, OpId, ShapedKind, Type};
+use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData};
+use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap};
 use mlirformat::dialects::func;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -39,14 +40,14 @@ impl Pass for NormalizeMemRefs {
         "normalize-memrefs"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         // 被调用到的函数名
         let used: Vec<String> = all
             .iter()
             .filter_map(|&o| ssa.op(o).get::<func::Call>())
             .filter_map(|c| match c.callee {
-                Attribute::SymbolRef(p) => p.first().map(|s| String::from(&**s)),
+                AttrData::SymbolRef(p) => p.first().map(|s| String::from(&**s)),
                 _ => None,
             })
             .collect();
@@ -58,7 +59,7 @@ impl Pass for NormalizeMemRefs {
             if !external || used.contains(&x.sym_name) {
                 continue;
             }
-            let Type::Function(sig) = &x.function_type else { continue };
+            let TypeData::Function(sig) = &x.function_type else { continue };
             let mut sig = (**sig).clone();
             let mut changed = false;
             for t in sig.inputs.iter_mut().chain(sig.results.iter_mut()) {
@@ -68,7 +69,7 @@ impl Pass for NormalizeMemRefs {
                 }
             }
             if changed {
-                x.function_type = Type::Function(alloc::boxed::Box::new(sig));
+                x.function_type = TypeData::Function(alloc::boxed::Box::new(sig));
                 rw.update(f, &x);
             }
         }
@@ -77,8 +78,8 @@ impl Pass for NormalizeMemRefs {
 }
 
 /// 规范化后的类型；不用改或改不了为 `None`
-fn normalize(t: &Type<'_>) -> Option<Type<'static>> {
-    let Type::Shaped(s) = t else { return None };
+fn normalize(t: Ty) -> Option<Ty> {
+    let TypeData::Shaped(s) = t else { return None };
     if s.kind != ShapedKind::MemRef {
         return None;
     }
@@ -101,7 +102,7 @@ fn normalize(t: &Type<'_>) -> Option<Type<'static>> {
         new_shape.push(hi + 1);
     }
     let mut n = Type::tensor(&new_shape, (*s.elem).clone().owned());
-    if let Type::Shaped(ns) = &mut n {
+    if let TypeData::Shaped(ns) = &mut n {
         ns.kind = ShapedKind::MemRef;
         ns.extras = s.memory_space().map(Attribute::owned).into_iter().collect();
     }

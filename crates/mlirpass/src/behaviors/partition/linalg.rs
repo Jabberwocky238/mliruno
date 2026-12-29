@@ -12,10 +12,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, Dim, Extended, IntoStatic, Op, OpId, RegionId, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, TypeData, Op, OpId, RegionId, Sym, Ty, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApInt, Const};
 use mlirformat::dialects::linalg::{NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, linalg, scf, shard, tensor};
-use mlirformat::{SsaCfg, Typed};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::Typed;
 
 use super::{trivially_shardable, Handler, IteratorType, Partition, PartitionTable, Partitioner, Sharding};
 use crate::behaviors::Combiner;
@@ -27,7 +29,7 @@ pub(super) fn register(t: &mut PartitionTable) {
 }
 
 impl NamedOps for PartitionTable {
-    fn named<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) {
+    fn named<T: Op + NamedStructured + 'static>(&mut self) {
         self.table.push(Typed::<T>::name(), Box::new(Named::<T>(PhantomData)));
     }
 }
@@ -35,7 +37,7 @@ impl NamedOps for PartitionTable {
 /// 命名 op 的表项：经 `NamedStructured` 取结构化部件（上游 `StructuredOpShardingInterface<Op>`）
 struct Named<T>(PhantomData<fn() -> T>);
 
-impl<T: for<'a> Op<'a> + NamedStructured> Handler for Named<T> {
+impl<T: Op + NamedStructured> Handler for Named<T> {
     fn partition(&self, p: &mut Partitioner<'_, '_>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
         let t = p.ssa().op(op).get::<T>()?;
         let v = View::named(p.ssa(), t.parts(p.ssa()));
@@ -53,13 +55,13 @@ struct View {
     region: RegionId,
 }
 
-fn rank_of(ssa: &SsaCfg<'_>, v: ValueId) -> u32 {
+fn rank_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> u32 {
     ssa.value(v).ty().shape().map_or(0, |d| u32::try_from(d.len()).unwrap_or(0))
 }
 
 impl View {
     /// 命名 op：没有 maps 的逐元素 op 按秩取恒等（标量、0 维取空）；输出的 map 用到的维为并行轴，其余为归约轴（同 OpDSL）
-    fn named(ssa: &SsaCfg<'_>, p: NamedParts<'_>) -> Self {
+    fn named(ssa: &StaticSingleAssignment<'_>, p: NamedParts<'_>) -> Self {
         let maps = p.maps.clone().unwrap_or_else(|| {
             let n = p.outputs.first().map_or(0, |&o| rank_of(ssa, o));
             p.inputs.iter().chain(p.outputs).map(|&v| if rank_of(ssa, v) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
@@ -73,7 +75,7 @@ impl View {
     fn generic(g: &linalg::Generic) -> Self {
         let maps = NamedParts::maps_of(&g.indexing_maps).unwrap_or_default();
         let iterators = match &g.iterator_types {
-            Attribute::Array(xs) => xs
+            AttrData::Array(xs) => xs
                 .iter()
                 .map(|x| if x.case_of("linalg.iterator_type") == Some("reduction") { IteratorType::Reduction } else { IteratorType::Parallel })
                 .collect(),
@@ -84,12 +86,12 @@ impl View {
 }
 
 impl<'a> Partition<'a> for linalg::Generic {
-    fn loop_iterators(&self, _: &SsaCfg<'a>, _: OpId) -> Vec<IteratorType> {
+    fn loop_iterators(&self, _: &StaticSingleAssignment<'_>, _: OpId) -> Vec<IteratorType> {
         View::generic(self).iterators
     }
 
     /// 上游：操作数的 maps 再接上各 init 的 map（作为结果的 map）
-    fn indexing_maps(&self, _: &SsaCfg<'a>, _: OpId) -> Vec<AffineMap> {
+    fn indexing_maps(&self, _: &StaticSingleAssignment<'_>, _: OpId) -> Vec<AffineMap> {
         let v = View::generic(self);
         let mut maps = v.maps.clone();
         maps.extend_from_slice(&v.maps[v.inputs.min(v.maps.len())..]);
@@ -123,7 +125,7 @@ fn loop_axes(v: &View, operand_shardings: &[Sharding], result_shardings: &[Shard
 }
 
 /// 归约的合并 op（上游 `matchReduction` 只有一个合并 op 时）：`linalg.yield` 的第 0 个值由它算出，且它直接用输出块参数
-fn combiner(ssa: &SsaCfg<'_>, v: &View) -> Option<OpId> {
+fn combiner(ssa: &StaticSingleAssignment<'_>, v: &View) -> Option<OpId> {
     let &b = ssa.region(v.region).blocks().first()?;
     let out = *ssa.block(b).args().get(v.inputs)?;
     let y = ssa.block(b).last_op()?;
@@ -133,7 +135,7 @@ fn combiner(ssa: &SsaCfg<'_>, v: &View) -> Option<OpId> {
 }
 
 fn index_const(p: &mut Partitioner<'_, '_>, x: i64) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(x)), Type::Index));
+    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(x)), Ty::INDEX));
     let c = p.create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() });
     p.ssa().op(c).result(0)
 }
@@ -155,7 +157,7 @@ fn partition(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: &[ValueI
 fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: &[ValueId], os: &[Sharding], rs: &[Sharding], reduction_axes: &[i64]) -> Result<Vec<ValueId>, String> {
     let [_] = v.outputs[..] else { return Err(String::from("Multiple initial values not supported.")) };
     let grid = os.iter().chain(rs).find_map(|s| s.grid().map(String::from)).ok_or_else(|| String::from("a sharding with a grid is required"))?;
-    let symbol = Attribute::SymbolRef(vec![Str::from(grid.clone())]);
+    let symbol = AttrData::SymbolRef(vec![Str::from(grid.clone())]);
     let axes_attr = Attribute::dense_array(16, reduction_axes);
     let n = reduction_axes.len();
     // 归约组里的线性进程号（上游 createProcessLinearIndex：本进程在这些网格轴上的下标按网格形状线性化）
@@ -181,7 +183,7 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let c = combiner(p.ssa(), v).ok_or_else(|| String::from("expected a single combiner op in the reduction"))?;
     let comb = p.combiner(c);
     let value = comb.and_then(|k| k.identity_attr(&elem)).ok_or_else(|| format!("no neutral element for {}", p.ssa().op(c).name()))?;
-    let results_ty: Vec<Ty> = vec![p.ssa().interners().legacy_ty(&init_ty.clone().into_static())];
+    let results_ty: Vec<Ty> = vec![p.ssa().cfg().interners().legacy_ty(&init_ty.clone().into_static())];
     let if_op = p.create(&scf::If { condition: lead, results: results_ty, ..Default::default() });
     let (then_r, else_r) = (p.ssa().op(if_op).region(0), p.ssa().op(if_op).region(1));
     let tb = p.new_block(then_r);
@@ -192,7 +194,7 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     for (i, &d) in dims.iter().enumerate() {
         if d == Dim::DYNAMIC {
             let idx = {
-                let value = Attribute::from(Const::int(ApInt::new(64, i as i128), Type::Index));
+                let value = Attribute::from(Const::int(ApInt::new(64, i as i128), Ty::INDEX));
                 let k = p.create_in(eb, &arith::Constant { value, result: Ty::INDEX, ..Default::default() });
                 p.ssa().op(k).result(0)
             };
@@ -200,13 +202,13 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
             dynamic.push(p.ssa().op(dop).result(0));
         }
     }
-    let result_ty = p.ssa().interners().legacy_ty(&init_ty.clone());
+    let result_ty = p.ssa().cfg().interners().legacy_ty(&init_ty.clone());
     let empty = p.create_in(eb, &tensor::EmptyOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() });
     let empty = p.ssa().op(empty).result(0);
-    let h_result = p.ssa().interners().legacy_ty(&elem.clone());
+    let h_result = p.ssa().cfg().interners().legacy_ty(&elem.clone());
     let k = p.create_in(eb, &arith::Constant { value, result: h_result, ..Default::default() });
     let k = p.ssa().op(k).result(0);
-    let fill = p.create_in(eb, &linalg::Fill { inputs: vec![k], outputs: vec![empty], result_tensors: vec![p.ssa().interners().legacy_ty(&init_ty.clone().into_static())], ..Default::default() });
+    let fill = p.create_in(eb, &linalg::Fill { inputs: vec![k], outputs: vec![empty], result_tensors: vec![p.ssa().cfg().interners().legacy_ty(&init_ty.clone().into_static())], ..Default::default() });
     let fill = p.ssa().op(fill).result(0);
     p.create_in(eb, &scf::YieldOp { results: vec![fill], ..Default::default() });
     let new_init = p.ssa().op(if_op).result(0);
@@ -217,10 +219,10 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     p.map_value(orig_init, part_init);
     // 各结果沿归约网格轴 all_reduce
     let kind = comb.map_or("generic", Combiner::shard_kind);
-    let reduction = (kind != "sum").then(|| Attribute::Extended { ext: Box::new(Extended { name: Str::from("shard"), body: Some(Str::from(format!("<partial {kind}>"))), params: Vec::new() }), ty: None });
+    let reduction = (kind != "sum").then(|| AttrData::Extended { ext: Box::new(Extended { name: Str::from("shard"), body: Some(Str::from(format!("<partial {kind}>"))), params: Vec::new() }), ty: None });
     let mut out = Vec::with_capacity(results.len());
     for r in results {
-        let ty = p.ssa().value(r).ty_id();
+        let ty = p.ssa().value(r).ty();
         let ar = p.create(&shard::AllReduceOp { grid: symbol.clone(), grid_axes: Some(axes_attr.clone()), input: r, reduction: reduction.clone(), result: ty, ..Default::default() });
         out.push(p.ssa().op(ar).result(0));
     }

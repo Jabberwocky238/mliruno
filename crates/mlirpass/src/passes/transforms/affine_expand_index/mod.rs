@@ -22,7 +22,7 @@ use linearize::LowerLinearize;
 use unroll::VectorUnroll;
 
 use mlircontext::OpId;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::{Canonicalize, LoopInvariantCodeMotion};
 use crate::{Pass, PassCx, PassError, RuleTable};
@@ -64,7 +64,7 @@ impl Pass for AffineExpandIndexOps {
         if self.as_affine { "affine-expand-index-ops-as-affine" } else { "affine-expand-index-ops" }
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

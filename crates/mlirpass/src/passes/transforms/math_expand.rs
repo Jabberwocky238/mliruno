@@ -11,10 +11,11 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, FloatKind, IntoStatic, OpId, Scalar, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ApFloat, ApInt, Const, Scalar};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{math, tensor};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -96,7 +97,7 @@ impl Pass for MathExpandOps {
         "math-expand-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }
@@ -104,12 +105,12 @@ impl Pass for MathExpandOps {
 // ---------------------------------------------------------------- 辅助
 
 /// 无秩的张量（`tensor<*xf32>`）：`tensor.splat` 要有秩，不展开
-fn unranked(ty: &Type<'_>) -> bool {
+fn unranked(ty: Ty) -> bool {
     ty.shaped().is_some_and(|s| s.shape.is_none())
 }
 
 /// 动态形状（要靠 `tensor.dim` 铺常量）
-fn dynamic(ty: &Type<'_>) -> bool {
+fn dynamic(ty: Ty) -> bool {
     ty.shape().is_some_and(|s| s.iter().any(|d| matches!(d, Dim::Dynamic)))
 }
 
@@ -146,11 +147,11 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         Self { rw, at }
     }
 
-    fn ty(&self, v: ValueId) -> Type<'static> {
+    fn ty(&self, v: ValueId) -> Ty {
         self.rw.ssa().value(v).ty().clone().into_static()
     }
 
-    fn v<T: mlircontext::Op<'a>>(&mut self, t: &T) -> ValueId {
+    fn v<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         self.rw.create_value(t, self.at)
     }
 
@@ -160,154 +161,154 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     /// 类型为 `ty` 的常量 `s`：标量、静态形状的 splat，或动态形状时标量常量 + `tensor.dim`（取 `shape_ref`）+ `tensor.splat`
-    fn splat(&mut self, ty: &Type<'static>, s: Scalar, shape_ref: Option<ValueId>) -> ValueId {
+    fn splat(&mut self, ty: Ty, s: Scalar, shape_ref: Option<ValueId>) -> ValueId {
         let elem = ty.element_type().clone();
         if ty.shaped().is_none() {
-            return self.v(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: self.rw.ssa().interners().legacy_ty(&elem), ..Default::default() });
+            return self.v(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: self.rw.ssa().cfg().interners().legacy_ty(&elem), ..Default::default() });
         }
         if !dynamic(ty) {
-            return self.v(&arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+            return self.v(&arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
         }
-        let scalar = self.v(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: self.rw.ssa().interners().legacy_ty(&elem), ..Default::default() });
+        let scalar = self.v(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: self.rw.ssa().cfg().interners().legacy_ty(&elem), ..Default::default() });
         let source = shape_ref.expect("动态形状的常量要有形状来源");
         let mut sizes = Vec::new();
         for (i, d) in ty.shape().unwrap_or(&[]).iter().enumerate() {
             if matches!(d, Dim::Dynamic) {
-                let index = self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(64, i as i128), Type::Index)), result: Ty::INDEX, ..Default::default() });
+                let index = self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(64, i as i128), Ty::INDEX)), result: Ty::INDEX, ..Default::default() });
                 sizes.push(self.v(&tensor::DimOp { source, index, result: Ty::INDEX, ..Default::default() }));
             }
         }
-        self.v(&tensor::SplatOp { input: scalar, dynamic_sizes: sizes, aggregate: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
+        self.v(&tensor::SplatOp { input: scalar, dynamic_sizes: sizes, aggregate: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
     }
 
-    fn fconst(&mut self, ty: &Type<'static>, x: f64, shape_ref: Option<ValueId>) -> ValueId {
+    fn fconst(&mut self, ty: Ty, x: f64, shape_ref: Option<ValueId>) -> ValueId {
         let k = ty.elem_float_kind().expect("浮点类型");
         self.fconst_ap(ty, ApFloat::from_f64(k, x).expect("支持的浮点格式"), shape_ref)
     }
 
-    fn fconst_ap(&mut self, ty: &Type<'static>, x: ApFloat, shape_ref: Option<ValueId>) -> ValueId {
+    fn fconst_ap(&mut self, ty: Ty, x: ApFloat, shape_ref: Option<ValueId>) -> ValueId {
         self.splat(ty, Scalar::Float(x), shape_ref)
     }
 
-    fn iconst(&mut self, ty: &Type<'static>, x: i64, shape_ref: Option<ValueId>) -> ValueId {
+    fn iconst(&mut self, ty: Ty, x: i64, shape_ref: Option<ValueId>) -> ValueId {
         let w = ty.bit_width().expect("整数类型");
         self.splat(ty, Scalar::Int(ApInt::new(w, i128::from(x))), shape_ref)
     }
 
-    fn i1(&self, v: ValueId) -> Type<'static> {
-        self.ty(v).with_element(Type::I1)
+    fn i1(&self, v: ValueId) -> Ty {
+        self.ty(v).with_element(Ty::I1)
     }
 
     fn addf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AddF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::AddF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn subf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::SubF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::SubF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn mulf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MulF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::MulF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn divf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::DivF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::DivF { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn negf(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&arith::NegF { operand, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::NegF { operand, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn exp(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::ExpOp { operand, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::ExpOp { operand, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn log(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::LogOp { operand, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::LogOp { operand, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn sqrt(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::SqrtOp { operand, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::SqrtOp { operand, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn copysign(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::CopySignOp { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&math::CopySignOp { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn cmpf(&mut self, predicate: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.i1(lhs);
-        self.v(&arith::CmpF { predicate, lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::CmpF { predicate, lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.i1(lhs);
-        self.v(&arith::CmpI { predicate, lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::CmpI { predicate, lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        self.v(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn andi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AndI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::AndI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn ori(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::OrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::OrI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::AddI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::SubI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::SubI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::ShLI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::ShLI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn shrui(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::ShRUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::ShRUI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn maxsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MaxSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::MaxSI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn minsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MinSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+        self.v(&arith::MinSI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() })
     }
 
-    fn bitcast(&mut self, input: ValueId, out: Type<'static>) -> ValueId {
-        self.v(&arith::Bitcast { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() })
+    fn bitcast(&mut self, input: ValueId, out: Ty) -> ValueId {
+        self.v(&arith::Bitcast { input, out: self.rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() })
     }
 
     /// `copysign(sitofp(fptosi(x)), x)`：向零取整（-0 的符号补回来）
     fn truncated(&mut self, x: ValueId) -> ValueId {
         let ty = self.ty(x);
-        let i64t = ty.with_element(Type::int(64));
-        let fixed = self.v(&arith::FPToSI { input: x, out: self.rw.ssa().interners().legacy_ty(&i64t), ..Default::default() });
-        let fp = self.v(&arith::SIToFP { input: fixed, out: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+        let i64t = ty.with_element(Ty::I64);
+        let fixed = self.v(&arith::FPToSI { input: x, out: self.rw.ssa().cfg().interners().legacy_ty(&i64t), ..Default::default() });
+        let fp = self.v(&arith::SIToFP { input: fixed, out: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
         self.copysign(fp, x)
     }
 }
@@ -382,7 +383,7 @@ impl<'a> Rule<'a> for Tanh {
         let one = e.fconst(&ty, 1.0, Some(x));
         let neg_two = e.fconst(&ty, -2.0, Some(x));
         let is_negative = e.cmpf(CmpFPredicate::olt, x, zero);
-        let is_negative_f = e.v(&arith::UIToFP { input: is_negative, out: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+        let is_negative_f = e.v(&arith::UIToFP { input: is_negative, out: e.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
         let t = e.mulf(is_negative_f, neg_two);
         let sign = e.addf(t, one);
         let positive = e.mulf(sign, x);
@@ -406,8 +407,8 @@ impl<'a> Rule<'a> for Tan {
         let x = r.operand;
         let mut e = Emit::new(rw, op);
         let ty = e.ty(x);
-        let sin = e.v(&math::SinOp { operand: x, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
-        let cos = e.v(&math::CosOp { operand: x, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+        let sin = e.v(&math::SinOp { operand: x, result: e.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
+        let cos = e.v(&math::CosOp { operand: x, result: e.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
         let div = e.divf(sin, cos);
         e.done(div)
     }
@@ -421,7 +422,7 @@ fn inverse_hyperbolic(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, c: f64) -
         return false;
     }
     let k = e.fconst(&ty, c, Some(x));
-    let fma = e.v(&math::FmaOp { a: x, b: x, c: k, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+    let fma = e.v(&math::FmaOp { a: x, b: x, c: k, result: e.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
     let sqrt = e.sqrt(fma);
     let add = e.addf(x, sqrt);
     let res = e.log(add);
@@ -480,10 +481,10 @@ impl<'a> Rule<'a> for Fma {
     type Root = math::FmaOp;
 
     fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let result = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let mut e = Emit::new(rw, op);
-        let mult = e.v(&arith::MulF { lhs: r.a, rhs: r.b, result: e.rw.ssa().interners().legacy_ty(&result), ..Default::default() });
-        let add = e.v(&arith::AddF { lhs: mult, rhs: r.c, result: e.rw.ssa().interners().legacy_ty(&result), ..Default::default() });
+        let mult = e.v(&arith::MulF { lhs: r.a, rhs: r.b, result: e.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() });
+        let add = e.v(&arith::AddF { lhs: mult, rhs: r.c, result: e.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() });
         e.done(add)
     }
 }
@@ -537,8 +538,8 @@ impl<'a> Rule<'a> for FPowI {
         let mut e = Emit::new(rw, op);
         let ty = e.ty(base);
         let Some(n) = n else {
-            let fp = e.v(&arith::SIToFP { input: power, out: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
-            let res = e.v(&math::PowFOp { lhs: base, rhs: fp, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+            let fp = e.v(&arith::SIToFP { input: power, out: e.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
+            let res = e.v(&math::PowFOp { lhs: base, rhs: fp, result: e.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
             return e.done(res);
         };
         if dynamic(&ty) {
@@ -610,7 +611,7 @@ impl<'a> Rule<'a> for PowF {
                 return e.done(sqrt);
             }
             if v == -0.5 {
-                let rsqrt = e.v(&math::RsqrtOp { operand: a, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+                let rsqrt = e.v(&math::RsqrtOp { operand: a, result: e.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
                 return e.done(rsqrt);
             }
             if v == 2.0 {
@@ -669,7 +670,7 @@ impl<'a> Rule<'a> for Round {
         if unranked(&ty) || ty.elem_float_kind() != Some(FloatKind::F32) {
             return false;
         }
-        let i32t = ty.with_element(Type::int(32));
+        let i32t = ty.with_element(Ty::I32);
         let half = e.fconst(&ty, 0.5, Some(x));
         let c23 = e.iconst(&i32t, 23, Some(x));
         let c127 = e.iconst(&i32t, 127, Some(x));
@@ -700,7 +701,7 @@ impl<'a> Rule<'a> for Ctlz {
         if unranked(&ty) {
             return false;
         }
-        let Type::Integer { width, .. } = *ty.element_type() else { return false };
+        let TypeData::Integer { width, .. } = *ty.element_type() else { return false };
         if width > 64 {
             return false;
         }
@@ -758,7 +759,7 @@ impl<'a> Rule<'a> for RoundEven {
         let exp_mask = e.iconst(&ity, ((1u64 << exp_width) - 1) as i64, Some(x));
 
         let bits = e.bitcast(x, ity.clone());
-        let round = e.v(&math::RoundOp { operand: x, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+        let round = e.v(&math::RoundOp { operand: x, result: e.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() });
         let round_bits = e.bitcast(round, ity);
 
         let s = e.shrui(bits, c23);
@@ -832,9 +833,9 @@ impl<'a> Rule<'a> for ClampF {
 
     fn rewrite(&self, r: &math::ClampFOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, op);
-        let result = e.rw.ssa().interners().legacy_type(r.result).clone();
-        let min = e.v(&arith::MinimumF { lhs: r.operand, rhs: r.max, fastmath: r.fastmath.clone(), result: e.rw.ssa().interners().legacy_ty(&result), ..Default::default() });
-        let max = e.v(&arith::MaximumF { lhs: min, rhs: r.min, fastmath: r.fastmath.clone(), result: e.rw.ssa().interners().legacy_ty(&result), ..Default::default() });
+        let result = e.rw.ssa().cfg().interners().legacy_type(r.result).clone();
+        let min = e.v(&arith::MinimumF { lhs: r.operand, rhs: r.max, fastmath: r.fastmath.clone(), result: e.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() });
+        let max = e.v(&arith::MaximumF { lhs: min, rhs: r.min, fastmath: r.fastmath.clone(), result: e.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() });
         e.done(max)
     }
 }

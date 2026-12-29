@@ -15,7 +15,7 @@ pub struct ApplyScaleOp {
 
 impl<'a> IRParse<'a> for ApplyScaleOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        enum_form::parse(ssa, p, "tosa.apply_scale", "rounding_mode")
+        enum_form::parse::<Self, RoundingMode>(ssa, p, "tosa.apply_scale", "rounding_mode")
     }
 }
 

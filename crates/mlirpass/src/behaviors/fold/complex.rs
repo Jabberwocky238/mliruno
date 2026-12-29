@@ -1,7 +1,7 @@
 //! complex 方言的折叠与常量物化（MLIR `ComplexOps.cpp`）：`complex.constant` 的值是 `[实部, 虚部]` 两个元素的数组。
 
-use mlircontext::{Attribute, FloatKind, IntoStatic, OpId, Ty, Type, ValueId};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId};
+use StaticSingleAssignment;
 use mlirformat::dialects::complex;
 
 use alloc::vec;
@@ -14,61 +14,61 @@ fn value(v: ValueId) -> Option<Vec<Folded>> {
 }
 
 /// `v` 由 op `T` 定义时取出它
-fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
+fn def<'a, T: Fold<'a>>(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<T> {
     ssa.op(ssa.value(v).defining_op()?).get::<T>()
 }
 
 /// 复数常量 `[实部, 虚部]` 的两个属性
-fn parts<'c, 'x>(a: Option<&'c Attribute<'x>>) -> Option<&'c [Attribute<'x>]> {
+fn parts<'c, 'x>(a: Option<Attr>) -> Option<&'c [Attr]> {
     match a? {
-        Attribute::Array(xs) if xs.len() == 2 => Some(xs),
+        AttrData::Array(xs) if xs.len() == 2 => Some(xs),
         _ => None}
 }
 
 /// 复数一部分的类型：不带类型的浮点字面量是 f64
-fn part_type(a: &Attribute<'_>) -> Option<Type<'static>> {
+fn part_type(a: Attr) -> Option<Ty> {
     match a {
-        Attribute::Float { ty: None, .. } => Some(Type::Float(FloatKind::F64)),
+        AttrData::Float { ty: None, .. } => Some(Ty::F64),
         a => a.own_type().map(IntoStatic::into_static)}
 }
 
 /// 浮点常量的值（只用来判 0 / 1 / NaN）：按部件类型读；f80 / f128 经宽浮点读近似值
-fn float(a: &Attribute<'_>) -> Option<f64> {
-    if !matches!(a, Attribute::Float { .. } | Attribute::Int { .. }) {
+fn float(a: Attr) -> Option<f64> {
+    if !matches!(a, AttrData::Float { .. } | AttrData::Int { .. }) {
         return None;
     }
     if let Some(f) = a.float_at(&part_type(a)?) {
         return Some(f.to_f64());
     }
-    match mlircontext::Const::try_from(a).ok()?.values.first()? {
-        mlircontext::Scalar::Wide(w) => Some(w.value),
+    match mlirformat::Const::try_from(a).ok()?.values.first()? {
+        mlirformat::Scalar::Wide(w) => Some(w.value),
         _ => None,
     }
 }
 
 /// 复数常量的 (实部, 虚部)
-fn floats(a: Option<&Attribute<'_>>) -> Option<(f64, f64)> {
+fn floats(a: Option<Attr>) -> Option<(f64, f64)> {
     let xs = parts(a)?;
     Some((float(&xs[0])?, float(&xs[1])?))
 }
 
 /// `v` 由 `complex.constant` 定义时的 (实部, 虚部)
-fn constant_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(f64, f64)> {
+fn constant_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(f64, f64)> {
     floats(Some(&def::<complex::ConstantOp>(ssa, v)?.value))
 }
 
 impl<'a> Fold<'a> for complex::ConstantOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         Some(vec![Folded::Attr(self.value.clone())])
     }
 }
 
 impl<'a> Materialize<'a> for complex::ConstantOp {
     /// `isBuildableWith`：类型是 complex，值是两个元素的数组，元素类型都是 complex 的元素类型
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, h: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(h);
-        let Type::Complex(elem) = ty else { return None };
-        let Attribute::Array(parts) = value else { return None };
+    fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
+        let ty = ssa.cfg().interners().legacy_type(h);
+        let TypeData::Complex(elem) = ty else { return None };
+        let AttrData::Array(parts) = value else { return None };
         let elem = (**elem).clone().into_static();
         (parts.len() == 2 && parts.iter().all(|p| part_type(p).as_ref() == Some(&elem))).then(|| Self {
             value: value.clone(),
@@ -79,15 +79,15 @@ impl<'a> Materialize<'a> for complex::ConstantOp {
 }
 
 impl<'a> Fold<'a> for complex::BitcastOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (ssa.value(self.operand).ty_id() == self.result).then_some(())?;
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        (ssa.value(self.operand).ty() == self.result).then_some(())?;
         value(self.operand)
     }
 }
 
 impl<'a> Fold<'a> for complex::CreateOp {
     /// create(re(x), im(x)) → x
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let (re, im) = (def::<complex::ReOp>(ssa, self.real)?, def::<complex::ImOp>(ssa, self.imaginary)?);
         (re.complex == im.complex).then_some(())?;
         value(re.complex)
@@ -95,7 +95,7 @@ impl<'a> Fold<'a> for complex::CreateOp {
 }
 
 /// re / im：常量取对应的部分；create(a, b) 取对应的操作数
-fn component(ssa: &SsaCfg<'_>, c: &[Option<&Attribute<'_>>], v: ValueId, i: usize) -> Option<Vec<Folded>> {
+fn component(ssa: &StaticSingleAssignment<'_>, c: &[Option<Attr>], v: ValueId, i: usize) -> Option<Vec<Folded>> {
     if let Some(xs) = parts(*c.first()?) {
         return Some(vec![Folded::Attr(xs[i].clone().into_static())]);
     }
@@ -104,24 +104,24 @@ fn component(ssa: &SsaCfg<'_>, c: &[Option<&Attribute<'_>>], v: ValueId, i: usiz
 }
 
 impl<'a> Fold<'a> for complex::ReOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         component(ssa, c, self.complex, 0)
     }
 }
 
 impl<'a> Fold<'a> for complex::ImOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         component(ssa, c, self.complex, 1)
     }
 }
 
 /// `v` 是 `complex.constant<0.0, 0.0>`
-fn is_zero_constant(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
+fn is_zero_constant(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
     constant_of(ssa, v).is_some_and(|(re, im)| re == 0.0 && im == 0.0)
 }
 
 impl<'a> Fold<'a> for complex::AddOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         // add(sub(a, b), b) → a；add(b, sub(a, b)) → a
         if let Some(sub) = def::<complex::SubOp>(ssa, self.lhs)
             && sub.rhs == self.rhs
@@ -140,7 +140,7 @@ impl<'a> Fold<'a> for complex::AddOp {
 }
 
 impl<'a> Fold<'a> for complex::SubOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         // sub(add(a, b), b) → a
         if let Some(add) = def::<complex::AddOp>(ssa, self.lhs)
             && add.rhs == self.rhs
@@ -155,7 +155,7 @@ impl<'a> Fold<'a> for complex::SubOp {
 
 impl<'a> Fold<'a> for complex::MulOp {
     /// mul(a, <1.0, 0.0>) → a
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let (re, im) = constant_of(ssa, self.rhs)?;
         (im == 0.0 && re == 1.0).then_some(())?;
         value(self.lhs)
@@ -163,7 +163,7 @@ impl<'a> Fold<'a> for complex::MulOp {
 }
 
 impl<'a> Fold<'a> for complex::DivOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         // 左边是含 NaN 的常量 → <NaN, NaN>（用左边那个 NaN 部分）
         let lhs = floats(*c.first()?);
         if let Some((re, im)) = lhs
@@ -171,7 +171,7 @@ impl<'a> Fold<'a> for complex::DivOp {
         {
             let xs = parts(c[0])?;
             let nan = xs[if re.is_nan() { 0 } else { 1 }].clone().into_static();
-            return Some(vec![Folded::Attr(Attribute::Array(vec![nan.clone(), nan]))]);
+            return Some(vec![Folded::Attr(AttrData::Array(vec![nan.clone(), nan]))]);
         }
         // div(a, <1.0, 0.0>) → a：a 是（不含 NaN 的）常量，或带 nnan
         let (re, im) = floats(*c.get(1)?)?;
@@ -183,28 +183,28 @@ impl<'a> Fold<'a> for complex::DivOp {
 
 impl<'a> Fold<'a> for complex::NegOp {
     /// neg(neg(a)) → a
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         value(def::<complex::NegOp>(ssa, self.complex)?.complex)
     }
 }
 
 impl<'a> Fold<'a> for complex::LogOp {
     /// log(exp(a)) → a
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         value(def::<complex::ExpOp>(ssa, self.complex)?.complex)
     }
 }
 
 impl<'a> Fold<'a> for complex::ExpOp {
     /// exp(log(a)) → a
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         value(def::<complex::LogOp>(ssa, self.complex)?.complex)
     }
 }
 
 impl<'a> Fold<'a> for complex::ConjOp {
     /// conj(conj(a)) → a
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         value(def::<complex::ConjOp>(ssa, self.complex)?.complex)
     }
 }

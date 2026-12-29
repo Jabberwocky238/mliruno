@@ -6,7 +6,8 @@
 
 use core::cmp::Ordering;
 
-use mlircontext::{ApInt, Const, IntoStatic, OpId, Scalar, Ty, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const, Scalar};
 use mlirformat::dialects::index;
 
 use super::{Rewriter, Rule, RuleTable};
@@ -37,12 +38,12 @@ fn combine(c2: ApInt, c1: ApInt, checked: bool, f: fn(ApInt, ApInt) -> ApInt) ->
 /// 在 `before` 之前建 `index.constant v`
 fn constant(rw: &mut Rewriter<'_, '_>, v: ApInt, before: OpId) -> ValueId {
     let k = Const {
-        ty: Type::Index,
+        ty: Ty::INDEX,
         values: alloc::vec![Scalar::Int(v)],
         elements: false,
     };
     let c = index::ConstantOp {
-        value: mlircontext::Attribute::from(k).into_static(),
+        value: Attribute::from(k).into_static(),
         result: mlircontext::Ty::INDEX,
         ..Default::default()
     };

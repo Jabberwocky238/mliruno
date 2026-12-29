@@ -1,6 +1,5 @@
+use crate::dialects::arm::TileSliceLayout;
 use super::*;
-
-use mlircontext::Attr;
 
 /// `arm.sme.tile_store`（上游 `arm_sme.tile_store`）：把整个瓦片写回内存（可带掩码）
 #[mlir::op(
@@ -16,6 +15,6 @@ pub struct SmeTileStoreOp {
     pub indices: Vec<ValueId>,
     #[dtype(i1 = value_to_store)]
     pub mask: Option<ValueId>,
-    #[attr(dialect = "arm.sme.layout", default = "<horizontal>")]
-    pub layout: Option<Attr>,
+    #[attr(default = "horizontal")]
+    pub layout: Option<TileSliceLayout>,
 }

@@ -10,7 +10,7 @@
 use mlirformat::dialects::riscv::RiscvFixups;
 use mlirformat::FixupKind;
 use mlirformat::dialects::x86::X86Fixups;
-use mlircontext::Context;
+use mlircontext::{At, Context, StaticSingleAssignment};
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
 
 use super::{Aarch64, ElfArch, ElfWriter, I386, Riscv, X86_64};
@@ -55,8 +55,9 @@ fn add_ptr(o: &mut Object, ptr_bytes: u8) {
 fn data_only(layout: &crate::Layout, src: &str) -> Object {
     let ds = dialects();
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, layout).unwrap()
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, layout).unwrap()
 }
 
 fn emit(arch: impl ElfArch + 'static, o: &Object, name: &str) -> Vec<u8> {
@@ -87,15 +88,14 @@ fn sym(o: &mut Object, name: &str) -> RelocTarget {
 /// aarch64：数据 `data` 加一个函数 `name`（方言汇编 `src`）
 fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     use mlirformat::dialects::func::FuncOp;
-    use mlirformat::At;
     let ds = dialects();
     let ctx = Context::new();
-    let mut ssa = ds.parse(&ctx, data, &crate::test_exec()).unwrap();
-    let top = ssa.top();
+    let mut cfg = ds.parse(&ctx, data, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
+    let top = ssa.cfg().top();
     let f = FuncOp { sym_name: name.into(), ..FuncOp::default() };
-    let op = ssa.create("func.func", mlircontext::Op::state(&f, ssa.interners()));
-    ssa.op_mut(op).insert(At::End(top));
-    let r = ssa.op(op).region(0);
+    let op = ds.create_op(&mut ssa, &f, At::End(top));
+    let r = ssa.op(op).regions()[0];
     ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
     ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: top }, &Aarch64::new().layout()).unwrap()
 }

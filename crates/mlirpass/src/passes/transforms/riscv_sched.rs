@@ -14,8 +14,8 @@
 
 use functable::MultiThreadExecutor;
 use mlirformat::dialects::riscv;
-use mlirformat::SsaCfg;
-use mlircontext::{Op, OpId, Type};
+use StaticSingleAssignment;
+use mlircontext::{Op, OpId, Ty, TypeData};
 use unoalloc::RegClass;
 
 use super::sched::{self, Model, Target};
@@ -43,26 +43,26 @@ impl RiscvSched {
     }
 
     /// 宿主插件 op 登记：只读写寄存器，结果延迟 `latency`
-    pub fn pure<T: Op<'static>>(mut self, latency: u32) -> Self {
+    pub fn pure<T: Op>(mut self, latency: u32) -> Self {
         self.model.pure::<T>(latency);
         self
     }
 
     /// 宿主插件 op 登记：读内存，结果延迟 `latency`
-    pub fn load<T: Op<'static>>(mut self, latency: u32) -> Self {
+    pub fn load<T: Op>(mut self, latency: u32) -> Self {
         self.model.load::<T>(latency);
         self
     }
 
     /// 宿主插件 op 登记：写内存
-    pub fn store<T: Op<'static>>(mut self) -> Self {
+    pub fn store<T: Op>(mut self) -> Self {
         self.model.store::<T>();
         self
     }
 
     /// 宿主插件 op 登记（或改登记）为屏障：前后的 op 都不越过它，结果延迟 `latency`。
     /// 例：访存是 MMIO 的核把写内存改成屏障（写的先后有副作用，地址不重叠也不能换）
-    pub fn barrier<T: Op<'static>>(mut self, latency: u32) -> Self {
+    pub fn barrier<T: Op>(mut self, latency: u32) -> Self {
         self.model.barrier::<T>(latency);
         self
     }
@@ -77,7 +77,7 @@ impl Pass for RiscvSched {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
     }
 }
@@ -87,7 +87,7 @@ impl Target for RiscvSched {
         &self.model
     }
 
-    fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
         super::riscv_regalloc::reg_of(t)
     }
 

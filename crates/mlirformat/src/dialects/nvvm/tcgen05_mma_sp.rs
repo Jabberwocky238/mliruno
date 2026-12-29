@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Performs MMA operation with sparse A matrix on 5th-gen tensor cores
 #[mlir::op(
     "nvvm.tcgen05.mma.sp",
@@ -9,14 +7,12 @@ use mlircontext::Attr;
     traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), LLVM_PointerInAddressSpace<6>(sparse_metadata), I64(scale_input_d), FixedVectorOfLengthAndType<4, I32, 8>(disable_output_lane), Tcgen05Mma(cta_group, collector_op, a_shift, matrix_a, disable_output_lane))
 )]
 pub struct Tcgen05MMASparseOp {
-    #[attr(dialect = "nvvm.tcgen05_mma_kind")]
-    pub kind: Attr,
+    pub kind: Tcgen05MMAKind,
     #[name = "ctaGroup"]
-    #[attr(dialect = "nvvm.cta_group")]
-    pub cta_group: Attr,
+    pub cta_group: CTAGroupKind,
     #[name = "collectorOp"]
-    #[attr(dialect = "nvvm.tcgen05_mma_collectorop", default = "<DISCARD>")]
-    pub collector_op: Option<Attr>,
+    #[attr(default = "discard")]
+    pub collector_op: Option<Tcgen05MMACollectorOp>,
     #[name = "aShift"]
     pub a_shift: bool,
     #[name = "matrixD"]

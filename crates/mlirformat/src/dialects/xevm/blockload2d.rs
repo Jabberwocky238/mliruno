@@ -28,7 +28,6 @@ pub struct BlockLoad2dOp {
     pub transpose: Attr,
     #[attr(int = "i1")]
     pub pack_register: Attr,
-    #[attr(dialect = "xevm.load_cache_control")]
-    pub cache_control: Option<Attr>,
+    pub cache_control: Option<LoadCacheControl>,
     pub res: Ty,
 }

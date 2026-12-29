@@ -3,10 +3,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, Ty, TypeData};
+use mlircontext::{Context, Ty, TypeData, TypeTrait};
 
-use crate::{Body, Constraint, Cursor, Printer};
+use crate::{Constraint, Printer};
 use crate::traits::type_constraint;
+use crate::dialects::async_::{CoroHandleType, CoroIdType, CoroStateType, GroupType, TokenType, ValueType};
 
 /// 类型的查询，`traits` 与 `verifys` 里的约束共用
 pub(crate) struct AsyncTy;
@@ -14,18 +15,11 @@ pub(crate) struct AsyncTy;
 impl AsyncTy {
     /// `!async.value<T>` 的 `T`
     pub(crate) fn unwrapped(ctx: &Context, t: Ty) -> Option<Ty> {
-        let body = Body::of_ty(ctx, t, "async.value").filter(|b| !b.is_empty())?.trim();
-        let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
-        Some(Cursor::fixed_type(ctx, inner))
-    }
-
-    /// 名为 `name` 的方言类型（`!async.token` 等）
-    pub(crate) fn is_ext(ctx: &Context, t: Ty, name: &str) -> bool {
-        Body::name_ty(ctx, t) == Some(name)
+        ValueType::of(t, ctx).map(|v| v.value)
     }
 
     pub(crate) fn is_token(ctx: &Context, t: Ty) -> bool {
-        AsyncTy::is_ext(ctx, t, "async.token")
+        TokenType::of(t, ctx).is_some()
     }
 
     /// 函数类型的结果；不是函数类型为空
@@ -38,7 +32,7 @@ impl AsyncTy {
 }
 
 fn is_value(ctx: &Context, t: Ty) -> bool {
-    AsyncTy::is_ext(ctx, t, "async.value")
+    ValueType::of(t, ctx).is_some()
 }
 
 /// `async.await`：操作数是 `!async.token` 或 `!async.value`（ODS 类型约束），等 token 时没有结果，
@@ -88,42 +82,42 @@ type_constraint!(
     #[doc = "`Async_TokenType`：`!async.token`"]
     Async_TokenType,
     "async token type",
-    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.token")
+    |ctx, ty| TokenType::of(ty, ctx).is_some()
 );
 
 type_constraint!(
     #[doc = "`Async_ValueType`：`!async.value`"]
     Async_ValueType,
     "async value type",
-    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.value")
+    |ctx, ty| ValueType::of(ty, ctx).is_some()
 );
 
 type_constraint!(
     #[doc = "`Async_GroupType`：`!async.group`"]
     Async_GroupType,
     "async group type",
-    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.group")
+    |ctx, ty| GroupType::of(ty, ctx).is_some()
 );
 
 type_constraint!(
     #[doc = "`Async_CoroIdType`：`!async.coro.id`"]
     Async_CoroIdType,
     "switched-resume coroutine identifier",
-    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.coro.id")
+    |ctx, ty| CoroIdType::of(ty, ctx).is_some()
 );
 
 type_constraint!(
     #[doc = "`Async_CoroHandleType`：`!async.coro.handle`"]
     Async_CoroHandleType,
     "coroutine handle",
-    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.coro.handle")
+    |ctx, ty| CoroHandleType::of(ty, ctx).is_some()
 );
 
 type_constraint!(
     #[doc = "`Async_CoroStateType`：`!async.coro.state`"]
     Async_CoroStateType,
     "saved coroutine state",
-    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.coro.state")
+    |ctx, ty| CoroStateType::of(ty, ctx).is_some()
 );
 
 /// `Async_AnyValueOrTokenType`

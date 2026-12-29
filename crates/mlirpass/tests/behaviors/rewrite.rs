@@ -2,7 +2,7 @@
 //! 每个用例一个检验点。
 
 use mlircontext::OpId;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlirpass::{Canonicalize, Rewriter, Rule, RuleTable};
 
 use crate::run;
@@ -54,7 +54,7 @@ impl<'a> Rule<'a> for Filtered {
         true
     }
 
-    fn may_match(&self, _: &SsaCfg<'_>, _: OpId) -> bool {
+    fn may_match(&self, _: &StaticSingleAssignment<'_>, _: OpId) -> bool {
         false
     }
 }

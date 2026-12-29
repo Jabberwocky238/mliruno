@@ -7,27 +7,27 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{memref, ml_program};
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, BufferizeError, LayoutMap};
 
 /// 张量类型对应的恒等布局 memref 类型（上游 `getMemRefTypeWithStaticIdentityLayout`）
-fn identity_memref(ty: &Type<'_>) -> Type<'static> {
+fn identity_memref(ty: Ty) -> Ty {
     BufferAnalysis::memref_of(ty, LayoutMap::Identity, None)
 }
 
 /// 符号引用 `@a::@b` 的叶子名
-fn leaf(a: &Attribute<'_>) -> Result<String, BufferizeError> {
+fn leaf(a: Attr) -> Result<String, BufferizeError> {
     match a {
-        Attribute::SymbolRef(path) => path.last().map(|s| String::from(&**s)).ok_or_else(|| BufferizeError::from("空的符号引用")),
+        AttrData::SymbolRef(path) => path.last().map(|s| String::from(&**s)).ok_or_else(|| BufferizeError::from("空的符号引用")),
         _ => Err(BufferizeError::from("expected a symbol reference")),
     }
 }
 
-fn get_global(b: &mut Bufferizer<'_, '_, '_>, global: &Attribute<'_>, tensor: &Type<'_>, before: OpId) -> Result<ValueId, BufferizeError> {
-    let name = Attribute::SymbolRef(alloc::vec![leaf(global)?.into()]);
-    let result = b.rw().ssa().interners().legacy_ty(&identity_memref(tensor));
+fn get_global(b: &mut Bufferizer<'_, '_, '_>, global: Attr, tensor: Ty, before: OpId) -> Result<ValueId, BufferizeError> {
+    let name = AttrData::SymbolRef(alloc::vec![leaf(global)?.into()]);
+    let result = b.rw().ssa().cfg().interners().legacy_ty(&identity_memref(tensor));
     Ok(b.rw().create_value(&memref::GetGlobalOp { name, result, ..Default::default() }, before))
 }
 
@@ -81,7 +81,7 @@ impl<'a> Bufferize<'a> for ml_program::GlobalLoadOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let tensor = b.rw().ssa().interners().legacy_type(self.result).clone();
+        let tensor = b.rw().ssa().cfg().interners().legacy_type(self.result).clone();
         let v = get_global(b, &self.global, &tensor, op)?;
         b.replace(op, &[v]);
         Ok(())

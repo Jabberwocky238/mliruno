@@ -9,9 +9,9 @@ use crate::BufferizeError;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FunctionType, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
 use mlirformat::dialects::{bufferization, func};
-use mlirformat::{At, Def};
+use mlircontext::{At, Def};
 
 use super::{Alias, AliasingOperand, ArgAttrs, BufferAnalysis, Bufferize, Bufferizer, Relation, unstructured};
 
@@ -40,7 +40,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
     }
 
     /// 入口块参数取函数边界的类型，`bufferization.buffer_layout` 指定布局（上游 `getBufferizedFunctionArgType`）
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         match a.entry_arg(self, v) {
             Some(i) => Ok(a.function_arg_type(self, i)),
             None if unstructured::non_entry_arg(a.ssa(), v) => unstructured::arg_buffer_type(a, v, stack),
@@ -51,7 +51,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
     /// 入口块参数默认可写，`bufferization.writable` 优先；其余块参数可写
     fn writable(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> bool {
         let Some(i) = a.entry_arg(self, v) else { return true };
-        !matches!(ArgAttrs::get(self, i, "bufferization.writable"), Some(Attribute::Bool(false)))
+        !matches!(ArgAttrs::get(self, i, "bufferization.writable"), Some(AttrData::Bool(false)))
     }
 
     /// 参数与返回值改成缓冲区类型：入口块参数改类型、用 `to_tensor` 包回；各 `func.return` 的张量经 `to_buffer` 取缓冲区
@@ -59,12 +59,12 @@ impl<'a> Bufferize<'a> for func::FuncOp {
         let Some(ft) = self.function_type.function() else { return Err(BufferizeError::from("'func.func' 没有函数类型")) };
         let (inputs, results) = {
             let a = b.analysis();
-            let inputs: Vec<Type<'static>> = ft.inputs.iter().enumerate().map(|(i, t)| if BufferAnalysis::is_tensor(t) { a.function_arg_type(self, i) } else { t.owned() }).collect();
-            let results: Vec<Type<'static>> = ft.results.iter().map(|t| if BufferAnalysis::is_tensor(t) { a.function_type_of(t) } else { t.owned() }).collect();
+            let inputs: Vec<Ty> = ft.inputs.iter().enumerate().map(|(i, t)| if BufferAnalysis::is_tensor(t) { a.function_arg_type(self, i) } else { t.owned() }).collect();
+            let results: Vec<Ty> = ft.results.iter().map(|t| if BufferAnalysis::is_tensor(t) { a.function_type_of(t) } else { t.owned() }).collect();
             (inputs, results)
         };
         let mut new = self.clone();
-        new.function_type = Type::Function(Box::new(FunctionType { inputs, results: results.clone() }));
+        new.function_type = TypeData::Function(Box::new(FunctionType { inputs, results: results.clone() }));
         let blocks = b.ssa().region(self.body).blocks().to_vec();
         for (n, &blk) in blocks.iter().enumerate() {
             if n != 0 {
@@ -73,14 +73,14 @@ impl<'a> Bufferize<'a> for func::FuncOp {
             }
             let args = b.ssa().block(blk).args().to_vec();
             for v in args {
-                let tensor_id = b.ssa().value(v).ty_id();
+                let tensor_id = b.ssa().value(v).ty();
                 let tensor = b.ssa().value(v).ty().owned();
                 if !BufferAnalysis::is_tensor(&tensor) {
                     continue;
                 }
                 let buffer = b.buffer_type(v)?;
                 let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-                let h1 = b.ssa().interners().legacy_ty(&buffer);
+                let h1 = b.ssa().cfg().interners().legacy_ty(&buffer);
                 b.rw().set_arg_type(v, h1);
                 if uses.is_empty() {
                     continue;
@@ -103,7 +103,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                     continue;
                 }
                 let buffer = results.get(i).cloned().unwrap_or_default();
-                let buffer_ty = b.rw().ssa().interners().legacy_ty(&buffer);
+                let buffer_ty = b.rw().ssa().cfg().interners().legacy_ty(&buffer);
                 let tb = b.rw().create(&bufferization::ToBufferOp { tensor: v, buffer: buffer_ty, ..Default::default() }, ret);
                 let tb = b.ssa().op(tb).result(0);
                 b.rw().set_operand(ret, i, tb);
@@ -141,7 +141,7 @@ impl<'a> Bufferize<'a> for func::Call {
     }
 
     /// 被调函数已缓冲化时直接取它签名里的类型，否则按函数边界换算
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let Def::Result(_, j) = a.ssa().value(v).def() else { return a.default_buffer_type(op, v, stack) };
         let f = a.callee(op).ok_or_else(|| BufferizeError::from("expected CallOp to a FuncOp"))?;
         let callee = a.ssa().op(f).get::<func::FuncOp>().ok_or_else(|| BufferizeError::from("expected CallOp to a FuncOp"))?;
@@ -181,7 +181,7 @@ impl<'a> Bufferize<'a> for func::Call {
             }
             operands.push(buffer);
         }
-        let results = types.iter().map(|t| b.ssa().interners().legacy_ty(t)).collect();
+        let results = types.iter().map(|t| b.ssa().cfg().interners().legacy_ty(t)).collect();
         b.replace_with(op, &func::Call { operands, results, ..self.clone() });
         Ok(())
     }

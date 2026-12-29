@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// MBarrier complete-tx Operation
 #[mlir::op(
     "nvvm.mbarrier.complete_tx",
@@ -11,6 +9,6 @@ use mlircontext::Attr;
 pub struct MBarrierCompleteTxOp {
     pub addr: ValueId,
     pub txcount: ValueId,
-    #[attr(dialect = "nvvm.mem_scope", default = "<CTA>")]
-    pub scope: Option<Attr>,
+    #[attr(default = "cta")]
+    pub scope: Option<MemScopeKind>,
 }

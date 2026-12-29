@@ -7,6 +7,6 @@ use super::*;
     traits(AnyTypeOf<Async_GroupType>(operand))
 )]
 pub struct AwaitAllOp {
-    #[dtype(is = "!async.group")]
+    #[dtype(is = GroupType)]
     pub operand: ValueId,
 }

@@ -8,7 +8,7 @@ use super::*;
 )]
 pub struct RuntimeAddToGroupOp {
     pub operand: ValueId,
-    #[dtype(is = "!async.group")]
+    #[dtype(is = GroupType)]
     pub group: ValueId,
     #[dtype(is = index)]
     pub rank: Ty,

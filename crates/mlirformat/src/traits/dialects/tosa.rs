@@ -6,11 +6,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, FloatKind, Context, ShapedKind, Signedness, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, Context, ShapedKind, Signedness, Ty, TypeData, TypeTrait};
 
-use crate::{Body, Const, Constraint, Printer};
+use crate::{Const, Constraint, Printer};
 use crate::shaped::Shaped;
 use crate::traits::type_constraint;
+use crate::dialects::quant::UniformQuantized;
+use crate::traits::QuantTy;
+use crate::dialects::tosa::{BlockScaledType, MXInt8Type, ShapeType};
 
 /// 类型的查询，`traits` 与 `verifys` 里的约束共用
 pub(crate) struct TosaTy;
@@ -31,7 +34,7 @@ impl TosaTy {
             return Err(format!("expect shaped tensor for{bn}, got{b}", b = Printer::type_text(ctx, b)));
         }
         let (Some(x), Some(y)) = (TosaTy::elem_of(ctx, a), TosaTy::elem_of(ctx, b)) else { return Ok(()) };
-        let checkable = |t: Ty| matches!(ctx.ty_data(t), TypeData::Integer { .. } | TypeData::Index | TypeData::Float(_)) || Body::name_ty(ctx, t).is_some_and(|n| n.starts_with("quant.uniform"));
+        let checkable = |t: Ty| matches!(ctx.ty_data(t), TypeData::Integer { .. } | TypeData::Index | TypeData::Float(_)) || UniformQuantized::of(t, ctx).is_some();
         if checkable(x) && checkable(y) && x != y {
             return Err(format!("expect {an} and {bn} to have same element type, got {x} and {y}", x = Printer::type_text(ctx, x), y = Printer::type_text(ctx, y)));
         }
@@ -45,7 +48,7 @@ impl TosaTy {
 
     /// `!tosa.shape<N>` 的秩
     pub(crate) fn shape_rank(ctx: &Context, t: Ty) -> Option<usize> {
-        Body::of_ty(ctx, t, "tosa.shape")?.strip_prefix('<')?.strip_suffix('>')?.trim().parse().ok()
+        usize::try_from(ShapeType::of(t, ctx)?.rank).ok()
     }
 
     /// 宽 `w` 的无符号性整数
@@ -72,7 +75,7 @@ fn int(ctx: &Context, t: Ty) -> bool {
 /// `Tosa_MXFPValue`：微缩放格式的数据元素（fp8 / fp6 / fp4、mxint8）
 fn mxfp_value(ctx: &Context, t: Ty) -> bool {
     matches!(ctx.ty_data(t), TypeData::Float(FloatKind::F8E4M3FN | FloatKind::F8E5M2 | FloatKind::F6E2M3FN | FloatKind::F6E3M2FN | FloatKind::F4E2M1FN))
-        || Body::name_ty(ctx, t) == Some("tosa.mxint8")
+        || MXInt8Type::of(t, ctx).is_some()
 }
 
 /// `Tosa_MXFPScale`：微缩放格式的缩放元素（`f8E8M0FNU`）
@@ -82,7 +85,7 @@ fn mxfp_scale(ctx: &Context, t: Ty) -> bool {
 
 /// `Tosa_AnyNumber`：整数、量化整数、浮点、mxint8、块缩放格式
 fn number(ctx: &Context, t: Ty) -> bool {
-    int(ctx, t) || matches!(ctx.ty_data(t), TypeData::Float(_)) || Body::name_ty(ctx, t).is_some_and(|n| n.starts_with("quant.") || n.starts_with("tosa."))
+    int(ctx, t) || matches!(ctx.ty_data(t), TypeData::Float(_)) || QuantTy::quantized(ctx, t) || MXInt8Type::of(t, ctx).is_some() || BlockScaledType::of(t, ctx).is_some()
 }
 
 /// 有秩且没有 0 维

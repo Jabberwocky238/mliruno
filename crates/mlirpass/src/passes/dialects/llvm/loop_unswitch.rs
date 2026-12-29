@@ -14,7 +14,7 @@ use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Def, Mapping, SsaCfg, Use};
+use mlircontext::{At, Def, Mapping, StaticSingleAssignment, Use};
 
 use crate::passes::conversions::Build;
 
@@ -51,7 +51,7 @@ impl Pass for LoopUnswitch {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -69,7 +69,7 @@ impl Pass for LoopUnswitch {
     }
 }
 
-fn unswitch_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cloned: &mut usize) -> bool {
+fn unswitch_one(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cloned: &mut usize) -> bool {
     let Some(cfg) = Cfg::new(ssa, r) else { return false };
     for l in loops(&cfg) {
         if try_trivial(cx, ssa, &cfg, &l) || try_partial(cx, ssa, &cfg, &l) {
@@ -89,7 +89,7 @@ fn unswitch_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cloned: &mut 
 }
 
 /// `v` 在循环外定义（或是循环外块的参数）
-fn outside(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, v: mlircontext::ValueId) -> bool {
+fn outside(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, v: mlircontext::ValueId) -> bool {
     let b = match ssa.value(v).def() {
         Def::Arg(b, _) => Some(b),
         Def::Result(o, _) => ssa.op(o).parent_block(),
@@ -99,7 +99,7 @@ fn outside(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, v: mlircontext::ValueId) -> bo
 }
 
 /// 循环里定义的值（块参数、op 结果）在循环外有直接的用处（拆开后出口多了前驱，这些值不再支配用处）
-fn live_outs(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> bool {
+fn live_outs(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
     let out = |v: mlircontext::ValueId| ssa.value(v).uses().iter().any(|u| ssa.op(u.op).parent_block().and_then(|x| cfg.index(x)).is_none_or(|x| !l.contains(x)));
     l.body.iter().any(|&bi| {
         let b = cfg.blocks[bi];
@@ -115,7 +115,7 @@ struct LiveOut {
 }
 
 /// 复制前给循环外的用处排好去处（见 [`LiveOut`]）；有用处不被这样的出口支配时为 `None`
-fn plan_live_outs(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, branches: &BranchTable) -> Option<Vec<LiveOut>> {
+fn plan_live_outs(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, branches: &BranchTable) -> Option<Vec<LiveOut>> {
     // 专用出口：循环外、有前驱在循环里、前驱都在循环里且都是分支
     let mut exits: Vec<usize> = Vec::new();
     for &bi in &l.body {
@@ -157,7 +157,7 @@ fn plan_live_outs(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, branches: &BranchTable)
 }
 
 /// 入口块（以只跳循环头的 `llvm.br` 结束）的终结符
-fn preheader_br(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Option<OpId> {
+fn preheader_br(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Option<OpId> {
     let e = l.entering(cfg)?;
     let t = ssa.block(cfg.blocks[e]).last_op()?;
     ssa.op(t).get::<llvm::BrOp>().filter(|b| b.dest == cfg.blocks[l.header]).map(|_| t)
@@ -165,7 +165,7 @@ fn preheader_br(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Option<OpId> {
 
 /// 条件 `c` 循环不变：在循环外定义，或由循环里一个没有内存效应的 op 从循环外的值算出（LLVM 先由 LICM 提出去；
 /// 这里拆的时候把它挪到入口）。后者给出那个 op
-fn invariant_cond(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, c: ValueId) -> Option<Option<OpId>> {
+fn invariant_cond(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId) -> Option<Option<OpId>> {
     if outside(ssa, cfg, l, c) {
         return Some(None);
     }
@@ -175,7 +175,7 @@ fn invariant_cond(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, c: Valu
 }
 
 /// 循环里按循环不变条件分支的 `llvm.cond_br`（条件不是常量，两边去不同的块）：（终结符，分支，要挪到入口的条件 op）
-fn invariant_branches(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Vec<(OpId, llvm::CondBrOp, Option<OpId>)> {
+fn invariant_branches(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Vec<(OpId, llvm::CondBrOp, Option<OpId>)> {
     let mut out = Vec::new();
     for &bi in &l.body {
         let Some(t) = ssa.block(cfg.blocks[bi]).last_op() else { continue };
@@ -190,7 +190,7 @@ fn invariant_branches(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> 
 }
 
 /// 条件 op 挪到入口块的跳转之前
-fn hoist_cond(ssa: &mut SsaCfg<'_>, d: Option<OpId>, pt: OpId) {
+fn hoist_cond(ssa: &mut StaticSingleAssignment<'_>, d: Option<OpId>, pt: OpId) {
     if let Some(d) = d {
         ssa.op_mut(d).detach();
         ssa.op_mut(d).insert(At::Before(pt));
@@ -198,7 +198,7 @@ fn hoist_cond(ssa: &mut SsaCfg<'_>, d: Option<OpId>, pt: OpId) {
 }
 
 /// 平凡情形（见模块说明）
-fn try_trivial(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> bool {
+fn try_trivial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     if live_outs(ssa, cfg, l) {
         return false;
@@ -257,7 +257,7 @@ fn try_trivial(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> boo
 }
 
 /// `c` 是 and（`and_tree` 为真）/ or 树时，叶子里循环不变的条件（见 [`invariant_cond`]）：（条件，要挪到入口的 op）
-fn invariant_leaf(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, c: ValueId, and_tree: bool, depth: u32) -> Option<(ValueId, Option<OpId>)> {
+fn invariant_leaf(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId, and_tree: bool, depth: u32) -> Option<(ValueId, Option<OpId>)> {
     let d = ssa.value(c).defining_op()?;
     let (a, b) = if and_tree {
         let x = ssa.op(d).get::<llvm::AndOp>()?;
@@ -288,7 +288,7 @@ fn invariant_leaf(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, c: Valu
 /// （deflate find_match 的探测环：头先按剩余探测次数出去，出口同一块同一组实参）时，入口改成先按 `inv` 判，循环里的 `inv`
 /// 全换成常量。所有出口实参都在循环外定义。deflate 的 `match_len - 1 >= 258` 在探测环里不变（LLVM 提到环外），
 /// 原来每次探测都 `cmp; cset; and`
-fn try_partial(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> bool {
+fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     if live_outs(ssa, cfg, l) {
         return false;
@@ -356,7 +356,7 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> boo
             llvm::CondBrOp { condition: inv, true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands.clone(), ..Default::default() }
         };
         let dialects = cx.dialects();
-        let k = Build::new(ssa, dialects).value(&llvm::ConstantOp { value: mlircontext::Attribute::Bool(and_tree), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(pt));
+        let k = Build::new(ssa, dialects).value(&llvm::ConstantOp { value: AttrData::Bool(and_tree), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(pt));
         Build::new(ssa, dialects).op(&n, At::Before(pt));
         ssa.op_mut(pt).erase();
         // 循环里的 inv 换成常量（进了循环 inv 就是 and 时的真 / or 时的假）
@@ -372,7 +372,7 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> boo
 }
 
 /// 没有副作用的 op（纯运算、读；不含调用、写）
-fn side_effect_free(cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn side_effect_free(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     if let Some(ld) = op.get::<llvm::LoadOp>() {
         return !ld.volatile_ && ld.ordering.is_none();
@@ -381,7 +381,7 @@ fn side_effect_free(cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 非平凡情形（见模块说明）
-fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+fn try_clone(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
     let branches = invariant_branches(cx, ssa, cfg, l);
@@ -426,7 +426,7 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
         let nb = ssa.region_mut(r).add_block();
         map.map_block(blk, nb);
         for v in ssa.block(blk).args().to_vec() {
-            let ty = ssa.value(v).ty_id();
+            let ty = ssa.value(v).ty();
             let nv = ssa.block_mut(nb).add_arg(ty, None);
             map.map_value(v, nv);
         }
@@ -441,7 +441,7 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
     // 循环外的用处：专用出口加块参数，原来那份传原值、复制的那份传复制的值
     let copies: Vec<BlockId> = blocks.iter().map(|&b| map.block(b)).collect();
     for lo in &plan {
-        let ty = ssa.value(lo.v).ty_id();
+        let ty = ssa.value(lo.v).ty();
         let a = ssa.block_mut(lo.exit).add_arg(ty, None);
         let preds: Vec<Use> = ssa.block(lo.exit).preds().to_vec();
         for u in preds {

@@ -4,7 +4,7 @@ use core::ops::Range;
 use smallvec::smallvec;
 
 use mlircontext::OpId;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use mlirformat::dialects::memref;
 
 use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
@@ -17,7 +17,7 @@ impl<'a> RegionBranch<'a> for memref::AllocaScopeOp {
         }
     }
 
-    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
             Successor::Parent => 0..ssa.op(op).results().len(),

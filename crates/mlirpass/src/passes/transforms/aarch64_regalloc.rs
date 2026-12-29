@@ -14,9 +14,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 use unoalloc::{Bits, RegClass};
 
 use crate::behaviors::{MachineOp, Roles};
@@ -84,7 +84,7 @@ impl Pass for Aarch64RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 死写在这里先删一次：跨调用的（溢出后读回改成重算的常量）这时就能删；aarch64-post-ra 再删它前面几步新产生的，
         // 记在函数上的出参区也由它用完后删
         PreRegAllocStep::run(cx, ssa, op, self, exec)
@@ -95,7 +95,7 @@ impl Pass for Aarch64RegAlloc {
 }
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
-pub(super) fn reg_of(t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+pub(super) fn reg_of(t: Ty) -> Option<(RegClass, Option<u8>)> {
     // 寄存器元组 `!aarch64.v<N>x<排列>`：N 个连号向量寄存器是第 N 类（Q2 / Q3 / Q4，见 [`Aarch64::tuples`]）
     if let Ok(l) = <aarch64::VRegList as mlirformat::Reg>::from_type(t) {
         return Some((RegClass::new(l.n), l.num));
@@ -132,7 +132,7 @@ fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64, rd: u8) -> ValueId {
 }
 
 /// 浮点 / 通用寄存器值的访存种类
-fn kind_of(t: &Type<'_>) -> DataKind {
+fn kind_of(t: Ty) -> DataKind {
     if let Ok(g) = Gpr::try_from(t) {
         return if g.wide { DataKind::X } else { DataKind::W };
     }
@@ -564,7 +564,7 @@ impl<'a> MachineOp<'a> for aarch64::AddImm {
 
     const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.imm == Lo12::Imm(0) && !op.lsl12).then_some(op.rn));
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         let Lo12::Imm(k) = self.imm else { return None };
         (self.rn == sp).then_some(if self.lsl12 { k << 12 } else { k })
     }
@@ -577,7 +577,7 @@ impl<'a> MachineOp<'a> for aarch64::SubImm {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         let k = i64::from(self.imm12);
         (self.rn == sp).then_some(-(if self.lsl12 { k << 12 } else { k }))
     }
@@ -1006,7 +1006,7 @@ impl<'a> MachineOp<'a> for aarch64::Ldr {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1064,7 +1064,7 @@ impl<'a> MachineOp<'a> for aarch64::Ldrb {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1074,7 +1074,7 @@ impl<'a> MachineOp<'a> for aarch64::Ldrh {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1084,7 +1084,7 @@ impl<'a> MachineOp<'a> for aarch64::Ldrsb {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1094,7 +1094,7 @@ impl<'a> MachineOp<'a> for aarch64::Ldrsh {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1104,7 +1104,7 @@ impl<'a> MachineOp<'a> for aarch64::Ldrsw {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1116,7 +1116,7 @@ impl<'a> MachineOp<'a> for aarch64::Str {
 
     const STORED_VALUE: Option<fn(&Self) -> Option<ValueId>> = Some(|op| Some(op.data));
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1126,7 +1126,7 @@ impl<'a> MachineOp<'a> for aarch64::Strb {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1136,7 +1136,7 @@ impl<'a> MachineOp<'a> for aarch64::Strh {
         true
     }
 
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
@@ -1228,7 +1228,7 @@ impl Isa for Aarch64 {
             if apply {
                 if v >= 0 {
                     let a = aarch64::AddImm { rn: to, rd: sb.rd, imm: Lo12::Imm(v), lsl12: false, ..Default::default() };
-                    let mut c = Cursor { at: mlirformat::At::Before(op) };
+                    let mut c = Cursor { at: mlircontext::At::Before(op) };
                     let new = cx.val(&mut c, &a);
                     let old = cx.ssa.op(op).result(0);
                     cx.ssa.value_mut(old).replace_all_uses(new);
@@ -1246,13 +1246,13 @@ impl Isa for Aarch64 {
     }
 
     /// 跳转表的下标不固定寄存器时（占位就是下标）只能在 x0 ~ x15：x16 / x17 是展开用的
-    fn use_limit(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<usize> {
+    fn use_limit(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize) -> Option<usize> {
         let t = ssa.op(op).get::<aarch64::BrTable>()?;
         (i == 0 && t.scratch == t.index).then_some(usize::from(aarch64::BrTable::INDEX))
     }
 
     /// 跳转表展开改写 x16 / x17（下标不固定寄存器时）
-    fn clobbers(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<u8> {
+    fn clobbers(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<u8> {
         match ssa.op(op).get::<aarch64::BrTable>() {
             Some(t) if t.scratch == t.index => vec![aarch64::BrTable::INDEX, aarch64::BrTable::SCRATCH],
             _ => Vec::new(),
@@ -1303,7 +1303,7 @@ impl Isa for Aarch64 {
         if cx.ssa.op_mut(op).update(&s).is_err() {
             return false;
         }
-        let h_ty = cx.ssa.interners().legacy_ty(&mlircontext::Type::from(Gpr::w(31)));
+        let h_ty = cx.ssa.cfg().interners().legacy_ty(&Type::from(Gpr::w(31)));
         cx.ssa.value_mut(r).set_ty(h_ty);
         let ext = cx.ssa.op(d).result(0);
         if !cx.ssa.value(ext).has_uses() {
@@ -1312,7 +1312,7 @@ impl Isa for Aarch64 {
         true
     }
 
-    fn imm_offset(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, i64)> {
+    fn imm_offset(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, i64)> {
         if let Some(a) = ssa.op(op).get::<aarch64::AddImm>() {
             let Lo12::Imm(k) = a.imm else { return None };
             return (!a.lsl12).then_some((a.rn, k));
@@ -1345,7 +1345,7 @@ impl Isa for Aarch64 {
         &[(RegClass::Int, 16), (RegClass::Int, 17)]
     }
 
-    fn narrow(&self, t: &Type<'_>) -> Option<(u64, u64)> {
+    fn narrow(&self, t: Ty) -> Option<(u64, u64)> {
         if let Ok(g) = Gpr::try_from(t) {
             return (!g.wide).then_some((4, 8));
         }
@@ -1365,9 +1365,9 @@ impl Isa for Aarch64 {
         Some((RegClass::Int, ADDR, 4095 * 4))
     }
 
-    fn regs_in(&self, ssa: &SsaCfg<'_>, region: RegionId, with_fp: bool) -> RegFile {
+    fn regs_in(&self, ssa: &StaticSingleAssignment<'_>, region: RegionId, with_fp: bool) -> RegFile {
         let mut regs = self.regs(with_fp);
-        let wide = |t: &Type<'_>| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q) || <aarch64::VRegList as mlirformat::Reg>::from_type(t).is_ok();
+        let wide = |t: Ty| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q) || <aarch64::VRegList as mlirformat::Reg>::from_type(t).is_ok();
         // v8–v15 被调用方只保存低 64 位：只有调用之后还活着的 128 位值才不能放进它们（同 LLVM 按活跃区间看）。
         // 块级活跃分析（只看 128 位值；块参数在块头定义，跳转实参是终结符的 operand），再逐块从块末往前扫到每个调用。
         // 不返回的调用（`bl` panic 之后 `brk`）之后什么都不活，不算
@@ -1431,7 +1431,7 @@ impl Isa for Aarch64 {
         regs
     }
 
-    fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
         reg_of(t)
     }
 
@@ -1440,7 +1440,7 @@ impl Isa for Aarch64 {
         (2..=4).map(|n| Tuple { class: RegClass::new(n), base: RegClass::Float, n, modulus: 32 }).collect()
     }
 
-    fn tuple_op(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<TupleOp> {
+    fn tuple_op(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<TupleOp> {
         if ssa.op(op).is::<aarch64::VTuple>() {
             return Some(TupleOp::Make);
         }
@@ -1453,19 +1453,19 @@ impl Isa for Aarch64 {
         cx.val(c, &aarch64::VTupleGet { tuple, index: i, rd, ..Default::default() })
     }
 
-    fn tuple_make(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, parts: &[ValueId], ty: &Type<'_>) -> ValueId {
+    fn tuple_make(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, parts: &[ValueId], ty: Ty) -> ValueId {
         let rd = <aarch64::VRegList as mlirformat::Reg>::from_type(ty).expect("元组类型");
         cx.val(c, &aarch64::VTuple { parts: parts.to_vec(), rd, ..Default::default() })
     }
 
-    fn tuple_part_ty(&self, t: &Type<'_>, n: u8) -> Type<'static> {
+    fn tuple_part_ty(&self, t: Ty, n: u8) -> Ty {
         let l = <aarch64::VRegList as mlirformat::Reg>::from_type(t).expect("元组类型");
         mlirformat::Reg::to_type(aarch64::VReg { q: l.q, size: l.size, num: Some(n) })
     }
 
     /// `bl <符号>` → `b <符号>`（`aarch64.tail_b`），`blr <Xn>` → `br x16 / x17`（`aarch64.tail_br`）；隐式读参数寄存器与读回的 x30
     /// `bl`，以及跳转地址在 x0–x17 的 `blr`（尾声不恢复这些寄存器，拆完栈帧地址还在）
-    fn can_tail_call(&self, ssa: &SsaCfg<'_>, call: OpId) -> bool {
+    fn can_tail_call(&self, ssa: &StaticSingleAssignment<'_>, call: OpId) -> bool {
         if ssa.op(call).is::<aarch64::Bl>() {
             return true;
         }
@@ -1492,7 +1492,7 @@ impl Isa for Aarch64 {
         true
     }
 
-    fn assign(&self, t: &Type<'_>, n: u8) -> Type<'static> {
+    fn assign(&self, t: Ty, n: u8) -> Ty {
         if let Ok(l) = <aarch64::VRegList as mlirformat::Reg>::from_type(t) {
             return mlirformat::Reg::to_type(aarch64::VRegList { num: Some(n), ..l });
         }
@@ -1500,7 +1500,7 @@ impl Isa for Aarch64 {
             return Gpr { num: Some(n), ..g }.into();
         }
         // 向量 `!aarch64.v<排列>`：保留排列
-        if let Type::Extended(e) = t
+        if let TypeData::Extended(e) = t
             && e.name.starts_with("aarch64.v")
             && let Ok(v) = <aarch64::VReg as mlirformat::Reg>::from_type(t)
         {
@@ -1524,7 +1524,7 @@ impl Isa for Aarch64 {
         cx.val(c, &aarch64::AddImm { rn: src, rd: Gpr { wide, num: Some(dst) }, imm: Lo12::Imm(0), lsl12: false, ..Default::default() })
     }
 
-    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId {
+    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
         let rd = Some(rd);
         let rt = match (Gpr::try_from(ty), Fpr::try_from(ty)) {
             (Ok(g), _) => DataReg::Gpr(Gpr { num: rd, ..g }),
@@ -1563,7 +1563,7 @@ impl Isa for Aarch64 {
     }
 
     /// 浮点 / SIMD 按位宽（[`Isa::spill`] 写满 128 位，按最宽的读回安全）；通用寄存器都当 8
-    fn reg_bytes(&self, t: &Type<'_>) -> u32 {
+    fn reg_bytes(&self, t: Ty) -> u32 {
         // 通用寄存器一律当 8（溢出写满 8 字节，读 `w` / `x` 都对；读回取头一个）
         match (Gpr::try_from(t), Fpr::try_from(t)) {
             (Ok(_), _) => 8,
@@ -1593,7 +1593,7 @@ impl Isa for Aarch64 {
         }
     }
 
-    fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, ra: u8, rb: u8) {
+    fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, ra: u8, rb: u8) {
         if Gpr::try_from(ty).is_ok_and(|g| g.wide) && off % 8 == 0 && (-512..=504).contains(&off) {
             cx.put(c, &aarch64::LdpX { rn: base, rt: Gpr::x(ra).into(), rt2: Gpr::x(rb).into(), offset: mlirformat::PairOff(off), ..Default::default() });
         } else if Fpr::try_from(ty).is_ok_and(|f| f.size == FpSize::D) && off % 8 == 0 && (-512..=504).contains(&off) {
@@ -1605,7 +1605,7 @@ impl Isa for Aarch64 {
         }
     }
 
-    fn post_inc(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<i64> {
+    fn post_inc(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<i64> {
         let o = ssa.op(op);
         if let Some(s) = o.get::<aarch64::StrPost>() {
             return Some(s.offset);
@@ -1635,7 +1635,7 @@ impl Isa for Aarch64 {
     }
 
     /// `adrp`、`add :lo12:sym`（读 `adrp`，表地址）、`orr` 立即数读零寄存器（装常量）：不读会变的寄存器
-    fn remat_op(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    fn remat_op(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         if ssa.op(op).is::<aarch64::Adrp>() {
             return true;
         }

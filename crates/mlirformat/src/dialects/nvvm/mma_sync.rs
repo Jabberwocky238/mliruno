@@ -1,6 +1,8 @@
 use super::*;
 
-use mlircontext::Attr;
+use mlircontext::{Attr, AttrTrait, FloatKind, TypeData, TypeTrait};
+
+use crate::dialects::llvm::LlvmStruct;
 
 /// cooperative matrix-multiply and accumulate
 ///
@@ -12,26 +14,19 @@ use mlircontext::Attr;
     traits(LLVM_Type(operand_a, operand_b, operand_c), LLVM_AnyStruct(res), NvvmMmaSync(shape, b1_op, int_overflow_behavior, layout_a, layout_b, multiplicand_a_ptx_type, multiplicand_b_ptx_type, operand_a, operand_b, operand_c, res))
 )]
 pub struct MmaOp {
-    #[attr(dialect = "nvvm.shape")]
-    pub shape: Attr,
+    pub shape: MMAShape,
     #[name = "b1Op"]
-    #[attr(dialect = "nvvm.mma_b1op")]
-    pub b1_op: Option<Attr>,
+    pub b1_op: Option<MMAB1Op>,
     #[name = "intOverflowBehavior"]
-    #[attr(dialect = "nvvm.mma_int_overflow")]
-    pub int_overflow_behavior: Option<Attr>,
+    pub int_overflow_behavior: Option<MMAIntOverflow>,
     #[name = "layoutA"]
-    #[attr(dialect = "nvvm.mma_layout")]
-    pub layout_a: Attr,
+    pub layout_a: MMALayout,
     #[name = "layoutB"]
-    #[attr(dialect = "nvvm.mma_layout")]
-    pub layout_b: Attr,
+    pub layout_b: MMALayout,
     #[name = "multiplicandAPtxType"]
-    #[attr(dialect = "nvvm.mma_type")]
-    pub multiplicand_a_ptx_type: Option<Attr>,
+    pub multiplicand_a_ptx_type: Option<MMATypes>,
     #[name = "multiplicandBPtxType"]
-    #[attr(dialect = "nvvm.mma_type")]
-    pub multiplicand_b_ptx_type: Option<Attr>,
+    pub multiplicand_b_ptx_type: Option<MMATypes>,
     #[name = "operandA"]
     pub operand_a: Vec<ValueId>,
     #[name = "operandB"]
@@ -42,47 +37,22 @@ pub struct MmaOp {
 }
 
 impl MmaOp {
-    /// MLIR 的 `MmaOp::inferOperandMMAType`（按类型的文字形式判断）
-    pub(super) fn infer_mma_type(t: &str, accumulator: bool) -> Option<&'static str> {
-        let t = t.trim();
-        match t {
-            "f64" => return Some("f64"),
-            "f16" | "vector<2xf16>" => return Some("f16"),
-            "f32" => return Some(if accumulator { "f32" } else { "tf32" }),
-            _ => {}
+    /// 由操作数的类型推断 PTX 类型（上游 `MmaOp::inferOperandMMAType`）；结构体看第一个成员
+    pub(crate) fn infer_mma_type(ctx: &Context, t: Ty, accumulator: bool) -> Option<MMATypes> {
+        match ctx.ty_data(t) {
+            TypeData::Float(FloatKind::F64) => Some(MMATypes::f64),
+            TypeData::Float(FloatKind::F16) => Some(MMATypes::f16),
+            TypeData::Float(FloatKind::F32) => Some(if accumulator { MMATypes::f32 } else { MMATypes::tf32 }),
+            TypeData::Integer { .. } => accumulator.then_some(MMATypes::s32),
+            TypeData::Shaped { .. } => (t == ctx.vector(&[2], Ty::F16)).then_some(MMATypes::f16),
+            _ => Self::infer_mma_type(ctx, *LlvmStruct::of(t, ctx)?.fields?.first()?, accumulator),
         }
-        if t.strip_prefix('i').is_some_and(|w| !w.is_empty() && w.bytes().all(|c| c.is_ascii_digit())) {
-            return accumulator.then_some("s32");
-        }
-        // `!llvm.struct<(a, b, ..)>`：看第一个成员
-        let body = t.strip_prefix("!llvm.struct<(")?.strip_suffix(")>")?;
-        let mut depth = 0i32;
-        let end = body
-            .char_indices()
-            .find(|&(_, c)| {
-                match c {
-                    '<' | '(' | '[' | '{' => depth += 1,
-                    '>' | ')' | ']' | '}' => depth -= 1,
-                    _ => {}
-                }
-                c == ',' && depth == 0
-            })
-            .map_or(body.len(), |(i, _)| i);
-        let first = &body[..end];
-        if first.trim().is_empty() {
-            return None;
-        }
-        Self::infer_mma_type(first, accumulator)
     }
 
-    pub(super) fn mma_type_attr(ctx: &Context, word: &str) -> Attr {
-        crate::Body::attr(ctx, "nvvm.mma_type", &format!("<{word}>"))
-    }
-
-    /// 从属性列表里取出名为 `name` 的一项；没有值的写法取出后为 `None`
-    pub(super) fn take(ctx: &Context, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> Option<Attr> {
+    /// 从属性列表里取出名为 `name` 的一项；没有、或不是 `T` 为 `None`
+    pub(super) fn take<T: AttrTrait>(ctx: &Context, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> Option<T> {
         let i = attrs.iter().position(|&(n, _)| ctx.sym_str(n) == name)?;
-        Some(attrs.remove(i).1).filter(|&a| a != Attr::UNIT)
+        T::of(attrs.remove(i).1, ctx)
     }
 }
 
@@ -146,25 +116,21 @@ impl<'a> IRParse<'a> for MmaOp {
         p.expect("->")?;
         op.res = p.ty()?;
         let ctx = ssa.ctx();
-        let mut take = |name: &str| Self::take(ctx, &mut attrs, name);
-        let shape = take("shape");
-        let layout_a = take("layoutA");
-        let layout_b = take("layoutB");
+        let shape = Self::take(ctx, &mut attrs, "shape");
+        let layout_a = Self::take(ctx, &mut attrs, "layoutA");
+        let layout_b = Self::take(ctx, &mut attrs, "layoutB");
         let (Some(shape), Some(layout_a), Some(layout_b)) = (shape, layout_a, layout_b) else {
             return p.err("nvvm.mma.sync needs `shape`, `layoutA` and `layoutB`");
         };
         (op.shape, op.layout_a, op.layout_b) = (shape, layout_a, layout_b);
-        op.b1_op = take("b1Op");
-        op.int_overflow_behavior = take("intOverflowBehavior");
+        op.b1_op = Self::take(ctx, &mut attrs, "b1Op");
+        op.int_overflow_behavior = Self::take(ctx, &mut attrs, "intOverflowBehavior");
         // MLIR 读时 A、B 都按累加器推断（`iter.index() < 2`）
         for (i, name) in ["multiplicandAPtxType", "multiplicandBPtxType"].into_iter().enumerate() {
-            let v = match take(name) {
-                Some(v) => Some(v),
-                None => match Self::infer_mma_type(&Printer::type_text(ctx, types[i]), true) {
-                    Some(w) => Some(Self::mma_type_attr(ctx, w)),
-                    None => return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred")),
-                },
-            };
+            let v = Self::take(ctx, &mut attrs, name).or_else(|| Self::infer_mma_type(ctx, types[i], true));
+            if v.is_none() {
+                return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred"));
+            }
             if i == 0 {
                 op.multiplicand_a_ptx_type = v;
             } else {
@@ -182,29 +148,29 @@ impl IRPrint for MmaOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let frags = [("A", &self.operand_a), ("B", &self.operand_b), ("C", &self.operand_c)];
         let ctx = ssa.ctx();
-        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(ctx, ssa.value(*v).ty()));
+        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| ssa.value(*v).ty());
         let mut out = String::new();
         for (name, vs) in frags {
             out.push_str(&format!(" {name}[{}] ", p.values(vs)));
         }
         let mut all = self.attrs.clone();
         let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (ctx.sym(name), a)));
-        put("shape", Some(self.shape));
-        put("b1Op", self.b1_op);
-        put("intOverflowBehavior", self.int_overflow_behavior);
-        put("layoutA", Some(self.layout_a));
-        put("layoutB", Some(self.layout_b));
+        put("shape", Some(self.shape.attr(ctx)));
+        put("b1Op", self.b1_op.map(|x| x.attr(ctx)));
+        put("intOverflowBehavior", self.int_overflow_behavior.map(|x| x.attr(ctx)));
+        put("layoutA", Some(self.layout_a.attr(ctx)));
+        put("layoutB", Some(self.layout_b.attr(ctx)));
         // 写时 A、B 按乘数推断（`fragIdx >= 2` 才是累加器）；推得出就省掉
-        let inferable = |vs: &Vec<ValueId>| first_ty(vs).is_some_and(|t| Self::infer_mma_type(&t, false).is_some());
+        let inferable = |vs: &Vec<ValueId>| first_ty(vs).is_some_and(|t| Self::infer_mma_type(ctx, t, false).is_some());
         if !inferable(&self.operand_a) {
-            put("multiplicandAPtxType", self.multiplicand_a_ptx_type);
+            put("multiplicandAPtxType", self.multiplicand_a_ptx_type.map(|x| x.attr(ctx)));
         }
         if !inferable(&self.operand_b) {
-            put("multiplicandBPtxType", self.multiplicand_b_ptx_type);
+            put("multiplicandBPtxType", self.multiplicand_b_ptx_type.map(|x| x.attr(ctx)));
         }
         all.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
         out.push_str(&p.attr_dict(ctx, &all, &["operandSegmentSizes"]));
-        let tys: Vec<String> = frags.iter().map(|(_, vs)| first_ty(vs).unwrap_or_default()).collect();
+        let tys: Vec<String> = frags.iter().map(|(_, vs)| first_ty(vs).map_or_else(String::new, |t| Printer::type_text(ctx, t))).collect();
         out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(ctx, self.res)));
         out
     }

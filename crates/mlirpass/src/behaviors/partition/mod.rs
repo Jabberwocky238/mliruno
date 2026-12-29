@@ -17,10 +17,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{CombineTable, Combiner, Entry, Table, Typed};
-use mlircontext::{AffineMap, Attribute, Dim, IntoStatic, Op, OpId, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, Op, OpId, Ty, TypeData, ValueId};
+use mlirformat::AffineMap;
 use mlirformat::dialects::{self, shard};
 use mlircontext::BlockId;
-use mlirformat::{At, Dialects, Mapping, SsaCfg};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
+use mlirformat::Dialects;
 
 /// 循环轴的种类（上游 `utils::IteratorType`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,10 +48,10 @@ pub struct Sharding {
 
 impl Sharding {
     /// 由 `shard.sharding` 的结果 `v` 读出；不是它定义的为 `None`
-    pub fn of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<Self> {
+    pub fn of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Self> {
         let s = ssa.value(v).defining::<shard::ShardingOp>()?;
         let grid = match &s.grid {
-            Attribute::SymbolRef(p) => p.first().map(|n| String::from(&**n)),
+            AttrData::SymbolRef(p) => p.first().map(|n| String::from(&**n)),
             _ => None,
         };
         Some(Self {
@@ -94,9 +96,9 @@ impl Sharding {
 
     /// 张量类型 `ty` 切到网格 `grid`（各维大小）上之后每个设备上的类型（上游 `shardType` / `shardShapedType`）；
     /// 不是有秩张量、或秩为 0 时不变
-    pub fn shard_type(&self, ty: &Type<'_>, grid: &[i64]) -> Type<'static> {
+    pub fn shard_type(&self, ty: Ty, grid: &[i64]) -> Ty {
         let mut t = ty.clone().into_static();
-        let Type::Shaped(s) = &mut t else { return t };
+        let TypeData::Shaped(s) = &mut t else { return t };
         if s.kind != mlircontext::ShapedKind::Tensor {
             return t;
         }
@@ -192,7 +194,7 @@ impl core::fmt::Display for Sharding {
 
 /// [`Partition::partition`] 的写入口：只能建 op、按映射克隆、查网格、重分片
 pub struct Partitioner<'p, 'a> {
-    ssa: &'p mut SsaCfg<'a>,
+    ssa: &'p mut StaticSingleAssignment<'_>,
     dialects: &'p Dialects,
     /// 认归约的组合运算
     combine: &'p CombineTable,
@@ -205,7 +207,7 @@ pub struct Partitioner<'p, 'a> {
 }
 
 impl<'p, 'a> Partitioner<'p, 'a> {
-    pub(crate) fn new(ssa: &'p mut SsaCfg<'a>, dialects: &'p Dialects, combine: &'p CombineTable, map: &'p mut Mapping, block: BlockId, module: Option<OpId>) -> Self {
+    pub(crate) fn new(ssa: &'p mut StaticSingleAssignment<'_>, dialects: &'p Dialects, combine: &'p CombineTable, map: &'p mut Mapping, block: BlockId, module: Option<OpId>) -> Self {
         Self { ssa, dialects, combine, map, block, module }
     }
 
@@ -215,7 +217,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
     }
 
     /// 读 IR
-    pub fn ssa(&self) -> &SsaCfg<'a> {
+    pub fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.ssa
     }
 
@@ -225,7 +227,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
     }
 
     /// 在分区后的块末尾新建 op `t`
-    pub fn create<T: Op<'a>>(&mut self, t: &T) -> OpId {
+    pub fn create<T: Op>(&mut self, t: &T) -> OpId {
         self.create_in(self.block, t)
     }
 
@@ -247,7 +249,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
     }
 
     /// 模块 `module` 顶层符号名为 `name` 的 `shard.grid` 的各维大小
-    pub(crate) fn grid_in(ssa: &SsaCfg<'_>, module: Option<OpId>, name: &str) -> Option<Vec<i64>> {
+    pub(crate) fn grid_in(ssa: &StaticSingleAssignment<'_>, module: Option<OpId>, name: &str) -> Option<Vec<i64>> {
         let m = module?;
         ssa.op(m).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().copied()).flat_map(|b| ssa.block(b).ops()).find_map(|o| {
             let g = ssa.op(o).get::<shard::GridOp>()?;
@@ -261,7 +263,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
     }
 
     /// 张量类型 `ty` 按 `s` 切后的类型
-    pub fn shard_type(&self, ty: &Type<'_>, s: &Sharding) -> Type<'static> {
+    pub fn shard_type(&self, ty: Ty, s: &Sharding) -> Ty {
         if s.grid().is_none() {
             return ty.clone().into_static();
         }
@@ -269,7 +271,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
     }
 
     /// 在块 `b` 末尾新建 op `t`（给本模块建 region 里的 op 用）
-    fn create_in<T: Op<'a>>(&mut self, b: BlockId, t: &T) -> OpId {
+    fn create_in<T: Op>(&mut self, b: BlockId, t: &T) -> OpId {
         self.dialects.create_op(self.ssa, t, At::End(b))
     }
 
@@ -286,12 +288,12 @@ impl<'p, 'a> Partitioner<'p, 'a> {
 }
 
 /// 行为"分区"：按具体 op 实现（上游 `ShardingInterface`）
-pub trait Partition<'a>: Op<'a> {
+pub trait Partition<'a>: Op {
     /// 各循环轴的种类（上游 `getLoopIteratorTypes`）
-    fn loop_iterators(&self, ssa: &SsaCfg<'a>, op: OpId) -> Vec<IteratorType>;
+    fn loop_iterators(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<IteratorType>;
 
     /// 各操作数、结果到循环轴的映射（上游 `getIndexingMaps`）
-    fn indexing_maps(&self, ssa: &SsaCfg<'a>, op: OpId) -> Vec<AffineMap>;
+    fn indexing_maps(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<AffineMap>;
 
     /// 改写 `op`：`operands` 是分区后的操作数，返回分区后的各结果（由 pass 记进映射）。做不了返回 `Err`
     fn partition(&self, p: &mut Partitioner<'_, 'a>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String>;
@@ -304,7 +306,7 @@ pub fn trivially_shardable(p: &mut Partitioner<'_, '_>, op: OpId, result_shardin
     for (i, s) in result_shardings.iter().enumerate().take(n) {
         let ty = p.ssa().value(p.ssa().op(op).result(i)).ty();
         let new = p.shard_type(ty, s);
-        let h_ty = p.ssa().interners().legacy_ty(&new);
+        let h_ty = p.ssa().cfg().interners().legacy_ty(&new);
         p.set_result_type(c, i, h_ty);
     }
     p.ssa().op(c).results().to_vec()
@@ -385,7 +387,7 @@ impl PartitionTable {
     }
 
     /// 登记 op `T` 用共用做法 `how`
-    pub fn shared<T: Op<'static>>(&mut self, how: Shared) -> &mut Self {
+    pub fn shared<T: Op>(&mut self, how: Shared) -> &mut Self {
         self.table.push(Typed::<T>::name(), Box::new(how));
         self
     }

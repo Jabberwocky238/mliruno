@@ -22,10 +22,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, Extended, MemRefType, OpId, ShapedType, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Sym, Ty, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::memref::ExtractStridedMetadataOp;
 use mlirformat::dialects::{arith, builtin, index, memref, vector};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Build;
 use crate::{Pass, PassCx, PassError};
@@ -59,7 +60,7 @@ impl Pass for XegpuToXevm {
         "convert-xegpu-to-xevm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| {
             let n = ssa.op(o).name();
             n.starts_with("xegpu.") || n == "arith.extf" || n == "arith.truncf"
@@ -88,7 +89,7 @@ struct Conv {
     /// 已物化的源操作数（memref、无符号整数、多维向量）
     mats: BTreeMap<ValueId, ValueId>,
     /// index 转换成的整数类型
-    index: Type<'static>,
+    index: Ty,
     /// 结果已换掉、等使用者都转换完再删的 op
     dead: Vec<OpId>,
 }
@@ -110,7 +111,7 @@ impl Cursor {
 
     fn put<T>(&mut self, b: &mut Build<'_, '_>, t: &T) -> ValueId
     where
-        for<'x> T: mlircontext::Op<'x>,
+        for<'x> T: mlircontext::Op,
     {
         let o = b.op(t, self.at);
         self.at = At::After(o);
@@ -118,24 +119,24 @@ impl Cursor {
     }
 }
 
-fn ext(name: &str, body: &str) -> Attribute<'static> {
-    Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from(String::from(name)), body: Some(Str::from(String::from(body))), params: Vec::new() }), ty: None }
+fn ext(name: &str, body: &str) -> Attr {
+    AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from(String::from(name)), body: Some(Str::from(String::from(body))), params: Vec::new() }), ty: None }
 }
 
-fn vec_of(n: i64, e: Type<'static>) -> Type<'static> {
+fn vec_of(n: i64, e: Ty) -> Ty {
     Type::vector(&[n], &[], e)
 }
 
-fn lanes(t: &Type<'_>) -> i64 {
+fn lanes(t: Ty) -> i64 {
     t.shape().map_or(1, |s| s.iter().map(|d| if let Dim::Static(k) = d { *k } else { 1 }).product())
 }
 
-fn bits(t: &Type<'_>) -> i64 {
+fn bits(t: Ty) -> i64 {
     i64::from(t.bit_width().unwrap_or(0))
 }
 
 /// 位数不变地把一维向量 `t` 换成元素为 `e` 的（同上游 `encodeVectorTypeTo`）
-fn encode(t: &Type<'_>, e: Type<'static>) -> Type<'static> {
+fn encode(t: Ty, e: Ty) -> Ty {
     let n = lanes(t) * bits(t.element_type()) / bits(&e).max(1);
     vec_of(n, e)
 }
@@ -143,13 +144,13 @@ fn encode(t: &Type<'_>, e: Type<'static>) -> Type<'static> {
 /// `!xegpu.tensor_desc<..>` 的各维、元素类型、`array_length`、是否在共享内存（SLM）
 struct Tdesc {
     dims: Vec<i64>,
-    elem: Type<'static>,
+    elem: Ty,
     array_len: i64,
     slm: bool,
 }
 
 impl Tdesc {
-    fn of(t: &Type<'_>) -> Option<Self> {
+    fn of(t: Ty) -> Option<Self> {
         let d = mlirformat::dialects::xegpu::TensorDesc::of(t)?;
         // 动态维按 1（同原先按 vector 形状读的口径）
         let dims = d.shape.iter().map(|&k| if k == Dim::DYNAMIC { 1 } else { k }).collect();
@@ -163,7 +164,7 @@ enum Ofr {
     Value(ValueId),
 }
 
-fn mixed(statics: Option<&Attribute<'_>>, dynamic: &[ValueId]) -> Vec<Ofr> {
+fn mixed(statics: Option<Attr>, dynamic: &[ValueId]) -> Vec<Ofr> {
     let Some(s) = statics.and_then(Attribute::ints) else { return dynamic.iter().map(|&v| Ofr::Value(v)).collect() };
     let mut dy = dynamic.iter();
     s.into_iter().map(|x| if x == i64::MIN { dy.next().map_or(Ofr::Const(0), |&v| Ofr::Value(v)) } else { Ofr::Const(x) }).collect()
@@ -171,26 +172,26 @@ fn mixed(statics: Option<&Attribute<'_>>, dynamic: &[ValueId]) -> Vec<Ofr> {
 
 impl Conv {
     /// 整数值换成 `to`（同上游 `getValueOrCreateCastToIndexLike`）：index 用 index_cast，宽的截断，窄的有符号扩展
-    fn cast_int(b: &mut Build<'_, '_>, v: ValueId, to: &Type<'static>, at: At) -> ValueId {
+    fn cast_int(b: &mut Build<'_, '_>, v: ValueId, to: Ty, at: At) -> ValueId {
         let from = b.ty(v);
         if &from == to {
             return v;
         }
-        if matches!(from, Type::Index) || matches!(to, Type::Index) {
-            return b.value(&arith::IndexCast { input: v, out: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at);
+        if matches!(from, Ty::INDEX) || matches!(to, Ty::INDEX) {
+            return b.value(&arith::IndexCast { input: v, out: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() }, at);
         }
         if bits(&from) > bits(to) {
-            b.value(&arith::TruncI { input: v, out: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at)
+            b.value(&arith::TruncI { input: v, out: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() }, at)
         } else {
-            b.value(&arith::ExtSI { input: v, out: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at)
+            b.value(&arith::ExtSI { input: v, out: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() }, at)
         }
     }
 
     /// 常量或值换成 `to` 类型的整数：常量按 i64 物化再转（同上游 `getValueOrCreateConstantIntOp`）
-    fn ofr(b: &mut Build<'_, '_>, x: &Ofr, to: &Type<'static>, at: At) -> ValueId {
+    fn ofr(b: &mut Build<'_, '_>, x: &Ofr, to: Ty, at: At) -> ValueId {
         let v = match *x {
             Ofr::Value(v) => v,
-            Ofr::Const(k) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k), Type::int(64)), result: mlircontext::Ty::I64, ..Default::default() }, at),
+            Ofr::Const(k) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k), Ty::I64), result: mlircontext::Ty::I64, ..Default::default() }, at),
         };
         Self::cast_int(b, v, to, at)
     }
@@ -201,17 +202,17 @@ impl Conv {
             return n;
         }
         let t = b.ty(v);
-        let n = if let Ok(m) = MemRefType::try_from(&t) {
+        let n = if let Ok(m) = Shaped::memref(&t) {
             let Some(n) = self.memref_addr(b, v, &m.clone()) else { return v };
             n
-        } else if let Type::Integer { width, signedness: mlircontext::Signedness::Unsigned } = t {
+        } else if let TypeData::Integer { width, signedness: mlircontext::Signedness::Unsigned } = t {
             let mut c = Cursor::after_def(b, v);
             let i = c.put(b, &index::CastUOp { input: v, output: Ty::INDEX, ..Default::default() });
-            let h = b.ssa.interners().legacy_ty(&Type::int(width));
+            let h = b.ssa.cfg().interners().legacy_ty(&Type::int(width));
             c.put(b, &arith::IndexCastUI { input: i, out: h, ..Default::default() })
-        } else if matches!(t, Type::Index) {
+        } else if matches!(t, Ty::INDEX) {
             // 标量 index 没有登记物化：同上游留一个 unrealized_conversion_cast
-            Cursor::after_def(b, v).put(b, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![b.ssa.interners().legacy_ty(&self.index)], ..Default::default() })
+            Cursor::after_def(b, v).put(b, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![b.ssa.cfg().interners().legacy_ty(&self.index)], ..Default::default() })
         } else if let Some(ct) = self.convert(&t).filter(|ct| ct != &t) {
             Self::vector_cast(b, v, &ct, Cursor::after_def(b, v))
         } else {
@@ -222,53 +223,53 @@ impl Conv {
     }
 
     /// 元素类型的转换：窄浮点（f8 / f4 / f8E8M0）→ 同宽整数，index → index 位宽整数，其余不变
-    fn convert_elem(&self, e: &Type<'static>) -> Type<'static> {
+    fn convert_elem(&self, e: Ty) -> Ty {
         match e {
-            Type::Index => self.index.clone(),
-            Type::Float(_) if bits(e) < 16 => Type::int(bits(e) as u32),
+            Ty::INDEX => self.index.clone(),
+            TypeData::Float(_) if bits(e) < 16 => Type::int(bits(e) as u32),
             _ => e.clone(),
         }
     }
 
     /// 向量类型的转换（同上游类型转换器）：零维或单元素 → 标量，多维 → 拉平；非向量为 `None`
-    fn convert(&self, t: &Type<'static>) -> Option<Type<'static>> {
+    fn convert(&self, t: Ty) -> Option<Ty> {
         let s = t.shape()?;
         let e = self.convert_elem(t.element_type());
         Some(if s.is_empty() || lanes(t) == 1 { e } else { vec_of(lanes(t), e) })
     }
 
     /// 向量值 `v` 物化成转换后的类型 `to`（同上游目标物化 `vectorToSingleElement` / `vectorToVector`）
-    fn vector_cast(b: &mut Build<'_, '_>, v: ValueId, to: &Type<'static>, mut c: Cursor) -> ValueId {
+    fn vector_cast(b: &mut Build<'_, '_>, v: ValueId, to: Ty, mut c: Cursor) -> ValueId {
         let t = b.ty(v);
         let e = t.element_type().clone();
         if to.shape().is_none() {
             let rank = t.shape().map_or(0, <[Dim]>::len);
-            let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: Attribute::dense_array(64, &alloc::vec![0i64; rank]), result: b.ssa.interners().legacy_ty(&e), ..Default::default() });
-            if matches!(e, Type::Index) {
-                let h = b.ssa.interners().legacy_ty(&to);
+            let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: Attribute::dense_array(64, &alloc::vec![0i64; rank]), result: b.ssa.cfg().interners().legacy_ty(&e), ..Default::default() });
+            if matches!(e, Ty::INDEX) {
+                let h = b.ssa.cfg().interners().legacy_ty(&to);
                 x = c.put(b, &arith::IndexCastUI { input: x, out: h, ..Default::default() });
             } else if &e != to {
-                let h = b.ssa.interners().legacy_ty(&to);
+                let h = b.ssa.cfg().interners().legacy_ty(&to);
                 x = c.put(b, &arith::Bitcast { input: x, out: h, ..Default::default() });
             }
             return x;
         }
         let mut x = v;
         if t.shape() != to.shape() {
-            x = c.put(b, &vector::ShapeCastOp { source: x, result: b.ssa.interners().legacy_ty(&vec_of(lanes(to), e.clone())), ..Default::default() });
+            x = c.put(b, &vector::ShapeCastOp { source: x, result: b.ssa.cfg().interners().legacy_ty(&vec_of(lanes(to), e.clone())), ..Default::default() });
         }
         if &e != to.element_type() {
-            x = c.put(b, &vector::BitCastOp { source: x, result: b.ssa.interners().legacy_ty(&to), ..Default::default() });
+            x = c.put(b, &vector::BitCastOp { source: x, result: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() });
         }
         x
     }
 
     /// memref → 基址 + 偏移字节数（同上游 `memrefToIntMaterializationCast`）
-    fn memref_addr(&self, b: &mut Build<'_, '_>, v: ValueId, m: &MemRefType<'_, '_>) -> Option<ValueId> {
+    fn memref_addr(&self, b: &mut Build<'_, '_>, v: ValueId, m: &Shaped<'_>) -> Option<ValueId> {
         let shared = m.memory_space().is_some_and(|s| {
             s.as_i64() == Some(3) || matches!(s.enum_word(), Some("shared" | "workgroup"))
         });
-        let to = if shared { Type::int(32) } else { self.index.clone() };
+        let to = if shared { Ty::I32 } else { self.index.clone() };
         let elem_bytes = bits(m.elem()) / 8;
         let off = m.strides_and_offset().map(|(_, o)| o).filter(|&o| o != Dim::DYNAMIC);
         let mut c = Cursor::after_def(b, v);
@@ -282,21 +283,21 @@ impl Conv {
                 let rank = m.dims()?.len();
                 let space = m.memory_space().map_or_else(String::new, |s| format!(", {s}"));
                 let base_ty = mlirformat::Cursor::fixed_type(&format!("memref<{}{space}>", m.elem()));
-                let meta = ExtractStridedMetadataOp { source: v, base_buffer: b.ssa.interners().legacy_ty(&base_ty), offset: mlircontext::Ty::INDEX, sizes: alloc::vec![mlircontext::Ty::INDEX; rank], strides: alloc::vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
+                let meta = ExtractStridedMetadataOp { source: v, base_buffer: b.ssa.cfg().interners().legacy_ty(&base_ty), offset: mlircontext::Ty::INDEX, sizes: alloc::vec![mlircontext::Ty::INDEX; rank], strides: alloc::vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
                 let o = b.op(&meta, c.at);
                 c.at = At::After(o);
                 let (buf, offset) = (b.ssa.op(o).result(0), b.ssa.op(o).result(1));
                 (c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: buf, aligned_pointer: Ty::INDEX, ..Default::default() }), offset)
             }
         };
-        let h = b.ssa.interners().legacy_ty(&to);
+        let h = b.ssa.cfg().interners().legacy_ty(&to);
         let a = c.put(b, &arith::IndexCastUI { input: addr, out: h, ..Default::default() });
-        let h = b.ssa.interners().legacy_ty(&to);
+        let h = b.ssa.cfg().interners().legacy_ty(&to);
         let o = c.put(b, &arith::IndexCastUI { input: offset, out: h, ..Default::default() });
-        let bs = c.put(b, &arith::Constant { value: Attribute::of_int(elem_bytes.into(), to.clone()), result: b.ssa.interners().legacy_ty(&to), ..Default::default() });
-        let h = b.ssa.interners().legacy_ty(&to);
+        let bs = c.put(b, &arith::Constant { value: Attribute::of_int(elem_bytes.into(), to.clone()), result: b.ssa.cfg().interners().legacy_ty(&to), ..Default::default() });
+        let h = b.ssa.cfg().interners().legacy_ty(&to);
         let bo = c.put(b, &arith::MulI { lhs: o, rhs: bs, result: h, ..Default::default() });
-        let h = b.ssa.interners().legacy_ty(&to);
+        let h = b.ssa.cfg().interners().legacy_ty(&to);
         Some(c.put(b, &arith::AddI { lhs: a, rhs: bo, result: h, ..Default::default() }))
     }
 
@@ -311,19 +312,19 @@ impl Conv {
         } else if nt.shape().is_none() {
             let oe = ot.element_type().clone();
             let mut x = new;
-            if matches!(oe, Type::Index) {
+            if matches!(oe, Ty::INDEX) {
                 x = b.value(&arith::IndexCastUI { input: x, out: Ty::INDEX, ..Default::default() }, at);
             } else if oe != nt {
-                x = b.value(&arith::Bitcast { input: x, out: b.ssa.interners().legacy_ty(&oe), ..Default::default() }, at);
+                x = b.value(&arith::Bitcast { input: x, out: b.ssa.cfg().interners().legacy_ty(&oe), ..Default::default() }, at);
             }
-            b.value(&vector::BroadcastOp { source: x, vector: b.ssa.interners().legacy_ty(&ot), ..Default::default() }, at)
+            b.value(&vector::BroadcastOp { source: x, vector: b.ssa.cfg().interners().legacy_ty(&ot), ..Default::default() }, at)
         } else {
             let mut x = new;
             if ot.shape() != nt.shape() {
-                x = b.value(&vector::ShapeCastOp { source: x, result: b.ssa.interners().legacy_ty(&Type::vector(&ot.dims().unwrap_or_default(), &[], nt.element_type().clone())), ..Default::default() }, at);
+                x = b.value(&vector::ShapeCastOp { source: x, result: b.ssa.cfg().interners().legacy_ty(&Type::vector(&ot.dims().unwrap_or_default(), &[], nt.element_type().clone())), ..Default::default() }, at);
             }
             if ot.element_type() != nt.element_type() {
-                x = b.value(&vector::BitCastOp { source: x, result: b.ssa.interners().legacy_ty(&ot), ..Default::default() }, at);
+                x = b.value(&vector::BitCastOp { source: x, result: b.ssa.cfg().interners().legacy_ty(&ot), ..Default::default() }, at);
             }
             x
         };
@@ -332,12 +333,12 @@ impl Conv {
 }
 
 /// `xegpu.cache_hint` 的取值
-fn hint(a: &Option<Attribute<'_>>) -> Option<String> {
+fn hint(a: &Option<Attr>) -> Option<String> {
     a.as_ref().and_then(|a| a.inner()).map(|s| String::from(s.trim()))
 }
 
 /// 读的缓存控制（同上游 `translateLoadXeGPUCacheHint`）
-fn load_cc(l1: &Option<Attribute<'_>>, l3: &Option<Attribute<'_>>) -> Attribute<'static> {
+fn load_cc(l1: &Option<Attr>, l3: &Option<Attr>) -> Attr {
     let (l1, l3) = (hint(l1), hint(l3));
     let s = if l1.is_none() && l3.is_none() {
         "Use_Default"
@@ -354,7 +355,7 @@ fn load_cc(l1: &Option<Attribute<'_>>, l3: &Option<Attribute<'_>>) -> Attribute<
 }
 
 /// 写的缓存控制（同上游 `translateStoreXeGPUCacheHint`）
-fn store_cc(l1: &Option<Attribute<'_>>, l3: &Option<Attribute<'_>>) -> Attribute<'static> {
+fn store_cc(l1: &Option<Attr>, l3: &Option<Attr>) -> Attr {
     let (l1, l3) = (hint(l1), hint(l3));
     let s = if l1.is_none() && l3.is_none() {
         String::from("Use_Default")

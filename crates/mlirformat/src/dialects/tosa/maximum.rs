@@ -15,7 +15,7 @@ pub struct MaximumOp {
 
 impl<'a> IRParse<'a> for MaximumOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        enum_form::parse(ssa, p, "tosa.maximum", "nan_mode")
+        enum_form::parse::<Self, NanPropagationMode>(ssa, p, "tosa.maximum", "nan_mode")
     }
 }
 

@@ -16,9 +16,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, Const, FloatKind, FunctionType, OpId, ShapedKind, Signedness, Str, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, FloatKind, TypeData, OpId, ShapedKind, Signedness, Sym, Ty, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, func, math, vector};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -61,7 +62,7 @@ impl Pass for ArithToApFloat {
         "convert-arith-to-apfloat"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         run(&self.behaviors, cx, ssa, op, false, self.name())
     }
 }
@@ -71,7 +72,7 @@ impl Pass for MathToApFloat {
         "convert-math-to-apfloat"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         run(&self.behaviors, cx, ssa, op, true, self.name())
     }
 }
@@ -92,7 +93,7 @@ enum Kind {
     Is(&'static str),
 }
 
-fn arith_kind(ssa: &SsaCfg<'_>, o: OpId) -> Option<Kind> {
+fn arith_kind(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<Kind> {
     let op = ssa.op(o);
     Some(if op.is::<arith::AddF>() {
         Kind::Float("add")
@@ -133,7 +134,7 @@ fn arith_kind(ssa: &SsaCfg<'_>, o: OpId) -> Option<Kind> {
     })
 }
 
-fn math_kind(ssa: &SsaCfg<'_>, o: OpId) -> Option<Kind> {
+fn math_kind(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<Kind> {
     let op = ssa.op(o);
     Some(if op.is::<math::AbsF>() {
         Kind::Float("abs")
@@ -176,13 +177,13 @@ fn semantics(k: FloatKind) -> i64 {
     }
 }
 
-fn int(w: u32) -> Type<'static> {
-    Type::Integer { signedness: Signedness::Signless, width: w }
+fn int(w: u32) -> Ty {
+    TypeData::Integer { signedness: Signedness::Signless, width: w }
 }
 
 /// 整数 / 浮点（或其向量）且不超过 64 位（上游 `checkPreconditions`）
-fn supported(t: &Type<'_>) -> bool {
-    matches!(t.element_type(), Type::Integer { .. } | Type::Float(_)) && t.element_type().bit_width().is_some_and(|w| w <= 64)
+fn supported(t: Ty) -> bool {
+    matches!(t.element_type(), TypeData::Integer { .. } | TypeData::Float(_)) && t.element_type().bit_width().is_some_and(|w| w <= 64)
 }
 
 struct Lower<'r, 's, 'a> {
@@ -196,17 +197,17 @@ impl Lower<'_, '_, '_> {
         self.rw.ssa().op(o).result(0)
     }
 
-    fn constant(&mut self, k: i64, ty: Type<'static>) -> ValueId {
+    fn constant(&mut self, k: i64, ty: Ty) -> ValueId {
         let w = ty.bit_width().unwrap_or(64);
         let value = Attribute::from(Const::int(ApInt::new(w, i128::from(k)), ty.clone()));
-        let h_result = self.rw.ssa().interners().legacy_ty(&ty);
+        let h_result = self.rw.ssa().cfg().interners().legacy_ty(&ty);
         let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
         self.v(o)
     }
 
     /// 没有就在模块开头补声明（上游 `lookupOrCreateFnDecl`）；已有但类型不同时给出（那个函数，报错信息）
-    fn declare(&mut self, name: &str, inputs: Vec<Type<'static>>, result: Type<'static>) -> Result<(), (OpId, String)> {
-        let sig = Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results: vec![result] }));
+    fn declare(&mut self, name: &str, inputs: Vec<Ty>, result: Ty) -> Result<(), (OpId, String)> {
+        let sig = TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs, results: vec![result] }));
         let ssa = self.rw.ssa();
         let Some(top) = ssa.op(self.module).regions().first().and_then(|&r| ssa.region(r).blocks().first().copied()) else { return Ok(()) };
         if let Some(f) = ssa.block(top).ops().find(|&o| ssa.op(o).get::<func::FuncOp>().is_some_and(|f| f.sym_name == name)) {
@@ -217,17 +218,17 @@ impl Lower<'_, '_, '_> {
             return Err((f, alloc::format!("matched function '{name}' but with different type: '{found}' (expected '{sig}')")));
         }
         let sig = match sig {
-            Type::Function(f) => *f,
+            TypeData::Function(f) => *f,
             _ => unreachable!(),
         };
-        let f = func::FuncOp { sym_name: String::from(name), function_type: Type::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() };
+        let f = func::FuncOp { sym_name: String::from(name), function_type: TypeData::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() };
         self.rw.create_at(&f, At::Start(top));
         Ok(())
     }
 
-    fn call(&mut self, name: &str, args: Vec<ValueId>, result: Type<'static>) -> ValueId {
-        let results = vec![self.rw.ssa().interners().legacy_ty(&result)];
-        let c = func::Call { callee: Attribute::SymbolRef(vec![Str::from(String::from(name))]), operands: args, results, ..Default::default() };
+    fn call(&mut self, name: &str, args: Vec<ValueId>, result: Ty) -> ValueId {
+        let results = vec![self.rw.ssa().cfg().interners().legacy_ty(&result)];
+        let c = func::Call { callee: AttrData::SymbolRef(vec![Str::from(String::from(name))]), operands: args, results, ..Default::default() };
         let o = self.rw.create_at(&c, self.at);
         self.v(o)
     }
@@ -235,35 +236,35 @@ impl Lower<'_, '_, '_> {
     /// 浮点按位转成 `i64`
     fn bits(&mut self, x: ValueId) -> ValueId {
         let w = self.rw.ssa().value(x).ty().bit_width().unwrap_or(64);
-        let out_ty = self.rw.ssa().interners().legacy_ty(&int(w));
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&int(w));
         let b = self.rw.create_at(&arith::Bitcast { input: x, out: out_ty, ..Default::default() }, self.at);
         let b = self.v(b);
-        let out_ty = self.rw.ssa().interners().legacy_ty(&int(64));
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&int(64));
         let e = self.rw.create_at(&arith::ExtUI { input: b, out: out_ty, ..Default::default() }, self.at);
         self.v(e)
     }
 
     /// `i64` 按位转回浮点 `ty`
-    fn from_bits(&mut self, x: ValueId, ty: &Type<'static>) -> ValueId {
+    fn from_bits(&mut self, x: ValueId, ty: Ty) -> ValueId {
         let w = ty.bit_width().unwrap_or(64);
-        let out_ty = self.rw.ssa().interners().legacy_ty(&int(w));
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&int(w));
         let t = self.rw.create_at(&arith::TruncI { input: x, out: out_ty, ..Default::default() }, self.at);
         let t = self.v(t);
-        let out_ty = self.rw.ssa().interners().legacy_ty(&ty);
+        let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&ty);
         let b = self.rw.create_at(&arith::Bitcast { input: t, out: out_ty, ..Default::default() }, self.at);
         self.v(b)
     }
 
-    fn sem(&mut self, ty: &Type<'_>) -> ValueId {
+    fn sem(&mut self, ty: Ty) -> ValueId {
         let k = match ty {
-            Type::Float(k) => semantics(*k),
+            TypeData::Float(k) => semantics(*k),
             _ => 0,
         };
         self.constant(k, int(32))
     }
 
     /// 标量：各操作数、结果的标量类型 → 结果
-    fn scalar(&mut self, kind: &Kind, xs: &[ValueId], res: &Type<'static>) -> ValueId {
+    fn scalar(&mut self, kind: &Kind, xs: &[ValueId], res: Ty) -> ValueId {
         match kind {
             Kind::Float(name) => {
                 let mut args: Vec<ValueId> = xs.iter().map(|&x| self.bits(x)).collect();
@@ -287,7 +288,7 @@ impl Lower<'_, '_, '_> {
                 let w = self.constant(i64::from(res.bit_width().unwrap_or(64)), int(32));
                 let u = self.constant(i64::from(*unsigned), int(1));
                 let r = self.call("_mlir_apfloat_convert_to_int", vec![si, w, u, b], int(64));
-                let out_ty = self.rw.ssa().interners().legacy_ty(&res);
+                let out_ty = self.rw.ssa().cfg().interners().legacy_ty(&res);
                 let t = self.rw.create_at(&arith::TruncI { input: r, out: out_ty, ..Default::default() }, self.at);
                 self.v(t)
             }
@@ -296,9 +297,9 @@ impl Lower<'_, '_, '_> {
                 let mut b = xs[0];
                 if in_w < 64 {
                     let o = if *unsigned {
-                        self.rw.create_at(&arith::ExtUI { input: b, out: self.rw.ssa().interners().legacy_ty(&int(64)), ..Default::default() }, self.at)
+                        self.rw.create_at(&arith::ExtUI { input: b, out: self.rw.ssa().cfg().interners().legacy_ty(&int(64)), ..Default::default() }, self.at)
                     } else {
-                        self.rw.create_at(&arith::ExtSI { input: b, out: self.rw.ssa().interners().legacy_ty(&int(64)), ..Default::default() }, self.at)
+                        self.rw.create_at(&arith::ExtSI { input: b, out: self.rw.ssa().cfg().interners().legacy_ty(&int(64)), ..Default::default() }, self.at)
                     };
                     b = self.v(o);
                 }
@@ -320,7 +321,7 @@ impl Lower<'_, '_, '_> {
                 let ty = self.rw.ty_of(xs[0]);
                 let b = self.bits(xs[0]);
                 let s = self.sem(ty);
-                self.call(&alloc::format!("_mlir_apfloat_is{name}"), vec![s, b], Type::I1)
+                self.call(&alloc::format!("_mlir_apfloat_is{name}"), vec![s, b], Ty::I1)
             }
         }
     }
@@ -333,8 +334,8 @@ impl Lower<'_, '_, '_> {
         const GT: i64 = 2;
         const UN: i64 = 3;
         let vals: &[i64] = match pred {
-            P::AlwaysFalse => return self.constant(0, Type::I1),
-            P::AlwaysTrue => return self.constant(1, Type::I1),
+            P::AlwaysFalse => return self.constant(0, Ty::I1),
+            P::AlwaysTrue => return self.constant(1, Ty::I1),
             P::oeq => &[EQ],
             P::ogt => &[GT],
             P::oge => &[GT, EQ],
@@ -368,8 +369,8 @@ impl Lower<'_, '_, '_> {
 }
 
 /// 函数名与参数类型（声明用）
-fn signature(kind: &Kind, n: usize) -> (String, Vec<Type<'static>>, Type<'static>) {
-    let (i1, i32_, i64_) = (Type::I1, int(32), int(64));
+fn signature(kind: &Kind, n: usize) -> (String, Vec<Ty>, Ty) {
+    let (i1, i32_, i64_) = (Ty::I1, int(32), int(64));
     match kind {
         Kind::Float(name) => (alloc::format!("_mlir_apfloat_{name}"), core::iter::once(i32_).chain(core::iter::repeat_n(i64_.clone(), n)).collect(), i64_),
         Kind::Convert => (String::from("_mlir_apfloat_convert"), vec![i32_.clone(), i32_, i64_.clone()], i64_),
@@ -381,7 +382,7 @@ fn signature(kind: &Kind, n: usize) -> (String, Vec<Type<'static>>, Type<'static
 }
 
 /// `math`：改 math 方言的 op，否则改 arith 的
-fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, math: bool, pass: &str) -> Result<(), PassError> {
+fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, math: bool, pass: &str) -> Result<(), PassError> {
     let ops: Vec<OpId> = ssa.op(root).preorder().collect();
     let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), b);
     for o in ops {
@@ -393,7 +394,7 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, math: bo
         let Some(kind) = kind else { continue };
         let operands = ssa.op(o).operands().to_vec();
         let Some(&r) = ssa.op(o).results().first() else { continue };
-        let res = cx.ctx().interners().legacy_type(ssa.value(r).ty_id());
+        let res = cx.ctx().interners().legacy_type(ssa.value(r).ty());
         if !operands.iter().all(|&v| supported(ssa.value(v).ty())) || !supported(res) {
             continue;
         }
@@ -403,14 +404,14 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, math: bo
             return Err(PassError::new(pass, m).at(f));
         }
         // 向量逐元素（上游 `forEachScalarValue`）
-        let vshape = l.rw.ssa().value(operands[0]).ty().dims().filter(|_| matches!(l.rw.ssa().value(operands[0]).ty(), Type::Shaped(s) if s.kind == ShapedKind::Vector));
+        let vshape = l.rw.ssa().value(operands[0]).ty().dims().filter(|_| matches!(l.rw.ssa().value(operands[0]).ty(), TypeData::Shaped(s) if s.kind == ShapedKind::Vector));
         let repl = match vshape {
             Some(shape) => {
                 let n: usize = shape.iter().map(|&d| d as usize).product();
                 let mut columns: Vec<Vec<ValueId>> = Vec::new();
                 for &v in &operands {
                     let et = l.rw.ssa().value(v).ty().element_type().owned();
-                    let t = l.rw.create_at(&vector::ToElementsOp { source: v, elements: vec![l.rw.ssa().interners().legacy_ty(&et); n], ..Default::default() }, l.at);
+                    let t = l.rw.create_at(&vector::ToElementsOp { source: v, elements: vec![l.rw.ssa().cfg().interners().legacy_ty(&et); n], ..Default::default() }, l.at);
                     columns.push(l.rw.ssa().op(t).results().to_vec());
                 }
                 let elem_res = res.element_type().owned();
@@ -420,7 +421,7 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, math: bo
                     outs.push(l.scalar(&kind, &xs, &elem_res));
                 }
                 let dest = l.rw.ssa().value(operands[0]).ty().owned().with_element(elem_res);
-                let f = l.rw.create_at(&vector::FromElementsOp { elements: outs, dest: l.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, l.at);
+                let f = l.rw.create_at(&vector::FromElementsOp { elements: outs, dest: l.rw.ssa().cfg().interners().legacy_ty(&dest), ..Default::default() }, l.at);
                 l.v(f)
             }
             None => l.scalar(&kind, &operands, res),

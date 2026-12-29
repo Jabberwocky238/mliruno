@@ -10,8 +10,7 @@ use mlircontext::Attr;
 pub struct ScanOp {
     pub source: ValueId,
     pub initial_value: ValueId,
-    #[attr(dialect = "vector.kind")]
-    pub kind: Attr,
+    pub kind: CombiningKind,
     #[attr(int = "i64")]
     pub reduction_dim: Attr,
     pub inclusive: Attr,

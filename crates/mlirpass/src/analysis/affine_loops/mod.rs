@@ -7,9 +7,10 @@ use deps::Deps;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, BlockId, MemRefType, OpId, ShapedType, Ty, Type, ValueId, VectorType};
+use mlircontext::{BlockId, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, arith};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 
 use crate::behaviors::Combiner as Kind;
 use crate::behaviors::MemEffects;
@@ -25,18 +26,18 @@ pub(crate) struct Reduction {
 /// 仿射循环的查询
 pub(crate) struct AffineLoops<'r, 's, 'a> {
     pub(crate) cx: PassCx<'r>,
-    pub(crate) ssa: &'s SsaCfg<'a>,
+    pub(crate) ssa: &'s StaticSingleAssignment<'_>,
     /// 认组合运算用的行为表
     pub(crate) combine: &'s crate::behaviors::CombineTable,
 }
 
 impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
     /// 向量元素类型合法（整数、`index`、浮点）
-    pub(crate) fn valid_elem(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Integer { .. } | Type::Index | Type::Float(_))
+    pub(crate) fn valid_elem(ty: Ty) -> bool {
+        matches!(ty, TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_))
     }
 
-    pub(crate) fn ssa(&self) -> &'s SsaCfg<'a> {
+    pub(crate) fn ssa(&self) -> &'s StaticSingleAssignment<'_> {
         self.ssa
     }
 
@@ -165,7 +166,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
             }
             let bad_operand = ssa.op(o).operands().iter().any(|&v| {
                 let t = ssa.value(v).ty();
-                match MemRefType::try_from(t) {
+                match Shaped::memref(t) {
                     Ok(m) => !AffineLoops::valid_elem(m.elem()),
                     Err(()) => !AffineLoops::valid_elem(t),
                 }
@@ -181,7 +182,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
             }
             if name == "affine.load" || name == "affine.store" {
                 let Some((memref, ..)) = self.access(o) else { return false };
-                if VectorType::try_from(ssa.value(memref).ty().element_type()).is_ok() {
+                if Shaped::vector(ssa.value(memref).ty().element_type()).is_ok() {
                     return false;
                 }
                 if let Some(d) = dim.as_deref_mut() {

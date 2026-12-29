@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{IdSet, OpId, Traits};
-use mlirformat::{SsaCfg, SymbolVisibility};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::SymbolVisibility;
 
 use crate::analysis::SymbolLiveness;
 use crate::{Pass, PassCx, PassError};
@@ -34,7 +35,7 @@ impl Pass for SymbolDce {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), format!("{} 不是符号表，不能跑 symbol-dce", ssa.op(op).data().name())).at(op));

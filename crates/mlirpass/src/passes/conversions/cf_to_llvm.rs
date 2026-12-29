@@ -14,9 +14,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, Extended, OpId, Str, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, Sym, Ty, ValueId};
 use mlirformat::dialects::{cf, llvm};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::{Build, LlvmTypes, Split};
 use crate::analysis::Reachable;
@@ -45,9 +45,9 @@ impl Pass for CfToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
-        let sites = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Sites>| {
+        let sites = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Sites>| {
             let mut sites: Sites = kids.into_iter().flatten().collect();
             sites.extend(self.work(name, cx, ssa, root, skip)?);
             Ok(sites)
@@ -59,7 +59,7 @@ impl Pass for CfToLlvm {
 
 impl CfToLlvm {
     /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 cf op，交回各 assert 的消息地址与消息
-    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<Sites, PassError> {
+    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) -> Result<Sites, PassError> {
         let mut sites = Sites::new();
         let before = super::casts_before(ssa, root, skip);
         // 不可达块里的不转（同 MLIR：转换驱动只走可达块）
@@ -138,7 +138,7 @@ impl CfToLlvm {
         }
         // 分支值的元素类型跟着换（`vector<Nxindex>` → `vector<Nxi64>`）
         let case_values = x.case_values.as_ref().map(|a| match a {
-            Attribute::Builtin { name, body, ty } => Attribute::Builtin {
+            AttrData::Builtin { name, body, ty } => AttrData::Builtin {
                 name: name.clone(),
                 body: body.clone(),
                 ty: ty.as_ref().map(|t| self.types.convert(t)),
@@ -184,15 +184,15 @@ impl CfToLlvm {
         let fail = b.ssa.region_mut(region).insert_block(i);
         let at = At::End(fail);
         let ptr = self.types.ptr();
-        let h_res = b.ssa.interners().legacy_ty(&ptr);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
         let addr = b.op(&llvm::AddressOfOp { global_name: symbol(MSG), res: h_res, ..Default::default() }, at);
         let base = b.ssa.op(addr).result(0);
-        let h_res = b.ssa.interners().legacy_ty(&ptr);
+        let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
         let gep = b.value(
             &llvm::GEPOp {
                 base,
                 raw_constant_indices: Attribute::dense_array(32, &[0]),
-                elem_type: Attribute::Type(msg_type(&msg)),
+                elem_type: AttrData::Type(msg_type(&msg)),
                 res: h_res,
                 ..Default::default()
             },
@@ -208,7 +208,7 @@ impl CfToLlvm {
 
     /// 外层：各消息按所在的最近 `builtin.module`（没有就是 `root`）分组，分别放进那个模块（同 MLIR
     /// `getParentOfType<ModuleOp>`）
-    fn messages(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, sites: Sites) {
+    fn messages(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, sites: Sites) {
         let mut groups: Vec<(OpId, Sites)> = Vec::new();
         for (addr, msg) in sites {
             let m = ssa.op(addr).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>()).unwrap_or(root);
@@ -223,7 +223,7 @@ impl CfToLlvm {
     }
 
     /// 模块 `root` 里：各消息建私有常量全局（名字不与已有符号重复），`addressof` 换成真名；补 `puts` / `abort` 声明
-    fn messages_in(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, sites: Sites) {
+    fn messages_in(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, sites: Sites) {
         if sites.is_empty() {
             return;
         }
@@ -232,8 +232,8 @@ impl CfToLlvm {
         let mut taken: Vec<String> = ssa
             .block(top)
             .ops()
-            .filter_map(|o| match ssa.op(o).data().attr(ssa.interners(), "sym_name")? {
-                Attribute::Str { lit, .. } => Some(String::from(&**lit)),
+            .filter_map(|o| match ssa.op(o).data().attr(ssa.cfg().interners(), "sym_name")? {
+                AttrData::Str { lit, .. } => Some(String::from(&**lit)),
                 _ => None,
             })
             .collect();
@@ -258,17 +258,17 @@ impl CfToLlvm {
                     global_type,
                     constant: true,
                     sym_name: name.clone(),
-                    linkage: Attribute::Extended {
+                    linkage: AttrData::Extended {
                         ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }),
                         ty: None,
                     },
-                    value: Some(Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", bytes.join(", "))), ty: Some(data_ty) }),
+                    value: Some(AttrData::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", bytes.join(", "))), ty: Some(data_ty) }),
                     ..Default::default()
                 },
                 At::Start(top),
             );
             let old = b.ssa.op(addr).result(0);
-            let h_res = b.ssa.interners().legacy_ty(&self.types.ptr());
+            let h_res = b.ssa.cfg().interners().legacy_ty(&self.types.ptr());
             let v = b.value(&llvm::AddressOfOp { global_name: symbol(&name), res: h_res, ..Default::default() }, At::Before(addr));
             b.ssa.value_mut(old).replace_all_uses(v);
             b.ssa.op_mut(addr).erase();
@@ -276,22 +276,22 @@ impl CfToLlvm {
         let t = self.types;
         if need_puts {
             let ty = t.func_type(&[t.ptr()], &[]);
-            b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from("puts"), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
+            b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from("puts"), ty: None }, function_type: AttrData::Type(ty), ..Default::default() }, At::Start(top));
         }
         if need_abort {
             let ty = t.func_type(&[], &[]);
-            b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from("abort"), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
+            b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from("abort"), ty: None }, function_type: AttrData::Type(ty), ..Default::default() }, At::Start(top));
         }
     }
 }
 
 /// 消息全局的类型：`!llvm.array<(字节数 + 1) x i8>`
-fn msg_type(msg: &str) -> Type<'static> {
+fn msg_type(msg: &str) -> Ty {
     mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{} x i8>", msg.len() + 1))
 }
 
-fn symbol(name: &str) -> Attribute<'static> {
-    Attribute::SymbolRef(alloc::vec![Str::from(String::from(name))])
+fn symbol(name: &str) -> Attr {
+    AttrData::SymbolRef(alloc::vec![Str::from(String::from(name))])
 }
 
 /// `llvm.call @callee(args)`，无结果
@@ -300,7 +300,7 @@ fn call(b: &mut Build<'_, '_>, callee: &str, callee_operands: Vec<ValueId>, at: 
         &llvm::CallOp {
             callee_operands,
             callee: Some(symbol(callee)),
-            op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
+            op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
             ..Default::default()
         },
         at,

@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 // TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
 #[mlir::op(
     "llvm.intr.dbg.declare",
@@ -11,9 +9,8 @@ use mlircontext::Attr;
 pub struct DbgDeclareOp {
     pub addr: ValueId,
     #[name = "varInfo"]
-    #[attr(dialect = "llvm.di_local_variable")]
-    pub var_info: Attr,
+    pub var_info: DILocalVariable,
     #[name = "locationExpr"]
-    #[attr(dialect = "llvm.di_expression", default = "<>")]
-    pub location_expr: Option<Attr>,
+    #[attr(default = "<>")]
+    pub location_expr: DIExpression,
 }

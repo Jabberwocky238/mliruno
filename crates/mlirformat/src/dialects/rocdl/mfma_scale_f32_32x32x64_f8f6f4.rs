@@ -11,10 +11,8 @@ pub struct MfmaScaleF3232x32x64F8f6f4Op {
     pub a: ValueId,
     pub b: ValueId,
     pub c: ValueId,
-    #[attr(dialect = "rocdl<matrix_format")]
-    pub cbsz: Attr,
-    #[attr(dialect = "rocdl<matrix_format")]
-    pub blgp: Attr,
+    pub cbsz: MatrixFormat,
+    pub blgp: MatrixFormat,
     #[name = "opselA"]
     #[attr(int = "i32")]
     pub opsel_a: Attr,

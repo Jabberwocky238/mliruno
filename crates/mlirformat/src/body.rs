@@ -9,8 +9,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, AttrTrait, Dim, FloatKind, Context, ShapedKind, Ty, TypeData};
-use crate::{AffineMap, ApFloat, Const, Scalar};
+use mlircontext::{Attr, AttrData, AttrTrait, Dim, Context, ShapedKind, Ty, TypeData};
+use crate::{AffineMap, Const, Scalar};
 
 /// 正文的读写，都是关联函数
 pub struct Body;
@@ -235,33 +235,6 @@ impl FastMathFlags for Attr {
     }
 }
 
-impl Body {
-    /// `#arith.fastmath<..>` / `#llvm.fastmath<..>` 的体按 MLIR 位枚举的打印规范：标志按声明顺序（分隔符 arith `,`、llvm `, `），全有写 `fast`，
-    /// 全无写 `none`。已经规范（或不是这两个属性、写法不认识）时为 `None`
-    pub(crate) fn fastmath(name: &str, body: &str) -> Option<String> {
-        const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
-        if name != "arith.fastmath" && name != "llvm.fastmath" {
-            return None;
-        }
-        let inner = body.strip_prefix('<')?.strip_suffix('>')?;
-        let mut bits = 0u8;
-        for w in inner.split(',').map(str::trim) {
-            bits |= match w {
-                "fast" => 0x7f,
-                "none" => 0,
-                w => 1 << FLAGS.iter().position(|f| *f == w)?,
-            };
-        }
-        let out = match bits {
-            0x7f => String::from("<fast>"),
-            0 => String::from("<none>"),
-            // 分隔符随方言：arith 写 `,`，llvm 写 `, `
-            _ => format!("<{}>", FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect::<Vec<_>>().join(if name == "llvm.fastmath" { ", " } else { "," })),
-        };
-        (out != body).then_some(out)
-    }
-}
-
 // ---- 扫描 ----
 
 impl Body {
@@ -318,23 +291,6 @@ impl Body {
 // ---- 方言属性、方言类型 ----
 
 impl Body {
-    /// 方言属性缺省值的 `<..>` 体：宏在编译期按同样规则拼好放进 `default_body`，这里只给手写的 `Slot` 兜底
-    pub(crate) fn wrapped(ns: &str, d: &str) -> String {
-        match ns.split_once('<') {
-            Some((_, mnemonic)) => format!("<{mnemonic} {d}>"),
-            None if d.starts_with('<') => String::from(d),
-            None => format!("<{d}>"),
-        }
-    }
-
-    /// 名为 `name`、不带类型的方言属性的正文（没写正文为空串）
-    pub(crate) fn untyped<'i>(ctx: &'i Context, a: Attr, name: &str) -> Option<&'i str> {
-        match ctx.attr_data(a) {
-            AttrData::Extended { ty: None, .. } => Body::of(ctx, a, name),
-            _ => None,
-        }
-    }
-
     /// 方言类型 `!方言.名字<..>` 的名字（带方言前缀）；不是方言类型为 `None`
     pub(crate) fn name_ty(ctx: &Context, t: Ty) -> Option<&str> {
         match ctx.ty_data(t) {
@@ -385,197 +341,6 @@ impl Body {
         Body::is_bare_id(key).then(|| format!("<{key}>"))
     }
 
-    /// `!llvm.struct` / `array` / `func` 与 `#llvm.md_node` 的 body 按上游打印规整：空白（[`Body::llvm_ws`]），以及具名结构体体里对自己的
-    /// 引用（[`Body::llvm_struct_self_refs`]）；本已规整时返回 `None`
-    pub(crate) fn llvm(name: &str, body: &str) -> Option<String> {
-        let ws = Body::llvm_ws(name, body);
-        let refs = Body::llvm_struct_self_refs(name, ws.as_deref().unwrap_or(body));
-        refs.or(ws)
-    }
-
-    /// 具名结构体的元素里有 llvm 不兼容的类型（`index`、tensor、memref 等）时，它本身也不兼容；上游打印体的元素时不兼容的类型
-    /// 带方言前缀（`dispatchPrint`），所以体里对自己的引用写成 `!llvm.struct<"名">`。没有要改的为 `None`
-    pub(crate) fn llvm_struct_self_refs(name: &str, body: &str) -> Option<String> {
-        if name != "llvm.struct" {
-            return None;
-        }
-        let inner = body.strip_prefix("<\"")?.strip_suffix('>')?;
-        let (id, rest) = inner.split_once('"')?;
-        let rest = rest.strip_prefix(", ")?;
-        let (packed, rest) = match rest.strip_prefix("packed ") {
-            Some(r) => ("packed ", r),
-            None => ("", rest),
-        };
-        let elems_text = rest.strip_prefix('(')?.strip_suffix(')')?;
-        // 顶层逗号切开
-        let (mut elems, mut depth, mut quoted, mut start) = (Vec::new(), 0i32, false, 0);
-        for (i, c) in elems_text.char_indices() {
-            match c {
-                '"' => quoted = !quoted,
-                _ if quoted => {}
-                '<' | '(' | '[' => depth += 1,
-                '>' | ')' | ']' => depth -= 1,
-                ',' if depth == 0 => {
-                    elems.push(elems_text[start..i].trim());
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-        elems.push(elems_text[start..].trim());
-        let incompatible = |e: &str| ["index", "tensor<", "memref<", "complex<", "tuple<", "none"].iter().any(|p| e.starts_with(p)) || (e.starts_with('!') && !e.starts_with("!llvm."));
-        if !elems.iter().any(|e| incompatible(e)) {
-            return None;
-        }
-        let me = format!("struct<\"{id}\">");
-        if !elems.iter().any(|e| *e == me) {
-            return None;
-        }
-        let out: Vec<String> = elems.iter().map(|e| if *e == me { format!("!llvm.{me}") } else { String::from(*e) }).collect();
-        Some(format!("<\"{id}\", {packed}({})>", out.join(", ")))
-    }
-
-    /// 空白按上游打印规整：连续空白并成一个空格，括号内侧与逗号前不留空格，逗号后恰好一个空格（`(i32,i32)` → `(i32, i32)`，
-    /// 同上游 `LLVMStructType` 的打印；字符串字面量里不动）；本已规整时返回 `None`
-    pub(crate) fn llvm_ws(name: &str, body: &str) -> Option<String> {
-        if !matches!(name, "llvm.struct" | "llvm.array" | "llvm.func" | "llvm.md_node") || !body.contains(['\n', '\t', '\r']) && !body.contains("  ") && !body.contains("( ") && !body.contains(" )") && !Body::tight_comma(body) {
-            return None;
-        }
-        let mut out = String::with_capacity(body.len());
-        let mut quoted = false;
-        let mut pending = false;
-        let mut prev = '\0';
-        for c in body.chars() {
-            if quoted {
-                out.push(c);
-                if c == '"' && prev != '\\' {
-                    quoted = false;
-                }
-                prev = c;
-                continue;
-            }
-            if c.is_whitespace() {
-                pending = true;
-                continue;
-            }
-            if pending && !matches!(out.chars().last(), Some('(' | '<' | '[' | ' ') | None) && !matches!(c, ')' | '>' | ']' | ',') {
-                out.push(' ');
-            }
-            pending = false;
-            if c == ',' {
-                out.push_str(", ");
-                prev = c;
-                continue;
-            }
-            if c == '"' {
-                quoted = true;
-            }
-            out.push(c);
-            prev = c;
-        }
-        (out != body).then_some(out)
-    }
-
-    /// 有后面紧跟非空白的逗号（不看字符串字面量里的）
-    pub(crate) fn tight_comma(body: &str) -> bool {
-        let mut quoted = false;
-        let mut prev = '\0';
-        let mut it = body.chars().peekable();
-        while let Some(c) = it.next() {
-            if quoted {
-                quoted = !(c == '"' && prev != '\\');
-            } else if c == '"' {
-                quoted = true;
-            } else if c == ',' && it.peek().is_some_and(|n| !n.is_whitespace()) {
-                return true;
-            }
-            prev = c;
-        }
-        false
-    }
-
-    /// `!quant.uniform<..>` 的体按 MLIR `printUniformQuantizedType` / `printUniformQuantizedPerAxisType` 的写法：存储类型的上下界
-    /// 是缺省范围时省掉；scale 同浮点属性的写法；零点为 0 时省掉；逐轴参数用 `,` 分隔。写法不认识
-    /// （如分块量化）或已经规范时为 `None`
-    pub(crate) fn quant_uniform(name: &str, body: &str) -> Option<String> {
-        if name != "quant.uniform" {
-            return None;
-        }
-        let inner = body.strip_prefix('<')?.strip_suffix('>')?.trim();
-        let (head, params) = Body::split_top(inner)?;
-        // 存储类型（可带 `<min:max>`）
-        let sname_end = head.find(|c| c == ':' || c == '<')?;
-        let (storage, mut rest) = head.split_at(sname_end);
-        let signed = storage.starts_with('i');
-        let width: u32 = storage.get(1..)?.parse().ok()?;
-        if !(storage.starts_with('i') || storage.starts_with('u')) || width == 0 || width > 64 {
-            return None;
-        }
-        let mut storage = String::from(storage);
-        if let Some(r) = rest.strip_prefix('<') {
-            let (bounds, after) = r.split_once('>')?;
-            let (lo, hi) = bounds.split_once(':')?;
-            let (lo, hi): (i128, i128) = (lo.trim().parse().ok()?, hi.trim().parse().ok()?);
-            let (dlo, dhi) = if signed { (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1) } else { (0, (1i128 << width) - 1) };
-            if (lo, hi) != (dlo, dhi) {
-                storage = format!("{storage}<{lo}:{hi}>");
-            }
-            rest = after;
-        }
-        let rest = rest.strip_prefix(':')?.trim();
-        let params = params.trim();
-        let out = if let Some((expressed, blocks)) = rest.split_once(":{") {
-            // sub-channel：`{维:块大小, ..}` 与嵌套的参数表（上游 `UniformQuantizedSubChannelType` 的打印用 `, ` 分隔）
-            let blocks = blocks.strip_suffix('}')?;
-            let blocks = blocks
-                .split(',')
-                .map(|b| b.split_once(':').and_then(|(d, k)| Some(format!("{}:{}", d.trim().parse::<i64>().ok()?, k.trim().parse::<i64>().ok()?))))
-                .collect::<Option<Vec<_>>>()?;
-            format!("<{storage}:{}:{{{}}}, {}>", expressed.trim(), blocks.join(", "), Body::quant_nested(params)?)
-        } else if let Some(list) = params.strip_prefix('{') {
-            let list = list.strip_suffix('}')?;
-            if list.contains('{') {
-                return None;
-            }
-            let (expressed, axis) = rest.rsplit_once(':')?;
-            let axis: i64 = axis.trim().parse().ok()?;
-            let ps = list.split(',').map(Body::quant_param).collect::<Option<Vec<_>>>()?;
-            format!("<{storage}:{}:{axis}, {{{}}}>", expressed.trim(), ps.join(","))
-        } else {
-            format!("<{storage}:{rest}, {}>", Body::quant_param(params)?)
-        };
-        (out != body).then_some(out)
-    }
-
-    /// sub-channel 的嵌套参数表：各层用 `, ` 分隔，叶子按 [`Body::quant_param`] 规整
-    pub(crate) fn quant_nested(s: &str) -> Option<String> {
-        let s = s.trim();
-        let Some(inner) = s.strip_prefix('{') else { return Body::quant_param(s) };
-        let mut rest = inner.strip_suffix('}')?;
-        let mut parts = Vec::new();
-        while let Some((a, b)) = Body::split_top(rest) {
-            parts.push(Body::quant_nested(a)?);
-            rest = b;
-        }
-        parts.push(Body::quant_nested(rest)?);
-        Some(format!("{{{}}}", parts.join(", ")))
-    }
-
-    /// 量化参数 `scale[:zero_point]`
-    pub(crate) fn quant_param(p: &str) -> Option<String> {
-        let (scale, zp) = match p.trim().split_once(':') {
-            Some((s, z)) => (s.trim(), z.trim().parse::<i64>().ok()?),
-            None => (p.trim(), 0),
-        };
-        scale.parse::<f64>().ok()?;
-        let s = Body::float_text(scale)?;
-        Some(if zp == 0 { s } else { format!("{s}:{zp}") })
-    }
-
-    /// scale 的写法：同 MLIR `AsmPrinter::printFloat`（与 f64 浮点属性一样：6 位有效数字能还原时写 `5.000000e-01`，否则写全精度）
-    pub(crate) fn float_text(lit: &str) -> Option<String> {
-        ApFloat::parse(FloatKind::F64, lit).map(ApFloat::print)
-    }
 }
 
 #[cfg(test)]

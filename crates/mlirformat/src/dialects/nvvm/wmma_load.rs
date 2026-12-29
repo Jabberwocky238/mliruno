@@ -18,11 +18,8 @@ pub struct WMMALoadOp {
     pub n: Attr,
     #[attr(int = "i32")]
     pub k: Attr,
-    #[attr(dialect = "nvvm.mma_layout")]
-    pub layout: Attr,
-    #[attr(dialect = "nvvm.mma_type")]
-    pub eltype: Attr,
-    #[attr(dialect = "nvvm.mma_frag")]
-    pub frag: Attr,
+    pub layout: MMALayout,
+    pub eltype: MMATypes,
+    pub frag: MMAFrag,
     pub res: Ty,
 }

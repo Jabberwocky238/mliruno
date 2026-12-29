@@ -5,8 +5,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, IdSet, OpId, Traits};
-use mlirformat::{SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
+use mlircontext::{Attr, AttrData, Context, IdSet, OpId, Traits};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 /// 符号活性：带符号的 op 的表，以及按符号表 op 缓存的"名字 → 符号"
 pub(crate) struct SymbolLiveness<'c> {
@@ -21,17 +22,17 @@ impl<'c> SymbolLiveness<'c> {
     }
 
     /// `o` 是符号 op
-    pub(crate) fn is_symbol(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    pub(crate) fn is_symbol(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         self.symbols.symbol_name(ssa.op(o)).is_some()
     }
 
     /// 符号 `o` 的可见性（不是符号时按 `public`）
-    pub(crate) fn visibility(&self, ssa: &SsaCfg<'_>, o: OpId) -> SymbolVisibility {
+    pub(crate) fn visibility(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> SymbolVisibility {
         self.symbols.symbol_visibility(ssa.op(o)).unwrap_or_default()
     }
 
     /// 计算符号表 `table` 里存活的符号（MLIR `SymbolDCE::computeLiveness`）；`hidden`：表对外不可见
-    pub(crate) fn liveness(&mut self, ssa: &SsaCfg<'_>, table: OpId, hidden: bool, live: &mut IdSet<OpId>) {
+    pub(crate) fn liveness(&mut self, ssa: &StaticSingleAssignment<'_>, table: OpId, hidden: bool, live: &mut IdSet<OpId>) {
         let mut work: Vec<OpId> = Vec::new();
         for &r in ssa.op(table).regions().iter().take(1) {
             for &b in ssa.region(r).blocks() {
@@ -77,7 +78,7 @@ impl<'c> SymbolLiveness<'c> {
     }
 
     /// 在符号表 `table` 里按路径 `@a::@b` 找符号：返回沿途找到的各个符号（找不到的那一段之后停止）
-    fn resolve(&mut self, ssa: &SsaCfg<'_>, table: OpId, path: &[String]) -> Vec<OpId> {
+    fn resolve(&mut self, ssa: &StaticSingleAssignment<'_>, table: OpId, path: &[String]) -> Vec<OpId> {
         let mut out = Vec::new();
         let mut scope = table;
         for name in path {
@@ -90,11 +91,11 @@ impl<'c> SymbolLiveness<'c> {
 }
 
 /// `o` 及其内部（不进入嵌套符号表）的属性里引用的符号路径（MLIR `SymbolTable::getSymbolUses`）
-fn symbol_uses(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<Vec<String>>) {
+fn symbol_uses(ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId, out: &mut Vec<Vec<String>>) {
     let mut walk = ssa.op(o).preorder();
     while let Some(x) = walk.next() {
         let op = ssa.op(x).data();
-        for (_, v) in op.prop_list(ssa.interners()).chain(op.attr_list(ssa.interners())) {
+        for (_, v) in op.prop_list(ssa.cfg().interners()).chain(op.attr_list(ssa.cfg().interners())) {
             attr_refs(v, out);
         }
         // 嵌套符号表本身的属性算，里面的不算
@@ -105,30 +106,30 @@ fn symbol_uses(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<Vec<Strin
 }
 
 /// 属性（递归进数组、字典、方言属性的参数）里的符号引用
-pub(crate) fn attr_refs(a: &Attribute<'_>, out: &mut Vec<Vec<String>>) {
+pub(crate) fn attr_refs(a: Attr, out: &mut Vec<Vec<String>>) {
     match a {
-        Attribute::SymbolRef(path) => out.push(path.iter().map(|s| String::from(&**s)).collect()),
-        Attribute::Array(xs) => xs.iter().for_each(|x| attr_refs(x, out)),
-        Attribute::Dict(xs) => xs.iter().filter_map(|n| n.value.as_ref()).for_each(|x| attr_refs(x, out)),
-        Attribute::Extended { ext, .. } => ext.params.iter().for_each(|x| attr_refs(x, out)),
+        AttrData::SymbolRef(path) => out.push(path.iter().map(|s| String::from(&**s)).collect()),
+        AttrData::Array(xs) => xs.iter().for_each(|x| attr_refs(x, out)),
+        AttrData::Dict(xs) => xs.iter().filter_map(|n| n.value.as_ref()).for_each(|x| attr_refs(x, out)),
+        AttrData::Extended { ext, .. } => ext.params.iter().for_each(|x| attr_refs(x, out)),
         _ => {}
     }
 }
 
 /// `o` 自己（不含内部 op）的属性里的符号引用
-pub(crate) fn own_refs(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
+pub(crate) fn own_refs(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Vec<Vec<String>> {
     let op = ssa.op(o).data();
     let mut out = Vec::new();
-    for (_, v) in op.prop_list(ssa.interners()) {
+    for (_, v) in op.prop_list(ssa.cfg().interners()) {
         attr_refs(v, &mut out);
     }
-    for (_, v) in op.attr_list(ssa.interners()) {
+    for (_, v) in op.attr_list(ssa.cfg().interners()) {
         attr_refs(v, &mut out);
     }
     out
 }
 
 /// `o` 及其内部的 op 的属性里的符号引用
-pub(crate) fn refs_in(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
+pub(crate) fn refs_in(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Vec<Vec<String>> {
     ssa.op(o).preorder().flat_map(|x| own_refs(ssa, x)).collect()
 }

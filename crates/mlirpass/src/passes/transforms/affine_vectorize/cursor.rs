@@ -1,7 +1,7 @@
 //! 向量化时的插入点。
 
 use mlircontext::{BlockId, OpId};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 /// 插入点：某 op 之前，或块末尾
 #[derive(Debug, Clone, Copy)]
@@ -18,7 +18,7 @@ impl Cursor {
         }
     }
 
-    pub(super) fn block(self, ssa: &SsaCfg<'_>) -> Option<BlockId> {
+    pub(super) fn block(self, ssa: &StaticSingleAssignment<'_>) -> Option<BlockId> {
         match self {
             Cursor::Before(o) => ssa.op(o).parent_block(),
             Cursor::End(b) => Some(b),
@@ -26,12 +26,12 @@ impl Cursor {
     }
 
     /// 块首
-    pub(super) fn start(ssa: &SsaCfg<'_>, b: BlockId) -> Self {
+    pub(super) fn start(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Self {
         ssa.block(b).first_op().map_or(Cursor::End(b), Cursor::Before)
     }
 
     /// 紧跟 `o` 之后
-    pub(super) fn after(ssa: &SsaCfg<'_>, o: OpId) -> Self {
+    pub(super) fn after(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Self {
         match ssa.op(o).next() {
             Some(n) => Cursor::Before(n),
             None => Cursor::End(ssa.op(o).parent_block().expect("op 在块里")),

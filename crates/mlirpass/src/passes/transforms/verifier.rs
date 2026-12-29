@@ -11,9 +11,10 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attribute, BlockId, Context, IdMap, OpId, RegionId, Traits, Type};
+use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, OpId, RegionId, Traits, Ty, TypeData};
 use mlirformat::dialects::{func, llvm, memref};
-use mlirformat::{Def, SsaCfg, SymbolOp, SymbolTables, Table, VerifyMsg};
+use mlircontext::{Def, StaticSingleAssignment};
+use mlirformat::{SymbolOp, SymbolTables, Table, VerifyMsg};
 
 use crate::analysis::RegionDom;
 
@@ -53,7 +54,7 @@ impl Verifier {
     }
 
     /// 校验 `root` 内部的全部 op（前序），报第一个错误
-    pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Result<(), VerifyError> {
+    pub fn verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Result<(), VerifyError> {
         let mut run = Run { ctx, ssa, symbols: &self.symbols, tables: SymbolTables::new(), position: IdMap::default(), trees: IdMap::default() };
         for op in ssa.op(root).preorder() {
             run.op(op).map_err(|m| VerifyError { op, message: VerifyMsg::from(m).line(ssa.op(op).name()) })?;
@@ -65,7 +66,7 @@ impl Verifier {
 /// 一次校验：缓存 op 在块里的序号、各 region 的支配树与符号表
 struct Run<'v, 's, 'a> {
     ctx: &'v Context,
-    ssa: &'s SsaCfg<'a>,
+    ssa: &'s StaticSingleAssignment<'_>,
     symbols: &'v Table<dyn SymbolOp>,
     tables: SymbolTables,
     /// op 在所在块里的序号（按块第一次用到时整块编号）
@@ -168,22 +169,22 @@ impl Run<'_, '_, '_> {
             if ft.results.len() != call.results.len() {
                 return Err(String::from("incorrect number of results for callee"));
             }
-            if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, &b)| a != self.ssa.interners().legacy_type(b)) {
+            if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, &b)| a != self.ssa.cfg().interners().legacy_type(b)) {
                 return Err(format!("result type mismatch at index {i}"));
             }
         } else if let Some(c) = o.get::<func::Constant>() {
             let name = Self::leaf(&c.value);
             let f = self.lookup(op, &name).and_then(|f| self.ssa.op(f).get::<func::FuncOp>());
             let Some(f) = f else { return Err(format!("reference to undefined function '{name}'")) };
-            if &f.function_type != self.ssa.interners().legacy_type(c.result) {
+            if &f.function_type != self.ssa.cfg().interners().legacy_type(c.result) {
                 return Err(String::from("reference to function with mismatched type"));
             }
         } else if let Some(g) = o.get::<memref::GetGlobalOp>() {
             let name = Self::leaf(&g.name);
             let global = self.lookup(op, &name).and_then(|x| self.ssa.op(x).get::<memref::GlobalOp>());
             let Some(global) = global else { return Err(format!("'{name}' does not reference a valid global memref")) };
-            if global.type_ != self.ssa.interners().legacy_type(g.result).clone() {
-                return Err(format!("result type {} does not match type {} of the global memref @{name}", Self::quoted(self.ssa.interners().legacy_type(g.result)), Self::quoted(&global.type_)));
+            if global.type_ != self.ssa.cfg().interners().legacy_type(g.result).clone() {
+                return Err(format!("result type {} does not match type {} of the global memref @{name}", Self::quoted(self.ssa.cfg().interners().legacy_type(g.result)), Self::quoted(&global.type_)));
             }
         } else if let Some(call) = o.get::<llvm::CallOp>()
             && let Some(callee) = &call.callee
@@ -208,14 +209,14 @@ impl Run<'_, '_, '_> {
     }
 
     /// 符号引用的最后一段（`@a::@b` 的 `b`）
-    fn leaf(a: &Attribute<'_>) -> String {
+    fn leaf(a: Attr) -> String {
         match a {
-            Attribute::SymbolRef(path) => path.last().map(|s| String::from(&**s)).unwrap_or_default(),
+            AttrData::SymbolRef(path) => path.last().map(|s| String::from(&**s)).unwrap_or_default(),
             _ => String::new(),
         }
     }
 
-    fn quoted(t: &Type<'_>) -> String {
+    fn quoted(t: Ty) -> String {
         format!("'{t}'")
     }
 }
@@ -237,7 +238,7 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
+        let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
         Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))
     }
 

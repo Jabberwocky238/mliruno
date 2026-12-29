@@ -3,7 +3,6 @@ use super::*;
 use mlircontext::{Attr, Context};
 
 use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_vararg};
-use crate::traits::LlvmTy;
 
 /// `llvm.call cconv? tailcallkind? (@f | %fnptr)(args) vararg(type)? [bundles]? attr-dict : (fnptr-type,)? (arg-types) -> results`。
 /// 手写，照 MLIR `CallOp::parse` / `print`：间接调用时函数指针是 `callee_operands` 的第一个。
@@ -17,16 +16,15 @@ pub struct CallOp {
     pub var_callee_type: Option<Attr>,
     pub callee: Option<Attr>,
     #[name = "fastmathFlags"]
-    #[attr(dialect = "llvm.fastmath", default = "<none>")]
-    pub fastmath_flags: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath_flags: Option<FastmathFlags>,
     #[name = "CConv"]
-    #[attr(dialect = "llvm.cconv", default = "<ccc>")]
-    pub c_conv: Option<Attr>,
+    #[attr(default = "ccc")]
+    pub c_conv: Option<CConv>,
     #[name = "TailCallKind"]
-    #[attr(dialect = "llvm.tailcallkind", default = "<none>")]
-    pub tail_call_kind: Option<Attr>,
-    #[attr(dialect = "llvm.memory_effects")]
-    pub memory_effects: Option<Attr>,
+    #[attr(default = "none")]
+    pub tail_call_kind: Option<TailCallKind>,
+    pub memory_effects: Option<MemoryEffects>,
     pub convergent: bool,
     pub no_unwind: bool,
     pub will_return: bool,
@@ -65,14 +63,9 @@ pub struct CallOp {
 }
 
 impl CallOp {
-    /// `musttail` 的 `tail_call_kind`
-    pub fn musttail(ctx: &Context) -> Attr {
-        super::common::dialect_attr(ctx, "llvm.tailcallkind", "musttail")
-    }
-
     /// 保证的尾调用（`musttail`）：后面紧跟返回，返回的就是它的结果；不能退成普通调用
-    pub fn is_musttail(&self, ctx: &Context) -> bool {
-        self.tail_call_kind.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.tailcallkind")) == Some("musttail")
+    pub fn is_musttail(&self) -> bool {
+        self.tail_call_kind == Some(TailCallKind::musttail)
     }
 }
 
@@ -122,7 +115,7 @@ impl IRPrint for CallOp {
         };
         alloc::format!(
             " {}{callee}({}){}{}{}{}",
-            print_call_keywords(ssa.ctx(), self.c_conv, self.tail_call_kind),
+            print_call_keywords(self.c_conv, self.tail_call_kind),
             p.values(args),
             print_vararg(ssa.ctx(), self.var_callee_type),
             print_bundles(p, ssa, &self.op_bundle_operands, self.op_bundle_sizes, self.op_bundle_tags),

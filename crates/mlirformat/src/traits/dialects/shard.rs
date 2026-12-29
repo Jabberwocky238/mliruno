@@ -5,9 +5,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Context, Ty};
+use mlircontext::{Attr, Context, Ty, TypeTrait};
 
 use crate::{Const, Constraint, Printer, Shaped};
+use crate::dialects::shard::ShardingType;
 
 /// `Grid(shape)`：秩为正，各维非负或动态（`GridOp::verify`）
 pub struct Grid;
@@ -78,7 +79,7 @@ pub struct Shard_Sharding;
 
 impl crate::TypeConstraint for Shard_Sharding {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        crate::Body::name_ty(ctx, ty) == Some("shard.sharding")
+        ShardingType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {

@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, RegionId};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::RegionDom;
 
@@ -24,7 +24,7 @@ pub(crate) struct Frontiers {
 }
 
 impl Frontiers {
-    pub(crate) fn new(ssa: &SsaCfg<'_>, region: RegionId) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Self {
         let g = RegionDom::new(ssa, region);
         let dom = &g.tree;
         // 直接支配者按原来的约定：入口指向自己，不可达的为 None

@@ -13,8 +13,8 @@ pub struct ConvertS2F6x2ToBF16x2Op {
     #[name = "scaleFactor"]
     #[dtype(is = i16)]
     pub scale_factor: Option<ValueId>,
-    #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
-    pub sat: Option<Attr>,
+    #[attr(default = "none")]
+    pub sat: Option<SaturationMode>,
     #[attr(default = "false")]
     pub relu: Option<Attr>,
     pub dst: Ty,

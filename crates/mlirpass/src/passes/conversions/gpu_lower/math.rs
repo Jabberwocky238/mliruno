@@ -11,9 +11,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, FloatKind, OpId, Str, Type, ValueId, VectorType};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Sym, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{builtin, func, gpu, llvm};
-use mlirformat::{At, Cursor, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
+use mlirformat::Cursor;
 
 use crate::passes::conversions::{Build, LlvmTypes};
 use super::Vendor;
@@ -165,13 +167,13 @@ impl Lib {
     }
 
     /// 声明与调用的调用约定
-    fn cconv(self) -> Option<Attribute<'static>> {
+    fn cconv(self) -> Option<Attr> {
         (self == Lib::Ocl).then(spir_funccc)
     }
 }
 
-fn spir_funccc() -> Attribute<'static> {
-    Attribute::Extended { ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.cconv"), body: Some(Str::from("<spir_funccc>")), params: Vec::new() }), ty: None }
+fn spir_funccc() -> Attr {
+    AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.cconv"), body: Some(Str::from("<spir_funccc>")), params: Vec::new() }), ty: None }
 }
 
 /// 一个 op 按元素类型可调的库函数（同上游 `OpToFuncCallLowering` 的 f16 / f32 / f32 近似 / f64 / i32 五个名字）；
@@ -205,46 +207,46 @@ impl Funcs {
     }
 
     /// 标量类型 `t` 调哪个函数（是否先提升到 f32）；`None`：不转
-    fn pick(&self, t: &Type<'_>, fast: bool) -> Option<(&str, bool)> {
+    fn pick(&self, t: Ty, fast: bool) -> Option<(&str, bool)> {
         let f32 = || if fast { self.approx.as_deref().or(self.f32.as_deref()) } else { self.f32.as_deref() };
         match t {
-            Type::Float(FloatKind::F16) => match &self.f16 {
+            Ty::F16 => match &self.f16 {
                 Some(n) => Some((n.as_str(), false)),
                 None => Some((f32()?, true)),
             },
-            Type::Float(FloatKind::BF16) => Some((f32()?, true)),
-            Type::Float(FloatKind::F32) => Some((f32()?, false)),
-            Type::Float(FloatKind::F64) => Some((self.f64.as_deref()?, false)),
-            Type::Integer { width: 32, .. } => Some((self.i32.as_deref()?, false)),
+            Ty::BF16 => Some((f32()?, true)),
+            Ty::F32 => Some((f32()?, false)),
+            Ty::F64 => Some((self.f64.as_deref()?, false)),
+            TypeData::Integer { width: 32, .. } => Some((self.i32.as_deref()?, false)),
             _ => None,
         }
     }
 }
 
 /// fastmath 属性的标志里有 `afn`（`fast` 含 `afn`）
-fn has_afn(a: &Attribute<'_>) -> bool {
+fn has_afn(a: Attr) -> bool {
     a.inner().is_some_and(|b| b.split(',').map(str::trim).any(|f| f == "afn" || f == "fast"))
 }
 
 /// op 的 fastmath 含 `afn` 或 `fast`
-fn approx(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn approx(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let d = ssa.op(o).data();
-    let a = d.prop_or_attr(ssa.interners(), "fastmath");
+    let a = d.prop_or_attr(ssa.cfg().interners(), "fastmath");
     a.is_some_and(has_afn)
 }
 
-fn is_func(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn is_func(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     op.is::<func::FuncOp>() || op.is::<llvm::LLVMFuncOp>() || op.is::<gpu::Func>()
 }
 
 /// 模块 `m` 里的 math op 换成调用
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, v: Vendor) {
+pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, v: Vendor) {
     lower_lib(cx, ssa, m, t, Lib::of(v));
 }
 
 /// `root` 之下的 math op 换成 `lib` 的调用（向量逐元素）
-pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &LlvmTypes, lib: Lib) {
+pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, t: &LlvmTypes, lib: Lib) {
     let ops: Vec<OpId> = ssa.op(root).preorder().collect();
     let mut b = Build::new(ssa, cx.dialects());
     for o in ops {
@@ -255,21 +257,21 @@ pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &Ll
         let ty = b.ty(*res);
         let operands = b.ssa.op(o).operands().to_vec();
         let at = At::Before(o);
-        let v = if VectorType::try_from(&ty).is_ok() {
+        let v = if Shaped::vector(&ty).is_ok() {
             let Some(&[Dim::Static(n)]) = ty.shape() else { continue };
             let elem = ty.element_type().clone().into_static();
             let Some((name, promote)) = fs.pick(&elem, fast) else { continue };
-            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
             let mut acc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
             for i in 0..n {
-                let h_res = b.ssa.interners().legacy_ty(&t.index());
+                let h_res = b.ssa.cfg().interners().legacy_ty(&t.index());
                 let idx = b.value(&llvm::ConstantOp { value: Attribute::of_int(i.into(), t.index()), res: h_res, ..Default::default() }, at);
                 let scalars: Vec<ValueId> = operands
                     .iter()
-                    .map(|&v| if VectorType::try_from(&b.ty(v)).is_ok() { b.value(&llvm::ExtractElementOp { vector: v, position: idx, res: b.ssa.interners().legacy_ty(&elem), ..Default::default() }, at) } else { v })
+                    .map(|&v| if Shaped::vector(&b.ty(v)).is_ok() { b.value(&llvm::ExtractElementOp { vector: v, position: idx, res: b.ssa.cfg().interners().legacy_ty(&elem), ..Default::default() }, at) } else { v })
                     .collect();
                 let x = call(&mut b, lib, parent, name, promote, &elem, &scalars, at, t);
-                acc = b.value(&llvm::InsertElementOp { vector: acc, value: x, position: idx, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at);
+                acc = b.value(&llvm::InsertElementOp { vector: acc, value: x, position: idx, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at);
             }
             acc
         } else {
@@ -281,75 +283,75 @@ pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &Ll
 }
 
 /// `block` 里有没有名为 `name` 的 `llvm.func`
-fn declared(ssa: &SsaCfg<'_>, block: mlircontext::BlockId, name: &str) -> bool {
-    ssa.block(block).ops().filter_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(&f.sym_name, Attribute::Str { lit, .. } if **lit == *name))
+fn declared(ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, name: &str) -> bool {
+    ssa.block(block).ops().filter_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(&f.sym_name, AttrData::Str { lit, .. } if **lit == *name))
 }
 
 /// 在 `at` 处声明 `name`（`block` 里已有就不再声明）
-fn declare(b: &mut Build<'_, '_>, block: mlircontext::BlockId, name: &str, fty: Type<'static>, c_conv: Option<Attribute<'static>>, at: At) {
+fn declare(b: &mut Build<'_, '_>, block: mlircontext::BlockId, name: &str, fty: Ty, c_conv: Option<Attr>, at: At) {
     if declared(b.ssa, block, name) {
         return;
     }
-    b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(String::from(name)), ty: None }, function_type: Attribute::Type(fty), c_conv, ..Default::default() }, at);
+    b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from(String::from(name)), ty: None }, function_type: AttrData::Type(fty), c_conv, ..Default::default() }, at);
 }
 
 /// 标量调用 `name`；`promote` 时 f16 / bf16 的操作数先提升到 `f32`，结果再截回
 #[allow(clippy::too_many_arguments)]
-fn call(b: &mut Build<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool, ty: &Type<'static>, operands: &[ValueId], at: At, t: &LlvmTypes) -> ValueId {
-    let f32 = Type::Float(FloatKind::F32);
+fn call(b: &mut Build<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool, ty: Ty, operands: &[ValueId], at: At, t: &LlvmTypes) -> ValueId {
+    let f32 = Ty::F32;
     let cty = if promote { f32.clone() } else { ty.clone() };
     let args: Vec<ValueId> = operands
         .iter()
         .map(|&v| {
-            let small = matches!(b.ty(v), Type::Float(FloatKind::F16 | FloatKind::BF16));
-            if promote && small { b.value(&llvm::FPExtOp { arg: v, res: b.ssa.interners().legacy_ty(&f32), ..Default::default() }, at) } else { v }
+            let small = matches!(b.ty(v), TypeData::Float(FloatKind::F16 | FloatKind::BF16));
+            if promote && small { b.value(&llvm::FPExtOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&f32), ..Default::default() }, at) } else { v }
         })
         .collect();
     let name = String::from(name);
-    let arg_tys: Vec<Type<'static>> = args.iter().map(|&v| b.ty(v)).collect();
+    let arg_tys: Vec<Ty> = args.iter().map(|&v| b.ty(v)).collect();
     if let Some(block) = b.ssa.op(parent).parent_block() {
         let fty = t.func_type(&arg_tys, &[cty.clone()]);
         declare(b, block, &name, fty, lib.cconv(), At::Before(parent));
     }
-    let h_result: Vec<mlircontext::Ty> = alloc::vec![b.ssa.interners().legacy_ty(&cty)];
-    let c = llvm::CallOp { callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(name)])), callee_operands: args, result: h_result, c_conv: lib.cconv(), ..Default::default() };
+    let h_result: Vec<mlircontext::Ty> = alloc::vec![b.ssa.cfg().interners().legacy_ty(&cty)];
+    let c = llvm::CallOp { callee: Some(AttrData::SymbolRef(alloc::vec![Str::from(name)])), callee_operands: args, result: h_result, c_conv: lib.cconv(), ..Default::default() };
     let r = b.value(&c, at);
-    if promote { b.value(&llvm::FPTruncOp { arg: r, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at) } else { r }
+    if promote { b.value(&llvm::FPTruncOp { arg: r, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at) } else { r }
 }
 
 /// native 快速版要求的类型：浮点，或 2 / 3 / 4 / 8 / 16 个浮点的一维向量（同上游 `isSPIRVCompatibleFloatOrVec`）
-fn native_ok(t: &Type<'_>) -> bool {
+fn native_ok(t: Ty) -> bool {
     match t {
-        Type::Float(_) => true,
-        _ if VectorType::try_from(t).is_ok() => matches!(t.element_type(), Type::Float(_)) && matches!(t.shape(), Some(&[Dim::Static(2 | 3 | 4 | 8 | 16)])),
+        TypeData::Float(_) => true,
+        _ if Shaped::vector(t).is_ok() => matches!(t.element_type(), TypeData::Float(_)) && matches!(t.shape(), Some(&[Dim::Static(2 | 3 | 4 | 8 | 16)])),
         _ => false,
     }
 }
 
 /// 类型的 Itanium 改编：f32 `f`、f16 `Dh`、f64 `d`，向量 `Dv<n>_<元素>`
-fn mangle(t: &Type<'_>) -> String {
-    let scalar = |e: &Type<'_>| match e {
-        Type::Float(FloatKind::F32) => "f",
-        Type::Float(FloatKind::F16) => "Dh",
-        Type::Float(FloatKind::F64) => "d",
+fn mangle(t: Ty) -> String {
+    let scalar = |e: Ty| match e {
+        Ty::F32 => "f",
+        Ty::F16 => "Dh",
+        Ty::F64 => "d",
         _ => "",
     };
     match t.shape() {
-        Some(&[Dim::Static(n)]) if VectorType::try_from(t).is_ok() => format!("Dv{n}_{}", scalar(t.element_type())),
+        Some(&[Dim::Static(n)]) if Shaped::vector(t).is_ok() => format!("Dv{n}_{}", scalar(t.element_type())),
         _ => String::from(scalar(t)),
     }
 }
 
 /// fastmath 属性（`#arith.fastmath<..>`）
-fn fastmath(ssa: &SsaCfg<'_>, o: OpId) -> Option<Attribute<'static>> {
+fn fastmath(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<Attr> {
     let d = ssa.op(o).data();
-    let a = d.prop_or_attr(ssa.interners(), "fastmath")?;
+    let a = d.prop_or_attr(ssa.cfg().interners(), "fastmath")?;
     Some(a.clone().into_static())
 }
 
 /// xevm：fastmath 含 `afn` 的 math（及 `convert_arith` 时的 `arith.divf`）→ 调 `__spirv_ocl_native_*`
 /// （上游 `ConvertNativeFuncPattern`）：不拆向量，声明在最近的符号表开头，调用带上 llvm 的 fastmath
-pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, convert_arith: bool) {
+pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, convert_arith: bool) {
     let ops: Vec<OpId> = ssa.op(root).preorder().collect();
     let mut b = Build::new(ssa, cx.dialects());
     for o in ops {
@@ -365,7 +367,7 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, con
         let [res] = b.ssa.op(o).results() else { continue };
         let ty = b.ty(*res);
         let operands = b.ssa.op(o).operands().to_vec();
-        let tys: Vec<Type<'static>> = operands.iter().map(|&v| b.ty(v)).collect();
+        let tys: Vec<Ty> = operands.iter().map(|&v| b.ty(v)).collect();
         if !native_ok(&ty) || !tys.iter().all(native_ok) {
             continue;
         }
@@ -379,8 +381,8 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, con
         let fty = Cursor::fixed_type(&format!("!llvm.func<{ty} ({})>", tys.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")));
         declare(&mut b, top, &fname, fty, None, At::Start(top));
         let flags = crate::passes::conversions::rename_flags(&fm, "llvm.fastmath");
-        let h_result: Vec<mlircontext::Ty> = alloc::vec![b.ssa.interners().legacy_ty(&ty)];
-        let c = llvm::CallOp { callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(fname)])), callee_operands: operands, fastmath_flags: flags, result: h_result, ..Default::default() };
+        let h_result: Vec<mlircontext::Ty> = alloc::vec![b.ssa.cfg().interners().legacy_ty(&ty)];
+        let c = llvm::CallOp { callee: Some(AttrData::SymbolRef(alloc::vec![Str::from(fname)])), callee_operands: operands, fastmath_flags: flags, result: h_result, ..Default::default() };
         let v = b.value(&c, At::Before(o));
         b.ssa.op_mut(o).replace(&[v]);
     }

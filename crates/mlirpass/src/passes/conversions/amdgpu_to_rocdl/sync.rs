@@ -4,8 +4,8 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, NamedAttr, Op, OpId, Str, Type};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, TypeData, Sym, Op, OpId, Ty};
+use mlircontext::At;
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{i32_attr};
@@ -15,8 +15,8 @@ pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
     t.add(MemoryCounterWait(chipset)).add(LdsBarrier(chipset)).add(SchedBarrier);
 }
 
-fn i16_attr(v: i64) -> Attribute<'static> {
-    Attribute::integer(i128::from(v), Type::int(16))
+fn i16_attr(v: i64) -> Attr {
+    Attribute::integer(i128::from(v), Ty::I16)
 }
 
 /// 老芯片的 `s_waitcnt` 立即数：vmcnt / expcnt / lgkmcnt 按各代的位段打包，超出上限的截到上限（MLIR `encodeWaitcnt`）
@@ -64,7 +64,7 @@ impl<'a> Rule<'a> for MemoryCounterWait {
             return false;
         }
         // 没给的计数器按 1024：编码时截到该代的上限
-        let get = |a: &Option<Attribute<'_>>| a.as_ref().map_or(1024, |a| a.as_i64().unwrap_or(0) as u32);
+        let get = |a: &Option<Attr>| a.as_ref().map_or(1024, |a| a.as_i64().unwrap_or(0) as u32);
         let vm = match (&r.load, &r.store) {
             (Some(_), Some(_)) => get(&r.load) + get(&r.store),
             (Some(_), None) => get(&r.load),
@@ -80,10 +80,10 @@ impl<'a> Rule<'a> for MemoryCounterWait {
 
 /// 带 `llvm.mmra = #llvm.mmra_tag<"amdgpu-synchronize-as":"local">` 的 workgroup 栅栏
 fn lds_fence(rw: &mut Rewriter<'_, '_>, ordering: llvm::AtomicOrdering, before: OpId) {
-    let fence = llvm::FenceOp { ordering, syncscope: Some(Attribute::Str { lit: Str::from("workgroup"), ty: None }), ..Default::default() };
+    let fence = llvm::FenceOp { ordering, syncscope: Some(AttrData::Str { lit: Str::from("workgroup"), ty: None }), ..Default::default() };
     let mut st = fence.state(rw.ctx().interners());
     let tag = Extended { name: Str::from("llvm.mmra_tag"), body: Some(Str::from("<\"amdgpu-synchronize-as\":\"local\">")), params: Vec::new() };
-    st.push_attr(rw.ctx().interners(), NamedAttr { name: Str::from("llvm.mmra"), value: Some(Attribute::Extended { ext: Box::new(tag), ty: None }) });
+    st.push_attr(rw.ctx().interners(), NamedAttr { name: Str::from("llvm.mmra"), value: Some(AttrData::Extended { ext: Box::new(tag), ty: None }) });
     rw.create_state(String::from("llvm.fence"), st, At::Before(before));
 }
 
@@ -97,8 +97,8 @@ impl<'a> Rule<'a> for LdsBarrier {
         lds_fence(rw, llvm::AtomicOrdering::Release, op);
         if self.0 < Chipset::new(9, 0, 0xa) {
             let asm = llvm::InlineAsmOp {
-                asm_string: Attribute::Str { lit: Str::from(";;;WARNING: BREAKS DEBUG WATCHES\ns_barrier"), ty: None },
-                constraints: Attribute::Str { lit: Str::from(""), ty: None },
+                asm_string: AttrData::Str { lit: Str::from(";;;WARNING: BREAKS DEBUG WATCHES\ns_barrier"), ty: None },
+                constraints: AttrData::Str { lit: Str::from(""), ty: None },
                 has_side_effects: true,
                 asm_dialect: Some(llvm::AsmDialect::Att),
                 ..Default::default()

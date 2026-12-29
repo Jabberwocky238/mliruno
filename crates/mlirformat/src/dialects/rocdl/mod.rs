@@ -1,12 +1,33 @@
 //! rocdl 方言（按上游 ROCDLOps.td 由 scripts/port/td_dialect.py 生成，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attr, AttrData, BlockId, Context, RegionId, Slot, Ty, ValueId};
+use mlircontext::{Attr, AttrTrait, BlockId, Context, RegionId, Slot, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, PropValue};
-use crate::traits::{ROCDL_AtomicBufferCachePolicyCompatAttr, ROCDL_Gfx12NonAtomicCachePolicyCompatAttr, ROCDL_I32PairStruct, ROCDL_NonAtomicBufferCachePolicyCompatAttr, ROCDL_PreGfx12CachePolicyCompatAttr, RocdlSchedGroupMaskAttr};
-#[mlir::dialect("rocdl")]
+use crate::{Body, Cases, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, PropValue};
+use crate::traits::{ROCDL_AtomicBufferCachePolicyCompatAttr, ROCDL_Gfx12NonAtomicCachePolicyCompatAttr, ROCDL_I32PairStruct, ROCDL_NonAtomicBufferCachePolicyCompatAttr, ROCDL_PreGfx12CachePolicyCompatAttr};
+mod attrs;
+pub use attrs::{BufferOOBMode, BufferOobModeFlag, Gfx12AtomicCachePolicy, Gfx12CachePolicy, Gfx942CachePolicy, MFMANegModifier, MFMAPermB, MatrixFormat, PreGfx12CachePolicy, SchedGroupMask, WMMACModifier, WMMAMatrixScale, WMMAMatrixScaleFormat, TBufferOobModeFlag};
+
+#[mlir::dialect(
+    "rocdl",
+    attrs(
+        BufferOOBMode,
+        BufferOobModeFlag,
+        Gfx12AtomicCachePolicy,
+        Gfx12CachePolicy,
+        Gfx942CachePolicy,
+        MFMANegModifier,
+        MFMAPermB,
+        MatrixFormat,
+        PreGfx12CachePolicy,
+        SchedGroupMask,
+        TBufferOobModeFlag,
+        WMMACModifier,
+        WMMAMatrixScale,
+        WMMAMatrixScaleFormat
+    )
+)]
 pub struct RocdlDialect;
 
 impl RocdlDialect {
@@ -403,9 +424,6 @@ impl CachePolicy {
     }
 }
 
-/// 策略族的 custom 名字与属性助记符
-const CACHE_POLICY_FAMILIES: [(&str, &str); 4] = [("pre_gfx12", "pre_gfx12_cache_policy"), ("gfx942", "gfx942_cache_policy"), ("gfx12", "gfx12_cache_policy"), ("gfx12_atomic", "gfx12_atomic_cache_policy")];
-
 impl PropValue for CachePolicy {
     fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
         Ok(a.map_or_else(|| Self::zero(ctx), Self))
@@ -421,32 +439,23 @@ impl PropValue for CachePolicy {
             let n: u32 = p.number()?;
             return Ok(Self(Body::int_attr(p.ctx(), n.into(), Ty::I32)));
         }
-        let family = p.ident()?;
-        let Some((_, mnemonic)) = CACHE_POLICY_FAMILIES.iter().find(|(f, _)| *f == family) else {
-            return p.err("expected cache policy family 'pre_gfx12', 'gfx942', 'gfx12', 'gfx12_atomic', or a 32-bit integer");
+        let a = match p.ident()? {
+            "pre_gfx12" => Cursor::parse_case::<PreGfx12CachePolicy>(p, true)?.attr(p.ctx()),
+            "gfx942" => Cursor::parse_case::<Gfx942CachePolicy>(p, true)?.attr(p.ctx()),
+            "gfx12" => Cursor::parse_case::<Gfx12CachePolicy>(p, true)?.attr(p.ctx()),
+            "gfx12_atomic" => Cursor::parse_case::<Gfx12AtomicCachePolicy>(p, true)?.attr(p.ctx()),
+            _ => return p.err("expected cache policy family 'pre_gfx12', 'gfx942', 'gfx12', 'gfx12_atomic', or a 32-bit integer"),
         };
-        p.expect("<")?;
-        let mut flags = String::from(p.ident()?);
-        while p.eat("|") {
-            flags.push('|');
-            flags.push_str(p.ident()?);
-        }
-        p.expect(">")?;
-        Ok(Self(Body::attr(p.ctx(), "rocdl", &format!("<{mnemonic} {flags}>"))))
+        Ok(Self(a))
     }
 
     fn print(&self, ctx: &Context, _: &Slot) -> String {
-        let family = |body: &str| {
-            let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
-            let (m, flags) = inner.split_once(' ')?;
-            let (f, _) = CACHE_POLICY_FAMILIES.iter().find(|(_, x)| *x == m)?;
-            Some(format!("{f}<{flags}>"))
-        };
-        match ctx.attr_data(self.0) {
-            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(ctx, self.0),
-            AttrData::Extended { ty: None, .. } => Body::of(ctx, self.0, "rocdl").and_then(family).unwrap_or_else(|| Printer::attr_text(ctx, self.0)),
-            _ => Printer::attr_text(ctx, self.0),
-        }
+        let a = self.0;
+        let named = PreGfx12CachePolicy::of(a, ctx).map(|e| format!("pre_gfx12<{}>", e.text()));
+        let named = named.or_else(|| Gfx942CachePolicy::of(a, ctx).map(|e| format!("gfx942<{}>", e.text())));
+        let named = named.or_else(|| Gfx12CachePolicy::of(a, ctx).map(|e| format!("gfx12<{}>", e.text())));
+        let named = named.or_else(|| Gfx12AtomicCachePolicy::of(a, ctx).map(|e| format!("gfx12_atomic<{}>", e.text())));
+        named.unwrap_or_else(|| Printer::attr_untyped(ctx, a))
     }
 
     fn present(&self, _: &Context, _: &Slot) -> bool {

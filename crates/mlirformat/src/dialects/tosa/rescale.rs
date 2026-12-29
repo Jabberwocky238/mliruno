@@ -23,7 +23,7 @@ pub struct RescaleOp {
 
 impl<'a> IRParse<'a> for RescaleOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        enum_form::parse(ssa, p, "tosa.rescale", "rounding_mode")
+        enum_form::parse::<Self, RoundingMode>(ssa, p, "tosa.rescale", "rounding_mode")
     }
 }
 

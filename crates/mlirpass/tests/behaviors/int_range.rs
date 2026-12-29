@@ -1,8 +1,9 @@
 //! 行为"整数范围"（InferIntRange）：经 int-range-optimizations 检验——范围定下比较结果、单值范围换成常量。
 //! 每个用例一个检验点。
 
-use mlircontext::{ApInt, OpId};
-use mlirformat::SsaCfg;
+use mlircontext::OpId;
+use mlirformat::ApInt;
+use StaticSingleAssignment;
 use mlirpass::{ConstantIntRanges, InferIntRange, IntRangeOptimizations};
 
 use crate::run;
@@ -10,7 +11,7 @@ use crate::test_dialect::{Clamp, Copy};
 
 /// test.clamp：结果在 [0, 7]
 impl<'a> InferIntRange<'a> for Clamp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let w = args.first().copied().flatten().map_or(32, |r| r.width());
         vec![Some(ConstantIntRanges::from_unsigned(ApInt::zero(w), ApInt::new(w, 7)))]
     }
@@ -18,7 +19,7 @@ impl<'a> InferIntRange<'a> for Clamp {
 
 /// test.copy：结果范围同操作数
 impl<'a> InferIntRange<'a> for Copy {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+    fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         vec![args.first().copied().flatten()]
     }
 }

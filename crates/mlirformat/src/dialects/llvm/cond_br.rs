@@ -16,8 +16,7 @@ pub struct CondBrOp {
     pub false_dest_operands: Vec<ValueId>,
     #[attr(dense = "i32")]
     pub branch_weights: Option<Attr>,
-    #[attr(dialect = "llvm.loop_annotation")]
-    pub loop_annotation: Option<Attr>,
+    pub loop_annotation: Option<LoopAnnotation>,
     #[name = "trueDest"]
     pub true_dest: BlockId,
     #[name = "falseDest"]

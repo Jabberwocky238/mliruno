@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 /// Prefetch data into a cache subsystem.
 #[mlir::op(
     "xevm.prefetch",
@@ -10,6 +8,5 @@ use mlircontext::Attr;
 )]
 pub struct PrefetchOp {
     pub ptr: ValueId,
-    #[attr(dialect = "xevm.load_cache_control")]
-    pub cache_control: Option<Attr>,
+    pub cache_control: Option<LoadCacheControl>,
 }

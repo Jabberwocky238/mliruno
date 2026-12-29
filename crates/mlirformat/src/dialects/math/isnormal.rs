@@ -1,6 +1,5 @@
+use crate::dialects::arith::FastMathFlags;
 use super::*;
-
-use mlircontext::Attr;
 
 #[mlir::op(
     "math.isnormal",
@@ -9,8 +8,8 @@ use mlircontext::Attr;
 )]
 pub struct IsNormalOp {
     pub operand: ValueId,
-    #[attr(dialect = "arith.fastmath", default = "<none>")]
-    pub fastmath: Option<Attr>,
+    #[attr(default = "none")]
+    pub fastmath: Option<FastMathFlags>,
     #[dtype(i1 = operand)]
     pub result: Ty,
 }

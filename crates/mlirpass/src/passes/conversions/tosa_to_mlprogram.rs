@@ -11,9 +11,9 @@ use alloc::string::String;
 use alloc::vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, Str};
+use mlircontext::{Attr, AttrData, OpId, Sym};
 use mlirformat::dialects::{ml_program, tosa};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::Lowering;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -42,22 +42,22 @@ impl Pass for TosaToMLProgram {
         "tosa-to-mlprogram"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }
 
 /// 符号名属性（`"name"` 或 `@name`）里的名字
-fn symbol_name(a: &Attribute<'_>) -> Option<String> {
+fn symbol_name(a: Attr) -> Option<String> {
     match a {
-        Attribute::Str { lit, .. } => Some(String::from(&**lit)),
-        Attribute::SymbolRef(path) => path.last().map(|s| String::from(&**s)),
+        AttrData::Str { lit, .. } => Some(String::from(&**lit)),
+        AttrData::SymbolRef(path) => path.last().map(|s| String::from(&**s)),
         _ => None,
     }
 }
 
-fn symbol_ref(name: String) -> Attribute<'static> {
-    Attribute::SymbolRef(vec![Str::from(name)])
+fn symbol_ref(name: String) -> Attr {
+    AttrData::SymbolRef(vec![Str::from(name)])
 }
 
 struct VariableToGlobal;

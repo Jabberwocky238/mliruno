@@ -9,7 +9,7 @@
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
@@ -36,10 +36,10 @@ pub(super) fn address<X: RvXlen>(e: &Emit<'_, '_, '_, X>, v: ValueId) -> (ValueI
 
 /// 原子读写前后的屏障（同 LLVM 的 RISC-V 映射，psABI 表 A.6）：读——acquire 后 `fence r,rw`，seq_cst 前
 /// 再加 `fence rw,rw`；写——release / seq_cst 前 `fence rw,w`。（前，后）各为 `(pred, succ)`；单线程作用域不要屏障
-pub(super) fn fences(o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, load: bool) -> (Option<(u8, u8)>, Option<(u8, u8)>) {
+pub(super) fn fences(o: Option<AtomicOrdering>, scope: Option<Attr>, load: bool) -> (Option<(u8, u8)>, Option<(u8, u8)>) {
     const R: u8 = 2;
     const W: u8 = 1;
-    if matches!(scope, Some(Attribute::Str { lit, .. }) if &**lit == "singlethread") {
+    if matches!(scope, Some(AttrData::Str { lit, .. }) if &**lit == "singlethread") {
         return (None, None);
     }
     match (o, load) {
@@ -67,7 +67,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 聚合：逐个叶子取，拼回聚合值（见 `agg.rs`）
-        if let Some(leaves) = agg::leaves_of::<X>(rw.ssa().interners().legacy_type(r.res)) {
+        if let Some(leaves) = agg::leaves_of::<X>(rw.ssa().cfg().interners().legacy_type(r.res)) {
             if r.ordering.is_some_and(|o| o != AtomicOrdering::NotAtomic) {
                 return false;
             }
@@ -78,7 +78,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
                 let Some(xs) = load_scalar(&mut e, lt, addr, *off) else { return false };
                 parts.push(xs);
             }
-            let res = rw.ssa().interners().legacy_type(r.res).clone();
+            let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
             let Some(v) = agg::assemble(rw, op, &res, &leaves, &parts) else { return false };
             rw.replace(op, &[v]);
             return true;
@@ -176,7 +176,7 @@ pub(super) fn load_scalar<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, t: &Ty, base: 
 
 /// 登记本文件的规则
 /// 读写的种类：寄存器类（1 / 8 / 16 / 32 / 64 位整数、半精度、单 / 双精度）；聚合留给 [`Load`] / [`Store`]
-pub(super) fn mem_kind<X: RvXlen>(t: &mlircontext::Type<'_>) -> Option<Class> {
+pub(super) fn mem_kind<X: RvXlen>(t: Ty) -> Option<Class> {
     if agg::leaves_of::<X>(t).is_some() {
         return None;
     }
@@ -215,7 +215,7 @@ pub(super) fn mem_store<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, c: Class, (rs1, 
 }
 
 /// 原子序的屏障（[`fences`]）：读前后都可能有，写只有之前的
-pub(super) fn mem_fence<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, load: bool, after: bool) {
+pub(super) fn mem_fence<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, o: Option<AtomicOrdering>, scope: Option<Attr>, load: bool, after: bool) {
     let (before, behind) = fences(o, scope, load);
     match (load, after) {
         (_, false) => fence(e, before),
@@ -239,13 +239,13 @@ pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
     let mut off = 0u64;
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
-        let Attribute::Type(elem) = &a.elem_type else { continue };
+        let AttrData::Type(elem) = &a.elem_type else { continue };
         let Some((size, natural)) = Ty::slot::<X::Ptr>(elem) else { continue };
         let mut e = Emit::<X>::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
+            Some(a @ AttrData::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
             _ => natural,
         }
         .max(1);

@@ -20,8 +20,9 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{ApInt, Op, OpId, Type};
-use mlirformat::SsaCfg;
+use mlircontext::{Op, OpId, Ty, TypeData};
+use mlirformat::ApInt;
+use StaticSingleAssignment;
 
 use super::{Entry, Table, Typed};
 
@@ -93,10 +94,10 @@ impl ConstantIntRanges {
     }
 
     /// 类型的存储位宽：整数的位宽，`index` 64 位，向量 / 张量看元素；别的类型 0（不推导）
-    pub fn storage_width(ty: &Type<'_>) -> u32 {
+    pub fn storage_width(ty: Ty) -> u32 {
         match ty.element_type() {
-            Type::Index => INDEX_MAX_WIDTH,
-            Type::Integer { width, .. } => *width,
+            Ty::INDEX => INDEX_MAX_WIDTH,
+            TypeData::Integer { width, .. } => *width,
             _ => 0,
         }
     }
@@ -199,13 +200,13 @@ impl ConstantIntRanges {
 }
 
 /// 行为"整数范围"：按具体 op 实现（上游 `InferIntRangeInterface::inferResultRangesFromOptional`）
-pub trait InferIntRange<'a>: Op<'a> {
+pub trait InferIntRange<'a>: Op {
     /// 由操作数的范围（`None` 为还不知道，或不是整数）推出各结果的范围（`None` 为不给）
-    fn infer(&self, ssa: &SsaCfg<'a>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>>;
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>>;
 
     /// 比较 op：结果（i1）为 `truth` 时各操作数不会超出的范围（约束，用时与原范围取交；`None` 为收不紧）。
     /// 条件跳转的边上照它收紧传过去的值（[`ConstantIntRanges::narrow`] 是现成的算法）。缺省不收紧
-    fn narrow(&self, _ssa: &SsaCfg<'a>, _op: OpId, _args: &[Option<ConstantIntRanges>], _truth: bool) -> Vec<Option<ConstantIntRanges>> {
+    fn narrow(&self, _ssa: &StaticSingleAssignment<'_>, _op: OpId, _args: &[Option<ConstantIntRanges>], _truth: bool) -> Vec<Option<ConstantIntRanges>> {
         Vec::new()
     }
 }
@@ -224,17 +225,17 @@ fn all(args: &[Option<ConstantIntRanges>]) -> Option<Vec<ConstantIntRanges>> {
 
 /// 表里的一项
 pub(crate) trait Handler: Send + Sync {
-    fn infer(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>>;
-    fn narrow(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>>;
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>>;
+    fn narrow(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>>;
 }
 
 impl<T: for<'a> InferIntRange<'a>> Handler for Typed<T> {
-    fn infer(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
         let t = ssa.op(op).get::<T>()?;
         Some(t.infer(ssa, op, args))
     }
 
-    fn narrow(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
+    fn narrow(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
         let t = ssa.op(op).get::<T>()?;
         Some(t.narrow(ssa, op, args, truth))
     }
@@ -294,9 +295,9 @@ impl IntRangeTable {
     }
 
     /// 推导用的位宽：内建的（[`ConstantIntRanges::storage_width`]），或方言登记的；不推导为 0
-    pub fn width(&self, ty: &Type<'_>) -> u32 {
+    pub fn width(&self, ty: Ty) -> u32 {
         match ty {
-            Type::Extended(e) => self.widths.iter().find(|(n, _)| *n == &*e.name).map_or(0, |&(_, w)| w),
+            TypeData::Extended(e) => self.widths.iter().find(|(n, _)| *n == &*e.name).map_or(0, |&(_, w)| w),
             t => ConstantIntRanges::storage_width(t),
         }
     }
@@ -306,11 +307,11 @@ impl IntRangeTable {
         self.edges
     }
 
-    pub(crate) fn infer(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
+    pub(crate) fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
         self.table.handler(ssa, op)?.infer(ssa, op, args)
     }
 
-    pub(crate) fn narrow(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
+    pub(crate) fn narrow(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
         self.table.handler(ssa, op)?.narrow(ssa, op, args, truth)
     }
 }

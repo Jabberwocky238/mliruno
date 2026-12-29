@@ -25,7 +25,7 @@ pub struct Generic {
 /// `["parallel", ..]` 转成 `[#linalg.iterator_type<parallel>, ..]`
 fn iterator_types(ctx: &Context, names: Attr) -> Option<Attr> {
     let types = Body::array(ctx, names)?.iter().map(|&x| match ctx.attr_data(x) {
-        AttrData::Str { text, ty: None } => Some(Body::attr(ctx, "linalg.iterator_type", &format!("<{}>", ctx.sym_str(*text)))),
+        AttrData::Str { text, ty: None } => IteratorType::from_word(ctx.sym_str(*text)).map(|t| t.attr(ctx)),
         _ => None,
     });
     types.collect::<Option<_>>().map(|xs| ctx.attr(AttrData::Array(xs)))
@@ -73,8 +73,8 @@ impl IRPrint for Generic {
         if let Some(d) = self.doc {
             out.push_str(&format!("doc = {}, ", Printer::attr_text(ctx, d)));
         }
-        let names = self.iterator_names(ctx).unwrap_or_default();
-        let names: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
+        let names = self.iterators(ctx).unwrap_or_default();
+        let names: Vec<String> = names.iter().map(|n| format!("\"{}\"", n.word())).collect();
         out.push_str(&format!("indexing_maps = {}, iterator_types = [{}]", Printer::attr_text(ctx, self.indexing_maps), names.join(", ")));
         if let Some(l) = self.library_call {
             out.push_str(&format!(", library_call = {}", Printer::attr_text(ctx, l)));
@@ -99,11 +99,9 @@ impl IRPrint for Generic {
 }
 
 impl Generic {
-    /// `iterator_types`（`[#linalg.iterator_type<parallel>, ..]`）各维的名字（`parallel`、`reduction`）；
-    /// 不是这种数组时为 `None`
-    pub fn iterator_names(&self, ctx: &Context) -> Option<Vec<String>> {
-        let name = |&x: &Attr| Body::of(ctx, x, "linalg.iterator_type")?.strip_prefix('<')?.strip_suffix('>').map(String::from);
-        Body::array(ctx, self.iterator_types)?.iter().map(name).collect()
+    /// `iterator_types` 的各维；不是 `#linalg.iterator_type` 的数组时为 `None`
+    pub fn iterators(&self, ctx: &Context) -> Option<Vec<IteratorType>> {
+        Body::array(ctx, self.iterator_types)?.iter().map(|&x| IteratorType::of(x, ctx)).collect()
     }
 
     fn arg_names(&self, ssa: &StaticSingleAssignment<'_>, _: usize) -> Vec<Option<String>> {

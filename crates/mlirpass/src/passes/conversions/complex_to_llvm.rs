@@ -8,9 +8,9 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{complex, llvm};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::positions;
 use super::{Cast, Lowering, LlvmTypes, rename_flags};
@@ -59,7 +59,7 @@ impl Pass for ComplexToLlvm {
         "convert-complex-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }
@@ -68,53 +68,53 @@ impl Pass for ComplexToLlvm {
 struct Emit<'r, 's, 'a> {
     rw: &'r mut Rewriter<'s, 'a>,
     op: OpId,
-    ty: Type<'static>,
-    fm: Option<Attribute<'static>>,
+    ty: Ty,
+    fm: Option<Attr>,
 }
 
 impl Emit<'_, '_, '_> {
-    fn new<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, op: OpId, ty: Type<'static>, fm: &Option<Attribute<'_>>) -> Emit<'r, 's, 'a> {
+    fn new<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, op: OpId, ty: Ty, fm: &Option<Attr>) -> Emit<'r, 's, 'a> {
         Emit { rw, op, ty, fm: rename_flags(fm, "llvm.fastmath") }
     }
 
     fn fadd(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         Cast::make(self.rw, self.op, &llvm::FAddOp { lhs, rhs, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
     }
 
     fn fsub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         Cast::make(self.rw, self.op, &llvm::FSubOp { lhs, rhs, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
     }
 
     fn fmul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         Cast::make(self.rw, self.op, &llvm::FMulOp { lhs, rhs, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
     }
 
     fn fdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         Cast::make(self.rw, self.op, &llvm::FDivOp { lhs, rhs, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
     }
 
     fn fneg(&mut self, operand: ValueId) -> ValueId {
-        let h_res = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         Cast::make(self.rw, self.op, &llvm::FNegOp { operand, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
     }
 
     fn fma(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
-        let h_res = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         Cast::make(self.rw, self.op, &llvm::FMAOp { a, b, c, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
     }
 
     fn fabs(&mut self, in_: ValueId) -> ValueId {
-        let h_res = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         Cast::make(self.rw, self.op, &llvm::FAbsOp { in_, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
     }
 
     /// `copysign` 不带快速数学标志（同 MLIR）
     fn copysign(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let h_res = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
         Cast::make(self.rw, self.op, &llvm::CopySignOp { a, b, res: h_res, ..Default::default() })
     }
 
@@ -132,27 +132,27 @@ impl Emit<'_, '_, '_> {
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let res = self.ty.clone();
-        let h_res = self.rw.ssa().interners().legacy_ty(&res);
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&res);
         Cast::make(self.rw, self.op, &llvm::SelectOp { condition, true_value, false_value, res: h_res, ..Default::default() })
     }
 
     /// 元素类型的浮点常量（`lit` 照 MLIR 打印的写）
     fn constant(&mut self, lit: &str) -> ValueId {
         let ty = self.ty.clone();
-        let value = mlircontext::Scalar::parse(lit, &ty).expect("浮点字面量").into_attr(ty.clone());
-        let h_res = self.rw.ssa().interners().legacy_ty(&ty);
+        let value = mlirformat::Scalar::parse(lit, &ty).expect("浮点字面量").into_attr(ty.clone());
+        let h_res = self.rw.ssa().cfg().interners().legacy_ty(&ty);
         Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: h_res, ..Default::default() })
     }
 }
 
 /// 复数结构体的实部 / 虚部
-fn part(rw: &mut Rewriter<'_, '_>, s: ValueId, i: i64, elem: &Type<'static>, op: OpId) -> ValueId {
-    let h_res = rw.ssa().interners().legacy_ty(&elem);
+fn part(rw: &mut Rewriter<'_, '_>, s: ValueId, i: i64, elem: Ty, op: OpId) -> ValueId {
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&elem);
     Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(&[i]), res: h_res, ..Default::default() })
 }
 
 /// 复数操作数转成结构体，取出（实部, 虚部）
-fn unpack(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: &Type<'static>, op: OpId) -> (ValueId, ValueId) {
+fn unpack(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, op: OpId) -> (ValueId, ValueId) {
     let s = Cast::operand(rw, t, v, op);
     let re = part(rw, s, 0, elem, op);
     let im = part(rw, s, 1, elem, op);
@@ -160,17 +160,17 @@ fn unpack(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: &Type<'sta
 }
 
 /// `complex<T>` 的元素类型（转好的）与结构体类型
-fn types_of(t: &LlvmTypes, ty: &Type<'_>) -> Option<(Type<'static>, Type<'static>)> {
-    let Type::Complex(e) = ty else { return None };
+fn types_of(t: &LlvmTypes, ty: Ty) -> Option<(Ty, Ty)> {
+    let TypeData::Complex(e) = ty else { return None };
     Some((t.convert(e), t.convert(ty)))
 }
 
 /// 拼复数结构体并替换 `op`（同 MLIR `ComplexStructBuilder::poison` + `setReal` + `setImaginary`）
-fn pack(rw: &mut Rewriter<'_, '_>, st: &Type<'static>, re: ValueId, im: ValueId, op: OpId) -> bool {
-    let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
-    let h_res = rw.ssa().interners().legacy_ty(&st);
+fn pack(rw: &mut Rewriter<'_, '_>, st: Ty, re: ValueId, im: ValueId, op: OpId) -> bool {
+    let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&st);
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(&[0]), res: h_res, ..Default::default() });
-    let h_res = rw.ssa().interners().legacy_ty(&st);
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&st);
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(&[1]), res: h_res, ..Default::default() });
     Cast::replace(rw, op, &[s]);
     true
@@ -181,7 +181,7 @@ impl<'a> Rule<'a> for Abs {
     type Root = complex::AbsOp;
     fn rewrite(&self, r: &complex::AbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(elem) = (match rw.ssa().value(r.complex).ty() {
-            Type::Complex(e) => Some(self.0.convert(e)),
+            TypeData::Complex(e) => Some(self.0.convert(e)),
             _ => None,
         }) else {
             return false;
@@ -192,7 +192,7 @@ impl<'a> Rule<'a> for Abs {
         let ii = e.fmul(im, im);
         let sq = e.fadd(rr, ii);
         // `llvm.intr.sqrt` 不带快速数学标志（同 MLIR `replaceOpWithNewOp<LLVM::SqrtOp>(op, sqNorm)`）
-        let h_res = rw.ssa().interners().legacy_ty(&elem);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&elem);
         Cast::replace_with(rw, op, &llvm::SqrtOp { in_: sq, res: h_res, ..Default::default() })
     }
 }
@@ -201,7 +201,7 @@ struct Constant(LlvmTypes);
 impl<'a> Rule<'a> for Constant {
     type Root = complex::ConstantOp;
     fn rewrite(&self, r: &complex::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.complex))), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: rw.ssa().cfg().interners().legacy_ty(&self.0.convert(rw.ssa().cfg().interners().legacy_type(r.complex))), ..Default::default() })
     }
 }
 
@@ -209,7 +209,7 @@ struct Create(LlvmTypes);
 impl<'a> Rule<'a> for Create {
     type Root = complex::CreateOp;
     fn rewrite(&self, r: &complex::CreateOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let complex = rw.ssa().interners().legacy_type(r.complex).clone();
+        let complex = rw.ssa().cfg().interners().legacy_type(r.complex).clone();
         let Some((_, st)) = types_of(&self.0, &complex) else { return false };
         let re = Cast::operand(rw, &self.0, r.real, op);
         let im = Cast::operand(rw, &self.0, r.imaginary, op);
@@ -221,7 +221,7 @@ struct Re(LlvmTypes);
 impl<'a> Rule<'a> for Re {
     type Root = complex::ReOp;
     fn rewrite(&self, r: &complex::ReOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let elem = self.0.convert(rw.ssa().interners().legacy_type(r.real));
+        let elem = self.0.convert(rw.ssa().cfg().interners().legacy_type(r.real));
         let s = Cast::operand(rw, &self.0, r.complex, op);
         let v = part(rw, s, 0, &elem, op);
         Cast::replace(rw, op, &[v]);
@@ -233,7 +233,7 @@ struct Im(LlvmTypes);
 impl<'a> Rule<'a> for Im {
     type Root = complex::ImOp;
     fn rewrite(&self, r: &complex::ImOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let elem = self.0.convert(rw.ssa().interners().legacy_type(r.imaginary));
+        let elem = self.0.convert(rw.ssa().cfg().interners().legacy_type(r.imaginary));
         let s = Cast::operand(rw, &self.0, r.complex, op);
         let v = part(rw, s, 1, &elem, op);
         Cast::replace(rw, op, &[v]);
@@ -242,9 +242,9 @@ impl<'a> Rule<'a> for Im {
 }
 
 /// 二元运算的操作数：（lhs 实, lhs 虚, rhs 实, rhs 虚），连同元素类型与结构体类型
-type Binary = ((ValueId, ValueId, ValueId, ValueId), Type<'static>, Type<'static>);
+type Binary = ((ValueId, ValueId, ValueId, ValueId), Ty, Ty);
 
-fn binary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, result: &Type<'_>, op: OpId) -> Option<Binary> {
+fn binary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, result: Ty, op: OpId) -> Option<Binary> {
     let (elem, st) = types_of(t, result)?;
     let (a, b) = unpack(rw, t, lhs, &elem, op);
     let (c, d) = unpack(rw, t, rhs, &elem, op);
@@ -255,9 +255,9 @@ struct Add(LlvmTypes);
 impl<'a> Rule<'a> for Add {
     type Root = complex::AddOp;
     fn rewrite(&self, r: &complex::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let result = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, &result, op) else { return false };
-        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
         let mut e = Emit::new(rw, op, elem, &r.fastmath);
         let re = e.fadd(a, c);
         let im = e.fadd(b, d);
@@ -269,9 +269,9 @@ struct Sub(LlvmTypes);
 impl<'a> Rule<'a> for Sub {
     type Root = complex::SubOp;
     fn rewrite(&self, r: &complex::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let result = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, &result, op) else { return false };
-        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
         let mut e = Emit::new(rw, op, elem, &r.fastmath);
         let re = e.fsub(a, c);
         let im = e.fsub(b, d);
@@ -280,8 +280,8 @@ impl<'a> Rule<'a> for Sub {
 }
 
 /// 快速数学标志里含 `contract`（`fast` 含全部标志）
-fn contract(fm: &Option<Attribute<'_>>) -> bool {
-    let Some(Attribute::Extended { ext, .. }) = fm else { return false };
+fn contract(fm: &Option<Attr>) -> bool {
+    let Some(AttrData::Extended { ext, .. }) = fm else { return false };
     ext.body.as_deref().is_some_and(|b| b.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "contract" || w == "fast"))
 }
 
@@ -289,9 +289,9 @@ struct Mul(LlvmTypes);
 impl<'a> Rule<'a> for Mul {
     type Root = complex::MulOp;
     fn rewrite(&self, r: &complex::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let result = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, &result, op) else { return false };
-        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
         let mut e = Emit::new(rw, op, elem, &r.fastmath);
         let (re, im) = if contract(&r.fastmath) {
             let ii = e.fmul(lim, rim);
@@ -317,9 +317,9 @@ struct Div(LlvmTypes, ComplexRange);
 impl<'a> Rule<'a> for Div {
     type Root = complex::DivOp;
     fn rewrite(&self, r: &complex::DivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let result = rw.ssa().cfg().interners().legacy_type(r.result).clone();
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, &result, op) else { return false };
-        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&st), ..Default::default() });
         let mut e = Emit::new(rw, op, elem, &r.fastmath);
         let (re, im) = match self.1 {
             ComplexRange::Basic | ComplexRange::None => algebraic(&mut e, lre, lim, rre, rim),
@@ -330,24 +330,24 @@ impl<'a> Rule<'a> for Div {
 }
 
 /// 把实部虚部插进 `p`（已建好的 poison）并替换 `op`
-fn finish(rw: &mut Rewriter<'_, '_>, st: &Type<'static>, p: ValueId, re: ValueId, im: ValueId, op: OpId) -> bool {
-    let h_res = rw.ssa().interners().legacy_ty(&st);
+fn finish(rw: &mut Rewriter<'_, '_>, st: Ty, p: ValueId, re: ValueId, im: ValueId, op: OpId) -> bool {
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&st);
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(&[0]), res: h_res, ..Default::default() });
-    let h_res = rw.ssa().interners().legacy_ty(&st);
+    let h_res = rw.ssa().cfg().interners().legacy_ty(&st);
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(&[1]), res: h_res, ..Default::default() });
     Cast::replace(rw, op, &[s]);
     true
 }
 
 /// 正无穷的浮点字面量（MLIR 按位模式打印）
-fn inf_lit(ty: &Type<'_>) -> &'static str {
+fn inf_lit(ty: Ty) -> &'static str {
     use mlircontext::FloatKind as F;
     match ty {
-        Type::Float(F::F16) => "0x7C00",
-        Type::Float(F::BF16) => "0x7F80",
-        Type::Float(F::F64) => "0x7FF0000000000000",
-        Type::Float(F::F80) => "0x7FFF8000000000000000",
-        Type::Float(F::F128) => "0x7FFF0000000000000000000000000000",
+        TypeData::Float(F::F16) => "0x7C00",
+        TypeData::Float(F::BF16) => "0x7F80",
+        TypeData::Float(F::F64) => "0x7FF0000000000000",
+        TypeData::Float(F::F80) => "0x7FFF8000000000000000",
+        TypeData::Float(F::F128) => "0x7FFF0000000000000000000000000000",
         _ => "0x7F800000",
     }
 }

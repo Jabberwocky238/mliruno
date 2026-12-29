@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
-use mlirformat::{Def, SsaCfg};
+use mlircontext::{Def, StaticSingleAssignment};
 use smallvec::SmallVec;
 
 use crate::behaviors::region_branch::{InputOperands, Operand, OperandInputs, Point, RegionBranch, Successor, invert};
@@ -49,7 +49,7 @@ fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut Rewriter<'_, '_>, root: &T, op:
 }
 
 /// 可达值 `a` 能否代替后继输入 `b`（MLIR 的 `isDefinedBefore`）
-fn defined_before(ssa: &SsaCfg<'_>, op: OpId, a: ValueId, b: ValueId) -> bool {
+fn defined_before(ssa: &StaticSingleAssignment<'_>, op: OpId, a: ValueId, b: ValueId) -> bool {
     let inside = ssa.value(a).block().and_then(|blk| ssa.block(blk).parent()).and_then(|r| ssa.region(r).parent()) == Some(op);
     if !inside {
         return true;
@@ -123,7 +123,7 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
 }
 
 /// 值或块参数的序号
-fn number(ssa: &SsaCfg<'_>, v: ValueId) -> u32 {
+fn number(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> u32 {
     match ssa.value(v).def() {
         Def::Arg(_, i) | Def::Result(_, i) => i,
         Def::Forward => 0,
@@ -137,7 +137,7 @@ enum Owner {
     Op(OpId),
 }
 
-fn owner(ssa: &SsaCfg<'_>, v: ValueId) -> Option<Owner> {
+fn owner(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Owner> {
     match ssa.value(v).def() {
         Def::Arg(b, _) => Some(Owner::Block(b)),
         Def::Result(o, _) => Some(Owner::Op(o)),

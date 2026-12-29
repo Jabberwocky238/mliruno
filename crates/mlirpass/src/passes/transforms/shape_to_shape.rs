@@ -9,9 +9,9 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, IntoStatic, OpId, Ty, Type};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData};
 use mlirformat::dialects::{arith, shape};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
@@ -31,32 +31,32 @@ impl Pass for ShapeToShapeLowering {
         "shape-to-shape-lowering"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<shape::NumElementsOp>()).collect();
         for op in ops {
             let Some(n) = ssa.op(op).get::<shape::NumElementsOp>() else { continue };
-            let ty: Type<'static> = ssa.interners().legacy_type(n.result).clone();
+            let ty: Ty = ssa.cfg().interners().legacy_type(n.result).clone();
             let shape_ty = ssa.value(n.shape).ty().clone().into_static();
-            let extent = if matches!(shape_ty, Type::Shaped(_)) { Type::Index } else { ty.clone() };
-            let one = Attribute::of_int(1.into(), Type::Index);
+            let extent = if matches!(shape_ty, TypeData::Shaped(_)) { Ty::INDEX } else { ty.clone() };
+            let one = Attribute::of_int(1.into(), Ty::INDEX);
             let mut b = Build::new(ssa, cx.dialects());
-            let init = if ty == Type::Index {
+            let init = if ty == Ty::INDEX {
                 b.value(&arith::Constant { value: one, result: Ty::INDEX, ..Default::default() }, At::Before(op))
             } else {
-                let result = b.ssa.interners().legacy_ty(&ty);
+                let result = b.ssa.cfg().interners().legacy_ty(&ty);
                 b.value(&shape::ConstSizeOp { value: one, result, ..Default::default() }, At::Before(op))
             };
-            let result = alloc::vec![b.ssa.interners().legacy_ty(&ty)];
+            let result = alloc::vec![b.ssa.cfg().interners().legacy_ty(&ty)];
             let reduce = b.op(&shape::ReduceOp { shape: n.shape, init_vals: alloc::vec![init], result, ..Default::default() }, At::Before(op));
             let region = ssa.op(reduce).regions()[0];
             let body = ssa.region_mut(region).add_block();
             ssa.block_mut(body).add_arg(mlircontext::Ty::INDEX, None);
-            let h_ty = ssa.interners().legacy_ty(&extent);
+            let h_ty = ssa.cfg().interners().legacy_ty(&extent);
             let dim = ssa.block_mut(body).add_arg(h_ty, None);
-            let h_ty = ssa.interners().legacy_ty(&ty);
+            let h_ty = ssa.cfg().interners().legacy_ty(&ty);
             let acc = ssa.block_mut(body).add_arg(h_ty, None);
             let mut b = Build::new(ssa, cx.dialects());
-            let result = b.ssa.interners().legacy_ty(&ty);
+            let result = b.ssa.cfg().interners().legacy_ty(&ty);
             let product = b.value(&shape::MulOp { lhs: dim, rhs: acc, result, ..Default::default() }, At::End(body));
             b.op(&shape::YieldOp { operands: alloc::vec![product], ..Default::default() }, At::End(body));
             let r = ssa.op(reduce).result(0);

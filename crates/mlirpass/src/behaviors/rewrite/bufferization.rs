@@ -12,7 +12,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, MemRefType, OpId, Ty, Type, ValueId};
+use mlircontext::{Dim, OpId, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 
 use crate::behaviors::bufferize::{BufferCast, MemRefCast};
@@ -128,7 +129,7 @@ impl DeallocUpdate {
     }
 
     pub(super) fn constant_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
-        rw.create_value(&arith::Constant { value: mlircontext::Attribute::Bool(b), result: Ty::I1, ..Default::default() }, before)
+        rw.create_value(&arith::Constant { value: AttrData::Bool(b), result: Ty::I1, ..Default::default() }, before)
     }
 }
 
@@ -141,8 +142,8 @@ impl<'a> Rule<'a> for ReplaceStaticShapeDims {
         if r.copy.is_some() {
             return false;
         }
-        let mut ty = rw.ssa().interners().legacy_type(r.result).clone();
-        let Type::Shaped(s) = &mut ty else { return false };
+        let mut ty = rw.ssa().cfg().interners().legacy_type(r.result).clone();
+        let TypeData::Shaped(s) = &mut ty else { return false };
         let Some(shape) = s.shape.as_mut() else { return false };
         let mut sizes = r.dynamic_sizes.iter();
         let mut dynamic = Vec::new();
@@ -156,10 +157,10 @@ impl<'a> Rule<'a> for ReplaceStaticShapeDims {
                 _ => dynamic.push(v),
             }
         }
-        if &ty == rw.ssa().interners().legacy_type(r.result) {
+        if &ty == rw.ssa().cfg().interners().legacy_type(r.result) {
             return false;
         }
-        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let n = rw.create_value(&bufferization::AllocTensorOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() }, op);
         let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
@@ -176,7 +177,7 @@ impl<'a> Rule<'a> for FoldDimOfAllocTensorOp {
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(a) = rw.ssa().value(r.source).defining::<bufferization::AllocTensorOp>() else { return false };
         let Some(i) = bound_int(rw, Bound::Value(r.index)) else { return false };
-        let Some(shape) = rw.ssa().interners().legacy_type(a.result).shape().map(<[Dim]>::to_vec) else { return false };
+        let Some(shape) = rw.ssa().cfg().interners().legacy_type(a.result).shape().map(<[Dim]>::to_vec) else { return false };
         let Ok(i) = usize::try_from(i) else { return false };
         if i >= shape.len() || !matches!(shape[i], Dim::Dynamic) {
             return false;
@@ -206,7 +207,7 @@ impl<'a> Rule<'a> for SimplifyClones {
             return true;
         }
         let src_ty = rw.ssa().value(r.input).ty();
-        let output = rw.ssa().interners().legacy_type(r.output).clone();
+        let output = rw.ssa().cfg().interners().legacy_type(r.output).clone();
         if *src_ty != output && !MemRefCast::compatible(src_ty, &output) {
             return false;
         }
@@ -240,7 +241,7 @@ impl<'a> Rule<'a> for SimplifyClones {
             }
             pos = ssa.op(p).next();
         }
-        let dest_ty = rw.ssa().interners().legacy_ty(&output);
+        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&output);
         let source = if *src_ty != output { rw.create_value(&memref::CastOp { source: r.input, dest: dest_ty, ..Default::default() }, op) } else { r.input };
         rw.replace(op, &[source]);
         rw.erase(redundant);
@@ -300,16 +301,16 @@ impl<'a> Rule<'a> for ToBufferOfCast {
         let Some(c) = rw.ssa().value(r.tensor).defining::<tensor::CastOp>() else { return false };
         let src = rw.ssa().value(c.source).ty();
         let Some(shape) = src.shape().map(<[Dim]>::to_vec) else { return false };
-        let buffer = rw.ssa().interners().legacy_type(r.buffer).clone();
-        if MemRefType::try_from(&buffer).is_err() {
+        let buffer = rw.ssa().cfg().interners().legacy_type(r.buffer).clone();
+        if Shaped::memref(&buffer).is_err() {
             return false;
         }
         // 上游 `cloneWith(形状, 元素)`：无秩的 memref 也变成有秩，布局与内存空间保留
         let mut ty = buffer;
-        let Type::Shaped(s) = &mut ty else { return false };
+        let TypeData::Shaped(s) = &mut ty else { return false };
         s.shape = Some(shape);
         s.elem = alloc::boxed::Box::new(src.element_type().owned());
-        let buffer_ty = rw.ssa().interners().legacy_ty(&ty);
+        let buffer_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
         let m = rw.create_value(&bufferization::ToBufferOp { tensor: c.source, read_only: r.read_only, buffer: buffer_ty, ..Default::default() }, op);
         let dest_ty = r.buffer;
         let v = rw.create_value(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, op);

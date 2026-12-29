@@ -11,8 +11,8 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Type};
-use mlirformat::SsaCfg;
+use mlircontext::{OpId, Ty, TypeData};
+use StaticSingleAssignment;
 
 use super::Split;
 use crate::{Pass, PassCx, PassError};
@@ -34,9 +34,9 @@ impl Pass for ReconcileUnrealizedCasts {
         "reconcile-unrealized-casts"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
+        Split::run(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
             Self::work(ssa, root, skip);
             Ok(())
         })
@@ -45,12 +45,12 @@ impl Pass for ReconcileUnrealizedCasts {
 
 impl ReconcileUnrealizedCasts {
     /// 一个任务：`root` 内部（`skip` 的内部除外）的转换
-    fn work(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) {
+    fn work(ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) {
         let casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name() == NAME).collect();
-        let is_cast = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).exists() && ssa.op(o).name() == NAME;
+        let is_cast = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).exists() && ssa.op(o).name() == NAME;
         // 1. 沿转换链找类型对得上的输入
         for &c in casts.iter().rev() {
-            let results: Vec<Type<'static>> = ssa.op(c).results().iter().map(|&v| mlircontext::IntoStatic::into_static(ssa.value(v).ty().clone())).collect();
+            let results: Vec<Ty> = ssa.op(c).results().iter().map(|&v| IntoStatic::into_static(ssa.value(v).ty().clone())).collect();
             let mut next = Some(c);
             while let Some(n) = next {
                 let inputs = ssa.op(n).operands().to_vec();

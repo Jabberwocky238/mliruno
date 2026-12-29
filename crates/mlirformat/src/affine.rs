@@ -857,7 +857,7 @@ impl fmt::Display for AffineExpr {
 }
 
 /// 仿射映射 `(d0)[s0] -> (d0 + s0)`
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AffineMap {
     pub dims: u32,
     pub syms: u32,

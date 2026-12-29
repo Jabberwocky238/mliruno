@@ -1,47 +1,149 @@
-//! dlti 方言（数据布局描述）：mliruno 不登记 dlti 的 op，这里只有 `#dlti.dl_spec<..>` 的结构化读法（[`DlSpec`]）。
-//! 属性在 IR 里是方言属性（名字 + 尖括号正文），读正文的逻辑只在这里，pass 不在打印文本里找键。
+//! dlti 方言（数据布局与目标描述）：只有属性，没有 op。
 
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Context, Ty};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Ty};
 
-use crate::{Body, Cursor};
+use crate::{Cursor, ParseError, Printer, mlir};
 
-/// `#dlti.dl_spec<键 = 值, ..>`：键是字符串（`"dlti.stack_alignment"`）或类型（`!llvm.ptr<3>`、`i64`）；
-/// 旧写法 `#dlti.dl_entry<键, 值>` 也认
-pub struct DlSpec<'s> {
-    entries: Vec<(&'s str, &'s str)>,
+#[mlir::dialect(
+    "dlti",
+    attrs(
+        DlEntry,
+        DlSpec,
+        DltiMap,
+        TargetDeviceSpec,
+        TargetSystemSpec
+    )
+)]
+pub struct DltiDialect;
+
+impl DltiDialect {
+    /// 本方言没有 op，登记的只有属性
+    pub fn all() -> Self {
+        Self::default()
+    }
 }
 
-impl<'s> DlSpec<'s> {
-    /// 属性是 `#dlti.dl_spec<..>` 时读出各项（键、值的写法）
-    pub fn of(a: Attr, ctx: &'s Context) -> Option<Self> {
-        let mut rest = Body::of(ctx, a, "dlti.dl_spec")?.strip_prefix('<')?.strip_suffix('>')?.trim();
-        let mut entries = Vec::new();
-        while !rest.is_empty() {
-            let (item, after) = Body::split_top(rest).unwrap_or((rest, ""));
-            let item = item.trim();
-            let kv = match item.strip_prefix("#dlti.dl_entry<").and_then(|b| b.strip_suffix('>')) {
-                Some(b) => Body::split_top(b),
-                None => item.split_once('='),
-            };
-            if let Some((k, v)) = kv {
-                entries.push((k.trim(), v.trim()));
+/// 一项 `#dlti.dl_entry<键, 值>`；键是字符串（`"dlti.stack_alignment"`）或类型（`!llvm.ptr<3>`、`i64`）
+#[mlir::attr(
+    "dlti.dl_entry",
+    format = "`<` $key `,` $value `>`"
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DlEntry {
+    pub key: Attr,
+    pub value: Attr,
+}
+
+/// 数据布局 `#dlti.dl_spec<键 = 值, ..>`
+#[mlir::attr(
+    "dlti.dl_spec",
+    format = custom
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DlSpec {
+    pub entries: Vec<DlEntry>,
+}
+
+/// `#dlti.map<键 = 值, ..>`
+#[mlir::attr(
+    "dlti.map",
+    format = custom
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DltiMap {
+    pub entries: Vec<DlEntry>,
+}
+
+/// 一个设备 `#dlti.target_device_spec<键 = 值, ..>`
+#[mlir::attr(
+    "dlti.target_device_spec",
+    format = custom
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TargetDeviceSpec {
+    pub entries: Vec<DlEntry>,
+}
+
+/// 整个系统 `#dlti.target_system_spec<"CPU" = #dlti.target_device_spec<..>, ..>`
+#[mlir::attr(
+    "dlti.target_system_spec",
+    format = custom
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TargetSystemSpec {
+    pub entries: Vec<DlEntry>,
+}
+
+impl DlEntry {
+    /// `<键 = 值, ..>`；一项也可以写成 `#dlti.dl_entry<键, 值>`
+    fn list(p: &mut Cursor<'_, '_>) -> Result<Vec<Self>, ParseError> {
+        p.expect("<")?;
+        p.list(">", |p| {
+            let key = p.attr()?;
+            if let Some(e) = Self::of(key, p.ctx()) {
+                return Ok(e);
             }
-            rest = after.trim();
-        }
-        Some(Self { entries })
+            p.expect("=")?;
+            Ok(Self { key, value: p.attr()? })
+        })
+    }
+
+    fn print_list(entries: &[Self], ctx: &Context, out: &mut String) {
+        let items: Vec<String> = entries.iter().map(|e| format!("{} = {}", Printer::attr_text(ctx, e.key), Printer::attr_text(ctx, e.value))).collect();
+        out.push_str(&format!("<{}>", items.join(", ")));
+    }
+}
+
+impl DlSpec {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        Ok(Self { entries: DlEntry::list(p)? })
+    }
+
+    fn print(&self, ctx: &Context, out: &mut String) {
+        DlEntry::print_list(&self.entries, ctx, out);
     }
 
     /// 字符串键 `"key"` 的值
     pub fn string_entry(&self, ctx: &Context, key: &str) -> Option<Attr> {
-        let (_, v) = self.entries.iter().find(|(k, _)| k.strip_prefix('"').and_then(|k| k.strip_suffix('"')) == Some(key))?;
-        Cursor::parse_attr(ctx, v).ok()
+        self.entries.iter().find(|e| matches!(ctx.attr_data(e.key), AttrData::Str { text, .. } if ctx.sym_str(*text) == key)).map(|e| e.value)
     }
 
-    /// 类型键 `ty` 的值（键按类型比，不比写法）
+    /// 类型键 `ty` 的值
     pub fn type_entry(&self, ctx: &Context, ty: Ty) -> Option<Attr> {
-        let (_, v) = self.entries.iter().find(|(k, _)| !k.starts_with('"') && Cursor::parse_type(ctx, k).is_ok_and(|t| t == ty))?;
-        Cursor::parse_attr(ctx, v).ok()
+        self.entries.iter().find(|e| *ctx.attr_data(e.key) == AttrData::Type(ty)).map(|e| e.value)
+    }
+}
+
+impl DltiMap {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        Ok(Self { entries: DlEntry::list(p)? })
+    }
+
+    fn print(&self, ctx: &Context, out: &mut String) {
+        DlEntry::print_list(&self.entries, ctx, out);
+    }
+}
+
+impl TargetDeviceSpec {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        Ok(Self { entries: DlEntry::list(p)? })
+    }
+
+    fn print(&self, ctx: &Context, out: &mut String) {
+        DlEntry::print_list(&self.entries, ctx, out);
+    }
+}
+
+impl TargetSystemSpec {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        Ok(Self { entries: DlEntry::list(p)? })
+    }
+
+    fn print(&self, ctx: &Context, out: &mut String) {
+        DlEntry::print_list(&self.entries, ctx, out);
     }
 }

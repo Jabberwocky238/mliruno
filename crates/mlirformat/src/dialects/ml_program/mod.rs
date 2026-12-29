@@ -2,7 +2,7 @@
 //! 注册哪些 op 由使用者负责：`MlProgramDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId, TypeTrait};
 
 #[allow(unused_imports)]
 use crate::ir::Args;
@@ -14,7 +14,15 @@ mod test_verify;
 #[allow(unused_imports)]
 use crate::traits::{ImmutableHasValue, MLProgram_TokenType};
 use crate::verifys::{MlProgramReturnMatchesFunc, OutputMatchesSubgraph};
-#[mlir::dialect("ml_program")]
+mod types;
+pub use types::{TokenType};
+
+#[mlir::dialect(
+    "ml_program",
+    types(
+        TokenType
+    )
+)]
 pub struct MlProgramDialect;
 
 impl MlProgramDialect {
@@ -39,7 +47,7 @@ impl MlProgramDialect {
 
 /// `!ml_program.token`
 fn token_type(ctx: &Context) -> Ty {
-    Body::ty(ctx, "ml_program.token", "")
+    TokenType.ty(ctx)
 }
 
 /// `custom<SymbolVisibility>`：必须写 `public` / `private` / `nested` 之一

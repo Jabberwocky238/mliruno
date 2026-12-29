@@ -4,7 +4,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{arith, vector, xegpu};
 
 use crate::{Rewriter, Rule};
@@ -22,27 +23,27 @@ fn row_major() -> Vec<AffineMap> {
     vec![map2(M, K), map2(K, N), map2(M, N)]
 }
 
-fn maps_of(a: &Attribute<'_>) -> Option<Vec<AffineMap>> {
-    let Attribute::Array(xs) = a else { return None };
+fn maps_of(a: Attr) -> Option<Vec<AffineMap>> {
+    let AttrData::Array(xs) = a else { return None };
     xs.iter().map(|x| AffineMap::try_from(x).ok()).collect()
 }
 
 /// 迭代类型名（`#vector.iterator_type<parallel>` 的 `parallel`）
-fn iterator_names(a: &Attribute<'_>) -> Option<Vec<alloc::string::String>> {
-    let Attribute::Array(xs) = a else { return None };
+fn iterator_names(a: Attr) -> Option<Vec<alloc::string::String>> {
+    let AttrData::Array(xs) = a else { return None };
     xs.iter()
         .map(|x| match x {
-            Attribute::Extended { ext, .. } => ext.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>')).map(alloc::string::String::from),
-            Attribute::Str { lit, .. } => Some(alloc::string::String::from(&**lit)),
+            AttrData::Extended { ext, .. } => ext.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>')).map(alloc::string::String::from),
+            AttrData::Str { lit, .. } => Some(alloc::string::String::from(&**lit)),
             _ => None,
         })
         .collect()
 }
 
-fn kind_is_add(k: &Option<Attribute<'_>>) -> bool {
+fn kind_is_add(k: &Option<Attr>) -> bool {
     match k {
         None => true,
-        Some(Attribute::Extended { ext, .. }) => ext.body.as_deref().map(str::trim) == Some("<add>"),
+        Some(AttrData::Extended { ext, .. }) => ext.body.as_deref().map(str::trim) == Some("<add>"),
         _ => false,
     }
 }
@@ -52,7 +53,7 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Option<Valu
     let mut shape = t.dims()?;
     shape.reverse();
     let result = Type::vector(&shape, &[], t.element_type().clone());
-    Some(rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before))
+    Some(rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before))
 }
 
 pub(super) struct ContractionLowering;
@@ -120,7 +121,7 @@ impl<'a> Rule<'a> for PrepareContract {
             let Some(t) = transpose(rw, lhs, op) else { return false };
             lhs = t;
         }
-        let indexing_maps = Attribute::Array(row_major().iter().map(Attribute::from).collect());
+        let indexing_maps = AttrData::Array(row_major().iter().map(Attribute::from).collect());
         rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps, ..c.clone() })
     }
 }
@@ -150,8 +151,8 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         };
         let mut result_ty = t.result.clone();
         if ext.is_some() {
-            let Some(shape) = rw.ssa().interners().legacy_type(t.result).dims() else { return false };
-            result_ty = rw.ssa().interners().legacy_ty(&Type::vector(&shape, &[], rw.ty_of(source).element_type().clone()));
+            let Some(shape) = rw.ssa().cfg().interners().legacy_type(t.result).dims() else { return false };
+            result_ty = rw.ssa().cfg().interners().legacy_ty(&Type::vector(&shape, &[], rw.ty_of(source).element_type().clone()));
         }
         let Some(r) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Ok(read_map) = AffineMap::try_from(&r.permutation_map) else { return false };

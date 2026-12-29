@@ -7,9 +7,9 @@ use super::*;
     traits(AnyTypeOf<NVGPU_MBarrierGroup>(barriers), AnyTypeOf<NVGPU_MBarrierToken>(token), Index(mbar_id), I1(wait_complete))
 )]
 pub struct MBarrierTestWaitOp {
-    #[dtype(stripped = "!nvgpu.mbarrier.group")]
+    #[dtype(stripped = MBarrierGroupType)]
     pub barriers: ValueId,
-    #[dtype(stripped = "!nvgpu.mbarrier.token")]
+    #[dtype(stripped = MBarrierTokenType)]
     pub token: ValueId,
     #[name = "mbarId"]
     #[dtype(is = index)]

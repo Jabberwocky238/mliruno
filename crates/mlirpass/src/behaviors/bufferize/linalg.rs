@@ -10,8 +10,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Op, OpId, OperationState, RegionId, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{Attr, AttrData, Op, OpId, Operation, RegionId, Ty, TypeData, ValueId};
+use mlirformat::AffineMap;
+use mlircontext::At;
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 
 use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, BufferizeTable, Handler, Slice, TensorCopies};
@@ -40,7 +41,7 @@ impl DstOp {
 
     fn generic(g: &linalg::Generic) -> Self {
         let parallel = match &g.iterator_types {
-            Attribute::Array(xs) => xs.iter().all(|x| matches!(x, Attribute::Extended { ext, .. } if ext.inner() == Some("parallel"))),
+            AttrData::Array(xs) => xs.iter().all(|x| matches!(x, AttrData::Extended { ext, .. } if ext.inner() == Some("parallel"))),
             _ => false,
         };
         Self { inputs: g.inputs.clone(), outputs: g.outputs.clone(), maps: NamedParts::maps_of(&g.indexing_maps), region: g.region, parallel }
@@ -81,7 +82,7 @@ impl DstOp {
     }
 
     /// 操作数换成缓冲区（标量照旧），建没有结果的同名 op，函数体挪过去，结果换成输出缓冲区
-    fn bufferize<'a>(&self, op: OpId, mut st: OperationState<'a>, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+    fn bufferize<'a>(&self, op: OpId, mut st: Operation, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let mut operands = Vec::with_capacity(self.inputs.len() + self.outputs.len());
         for &v in &self.inputs {
             operands.push(if BufferAnalysis::is_tensor(b.ssa().value(v).ty()) { b.buffer(v)? } else { v });
@@ -125,7 +126,7 @@ impl<'a> Bufferize<'a> for linalg::Generic {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state(b.ssa().interners());
+        let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state(b.ssa().cfg().interners());
         DstOp::generic(self).bufferize(op, st, b)
     }
 }
@@ -145,7 +146,7 @@ impl<'a> Bufferize<'a> for linalg::Reduce {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state(b.ssa().interners());
+        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state(b.ssa().cfg().interners());
         DstOp::reduce(self).bufferize(op, st, b)
     }
 }
@@ -157,14 +158,14 @@ pub struct Structured<T> {
     copy: bool,
 }
 
-impl<T: for<'a> Op<'a> + NamedStructured> Structured<T> {
+impl<T: Op + NamedStructured> Structured<T> {
     fn get(a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<DstOp> {
         let t = a.ssa().op(op).get::<T>()?;
         Some(DstOp::named(t.parts(a.ssa())))
     }
 }
 
-impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
+impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
     fn reads(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool {
         Self::get(a, op).is_none_or(|d| d.reads(a, i))
     }
@@ -180,14 +181,14 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
         }
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         a.default_buffer_type(op, v, stack)
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
         let Some(t) = b.ssa().op(op).get::<T>() else { return Err(BufferizeError::from("op 结构体与登记的类型不符")) };
         let d = DstOp::named(t.parts(b.ssa()));
-        let mut st = t.state(b.ssa().interners());
+        let mut st = t.state(b.ssa().cfg().interners());
         st.results.clear();
         d.bufferize(op, st, b)
     }
@@ -197,11 +198,11 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
     }
 
     fn writable(&self, a: &BufferAnalysis<'_, '_>, _: OpId, v: ValueId) -> bool {
-        matches!(a.ssa().value(v).def(), mlirformat::Def::Result(..))
+        matches!(a.ssa().value(v).def(), mlircontext::Def::Result(..))
     }
 
     fn must_in_place(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool {
-        mlircontext::TensorType::try_from(a.ssa().value(a.ssa().op(op).operand(i)).ty()).is_ok_and(|t| !mlircontext::ShapedType::has_rank(&t))
+        Shaped::tensor(a.ssa().value(a.ssa().op(op).operand(i)).ty()).is_ok_and(|t| !ShapedType::has_rank(&t))
     }
 
     fn not_conflicting(&self, _: &BufferAnalysis<'_, '_>, _: OpId, _: (OpId, usize), _: (OpId, usize)) -> bool {
@@ -268,14 +269,14 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
 
 impl BufferizeTable {
     /// 登记命名结构化 op `T`
-    pub fn structured<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) -> &mut Self {
-        self.table.push(alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy: false }));
+    pub fn structured<T: Op + NamedStructured + 'static>(&mut self) -> &mut Self {
+        self.table.push(alloc::format!("{}.{}", <T as Op>::DIALECT, <T as Op>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy: false }));
         self
     }
 
     /// 登记 `linalg.copy` 一类：命名结构化 op，同时是整个目的的子集插入
-    pub fn structured_copy<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) -> &mut Self {
-        self.table.push(alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy: true }));
+    pub fn structured_copy<T: Op + NamedStructured + 'static>(&mut self) -> &mut Self {
+        self.table.push(alloc::format!("{}.{}", <T as Op>::DIALECT, <T as Op>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy: true }));
         self
     }
 }

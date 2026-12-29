@@ -14,8 +14,8 @@ pub struct ReduceOp {
     #[attr(dense = "i16", default = "array<i16>")]
     pub grid_axes: Option<Attr>,
     pub input: ValueId,
-    #[attr(dialect = "shard<partial", default = "sum")]
-    pub reduction: Option<Attr>,
+    #[attr(default = "sum")]
+    pub reduction: Option<ReductionKind>,
     #[attr(dense = "i64")]
     pub root: Attr,
     pub root_dynamic: Vec<ValueId>,

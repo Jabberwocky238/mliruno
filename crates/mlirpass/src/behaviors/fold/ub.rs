@@ -1,7 +1,7 @@
 //! ub 方言的折叠与常量物化（MLIR `UBOps.cpp`）：`ub.poison` 的值是它的属性，整个是 poison 的值物化成 `ub.poison`。
 
-use mlircontext::{Attribute, Extended, OpId, Str, Ty};
-use mlirformat::SsaCfg;
+use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty};
+use StaticSingleAssignment;
 use mlirformat::dialects::ub;
 
 use alloc::boxed::Box;
@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 use super::{Fold,  Folded, Materialize};
 
 /// 整个值都是 poison：`#ub.poison`
-pub(super) fn poison() -> Attribute<'static> {
-    Attribute::Extended {
+pub(super) fn poison() -> Attr {
+    AttrData::Extended {
         ext: Box::new(Extended {
             name: Str::Owned("ub.poison".into()),
             body: None,
@@ -21,14 +21,14 @@ pub(super) fn poison() -> Attribute<'static> {
 }
 
 impl<'a> Fold<'a> for ub::PoisonOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         Some(vec![Folded::Attr(self.value.clone().unwrap_or_else(poison))])
     }
 }
 
 impl<'a> Materialize<'a> for ub::PoisonOp {
     /// 只物化 poison；`#ub.poison` 是缺省值，不写出来
-    fn materialize(_: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+    fn materialize(_: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         if !value.is_poison() {
             return None;
         }

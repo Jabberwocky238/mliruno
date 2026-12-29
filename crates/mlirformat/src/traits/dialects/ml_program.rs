@@ -4,16 +4,17 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attr, Context};
+use mlircontext::{Attr, Context, TypeTrait};
 
-use crate::{Body, Constraint, VerifyMsg};
+use crate::{Constraint, VerifyMsg};
 use crate::traits::type_constraint;
+use crate::dialects::ml_program::TokenType;
 
 type_constraint!(
     #[doc = "`MLProgram_TokenType`：`!ml_program.token`"]
     MLProgram_TokenType,
     "Token for establishing execution ordering in a graph",
-    |ctx, ty| Body::name_ty(ctx, ty) == Some("ml_program.token")
+    |ctx, ty| TokenType::of(ty, ctx).is_some()
 );
 
 /// `ml_program.global`：不可变的全局量要有初值（`GlobalOp::verify`）

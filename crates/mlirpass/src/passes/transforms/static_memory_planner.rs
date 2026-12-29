@@ -11,9 +11,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Dim, MemRefType, OpId, Shaped, ShapedKind, ShapedType, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, func, memref};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -61,7 +62,7 @@ impl Pass for StaticMemoryPlanner {
         "static-memory-planner-analysis"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
@@ -94,7 +95,7 @@ impl Planning<'_, '_, '_> {
     fn run(&mut self) -> Result<(), String> {
         let ssa = self.rw.ssa();
         let Some(fop) = ssa.op(self.func).get::<func::FuncOp>() else { return Ok(()) };
-        if fop.function_type.function().is_some_and(|ft| ft.results.iter().any(|t| MemRefType::try_from(t).is_ok())) {
+        if fop.function_type.function().is_some_and(|ft| ft.results.iter().any(|t| Shaped::memref(t).is_ok())) {
             return Err(String::from("static-memory-planner does not support functions with memref return types"));
         }
         let candidates = self.candidates();
@@ -109,7 +110,7 @@ impl Planning<'_, '_, '_> {
         let align = candidates.iter().fold(1i64, |l, c| Self::lcm(l, c.alignment));
         let arena = self.arena_value(candidates[0].alloc, total, align)?;
         for (c, &off) in candidates.iter().zip(&offsets) {
-            let ty = self.rw.ssa().value(self.rw.ssa().op(c.alloc).result(0)).ty_id();
+            let ty = self.rw.ssa().value(self.rw.ssa().op(c.alloc).result(0)).ty();
             let shift = self.rw.create_value(&arith::Constant { value: Attribute::index(off), result: Ty::INDEX, ..Default::default() }, c.alloc);
             let view = self.rw.create_value(&memref::ViewOp { source: arena, byte_shift: shift, sizes: Vec::new(), result: ty, ..Default::default() }, c.alloc);
             self.rw.replace(c.alloc, &[view]);
@@ -124,7 +125,7 @@ impl Planning<'_, '_, '_> {
         let mut out = Vec::new();
         for o in ssa.op(self.func).preorder() {
             let Some(a) = ssa.op(o).get::<memref::AllocOp>() else { continue };
-            let Ok(mt) = MemRefType::try_from(self.rw.ssa().interners().legacy_type(a.memref)) else { continue };
+            let Ok(mt) = Shaped::memref(self.rw.ssa().cfg().interners().legacy_type(a.memref)) else { continue };
             if !mt.has_static_shape() {
                 continue;
             }
@@ -226,8 +227,8 @@ impl Planning<'_, '_, '_> {
     fn arena_value(&mut self, first: OpId, total: i64, align: i64) -> Result<ValueId, String> {
         match self.arena {
             ArenaMode::Allocate => {
-                let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![Dim::Static(total)]), elem: alloc::boxed::Box::new(Type::int(8)), extras: Vec::new() }));
-                Ok(self.rw.create_value(&memref::AllocOp { alignment: Some(Attribute::i64(align)), memref: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, first))
+                let ty = TypeData::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![Dim::Static(total)]), elem: alloc::boxed::Box::new(Ty::I8), extras: Vec::new() }));
+                Ok(self.rw.create_value(&memref::AllocOp { alignment: Some(Attribute::i64(align)), memref: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, first))
             }
             ArenaMode::Arg => {
                 let ssa = self.rw.ssa();
@@ -235,7 +236,7 @@ impl Planning<'_, '_, '_> {
                 let Some(&arg) = entry.and_then(|b| ssa.block(b).args().first()) else {
                     return Err(String::from("arena-mode=arg requires at least one function argument"));
                 };
-                let ok = MemRefType::try_from(ssa.value(arg).ty()).is_ok_and(|m| m.rank() == Some(1) && *m.elem() == Type::int(8));
+                let ok = Shaped::memref(ssa.value(arg).ty()).is_ok_and(|m| m.rank() == Some(1) && *m.elem() == Ty::I8);
                 if !ok {
                     return Err(String::from("arena-mode=arg requires first argument to be memref<...xi8>"));
                 }

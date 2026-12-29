@@ -6,7 +6,7 @@ use super::*;
     format = "$value `:` type($value) `to` $var `:` type($var) attr-dict"
 )]
 pub struct AssignOp {
-    #[dtype(stripped = "!emitc.lvalue")]
+    #[dtype(stripped = LValueType)]
     pub var: ValueId,
     pub value: ValueId,
 }

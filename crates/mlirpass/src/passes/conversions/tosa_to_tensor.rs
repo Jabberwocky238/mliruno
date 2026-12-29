@@ -8,10 +8,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, Const, OpId, Signedness, Ty, Type, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Signedness, Ty, TypeData, ValueId};
+use mlirformat::{ApInt, Const};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{arith, tensor, tosa};
-use mlirformat::{At, SsaCfg};
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Lowering;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -40,7 +41,7 @@ impl Pass for TosaToTensor {
         "tosa-to-tensor"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }
@@ -49,12 +50,12 @@ const DYNAMIC: i64 = mlircontext::Dim::DYNAMIC;
 
 // ---------------------------------------------------------------- 辅助
 
-fn shape_of(ty: &Type<'_>) -> Vec<i64> {
+fn shape_of(ty: Ty) -> Vec<i64> {
     ty.dims().unwrap_or_default()
 }
 
 /// 同元素类型、形状为 `shape` 的张量
-fn with_shape(ty: &Type<'static>, shape: &[i64]) -> Type<'static> {
+fn with_shape(ty: Ty, shape: &[i64]) -> Ty {
     Type::tensor(shape, ty.element_type().clone())
 }
 
@@ -65,7 +66,7 @@ pub(super) fn const_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>>
 }
 
 pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
     rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
 }
 
@@ -98,45 +99,45 @@ fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Vec<Size>
 }
 
 /// 拆成动态值与静态数组
-fn split(xs: &[Size]) -> (Vec<ValueId>, Attribute<'static>) {
+fn split(xs: &[Size]) -> (Vec<ValueId>, Attr) {
     let dynamic = xs.iter().filter_map(|x| if let Size::V(v) = x { Some(*v) } else { None }).collect();
     let statics: Vec<i64> = xs.iter().map(|x| if let Size::C(k) = x { *k } else { DYNAMIC }).collect();
     (dynamic, Attribute::dense_i64(&statics))
 }
 
-pub(super) fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
+pub(super) fn groups_attr(gs: &[Vec<usize>]) -> Attr {
     let int = |i: usize| Attribute::bare_int(i as i64);
-    Attribute::Array(gs.iter().map(|g| Attribute::Array(g.iter().map(|&i| int(i)).collect())).collect())
+    AttrData::Array(gs.iter().map(|g| AttrData::Array(g.iter().map(|&i| int(i)).collect())).collect())
 }
 
 /// 类型不同才建 `tensor.cast`（`createOrFold`）
-fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
+fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
     if *rw.ty_of(v) == *to {
         return v;
     }
-    rw.create_value(&tensor::CastOp { source: v, dest: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, before)
+    rw.create_value(&tensor::CastOp { source: v, dest: rw.ssa().cfg().interners().legacy_ty(&to), ..Default::default() }, before)
 }
 
 // ---------------------------------------------------------------- tosa.reshape
 
 /// 元素是无符号整数的换成同宽的无符号位整数
-fn signless(ty: &Type<'static>) -> Type<'static> {
+fn signless(ty: Ty) -> Ty {
     match ty.element_type() {
-        Type::Integer { signedness: Signedness::Unsigned, width } => ty.with_element(Type::int(*width)),
+        TypeData::Integer { signedness: Signedness::Unsigned, width } => ty.with_element(Type::int(*width)),
         _ => ty.clone(),
     }
 }
 
 /// 类型不同时插 `builtin.unrealized_conversion_cast`
-fn materialize(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
+fn materialize(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
     if *rw.ty_of(v) == *to {
         return v;
     }
-    rw.create_value(&UnrealizedConversionCast { inputs: vec![v], outputs: (&vec![to.clone()]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect(), ..Default::default() }, before)
+    rw.create_value(&UnrealizedConversionCast { inputs: vec![v], outputs: (&vec![to.clone()]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect(), ..Default::default() }, before)
 }
 
 /// 目标形状为空时，输入先 cast 成同秩全 1（避免动态形状直接收成零秩）
-fn reshape_input_type(input: &Type<'static>, new_shape: &[i64]) -> Type<'static> {
+fn reshape_input_type(input: Ty, new_shape: &[i64]) -> Ty {
     if !new_shape.is_empty() {
         return input.clone();
     }
@@ -144,7 +145,7 @@ fn reshape_input_type(input: &Type<'static>, new_shape: &[i64]) -> Type<'static>
 }
 
 /// `expand_shape` 的结果类型：解出 `-1` 占位
-fn reshape_expanded_type(input: &Type<'static>, new_shape: &[i64]) -> Type<'static> {
+fn reshape_expanded_type(input: Ty, new_shape: &[i64]) -> Ty {
     if new_shape.is_empty() {
         return with_shape(input, &[]);
     }
@@ -171,7 +172,7 @@ fn reshape_expanded_type(input: &Type<'static>, new_shape: &[i64]) -> Type<'stat
 }
 
 /// `collapse_shape` 的中间类型
-fn reshape_collapsed_type(lhs: &Type<'static>, rhs: &Type<'static>) -> Type<'static> {
+fn reshape_collapsed_type(lhs: Ty, rhs: Ty) -> Ty {
     let (l, r) = (shape_of(lhs), shape_of(rhs));
     if l.is_empty() || r.is_empty() {
         return with_shape(lhs, &[]);
@@ -239,17 +240,17 @@ fn collapse_groups(src: &[i64], dst: &[i64]) -> Vec<Vec<usize>> {
 }
 
 /// `collapse_shape`，同类型就是源（`createOrFold`）
-fn collapse(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
+fn collapse(rw: &mut Rewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> ValueId {
     let from = rw.ty_of(input);
     if *from == *to {
         return input;
     }
     let groups = collapse_groups(&shape_of(&from), &shape_of(to));
-    rw.create_value(&tensor::CollapseShapeOp { src: input, reassociation: groups_attr(&groups), result: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, before)
+    rw.create_value(&tensor::CollapseShapeOp { src: input, reassociation: groups_attr(&groups), result: rw.ssa().cfg().interners().legacy_ty(&to), ..Default::default() }, before)
 }
 
 /// `expand_shape`，输出形状由结果类型推（MLIR `inferExpandShapeOutputShape`）；同类型取源，`expand(collapse(x))` 同 x 类型取 x
-fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
+fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> ValueId {
     let from = rw.ty_of(input);
     let out = shape_of(to);
     let groups = collapse_groups(&out, &shape_of(&from));
@@ -278,7 +279,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, before:
         return c.src;
     }
     let (output_shape, static_output_shape) = split(&shape);
-    rw.create_value(&tensor::ExpandShapeOp { src: input, output_shape, reassociation: groups_attr(&groups), static_output_shape, result: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, before)
+    rw.create_value(&tensor::ExpandShapeOp { src: input, output_shape, reassociation: groups_attr(&groups), static_output_shape, result: rw.ssa().cfg().interners().legacy_ty(&to), ..Default::default() }, before)
 }
 
 /// `tosa.reshape` → `cast`? + `collapse_shape` + `expand_shape` + `cast`?
@@ -296,7 +297,7 @@ impl<'a> Rule<'a> for Reshape {
         // 类型转换（MLIR `populateTosaTypeConversion`）：无符号整数元素换成无符号位的，两头用 unrealized_conversion_cast 接上
         let input = materialize(rw, r.input1, &signless(&input_ty), op);
         let input_ty = rw.ty_of(input);
-        let result_ty = signless(rw.ssa().interners().legacy_type(r.output));
+        let result_ty = signless(rw.ssa().cfg().interners().legacy_type(r.output));
         let in_ty = reshape_input_type(&input_ty, &new_shape);
         let expanded_ty = reshape_expanded_type(&in_ty, &new_shape);
         let collapsed_ty = reshape_collapsed_type(&in_ty, &expanded_ty);
@@ -304,7 +305,7 @@ impl<'a> Rule<'a> for Reshape {
         let collapsed = collapse(rw, cast_input, &collapsed_ty, op);
         let expanded = expand(rw, collapsed, &expanded_ty, op);
         let result = cast(rw, expanded, &result_ty, op);
-        let h1 = rw.ssa().interners().legacy_type(r.output).clone();
+        let h1 = rw.ssa().cfg().interners().legacy_type(r.output).clone();
         let result = materialize(rw, result, &h1, op);
         rw.replace(op, &[result]);
         true
@@ -320,7 +321,7 @@ impl<'a> Rule<'a> for Slice {
     type Root = tosa::SliceOp;
 
     fn rewrite(&self, s: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(rank) = rw.ssa().interners().legacy_type(s.output).dims().map(|d| d.len()) else { return false };
+        let Some(rank) = rw.ssa().cfg().interners().legacy_type(s.output).dims().map(|d| d.len()) else { return false };
         let (Some(starts), Some(sizes)) = (const_shape(rw, s.start), const_shape(rw, s.size)) else { return false };
         let mut statics = Vec::new();
         let mut dynamic = Vec::new();
@@ -382,8 +383,8 @@ impl<'a> Rule<'a> for Pad {
             .and_then(|c| Const::elements_attr(&c.values))
             .map(|c| c.at(0));
         let pad_value = match folded {
-            Some(s) => rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, op),
-            None => rw.create_value(&tensor::ExtractOp { tensor: p.pad_const, indices: vec![zero], result: rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, op),
+            Some(s) => rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: rw.ssa().cfg().interners().legacy_ty(&elem), ..Default::default() }, op),
+            None => rw.create_value(&tensor::ExtractOp { tensor: p.pad_const, indices: vec![zero], result: rw.ssa().cfg().interners().legacy_ty(&elem), ..Default::default() }, op),
         };
         let (mut low, mut high) = (Vec::new(), Vec::new());
         for i in 0..rank {
@@ -421,7 +422,7 @@ impl<'a> Rule<'a> for Concat {
     type Root = tosa::ConcatOp;
 
     fn rewrite(&self, c: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(result_shape) = rw.ssa().interners().legacy_type(c.output).dims() else { return false };
+        let Some(result_shape) = rw.ssa().cfg().interners().legacy_type(c.output).dims() else { return false };
         let Some(axis) = c.axis.as_i64() else { return false };
         let axis = axis as usize;
         let rank = result_shape.len();
@@ -466,7 +467,7 @@ impl<'a> Rule<'a> for Concat {
                     static_offsets,
                     static_sizes,
                     static_strides: Attribute::dense_i64(&vec![1; rank]),
-                    result: rw.ssa().interners().legacy_ty(&ty),
+                    result: rw.ssa().cfg().interners().legacy_ty(&ty),
                     ..Default::default()
                 },
                 op,

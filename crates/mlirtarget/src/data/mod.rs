@@ -10,19 +10,16 @@ mod memref;
 mod test_data;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 
-use mlircontext::{Op, OpId};
-use mlirformat::SsaCfg;
-
-use mlirformat::Linkage;
+use mlircontext::{Op, OpId, StaticSingleAssignment};
+use mlirformat::{Entry, Linkage, Table, Typed};
 
 use crate::{Layout, TargetError};
 
-pub(crate) use encode::{elem_size, encode_dense};
+pub(crate) use encode::{elem_size, encode_dense, push_bits};
+pub(crate) use llvm::symbol_of;
 
 /// 全局数据的初值
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +30,13 @@ pub enum Init {
     Zero(u64),
     /// 这些字节；`relocs` 是其中要由链接器填的地址
     Bytes { bytes: Vec<u8>, relocs: Vec<DataReloc> },
+}
+
+impl Init {
+    /// 没有地址的初值：可写的全零为 [`Init::Zero`]
+    fn of_bytes(bytes: Vec<u8>, constant: bool) -> Self {
+        if !constant && bytes.iter().all(|&b| b == 0) { Init::Zero(bytes.len() as u64) } else { Init::Bytes { bytes, relocs: Vec::new() } }
+    }
 }
 
 /// 数据里的一处地址：`offset` 处放符号 `symbol` 的地址加 `addend`，宽度为 [`Layout::ptr_bytes`]；
@@ -102,30 +106,33 @@ impl Global {
 }
 
 /// 行为"全局数据"：按具体 op 实现
-pub trait GlobalData<'a>: Op<'a> {
+pub trait GlobalData: Op {
     /// `self`（位于 `op`）定义的全局数据
-    fn global(&self, ssa: &SsaCfg<'a>, op: OpId, layout: &Layout) -> Result<Global, TargetError>;
+    fn global(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, layout: &Layout) -> Result<Global, TargetError>;
 }
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后调 `T::global`
 trait Handler: Send + Sync {
     /// `op` 不是登记时的类型时返回 `None`
-    fn global(&self, ssa: &SsaCfg<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>>;
+    fn global(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>>;
 }
 
-struct Typed<T>(PhantomData<fn() -> T>);
+impl<T: GlobalData> Handler for Typed<T> {
+    fn global(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>> {
+        Some(ssa.op(op).get::<T>()?.global(ssa, op, layout))
+    }
+}
 
-impl<T: for<'a> GlobalData<'a>> Handler for Typed<T> {
-    fn global(&self, ssa: &SsaCfg<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>> {
-        let t = ssa.op(op).get::<T>()?;
-        Some(t.global(ssa, op, layout))
+impl<T: GlobalData + 'static> Entry<T> for dyn Handler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
     }
 }
 
 /// "全局数据"的注册表：完整 op 名 → 实现
 #[derive(Default)]
 pub struct DataTable {
-    by_name: BTreeMap<String, Box<dyn Handler>>,
+    by_name: Table<dyn Handler>,
 }
 
 impl DataTable {
@@ -143,14 +150,13 @@ impl DataTable {
     }
 
     /// 登记 `T`（同名的旧登记被替换）
-    pub fn add<T: for<'a> GlobalData<'a> + 'static>(&mut self) -> &mut Self {
-        let name = alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME);
-        self.by_name.insert(name, Box::new(Typed::<T>(PhantomData)));
+    pub fn add<T: GlobalData + 'static>(&mut self) -> &mut Self {
+        self.by_name.add::<T>();
         self
     }
 
     /// `op` 定义的全局数据；不是登记过的 op 时返回 `None`
-    pub fn global(&self, ssa: &SsaCfg<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>> {
-        self.by_name.get(&**ssa.op(op).data().name())?.global(ssa, op, layout)
+    pub fn global(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>> {
+        self.by_name.handler(ssa, op)?.global(ssa, op, layout)
     }
 }

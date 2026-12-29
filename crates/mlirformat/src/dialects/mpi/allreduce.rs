@@ -11,6 +11,6 @@ pub struct AllReduceOp {
     pub recvbuf: ValueId,
     pub op: MPI_ReductionOpEnum,
     pub comm: ValueId,
-    #[dtype(stripped = "!mpi.retval")]
+    #[dtype(stripped = RetvalType)]
     pub retval: Option<Ty>,
 }

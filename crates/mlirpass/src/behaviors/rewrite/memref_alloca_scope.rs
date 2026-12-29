@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::{llvm, memref};
-use mlirformat::{At, Mapping};
+use mlircontext::{At, Mapping};
 
 use super::{Rewriter, Rule, RuleTable};
 

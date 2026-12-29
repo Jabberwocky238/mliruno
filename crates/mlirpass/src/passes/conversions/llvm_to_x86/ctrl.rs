@@ -13,11 +13,13 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{ABI, AbiCall, AbiClass, AbiLoc, Attribute, BlockId, OpId, Type, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ABI, AbiCall, AbiClass, AbiLoc};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, SysV64, Vreg};
-use mlirformat::{At, Reg};
+use mlircontext::At;
+use mlirformat::Reg;
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
@@ -38,7 +40,7 @@ fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<AbiLoc>> {
 }
 
 /// 返回值 / 结果寄存器（类型，[`SysV64`]）
-fn ret_regs(cs: &[Class]) -> Option<Vec<Type<'static>>> {
+fn ret_regs(cs: &[Class]) -> Option<Vec<Ty>> {
     let vals: Vec<Vec<AbiClass>> = cs.iter().map(|&c| alloc::vec![c.abi()]).collect();
     let locs = SysV64.rets(&vals)?;
     Some(locs.iter().map(|l| match l[..] {
@@ -49,7 +51,7 @@ fn ret_regs(cs: &[Class]) -> Option<Vec<Type<'static>>> {
 }
 
 /// 把值 `x` 拷到物理寄存器（类型 `r`）
-fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: &Type<'_>) -> ValueId {
+fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: Ty) -> ValueId {
     match Gpr::try_from(r) {
         Ok(g) => e.mv_to(x, g),
         Err(_) => e.fmv_to(x, Vreg::from_type(r).expect("返回值寄存器是 gpr 或 xmm")),
@@ -60,7 +62,7 @@ fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: &Type<'_>) -> ValueId {
 type LeafParts = (Vec<i64>, Vec<Class>);
 
 /// 聚合类型的各叶子：（位置，占的寄存器）；有放不进寄存器的叶子时为 `None`
-fn leaf_parts(t: &Type<'_>) -> Option<Vec<LeafParts>> {
+fn leaf_parts(t: Ty) -> Option<Vec<LeafParts>> {
     let class = |t: Ty| match t {
         Ty::Int(w) if w <= 64 => Some(alloc::vec![Class::X(w)]),
         Ty::Int(128) => Some(alloc::vec![Class::X(64), Class::X(64)]),
@@ -163,10 +165,10 @@ pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId
 }
 
 /// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs[i]` 是第 i 个实参的各部分，类 `classes[i]`），函数指针也是
-fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>, rets: &[Class], ret_regs: Vec<Type<'static>>) -> Option<Vec<ValueId>> {
+fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>, rets: &[Class], ret_regs: Vec<Ty>) -> Option<Vec<ValueId>> {
     let (implicit_uses, cur_sp) = call_args(e, callee.is_err(), xs, classes, fixed);
     // 结果类型存驻留句柄（T45 S3b）
-    let implicit_defs: Vec<mlircontext::Ty> = ret_regs.iter().map(|t| e.rw.ssa().interners().legacy_ty(t)).collect();
+    let implicit_defs: Vec<mlircontext::Ty> = ret_regs.iter().map(|t| e.rw.ssa().cfg().interners().legacy_ty(t)).collect();
     let call = match callee {
         Ok(name) => e.op(&x86::Call { target: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs, ..Default::default() }),
         Err(f) => e.op(&x86::CallR64 { src1: f, rsp: cur_sp.expect("间接调用备了 rsp"), implicit_uses, implicit_defs, ..Default::default() }),
@@ -188,7 +190,7 @@ fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], clas
         let sp_in = e.sp();
         e.mv_to(sp_in, phys(RSP))
     });
-    let mut regs: Vec<(ValueId, Type<'static>)> = Vec::with_capacity(xs.len());
+    let mut regs: Vec<(ValueId, Ty)> = Vec::with_capacity(xs.len());
     for ((&x, &c), &l) in xs.iter().zip(&classes).zip(&locs) {
         match l {
             AbiLoc::Stack(off) => {
@@ -241,13 +243,13 @@ struct CallShape {
 
 impl CallShape {
     /// 结果：一个标量 / `i128`，或这些组成的聚合（只被取叶子的 `extractvalue` 用）；变参调用的固定参数个数取自 `var_callee_type`
-    fn of(rw: &Rewriter<'_, '_>, op: OpId, result: &[Type<'_>], callee: &Option<Attribute<'_>>, callee_operands: &[ValueId], var_callee_type: &Option<Attribute<'_>>, arg_attrs: Option<&Attribute<'_>>) -> Option<Self> {
+    fn of(rw: &Rewriter<'_, '_>, op: OpId, result: &[Ty], callee: &Option<Attr>, callee_operands: &[ValueId], var_callee_type: &Option<Attr>, arg_attrs: Option<Attr>) -> Option<Self> {
         if result.len() > 1 {
             return None;
         }
         let fixed = match var_callee_type {
             None => None,
-            Some(Attribute::Type(Type::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
+            Some(AttrData::Type(TypeData::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
             Some(_) => return None,
         };
         let leaves: Vec<LeafParts> = match result.first() {
@@ -266,7 +268,7 @@ impl CallShape {
             }
         }
         let (target, args) = match callee {
-            Some(Attribute::SymbolRef(path)) => (Ok(String::from(&**path.last()?)), callee_operands.to_vec()),
+            Some(AttrData::SymbolRef(path)) => (Ok(String::from(&**path.last()?)), callee_operands.to_vec()),
             Some(_) => return None,
             None => {
                 let (&f, rest) = callee_operands.split_first()?;
@@ -324,7 +326,7 @@ impl<'a> Rule<'a> for Call {
         if r.is_musttail() || !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        let results: Vec<Ty> = r.result.iter().map(|&t| rw.ssa().cfg().interners().legacy_type(t).clone()).collect();
         let Some(shape) = CallShape::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(vals) = emit_call(&mut e, shape.target.clone(), &shape.args, &shape.ext, shape.fixed, &shape.rets()) else { return false };
@@ -345,19 +347,19 @@ impl<'a> Rule<'a> for Invoke {
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        let results: Vec<Ty> = r.result.iter().map(|&t| rw.ssa().cfg().interners().legacy_type(t).clone()).collect();
         let Some(shape) = CallShape::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let rets = shape.rets();
         let Some(mut implicit_defs) = ret_regs(&rets) else { return false };
         // rax / rdx 不是返回值时也作隐式写（排在返回值之后），落地块从这里取
         for n in [0, 2] {
-            let t: Type<'static> = phys(n).into();
+            let t: Ty = phys(n).into();
             if !implicit_defs.contains(&t) {
                 implicit_defs.push(t);
             }
         }
-        let eh = |defs: &[Type<'static>], n: u8| {
-            let t: Type<'static> = phys(n).into();
+        let eh = |defs: &[Ty], n: u8| {
+            let t: Ty = phys(n).into();
             defs.iter().position(|d| *d == t).expect("刚加上")
         };
         let (ptr_at, sel_at) = (eh(&implicit_defs, 0), eh(&implicit_defs, 2));
@@ -388,7 +390,7 @@ impl<'a> Rule<'a> for Invoke {
         };
         let (implicit_uses, rsp) = call_args(&mut e, rn.is_some(), &xs, &classes, shape.fixed);
         let callee = shape.target.clone().unwrap_or_default();
-        let implicit_defs: Vec<mlircontext::Ty> = implicit_defs.iter().map(|t| e.rw.ssa().interners().legacy_ty(t)).collect();
+        let implicit_defs: Vec<mlircontext::Ty> = implicit_defs.iter().map(|t| e.rw.ssa().cfg().interners().legacy_ty(t)).collect();
         let call = e.op(&x86::Invoke { callee, rn, rsp: rn.and(rsp), implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
         let (ptr, sel) = (e.rw.ssa().op(call).result(ptr_at), e.rw.ssa().op(call).result(sel_at));
         let mut e = Emit::new(e.rw, first);
@@ -508,17 +510,17 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
         for (p, (&c, &l)) in cs.iter().zip(ls).enumerate() {
             let v = match l {
                 AbiLoc::Gpr(_) | AbiLoc::Fpr(_) => {
-                    let phys_ty: Type<'static> = match l {
+                    let phys_ty: Ty = match l {
                         AbiLoc::Gpr(n) => phys(n).into(),
                         AbiLoc::Fpr(n) => xmm(n).to_type(),
                         AbiLoc::Stack(_) => unreachable!("寄存器"),
                     };
                     let x = if p == 0 {
-                        let h_ty = b.ssa.interners().legacy_ty(&phys_ty);
+                        let h_ty = b.ssa.cfg().interners().legacy_ty(&phys_ty);
                         b.ssa.value_mut(a).set_ty(h_ty);
                         a
                     } else {
-                        let h_ty = b.ssa.interners().legacy_ty(&phys_ty);
+                        let h_ty = b.ssa.cfg().interners().legacy_ty(&phys_ty);
                         b.ssa.block_mut(entry).add_arg(h_ty, None)
                     };
                     let v = if c.xmm() {
@@ -537,7 +539,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     if p == 0 {
                         gone.push(i);
                     }
-                    let sp = *sp.get_or_insert_with(|| { let h_ty = b.ssa.interners().legacy_ty(&mlircontext::Type::from(phys(RSP))); b.ssa.block_mut(entry).add_arg(h_ty, None) });
+                    let sp = *sp.get_or_insert_with(|| { let h_ty = b.ssa.cfg().interners().legacy_ty(&Type::from(phys(RSP))); b.ssa.block_mut(entry).add_arg(h_ty, None) });
                     let (base, index, addr) = (Some(sp), None, at(off + 8));
                     match c {
                         // `i1` 取最低位（同寄存器里的）：调用方不保证其余各位
@@ -557,7 +559,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
             };
             vals.push(v);
         }
-        let h_outputs = alloc::vec![b.ssa.interners().legacy_ty(&old)];
+        let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&old)];
         let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, pos());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));

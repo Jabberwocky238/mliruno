@@ -175,8 +175,9 @@ fn round_trip() {
         &[0xC3],
     ]
     .concat();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -229,8 +230,9 @@ fn branches() {
         &[0xC3],
     ]
     .concat();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -301,8 +303,9 @@ fn symbols() {
     .concat();
     // （指令开头，字段在指令内的位置，种类，符号，加数）
     let want = [(0, 1, X86Fixups::PLT32, "foo", 0), (5, 2, X86Fixups::REL32, "bar", 0), (11, 3, X86Fixups::REL32, "bar", 8), (18, 2, X86Fixups::ABS32S, "baz", 0), (24, 3, X86Fixups::REL32, "bar", 0)];
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {
@@ -344,8 +347,9 @@ fn vector_dual_identity() {
         &[0xC4, 0xE2, 0x52, 0x5C, 0xDC],
     ]
     .concat();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
     let ds = dialects();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = in_func(&mut ssa, |s, r| {

@@ -4,10 +4,14 @@
 //! `callsite(被调 at 调用处)`、`fused[..]` / `fused<元数据>[..]`；其余（`#..` 别名、不认识的写法）原样保留。
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-use crate::Body;
+
+use mlircontext::{Attr, AttrData, Context, Slot};
+
+use crate::{Body, Cursor, ParseError, PropValue};
 
 /// 一个位置
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,5 +254,40 @@ impl fmt::Display for Location {
             }
             Location::Other(s) => f.write_str(s),
         }
+    }
+}
+
+/// 属性的位置参数（`#llvm.loop_annotation<startLoc = fused<..>[..]>`），存成文字
+impl PropValue for Location {
+    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        match ctx.attr_data(a.ok_or(())?) {
+            AttrData::Str { text, .. } => Ok(Self::parse(ctx.sym_str(*text))),
+            _ => Err(()),
+        }
+    }
+
+    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
+        Some(ctx.attr(AttrData::Str { text: ctx.sym(&format!("{self}")), ty: None }))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        p.bare_loc()
+    }
+
+    fn print(&self, _: &Context, _: &Slot) -> String {
+        format!("{self}")
+    }
+
+    fn present(&self, _: &Context, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Context, _: &Slot) -> Self {
+        Location::Unknown
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.ws();
+        p.peek().is_some_and(|c| c.is_ascii_alphabetic() || c == b'"')
     }
 }

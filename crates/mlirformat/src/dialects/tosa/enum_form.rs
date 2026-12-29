@@ -10,23 +10,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Context, Op, Operation, StaticSingleAssignment};
+use mlircontext::{Attr, AttrTrait, Context, Op, Operation, StaticSingleAssignment};
 
-use crate::{Body, Cursor, ParseError, Printer};
+use super::{BlockSize, NanPropagationMode, ResizeMode, RoundingMode};
+use crate::{Cases, Cursor, ParseError, Printer};
 
-/// 属性名对应的 tosa 枚举属性名
-fn enum_attr_name(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "nan_mode" => "tosa.nan_mode",
-        "rounding_mode" => "tosa.rounding_mode",
-        "mode" => "tosa.resize_mode",
-        "block_size" => "tosa.block_size",
-        _ => return None,
-    })
-}
-
-/// 读：操作数、属性表、函数类型，拼成 `name` 的 op 再转成结构体；`key` 是可写裸关键字的枚举属性名
-pub(super) fn parse<T: Op>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, '_>, name: &str, key: &str) -> Result<T, ParseError> {
+/// 读：操作数、属性表、函数类型，拼成 `name` 的 op 再转成结构体；`key` 是可写裸关键字的枚举属性 `E` 的名字
+pub(super) fn parse<T: Op, E: Cases + AttrTrait>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, '_>, name: &str, key: &str) -> Result<T, ParseError> {
     let operands = p.values(ssa)?;
     let mut attrs = Vec::new();
     if p.eat("{") && !p.eat("}") {
@@ -36,12 +26,12 @@ pub(super) fn parse<T: Op>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<
             p.expect("=")?;
             p.ws();
             let bare = n == key && p.peek().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_');
-            let value = match enum_attr_name(key) {
-                Some(ext) if bare => {
-                    let w = p.ident()?;
-                    Body::attr(ssa.ctx(), ext, &format!("<{w}>"))
-                }
-                _ => p.attr()?,
+            let value = if bare {
+                let w = p.ident()?;
+                let Some(e) = E::from_word(w) else { return p.err(format!("`{w}` is not a case")) };
+                e.attr(ssa.ctx())
+            } else {
+                p.attr()?
             };
             attrs.push((ssa.ctx().sym(n), value));
             if !p.eat(",") {
@@ -66,19 +56,18 @@ pub(super) fn parse<T: Op>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<
     T::from_op(&op, ctx).map_or_else(|| p.err(format!("`{name}`: invalid attributes or types")), Ok)
 }
 
-/// 一项属性：tosa 枚举属性写裸关键字
-fn show(ctx: &Context, name: &str, a: Attr) -> String {
-    if ctx.attr_data(a).own_type().is_none()
-        && Body::name(ctx, a).is_some_and(|n| ["tosa.nan_mode", "tosa.rounding_mode", "tosa.resize_mode", "tosa.block_size"].contains(&n))
-        && let Some(w) = Body::text(ctx, a).and_then(|b| b.strip_prefix('<')?.strip_suffix('>'))
-    {
-        return format!("{name} = {w}");
-    }
-    Printer::named_text(ctx, ctx.sym(name), a)
+/// 四种 tosa 枚举属性的关键字
+fn word(ctx: &Context, a: Attr) -> Option<&'static str> {
+    let nan = NanPropagationMode::of(a, ctx).map(Cases::word);
+    nan.or_else(|| RoundingMode::of(a, ctx).map(Cases::word)).or_else(|| ResizeMode::of(a, ctx).map(Cases::word)).or_else(|| BlockSize::of(a, ctx).map(Cases::word))
 }
 
-fn is_default_nan(ctx: &Context, a: Attr) -> bool {
-    ctx.attr_data(a).own_type().is_none() && Body::of(ctx, a, "tosa.nan_mode") == Some("<PROPAGATE>")
+/// 一项属性：tosa 枚举属性写裸关键字
+fn show(ctx: &Context, name: &str, a: Attr) -> String {
+    match word(ctx, a) {
+        Some(w) => format!("{name} = {w}"),
+        None => Printer::named_text(ctx, ctx.sym(name), a),
+    }
 }
 
 /// 写；`nan` 时省掉 `nan_mode = PROPAGATE`
@@ -88,7 +77,7 @@ pub(super) fn print<T: Op>(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, op
     let operands = s.operands();
     let mut attrs: Vec<(&str, Attr)> = s.named::<T>(ctx).collect();
     attrs.sort_by_key(|a| a.0);
-    if nan && let Some(i) = attrs.iter().position(|a| is_default_nan(ctx, a.1)) {
+    if nan && let Some(i) = attrs.iter().position(|a| NanPropagationMode::of(a.1, ctx) == Some(NanPropagationMode::PROPAGATE)) {
         attrs.remove(i);
     }
     let mut out = format!(" {}", p.values(operands));

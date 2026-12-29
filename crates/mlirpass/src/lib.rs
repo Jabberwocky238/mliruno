@@ -1,7 +1,7 @@
 //! mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行（SPEC 第 7 节）。
 //!
 //! - [`Pass`]：每个 pass 是一个结构体，在一个 op 上运行；`PassManager` 自身也是 `Pass`，可以嵌套。
-//! - 并行：[`PassManager::nest`] 让内层管线跑在某类子 op 上；这些子 op 各自借出（`SsaCfg::lend`）成独立的 IR，
+//! - 并行：[`PassManager::nest`] 让内层管线跑在某类子 op 上；这些子 op 各自借出（`StaticSingleAssignment::lend`）成独立的 IR，
 //!   交给执行器并行处理，完成后归还（`unlend`），id 不变。被嵌套的 op 必须与外界隔离（没有 operand / result /
 //!   successor，内部不引用外部的值），同 MLIR 的 `IsolatedFromAbove`。
 //! - 执行器：入口建一个 `functable::MultiThreadExecutor`（只要一个线程就 `from(NonZeroUsize::MIN)`），一路传下去；库内不自己建。
@@ -40,11 +40,11 @@ pub use passes::{ArithToRiscv, LlvmToRiscv, RiscvConstPool, RiscvRegAlloc, Riscv
 #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 pub use passes::{LoopVectorize, SlpVectorize};
 
-/// 编译期断言：嵌套并行要把借出的 `SsaCfg` 交给别的线程（Send），并在各线程共享 `Context` / `Dialects`（Sync）
+/// 编译期断言：嵌套并行要把借出的 `StaticSingleAssignment` 交给别的线程（Send），并在各线程共享 `Context` / `Dialects`（Sync）
 const _: () = {
     const fn send<T: Send>() {}
     const fn sync<T: Sync>() {}
-    send::<mlirformat::SsaCfg<'static>>();
+    send::<StaticSingleAssignment<'_>>();
     sync::<mlircontext::Context>();
     sync::<mlirformat::Dialects>();
 };

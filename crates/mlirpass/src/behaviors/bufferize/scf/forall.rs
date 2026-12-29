@@ -3,9 +3,9 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{bufferization, scf};
-use mlirformat::{At, Def, SsaCfg};
+use mlircontext::{At, Def, StaticSingleAssignment};
 
 use crate::behaviors::bufferize::{Alias, BufferAnalysis, Bufferize, Bufferizer, Slice};
 
@@ -26,7 +26,7 @@ impl Forall<'_> {
     }
 
     /// 至少迭代两次，或界不是常量（上游 `isRepetitiveRegion`）
-    fn repetitive(&self, ssa: &SsaCfg<'_>) -> bool {
+    fn repetitive(&self, ssa: &StaticSingleAssignment<'_>) -> bool {
         let lb = Slice::mixed(&self.f.static_lower_bound, &self.f.dynamic_lower_bound);
         let ub = Slice::mixed(&self.f.static_upper_bound, &self.f.dynamic_upper_bound);
         let step = Slice::mixed(&self.f.static_step, &self.f.dynamic_step);
@@ -58,7 +58,7 @@ impl<'a> Bufferize<'a> for scf::ForallOp {
     }
 
     /// 输出块参数与结果都取对应输出的类型
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let k = match a.ssa().value(v).def() {
             Def::Result(_, j) => j as usize,
             Def::Arg(_, k) => (k as usize).checked_sub(Forall { f: self }.rank()).ok_or_else(|| BufferizeError::from("'scf.forall' 的归纳变量不是张量"))?,
@@ -87,7 +87,7 @@ impl<'a> Bufferize<'a> for scf::ForallOp {
         let args = b.ssa().block(body).args().to_vec();
         let mut at = At::Start(body);
         for (&v, &buffer) in args.iter().skip(rank).zip(&buffers) {
-            let tensor = b.ssa().value(v).ty_id();
+            let tensor = b.ssa().value(v).ty();
             let t = b.rw().create_at(&bufferization::ToTensorOp { buffer, result: tensor, ..Default::default() }, at);
             at = At::After(t);
             let t = b.ssa().op(t).result(0);

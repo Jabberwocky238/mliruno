@@ -4,8 +4,9 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mlircontext::{IdMap, IdSet, OpId, RegionId, Type, ValueId};
-use mlirformat::{AccessKind, AccessSize, SsaCfg};
+use mlircontext::{IdMap, IdSet, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::{AccessKind, AccessSize};
 
 use crate::behaviors::Roles;
 use crate::PassCx;
@@ -21,7 +22,7 @@ pub(crate) struct Accesses {
 }
 
 impl Accesses {
-    pub(crate) fn new(ssa: &SsaCfg<'_>, region: RegionId, cx: PassCx<'_>, is_sp: impl Fn(&Type<'_>) -> bool) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, region: RegionId, cx: PassCx<'_>, is_sp: impl Fn(Ty) -> bool) -> Self {
         let (dialects, ctx) = (cx.dialects(), cx.ctx());
         let mut r = Self { of: IdMap::default(), bases: Vec::new(), sps: IdSet::default() };
         for o in ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()) {
@@ -62,7 +63,7 @@ pub(crate) struct SpAddrs<'x> {
 
 impl<'x> SpAddrs<'x> {
     /// sp 按值认（[`Accesses::bases`]）：aarch64 的 x<31> 也是零寄存器；`outgoing`：[`outgoing_args`]
-    pub(crate) fn new(ssa: &SsaCfg<'_>, roles: &Roles, accesses: &'x Accesses, outgoing: Option<(i64, i64)>) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, roles: &Roles, accesses: &'x Accesses, outgoing: Option<(i64, i64)>) -> Self {
         let sps = &accesses.bases[..];
         let save = outgoing.map(|(_, s)| s).filter(|_| sps.len() == 1);
         let mut a = Self { accesses, known: IdMap::default(), escaped: BTreeSet::new(), vague: BTreeSet::new(), leaks: false, save };
@@ -119,7 +120,7 @@ impl<'x> SpAddrs<'x> {
     }
 
     /// 定长读写一个栈槽的 op：（槽，读？）；读须正好一个结果
-    pub(crate) fn access(&self, ssa: &SsaCfg<'_>, o: OpId) -> Option<(Slot, bool)> {
+    pub(crate) fn access(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(Slot, bool)> {
         let [a] = self.accesses.get(o)? else { return None };
         let (Some(base), AccessSize::Fixed(Some(n)), false) = (a.addr, &a.size, a.ordered) else { return None };
         let (base, off) = self.slot(base, a.offset)?;

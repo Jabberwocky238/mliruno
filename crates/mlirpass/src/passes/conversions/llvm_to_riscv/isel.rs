@@ -11,8 +11,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{OpId, Type, ValueId};
-use mlirformat::At;
+use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::At;
 use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
@@ -305,7 +305,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         self.e.rw
     }
 
-    fn ir(&self) -> &mlirformat::SsaCfg<'a> {
+    fn ir(&self) -> &StaticSingleAssignment<'_> {
         self.e.rw.ssa()
     }
 
@@ -371,12 +371,12 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         }
     }
 
-    fn width_of(t: &Type<'_>) -> Option<u32> {
+    fn width_of(t: Ty) -> Option<u32> {
         Class::of_xlen::<X>(t).and_then(Class::width)
     }
 
 
-    fn layout_ty(t: &Type<'_>) -> Option<Ty> {
+    fn layout_ty(t: Ty) -> Option<Ty> {
         Ty::of_xlen::<X::Ptr>(t)
     }
 
@@ -664,7 +664,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         super::atomic::cmpxchg::<X>(&mut *self.e.rw, op, r)
     }
 
-    fn mem_kind(t: &Type<'_>, _load: bool) -> Option<Class> {
+    fn mem_kind(t: Ty, _load: bool) -> Option<Class> {
         super::mem::mem_kind::<X>(t)
     }
 
@@ -694,7 +694,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         super::mem::mem_store(&mut self.e, k, a.clone(), v);
     }
 
-    fn mem_fence(&mut self, o: Option<mlirformat::dialects::llvm::AtomicOrdering>, scope: Option<&mlircontext::Attribute<'_>>, load: bool, after: bool) {
+    fn mem_fence(&mut self, o: Option<mlirformat::dialects::llvm::AtomicOrdering>, scope: Option<Attr>, load: bool, after: bool) {
         super::mem::mem_fence(&mut self.e, o, scope, load, after);
     }
 

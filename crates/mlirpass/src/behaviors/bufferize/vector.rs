@@ -5,9 +5,10 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, ShapedType, Ty, ValueId, VectorType};
+use mlircontext::{Dim, OpId, Ty, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, vector};
-use mlirformat::Def;
+use mlircontext::Def;
 
 use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, Relation, TensorCopies};
 
@@ -46,7 +47,7 @@ impl<'a> Bufferize<'a> for vector::TransferWriteOp {
             return true;
         }
         let vec = ssa.value(self.value_to_store).ty();
-        let (Some(ts), Some(vs)) = (shaped.shape(), VectorType::try_from(vec).ok().and_then(|v| v.shape())) else { return true };
+        let (Some(ts), Some(vs)) = (shaped.shape(), Shaped::vector(vec).ok().and_then(|v| v.shape())) else { return true };
         ts.iter().zip(vs).any(|(d0, d1)| match (d0, d1) {
             (Dim::Static(x), Dim::Static(y) | Dim::Scalable(y)) => x > y,
             _ => true,
@@ -171,7 +172,7 @@ impl<'a> Bufferize<'a> for vector::MaskOp {
         }
         b.rw().create(&vector::YieldOp { operands: kept.clone(), ..Default::default() }, y);
         b.rw().erase(y);
-        let results_ty: Vec<Ty> = kept.iter().map(|&v| b.ssa().value(v).ty_id()).collect();
+        let results_ty: Vec<Ty> = kept.iter().map(|&v| b.ssa().value(v).ty()).collect();
         let new = b.rw().create(&vector::MaskOp { mask: self.mask, passthru: self.passthru.clone(), results: results_ty, ..Default::default() }, op);
         let dst = b.ssa().op(new).region(0);
         b.rw().inline_region(self.mask_region, dst);

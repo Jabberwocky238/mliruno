@@ -16,9 +16,10 @@ use alloc::format;
 use alloc::string::String;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Str};
+use mlircontext::{OpId, Sym};
 use mlirformat::dialects::llvm;
-use mlirformat::{Location, SsaCfg};
+use mlircontext::StaticSingleAssignment;
+use mlirformat::Location;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -89,16 +90,16 @@ fn compile_unit_file(cu: &str) -> Option<&str> {
     None
 }
 
-fn loc_of(ssa: &SsaCfg<'_>, op: OpId) -> Location {
+fn loc_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Location {
     ssa.op(op).loc().map_or(Location::Unknown, |l| Location::parse(l))
 }
 
-fn set_loc(ssa: &mut SsaCfg<'_>, op: OpId, loc: &Location) {
+fn set_loc(ssa: &mut StaticSingleAssignment<'_>, op: OpId, loc: &Location) {
     ssa.op_mut(op).set_loc(Some(Str::from(loc.to_string())));
 }
 
 /// IR 里已用到的 `distinct[N]` 编号的下一个
-fn next_distinct(ssa: &SsaCfg<'_>, root: OpId) -> u64 {
+fn next_distinct(ssa: &StaticSingleAssignment<'_>, root: OpId) -> u64 {
     let mut next = 0;
     for o in ssa.op(root).preorder() {
         let Some(l) = ssa.op(o).loc() else { continue };
@@ -129,7 +130,7 @@ impl Pass for DiScopeForLlvmFunc {
         "ensure-debug-info-scope-on-llvm-func"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let module_loc = loc_of(ssa, op);
         let mut distinct = next_distinct(ssa, op);
         let cu = match module_loc.fused_with("#llvm.di_compile_unit<") {

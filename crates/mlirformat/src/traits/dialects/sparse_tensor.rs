@@ -4,11 +4,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Context, Ty, TypeData};
+use mlircontext::{Attr, Context, Ty, TypeData, TypeTrait, AttrTrait};
 
-use crate::{AffineBin as Bin, AffineExpr, AffineMap, Body, Constraint, VerifyMsg};
+use crate::{AffineBin as Bin, AffineExpr, AffineMap, Constraint, VerifyMsg};
 use crate::dialects::sparse_tensor::{CrdTransDirection, LevelFormat, LevelType, SparseEncoding, StorageSpecifierKind};
 use crate::shaped::Shaped;
+use crate::dialects::sparse_tensor::StorageSpecifierType;
 
 /// 类型的查询，`traits` 与 `verifys` 里的约束共用
 pub(crate) struct SparseTy;
@@ -20,7 +21,7 @@ impl SparseTy {
 
     /// 属性里的 `#sparse_tensor.encoding<..>`
     pub(crate) fn encoding_attr(ctx: &Context, a: Attr) -> Option<SparseEncoding> {
-        SparseEncoding::parse(ctx, Body::of(ctx, a, "sparse_tensor.encoding")?)
+        SparseEncoding::of(a, ctx)
     }
 }
 
@@ -325,11 +326,7 @@ impl Constraint<(Ty, &Attr)> for SliceDim {
 
 /// `!sparse_tensor.storage_specifier<#enc>` 的编码
 fn specifier_encoding(ctx: &Context, t: Ty) -> Option<SparseEncoding> {
-    let body = Body::of_ty(ctx, t, "sparse_tensor.storage_specifier")?;
-    let at = body.find("#sparse_tensor.encoding")? + "#sparse_tensor.encoding".len();
-    let rest = &body[at..];
-    let end = rest.rfind('>')?;
-    SparseEncoding::parse(ctx, &rest[..end])
+    SparseEncoding::of(StorageSpecifierType::of(t, ctx)?.encoding, ctx)
 }
 
 /// `storage_specifier.get` / `set`（`verifySparsifierGetterSetter`）
@@ -457,7 +454,7 @@ pub struct SparseTensorStorageSpecifier;
 
 impl crate::TypeConstraint for SparseTensorStorageSpecifier {
     fn holds(ctx: &Context, ty: Ty) -> bool {
-        Body::name_ty(ctx, ty) == Some("sparse_tensor.storage_specifier")
+        StorageSpecifierType::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {

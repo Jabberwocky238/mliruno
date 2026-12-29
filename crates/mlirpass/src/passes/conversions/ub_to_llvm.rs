@@ -4,7 +4,7 @@
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{llvm, ub};
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -39,7 +39,7 @@ impl Pass for UbToLlvm {
         "convert-ub-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }
@@ -51,7 +51,7 @@ impl<'a> Rule<'a> for Poison {
     type Root = ub::PoisonOp;
 
     fn rewrite(&self, r: &ub::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.result))), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result))), ..Default::default() })
     }
 }
 

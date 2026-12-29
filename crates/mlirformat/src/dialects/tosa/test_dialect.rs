@@ -33,7 +33,8 @@ fn dialects() -> Dialects {
 
 /// generic、custom 各自读入后按两种写法打印，都要与 mlir-opt 一致
 fn round_trip(generic: &str, custom: &str) {
-    let (ctx, d) = (Context::new(), dialects());
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare(&mut ctx);
     for (what, src) in [("generic", generic), ("custom", custom)] {
         let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);
@@ -107,7 +108,8 @@ fn enum_and_region_forms() {
 /// custom 形式里枚举属性可以写完整形式，打印成裸关键字；`nan_mode` 省略时取 `PROPAGATE`
 #[test]
 fn enum_full_form() {
-    let (ctx, d) = (Context::new(), dialects());
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare(&mut ctx);
     let src = r#"func.func @f(%arg0: tensor<4xf32>) -> tensor<4xf32> {
   %0 = tosa.clamp %arg0 {max_val = 1.000000e+00 : f32, min_val = 0.000000e+00 : f32, nan_mode = #tosa.nan_mode<PROPAGATE>} : (tensor<4xf32>) -> tensor<4xf32>
   return %0 : tensor<4xf32>
@@ -121,7 +123,8 @@ fn enum_full_form() {
 /// 只有本 op 的枚举属性能写裸关键字（`rescale` 的 `nan_mode` 不行）
 #[test]
 fn bare_only_for_own_enum() {
-    let (ctx, d) = (Context::new(), dialects());
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare(&mut ctx);
     let src = r#"func.func @f(%arg0: tensor<4xf32>) -> tensor<4xf32> {
   %0 = tosa.maximum %arg0, %arg0 {rounding_mode = SINGLE_ROUND} : (tensor<4xf32>, tensor<4xf32>) -> tensor<4xf32>
   return %0 : tensor<4xf32>

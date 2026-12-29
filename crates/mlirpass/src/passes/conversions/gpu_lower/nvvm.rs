@@ -5,13 +5,13 @@
 //! - barrier：workgroup → `nvvm.barrier`，subgroup → `nvvm.bar.warp.sync -1`，具名屏障取 (id, 线程数) 两项；
 //! - shuffle → `nvvm.shfl.sync`（`valid` 有用处时要结构体结果再拆）；ballot → `nvvm.vote.sync ballot`（i64 再 zext）。
 
-use mlirformat::At;
+use mlircontext::At;
 use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, OpId, Str, Ty, Type};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty};
 use mlirformat::dialects::{gpu, llvm, nvvm};
 use mlirformat::{Cursor, OverflowFlags};
 
@@ -24,12 +24,12 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes) {
 }
 
 /// 扩展属性正文的最后一个词（`#gpu<dim x>` → `x`）
-fn word<'s>(a: &'s Attribute<'_>) -> &'s str {
-    let Attribute::Extended { ext, .. } = a else { return "" };
+fn word<'s>(a: Attr) -> &'s str {
+    let AttrData::Extended { ext, .. } = a else { return "" };
     ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>' || c == ' ').rsplit(' ').next().unwrap_or("")
 }
 
-fn dim(a: &Attribute<'_>) -> usize {
+fn dim(a: Attr) -> usize {
     match word(a) {
         "y" => 1,
         "z" => 2,
@@ -37,8 +37,8 @@ fn dim(a: &Attribute<'_>) -> usize {
     }
 }
 
-fn nvvm_attr(body: &str) -> Attribute<'static> {
-    Attribute::Extended { ext: Box::new(Extended { name: Str::from("nvvm"), body: Some(Str::from(format!("<{body}>"))), params: Vec::new() }), ty: None }
+fn nvvm_attr(body: &str) -> Attr {
+    AttrData::Extended { ext: Box::new(Extended { name: Str::from("nvvm"), body: Some(Str::from(format!("<{body}>"))), params: Vec::new() }), ty: None }
 }
 
 /// 四种索引类 op 合在一条规则里：先按 op 种类取（种类，维，上界）
@@ -150,9 +150,9 @@ impl<'a> Rule<'a> for Barrier {
     fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if let [named] = r.named_barrier[..] {
             let named = Cast::to(rw, named, &Cursor::fixed_type("!llvm.struct<(i32, i32)>"), op);
-            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
             let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(&[0]), res: h_res, ..Default::default() });
-            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
             let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(&[1]), res: h_res, ..Default::default() });
             rw.create(&nvvm::BarrierOp { barrier_id: Some(id), number_of_threads: Some(n), ..Default::default() }, op);
         } else {
@@ -178,17 +178,17 @@ impl<'a> Rule<'a> for Shuffle {
     type Root = gpu::ShuffleOp;
 
     fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().interners().legacy_type(r.shuffle_result).clone();
+        let ty = rw.ssa().cfg().interners().legacy_type(r.shuffle_result).clone();
         let none = OverflowFlags::NONE;
         let one = rw.llvm_const_bits(32, (1) as u64, At::Before(op));
         let minus1 = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
         let thirty_two = rw.llvm_const_bits(32, (32) as u64, At::Before(op));
-        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
         let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: h_res, ..Default::default() });
-        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
         let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: h_res, ..Default::default() });
         let mode = word(&r.mode);
-        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
         let clamp = if mode == "up" { lead } else { Cast::make(rw, op, &llvm::SubOp { lhs: r.width, rhs: one, overflow_flags: none, res: h_res, ..Default::default() }) };
         let kind = nvvm_attr(&format!("shfl_kind {}", if mode == "xor" { "bfly" } else { mode }));
         let valid = rw.ssa().op(op).result(1);
@@ -197,16 +197,16 @@ impl<'a> Rule<'a> for Shuffle {
         let shfl = Cast::make(
             rw,
             op,
-            &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() },
+            &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() },
         );
         if used {
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
             let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(&[0]), res: h_res, ..Default::default() });
             let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() });
             Cast::replace(rw, op, &[v, p]);
         } else {
             // valid 没有用处：随便给个值顶上（不会被用到）
-            let f = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), Type::int(1)), res: mlircontext::Ty::I1, ..Default::default() });
+            let f = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), Ty::I1), res: mlircontext::Ty::I1, ..Default::default() });
             Cast::replace(rw, op, &[shfl, f]);
         }
         true
@@ -219,9 +219,9 @@ impl<'a> Rule<'a> for Ballot {
     type Root = gpu::BallotOp;
 
     fn rewrite(&self, r: &gpu::BallotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let wide = match rw.ssa().interners().legacy_type(r.result) {
-            Type::Integer { width: 32, .. } => false,
-            Type::Integer { width: 64, .. } => true,
+        let wide = match rw.ssa().cfg().interners().legacy_type(r.result) {
+            TypeData::Integer { width: 32, .. } => false,
+            TypeData::Integer { width: 64, .. } => true,
             _ => return false,
         };
         let mask = rw.llvm_const_bits(32, u64::MAX, At::Before(op));

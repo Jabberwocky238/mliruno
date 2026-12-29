@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::OpId;
-use mlirformat::SsaCfg;
+use StaticSingleAssignment;
 
 /// 一个匹配：循环与它匹配上的内层
 pub(super) struct Match {
@@ -23,7 +23,7 @@ impl Match {
     }
 
     /// 匹配按根相交分桶（MLIR `computeIntersectionBuckets`）
-    pub(super) fn buckets(ssa: &SsaCfg<'_>, matches: Vec<Match>) -> Vec<Vec<Match>> {
+    pub(super) fn buckets(ssa: &StaticSingleAssignment<'_>, matches: Vec<Match>) -> Vec<Vec<Match>> {
         let mut roots: Vec<OpId> = Vec::new();
         let mut out: Vec<Vec<Match>> = Vec::new();
         let anc = |a: OpId, b: OpId| a == b || ssa.op(b).ancestors().any(|x| x == a);

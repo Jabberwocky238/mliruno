@@ -1,87 +1,88 @@
-//! `!xegpu.mem_desc<..>` 的结构化读法（上游 `MemDescType` 与 `MemLayoutAttr`）：类型在 mlircontext 里只是方言类型
-//! （名字 + 尖括号正文），正文的含义只有 xegpu 方言知道，读写正文的逻辑放在这里。
-//!
-//! 打印同上游 `MemDescType::print`：`<` 各维（动态 `?`）用 `x` 连、再 `x` 元素类型；有 `mem_layout` 时写
-//! `, #xegpu.mem_layout<键 = 值, ..>`（`MemLayoutAttr::print`：按书写顺序）；`>`。
+//! `!xegpu.mem_desc<..>` 与它的布局 `#xegpu.mem_layout<..>`（上游 `MemDescType`、`MemLayoutAttr`）。
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Context, Ty};
-use crate::{Shaped, Body, Const, Printer};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Ty};
+
+use crate::{Const, Cursor, ParseError, Printer, mlir};
+
+/// `#xegpu.mem_layout<block = [16, 16], stride = [1, 32]>`
+#[mlir::attr(
+    "xegpu.mem_layout",
+    format = custom
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemLayout {
+    /// 各项的字典，按名字排
+    pub attrs: Attr,
+}
+
+impl MemLayout {
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        p.expect("<")?;
+        let mut items = p.list(">", |p| {
+            let key = p.ident()?;
+            p.expect("=")?;
+            Ok((p.ctx().sym(key), p.attr()?))
+        })?;
+        items.sort_by_key(|a| p.ctx().sym_str(a.0));
+        Ok(Self { attrs: p.ctx().attr(AttrData::Dict(items.into())) })
+    }
+
+    fn print(&self, ctx: &Context, out: &mut String) {
+        let AttrData::Dict(items) = ctx.attr_data(self.attrs) else { return };
+        let xs: Vec<String> = items.iter().map(|&(k, v)| format!("{} = {}", ctx.sym_str(k), Printer::attr_text(ctx, v))).collect();
+        out.push_str(&format!("<{}>", xs.join(", ")));
+    }
+
+    /// 某项的整数数组（`stride`、`block`）
+    pub fn ints(&self, ctx: &Context, key: &str) -> Option<Vec<i64>> {
+        let AttrData::Dict(items) = ctx.attr_data(self.attrs) else { return None };
+        Const::ints_of(ctx, items.iter().find(|(k, _)| ctx.sym_str(*k) == key)?.1)
+    }
+}
 
 /// `!xegpu.mem_desc<形状x元素, #xegpu.mem_layout<..>>`
-#[derive(Clone, Debug, PartialEq)]
+#[mlir::ty(
+    "xegpu.mem_desc",
+    format = custom
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemDesc {
-    /// 各维；动态维为 [`Shaped::DYNAMIC`]
+    /// 各维；动态维为 [`Shaped::DYNAMIC`](crate::Shaped::DYNAMIC)
     pub shape: Vec<i64>,
     pub elem: Ty,
-    /// `#xegpu.mem_layout<..>` 的各项（名字，值），按书写顺序
-    pub mem_layout: Option<Vec<(String, Attr)>>,
+    pub mem_layout: Option<MemLayout>,
 }
 
 impl MemDesc {
-    /// 类型是 `!xegpu.mem_desc` 时读出来；写法不认识时为 `None`
-    pub fn of(ty: Ty, ctx: &Context) -> Option<Self> {
-        let body = Body::of_ty(ctx, ty, "xegpu.mem_desc")?.trim().strip_prefix('<')?.strip_suffix('>')?;
-        let (head, layout) = match Body::split_top(body) {
-            Some((h, l)) => (h.trim(), Some(l.trim())),
-            None => (body.trim(), None),
-        };
-        let mut shape = Vec::new();
-        let mut s = head;
-        loop {
-            let n = s.bytes().take_while(|c| c.is_ascii_digit() || *c == b'?').count();
-            if n == 0 || s.as_bytes().get(n) != Some(&b'x') {
-                break;
+    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        p.expect("<")?;
+        let (shape, elem) = p.shape_and_elem()?;
+        let mut mem_layout = None;
+        if p.eat(",") {
+            let a = p.attr()?;
+            mem_layout = MemLayout::of(a, p.ctx());
+            if mem_layout.is_none() {
+                return p.err("expected `#xegpu.mem_layout`");
             }
-            shape.push(if &s[..n] == "?" { Shaped::DYNAMIC } else { s[..n].parse().ok()? });
-            s = &s[n + 1..];
         }
-        let elem = crate::Cursor::parse_type(ctx, s).ok()?;
-        let mem_layout = match layout {
-            Some(l) => Some(Self::layout_items(ctx, l.strip_prefix("#xegpu.mem_layout<")?.strip_suffix('>')?)?),
-            None => None,
-        };
-        Some(Self { shape, elem, mem_layout })
+        p.expect(">")?;
+        Ok(Self { shape, elem, mem_layout })
     }
 
-    /// `键 = 值, ..`
-    fn layout_items(ctx: &Context, body: &str) -> Option<Vec<(String, Attr)>> {
-        let mut out = Vec::new();
-        let mut rest = body.trim();
-        while !rest.is_empty() {
-            let (item, after) = Body::split_top(rest).unwrap_or((rest, ""));
-            let (k, v) = item.split_once('=')?;
-            out.push((String::from(k.trim()), crate::Cursor::parse_attr(ctx, v.trim()).ok()?));
-            rest = after.trim();
+    fn print(&self, ctx: &Context, out: &mut String) {
+        out.push_str(&format!("<{}", Printer::shape_and_elem(ctx, &self.shape, self.elem)));
+        if let Some(l) = &self.mem_layout {
+            out.push_str(&format!(", {}", Printer::attr_text(ctx, l.attr(ctx))));
         }
-        Some(out)
+        out.push('>');
     }
 
     /// `mem_layout` 里某项的整数数组（`stride`、`block`）
     pub fn layout_ints(&self, ctx: &Context, key: &str) -> Option<Vec<i64>> {
-        Const::ints_of(ctx, self.mem_layout.as_ref()?.iter().find(|(k, _)| k == key)?.1)
-    }
-
-    /// 写成类型
-    pub fn ty(&self, ctx: &Context) -> Ty {
-        let mut body = String::from("<");
-        for &d in &self.shape {
-            if d == Shaped::DYNAMIC {
-                body.push('?');
-            } else {
-                body.push_str(&format!("{d}"));
-            }
-            body.push('x');
-        }
-        body.push_str(&Printer::type_text(ctx, self.elem));
-        if let Some(items) = &self.mem_layout {
-            let xs: Vec<String> = items.iter().map(|(k, v)| format!("{k} = {}", Printer::attr_text(ctx, *v))).collect();
-            body.push_str(&format!(", #xegpu.mem_layout<{}>", xs.join(", ")));
-        }
-        body.push('>');
-        Body::ty(ctx, "xegpu.mem_desc", &body)
+        self.mem_layout?.ints(ctx, key)
     }
 }

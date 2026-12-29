@@ -24,7 +24,7 @@ pub struct ExecuteOp {
 
 impl<'a> IRParse<'a> for ExecuteOp {
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = Cursor::fixed_type(ssa.ctx(), "!async.token");
+        let token = TokenType.ty(ssa.ctx());
         let mut dependencies = Vec::new();
         p.ws();
         if p.eat("[") {

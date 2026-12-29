@@ -12,8 +12,7 @@ pub struct CpAsyncOp {
     pub src: ValueId,
     #[attr(int = "i32")]
     pub size: Attr,
-    #[attr(dialect = "nvvm<load_cache_modifier")]
-    pub modifier: Attr,
+    pub modifier: LoadCacheModifierKind,
     #[name = "cpSize"]
     pub cp_size: Option<ValueId>,
 }

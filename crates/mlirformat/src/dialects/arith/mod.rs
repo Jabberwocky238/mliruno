@@ -5,7 +5,7 @@
 use mlircontext::{AttrData, Context, StaticSingleAssignment, Ty, TypeData, ValueId};
 
 #[allow(unused_imports)]
-use crate::{Cursor, IRParse, IRPrint, mlir, OverflowFlags, ParseError, Printer};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[cfg(test)]
 mod test_verify;
@@ -13,7 +13,16 @@ mod test_verify;
 mod test_generic;
 #[allow(unused_imports)]
 use crate::traits::{ArithBitcastCompatible, ConstantType, ConvertFCompatible, FloatNarrower, FloatToInt, FloatWider, IndexCastCompatible, IntNarrower, IntToFloat, IntWider, ResultI1SameShape, SameInputOutputTensorDims, SelectCondition};
-#[mlir::dialect("arith")]
+mod attrs;
+pub use attrs::{FastMathFlags, IntegerOverflowFlags};
+
+#[mlir::dialect(
+    "arith",
+    attrs(
+        FastMathFlags,
+        IntegerOverflowFlags
+    )
+)]
 pub struct ArithDialect;
 
 impl ArithDialect {
