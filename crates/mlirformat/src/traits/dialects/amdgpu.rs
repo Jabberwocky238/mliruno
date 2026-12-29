@@ -6,8 +6,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, FloatKind, Context, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Dim, FloatKind, ShapedKind, Ty, TypeData};
 
+use crate::dialects::gpu::AddressSpace;
 use crate::{Body, Const, Constraint, Cursor, Printer};
 use crate::shaped::Shaped;
 
@@ -52,8 +53,8 @@ fn space_is(ctx: &Context, ty: Ty, want: Space, allow_flat: bool) -> bool {
         };
     }
     match want {
-        Space::Global => case_of(ctx, a, "gpu.address_space") == Some("global"),
-        Space::Workgroup => case_of(ctx, a, "gpu.address_space") == Some("workgroup"),
+        Space::Global => AddressSpace::of(a, ctx) == Some(AddressSpace::global),
+        Space::Workgroup => AddressSpace::of(a, ctx) == Some(AddressSpace::workgroup),
         Space::FatRawBuffer => case_of(ctx, a, "amdgpu.address_space") == Some("fat_raw_buffer"),
     }
 }

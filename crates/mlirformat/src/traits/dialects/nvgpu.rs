@@ -6,8 +6,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, FloatKind, Context, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrTrait, Context, FloatKind, ShapedKind, Ty, TypeData};
 
+use crate::dialects::gpu::AddressSpace;
 use crate::{Body, Const, Constraint, Printer, VerifyMsg};
 use crate::shaped::Shaped;
 
@@ -37,7 +38,7 @@ fn case_of<'t>(ctx: &'t Context, a: Attr, name: &str) -> Option<&'t str> {
 /// 上游 `NVGPUDialect::hasSharedMemoryAddressSpace`：地址空间是整数 3 或 `#gpu.address_space<workgroup>`
 fn shared(ctx: &Context, ty: Ty) -> bool {
     let Some(m) = Shaped::memref(ty, ctx) else { return false };
-    m.memory_space(ctx).is_some_and(|a| ctx.attr_data(a).as_i64() == Some(SHARED_MEMORY) || case_of(ctx, a, "gpu.address_space") == Some("workgroup"))
+    m.memory_space(ctx).is_some_and(|a| ctx.attr_data(a).as_i64() == Some(SHARED_MEMORY) || AddressSpace::of(a, ctx) == Some(AddressSpace::workgroup))
 }
 
 /// 元素的位宽（整数、浮点）

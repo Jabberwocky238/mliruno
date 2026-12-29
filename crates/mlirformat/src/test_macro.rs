@@ -201,7 +201,7 @@ fn register_op() {
 fn traits_bitmap() {
     let d = dialects();
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &crate::test_exec()).unwrap();
     let ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();
@@ -216,7 +216,7 @@ fn traits_bitmap() {
 fn pure_sets_speculatable_and_no_memory_effect() {
     let d = dialects();
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.neg %0 : i32\n", &crate::test_exec()).unwrap();
     let ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();
@@ -231,7 +231,7 @@ fn pure_sets_speculatable_and_no_memory_effect() {
 fn without_pure_neither_bit() {
     let d = dialects();
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &crate::test_exec()).unwrap();
     let ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();

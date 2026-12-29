@@ -4,16 +4,12 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, AttrTrait, Context, Ty, TypeData};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Ty, TypeData, TypeTrait};
 
-use crate::{AffineMap, Body, Constraint, Printer};
+use crate::dialects::gpu::{AsyncToken, BarrierScope, MmaMatrix, NamedBarrier, Object, SparseDnTensorHandle, SparseSpGEMMOpHandle, SparseSpMatHandle};
+use crate::{AffineMap, Body, Constraint};
 use crate::shaped::Shaped;
 use crate::traits::type_constraint;
-
-/// 类型是 `!gpu.<name>`（`gpu.mma_matrix` 带参数，只看名字）
-fn is_gpu(ctx: &Context, ty: Ty, name: &str) -> bool {
-    Body::name_ty(ctx, ty).and_then(|n| n.strip_prefix("gpu.")) == Some(name)
-}
 
 /// 元素是 i8 / i32 / f16 / f32 / f64（`GPU_MMAMemRef` 与 `gpu.subgroup_mma_store_matrix` 的源用）
 fn mma_scalar(ctx: &Context, t: Ty) -> bool {
@@ -21,17 +17,17 @@ fn mma_scalar(ctx: &Context, t: Ty) -> bool {
         || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64))
 }
 
-type_constraint!(GPU_AsyncToken, "async token type", |ctx, t| is_gpu(ctx, t, "async.token"));
+type_constraint!(GPU_AsyncToken, "async token type", |ctx, t| AsyncToken::of(t, ctx).is_some());
 
-type_constraint!(GPU_SparseSpMatHandle, "sparse matrix handle type", |ctx, t| is_gpu(ctx, t, "sparse.spmat_handle"));
+type_constraint!(GPU_SparseSpMatHandle, "sparse matrix handle type", |ctx, t| SparseSpMatHandle::of(t, ctx).is_some());
 
-type_constraint!(GPU_SparseDnTensorHandle, "dense tensor handle type", |ctx, t| is_gpu(ctx, t, "sparse.dntensor_handle"));
+type_constraint!(GPU_SparseDnTensorHandle, "dense tensor handle type", |ctx, t| SparseDnTensorHandle::of(t, ctx).is_some());
 
-type_constraint!(GPU_SparseSpGEMMOpHandle, "SpGEMM operation handle type", |ctx, t| is_gpu(ctx, t, "sparse.spgemmop_handle"));
+type_constraint!(GPU_SparseSpGEMMOpHandle, "SpGEMM operation handle type", |ctx, t| SparseSpGEMMOpHandle::of(t, ctx).is_some());
 
-type_constraint!(GPU_MMAMatrix, "MMAMatrix type", |ctx, t| is_gpu(ctx, t, "mma_matrix"));
+type_constraint!(GPU_MMAMatrix, "MMAMatrix type", |ctx, t| MmaMatrix::of(t, ctx).is_some());
 
-type_constraint!(GPU_NamedBarrier, "named barrier type", |ctx, t| is_gpu(ctx, t, "named_barrier"));
+type_constraint!(GPU_NamedBarrier, "named barrier type", |ctx, t| NamedBarrier::of(t, ctx).is_some());
 
 type_constraint!(
     GPU_MMAMemRef,
@@ -52,7 +48,7 @@ type_constraint!(GPU_PrintfArg, "integer or index or floating-point", |ctx, t| m
 type_constraint!(
     GPU_MMAStoreSrc,
     "gpu.mma_matrix of 8-bit signed integer or 8-bit unsigned integer or 32-bit signless integer or 16-bit float or 32-bit float or 64-bit float values",
-    |ctx, t| is_gpu(ctx, t, "mma_matrix")
+    |ctx, t| MmaMatrix::of(t, ctx).is_some()
 );
 
 /// `GpuAllocSymbols(symbol_operands, memref)`：符号操作数个数等于布局的符号数（`AllocOp::verify`；报错同上游，不带个数）
@@ -72,9 +68,9 @@ impl Constraint<(&[Ty], Ty)> for GpuAllocSymbols {
 /// `NamedBarrierScope(named_barrier, scope)`：带命名屏障时作用域须是 workgroup（缺省即 workgroup；`BarrierOp::verify`）
 pub struct NamedBarrierScope;
 
-impl Constraint<(&[Ty], &Option<Attr>)> for NamedBarrierScope {
-    fn check(ctx: &Context, (named, &scope): (&[Ty], &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
-        if !named.is_empty() && scope.is_some_and(|s| !Printer::attr_text(ctx, s).contains("workgroup")) {
+impl Constraint<(&[Ty], &Option<BarrierScope>)> for NamedBarrierScope {
+    fn check(_: &Context, (named, &scope): (&[Ty], &Option<BarrierScope>)) -> Result<(), crate::VerifyMsg> {
+        if !named.is_empty() && scope.is_some_and(|s| s != BarrierScope::workgroup) {
             return Err(String::from("named barriers require workgroup scope").into());
         }
         Ok(())
@@ -101,7 +97,7 @@ impl Constraint<(Ty, Ty)> for MemcpyCompatible {
 
 /// `!gpu.mma_matrix<.., "XOp">` 的操作数种类
 fn mma_operand(ctx: &Context, t: Ty) -> Option<String> {
-    crate::dialects::gpu::MmaMatrix::of(t, ctx).map(|m| m.operand)
+    MmaMatrix::of(t, ctx).map(|m| m.operand)
 }
 
 /// 最内维步长为 1（上游 `isLastDimUnitStride`；无秩、取不到步长的不算）
@@ -145,7 +141,7 @@ pub struct GPUObjectArrayAttr;
 impl crate::AttrConstraint for GPUObjectArrayAttr {
     fn holds(ctx: &Context, a: Attr) -> bool {
         let AttrData::Array(xs) = ctx.attr_data(a) else { return false };
-        xs.iter().all(|&x| Body::name(ctx, x) == Some("gpu.object"))
+        xs.iter().all(|&x| Object::of(x, ctx).is_some())
     }
 
     fn summary() -> String {

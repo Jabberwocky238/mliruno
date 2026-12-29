@@ -54,7 +54,7 @@ fn triple<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>) -> R
 
 impl<'a> IRParse<'a> for LaunchFunc {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = crate::Cursor::fixed_type(ssa.ctx(), "!gpu.async.token");
+        let token = mlircontext::TypeTrait::ty(&AsyncToken, ssa.ctx());
         let mut f = LaunchFunc::default();
         let (mut async_object_ty, mut kernel_operands_ty) = (Vec::new(), Vec::new());
         if p.eat_kw("async") {

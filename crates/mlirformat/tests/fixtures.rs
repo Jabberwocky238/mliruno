@@ -940,7 +940,8 @@ fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str, exec: &functa
 #[test]
 fn round_trip() {
     let (dialects, namespaces) = registered();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    dialects.declare(&mut ctx);
     let mut files: Vec<PathBuf> = fs::read_dir(dir("generic")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "mlir")).collect();
     files.sort();
     let next = AtomicUsize::new(0);

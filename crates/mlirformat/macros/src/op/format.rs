@@ -433,7 +433,7 @@ struct Space {
 }
 
 /// MLIR 的 `shouldEmitSpaceBefore`
-fn space_before(value: &str, last_punct: bool) -> bool {
+pub(crate) fn space_before(value: &str, last_punct: bool) -> bool {
     if value.len() != 1 && value != "->" {
         return true;
     }
@@ -1216,6 +1216,7 @@ impl Gen<'_> {
                 let x = self.at(x);
                 one(quote!(#ctx.attr_data(#x).own_type().unwrap_or_default()))
             }
+            Infer::IsTy(t) => one(quote!(<#t as #root::TypeTrait>::ty(&#t, #ctx))),
             Infer::Is(t) => one(quote!(#root::Cursor::fixed_type(#ctx, #t))),
             Infer::El(x) => {
                 let x = self.at(x);

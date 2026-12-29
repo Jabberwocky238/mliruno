@@ -7,9 +7,9 @@ use super::*;
 )]
 pub struct WaitOp {
     #[name = "asyncDependencies"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_dependencies: Vec<ValueId>,
     #[name = "asyncToken"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_token: Option<Ty>,
 }

@@ -9,8 +9,7 @@ use mlircontext::Attr;
 )]
 pub struct SubgroupReduceOp {
     pub value: ValueId,
-    #[attr(dialect = "gpu<all_reduce_op")]
-    pub op: Attr,
+    pub op: AllReduceOperation,
     pub uniform: bool,
     #[attr(int = "i32")]
     pub cluster_size: Option<Attr>,

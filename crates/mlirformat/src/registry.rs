@@ -410,6 +410,14 @@ pub trait Dialect {
     /// 方言命名空间，即 op 名中 `.` 之前的部分。
     const NAMESPACE: &str;
 
+    /// 把本方言的类型、属性的写法登记进 `ctx`（`#[mlir::dialect(.., types(..), attrs(..))]` 生成）
+    fn declare(ctx: &mut Context)
+    where
+        Self: Sized,
+    {
+        let _ = ctx;
+    }
+
     fn ops(&self) -> &OpTable;
 
     /// 本方言给出别名的属性（MLIR 的 `OpAsmDialectInterface::getAlias`）：属性文字的开头与别名的基础名，
@@ -681,6 +689,8 @@ pub struct Dialects {
     index: IdMap<(&'static str, &'static str), u32>,
     /// 各方言给出的别名规则（属性文字的开头，基础名）
     aliases: Vec<(&'static str, &'static str)>,
+    /// 各方言的 [`Dialect::declare`]
+    declares: Vec<fn(&mut Context)>,
     /// 各方言登记的缓冲区类型名（[`Dialect::buffer_types`]）
     buffers: Vec<&'static str>,
     machines: HashMap<&'static str, Machine>,
@@ -712,6 +722,7 @@ impl Dialects {
     pub fn add<D: Dialect>(&mut self, mut d: D) {
         self.aliases.extend_from_slice(D::aliases());
         self.buffers.extend_from_slice(D::buffer_types());
+        self.declares.push(D::declare);
         if let Some(f) = D::GENERIC {
             self.generic.insert(D::NAMESPACE, f);
         }
@@ -790,8 +801,9 @@ impl Dialects {
         Access::is_buffer(ctx, t) || matches!(ctx.ty_data(t), TypeData::Extended { name, .. } if self.buffers.contains(&ctx.sym_str(*name)))
     }
 
-    /// 把已登记的每个 op 的 trait 记进 `ctx` 的位图表（按 op 编号）：之后 `ctx.has_trait(op, Traits::X)` 可查
-    pub fn declare_traits(&self, ctx: &mut Context) {
+    /// 把各方言登记进 `ctx`，在建图之前：每个 op 的 trait（之后 `ctx.has_trait(op, Traits::X)` 可查），方言类型、属性的写法
+    pub fn declare(&self, ctx: &mut Context) {
+        self.declares.iter().for_each(|f| f(ctx));
         for (k, e) in (0u32..).zip(&self.ops) {
             ctx.declare_op(k, e.ir.traits);
             // properties 只存值，名字按编号从 `ctx` 里登记的槽位表取

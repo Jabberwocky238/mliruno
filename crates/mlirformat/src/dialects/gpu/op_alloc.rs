@@ -7,7 +7,7 @@ use super::*;
 )]
 pub struct AllocOp {
     #[name = "asyncDependencies"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_dependencies: Vec<ValueId>,
     #[name = "dynamicSizes"]
     #[dtype(is = index)]
@@ -19,6 +19,6 @@ pub struct AllocOp {
     pub host_shared: bool,
     pub memref: Ty,
     #[name = "asyncToken"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_token: Option<Ty>,
 }

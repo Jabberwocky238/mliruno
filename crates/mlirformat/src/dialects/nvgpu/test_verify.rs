@@ -20,7 +20,7 @@ fn dialects() -> Dialects {
 /// 读入 `src`，校验全部 `T`、报第一个错（同 mlir-opt；顶层可能有多个 op，合法的同类 op 可能在前）
 fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let ids: alloc::vec::Vec<_> = ssa.block(ssa.cfg().top()).ops().flat_map(|t| ssa.op(t).preorder()).filter(|o| ssa.op(*o).is::<T>()).collect();
@@ -712,7 +712,7 @@ fn case_74() {
 /// 读入 `src`，每个 `T` 都须校验通过（回归里误报过的正例）
 fn ok<T: Op + IRVerify>(src: &str) {
     let (mut ctx, d) = (Context::new(), dialects());
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");

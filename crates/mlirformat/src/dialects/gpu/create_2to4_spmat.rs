@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "gpu.create_2to4_spmat",
     format = "async($asyncToken, $asyncDependencies) `{` $pruneFlag `}` $rows `,` $cols `,` $memref attr-dict `:` type($memref)",
@@ -9,7 +7,7 @@ use mlircontext::Attr;
 )]
 pub struct Create2To4SpMatOp {
     #[name = "asyncDependencies"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_dependencies: Vec<ValueId>,
     #[dtype(is = index)]
     pub rows: ValueId,
@@ -17,12 +15,12 @@ pub struct Create2To4SpMatOp {
     pub cols: ValueId,
     pub memref: ValueId,
     #[name = "pruneFlag"]
-    #[attr(dialect = "gpu<prune_2to4_spmat_flag", default = "PRUNE_AND_CHECK")]
-    pub prune_flag: Option<Attr>,
+    #[attr(default = "PRUNE_AND_CHECK")]
+    pub prune_flag: Option<Prune2To4SpMatFlag>,
     #[name = "spMat"]
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    #[dtype(is = SparseSpMatHandle)]
     pub sp_mat: Ty,
     #[name = "asyncToken"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_token: Option<Ty>,
 }

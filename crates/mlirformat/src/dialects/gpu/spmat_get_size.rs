@@ -7,9 +7,9 @@ use super::*;
 )]
 pub struct SpMatGetSizeOp {
     #[name = "asyncDependencies"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_dependencies: Vec<ValueId>,
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    #[dtype(is = SparseSpMatHandle)]
     pub spmat: ValueId,
     #[dtype(is = index)]
     pub rows: Ty,
@@ -18,6 +18,6 @@ pub struct SpMatGetSizeOp {
     #[dtype(is = index)]
     pub nnz: Ty,
     #[name = "asyncToken"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_token: Option<Ty>,
 }

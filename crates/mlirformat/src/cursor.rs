@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::{Executor, MultiThreadExecutor};
-use mlircontext::{At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Fork, Def, Dim, FloatKind, IdMap, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Traits, Ty, TypeData, ValueId};
+use mlircontext::{At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Fork, Def, Dim, FloatKind, IdMap, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Syntax, Traits, Ty, TypeData, ValueId};
 use smallvec::SmallVec;
 use crate::{AffineMap, AffineSet, ApFloat, Body, Const, Dialects, ParseError, Printer, Scalar, StridedLayout};
 
@@ -40,7 +40,8 @@ const RESERVE_FROM: usize = 1 << 20;
 const BYTES_PER_OP: usize = 16;
 
 impl Dialects {
-    /// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。
+    /// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。 `ctx` 要先经 [`Self::declare`]
+    /// 登记：没登记的方言类型、属性按原文存，取不出结构体，用到它们的 op 会读不成。
     ///
     /// 多线程执行器下，隔离的函数一类 op（`func.func` 等；模块一类的容器除外）的 region 先跳过、记下位置，
     /// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
@@ -567,6 +568,25 @@ impl<'s, 'a> Cursor<'s, 'a> {
         Ok((name, body.map(|b| self.expand(b))))
     }
 
+    /// 登记过写法（`find`）的方言类型、属性：名字与参数。`#gpu.dim<..>` 与 `#gpu<dim ..>` 两种写法的名字都是 `gpu.dim`。没登记的为 `None`；
+    /// `start` 是它的开头，报错用
+    fn registered(&self, start: usize, name: &str, body: &str, find: fn(&Context, Sym) -> Option<&Syntax>) -> R<Option<(Sym, Box<[Attr]>)>> {
+        let (name, text) = if name.contains('.') {
+            (self.ctx.sym(name), body)
+        } else {
+            let Some(inner) = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')) else { return Ok(None) };
+            let n = inner.bytes().take_while(|&c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.')).count();
+            (self.ctx.sym(&format!("{name}.{}", &inner[..n])), &inner[n..])
+        };
+        let Some(x) = find(&self.ctx, name) else { return Ok(None) };
+        let at = |m: String| Err(ParseError::new(start, format!("`{}`: {m}", self.ctx.sym_str(name))));
+        match (x.parse)(&self.ctx, text) {
+            Ok((params, n)) if text[n..].trim().is_empty() => Ok(Some((name, params))),
+            Ok((_, n)) => at(format!("unexpected `{}`", text[n..].trim())),
+            Err((_, m)) => at(m),
+        }
+    }
+
     /// DLTI 属性（`#dlti.map` / `dl_spec` / `target_system_spec` / `target_device_spec` / `dl_entry`）：按结构读，body 存成
     /// 上游打印的样子——容器里各项写 `键 = 值`（容器里的 `#dlti.dl_entry<键, 值>` 也改写成这样），单独的 `dl_entry` 写
     /// `<键, 值>`；键是字符串或类型，值按属性读（数值等随之规范化）。不是 DLTI 属性时不动游标、返回 `None`
@@ -617,6 +637,13 @@ impl<'s, 'a> Cursor<'s, 'a> {
         Ok((key, Printer::attr_text(&self.ctx, v)))
     }
 
+    /// `text` 开头的括号在末尾才合上（`<a> x <b>` 不算）
+    pub(crate) fn closes_at_end(ctx: &Context, text: &str) -> bool {
+        let d = Dialects::new();
+        let mut p = Cursor::new(&d, ctx, text);
+        p.group().is_ok_and(|g| g.len() == text.len())
+    }
+
     /// 省掉方言前缀的类型（MLIR 的 `parseCustomTypeWithFallback`）：`!` 开头时是完整写法，
     /// 否则是 `prefix` 之后的 `<..>` 部分（`prefix = "!llvm.ptr"` 时 `<3>` 读成 `!llvm.ptr<3>`）
     pub fn ty_stripped(&mut self, prefix: &str) -> R<Ty> {
@@ -643,6 +670,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 let (name, body) = self.extended('!')?;
                 if body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::ty);
+                }
+                if let Some((name, params)) = self.registered(start, name, body.as_deref().unwrap_or(""), Context::type_syntax)? {
+                    return Ok(self.ctx.ty(TypeData::Extended { name, params }));
                 }
                 let normal = body.as_deref().and_then(|b| Body::quant_uniform(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize_nested(&self.ctx, b)));
                 Ok(Body::ty(&self.ctx, name, normal.as_deref().or(body.as_deref()).unwrap_or("")))
@@ -806,8 +836,13 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
                 }
-                let normal = body.as_deref().and_then(|b| crate::Body::fastmath(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize(&self.ctx, name, b)));
-                let a = Body::attr(&self.ctx, name, normal.as_deref().or(body.as_deref()).unwrap_or(""));
+                let a = match self.registered(start, name, body.as_deref().unwrap_or(""), Context::attr_syntax)? {
+                    Some((name, params)) => self.ctx.attr(AttrData::Extended { name, params, ty: None }),
+                    None => {
+                        let normal = body.as_deref().and_then(|b| crate::Body::fastmath(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize(&self.ctx, name, b)));
+                        Body::attr(&self.ctx, name, normal.as_deref().or(body.as_deref()).unwrap_or(""))
+                    }
+                };
                 let ty = if bare { None } else { self.opt_ty()? };
                 return Ok(if ty.is_some() { Body::retyped(&self.ctx, a, ty) } else { a });
             }

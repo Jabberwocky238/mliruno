@@ -8,27 +8,27 @@ use mlircontext::Attr;
 )]
 pub struct SpMMOp {
     #[name = "asyncDependencies"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_dependencies: Vec<ValueId>,
     #[name = "spmatA"]
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    #[dtype(is = SparseSpMatHandle)]
     pub spmat_a: ValueId,
     #[name = "dnmatB"]
-    #[dtype(is = "!gpu.sparse.dntensor_handle")]
+    #[dtype(is = SparseDnTensorHandle)]
     pub dnmat_b: ValueId,
     #[name = "dnmatC"]
-    #[dtype(is = "!gpu.sparse.dntensor_handle")]
+    #[dtype(is = SparseDnTensorHandle)]
     pub dnmat_c: ValueId,
     pub buffers: Vec<ValueId>,
     #[name = "modeA"]
-    #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_a: Option<Attr>,
+    #[attr(default = "NON_TRANSPOSE")]
+    pub mode_a: Option<TransposeMode>,
     #[name = "modeB"]
-    #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_b: Option<Attr>,
+    #[attr(default = "NON_TRANSPOSE")]
+    pub mode_b: Option<TransposeMode>,
     #[name = "computeType"]
     pub compute_type: Attr,
     #[name = "asyncToken"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_token: Option<Ty>,
 }

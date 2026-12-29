@@ -5,13 +5,14 @@
 //!
 //! `#[mlir::op]` 生成的代码调用的公共部分：几千个 op 各写一行调用，不各抄一份。
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, OpId, Operation, Part, Slot, SlotArity, StaticSingleAssignment, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, Operation, Part, Slot, SlotArity, StaticSingleAssignment, Sym, Ty, ValueId};
 
-use crate::{Body, Cursor, ParseError, Printer};
+use crate::{AffineMap, Body, Cursor, ParseError, Printer};
 
 impl OpField {
     /// 缺省值对应的属性
@@ -384,6 +385,15 @@ impl PropValue for bool {
     }
 }
 
+/// `#[mlir::attr]` 放在枚举上时的写法
+#[derive(Debug, Clone, Copy)]
+pub struct EnumAttr {
+    /// 名字，带方言前缀（`gpu.dim`）
+    pub name: &'static str,
+    /// 取值写在 `<..>` 里（`#gpu.address_space<global>`）；否则 `#gpu<dim x>`
+    pub angle: bool,
+}
+
 /// 枚举属性：custom 形式写关键字，通用格式写整数（`2 : i64`），
 /// 或方言枚举属性（`#[attr(dialect = "index<cmp_predicate")]`：`#index<cmp_predicate slt>`）。`#[derive(mlir::Cases)]` 生成。
 pub trait Cases: Copy + Sized {
@@ -393,6 +403,8 @@ pub trait Cases: Copy + Sized {
     const DIALECT: Option<&'static str> = None;
     /// 作属性时的整数类型（`#[cases(int = "i32")]`）；字段上的 `int` 优先
     const INT: Option<&'static str> = None;
+    /// 是 `#[mlir::attr]` 定义的方言属性
+    const ATTR: Option<EnumAttr> = None;
 
     fn index(self) -> i64;
 
@@ -419,6 +431,9 @@ impl OpField {
 
     /// 读枚举：方言枚举属性取关键字，否则取整数
     fn enum_of<E: Cases>(ctx: &Context, a: Attr, spec: &Slot) -> Option<E> {
+        if let Some(x) = E::ATTR {
+            return OpField::case_of(ctx, ctx.attr_data(a), x.name);
+        }
         let Some((ns, mn)) = OpField::enum_dialect::<E>(spec) else { return ctx.attr_data(a).as_i64().and_then(E::from_index) };
         let inner = Body::untyped(ctx, a, ns)?.strip_prefix('<')?.strip_suffix('>')?;
         let w = if mn.is_empty() { inner } else { inner.strip_prefix(mn)?.strip_prefix(' ')? };
@@ -426,6 +441,9 @@ impl OpField {
     }
 
     fn enum_attr<E: Cases>(ctx: &Context, e: E, spec: &Slot) -> Attr {
+        if let Some(x) = E::ATTR {
+            return ctx.attr(OpField::case_data(ctx, e, x.name));
+        }
         if let Some((ns, mn)) = OpField::enum_dialect::<E>(spec) {
             let sep = if mn.is_empty() { "" } else { " " };
             return Body::attr(ctx, ns, &format!("<{mn}{sep}{}>", e.word()));
@@ -476,11 +494,19 @@ impl<E: Cases + Default> PropValue for E {
     }
 
     fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
-        Cursor::parse_word(p)
+        let Some(x) = Self::ATTR else { return Cursor::parse_word(p) };
+        p.ws();
+        // 完整写法 `#gpu<dim x>` 也收
+        if p.peek() == Some(b'#') {
+            let a = p.attr()?;
+            return OpField::case_of(p.ctx(), p.ctx().attr_data(a), x.name).map_or_else(|| p.err(format!("expected `#{}`", x.name)), Ok);
+        }
+        Cursor::parse_case(p, x.angle)
     }
 
     fn print(&self, _: &Context, _: &Slot) -> String {
-        Printer::word_text(self.word())
+        let word = Printer::word_text(self.word());
+        if Self::ATTR.is_some_and(|x| x.angle) { format!("<{word}>") } else { word }
     }
 
     /// 有缺省值时，等于缺省值不算出现（MLIR 的 `genNonDefaultValueCheck`）
@@ -493,7 +519,167 @@ impl<E: Cases + Default> PropValue for E {
     }
 
     fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
-        Cursor::word_ahead::<E>(p)
+        p.ws();
+        match (Self::ATTR, p.peek()) {
+            (Some(_), Some(b'#')) => true,
+            (Some(EnumAttr { angle: true, .. }), c) => c == Some(b'<'),
+            _ => Cursor::word_ahead::<E>(p),
+        }
+    }
+}
+
+// ---- `#[mlir::ty]`、`#[mlir::attr]` 生成的代码所用 ----
+
+impl OpField {
+    /// 参数里没写的那一项（`Option` 的 `None`、为假的 `bool`）存成它：参数是类型属性时不会是 `none`
+    const ABSENT: AttrData = AttrData::Type(Ty::NONE);
+
+    /// 字段的值存成的参数
+    pub fn param_attr(ctx: &Context, a: Option<Attr>) -> Attr {
+        a.unwrap_or_else(|| ctx.attr(Self::ABSENT))
+    }
+
+    /// [`Self::param_attr`] 的逆
+    pub fn param(ctx: &Context, a: Attr) -> Option<Attr> {
+        (*ctx.attr_data(a) != Self::ABSENT).then_some(a)
+    }
+
+    /// 枚举属性 `name` 的取值：存成一个参数，取值的整数
+    pub fn case_of<E: Cases>(ctx: &Context, a: &AttrData, name: &str) -> Option<E> {
+        match a {
+            AttrData::Extended { name: n, params, ty: None } if ctx.sym_str(*n) == name => match **params {
+                [i] => E::from_index(ctx.attr_data(i).as_i64()?),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn case_data<E: Cases>(ctx: &Context, e: E, name: &str) -> AttrData {
+        AttrData::Extended { name: ctx.sym(name), params: Self::case_params(ctx, e), ty: None }
+    }
+
+    fn case_params<E: Cases>(ctx: &Context, e: E) -> Box<[Attr]> {
+        Box::from([ctx.attr(AttrData::Int { value: e.index(), ty: None })])
+    }
+}
+
+impl Cursor<'_, '_> {
+    /// 读名字之后的文字，给出参数与读掉的长度（`Syntax::parse`）
+    pub fn read_params(ctx: &Context, text: &str, f: impl FnOnce(&mut Cursor<'_, '_>) -> Result<Box<[Attr]>, ParseError>) -> Result<(Box<[Attr]>, usize), (usize, String)> {
+        let d = crate::Dialects::new();
+        let mut p = Cursor::new(&d, ctx, text);
+        match f(&mut p) {
+            Ok(params) => Ok((params, p.pos())),
+            Err(e) => Err((e.offset(), String::from(e.message()))),
+        }
+    }
+
+    fn parse_case<E: Cases>(p: &mut Cursor<'_, '_>, angle: bool) -> Result<E, ParseError> {
+        if angle {
+            p.expect("<")?;
+        }
+        let e = Cursor::parse_word(p)?;
+        if angle {
+            p.expect(">")?;
+        }
+        Ok(e)
+    }
+
+    /// 枚举属性的 `Syntax::parse`
+    pub fn read_case<E: Cases>(ctx: &Context, text: &str) -> Result<(Box<[Attr]>, usize), (usize, String)> {
+        Cursor::read_params(ctx, text, |p| Cursor::parse_case::<E>(p, E::ATTR.is_some_and(|x| x.angle)).map(|e| OpField::case_params(ctx, e)))
+    }
+}
+
+impl Printer<'_> {
+    /// 枚举属性的 `Syntax::print`
+    pub fn write_case<E: Cases>(ctx: &Context, params: &[Attr], out: &mut String) {
+        let [i] = params else { return };
+        let Some(e) = ctx.attr_data(*i).as_i64().and_then(E::from_index) else { return };
+        let word = Printer::word_text(e.word());
+        out.push_str(&if E::ATTR.is_some_and(|x| x.angle) { format!("<{word}>") } else { format!(" {word}") });
+    }
+
+    /// 写一个参数；`lead` 时前面空一格，自己以 `<` 开头的不空
+    pub fn write_param(out: &mut String, text: &str, lead: bool) {
+        if lead && !text.starts_with('<') {
+            out.push(' ');
+        }
+        out.push_str(text);
+    }
+}
+
+/// 整数列表参数，写成 `[1, 2]`
+impl PropValue for Vec<i64> {
+    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        a.and_then(|a| crate::Const::ints_of(ctx, a)).ok_or(())
+    }
+
+    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
+        Some(ctx.attr(AttrData::DenseArray { elem: Ty::I64, values: self.as_slice().into() }))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
+        let a = Cursor::parse_dense(p, "i64")?;
+        Self::from_attr(p.ctx(), Some(a), spec).map_or_else(|()| p.err("expected integers"), Ok)
+    }
+
+    fn print(&self, _: &Context, _: &Slot) -> String {
+        format!("[{}]", self.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "))
+    }
+
+    fn present(&self, _: &Context, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Context, _: &Slot) -> Self {
+        Vec::new()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.ws();
+        p.peek() == Some(b'[')
+    }
+}
+
+/// 仿射映射参数，不写 `affine_map<..>` 的外壳（`map = (d0) -> (d0)`）
+impl PropValue for AffineMap {
+    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        a.and_then(|a| AffineMap::of(a, ctx)).ok_or(())
+    }
+
+    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
+        Some(self.attr(ctx))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        let mut text = String::from(p.group_text()?);
+        p.ws();
+        if p.peek() == Some(b'[') {
+            text.push_str(p.group_text()?);
+        }
+        p.expect("->")?;
+        text.push_str(" -> ");
+        text.push_str(p.group_text()?);
+        AffineMap::parse(&format!("<{text}>")).map_or_else(|| p.err("expected an affine map"), Ok)
+    }
+
+    fn print(&self, _: &Context, _: &Slot) -> String {
+        format!("{self}")
+    }
+
+    fn present(&self, _: &Context, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Context, _: &Slot) -> Self {
+        AffineMap::identity(0)
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.ws();
+        p.peek() == Some(b'(')
     }
 }
 

@@ -1,7 +1,5 @@
 use super::*;
 
-use mlircontext::Attr;
-
 #[mlir::op(
     "gpu.shuffle",
     format = "$mode $value `,` $offset `,` $width attr-dict `:` type($value)",
@@ -13,8 +11,7 @@ pub struct ShuffleOp {
     pub offset: ValueId,
     #[dtype(is = i32)]
     pub width: ValueId,
-    #[attr(dialect = "gpu<shuffle_mode")]
-    pub mode: Attr,
+    pub mode: ShuffleMode,
     #[name = "shuffleResult"]
     pub shuffle_result: Ty,
     #[dtype(is = i1)]

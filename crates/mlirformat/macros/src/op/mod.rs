@@ -5,7 +5,7 @@
 //! 三段格式分别交给 [`format`]（IR 文字 → IRParse/IRPrint）、[`asmfmt`]（汇编）、[`mc`]（`mcfmt`，机器码），不写就不生成。
 
 mod asmfmt;
-mod format;
+pub(crate) mod format;
 mod mc;
 mod mem_access;
 mod readers;
@@ -151,8 +151,10 @@ pub enum Infer {
     Eq(Ident),
     /// `of = x`：属性 `x` 自带的类型
     Of(Ident),
-    /// `is = index` / `is = "!gpu.async.token"`：固定类型
+    /// `is = index` / `is = "!async.token"`：固定类型
     Is(String),
+    /// `is = AsyncToken`：没有参数的方言类型（`#[mlir::ty]`）
+    IsTy(Ident),
     /// `el = x`：`x` 的元素类型（`vector<4xf32>` 得 `f32`；不是带形状的类型时为它本身）
     El(Ident),
     /// `tensor = x`：`x` 是张量类型时结果就是它，否则没有结果（目标风格 op 的结果）
@@ -325,8 +327,12 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                     ("dtype", "when") => when = Some(m.value()?.parse()?),
                     ("dtype", "is") => {
                         let v = m.value()?;
-                        let t = if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() };
-                        infer = Some(Infer::Is(t));
+                        infer = Some(if v.peek(LitStr) {
+                            Infer::Is(v.parse::<LitStr>()?.value())
+                        } else {
+                            let t: Ident = v.parse()?;
+                            if t.to_string().starts_with(char::is_uppercase) { Infer::IsTy(t) } else { Infer::Is(t.to_string()) }
+                        });
                     }
                     ("dtype", "map") => {
                         let body;
@@ -518,7 +524,7 @@ fn type_groups(root: &TokenStream, args: &Args, fields: &mut Vec<Field>, fixed: 
     // 规则里引用的 operand 换成它的类型变量
     let remap = |r: &mut Infer| match r {
         Infer::I1(x) | Infer::Eq(x) | Infer::Of(x) | Infer::El(x) | Infer::Tensor(x) | Infer::Map(x, _) => *x = var(x),
-        Infer::Is(_) => {}
+        Infer::Is(_) | Infer::IsTy(_) => {}
     };
     for (_, r) in fixed.iter_mut() {
         remap(r);

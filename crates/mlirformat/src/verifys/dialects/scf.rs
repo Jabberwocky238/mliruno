@@ -4,9 +4,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, OpId, RegionId, StaticSingleAssignment, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, RegionId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
-use crate::{Body, Const, ContextConstraint, Printer};
+use crate::dialects::gpu::GPUMappingMask;
+use crate::{Const, ContextConstraint, Printer};
 use crate::dialects::{arith, tensor};
 use crate::dialects::scf::{ConditionOp, ForallOp, InParallelOp, ParallelOp, ReduceOp, ReduceReturnOp, YieldOp};
 
@@ -299,7 +300,7 @@ impl ContextConstraint<(&Vec<ValueId>, &Attr, &Option<Attr>, &RegionId, &Vec<Ty>
         if let Some(AttrData::Array(m)) = mapping.map(|m| ctx.attr_data(m))
             && !m.is_empty()
         {
-            let masks = m.iter().filter(|&&a| Body::name(ctx, a).is_some_and(|n| n.starts_with("gpu.mask"))).count();
+            let masks = m.iter().filter(|&&a| GPUMappingMask::of(a, ctx).is_some()).count();
             if m.len() - masks != rank {
                 return Err(String::from("mapping attribute size must match op rank"));
             }

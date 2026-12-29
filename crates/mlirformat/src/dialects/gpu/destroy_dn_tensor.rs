@@ -7,12 +7,12 @@ use super::*;
 )]
 pub struct DestroyDnTensorOp {
     #[name = "asyncDependencies"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_dependencies: Vec<ValueId>,
     #[name = "dnTensor"]
-    #[dtype(is = "!gpu.sparse.dntensor_handle")]
+    #[dtype(is = SparseDnTensorHandle)]
     pub dn_tensor: ValueId,
     #[name = "asyncToken"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_token: Option<Ty>,
 }

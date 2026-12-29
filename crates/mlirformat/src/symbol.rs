@@ -382,7 +382,7 @@ mod tests {
         ds.add(f);
         ds.add(a);
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
+        ds.declare(&mut ctx);
         let src = "module {\n  module @inner {\n    func.func @h(%arg0: i32) -> i32 {\n      %0 = arith.addi %arg0, %arg0 : i32\n      return %0 : i32\n    }\n  }\n  func.func @g() {\n    return\n  }\n}\n";
         let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         let ssa = StaticSingleAssignment::new(&mut cfg);

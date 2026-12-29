@@ -10,6 +10,6 @@ use mlircontext::Attr;
 pub struct BarrierOp {
     pub named_barrier: Vec<ValueId>,
     pub address_spaces: Option<Attr>,
-    #[attr(dialect = "gpu.barrier_scope", default = "<workgroup>")]
-    pub scope: Option<Attr>,
+    #[attr(default = "workgroup")]
+    pub scope: Option<BarrierScope>,
 }

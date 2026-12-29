@@ -8,11 +8,45 @@ use crate::ir::{Args, EntryArg};
 #[allow(unused_imports)]
 use crate::{Body, Cursor, DynamicSizes, IRParse, IRPrint, mlir, ParseError, Printer};
 
-mod mma_matrix;
-pub use mma_matrix::MmaMatrix;
+mod attrs;
+mod types;
+pub use attrs::{AddressSpace, AllReduceOperation, BarrierScope, BroadcastType, CompilationTarget, Dimension, GPUBlockMapping, GPULaneMapping, GPUMappingMask, GPUMemorySpaceMapping, GPUThreadMapping, GPUWarpMapping, GPUWarpgroupMapping, MappingId, MmaElementwiseOp, Object, ParallelLoopDimMapping, Processor, Prune2To4SpMatFlag, SelectObject, ShuffleMode, SpGEMMWorkEstimationOrComputeKind, TransposeMode};
+pub use types::{AsyncToken, MmaMatrix, NamedBarrier, SparseDnTensorHandle, SparseSpGEMMOpHandle, SparseSpMatHandle};
 use crate::traits::{AnyIntegerOrFloat, GPUObjectArrayAttr, GPU_AsyncToken, GPU_DynamicSharedMemRef, GPU_MMAMatrix, GPU_MMAMemRef, GPU_MMAStoreSrc, GPU_NamedBarrier, GPU_PrintfArg, GPU_SparseDnTensorHandle, GPU_SparseSpGEMMOpHandle, GPU_SparseSpMatHandle, GpuAllocSymbols, MemcpyCompatible, MmaLoad, MmaStore, NamedBarrierScope};
 use crate::verifys::{DynamicSharedMemory, GpuReturn};
-#[mlir::dialect("gpu")]
+#[mlir::dialect(
+    "gpu",
+    types(
+        AsyncToken,
+        MmaMatrix,
+        NamedBarrier,
+        SparseDnTensorHandle,
+        SparseSpGEMMOpHandle,
+        SparseSpMatHandle
+    ),
+    attrs(
+        AddressSpace,
+        AllReduceOperation,
+        BarrierScope,
+        BroadcastType,
+        Dimension,
+        GPUBlockMapping,
+        GPULaneMapping,
+        GPUMappingMask,
+        GPUMemorySpaceMapping,
+        GPUThreadMapping,
+        GPUWarpMapping,
+        GPUWarpgroupMapping,
+        MmaElementwiseOp,
+        Object,
+        ParallelLoopDimMapping,
+        Prune2To4SpMatFlag,
+        SelectObject,
+        ShuffleMode,
+        SpGEMMWorkEstimationOrComputeKind,
+        TransposeMode
+    )
+)]
 pub struct GpuDialect;
 
 impl GpuDialect {
@@ -93,10 +127,8 @@ impl GpuDialect {
 }
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`，加 `_` 与维度（`%thread_id_x`）
-fn index_names(name: &str, ctx: &Context, dimension: Attr) -> Vec<Option<String>> {
-    let inner = Body::text(ctx, dimension).and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>'));
-    let dim = inner.and_then(|b| b.split_whitespace().last()).unwrap_or("");
-    vec![Some(format!("{}_{dim}", name.strip_prefix("gpu.").unwrap_or(name)))]
+fn index_names(name: &str, dimension: Dimension) -> Vec<Option<String>> {
+    vec![Some(format!("{}_{}", name.strip_prefix("gpu.").unwrap_or(name), crate::Cases::word(dimension)))]
 }
 
 mod all_reduce;
@@ -236,3 +268,6 @@ pub use thread_id::ThreadIdOp;
 pub use wait::WaitOp;
 pub use warp_execute_on_lane_0::WarpExecuteOnLane0Op;
 pub use yield_::YieldOp;
+
+#[cfg(test)]
+mod test_params;

@@ -16,7 +16,7 @@ fn dialects() -> Dialects {
 /// 读入 `src`，对其中全部 `T`（按顶层 op 次序先序）跑校验，返回第一个错
 fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     // 顶层可能有多个 op（声明在前、被测 op 在后）：同 mlir-opt 校验全部 `T`，报第一个错

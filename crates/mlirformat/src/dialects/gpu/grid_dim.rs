@@ -9,8 +9,7 @@ use mlircontext::Attr;
     traits(Pure, IndexAttr(upper_bound), Index(result))
 )]
 pub struct GridDimOp {
-    #[attr(dialect = "gpu<dim")]
-    pub dimension: Attr,
+    pub dimension: Dimension,
     #[attr(int = "index")]
     pub upper_bound: Option<Attr>,
     #[dtype(is = index)]
@@ -18,6 +17,6 @@ pub struct GridDimOp {
 }
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`、加维度（`%grid_dim_x`）
-fn names(op: &GridDimOp, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-    index_names("gpu.grid_dim", ssa.ctx(), op.dimension)
+fn names(op: &GridDimOp, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+    index_names("gpu.grid_dim", op.dimension)
 }

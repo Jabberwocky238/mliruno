@@ -9,37 +9,36 @@ use mlircontext::Attr;
 )]
 pub struct SpGEMMWorkEstimationOrComputeOp {
     #[name = "asyncDependencies"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_dependencies: Vec<ValueId>,
-    #[dtype(is = "!gpu.sparse.spgemmop_handle")]
+    #[dtype(is = SparseSpGEMMOpHandle)]
     pub desc: ValueId,
     #[name = "spmatA"]
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    #[dtype(is = SparseSpMatHandle)]
     pub spmat_a: ValueId,
     #[name = "spmatB"]
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    #[dtype(is = SparseSpMatHandle)]
     pub spmat_b: ValueId,
     #[name = "spmatC"]
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    #[dtype(is = SparseSpMatHandle)]
     pub spmat_c: ValueId,
     #[name = "bufferSz"]
     #[dtype(is = index)]
     pub buffer_sz: ValueId,
     pub buffer: ValueId,
     #[name = "modeA"]
-    #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_a: Option<Attr>,
+    #[attr(default = "NON_TRANSPOSE")]
+    pub mode_a: Option<TransposeMode>,
     #[name = "modeB"]
-    #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
-    pub mode_b: Option<Attr>,
+    #[attr(default = "NON_TRANSPOSE")]
+    pub mode_b: Option<TransposeMode>,
     #[name = "computeType"]
     pub compute_type: Attr,
-    #[attr(dialect = "gpu<spgemm_work_estimation_or_compute_kind")]
-    pub kind: Attr,
+    pub kind: SpGEMMWorkEstimationOrComputeKind,
     #[name = "bufferSzNew"]
     #[dtype(is = index)]
     pub buffer_sz_new: Ty,
     #[name = "asyncToken"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_token: Option<Ty>,
 }

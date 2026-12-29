@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use mlircontext::{Attr, AttrData, Dim, Context, ShapedKind, Sym, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Dim, Context, ShapedKind, Sym, Syntax, Ty, TypeData};
 use crate::{ApFloat, ApInt, Body, Cursor, Printer, Scalar};
 
 // ---- 属性 ----
@@ -120,11 +120,27 @@ impl Printer<'_> {
                 out.push_str(ctx.sym_str(*name));
                 out.push_str(ctx.sym_str(*body));
             }
-            AttrData::Extended { name, params, .. } => {
-                out.push('#');
-                out.push_str(ctx.sym_str(*name));
-                Printer::write_params(out, ctx, params);
-            }
+            AttrData::Extended { name, params, .. } => Printer::write_extended(out, ctx, '#', *name, params, ctx.attr_syntax(*name)),
+        }
+    }
+
+    /// 方言属性、方言类型。登记过写法的，名字之后的文字整个在 `<..>` 里（或没有）时写 `#gpu.address_space<global>`，否则写
+    /// `#gpu<dim x>`（MLIR 的 `printDialectSymbol`）
+    fn write_extended(out: &mut String, ctx: &Context, sigil: char, name: Sym, params: &[Attr], syntax: Option<&Syntax>) {
+        let name = ctx.sym_str(name);
+        out.push(sigil);
+        let Some(x) = syntax else {
+            out.push_str(name);
+            return Printer::write_params(out, ctx, params);
+        };
+        let mut text = String::new();
+        (x.print)(ctx, params, &mut text);
+        if text.is_empty() || (text.starts_with('<') && Cursor::closes_at_end(ctx, &text)) {
+            out.push_str(name);
+            out.push_str(&text);
+        } else {
+            let (ns, mnemonic) = name.split_once('.').unwrap_or((name, ""));
+            _ = write!(out, "{ns}<{mnemonic}{text}>");
         }
     }
 
@@ -322,11 +338,7 @@ impl Printer<'_> {
                 Printer::write_extras(out, ctx, *kind, extras);
                 out.push('>');
             }
-            TypeData::Extended { name, params } => {
-                out.push('!');
-                out.push_str(ctx.sym_str(*name));
-                Printer::write_params(out, ctx, params);
-            }
+            TypeData::Extended { name, params } => Printer::write_extended(out, ctx, '!', *name, params, ctx.type_syntax(*name)),
         }
     }
 

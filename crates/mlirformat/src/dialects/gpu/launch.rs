@@ -121,7 +121,7 @@ fn parse_wrapped(p: &mut Cursor<'_, '_>, kw: &str) -> Result<Option<Attr>, Parse
 
 impl<'a> IRParse<'a> for LaunchOp {
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = crate::Cursor::fixed_type(ssa.ctx(), "!gpu.async.token");
+        let token = mlircontext::TypeTrait::ty(&AsyncToken, ssa.ctx());
         let mut f = LaunchOp::default();
         if p.eat_kw("async") {
             f.async_token = Some(token);

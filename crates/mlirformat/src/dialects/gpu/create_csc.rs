@@ -7,7 +7,7 @@ use super::*;
 )]
 pub struct CreateCscOp {
     #[name = "asyncDependencies"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_dependencies: Vec<ValueId>,
     #[dtype(is = index)]
     pub rows: ValueId,
@@ -20,9 +20,9 @@ pub struct CreateCscOp {
     #[name = "rowIdxs"]
     pub row_idxs: ValueId,
     pub values: ValueId,
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    #[dtype(is = SparseSpMatHandle)]
     pub spmat: Ty,
     #[name = "asyncToken"]
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(is = AsyncToken)]
     pub async_token: Option<Ty>,
 }
