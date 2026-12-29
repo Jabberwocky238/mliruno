@@ -91,9 +91,10 @@ context 内可以匹配——而且是普通值：自己创建、按引用传递
 
 ## affine map
 
-`AffineMap`、`AffineSet` 是多方言共用的内建属性。常量用宏写，编译期解析：
+`AffineMap`、`AffineSet` 是多方言共用的内建属性，由文本或表达式构造：
 
 ```rust
-let m = mlir::affine_map!("(d0, d1) -> (d1)");
-let s = mlir::affine_set!("(d0)[s0] : (d0 - s0 >= 0)");
+let m = AffineMap::parse("(d0, d1) -> (d1)").unwrap();
+let id = AffineMap::identity(2);
+let s = AffineSet::parse("(d0)[s0] : (d0 - s0 >= 0)").unwrap();
 ```

@@ -1,4 +1,4 @@
-//! The IR's values as `'static`, and borrowed again, moved from mlirformat by `scripts/restructure/mlircontext_values.py`
+//! 类型、属性等转成 `'static` 的，以及属性的构造与换类型
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -122,106 +122,6 @@ impl Type<'_> {
             Type::Token => Type::Token,
             ref t => t.clone().into_static(),
         }
-    }
-}
-
-pub trait Reborrow {
-    type Of<'s>
-    where
-        Self: 's;
-    fn reborrow(&self) -> Self::Of<'_>;
-}
-
-impl Reborrow for Str<'_> {
-    type Of<'s> = Str<'s> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Str<'_> {
-        Str::reborrow(self)
-    }
-}
-
-impl<T: Reborrow> Reborrow for Option<T> {
-    type Of<'s> = Option<T::Of<'s>> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Self::Of<'_> {
-        self.as_ref().map(T::reborrow)
-    }
-}
-
-impl<T: Reborrow> Reborrow for Vec<T> {
-    type Of<'s> = Vec<T::Of<'s>> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Self::Of<'_> {
-        self.iter().map(T::reborrow).collect()
-    }
-}
-
-impl<T: Reborrow> Reborrow for Box<[T]> {
-    type Of<'s> = Box<[T::Of<'s>]> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Self::Of<'_> {
-        self.iter().map(T::reborrow).collect()
-    }
-}
-
-impl<T: Reborrow> Reborrow for Box<T> {
-    type Of<'s> = Box<T::Of<'s>> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Self::Of<'_> {
-        Box::new((**self).reborrow())
-    }
-}
-
-macro_rules! reborrow_as_is {
-    ($($t:ty),*) => {$(
-        impl Reborrow for $t {
-            type Of<'s> = $t;
-            #[inline]
-            fn reborrow(&self) -> $t {
-                self.clone()
-            }
-        }
-    )*};
-}
-
-reborrow_as_is!(u32, i64, bool, Signedness, FloatKind, ShapedKind, Dim, crate::IntBits, crate::FloatBits);
-
-macro_rules! reborrow_fields {
-    ($($name:ident { $($f:ident),* })*) => {$(
-        impl Reborrow for $name<'_> {
-            type Of<'s> = $name<'s> where Self: 's;
-            #[inline]
-            fn reborrow(&self) -> $name<'_> {
-                $name { $($f: self.$f.reborrow()),* }
-            }
-        }
-    )*};
-    (@enum $($name:ident { $($v:ident $({ $($f:ident),* })? $(($x:ident))?),* })*) => {$(
-        impl Reborrow for $name<'_> {
-            type Of<'s> = $name<'s> where Self: 's;
-            #[inline]
-            fn reborrow(&self) -> $name<'_> {
-                match self {
-                    $($name::$v $({ $($f),* })? $(($x))? => $name::$v $({ $($f: $f.reborrow()),* })? $(($x.reborrow()))?),*
-                }
-            }
-        }
-    )*};
-}
-
-reborrow_fields! {
-    NamedAttr { name, value }
-    FunctionType { inputs, results }
-    Shaped { kind, shape, elem, extras }
-    Extended { name, body, params }
-}
-
-reborrow_fields! {
-    @enum
-    Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
-    Attribute {
-        Unit, Bool(x), Int { value, ty }, Float { value, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
-        SymbolRef(x), DenseArray { ty, values }, Builtin { name, body, ty }, Extended { ext, ty }
     }
 }
 
@@ -382,7 +282,4 @@ impl<'a> NamedAttr<'a> {
     }
 }
 
-// The ids are plain numbers (they lost these with mlirformat's `ids!`)
 static_as_is!(crate::OpId, crate::ValueId, crate::BlockId, crate::RegionId);
-
-reborrow_as_is!(crate::OpId, crate::ValueId, crate::BlockId, crate::RegionId);

@@ -88,11 +88,6 @@ impl Interners {
         Sym::at(self.syms.intern_by(s, |x, k| **x == *k, || Box::from(s)))
     }
 
-    /// 字符串 `s` 驻留过就给出句柄（不驻留）
-    pub fn find_sym(&self, s: &str) -> Option<Sym> {
-        self.syms.find_by(s, |x, k| **x == *k).map(Sym::at)
-    }
-
     /// 句柄 `s` 的字符串
     #[inline]
     pub fn sym_str(&self, s: Sym) -> &str {

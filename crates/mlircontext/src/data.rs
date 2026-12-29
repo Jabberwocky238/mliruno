@@ -17,7 +17,7 @@ macro_rules! ast {
     ($($(#[$m:meta])* $vis:vis $kw:ident $name:ident $(<$lt:lifetime>)? { $($body:tt)* })*) => {$(
         $(#[$m])*
         #[repr(C)]
-        #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+        #[derive(Debug, Clone, PartialEq)]
         $vis $kw $name $(<$lt>)? { $($body)* }
     )*};
 }
@@ -25,7 +25,7 @@ macro_rules! keywords {
     ($($(#[$m:meta])* $vis:vis enum $name:ident { $($var:ident = $s:literal),* $(,)? })*) => {$(
         $(#[$m])*
         #[repr(C)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         $vis enum $name { $($var),* }
 
         impl ::core::fmt::Display for $name {
@@ -154,7 +154,7 @@ impl Type<'_> {
 macro_rules! ids {
     ($($(#[$m:meta])* $id:ident;)*) => {$(
         $(#[$m])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, ::serde::Serialize, ::serde::Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $id(core::num::NonZeroU64);
 
         impl $id {
@@ -290,10 +290,6 @@ impl<'a> Str<'a> {
         }
     }
 
-    #[inline]
-    pub fn reborrow(&self) -> Str<'_> {
-        Str::Borrowed(self.as_str())
-    }
 }
 
 impl Drop for Str<'_> {
@@ -480,18 +476,6 @@ impl FromIterator<char> for Str<'_> {
 impl FromIterator<String> for Str<'_> {
     fn from_iter<I: IntoIterator<Item = String>>(it: I) -> Self {
         Str::Owned(it.into_iter().collect())
-    }
-}
-
-impl serde::Serialize for Str<'_> {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for Str<'_> {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        String::deserialize(d).map(Str::Owned)
     }
 }
 
@@ -713,11 +697,6 @@ impl<'a> Attribute<'a> {
     #[inline]
     pub fn int_array(v: &[i64]) -> Attribute<'a> {
         Attribute::Array(v.iter().map(|&x| Attribute::Int { value: crate::IntBits::Small(x), ty: None }).collect())
-    }
-
-    #[inline]
-    pub fn int_array_of(width: u32, v: &[i64]) -> Attribute<'a> {
-        Attribute::Array(v.iter().map(|&x| Attribute::of_int(x.into(), Type::int(width))).collect())
     }
 
     #[inline]

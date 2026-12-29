@@ -52,19 +52,6 @@ impl Scalar {
         }
     }
 
-    pub fn convert_float(self, kind: FloatKind) -> Option<Self> {
-        let value = match self {
-            Scalar::Float(f) => f.to_f64(),
-            Scalar::Wide(w) => w.value,
-            _ => return None,
-        };
-        if WideFloat::wide(kind) {
-            return WideFloat::of(kind, value).map(Scalar::Wide);
-        }
-        let f = ApFloat::from_f64(kind, value)?;
-        (f.to_f64().to_bits() == value.to_bits()).then_some(Scalar::Float(f))
-    }
-
     pub fn zero(ty: &Type<'_>) -> Option<Self> {
         match ty {
             Type::Complex(part) => Self::complex(Self::zero(part)?, Self::zero(part)?),
@@ -507,7 +494,7 @@ impl<'a> Const<'a> {
 
 /// 整数常量属性的值（`Attribute::Int`）：规范写法打印出的那个数。有符号 / 不带类型的存有符号值、无符号类型存无符号值；
 /// 放不进 `i64` 的（以及宽于 128 位的）装箱成 [`ApInt`]，按属性的类型解释符号
-#[derive(Debug, Clone, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IntBits {
     Small(i64),
     Big(Box<ApInt>),
@@ -563,7 +550,7 @@ impl IntBits {
 }
 
 /// 浮点常量属性的值（`Attribute::Float`）：`f64` 及更窄的存 [`ApFloat`]；`f80` / `f128` 按种类与位型存（装箱，不经 `f64` 近似）
-#[derive(Debug, Clone, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FloatBits {
     Narrow(ApFloat),
     Wide(Box<(FloatKind, u128)>),
@@ -672,11 +659,6 @@ impl Attribute<'_> {
         Some(values.iter().map(|&v| ApInt::new(w, i128::from(v))).collect())
     }
 
-    /// 稠密数组各元素按元素类型读出的浮点值；规则同 [`Self::dense_ints`]
-    pub fn dense_floats(&self) -> Option<Vec<ApFloat>> {
-        let Attribute::DenseArray { ty: Type::Float(kind), values } = self else { return None };
-        Some(values.iter().map(|&v| ApFloat { kind: *kind, bits: v as u64 }).collect())
-    }
 }
 
 impl Attribute<'_> {

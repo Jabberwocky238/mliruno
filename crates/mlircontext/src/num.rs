@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 
 use crate::FloatKind;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ::serde::Serialize, ::serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct Wide {
     lo: u128,
     hi: u128,
@@ -151,14 +151,13 @@ impl Ord for Wide {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ApInt {
     pub width: u32,
     bits: Wide,
 }
 
 impl ApInt {
-    pub const MAX_WIDTH: u32 = 256;
     const NARROW: u32 = 128;
 
     #[inline]
@@ -892,7 +891,7 @@ fn libm_exp2(e: i32) -> f64 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApFloat {
     pub kind: FloatKind,
     pub bits: u64,

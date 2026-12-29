@@ -13,12 +13,10 @@ mod context;
 // borrowed from the old mliruno mlircontext as it is: its keywords read by `TryFrom<&str>`
 #[allow(clippy::try_from_instead_of_from_str)]
 mod data;
-mod diag;
 mod error;
 mod hash;
 mod interned;
 mod interner;
-mod loc;
 // borrowed from the old mliruno mlircontext as it is
 #[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::manual_div_ceil)]
 mod num;
@@ -37,16 +35,14 @@ pub use bit_wide::BitWide;
 pub use constant::{Const, FloatBits, IntBits, Scalar};
 pub use context::{Context, Interners};
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
-pub use diag::{Diagnostic, Diagnostics, Severity};
 pub use error::Error;
 pub use hash::{IdHasher, IdMap, IdSet};
 pub use interned::{Attr, KindSlots, Sym, Ty, TypeData};
 pub use interner::Interner;
-pub use loc::{Loc, UNKNOWN_LOC};
 pub use num::{ApFloat, ApInt, WideFloat};
 pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};
-pub use owned::{IntoStatic, Reborrow};
+pub use owned::IntoStatic;
 pub use shaped::{MemRefType, ShapedType, StridedLayout, TensorType, VectorType};
 pub use slot::{Slot, SlotArity};
 pub use text::{Sep, Signature, Untyped};

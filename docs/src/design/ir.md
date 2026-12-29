@@ -108,10 +108,10 @@ When printing, aliases are recomputed. Which attributes get aliases is decided b
 
 ## Affine maps
 
-`AffineMap` and `AffineSet` are shared built-in attributes. Constants are written with macros that
-parse at compile time:
+`AffineMap` and `AffineSet` are shared built-in attributes. Build them from text or from expressions:
 
 ```rust
-let m = mlir::affine_map!("(d0, d1) -> (d1)");
-let s = mlir::affine_set!("(d0)[s0] : (d0 - s0 >= 0)");
+let m = AffineMap::parse("(d0, d1) -> (d1)").unwrap();
+let id = AffineMap::identity(2);
+let s = AffineSet::parse("(d0)[s0] : (d0 - s0 >= 0)").unwrap();
 ```

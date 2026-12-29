@@ -1627,10 +1627,6 @@ impl AffineMap {
         self.results.iter().any(|r| r.is_function_of_dim(d))
     }
 
-    #[inline]
-    pub fn uses_sym(&self, s: u32) -> bool {
-        self.results.iter().any(|r| r.is_function_of_sym(s))
-    }
 }
 
 impl AffineSet {
