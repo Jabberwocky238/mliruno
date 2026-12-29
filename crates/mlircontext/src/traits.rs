@@ -156,6 +156,7 @@ pub(crate) const KNOWN_BITS: u32 = 37;
 #[cfg(test)]
 mod tests {
     use alloc::boxed::Box;
+    use alloc::vec::Vec;
 
     use super::*;
 
@@ -196,5 +197,24 @@ mod tests {
         assert_eq!(Array::of(made("t.vec", &[four, elem]), &itn), None);
         assert_eq!(Array::of(made("t.array", &[four]), &itn), None);
         assert_eq!(Array::of(made("t.array", &[elem, four]), &itn), None);
+    }
+
+    /// 三处名单一致：`Traits` 的常量、`known_bit` 的位号、`KNOWN_BITS`。名单从源码里取，哪处漏改都会报错
+    #[test]
+    fn trait_name_lists_agree() {
+        let src = include_str!("traits.rs").split("#[cfg(test)]").next().unwrap();
+        let quoted = |l: &'static str| l.split('"').nth(1);
+        let consts: Vec<_> = src.lines().filter(|l| l.contains(": &TraitNameType = \"")).filter_map(quoted).collect();
+        let arms: Vec<_> = src.lines().filter(|l| l.contains("\" => Some(")).filter_map(quoted).collect();
+        assert!(consts.contains(&Traits::IS_TERMINATOR), "没有从源码里取到常量");
+        for name in &consts {
+            assert!(known_bit(name).is_some(), "`{name}` 有常量，known_bit 里没有");
+        }
+        // 位号恰好是 0..KNOWN_BITS：多了、少了、重复了都不等
+        let mut bits: Vec<_> = arms.iter().filter_map(|n| known_bit(n)).collect();
+        bits.sort_unstable();
+        assert!(bits.iter().copied().eq(0..KNOWN_BITS), "known_bit 的位号应当恰好是 0..{KNOWN_BITS}：{bits:?}");
+        assert_eq!(consts.len(), arms.len(), "known_bit 里有的名字没有常量，或常量重名");
+        assert_eq!(known_bit("VendorFoo"), None);
     }
 }
