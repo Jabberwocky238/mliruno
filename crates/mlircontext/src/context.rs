@@ -81,7 +81,7 @@ pub struct Interners {
     types: Arc<Interner<TypeData>>,
     attrs: Arc<Interner<AttrData>>,
     syms: Arc<Interner<Box<str>>>,
-    /// 各 op 的槽位表，按注册编号（properties 的名字从这里取）
+    /// 各 op 的 property 名，按注册编号
     kinds: Arc<Interner<KindSlots>>,
 }
 
@@ -187,14 +187,16 @@ impl Interners {
         self.syms.get(s.index())
     }
 
-    // ---- op 的槽位表 ----
+    // ---- op 的 property 名 ----
 
-    /// 登记编号为 `kind` 的 op 的槽位表（注册时；同一编号只记第一次的）与它有没有 operand / 结果分段属性
-    pub fn declare_slots(&self, kind: u32, slots: &'static [Slot], segs: [bool; 2]) {
-        self.kinds.intern_by(&kind, |k, &kind| k.kind() == kind, || KindSlots::new(kind, slots, segs));
+    /// 按槽位表 `slots` 登记编号为 `kind` 的 op 的 property 名（注册时；同一编号只记第一次的）；`segs`：有没有 operand /
+    /// 结果分段属性
+    pub fn declare_slots(&self, kind: u32, slots: &[Slot], segs: [bool; 2]) {
+        let names = || Slot::prop_names(slots, segs).map(|n| self.sym(n)).collect();
+        self.kinds.intern_by(&kind, |k, &kind| k.kind() == kind, || KindSlots::new(kind, names()));
     }
 
-    /// 编号为 `kind` 的 op 的槽位表；没登记过为 `None`
+    /// 编号为 `kind` 的 op 的 property 名；没登记过为 `None`
     pub fn kind_slots(&self, kind: u32) -> Option<&KindSlots> {
         self.kinds.find_by(&kind, |k, &kind| k.kind() == kind).map(|id| self.kinds.get(id))
     }
@@ -267,8 +269,10 @@ mod tests {
         let t = Interners::default();
         t.declare_slots(7, SLOTS, [true, false]);
         let k = t.kind_slots(7).unwrap();
-        assert_eq!(k.slots(), SLOTS);
-        assert!(k.prop_names().eq(["value", "operandSegmentSizes"]));
+        assert!(k.prop_names().iter().map(|&n| t.sym_str(n)).eq(["value", "operandSegmentSizes"]));
+        // 同一编号只记第一次的
+        t.declare_slots(7, &[], [false, false]);
+        assert_eq!(t.kind_slots(7).unwrap().prop_names().len(), 2);
         assert!(t.kind_slots(8).is_none());
     }
 }

@@ -141,7 +141,7 @@ impl Operation {
 
     /// 名为 `name` 的 property 的序号（按 `kind` 取驻留表登记的槽位表）
     pub fn prop_index(&self, itn: &Interners, name: &str) -> Option<usize> {
-        itn.kind_slots(self.kind?)?.prop_names().position(|n| n == name)
+        itn.kind_slots(self.kind?)?.prop_names().iter().position(|&n| itn.sym_str(n) == name)
     }
 
     /// properties 里名为 `name` 的属性。热路径别按名字读，按槽位序号（[`Self::prop_at`]）读
@@ -152,7 +152,7 @@ impl Operation {
     /// properties 的各项（名字、值），按槽位次序，缺席的不给
     pub fn prop_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, Attr)> + 's {
         let names = self.kind.and_then(|k| itn.kind_slots(k));
-        names.into_iter().flat_map(|k| k.prop_names()).zip(&self.props).filter_map(|(n, v)| Some((n, (*v)?)))
+        names.into_iter().flat_map(|k| k.prop_names()).zip(&self.props).filter_map(|(&n, v)| Some((itn.sym_str(n), (*v)?)))
     }
 
     /// 可丢弃属性的各项（名字、值），按写入次序
