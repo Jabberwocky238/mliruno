@@ -1,6 +1,8 @@
 //! llvm 方言的类型（上游 `LLVMTypes.td`、`LLVMTypeSyntax.cpp`）。类型里的 llvm 类型省掉 `!llvm.` 前缀：`!llvm.array<2 x ptr>`。
 
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use mlircontext::{Context, FloatKind, ShapedKind, Signedness, Ty, TypeData, TypeTrait};
 
@@ -30,6 +32,100 @@ pub use llvm_struct::LlvmStruct;
 pub use llvm_target::LlvmTarget;
 pub use llvm_void::LlvmVoid;
 pub use llvm_x86_amx::LlvmX86Amx;
+
+/// 类型的 `format` 里 llvm 自己的指令
+impl Cursor<'_, '_> {
+    /// llvm 类型里的类型，见 [`LlvmTy::parse`]
+    pub(crate) fn llvm_type(&mut self) -> Result<Ty, ParseError> {
+        LlvmTy::parse(self)
+    }
+
+    /// 函数的结果；`void` 为 `None`
+    pub(crate) fn llvm_result(&mut self) -> Result<Option<Ty>, ParseError> {
+        let t = LlvmTy::parse(self)?;
+        Ok(LlvmVoid::of(t, self.ctx()).is_none().then_some(t))
+    }
+
+    /// 函数的参数 `(T, ..)`，第二项：以 `...` 结尾
+    pub(crate) fn llvm_args(&mut self) -> Result<(Vec<Ty>, bool), ParseError> {
+        self.expect("(")?;
+        let mut variadic = false;
+        let inputs = self.until_close(|p| {
+            if variadic {
+                return p.err("expected ')'");
+            }
+            variadic = p.eat("...");
+            if variadic { Ok(None) } else { LlvmTy::parse(p).map(Some) }
+        })?;
+        self.expect(")")?;
+        Ok((inputs.into_iter().flatten().collect(), variadic))
+    }
+
+    /// target 类型的参数 `, T, .., 1, ..`：类型都在整数前面
+    pub(crate) fn llvm_params(&mut self) -> Result<(Vec<Ty>, Vec<u32>), ParseError> {
+        let (mut types, mut ints) = (Vec::new(), Vec::new());
+        while self.eat(",") {
+            self.ws();
+            if self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                ints.push(self.number()?);
+            } else if ints.is_empty() {
+                types.push(LlvmTy::parse(self)?);
+            } else {
+                return self.err("expected integer parameter");
+            }
+        }
+        Ok((types, ints))
+    }
+
+    /// 结构体名字之后的部分：`packed`、`opaque`、字段。有名字时可以什么都没有（对自己的引用）
+    pub(crate) fn llvm_body(&mut self, name: &Option<String>) -> Result<(bool, bool, Option<Vec<Ty>>), ParseError> {
+        if name.is_some() {
+            if self.at(b'>') {
+                return Ok((false, false, None));
+            }
+            self.expect(",")?;
+            if self.eat_kw("opaque") {
+                return Ok((false, true, None));
+            }
+        }
+        let packed = self.eat_kw("packed");
+        self.expect("(")?;
+        Ok((packed, false, Some(self.list(")", LlvmTy::parse)?)))
+    }
+}
+
+impl Printer<'_> {
+    pub(crate) fn llvm_type(ctx: &Context, t: &Ty) -> String {
+        LlvmTy::text(ctx, *t)
+    }
+
+    pub(crate) fn llvm_result(ctx: &Context, t: &Option<Ty>) -> String {
+        t.map_or_else(|| String::from("void"), |t| LlvmTy::text(ctx, t))
+    }
+
+    pub(crate) fn llvm_args(ctx: &Context, inputs: &[Ty], variadic: &bool) -> String {
+        let args: Vec<String> = inputs.iter().map(|&t| LlvmTy::text(ctx, t)).chain(variadic.then(|| String::from("..."))).collect();
+        format!("({})", args.join(", "))
+    }
+
+    pub(crate) fn llvm_params(ctx: &Context, types: &[Ty], ints: &[u32]) -> String {
+        types.iter().map(|&t| format!(", {}", LlvmTy::text(ctx, t))).chain(ints.iter().map(|n| format!(", {n}"))).collect()
+    }
+
+    pub(crate) fn llvm_body(ctx: &Context, packed: &bool, opaque: &bool, fields: &Option<Vec<Ty>>, name: &Option<String>) -> String {
+        let sep = if name.is_some() { ", " } else { "" };
+        if *opaque {
+            return format!("{sep}opaque");
+        }
+        let Some(fields) = fields else { return String::new() };
+        // 字段里对自己的引用与自己一样兼容或不兼容
+        let me = |t: Ty| name.is_some() && LlvmStruct::of(t, ctx).is_some_and(|s| s.name == *name && s.fields.is_none() && !s.opaque);
+        let ok = fields.iter().all(|&t| LlvmTy::compatible(ctx, t));
+        let show = |&t: &Ty| if !ok && me(t) { Printer::type_text(ctx, t) } else { LlvmTy::text(ctx, t) };
+        let fields: Vec<String> = fields.iter().map(show).collect();
+        format!("{sep}{}({})", if *packed { "packed " } else { "" }, fields.join(", "))
+    }
+}
 
 impl LlvmTy {
     /// llvm 类型里的类型：完整写法，或省掉前缀的 llvm 类型（上游 `parsePrettyLLVMType`）

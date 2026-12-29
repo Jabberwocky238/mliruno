@@ -17,22 +17,23 @@ pub struct DlEntry {
     pub value: Attr,
 }
 
-impl DlEntry {
-    /// `<键 = 值, ..>`；一项也可以写成 `#dlti.dl_entry<键, 值>`
-    pub(super) fn list(p: &mut Cursor<'_, '_>) -> Result<Vec<Self>, ParseError> {
-        p.expect("<")?;
-        p.list(">", |p| {
+/// 指令 `dl_entries`：`键 = 值, ..`；一项也可以写成 `#dlti.dl_entry<键, 值>`
+impl Cursor<'_, '_> {
+    pub(crate) fn dl_entries(&mut self) -> Result<Vec<DlEntry>, ParseError> {
+        self.until_close(|p| {
             let key = p.attr()?;
-            if let Some(e) = Self::of(key, p.ctx()) {
+            if let Some(e) = DlEntry::of(key, p.ctx()) {
                 return Ok(e);
             }
             p.expect("=")?;
-            Ok(Self { key, value: p.attr()? })
+            Ok(DlEntry { key, value: p.attr()? })
         })
     }
+}
 
-    pub(super) fn print_list(entries: &[Self], ctx: &Context, out: &mut String) {
+impl Printer<'_> {
+    pub(crate) fn dl_entries(ctx: &Context, entries: &[DlEntry]) -> String {
         let items: Vec<String> = entries.iter().map(|e| format!("{} = {}", Printer::attr_text(ctx, e.key), Printer::attr_text(ctx, e.value))).collect();
-        out.push_str(&format!("<{}>", items.join(", ")));
+        items.join(", ")
     }
 }

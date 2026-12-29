@@ -169,7 +169,10 @@ pub enum FieldKind {
 }
 
 /// 编码
-#[mlir::attr("sparse_tensor.encoding")]
+#[mlir::attr(
+    "sparse_tensor.encoding",
+    format = "`<` `{` ` ` struct(map = sparse_map($dim_to_lvl, $lvl_types, $dim_slices), $posWidth, $crdWidth, $explicitVal, $implicitVal) ` ` `}` `>`"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SparseEncoding {
     /// 维到层的映射（维为 `d<i>`、符号为 `s<i>`）
@@ -177,11 +180,17 @@ pub struct SparseEncoding {
     pub lvl_types: Vec<LevelType>,
     /// 各维的切片；都没写时为空
     pub dim_slices: Vec<DimSlice>,
+    #[name = "posWidth"]
+    #[param(default)]
     pub pos_width: u32,
+    #[name = "crdWidth"]
+    #[param(default)]
     pub crd_width: u32,
     /// 显式存的值都是它
+    #[name = "explicitVal"]
     pub explicit_val: Option<Attr>,
     /// 没存的值是它
+    #[name = "implicitVal"]
     pub implicit_val: Option<Attr>,
 }
 
@@ -253,35 +262,42 @@ fn rename(expr: &str, dims: &[String], syms: &[String]) -> String {
     out
 }
 
-impl SparseEncoding {
-    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
-        let body = p.group_text()?;
-        Self::read(p.ctx(), body).map_or_else(|| p.err("invalid sparse tensor encoding"), Ok)
+impl Printer<'_> {
+    pub(crate) fn sparse_map(ctx: &Context, m: &AffineMap, types: &[LevelType], slices: &[DimSlice]) -> String {
+        let dn: Vec<String> = (0..m.dims).map(|i| format!("d{i}")).collect();
+        let sn: Vec<String> = (0..m.syms).map(|i| format!("s{i}")).collect();
+        let syms = if m.syms > 0 { format!("[{}]", sn.join(", ")) } else { String::new() };
+        let dims: Vec<String> = if slices.is_empty() { dn.clone() } else { dn.iter().zip(slices).map(|(d, s)| format!("{d} : {}", Printer::attr_text(ctx, s.attr(ctx)))).collect() };
+        let lvls: Vec<String> = m.results.iter().zip(types).map(|(e, t)| format!("{} : {}", e.show_with(&dn, &sn), t.show())).collect();
+        format!("{syms}({}) -> ({})", dims.join(", "), lvls.join(", "))
     }
+}
 
-    fn print(&self, ctx: &Context, out: &mut String) {
-        out.push_str(&self.show(ctx));
-    }
-
-    /// 读 `<{ .. }>` 正文；不合语法为 `None`
-    fn read(ctx: &Context, body: &str) -> Option<Self> {
-        let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim().strip_prefix('{')?.strip_suffix('}')?;
-        let mut enc = SparseEncoding::default();
-        for item in split_top(inner, ',').into_iter().map(str::trim).filter(|s| !s.is_empty()) {
-            let (key, value) = item.split_once('=')?;
-            let value = value.trim();
-            match key.trim() {
-                "map" => enc.parse_map(ctx, value)?,
-                "posWidth" => enc.pos_width = value.parse().ok()?,
-                "crdWidth" => enc.crd_width = value.parse().ok()?,
-                "explicitVal" => enc.explicit_val = Some(Cursor::parse_attr(ctx, value).ok()?),
-                "implicitVal" => enc.implicit_val = Some(Cursor::parse_attr(ctx, value).ok()?),
-                _ => return None,
+/// 指令 `sparse_map`：`[syms] {lvls} (dims) -> (levels)`，读成维到层的映射、各层的类型、各维的切片
+impl Cursor<'_, '_> {
+    pub(crate) fn sparse_map(&mut self) -> Result<(AffineMap, Vec<LevelType>, Vec<DimSlice>), ParseError> {
+        self.ws();
+        let at = self.pos();
+        for open in [b'[', b'{'] {
+            if self.at(open) {
+                self.group_text()?;
             }
         }
-        Some(enc)
+        self.group_text()?;
+        self.expect("->")?;
+        self.group_text()?;
+        let end = self.pos();
+        self.seek(at);
+        let text = self.text_until(end);
+        let mut enc = SparseEncoding::default();
+        match enc.parse_map(self.ctx(), text) {
+            Some(()) => Ok((enc.dim_to_lvl, enc.lvl_types, enc.dim_slices)),
+            None => self.err("invalid sparse tensor encoding"),
+        }
     }
+}
 
+impl SparseEncoding {
     /// `[syms] {lvls} (dims) -> (levels)`
     fn parse_map(&mut self, ctx: &Context, text: &str) -> Option<()> {
         let mut rest = text;
@@ -333,36 +349,6 @@ impl SparseEncoding {
             self.dim_slices = slices.into_iter().map(Option::unwrap_or_default).collect();
         }
         Some(())
-    }
-
-    /// 上游的打印形式（含两端的 `<` `>`）
-    fn show(&self, ctx: &Context) -> String {
-        let m = &self.dim_to_lvl;
-        let dn: Vec<String> = (0..m.dims).map(|i| format!("d{i}")).collect();
-        let sn: Vec<String> = (0..m.syms).map(|i| format!("s{i}")).collect();
-        let mut out = String::from("<{ map = ");
-        if m.syms > 0 {
-            out.push_str(&format!("[{}]", sn.join(", ")));
-        }
-        let dims: Vec<String> = if self.dim_slices.is_empty() { dn.clone() } else { dn.iter().zip(&self.dim_slices).map(|(d, s)| format!("{d} : {}", Printer::attr_text(ctx, s.attr(ctx)))).collect() };
-        out.push_str(&format!("({}) -> (", dims.join(", ")));
-        let lvls: Vec<String> = m.results.iter().zip(&self.lvl_types).map(|(e, t)| format!("{} : {}", e.show_with(&dn, &sn), t.show())).collect();
-        out.push_str(&lvls.join(", "));
-        out.push(')');
-        if self.pos_width != 0 {
-            out.push_str(&format!(", posWidth = {}", self.pos_width));
-        }
-        if self.crd_width != 0 {
-            out.push_str(&format!(", crdWidth = {}", self.crd_width));
-        }
-        if let Some(v) = self.explicit_val {
-            out.push_str(&format!(", explicitVal = {}", Printer::attr_text(ctx, v)));
-        }
-        if let Some(v) = self.implicit_val {
-            out.push_str(&format!(", implicitVal = {}", Printer::attr_text(ctx, v)));
-        }
-        out.push_str(" }>");
-        out
     }
 
     /// 位置数组的元素类型（`posWidth` 为 0 时是 index）
@@ -447,10 +433,13 @@ impl SparseEncoding {
 
 #[cfg(test)]
 mod tests {
-    use super::{Context, SparseEncoding};
+    use super::Context;
 
     fn norm(s: &str) -> String {
-        SparseEncoding::read(&Context::new(), s).expect("能读").show(&Context::new())
+        let mut ctx = Context::new();
+        <crate::dialects::sparse_tensor::SparseTensorDialect as crate::Dialect>::declare(&mut ctx);
+        let a = crate::Cursor::parse_attr(&ctx, &format!("#sparse_tensor.encoding{s}")).expect("能读");
+        String::from(crate::Printer::attr_text(&ctx, a).strip_prefix("#sparse_tensor.encoding").expect("编码"))
     }
 
     #[test]

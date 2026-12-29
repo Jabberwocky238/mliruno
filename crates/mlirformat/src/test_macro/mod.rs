@@ -307,6 +307,38 @@ fn op_to_operation_and_back() {
     assert!(Neg::from_op(&op, &ctx).is_none());
 }
 
+/// 指令、可选组、`oilist`、`struct(..)`：次序与缺省的写法规整，缺的、重复的、多余的报错
+#[test]
+fn type_formats() {
+    let mut ctx = Context::new();
+    <crate::dialects::xegpu::XegpuDialect as Dialect>::declare(&mut ctx);
+    <crate::dialects::llvm::LlvmDialect as Dialect>::declare(&mut ctx);
+    let show = |text: &str| crate::Cursor::parse_type(&ctx, text).map(|t| Printer::type_text(&ctx, t));
+    for (text, want) in [
+        ("!xegpu.tensor_desc<4x?xf32, #xegpu.layout<>, #xegpu.block_tdesc_attr<array_length=2>>", "!xegpu.tensor_desc<4x?xf32, #xegpu.block_tdesc_attr<array_length = 2 : i64>, #xegpu.layout<>>"),
+        ("!xegpu.tensor_desc<4xf32, #xegpu.block_tdesc_attr<boundary_check = true>>", "!xegpu.tensor_desc<4xf32>"),
+        ("!xegpu.mem_desc<4xf32,#xegpu.mem_layout<stride=[1],block=[2]>>", "!xegpu.mem_desc<4xf32, #xegpu.mem_layout<block = [2], stride = [1]>>"),
+        ("!llvm.func<!llvm.void(ptr<0>, ...)>", "!llvm.func<void (ptr, ...)>"),
+        ("!llvm.struct<\"a\",packed(i8,!llvm.struct<\"a\">)>", "!llvm.struct<\"a\", packed (i8, struct<\"a\">)>"),
+        ("!llvm.target<\"t\",void,1>", "!llvm.target<\"t\", void, 1>"),
+    ] {
+        assert_eq!(show(text).as_deref(), Ok(want), "{text}");
+        assert_eq!(show(want).as_deref(), Ok(want), "再读一遍");
+    }
+    for bad in [
+        "!xegpu.tensor_desc<4xf32, #xegpu.layout<>, #xegpu.layout<>>",
+        "!xegpu.tensor_desc<4xf32, #xegpu.layout<sg = [1]>>",
+        "!xegpu.tensor_desc<4xf32, #xegpu.layout<order = [1], order = [1]>>",
+        "!llvm.func<void (..., i32)>",
+        "!llvm.func<void>",
+        "!llvm.struct<opaque>",
+        "!llvm.target<\"t\", 1, void>",
+        "!llvm.array<x i8>",
+    ] {
+        assert!(show(bad).is_err(), "{bad}");
+    }
+}
+
 /// 与缺省值相等的不算出现
 #[test]
 fn default_values_are_not_present() {

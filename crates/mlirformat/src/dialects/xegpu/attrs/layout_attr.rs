@@ -1,16 +1,16 @@
-use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::Context;
 
-use crate::{Cursor, ParseError, mlir};
+use crate::mlir;
 
 /// 上游 `LayoutAttr` 各项的名字，按声明顺序
 const KEYS: [&str; 6] = ["sg_layout", "sg_data", "inst_data", "lane_layout", "lane_data", "order"];
 
 /// `#xegpu.layout<..>`：各项是整数数组，没写的为 `None`
-#[mlir::attr("xegpu.layout")]
+#[mlir::attr(
+    "xegpu.layout",
+    format = "`<` struct(sg_layout = ints($sg_layout), sg_data = ints($sg_data), inst_data = ints($inst_data), lane_layout = ints($lane_layout), lane_data = ints($lane_data), order = ints($order)) `>`"
+)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LayoutAttr {
     pub sg_layout: Option<Vec<i64>>,
@@ -47,23 +47,5 @@ impl LayoutAttr {
     /// 一项都没有
     pub fn is_empty(&self) -> bool {
         self.fields().iter().all(|(_, v)| v.is_none())
-    }
-
-    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
-        p.expect("<")?;
-        let mut out = Self::default();
-        p.list(">", |p| {
-            let key = p.ident()?;
-            let Some((_, slot)) = out.fields_mut().into_iter().find(|(k, _)| *k == key) else { return p.err(format!("unknown parameter `{key}`")) };
-            p.expect("=")?;
-            *slot = Some(p.opt_list("[", "]", Cursor::signed)?);
-            Ok(())
-        })?;
-        Ok(out)
-    }
-
-    fn print(&self, _: &Context, out: &mut String) {
-        let xs: Vec<String> = self.fields().into_iter().filter_map(|(k, v)| v.as_ref().map(|v| format!("{k} = {v:?}"))).collect();
-        out.push_str(&format!("<{}>", xs.join(", ")));
     }
 }

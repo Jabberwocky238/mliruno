@@ -17,6 +17,7 @@ mod cursor;
 // 方言层特批用 pub mod：路径为 mlirformat::dialects::<方言>::<Op>（SPEC 6.6）
 pub mod dialects;
 mod error;
+mod fill;
 mod imm;
 mod ir;
 mod location;

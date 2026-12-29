@@ -358,7 +358,7 @@ pub struct AddI {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "overflowFlags"]
-    #[attr(dialect = "arith.overflow", default = "<none>")]
+    #[attr(default = "none")]
     pub overflow_flags: Option<Attribute<'static>>,
     pub result: Ty,
 }
@@ -378,7 +378,7 @@ pub struct AddI {
   打印钩子是关联常量，不加宏参数。
 - **traits 是位图**（用户 2026-12-06 定）：不再对应一堆 Rust trait。trait 名是 `mlircontext::Traits` 上的字符串常量
   （`Traits::IS_TERMINATOR = "IsTerminator"`，编译期常量、不是全局变量）；`traits(IsTerminator, ..)` 生成 `Op::TRAITS`，
-  写错名字编译不过。`Context` 维护位图表：每个 trait 名一个位、每个 op 编号一张位图（`Dialects::declare_traits(&mut ctx)` 灌入），
+  写错名字编译不过。`Context` 维护位图表：每个 trait 名一个位、每个 op 编号一张位图（`Dialects::declare(&mut ctx)` 灌入），
   `ctx.has_trait(op, Traits::X)` 查表。
 - **尽量不用 `custom<..>`**（用户 2026-12-06）：能用标准元素表达的一律改写；格式语言为此提供：可有可无的结果作可选组锚点、
   空白字面量 `` ` ` ``、固定类型 `#[dtype(is = ..)]`、内建 `async($token, $deps)`（gpu 的异步前缀，空格与 mlir-opt 逐字节一致）。

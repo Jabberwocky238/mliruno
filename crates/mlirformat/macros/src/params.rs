@@ -4,10 +4,14 @@
 //! - `mlircontext::TypeTrait` / `AttrTrait`：结构体与参数互转，`X::of(句柄, ctx)`、`x.ty(ctx)` / `x.attr(ctx)`；
 //! - 关联常量 `SYNTAX`：参数与名字之后的文字互转，由 `#[mlir::dialect(.., types(..), attrs(..))]` 登记进 `Context`。
 //!
-//! `format` 与 op 的同一套写法（MLIR 的 `assemblyFormat`），可用字面量、`$x`、可选组 `(.. $x^ ..)?`，另有 `struct(params)`
-//! （各字段写成 `名字 = 值`，次序任意，`Option` 的可以不写）。写法不能用 `format` 表示的
-//! 不写它，自己实现 `fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError>` 与
-//! `fn print(&self, ctx: &Context, out: &mut String)`；没有字段的不用写。
+//! `format` 与 op 的同一套写法（MLIR 的 `assemblyFormat`），必填，没有参数的写 `""`。可用：
+//! - 字面量；`` `` `` 去掉这里的空格，`` ` ` `` 空一格；
+//! - `$x`；`qualified($x)` 是属性的完整写法 `#ns.name<..>`；
+//! - 可选组 `(.. $x^ ..)?`；
+//! - `oilist(a | b)`：几个子句，次序任意、各至多一次，按写的次序打印；
+//! - `shape($shape, $elem)` 等一条指令填几个字段的，全部列在 [`FILLS`]；
+//! - `struct(params)`：各字段写成 `名字 = 值`，次序任意，`Option` 与有缺省值的可以不写。逐项写成
+//!   `struct($x, 名字 = 指令(..), ..)` 时，这一项的值用指令读写。
 //!
 //! 字段：`Option<T>` 可以不写；`#[param(default)]` / `#[param(default = 1)]` 不写时取 `T` 的缺省值 / 这个值，等于它就不打印；`#[param(of = T)]` 是属性 `T` 的句柄（会递归的用它），写法同 `T`；`#[param(word)]` 是枚举本身而不是枚举属性，只写取值；`Vec<T>` 是逗号分隔的列表；`bool` 写
 //! `true` / `false`；字段是别的属性结构体时去掉前缀写（`tag = <id = 1>`）。属性结构体还要实现 `Default`，这样能直接作 op 的字段。
@@ -22,7 +26,7 @@ use quote::{ToTokens, format_ident, quote};
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::{Error, Fields, Ident, Item, ItemEnum, ItemStruct, LitStr, Token};
 
-use crate::op::format::{Elem, parse, space_before};
+use crate::op::format::{Elem, FILLS, close_paren, parse, pieces, space_before};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -33,8 +37,7 @@ pub enum Kind {
 
 struct Args {
     name: LitStr,
-    /// 没写的：没有字段，或自己实现 `parse` / `print`
-    format: Option<LitStr>,
+    format: LitStr,
     bits: Option<LitStr>,
     groups: bool,
 }
@@ -59,6 +62,7 @@ impl Parse for Args {
             }
             format = Some(input.parse()?);
         }
+        let Some(format) = format else { return Err(Error::new(name.span(), "要写 `format = \"..\"`，没有参数的写 `\"\"`")) };
         Ok(Self { name, format, bits, groups })
     }
 }
@@ -69,19 +73,18 @@ pub fn expand(kind: Kind, args: TokenStream, item: TokenStream) -> syn::Result<T
     let full = name.value();
     let Some((ns, mnemonic)) = full.split_once('.') else { return Err(Error::new(name.span(), "名字写成 \"方言.名字\"")) };
     match syn::parse2(item)? {
-        Item::Struct(s) if bits.is_none() => of_struct(kind, &full, ns, mnemonic, format.as_ref(), &s),
-        Item::Enum(e) if kind == Kind::Attr => of_enum(&full, ns, mnemonic, &name, format.as_ref(), bits.map(|b| (b, groups)), &e),
+        Item::Struct(s) if bits.is_none() => of_struct(kind, &full, ns, mnemonic, &format, &s),
+        Item::Enum(e) if kind == Kind::Attr => of_enum(&full, ns, mnemonic, &name, &format, bits.map(|b| (b, groups)), &e),
         other => Err(Error::new_spanned(other, if kind == Kind::Attr { "#[mlir::attr] 放在结构体或枚举上" } else { "#[mlir::ty] 放在结构体上" })),
     }
 }
 
-fn of_enum(full: &str, ns: &str, mnemonic: &str, at: &LitStr, format: Option<&LitStr>, bits: Option<(LitStr, bool)>, e: &ItemEnum) -> syn::Result<TokenStream> {
+fn of_enum(full: &str, ns: &str, mnemonic: &str, at: &LitStr, format: &LitStr, bits: Option<(LitStr, bool)>, e: &ItemEnum) -> syn::Result<TokenStream> {
     let root = &crate::root::root();
     let ident = &e.ident;
     let bad = || Error::new(at.span(), "枚举的 format 只能是 \"$value\" 或 \"`<` $value `>`\"");
-    let Some(f) = format else { return Err(bad()) };
     let value = || Elem::Var("value".into());
-    let elems = parse(&f.value()).map_err(|m| Error::new(f.span(), m))?;
+    let elems = parse(&format.value()).map_err(|m| Error::new(format.span(), m))?;
     let angle = if elems == [value()] {
         false
     } else if elems == [Elem::Lit("<".into()), value(), Elem::Lit(">".into())] {
@@ -209,7 +212,7 @@ struct Param {
     word: bool,
 }
 
-fn of_struct(kind: Kind, full: &str, ns: &str, mnemonic: &str, format: Option<&LitStr>, s: &ItemStruct) -> syn::Result<TokenStream> {
+fn of_struct(kind: Kind, full: &str, ns: &str, mnemonic: &str, format: &LitStr, s: &ItemStruct) -> syn::Result<TokenStream> {
     let root = &crate::root::root();
     if !s.generics.params.is_empty() {
         return Err(Error::new_spanned(&s.generics, "不带泛型参数"));
@@ -270,12 +273,8 @@ fn of_struct(kind: Kind, full: &str, ns: &str, mnemonic: &str, format: Option<&L
             let one = quote!(<#ty as #root::PropValue>::to_attr(&self.#id, ctx, &#slot));
             if p.optional { quote!(if self.#id.is_some() { #one } else { ::core::option::Option::None }) } else { one }
         }).collect();
-    let make = if matches!(s.fields, Fields::Unit) { quote!(Self) } else { quote!(Self { #(#ids: #loads),* }) };
-    let (read, write) = match format {
-        None if ps.is_empty() => (quote!({ let _ = p; ::core::result::Result::Ok(Self) }), quote!(let _ = (ctx, out);)),
-        None => (quote!(Self::parse(p)), quote!(self.print(ctx, out);)),
-        Some(f) => text(root, f, &ps)?,
-    };
+    let make = quote!(Self { #(#ids: #loads),* });
+    let (read, write) = text(root, format, &ps)?;
     let (trait_, data, from, to) = match kind {
         Kind::Type => (quote!(TypeTrait), quote!(TypeData), quote!(from_type), quote!(to_type)),
         Kind::Attr => (quote!(AttrTrait), quote!(AttrData), quote!(from_attr), quote!(to_attr)),
@@ -421,15 +420,17 @@ fn text(root: &TokenStream, f: &LitStr, ps: &[Param]) -> syn::Result<(TokenStrea
     let mut last = Last::Word;
     let mut rest = &src[..];
     let mut seen = Vec::new();
-    while let Some(at) = rest.find("struct(params)") {
+    while let Some(at) = rest.find("struct(") {
         let head = parse(&rest[..at]).map_err(&err)?;
         g.elems(&head, &mut last, &mut seen, &mut read, &mut write)?;
-        let (r, w) = g.named();
-        seen.extend(ps.iter().map(|p| p.name.clone()));
+        let tail = &rest[at + "struct(".len()..];
+        let end = close_paren(tail).ok_or_else(|| err("`struct(` 没有 `)`".into()))?;
+        let entries = if tail[..end].trim() == "params" { ps.iter().map(|p| (p.name.clone(), Elem::Var(p.name.clone()))).collect() } else { entries(&tail[..end]).map_err(&err)? };
+        let (r, w) = g.named(&entries, &mut seen)?;
         read.extend(r);
         write.extend(w);
         last = Last::Word;
-        rest = &rest[at + "struct(params)".len()..];
+        rest = &tail[end + 1..];
     }
     g.elems(&parse(rest).map_err(&err)?, &mut last, &mut seen, &mut read, &mut write)?;
     if let Some(p) = ps.iter().find(|p| !seen.contains(&p.name)) {
@@ -438,8 +439,8 @@ fn text(root: &TokenStream, f: &LitStr, ps: &[Param]) -> syn::Result<(TokenStrea
     let (vars, tys): (Vec<_>, Vec<_>) = ps.iter().map(|p| (var(p), &p.ty)).unzip();
     let ids = ps.iter().map(|p| &p.ident);
     let done = ps.iter().map(|p| {
-        let (v, name) = (var(p), &p.name);
-        if let Some(d) = &p.default { quote!(#v.unwrap_or_else(|| #d)) } else if p.optional { quote!(#v.unwrap_or_default()) } else { quote!(match #v { ::core::option::Option::Some(v) => v, ::core::option::Option::None => return p.err(::std::concat!("missing parameter `", #name, "`")) }) }
+        let v = var(p);
+        missing(p, quote!(#v))
     });
     let read = quote! {{
         #(let mut #vars: ::core::option::Option<#tys> = ::core::option::Option::None;)*
@@ -447,6 +448,35 @@ fn text(root: &TokenStream, f: &LitStr, ps: &[Param]) -> syn::Result<(TokenStrea
         ::core::result::Result::Ok(Self { #(#ids: #done),* })
     }};
     Ok((read, write))
+}
+
+/// 没读到的字段：取缺省值，没有就报错
+fn missing(p: &Param, v: TokenStream) -> TokenStream {
+    let name = &p.name;
+    if let Some(d) = &p.default {
+        quote!(#v.unwrap_or_else(|| #d))
+    } else if p.optional {
+        quote!(#v.unwrap_or_default())
+    } else {
+        quote!(match #v { ::core::option::Option::Some(v) => v, ::core::option::Option::None => return p.err(::std::concat!("missing parameter `", #name, "`")) })
+    }
+}
+
+/// `struct(..)` 里逐项写的：`$x`、`名字 = 指令(..)`
+fn entries(src: &str) -> Result<Vec<(String, Elem)>, String> {
+    let one = |piece: &str| {
+        let (key, value) = match piece.split_once('=') {
+            Some((k, v)) => (Some(k.trim()), v),
+            None => (None, piece),
+        };
+        let elems = parse(value)?;
+        match (&elems[..], key) {
+            ([Elem::Var(n)], None) => Ok((n.clone(), Elem::Var(n.clone()))),
+            ([f @ Elem::Fill(..)], Some(k)) => Ok((k.to_owned(), f.clone())),
+            _ => Err(format!("struct(..) 的一项写成 `$x` 或 `名字 = 指令(..)`，不是 `{}`", piece.trim())),
+        }
+    };
+    pieces(src).into_iter().map(one).collect()
 }
 
 fn var(p: &Param) -> Ident {
@@ -520,10 +550,88 @@ impl Gen<'_> {
         quote!(<#ty as #root::PropValue>::present(&self.#id, ctx, &#slot))
     }
 
+    /// 一条填几个字段的指令：读、写（给出文字）
+    fn fill(&self, name: &str, args: &[(String, bool)]) -> syn::Result<(TokenStream, TokenStream)> {
+        let (root, f) = (self.root, format_ident!("{name}"));
+        let ps = args.iter().map(|(n, by_ref)| Ok((self.param(n)?, *by_ref))).collect::<syn::Result<Vec<_>>>()?;
+        let refs = ps.iter().filter(|p| p.1).map(|(p, _)| {
+            let v = var(p);
+            let missing = missing(p, quote!(#v.clone()));
+            quote!(&#missing)
+        });
+        let vars: Vec<_> = ps.iter().filter(|p| !p.1).map(|(p, _)| var(p)).collect();
+        let vals: Vec<_> = (0..vars.len()).map(|i| format_ident!("__v{i}")).collect();
+        let read = quote! {{
+            #[allow(unused_parens)]
+            let (#(#vals),*) = #root::Cursor::#f(p, #(#refs),*)?;
+            #(#vars = ::core::option::Option::Some(#vals);)*
+        }};
+        let ids = ps.iter().map(|(p, _)| &p.ident);
+        Ok((read, quote!(#root::Printer::#f(ctx, #(&self.#ids),*))))
+    }
+
+    /// 一个元素开头像不像它；看不出的为 `None`
+    fn ahead(&self, e: &Elem) -> syn::Result<Option<TokenStream>> {
+        let root = self.root;
+        Ok(match e {
+            Elem::Var(n) | Elem::QVar(n) => {
+                let p = self.param(n)?;
+                let (ty, slot) = (&p.ty, slot(root, p));
+                Some(if p.word { quote!(#root::Cursor::word_ahead::<#ty>(p)) } else { quote!(<#ty as #root::PropValue>::ahead(p, &#slot)) })
+            }
+            Elem::Fill(n, _) => FILLS.iter().find(|f| f.0 == n).and_then(|f| f.1).map(|l| quote!(p.at_lit(#l))),
+            _ => None,
+        })
+    }
+
+    /// 可选组有没有：开头的字面量都对得上；开头是字段，或字面量之后是指令时，再看它像不像
+    fn group_ahead(&self, elems: &[Elem]) -> syn::Result<TokenStream> {
+        let mut it = elems.iter().filter(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty())).peekable();
+        let mut lits = Vec::new();
+        while let Some(Elem::Lit(l)) = it.next_if(|e| matches!(e, Elem::Lit(_))) {
+            lits.push(l);
+        }
+        let next = match it.next() {
+            Some(e) if lits.is_empty() || matches!(e, Elem::Fill(..)) => self.ahead(e)?,
+            _ => None,
+        };
+        if lits.is_empty() && next.is_none() {
+            return Err((self.err)("可选组的开头看不出有没有".into()));
+        }
+        let next = next.unwrap_or_else(|| quote!(true));
+        Ok(quote!({
+            let __at = p.pos();
+            let __hit = #(p.expect_lit(#lits).is_ok() &&)* #next;
+            p.seek(__at);
+            __hit
+        }))
+    }
+
+    /// 一个可选组：有没有的判断、读，要不要写、写
+    fn group(&self, anchor: &String, elems: &[Elem], last: Last, seen: &mut Vec<String>) -> syn::Result<(TokenStream, TokenStream, TokenStream, TokenStream)> {
+        let (mut r, mut w, mut inner) = (TokenStream::new(), TokenStream::new(), last);
+        self.elems(elems, &mut inner, seen, &mut r, &mut w)?;
+        // 锚点在指令里：填的字段有一个要写就写
+        let by = elems.iter().find_map(|e| match e {
+            Elem::Fill(_, args) if args.iter().any(|a| a.0 == *anchor) => Some(args.iter().filter(|a| !a.1).map(|a| a.0.clone()).collect()),
+            _ => None,
+        });
+        let by: Vec<String> = by.unwrap_or_else(|| vec![anchor.clone()]);
+        let present = by.iter().map(|n| Ok(self.present(self.param(n)?))).collect::<syn::Result<Vec<_>>>()?;
+        Ok((self.group_ahead(elems)?, r, quote!(#(#present)||*), w))
+    }
+
     /// `last`：前一个写的是什么，决定空不空格
     fn elems(&self, elems: &[Elem], last: &mut Last, seen: &mut Vec<String>, read: &mut TokenStream, write: &mut TokenStream) -> syn::Result<()> {
         for e in elems {
             match e {
+                // 只管空格
+                Elem::Lit(l) if l.trim().is_empty() => {
+                    if !l.is_empty() {
+                        write.extend(quote!(out.push(' ');));
+                    }
+                    *last = Last::Open;
+                }
                 Elem::Lit(l) => {
                     read.extend(quote!(p.expect_lit(#l)?;));
                     // 开头的 `<` 紧接名字
@@ -543,23 +651,41 @@ impl Gen<'_> {
                     write.extend(quote!(#root::Printer::write_param(out, &#show, #lead);));
                     *last = Last::Word;
                 }
+                Elem::QVar(n) => {
+                    let p = self.param(n)?;
+                    seen.push(n.clone());
+                    read.extend(self.read(p));
+                    let (id, root, lead) = (&p.ident, self.root, *last != Last::Open);
+                    let slot = slot(root, p);
+                    write.extend(quote!(if let ::core::option::Option::Some(a) = #root::PropValue::to_attr(&self.#id, ctx, &#slot) {
+                        #root::Printer::write_param(out, &#root::Printer::attr_text(ctx, a), #lead);
+                    }));
+                    *last = Last::Word;
+                }
+                Elem::Fill(n, args) => {
+                    let (r, show) = self.fill(n, args)?;
+                    seen.extend(args.iter().filter(|a| !a.1).map(|a| a.0.clone()));
+                    read.extend(r);
+                    let (root, lead) = (self.root, *last != Last::Open);
+                    write.extend(quote!(#root::Printer::write_param(out, &#show, #lead);));
+                    *last = Last::Word;
+                }
                 Elem::Group { anchor, elems } => {
-                    let (mut r, mut w) = (TokenStream::new(), TokenStream::new());
-                    let mut inner = *last;
-                    self.elems(elems, &mut inner, seen, &mut r, &mut w)?;
-                    let ahead = match elems.first() {
-                        Some(Elem::Lit(l)) => quote!(p.at_lit(#l)),
-                        Some(Elem::Var(n)) => {
-                            let p = self.param(n)?;
-                            let (root, ty, slot) = (self.root, &p.ty, slot(self.root, p));
-                            quote!(<#ty as #root::PropValue>::ahead(p, &#slot))
-                        }
-                        _ => return Err((self.err)("可选组以字面量或 `$x` 开头".into())),
-                    };
-                    let present = self.present(self.param(anchor)?);
+                    let (ahead, r, present, w) = self.group(anchor, elems, *last, seen)?;
                     read.extend(quote!(if #ahead { #r }));
                     write.extend(quote!(if #present { #w }));
                     // 组里最后是什么不影响组外：不写组时前面的状态照旧
+                }
+                Elem::OiList(clauses) => {
+                    let mut arms = Vec::new();
+                    for c in clauses {
+                        let Elem::Group { anchor, elems } = c else { continue };
+                        let (ahead, r, present, w) = self.group(anchor, elems, *last, seen)?;
+                        let v = var(self.param(anchor)?);
+                        arms.push(quote!(if #v.is_none() && #ahead { #r continue; }));
+                        write.extend(quote!(if #present { #w }));
+                    }
+                    read.extend(quote!(loop { #(#arms)* break; }));
                 }
                 other => return Err((self.err)(format!("类型、属性的 format 里不能用 {other:?}"))),
             }
@@ -567,22 +693,42 @@ impl Gen<'_> {
         Ok(())
     }
 
-    /// `struct(params)`
-    fn named(&self) -> (TokenStream, TokenStream) {
-        let names: Vec<_> = self.ps.iter().map(|p| &p.name).collect();
-        let vars = self.ps.iter().map(var);
-        let reads = self.ps.iter().map(|p| self.read(p));
+    /// `struct(..)` 的各项：名字与值
+    fn named(&self, entries: &[(String, Elem)], seen: &mut Vec<String>) -> syn::Result<(TokenStream, TokenStream)> {
+        let (mut reads, mut shows) = (Vec::new(), Vec::new());
+        for (name, e) in entries {
+            let (args, read, show) = match e {
+                Elem::Fill(f, args) => {
+                    let (r, w) = self.fill(f, args)?;
+                    (args.iter().filter(|a| !a.1).map(|a| a.0.clone()).collect(), r, w)
+                }
+                _ => {
+                    let p = self.param(name)?;
+                    (vec![name.clone()], self.read(p), self.show(p))
+                }
+            };
+            let first = self.param(&args[0])?;
+            let v = var(first);
+            reads.push(quote! {
+                #name => {
+                    if #v.is_some() {
+                        return p.err(::std::format!("duplicate parameter `{__key}`"));
+                    }
+                    p.expect("=")?;
+                    #read
+                }
+            });
+            let (present, key) = (self.present(first), format!("{name} = "));
+            let one = quote!(out.push_str(__sep); __sep = ", "; out.push_str(#key); out.push_str(&#show););
+            shows.push(if first.optional || first.default.is_some() { quote!(if #present { #one }) } else { one });
+            seen.extend(args);
+        }
         let read = quote! {
-            loop {
+            // 一项都不写也行：缺了必需的，后面会报
+            while p.at_ident() {
                 let __key = p.ident()?;
                 match __key {
-                    #(#names => {
-                        if #vars.is_some() {
-                            return p.err(::std::format!("duplicate parameter `{__key}`"));
-                        }
-                        p.expect("=")?;
-                        #reads
-                    })*
+                    #(#reads)*
                     _ => return p.err(::std::format!("unknown parameter `{__key}`")),
                 }
                 if !p.eat(",") {
@@ -590,11 +736,6 @@ impl Gen<'_> {
                 }
             }
         };
-        let shows = self.ps.iter().map(|p| {
-            let (present, show, key) = (self.present(p), self.show(p), format!("{} = ", p.name));
-            let one = quote!(out.push_str(__sep); __sep = ", "; out.push_str(#key); out.push_str(&#show););
-            if p.optional || p.default.is_some() { quote!(if #present { #one }) } else { one }
-        });
-        (read, quote!({ let mut __sep = ""; #(#shows)* let _ = __sep; }))
+        Ok((read, quote!({ let mut __sep = ""; #(#shows)* let _ = __sep; })))
     }
 }

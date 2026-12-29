@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Fork, Def, Dim, FloatKind, IdMap, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Syntax, Traits, Ty, TypeData, ValueId, TypeTrait};
 use smallvec::SmallVec;
-use crate::{AffineMap, AffineSet, ApFloat, Const, Dialects, Location, ParseError, Printer, Scalar, StridedLayout, Shaped};
+use crate::{AffineMap, AffineSet, ApFloat, Const, Dialects, Location, ParseError, Printer, Scalar, StridedLayout};
 
 type R<T> = Result<T, ParseError>;
 
@@ -719,13 +719,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         Ok(self.ctx.ty(TypeData::Shaped { kind, shape, elem, extras: extras.into() }))
     }
 
-    /// `4x?xf32`：各维（动态的为 [`Shaped::DYNAMIC`]）与元素类型
-    pub(crate) fn shape_and_elem(&mut self) -> R<(Vec<i64>, Ty)> {
-        let shape = self.dims()?.iter().map(Shaped::dim_len).collect();
-        Ok((shape, self.ty()?))
-    }
-
-    fn dims(&mut self) -> R<Vec<Dim>> {
+    pub(crate) fn dims(&mut self) -> R<Vec<Dim>> {
         let mut dims = Vec::new();
         loop {
             self.ws();
@@ -1349,6 +1343,12 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let hit = if s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') { self.eat_kw(s) } else { self.eat(s) };
         self.pos = at;
         hit
+    }
+
+    /// 接下来是标识符
+    pub fn at_ident(&mut self) -> bool {
+        self.ws();
+        self.peek().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
     }
 
     /// 读字面量 `s`：关键字按整词匹配

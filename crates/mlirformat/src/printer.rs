@@ -14,7 +14,7 @@ use core::fmt::Write;
 use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{Attr, BlockId, Context, Def, Id, IdMap, IdSet, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId, TypeTrait};
 use smallvec::SmallVec;
-use crate::{Dialects, Location, Shaped};
+use crate::{Dialects, Location};
 
 impl Dialects {
     /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。其余选项见 [`print_with`](Self::print_with)
@@ -949,12 +949,6 @@ impl<'p> Printer<'p> {
         }
     }
 
-    /// `4x?xf32`，[`Cursor::shape_and_elem`] 的逆
-    pub(crate) fn shape_and_elem(ctx: &Context, shape: &[i64], elem: Ty) -> String {
-        let mut out: String = shape.iter().map(|&d| if d == Shaped::DYNAMIC { String::from("?x") } else { format!("{d}x") }).collect();
-        out.push_str(&Printer::type_text(ctx, elem));
-        out
-    }
 
     fn pad(&self, out: &mut String, indent: usize) {
         const SPACES: &str = "                                                                ";

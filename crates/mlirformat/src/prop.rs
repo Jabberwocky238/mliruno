@@ -424,7 +424,8 @@ impl Cursor<'_, '_> {
         E::from_word(w).map_or_else(|| p.err(format!("`{w}` is not a case")), Ok)
     }
 
-    fn word_ahead<E: Cases>(p: &mut Cursor<'_, '_>) -> bool {
+    /// 接下来是枚举 `E` 的一个取值
+    pub fn word_ahead<E: Cases>(p: &mut Cursor<'_, '_>) -> bool {
         let at = p.pos();
         p.ws();
         let hit = if p.peek() == Some(b'"') { p.string().is_ok_and(|w| E::from_word(&w).is_some()) } else { p.ident().is_ok_and(|w| E::from_word(w).is_some()) };
@@ -577,7 +578,7 @@ impl Printer<'_> {
 
     /// 写一个参数；`lead` 时前面空一格，自己以 `<` 开头的不空
     pub fn write_param(out: &mut String, text: &str, lead: bool) {
-        if lead && !text.starts_with('<') {
+        if lead && !text.is_empty() && !text.starts_with('<') {
             out.push(' ');
         }
         out.push_str(text);

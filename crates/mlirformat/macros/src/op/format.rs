@@ -43,7 +43,41 @@ pub enum Elem {
     /// `async($token, $deps)`：gpu 的异步前缀 `async [%d0, ..]`（令牌结果存在时写 `async`，有依赖时写 `[..]`），
     /// 空格与 mlir-opt 一致（两者都没有时什么都不写，前面的空格照样补）
     Async(String, String),
+    /// `shape($shape, $elem)` 这类：一条指令读写几个字段（[`FILLS`]），只用于类型、属性。读是 `Cursor` 上的同名函数，依次给出各字段；
+    /// 写是 `Printer` 上的同名函数。第二项为真的写成 `ref($x)`：前面已经读到的字段，只供参考
+    Fill(String, Vec<(String, bool)>),
 }
+
+/// 填几个字段的指令；第二项是它开头的文字，可选组据此判断有没有
+pub const FILLS: [(&str, Option<&str>); 25] = [
+    // 各方言共用
+    ("shape", None),
+    ("ints", Some("[")),
+    ("dyn_int", None),
+    ("typed_int", None),
+    ("sized_int", None),
+    ("range", Some("<")),
+    ("float", None),
+    ("floats", None),
+    ("float_type", None),
+    ("untyped", None),
+    ("sparse_map", None),
+    ("string_attr", Some("\"")),
+    ("dict_attr", None),
+    // 方言自己的
+    ("block_tdesc", Some("#xegpu.block_tdesc_attr")),
+    ("di_ops", Some("[")),
+    ("dl_entries", None),
+    ("levels", None),
+    ("llvm_args", Some("(")),
+    ("llvm_body", None),
+    ("llvm_params", Some(",")),
+    ("llvm_result", None),
+    ("llvm_type", None),
+    ("quant_blocks", Some("{")),
+    ("quant_params", None),
+    ("quant_storage", None),
+];
 
 /// 解析整个格式字符串
 pub fn parse(src: &str) -> Result<Vec<Elem>, String> {
@@ -124,6 +158,21 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
                 // `index_list(..)^`：可选组的锚点是静态数组（`anchor` 取最后一个 `$`）
                 let tail = close(tail, ')')?;
                 (Elem::IndexList(d, st, paren), tail.trim_start().strip_prefix('^').unwrap_or(tail))
+            }
+            _ if let Some((name, tail)) = FILLS.iter().find_map(|(n, _)| Some((*n, rest.strip_prefix(n)?.strip_prefix('(')?))) => {
+                let end = close_paren(tail).ok_or_else(|| format!("format: `{name}(` without `)`"))?;
+                let mut args = Vec::new();
+                for piece in pieces(&tail[..end]) {
+                    let piece = piece.trim();
+                    let inner = piece.strip_prefix("ref(").and_then(|p| p.strip_suffix(')'));
+                    let (n, left) = var(inner.unwrap_or(piece))?;
+                    if !left.trim().is_empty() {
+                        return Err(format!("format: `{name}`: `{piece}` is not `$x` or `ref($x)`"));
+                    }
+                    args.push((n, inner.is_some()));
+                }
+                let tail = &tail[end + 1..];
+                (Elem::Fill(name.to_string(), args), tail.strip_prefix('^').unwrap_or(tail))
             }
             _ if rest.starts_with("async(") => {
                 let (tok, tail) = var(&rest["async(".len()..])?;
@@ -235,7 +284,7 @@ fn custom(after: &str) -> Result<(Elem, &str), String> {
 }
 
 /// 同层的第一个 `)`
-fn close_paren(s: &str) -> Option<usize> {
+pub fn close_paren(s: &str) -> Option<usize> {
     let (mut depth, mut lit) = (0i32, false);
     for (i, c) in s.char_indices() {
         match c {
@@ -251,7 +300,7 @@ fn close_paren(s: &str) -> Option<usize> {
 }
 
 /// 按同层逗号切开 `custom<..>(..)` 的参数
-fn pieces(s: &str) -> Vec<&str> {
+pub fn pieces(s: &str) -> Vec<&str> {
     let (mut depth, mut lit, mut quoted, mut from) = (0i32, false, false, 0);
     let mut out = Vec::new();
     for (i, c) in s.char_indices() {
@@ -306,6 +355,7 @@ fn collect(elems: &[Elem], out: &mut Vec<String>) {
         match e {
             Elem::Var(n) | Elem::QVar(n) => out.push(n.clone()),
             Elem::Operands(ns) | Elem::Regions(ns) => out.extend(ns.iter().cloned()),
+            Elem::Fill(_, args) => out.extend(args.iter().filter(|a| !a.1).map(|a| a.0.clone())),
             Elem::Async(a, b) | Elem::IndexList(a, b, _) => out.extend([a.clone(), b.clone()]),
             Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
             Elem::Either { then, other, .. } => {
@@ -695,6 +745,7 @@ impl Gen<'_> {
                     #set
                 }
             }
+            Elem::Fill(n, _) => return Err((self.err)(format!("`{n}(..)` 只用于类型、属性"))),
             Elem::Async(tok, deps) => {
                 let set = self.parse_var(self.field(tok)?, None)?;
                 let d = &self.field(deps)?.ident;
@@ -1444,6 +1495,7 @@ impl Gen<'_> {
                     }
                 }
             }
+            Elem::Fill(n, _) => return Err((self.err)(format!("`{n}(..)` 只用于类型、属性"))),
             Elem::Async(tok, deps) => {
                 let lead = Self::lead(st);
                 let has = self.present(self.field(tok)?)?;
@@ -1581,6 +1633,19 @@ mod tests {
 
     fn var(s: &str) -> Elem {
         Elem::Var(s.into())
+    }
+
+    #[test]
+    fn fill_directives() {
+        let fill = |n: &str, a: &[(&str, bool)]| Elem::Fill(n.into(), a.iter().map(|x| (x.0.into(), x.1)).collect());
+        assert_eq!(parse("shape($s, $e)").unwrap(), vec![fill("shape", &[("s", false), ("e", false)])]);
+        assert_eq!(parse("sized_int($lo, ref($ty))").unwrap(), vec![fill("sized_int", &[("lo", false), ("ty", true)])]);
+        // `ref` 的不算填了
+        assert_eq!(names(&parse("sized_int($lo, ref($ty))").unwrap()), ["lo"]);
+        // 反例：没列出的指令、缺括号、参数不是字段、op 里用
+        for bad in ["shapes($s, $e)", "shape($s, $e", "shape(s, e)", "shape($s + $e)", "shape"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

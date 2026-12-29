@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attr, Context};
+use mlircontext::Context;
 
 use crate::{Cursor, ParseError, Printer};
 
@@ -15,22 +15,16 @@ pub use iter_space_type::IterSpaceType;
 pub use iterator_type::IteratorType;
 pub use storage_specifier_type::StorageSpecifierType;
 
-/// `<#编码, lvls = 层>`；只有一层时只写它
-fn parse_levels(p: &mut Cursor<'_, '_>) -> Result<(Attr, u64, u64), ParseError> {
-    p.expect("<")?;
-    let encoding = p.attr()?;
-    p.expect(",")?;
-    if !p.eat_kw("lvls") {
-        return p.err("expected `lvls`");
+/// 指令 `levels`：层 `lo to hi`（不含 `hi`）；只有一层时只写它
+impl Cursor<'_, '_> {
+    pub(crate) fn levels(&mut self) -> Result<(u64, u64), ParseError> {
+        let lo = self.number()?;
+        Ok((lo, if self.eat_kw("to") { self.number()? } else { lo + 1 }))
     }
-    p.expect("=")?;
-    let lo = p.number()?;
-    let hi = if p.eat_kw("to") { p.number()? } else { lo + 1 };
-    p.expect(">")?;
-    Ok((encoding, lo, hi))
 }
 
-fn print_levels(ctx: &Context, encoding: Attr, lo: u64, hi: u64, out: &mut String) {
-    let levels = if lo + 1 == hi { format!("{lo}") } else { format!("{lo} to {hi}") };
-    out.push_str(&format!("<{}, lvls = {levels}>", Printer::attr_text(ctx, encoding)));
+impl Printer<'_> {
+    pub(crate) fn levels(_: &Context, lo: &u64, hi: &u64) -> String {
+        if lo + 1 == *hi { format!("{lo}") } else { format!("{lo} to {hi}") }
+    }
 }
