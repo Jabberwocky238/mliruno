@@ -83,6 +83,11 @@ impl AsRef<ControlFlowGraph> for StaticSingleAssignment<'_> {
 impl<'c> StaticSingleAssignment<'c> {
     /// 走一遍图，建起各值的定义与使用；使用按 op 的 id 排。借出去的 op 不看
     pub fn new(cfg: &'c mut ControlFlowGraph) -> Self {
+        let values = Self::build(cfg);
+        Self { cfg, values }
+    }
+
+    fn build(cfg: &ControlFlowGraph) -> Slab<ValueId, ValueData> {
         let mut defs: Vec<(ValueId, Def)> = Vec::new();
         for o in cfg.all_ops() {
             defs.extend((0..).zip(cfg.op(o).results()).map(|(i, &v)| (v, Def::Result(o, i))));
@@ -99,7 +104,22 @@ impl<'c> StaticSingleAssignment<'c> {
                 values.at_mut(v).uses.push(Use { op, index });
             }
         }
-        Self { cfg, values }
+        values
+    }
+
+    /// 把图交给 `f` 随意改（如 [`lend_many`](ControlFlowGraph::lend_many) 再 [`unlend`](ControlFlowGraph::unlend)），
+    /// 之后重新建表，结果同 [`new`](Self::new)：使用按 op 的 id 排，占位值不留类型，没人用的占位值不在了。
+    /// 每次都走一遍整张图，零星的改动用 [`op_mut`](Self::op_mut) 等
+    ///
+    /// # Panics
+    ///
+    /// 只在 `f` panic 时。这时图停在 `f` 改到的地方，表是空的，查任何值都会 panic，不会给出过期的内容；
+    /// 接住 panic 后要接着用，先 `with_cfg(|_| ())` 重建
+    pub fn with_cfg<R>(&mut self, f: impl FnOnce(&mut ControlFlowGraph) -> R) -> R {
+        self.values = Slab::new();
+        let r = f(self.cfg);
+        self.values = Self::build(self.cfg);
+        r
     }
 
     /// 它引用的控制流图，只读
@@ -1069,6 +1089,50 @@ mod tests {
     }
 
     /// 直接改图而留下悬空的 operand：建表时查得出来
+    #[test]
+    fn with_cfg_rebuilds() {
+        let (mut cfg, (func, b, s, _)) = setup();
+        let mut ssa = Ssa::new(&mut cfg);
+        let v = ssa.op(s).results()[0];
+        let before = ssa.value(v).uses().len();
+        // 借出去改，多一处使用
+        let user = ssa.with_cfg(|cfg| {
+            let mut kid = cfg.lend(func).unwrap();
+            let user = kid.create(Operation::default().with_operand(v));
+            kid.op_mut(user).insert(At::Start(b));
+            cfg.unlend(kid).unwrap();
+            user
+        });
+        assert_eq!(ssa.value(v).uses().len(), before + 1);
+        assert!(ssa.value(v).uses().contains(&Use { op: user, index: 0 }));
+        check(&ssa);
+        // 表接着能边改边维护
+        ssa.op_mut(user).erase();
+        assert_eq!(ssa.value(v).uses().len(), before);
+        check(&ssa);
+    }
+
+    #[test]
+    fn with_cfg_panicking() {
+        let (mut cfg, (func, _, s, _)) = setup();
+        let mut ssa = Ssa::new(&mut cfg);
+        let v = ssa.op(s).results()[0];
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            ssa.with_cfg(|cfg| {
+                let _kid = cfg.lend(func).unwrap();
+                panic!("借出后没归还");
+            })
+        }));
+        assert!(r.is_err());
+        // 不给过期的内容
+        assert!(!ssa.value(v).exists() && ssa.all_values().next().is_none());
+        assert!(catch_unwind(AssertUnwindSafe(|| ssa.value(v).uses().len())).is_err());
+        // 重建后与图一致：func 借丢了，里面的值也不在
+        ssa.with_cfg(|_| ());
+        assert!(ssa.cfg().op(func).is_lent() && !ssa.value(v).exists());
+        check(&ssa);
+    }
+
     #[test]
     fn dangling_operands_show() {
         let (mut cfg, (_, _, s, t)) = setup();
