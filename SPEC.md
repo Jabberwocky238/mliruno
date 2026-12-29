@@ -302,7 +302,7 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 ### 6.6 方言的代码组织
 
 - 所有方言（包括 aarch64 等目标方言）都放在 **mlirformat**。
-- **一个方言一个文件夹**，**一个 op 一个文件**。
+- **一个方言一个文件夹**，**一个 op 一个文件**；类型、属性同 op：`#[mlir::op]`、`#[mlir::ty]`、`#[mlir::attr]` 合起来每个文件只能出现一个，由 `scripts/quality/one_macro_per_file.js` 检查。
 - **上游 MLIR 方言**（builtin、func、arith、linalg、gpu 等，自旧 mliruno 搬入）用 `#[mlir::op]` / `#[mlir::dialect]` 宏定义：
   按格式字符串生成解析 / 打印逻辑的 op 宏是本库的核心；每个 op 仍一个文件，宏调用逐个手写（不套 `macro_rules!`）。
 - aarch64、riscv 的机器指令 op 每个文件手写一个 `#[mlir::op]`：IR 文字由 `format` 生成；汇编、机器码能写成 `asmfmt` / `mcfmt` 的也生成，其余（别名、RVC 压缩、符号偏移等）按 trait 手写。x86 的机器指令同样每个文件一个 `#[mlir::op]`，`asmfmt` / `mcfmt` 用 Intel SDM 的写法、操作数位置上写字段名（宏的 `varlen.rs`），按类分目录（simd / apx / scalar / system / x87）；带块后继的跳转与调用、
