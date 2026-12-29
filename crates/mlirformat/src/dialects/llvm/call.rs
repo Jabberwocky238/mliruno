@@ -83,7 +83,7 @@ impl<'a> IRParse<'a> for CallOp {
         p.expect("(")?;
         let args = p.values(ssa)?;
         p.expect(")")?;
-        let var_callee_type = parse_vararg(p)?;
+        let var_callee_type = parse_vararg(ssa.interners(), p)?;
         let bundles = parse_bundles(p, ssa)?;
         let dict = p.opt_dict()?;
         let (result, arg_attrs, res_attrs) = parse_call_sig(p, ssa, fnptr, &args)?;
@@ -101,7 +101,7 @@ impl<'a> IRParse<'a> for CallOp {
             result,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -123,7 +123,7 @@ impl IRPrint for CallOp {
             p.values(args),
             print_vararg(&self.var_callee_type),
             print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
-            p.attr_dict(&self.__attrs_with_props(&CALL_ELIDED), &[]),
+            p.attr_dict(&self.__attrs_with_props(ssa.interners(), &CALL_ELIDED), &[]),
             print_call_sig(ssa, fnptr, args, &self.result, &self.arg_attrs, &self.res_attrs),
         )
     }

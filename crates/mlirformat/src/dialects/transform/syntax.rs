@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Op, Operation, OperationState, Signedness, Type, ValueId};
+use mlircontext::{Attribute, Interners, NamedAttr, Op, Operation, OperationState, Signedness, Ty, Type, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
@@ -19,7 +19,7 @@ use crate::{Cursor, ParseError, Printer, SsaCfg};
 pub(super) struct Form<'a> {
     op: Operation<'a>,
     /// 结果类型：转成结构体时（[`finish`](Self::finish)）才驻留进 op
-    results: Vec<Type<'a>>,
+    results: Vec<Ty>,
     /// 可丢弃属性：同结果类型，[`finish`](Self::finish) 时才写进 op
     attrs: Vec<NamedAttr<'a>>,
     groups: Vec<u32>,
@@ -47,18 +47,18 @@ impl<'a> Form<'a> {
     }
 
     /// 按顺序给全部 operand 定类型（`functional-type(operands, ..)` 的输入一侧）
-    pub(super) fn operand_types(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, types: &[Type<'a>]) -> Result<(), ParseError> {
+    pub(super) fn operand_types(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, types: &[Ty]) -> Result<(), ParseError> {
         let vs = self.op.operands().to_vec();
         if vs.len() != types.len() {
             return p.err(format!("{} operands present, but expected {}", vs.len(), types.len()));
         }
         for (v, t) in vs.into_iter().zip(types) {
-            p.typed(ssa, v, t.clone());
+            p.typed(ssa, v, *t);
         }
         Ok(())
     }
 
-    pub(super) fn results(&mut self, types: impl IntoIterator<Item = Type<'a>>) {
+    pub(super) fn results(&mut self, types: impl IntoIterator<Item = Ty>) {
         self.results.extend(types);
     }
 
@@ -143,8 +143,8 @@ impl<'a> Form<'a> {
     pub(super) fn read_fn(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(), ParseError> {
         p.expect(":")?;
         let f = p.fn_ty()?;
-        self.operand_types(p, ssa, &f.inputs)?;
-        self.results(f.results);
+        self.operand_types(p, ssa, &f.0)?;
+        self.results(f.1);
         Ok(())
     }
 
@@ -161,7 +161,7 @@ impl<'a> Form<'a> {
     /// 转成结构体；属性不合法时报错
     pub(super) fn finish<T: Op<'a>>(mut self, ssa: &SsaCfg<'a>, p: &Cursor<'_, 'a>) -> Result<T, ParseError> {
         let itn = ssa.interners();
-        self.op.result_types_mut().extend(self.results.iter().map(|t| itn.legacy_ty(t)));
+        self.op.result_types_mut().extend(self.results.iter().copied());
         self.op.extend_attrs(itn, core::mem::take(&mut self.attrs));
         if self.segmented {
             // 分组大小直接给 op（`from_op` 按它分组，不经分段属性，也就不会混进可丢弃属性）
@@ -183,7 +183,7 @@ pub(super) fn dict(p: &Printer<'_>, itn: &mlircontext::Interners, s: &OperationS
             return false;
         }
         match defaults.iter().find(|(d, _)| *d == n) {
-            Some((_, text)) => crate::text::parse_attr(text).ok().as_ref() != a.value.as_ref(),
+            Some((_, text)) => crate::text::parse_attr(itn, text).ok().as_ref() != a.value.as_ref(),
             None => true,
         }
     });
@@ -193,7 +193,7 @@ pub(super) fn dict(p: &Printer<'_>, itn: &mlircontext::Interners, s: &OperationS
 // ---- SemiFunctionType ----
 
 /// `t` 或 `(t) -> r` / `(t) -> (r, ..)`（MLIR 的 `parseSemiFunctionType`）；`optional`：结果可以不写
-pub(super) fn read_semi<'a>(p: &mut Cursor<'_, 'a>, optional: bool) -> Result<(Type<'a>, Vec<Type<'a>>), ParseError> {
+pub(super) fn read_semi<'a>(p: &mut Cursor<'_, 'a>, optional: bool) -> Result<(Ty, Vec<Ty>), ParseError> {
     let paren = p.eat("(");
     if !optional && !paren {
         return p.err("expected `(`");
@@ -209,28 +209,23 @@ pub(super) fn read_semi<'a>(p: &mut Cursor<'_, 'a>, optional: bool) -> Result<(T
 }
 
 /// MLIR 的 `printSemiFunctionType`：没有结果时只写参数类型
-pub(super) fn show_semi(arg: &Type<'_>, results: &[Type<'_>]) -> String {
+pub(super) fn show_semi(itn: &Interners, arg: Ty, results: &[Ty]) -> String {
+    let arg = crate::Printer::type_text(itn, arg);
     match results {
-        [] => format!("{arg}"),
-        [r] => format!("({arg}) -> {r}"),
-        rs => format!("({arg}) -> ({})", mlircontext::Type::join(rs)),
+        [] => arg,
+        [r] => format!("({arg}) -> {}", crate::Printer::type_text(itn, *r)),
+        rs => format!("({arg}) -> ({})", crate::Printer::types_text(itn, rs.iter().copied())),
     }
 }
 
 /// ` : (a, ..) -> r`：全部 operand 与结果的类型（`functional-type(operands, results)`；单个非函数结果不加括号）
 pub(super) fn show_fn(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
-    let ins = types_of(ssa, &s.operands.to_vec());
-    let outs: Vec<Type<'_>> = s.results.iter().map(|&r| ssa.interners().legacy_type(r).clone()).collect();
-    let outs = match &outs[..] {
-        [t] if !matches!(t, Type::Function(_)) => format!("{t}"),
-        ts => format!("({})", mlircontext::Type::join(ts)),
-    };
-    format!(" : ({}) -> {outs}", mlircontext::Type::join(&ins))
+    format!(" : {}", crate::Printer::signature_text(ssa.interners(), &types_of(ssa, &s.operands), &s.results))
 }
 
 /// ` : t, u`：全部 operand 的类型（`type(operands)`）
 pub(super) fn show_operand_types(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
-    format!(" : {}", mlircontext::Type::join(&types_of(ssa, &s.operands.to_vec())))
+    format!(" : {}", crate::Printer::types_text(ssa.interners(), types_of(ssa, &s.operands)))
 }
 
 // ---- `$target attr-dict : custom<SemiFunctionType>(..)` ----
@@ -251,8 +246,7 @@ pub(super) fn parse_semi_op<'a, T: Op<'a>>(p: &mut Cursor<'_, 'a>, ssa: &mut Ssa
 /// 写 ` %target {attrs} : semi`；`defaults` 同 [`dict`]
 pub(super) fn print_semi_op(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, defaults: &[(&str, &str)]) -> String {
     let target = s.operands.to_vec()[0];
-    let results: Vec<Type<'_>> = s.results.iter().map(|&r| ssa.interners().legacy_type(r).clone()).collect();
-    format!(" {}{} : {}", p.value(target), dict(p, ssa.interners(), s, &[], defaults, false), show_semi(ssa.value(target).ty(), &results))
+    format!(" {}{} : {}", p.value(target), dict(p, ssa.interners(), s, &[], defaults, false), show_semi(ssa.interners(), ssa.value(target).ty_id(), &s.results))
 }
 
 // ---- 整数数组 ----
@@ -430,8 +424,8 @@ pub(super) fn show_alignments(a: &Attribute<'_>) -> String {
 }
 
 /// 一组 operand 的类型
-pub(super) fn types_of<'s>(ssa: &'s SsaCfg<'_>, vs: &[ValueId]) -> Vec<Type<'s>> {
-    vs.iter().map(|v| ssa.value(*v).ty().clone()).collect()
+pub(super) fn types_of(ssa: &SsaCfg<'_>, vs: &[ValueId]) -> Vec<Ty> {
+    vs.iter().map(|v| ssa.value(*v).ty_id()).collect()
 }
 
 /// ` kw = [..]`：属性有值时

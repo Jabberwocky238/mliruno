@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{Interners, Type, ValueId};
 
 use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
 use crate::{Cases, AsmCursor, ParseError, PrintError, SsaCfg, Constraint, VerifyMsg};
@@ -254,12 +254,12 @@ impl crate::McBits for Cond {
 }
 
 impl crate::PropValue for Cond {
-    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
-        <u8 as crate::PropValue>::from_attr(a, spec).and_then(|c| if c < 16 { Ok(Self(c)) } else { Err(()) })
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        <u8 as crate::PropValue>::from_attr(itn, a, spec).and_then(|c| if c < 16 { Ok(Self(c)) } else { Err(()) })
     }
 
-    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
-        <u8 as crate::PropValue>::to_attr(&self.0, spec)
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+        <u8 as crate::PropValue>::to_attr(&self.0, itn, spec)
     }
 
     fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
@@ -267,15 +267,15 @@ impl crate::PropValue for Cond {
         if c < 16 { Ok(Self(c)) } else { p.err("条件应在 0..16") }
     }
 
-    fn print(&self, spec: &mlircontext::Slot) -> String {
-        <u8 as crate::PropValue>::print(&self.0, spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> String {
+        <u8 as crate::PropValue>::print(&self.0, itn, spec)
     }
 
-    fn present(&self, _: &mlircontext::Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &mlircontext::Slot) -> Self {
         Self(0)
     }
 
@@ -309,7 +309,7 @@ pub(super) trait Checked {
 pub(super) struct Encodable<T>(PhantomData<T>);
 
 impl<T: Checked> Constraint<&T> for Encodable<T> {
-    fn check(op: &T) -> Result<(), VerifyMsg> {
+    fn check(_: &Interners, op: &T) -> Result<(), VerifyMsg> {
         op.checked().map_err(Into::into)
     }
 }

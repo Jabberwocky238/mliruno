@@ -138,7 +138,7 @@ macro_rules! int_value {
         }
 
         impl PropValue for $t {
-            fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
+            fn from_attr(_: &mlircontext::Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
                 match a {
                     None => Ok(0),
                     Some(a @ Attribute::Int { .. }) => {
@@ -150,7 +150,7 @@ macro_rules! int_value {
                 }
             }
 
-            fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+            fn to_attr(&self, _: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
                 // 带上类型（缺省 i64，同读入不带类型的数）：打印后再读回来是同一个属性
                 let ty = spec.int.and_then(mlircontext::Slot::int_type_of).or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
                 Some(Attribute::of_int(*self as i128, ty.unwrap_or(Type::Integer { signedness: Signedness::Signless, width: 64 })))
@@ -163,15 +163,15 @@ macro_rules! int_value {
                 <$t>::try_from(v).or_else(|_| p.err(format!("{v} 超出 {} 的范围", stringify!($t))))
             }
 
-            fn print(&self, _: &Slot) -> String {
+            fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
                 format!("{self}")
             }
 
-            fn present(&self, _: &Slot) -> bool {
+            fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
                 *self != 0
             }
 
-            fn absent(_: &Slot) -> Self {
+            fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
                 0
             }
 
@@ -232,13 +232,13 @@ impl<const N: u32> McBits for UImm<N> {
 }
 
 impl<const N: u32> PropValue for UImm<N> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        let v = <u32 as PropValue>::from_attr(a, spec)?;
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        let v = <u32 as PropValue>::from_attr(itn, a, spec)?;
         if Self::fits(i128::from(v)) { Ok(Self(v)) } else { Err(()) }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
-        self.0.to_attr(spec)
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
+        self.0.to_attr(itn, spec)
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -246,15 +246,15 @@ impl<const N: u32> PropValue for UImm<N> {
         if Self::fits(i128::from(v)) { Ok(Self(v)) } else { p.err(format!("{v} 超出 {N} 位无符号数的范围")) }
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.0.print(spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
+        self.0.print(itn, spec)
     }
 
-    fn present(&self, spec: &Slot) -> bool {
-        self.0.present(spec)
+    fn present(&self, itn: &mlircontext::Interners, spec: &Slot) -> bool {
+        self.0.present(itn, spec)
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self(0)
     }
 
@@ -298,13 +298,13 @@ impl<const L: u32> McBits for RShift<L> {
 }
 
 impl<const L: u32> PropValue for RShift<L> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        let v = <u32 as PropValue>::from_attr(a, spec)?;
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        let v = <u32 as PropValue>::from_attr(itn, a, spec)?;
         if Self::fits(i128::from(v)) { Ok(Self(v)) } else { Err(()) }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
-        self.0.to_attr(spec)
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
+        self.0.to_attr(itn, spec)
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -312,15 +312,15 @@ impl<const L: u32> PropValue for RShift<L> {
         if Self::fits(i128::from(v)) { Ok(Self(v)) } else { p.err(format!("{v} 不在 1..={L} 里")) }
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.0.print(spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
+        self.0.print(itn, spec)
     }
 
-    fn present(&self, spec: &Slot) -> bool {
-        self.0.present(spec)
+    fn present(&self, itn: &mlircontext::Interners, spec: &Slot) -> bool {
+        self.0.present(itn, spec)
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self(1)
     }
 
@@ -369,13 +369,13 @@ impl<const S: i64> McBits for PairOff<S> {
 }
 
 impl<const S: i64> PropValue for PairOff<S> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        let v = <i64 as PropValue>::from_attr(a, spec)?;
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        let v = <i64 as PropValue>::from_attr(itn, a, spec)?;
         if Self::fits(v) { Ok(Self(v)) } else { Err(()) }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
-        self.0.to_attr(spec)
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
+        self.0.to_attr(itn, spec)
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -383,15 +383,15 @@ impl<const S: i64> PropValue for PairOff<S> {
         if Self::fits(v) { Ok(Self(v)) } else { p.err(format!("{v} 不是 {S} 的倍数或不在 {}..={} 里", -64 * S, 63 * S)) }
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.0.print(spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
+        self.0.print(itn, spec)
     }
 
-    fn present(&self, spec: &Slot) -> bool {
-        self.0.present(spec)
+    fn present(&self, itn: &mlircontext::Interners, spec: &Slot) -> bool {
+        self.0.present(itn, spec)
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self(0)
     }
 

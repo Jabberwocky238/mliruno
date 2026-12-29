@@ -37,22 +37,22 @@ impl<'a> IRParse<'a> for ExpressionOp {
         let do_not_inline = p.eat_kw("noinline");
         p.expect(":")?;
         let fty = p.fn_ty()?;
-        if fty.inputs.len() != defs.len() {
+        if fty.0.len() != defs.len() {
             return p.err("expected function type");
         }
-        let Ok([result]) = <[Type<'a>; 1]>::try_from(fty.results) else { return p.err("expected single return type") };
-        for (&v, t) in defs.iter().zip(&fty.inputs) {
-            p.typed(ssa, v, t.clone());
+        let Ok([result]) = <[Ty; 1]>::try_from(fty.1) else { return p.err("expected single return type") };
+        for (&v, t) in defs.iter().zip(&fty.0) {
+            p.typed(ssa, v, *t);
         }
         let unique = defs.iter().enumerate().all(|(i, v)| !defs[..i].contains(v));
         p.ws();
         let region = if unique {
-            let args = names.into_iter().zip(fty.inputs).map(|(n, t)| (n, t, None)).collect();
+            let args = names.into_iter().zip(fty.0).map(|(n, t)| (n, t, None)).collect();
             p.region_with_entry(ctx, ssa, args)?
         } else {
             p.region(ctx, ssa)?
         };
-        Ok(ExpressionOp { defs, do_not_inline, result: ssa.interners().legacy_ty(&result), region, attrs: Vec::new() })
+        Ok(ExpressionOp { defs, do_not_inline, result, region, attrs: Vec::new() })
     }
 }
 

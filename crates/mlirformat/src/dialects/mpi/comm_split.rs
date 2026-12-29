@@ -19,7 +19,7 @@ impl<'a> IRParse<'a> for CommSplitOp {
         let [comm, color, key] = parse_operands(p, ssa, 3)?[..] else { return p.err("operand count") };
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let (retval, newcomm) = parse_results(p, ssa)?;
+        let (retval, newcomm) = parse_results(p)?;
         Ok(CommSplitOp { comm, color, key, retval, newcomm, attrs })
     }
 }

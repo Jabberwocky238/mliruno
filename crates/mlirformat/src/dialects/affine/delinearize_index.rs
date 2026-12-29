@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Interners;
+
 /// `affine.delinearize_index %i into (%b, 4) : index, index`：`linear_index` 的类型同第一个结果
 #[mlir::op(
     "affine.delinearize_index",
@@ -17,6 +19,6 @@ pub struct DelinearizeIndexOp {
 }
 
 /// 第一个结果的类型
-fn first(ts: &[Type<'static>]) -> Type<'static> {
-    ts.first().cloned().unwrap_or(Type::Index)
+fn first(_: &Interners, ts: &[Ty]) -> Ty {
+    ts.first().copied().unwrap_or(Ty::INDEX)
 }

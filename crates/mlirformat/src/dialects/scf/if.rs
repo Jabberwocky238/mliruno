@@ -20,9 +20,9 @@ impl<'a> IRParse<'a> for If {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = If::default();
         op.condition = p.value(ssa)?;
-        p.typed(ssa, op.condition, Type::int(1));
+        p.typed(ssa, op.condition, Ty::I1);
         if p.eat("->") {
-            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.results = p.arrow_types()?;
         }
         op.then_region = p.region(ctx, ssa)?;
         p.close_region(ssa, op.then_region, "scf.yield");
@@ -42,7 +42,7 @@ impl IRPrint for If {
         let mut out = format!(" {}", p.value(self.condition));
         let region = |r| if self.results.is_empty() { p.region_eliding(ctx, ssa, r, false, "scf.yield") } else { p.region(ctx, ssa, r, false) };
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         out.push(' ');
         out.push_str(&region(self.then_region));

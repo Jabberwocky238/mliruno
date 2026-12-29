@@ -23,7 +23,7 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
         let mut f = WarpExecuteOnLane0Op::default();
         p.expect("(")?;
         f.laneid = p.value(ssa)?;
-        p.typed(ssa, f.laneid, Type::Index);
+        p.typed(ssa, f.laneid, Ty::INDEX);
         p.expect(")")?;
         p.expect("[")?;
         let size: i64 = p.number()?;
@@ -33,17 +33,17 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
             p.expect("(")?;
             f.args = p.values(ssa)?;
             p.expect(":")?;
-            let args_ty: Vec<Type<'static>> = p.types()?.into_iter().map(IntoStatic::into_static).collect();
+            let args_ty: Vec<Ty> = p.types()?;
             p.expect(")")?;
             if f.args.len() != args_ty.len() {
                 return p.err("as many types as args");
             }
             for (v, t) in f.args.iter().zip(&args_ty) {
-                p.typed(ssa, *v, t.clone());
+                p.typed(ssa, *v, *t);
             }
         }
         if p.eat("->") {
-            f.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            f.results = p.arrow_types()?;
         }
         f.warp_region = p.region(ctx, ssa)?;
         p.close_region(ssa, f.warp_region, "gpu.yield");
@@ -60,10 +60,10 @@ impl IRPrint for WarpExecuteOnLane0Op {
         };
         let mut out = format!("({})[{size}]", p.value(self.laneid));
         if !self.args.is_empty() {
-            out.push_str(&format!(" args({} : {})", p.values(&self.args), mlircontext::Type::join(self.args.iter().map(|v| ssa.value(*v).ty()))));
+            out.push_str(&format!(" args({} : {})", p.values(&self.args), crate::Printer::types_text(ssa.interners(), self.args.iter().map(|v| ssa.value(*v).ty_id()))));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         out.push(' ');
         if self.results.is_empty() {

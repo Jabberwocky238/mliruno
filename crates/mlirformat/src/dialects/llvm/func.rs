@@ -112,7 +112,10 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
         if results.len() > 1 {
             return p.err("failed to construct function type: expected zero or one function result");
         }
-        let function_type = Attribute::Type(llvm_func_type(&args.types, results.first(), variadic));
+        let function_type = {
+            let itn = ssa.interners();
+            Attribute::Type(itn.legacy_type(llvm_func_type(itn, &args.types, results.first().copied(), variadic)).clone())
+        };
         let vscale_range = if p.eat_kw("vscale_range") {
             p.expect("(")?;
             let lo: i64 = p.number()?;
@@ -148,7 +151,7 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
             body,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -178,7 +181,7 @@ impl IRPrint for LLVMFuncOp {
         };
         out.push_str(&crate::Printer::symbol_text(&name));
         let ty = match &self.function_type {
-            Attribute::Type(t) => llvm_func_parts(t),
+            Attribute::Type(t) => llvm_func_parts(ssa.interners(), ssa.interners().legacy_ty(t)),
             _ => None,
         };
         let (inputs, result, variadic) = ty.unwrap_or_default();
@@ -189,14 +192,14 @@ impl IRPrint for LLVMFuncOp {
             args.push_str(if inputs.is_empty() { "...)" } else { ", ...)" });
         }
         out.push_str(&args);
-        out.push_str(&print_results(result.as_slice(), &self.res_attrs));
+        out.push_str(&print_results(ssa.interners(), result.as_slice(), &self.res_attrs));
         if let Some(r) = self.vscale_range.as_ref().and_then(vscale_bounds) {
             out.push_str(&alloc::format!(" vscale_range({}, {})", r.0, r.1));
         }
         if let Some(c) = &self.comdat {
             out.push_str(&alloc::format!(" comdat({c})"));
         }
-        out.push_str(&p.attributes(&self.__attrs_with_props(&FUNC_ELIDED), &[]));
+        out.push_str(&p.attributes(&self.__attrs_with_props(ssa.interners(), &FUNC_ELIDED), &[]));
         if entry.is_some() {
             out.push(' ');
             out.push_str(&p.region(ctx, ssa, self.body, false));

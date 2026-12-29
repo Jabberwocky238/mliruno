@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Dim, Shaped, ShapedKind};
+use mlircontext::{Dim, Interners, ShapedKind, TypeData};
 
 /// `vector.shuffle %v1, %v2 [i, ..] {attrs} : vector<..>, vector<..>`
 ///
@@ -18,11 +18,10 @@ pub struct Shuffle {
 }
 
 /// 结果类型：首维为 mask 长度（至少 1），后接 `v1` 除首维外的各维（0 维时没有）
-fn result_type(v1: &Type<'_>, n: usize) -> Option<Type<'static>> {
-    let s = v1.shaped()?;
-    let mut shape = vec![Dim::Static(n.max(1) as i64)];
-    shape.extend(s.shape.as_deref().unwrap_or(&[]).iter().skip(1).cloned());
-    Some(Type::Shaped(Box::new(Shaped { kind: ShapedKind::Vector, shape: Some(shape), elem: Box::new((*s.elem).clone().into_static()), extras: Vec::new() })))
+fn result_type(itn: &Interners, v1: Ty, n: usize) -> Option<Ty> {
+    let s = crate::Shaped::of(v1, itn)?;
+    let shape = core::iter::once(Dim::Static(n.max(1) as i64)).chain(s.shape.unwrap_or(&[]).iter().skip(1).cloned()).collect();
+    Some(itn.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(shape), elem: s.elem, extras: Default::default() }))
 }
 
 impl<'a> IRParse<'a> for Shuffle {
@@ -40,13 +39,13 @@ impl<'a> IRParse<'a> for Shuffle {
         op.mask = Attribute::DenseArray { ty: Type::int(64), values: values.into_boxed_slice() };
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let v1_ty = p.ty()?.into_static();
+        let v1_ty = p.ty()?;
         p.expect(",")?;
-        let v2_ty = p.ty()?.into_static();
-        let Some(t) = result_type(&v1_ty, n) else { return p.err("expected vector type") };
-        op.vector = ssa.interners().legacy_ty(&t);
-        p.typed(ssa, op.v1, v1_ty.clone());
-        p.typed(ssa, op.v2, v2_ty.clone());
+        let v2_ty = p.ty()?;
+        let Some(t) = result_type(ssa.interners(), v1_ty, n) else { return p.err("expected vector type") };
+        op.vector = t;
+        p.typed(ssa, op.v1, v1_ty);
+        p.typed(ssa, op.v2, v2_ty);
         Ok(op)
     }
 }

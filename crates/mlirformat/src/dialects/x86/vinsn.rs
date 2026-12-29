@@ -105,12 +105,12 @@ impl OpWidth {
 }
 
 impl crate::PropValue for OpWidth {
-    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
-        u8::from_attr(a, spec).ok().and_then(Self::of_bits).ok_or(())
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        u8::from_attr(itn, a, spec).ok().and_then(Self::of_bits).ok_or(())
     }
 
-    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
-        self.bits().to_attr(spec)
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+        self.bits().to_attr(itn, spec)
     }
 
     fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
@@ -119,15 +119,15 @@ impl crate::PropValue for OpWidth {
         Self::of_bits(b).ok_or_else(|| ParseError::new(at, format!("宽度只能是 8 / 16 / 32 / 64，不是 {b}")))
     }
 
-    fn print(&self, spec: &mlircontext::Slot) -> alloc::string::String {
-        self.bits().print(spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> alloc::string::String {
+        self.bits().print(itn, spec)
     }
 
-    fn present(&self, _: &mlircontext::Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &mlircontext::Slot) -> Self {
         Self::W8
     }
 
@@ -138,30 +138,30 @@ impl crate::PropValue for OpWidth {
 
 /// `Option<OpWidth>` 作属性（比较 / 测试的 `width`）：有值时同 [`OpWidth`]（位数），没有这个属性为 `None`
 impl crate::PropValue for Option<OpWidth> {
-    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         match a {
             None => Ok(None),
-            Some(_) => OpWidth::from_attr(a, spec).map(Some),
+            Some(_) => OpWidth::from_attr(itn, a, spec).map(Some),
         }
     }
 
-    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
-        self.and_then(|w| w.to_attr(spec))
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+        self.and_then(|w| w.to_attr(itn, spec))
     }
 
     fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
         OpWidth::parse(p, spec).map(Some)
     }
 
-    fn print(&self, spec: &mlircontext::Slot) -> alloc::string::String {
-        self.map_or_else(alloc::string::String::new, |w| w.print(spec))
+    fn print(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> alloc::string::String {
+        self.map_or_else(alloc::string::String::new, |w| w.print(itn, spec))
     }
 
-    fn present(&self, _: &mlircontext::Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> bool {
         self.is_some()
     }
 
-    fn absent(_: &mlircontext::Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &mlircontext::Slot) -> Self {
         None
     }
 

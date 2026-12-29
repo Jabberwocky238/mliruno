@@ -3,17 +3,18 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{ShapedKind, Type};
+use mlircontext::{Interners, ShapedKind, Ty};
 
+use crate::shaped::Shaped;
 use crate::Constraint;
 
 /// `bufferization.materialize_in_destination`：`MaterializeInDestinationOp::verify`
 pub struct MaterializeInDestination;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &bool, &bool, Option<&Type<'_>>)> for MaterializeInDestination {
-    fn check((source, dest, restrict, writable, result): (&Type<'_>, &Type<'_>, &bool, &bool, Option<&Type<'_>>)) -> Result<(), String> {
+impl Constraint<(Ty, Ty, &bool, &bool, Option<Ty>)> for MaterializeInDestination {
+    fn check(itn: &Interners, (source, dest, restrict, writable, result): (Ty, Ty, &bool, &bool, Option<Ty>)) -> Result<(), String> {
         let dt = dest;
-        let kind = dt.shaped().map(|s| s.kind);
+        let kind = Shaped::of(dt, itn).map(|s| s.kind);
         let (tensor, memref) = (kind == Some(ShapedKind::Tensor), kind == Some(ShapedKind::MemRef));
         if !tensor && !memref {
             return Err(String::from("'dest' must be a tensor or a memref"));
@@ -34,7 +35,7 @@ impl Constraint<(&Type<'_>, &Type<'_>, &bool, &bool, Option<&Type<'_>>)> for Mat
             return Err(String::from("'writable' must be specified if and only if the destination is of memref type"));
         }
         let st = source;
-        let (sd, dd) = (st.dims(), dt.dims());
+        let (sd, dd) = (Shaped::dims_of(st, itn), Shaped::dims_of(dt, itn));
         if sd.is_some() != dd.is_some() {
             return Err(String::from("source/destination shapes are incompatible"));
         }

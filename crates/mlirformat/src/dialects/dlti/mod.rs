@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Type};
+use mlircontext::{Attribute, Interners, Ty};
 
 use crate::text::{parse_attr, parse_type, split_top};
 
@@ -38,14 +38,14 @@ impl<'s> DlSpec<'s> {
     }
 
     /// 字符串键 `"key"` 的值
-    pub fn string_entry(&self, key: &str) -> Option<Attribute<'static>> {
+    pub fn string_entry(&self, itn: &Interners, key: &str) -> Option<Attribute<'static>> {
         let (_, v) = self.entries.iter().find(|(k, _)| k.strip_prefix('"').and_then(|k| k.strip_suffix('"')) == Some(key))?;
-        parse_attr(v).ok()
+        parse_attr(itn, v).ok()
     }
 
     /// 类型键 `ty` 的值（键按类型比，不比写法）
-    pub fn type_entry(&self, ty: &Type<'_>) -> Option<Attribute<'static>> {
-        let (_, v) = self.entries.iter().find(|(k, _)| !k.starts_with('"') && parse_type(k).is_ok_and(|t| t == *ty))?;
-        parse_attr(v).ok()
+    pub fn type_entry(&self, itn: &Interners, ty: Ty) -> Option<Attribute<'static>> {
+        let (_, v) = self.entries.iter().find(|(k, _)| !k.starts_with('"') && parse_type(itn, k).is_ok_and(|t| t == ty))?;
+        parse_attr(itn, v).ok()
     }
 }

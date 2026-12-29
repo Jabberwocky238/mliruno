@@ -80,7 +80,7 @@ fn option_value<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, dynamic: &mut 
     if p.at(b'%') {
         dynamic.push(p.value(ssa)?);
         let text = format!("#transform.param_operand<index = {} : i64>", dynamic.len() - 1);
-        return crate::text::parse_attr(&text).map(Into::into);
+        return crate::text::parse_attr(ssa.interners(), &text).map(Into::into);
     }
     p.attr()
 }

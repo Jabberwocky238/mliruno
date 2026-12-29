@@ -14,6 +14,6 @@ pub struct ConvertF32x4ToF4x4Op {
     pub relu: Option<Attribute<'static>>,
     #[name = "dstTy"]
     #[attr]
-    pub dst_ty: Type<'static>,
+    pub dst_ty: Ty,
     pub dst: Ty,
 }

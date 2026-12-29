@@ -24,10 +24,10 @@ impl<'a> IRParse<'a> for ShuffleVectorOp {
         let mask = parse_position(p)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let ty = p.ty()?.into_static();
-        p.typed(ssa, v1, ty.clone());
-        p.typed(ssa, v2, ty.clone());
-        let res = shuffled(&ty, mask.len());
+        let ty = p.ty()?;
+        p.typed(ssa, v1, ty);
+        p.typed(ssa, v2, ty);
+        let res = shuffled(ssa.interners().legacy_type(ty), mask.len());
         Ok(ShuffleVectorOp { v1, v2, mask: position_attr(&mask, 32), res: ssa.interners().legacy_ty(&res), attrs })
     }
 }

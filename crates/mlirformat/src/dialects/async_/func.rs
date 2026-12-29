@@ -1,7 +1,6 @@
 use super::*;
 
-use alloc::boxed::Box;
-use mlircontext::{Context, FunctionType, IntoStatic};
+use mlircontext::{Context, IntoStatic, TypeData};
 
 use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
 use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
@@ -16,7 +15,7 @@ use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 pub struct FuncOp {
     pub sym_name: String,
     #[attr]
-    pub function_type: Type<'static>,
+    pub function_type: Ty,
     pub sym_visibility: Option<String>,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
@@ -41,7 +40,7 @@ impl<'a> IRParse<'a> for FuncOp {
         let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
         Ok(FuncOp {
             sym_name,
-            function_type: Type::Function(Box::new(FunctionType { inputs: args.types, results })),
+            function_type: ssa.interners().ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
             sym_visibility,
             arg_attrs: per_value(args.attrs),
             res_attrs: per_value(out_attrs),
@@ -53,8 +52,8 @@ impl<'a> IRParse<'a> for FuncOp {
 
 impl IRPrint for FuncOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (inputs, results) = match &self.function_type {
-            Type::Function(f) => (&f.inputs[..], &f.results[..]),
+        let (inputs, results) = match ssa.interners().ty_data(self.function_type) {
+            TypeData::Function { inputs, results } => (&inputs[..], &results[..]),
             _ => (&[][..], &[][..]),
         };
         let mut out = String::from(" ");
@@ -65,7 +64,7 @@ impl IRPrint for FuncOp {
         out.push_str(&Printer::symbol_text(&self.sym_name));
         let entry = ssa.region(self.body).blocks().first().copied();
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&print_results(results, &self.res_attrs));
+        out.push_str(&print_results(ssa.interners(), results, &self.res_attrs));
         out.push_str(&p.attributes(&self.attrs, &[]));
         if entry.is_some() {
             out.push(' ');

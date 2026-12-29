@@ -36,7 +36,7 @@ impl<'a> IRParse<'a> for SplitOp {
         f.read_dict(p)?;
         p.expect(":")?;
         let tt = p.ty()?;
-        p.typed(ssa, target, tt.clone());
+        p.typed(ssa, target, tt);
         if let Some(d) = dynamic {
             p.expect(",")?;
             let dt = p.ty()?;

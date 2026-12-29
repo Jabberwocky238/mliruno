@@ -20,7 +20,7 @@ impl<'a> IRParse<'a> for ICmpOp {
     fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (pred, lhs, rhs, attrs, res) = parse_cmp(ssa, p)?;
         let Some(predicate) = ICmpPredicate::from_word(pred) else { return p.err(alloc::format!("unknown icmp predicate \"{pred}\"")) };
-        Ok(ICmpOp { lhs, rhs, predicate, res: ssa.interners().legacy_ty(&res), attrs })
+        Ok(ICmpOp { lhs, rhs, predicate, res, attrs })
     }
 }
 

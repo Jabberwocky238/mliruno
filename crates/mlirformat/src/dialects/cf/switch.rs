@@ -70,8 +70,8 @@ impl<'a> IRParse<'a> for Switch {
         let mut op = Switch::default();
         op.flag = p.value(ssa)?;
         p.expect(":")?;
-        let flag_ty = p.ty()?.into_static();
-        p.typed(ssa, op.flag, flag_ty.clone());
+        let flag_ty = p.ty()?;
+        p.typed(ssa, op.flag, flag_ty);
         p.expect(",")?;
         p.expect("[")?;
         p.expect_lit("default")?;
@@ -82,7 +82,7 @@ impl<'a> IRParse<'a> for Switch {
             let neg = p.eat("-");
             let n: u64 = p.number()?;
             let n = if neg { -i128::from(n) } else { i128::from(n) };
-            values.push(stored(n, &flag_ty));
+            values.push(stored(n, ssa.interners().legacy_type(flag_ty)));
             p.expect(":")?;
             let (b, vs) = p.successor_typed_args(ssa)?;
             op.case_destinations.push(b);
@@ -93,8 +93,8 @@ impl<'a> IRParse<'a> for Switch {
         op.case_operand_segments = mlircontext::NamedAttr::of("case_operand_segments", mlircontext::Attribute::dense_i32(&segments)).value.expect("array");
         if !values.is_empty() {
             let body = if values.iter().all(|v| *v == values[0]) { format!("<{}>", values[0]) } else { format!("<[{}]>", values.join(", ")) };
-            let ty = crate::text::parse_type(&format!("vector<{}x{}>", values.len(), flag_ty))?;
-            op.case_values = Some(Attribute::Builtin { name: "dense".into(), body: body.into(), ty: Some(ty) });
+            let ty = crate::text::parse_type(ssa.interners(), &format!("vector<{}x{}>", values.len(), Printer::type_text(ssa.interners(), flag_ty)))?;
+            op.case_values = Some(Attribute::Builtin { name: "dense".into(), body: body.into(), ty: Some(ssa.interners().legacy_type(ty).clone()) });
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         Ok(op)

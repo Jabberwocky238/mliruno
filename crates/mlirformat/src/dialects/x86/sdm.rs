@@ -331,12 +331,12 @@ impl Rc {
 }
 
 impl crate::PropValue for Rc {
-    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
-        u8::from_attr(a, spec).and_then(|v| Self::ALL.get(usize::from(v)).copied().ok_or(()))
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        u8::from_attr(itn, a, spec).and_then(|v| Self::ALL.get(usize::from(v)).copied().ok_or(()))
     }
 
-    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
-        if *self == Self::None { None } else { (*self as u8).to_attr(spec) }
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+        if *self == Self::None { None } else { (*self as u8).to_attr(itn, spec) }
     }
 
     fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
@@ -345,15 +345,15 @@ impl crate::PropValue for Rc {
         Self::ALL.get(usize::from(v)).copied().ok_or_else(|| ParseError::new(at, "rc 应为 0..=5"))
     }
 
-    fn print(&self, spec: &mlircontext::Slot) -> String {
-        (*self as u8).print(spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> String {
+        (*self as u8).print(itn, spec)
     }
 
-    fn present(&self, _: &mlircontext::Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> bool {
         *self != Self::None
     }
 
-    fn absent(_: &mlircontext::Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &mlircontext::Slot) -> Self {
         Self::None
     }
 
@@ -662,27 +662,27 @@ impl EncVariant {
 }
 
 impl crate::PropValue for EncVariant {
-    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
-        u8::from_attr(a, spec).map(Self)
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        u8::from_attr(itn, a, spec).map(Self)
     }
 
-    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
-        if self.0 == 0 { None } else { self.0.to_attr(spec) }
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+        if self.0 == 0 { None } else { self.0.to_attr(itn, spec) }
     }
 
     fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
         u8::parse(p, spec).map(Self)
     }
 
-    fn print(&self, spec: &mlircontext::Slot) -> alloc::string::String {
-        self.0.print(spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> alloc::string::String {
+        self.0.print(itn, spec)
     }
 
-    fn present(&self, _: &mlircontext::Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> bool {
         self.0 != 0
     }
 
-    fn absent(_: &mlircontext::Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &mlircontext::Slot) -> Self {
         Self(0)
     }
 

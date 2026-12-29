@@ -4,30 +4,31 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, RegionId, ShapedType as _, Traits, Type, ValueId};
+use mlircontext::{Attribute, Context, Dim, Interners, OpId, RegionId, ShapedKind, Traits, Ty, TypeData, ValueId};
 
 use super::AtomicRMWKind;
+use crate::shaped::Shaped;
 use crate::constraint::{in_bounds_slice, rank_reduction_mask, reassociation};
-use crate::{Constraint, ContextConstraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, Printer, SsaCfg};
 
-fn memref<'s, 'a>(ty: &'s Type<'a>) -> Option<MemRefType<'s, 'a>> {
-    MemRefType::try_from(ty).ok()
+fn memref(itn: &Interners, ty: Ty) -> Option<Shaped<'_>> {
+    Shaped::memref(ty, itn)
 }
 
 /// 没有布局或恒等布局（上游 `getLayout().isIdentity()`）
-fn identity(m: &MemRefType<'_, '_>) -> bool {
-    m.layout().is_none_or(|l| l.is_identity_map())
+fn identity(itn: &Interners, m: &Shaped<'_>) -> bool {
+    m.layout(itn).is_none_or(|l| l.is_identity_map())
 }
 
 /// `AllocSymbols(symbol_operands, memref)`：符号操作数个数等于布局 `affine_map` 的符号数（`verifyAllocLikeOp`）
 pub struct AllocSymbols;
 
-impl Constraint<(&[&Type<'_>], &Type<'static>)> for AllocSymbols {
-    fn check((symbols, ty): (&[&Type<'_>], &Type<'static>)) -> Result<(), String> {
-        let Some(m) = memref(ty) else { return Err(String::from("result must be a memref")) };
+impl Constraint<(&[Ty], Ty)> for AllocSymbols {
+    fn check(itn: &Interners, (symbols, ty): (&[Ty], Ty)) -> Result<(), String> {
+        let Some(m) = memref(itn, ty) else { return Err(String::from("result must be a memref")) };
         // 布局的符号数（上游 `getLayout().getAffineMap().getNumSymbols()`）：affine_map 取其符号数，strided 是动态的步长与偏移的个数
-        let want = match m.layout() {
-            Some(Attribute::Builtin { name, .. }) if name == "strided" => m.strided().map_or(0, |l| l.strides.iter().chain([&l.offset]).filter(|x| **x == Dim::DYNAMIC).count()),
+        let want = match m.layout(itn) {
+            Some(Attribute::Builtin { name, .. }) if name == "strided" => m.strided(itn).map_or(0, |l| l.strides.iter().chain([&l.offset]).filter(|x| **x == Dim::DYNAMIC).count()),
             Some(l) if !l.is_identity_map() => mlircontext::AffineMap::try_from(l).map_or(0, |map| map.syms as usize),
             _ => 0,
         };
@@ -57,29 +58,29 @@ impl ContextConstraint<()> for AllocaScope {
 /// `memref.realloc`：`ReallocOp::verify`
 pub struct Realloc;
 
-impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'static>)> for Realloc {
-    fn check((source, size, result): (&Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, &[Ty], Ty)> for Realloc {
+    fn check(itn: &Interners, (source, size, result): (Ty, &[Ty], Ty)) -> Result<(), String> {
         let src_ty = source;
-        let (Some(src), Some(res)) = (memref(src_ty), memref(result)) else { return Ok(()) };
-        if !identity(&src) {
-            return Err(format!("unsupported layout for source memref type '{src_ty}'"));
+        let (Some(src), Some(res)) = (memref(itn, src_ty), memref(itn, result)) else { return Ok(()) };
+        if !identity(itn, &src) {
+            return Err(format!("unsupported layout for source memref type '{src_ty}'", src_ty = Printer::type_text(itn, src_ty)));
         }
-        if !identity(&res) {
-            return Err(format!("unsupported layout for result memref type '{result}'"));
+        if !identity(itn, &res) {
+            return Err(format!("unsupported layout for result memref type '{result}'", result = Printer::type_text(itn, result)));
         }
-        if src.memory_space() != res.memory_space() {
-            return Err(format!("different memory spaces specified for source memref type '{src_ty}' and result memref type '{result}'"));
+        if src.memory_space(itn) != res.memory_space(itn) {
+            return Err(format!("different memory spaces specified for source memref type '{src_ty}' and result memref type '{result}'", src_ty = Printer::type_text(itn, src_ty), result = Printer::type_text(itn, result)));
         }
-        let (se, re) = (src_ty.element_type(), result.element_type());
+        let (se, re) = (Shaped::elem_of(src_ty, itn), Shaped::elem_of(result, itn));
         if se != re {
-            return Err(format!("source element type ('{se}') does not match result element type ('{re}')"));
+            return Err(format!("source element type ('{se}') does not match result element type ('{re}')", se = Printer::type_text(itn, se), re = Printer::type_text(itn, re)));
         }
-        let dynamic = res.shape().is_some_and(|s| s.iter().any(|d| matches!(d, Dim::Dynamic)));
+        let dynamic = res.shape.is_some_and(|s| s.iter().any(|d| matches!(d, Dim::Dynamic)));
         if dynamic && size.is_empty() {
-            return Err(format!("missing dimension operand for result type '{result}'"));
+            return Err(format!("missing dimension operand for result type '{result}'", result = Printer::type_text(itn, result)));
         }
         if !dynamic && !size.is_empty() {
-            return Err(format!("unnecessary dimension operand for result type '{result}'"));
+            return Err(format!("unnecessary dimension operand for result type '{result}'", result = Printer::type_text(itn, result)));
         }
         Ok(())
     }
@@ -88,18 +89,18 @@ impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'static>)> for Realloc {
 /// `memref.reshape`：`ReshapeOp::verify`
 pub struct Reshape;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &Type<'static>)> for Reshape {
-    fn check((source, shape, result): (&Type<'_>, &Type<'_>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, Ty, Ty)> for Reshape {
+    fn check(itn: &Interners, (source, shape, result): (Ty, Ty, Ty)) -> Result<(), String> {
         let src_ty = source;
-        if src_ty.element_type() != result.element_type() {
+        if Shaped::elem_of(src_ty, itn) != Shaped::elem_of(result, itn) {
             return Err(String::from("element types of source and destination memref types should be the same"));
         }
-        if memref(src_ty).is_some_and(|m| m.has_rank() && !identity(&m)) {
+        if memref(itn, src_ty).is_some_and(|m| m.shape.is_some() && !identity(itn, &m)) {
             return Err(String::from("source memref type should have identity affine map"));
         }
-        let len = shape.dims().and_then(|d| d.first().copied());
-        if let Some(res) = memref(result).filter(|m| m.has_rank()) {
-            if !identity(&res) {
+        let len = Shaped::dims_of(shape, itn).and_then(|d| d.first().copied());
+        if let Some(res) = memref(itn, result).filter(|m| m.shape.is_some()) {
+            if !identity(itn, &res) {
                 return Err(String::from("result memref type should have identity affine map"));
             }
             match len {
@@ -115,34 +116,34 @@ impl Constraint<(&Type<'_>, &Type<'_>, &Type<'static>)> for Reshape {
 /// `memref.view`：`ViewOp::verify`
 pub struct View;
 
-impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'static>)> for View {
-    fn check((base_ty, sizes, result): (&Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
-        let (Some(base), Some(view)) = (memref(base_ty), memref(result)) else { return Ok(()) };
-        if !identity(&base) {
-            return Err(format!("unsupported map for base memref type '{base_ty}'"));
+impl Constraint<(Ty, &[Ty], Ty)> for View {
+    fn check(itn: &Interners, (base_ty, sizes, result): (Ty, &[Ty], Ty)) -> Result<(), String> {
+        let (Some(base), Some(view)) = (memref(itn, base_ty), memref(itn, result)) else { return Ok(()) };
+        if !identity(itn, &base) {
+            return Err(format!("unsupported map for base memref type '{base_ty}'", base_ty = Printer::type_text(itn, base_ty)));
         }
-        if !identity(&view) {
-            return Err(format!("unsupported map for result memref type '{result}'"));
+        if !identity(itn, &view) {
+            return Err(format!("unsupported map for result memref type '{result}'", result = Printer::type_text(itn, result)));
         }
-        if base.memory_space() != view.memory_space() {
-            return Err(format!("different memory spaces specified for base memref type '{base_ty}' and view memref type '{result}'"));
+        if base.memory_space(itn) != view.memory_space(itn) {
+            return Err(format!("different memory spaces specified for base memref type '{base_ty}' and view memref type '{result}'", base_ty = Printer::type_text(itn, base_ty), result = Printer::type_text(itn, result)));
         }
-        <crate::DynamicSizes as Constraint<_>>::check((sizes, result))
+        <crate::DynamicSizes as Constraint<_>>::check(itn, (sizes, result))
     }
 }
 
 /// 上游 `CastOp::areCastCompatible`
-fn cast_compatible(a: &Type<'_>, b: &Type<'_>) -> bool {
-    let (Some(x), Some(y)) = (memref(a), memref(b)) else { return false };
-    if a.element_type() != b.element_type() || x.memory_space() != y.memory_space() {
+fn cast_compatible(itn: &Interners, a: Ty, b: Ty) -> bool {
+    let (Some(x), Some(y)) = (memref(itn, a), memref(itn, b)) else { return false };
+    if Shaped::elem_of(a, itn) != Shaped::elem_of(b, itn) || x.memory_space(itn) != y.memory_space(itn) {
         return false;
     }
-    let (Some(xs), Some(ys)) = (x.shape(), y.shape()) else {
+    let (Some(xs), Some(ys)) = (x.shape, y.shape) else {
         // 有一边无秩：两边都无秩不行
-        return x.has_rank() || y.has_rank();
+        return x.shape.is_some() || y.shape.is_some();
     };
-    if x.layout() != y.layout() {
-        let (Some((sa, oa)), Some((sb, ob))) = (x.strides_and_offset(), y.strides_and_offset()) else { return false };
+    if x.layout(itn) != y.layout(itn) {
+        let (Some((sa, oa)), Some((sb, ob))) = (x.strides_and_offset(itn), y.strides_and_offset(itn)) else { return false };
         let differ = |p: i64, q: i64| p != q && p != Dim::DYNAMIC && q != Dim::DYNAMIC;
         if sa.len() != sb.len() || differ(oa, ob) || sa.iter().zip(&sb).any(|(&p, &q)| differ(p, q)) {
             return false;
@@ -154,23 +155,23 @@ fn cast_compatible(a: &Type<'_>, b: &Type<'_>) -> bool {
 /// `memref.cast`：`CastOpInterface` 的相容检查
 pub struct CastCompatible;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for CastCompatible {
-    fn check((source, dest): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, Ty)> for CastCompatible {
+    fn check(itn: &Interners, (source, dest): (Ty, Ty)) -> Result<(), String> {
         let src = source;
-        if cast_compatible(src, dest) {
+        if cast_compatible(itn, src, dest) {
             return Ok(());
         }
-        Err(format!("operand type '{src}' and result type '{dest}' are cast incompatible"))
+        Err(format!("operand type '{src}' and result type '{dest}' are cast incompatible", src = Printer::type_text(itn, src), dest = Printer::type_text(itn, dest)))
     }
 }
 
 /// `memref.global`：`GlobalOp::verify`
 pub struct Global;
 
-impl Constraint<(&Type<'static>, &Option<Attribute<'static>>)> for Global {
-    fn check((ty, init): (&Type<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
-        let Some(m) = memref(ty).filter(|m| m.has_static_shape()) else {
-            return Err(format!("type should be static shaped memref, but got '{ty}'"));
+impl Constraint<(Ty, &Option<Attribute<'static>>)> for Global {
+    fn check(itn: &Interners, (ty, init): (Ty, &Option<Attribute<'static>>)) -> Result<(), String> {
+        let Some(m) = memref(itn, ty).filter(|m| m.is_static()) else {
+            return Err(format!("type should be static shaped memref, but got '{ty}'", ty = Printer::type_text(itn, ty)));
         };
         let Some(init) = init else { return Ok(()) };
         if matches!(init, Attribute::Unit) {
@@ -180,12 +181,12 @@ impl Constraint<(&Type<'static>, &Option<Attribute<'static>>)> for Global {
         if !elements {
             return Err(format!("initial value should be a unit or elements attribute, but got {init}"));
         }
-        let Some(init_ty) = init.own_type() else { return Ok(()) };
-        let (want, got) = (ty.element_type(), init_ty.element_type());
+        let Some(init_ty) = init.own_type().map(|t| itn.legacy_ty(&t)) else { return Ok(()) };
+        let (want, got) = (Shaped::elem_of(ty, itn), Shaped::elem_of(init_ty, itn));
         if want != got {
-            return Err(format!("initial value element expected to be of type '{want}', but was of type '{got}'"));
+            return Err(format!("initial value element expected to be of type '{want}', but was of type '{got}'", want = Printer::type_text(itn, want), got = Printer::type_text(itn, got)));
         }
-        let (Some(ms), Some(is)) = (m.dims(), init_ty.dims()) else { return Ok(()) };
+        let (Some(ms), Some(is)) = (m.dims(), Shaped::dims_of(init_ty, itn)) else { return Ok(()) };
         if ms != is {
             let show = |v: &[i64]| v.iter().map(|n| format!("{n}")).collect::<Vec<_>>().join(", ");
             return Err(format!("initial value shape expected to be {} but was {}", show(&ms), show(&is)));
@@ -197,14 +198,14 @@ impl Constraint<(&Type<'static>, &Option<Attribute<'static>>)> for Global {
 /// `memref.generic_atomic_rmw`：`GenericAtomicRMWOp::verify`（无副作用的检查只认 `NoMemoryEffect` / `AlwaysSpeculatable` 一类的 trait 位）
 pub struct GenericAtomicBody;
 
-impl ContextConstraint<(&RegionId, &Type<'static>)> for GenericAtomicBody {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (body, result): (&RegionId, &Type<'static>)) -> Result<(), String> {
+impl ContextConstraint<(&RegionId, Ty)> for GenericAtomicBody {
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (body, result): (&RegionId, Ty)) -> Result<(), String> {
         let Some(b) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let args = ssa.block(*b).args();
         if args.len() != 1 {
             return Err(String::from("expected single number of entry block arguments"));
         }
-        if ssa.value(args[0]).ty() != result {
+        if ssa.value(args[0]).ty_id() != result {
             return Err(String::from("expected block argument of the same type result type"));
         }
         let pure = |o: OpId| {
@@ -225,9 +226,9 @@ impl ContextConstraint<(&ValueId,)> for AtomicYieldType {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (&ValueId,)) -> Result<(), String> {
         let Some(parent) = ssa.op(op).parent_op() else { return Ok(()) };
         let Some(want) = ssa.op(parent).results().first() else { return Ok(()) };
-        let (want, got) = (ssa.value(*want).ty(), ssa.value(*result).ty());
+        let (want, got) = (ssa.value(*want).ty_id(), ssa.value(*result).ty_id());
         if want != got {
-            return Err(format!("types mismatch between yield op: '{got}' and its parent: '{want}'"));
+            return Err(format!("types mismatch between yield op: '{got}' and its parent: '{want}'", got = Printer::type_text(ssa.interners(), got), want = Printer::type_text(ssa.interners(), want)));
         }
         Ok(())
     }
@@ -236,13 +237,13 @@ impl ContextConstraint<(&ValueId,)> for AtomicYieldType {
 /// `memref.atomic_rmw`：`AtomicRMWOp::verify`，按种类要浮点或整数
 pub struct AtomicKind;
 
-impl Constraint<(&AtomicRMWKind, &Type<'_>)> for AtomicKind {
-    fn check((kind, value): (&AtomicRMWKind, &Type<'_>)) -> Result<(), String> {
+impl Constraint<(&AtomicRMWKind, Ty)> for AtomicKind {
+    fn check(itn: &Interners, (kind, value): (&AtomicRMWKind, Ty)) -> Result<(), String> {
         use AtomicRMWKind as K;
         let ty = value;
         match kind {
-            K::addf | K::maximumf | K::minimumf | K::mulf if !matches!(ty, Type::Float(_)) => Err(format!("with kind '{kind:?}' expects a floating-point type")),
-            K::addi | K::maxs | K::maxu | K::mins | K::minu | K::muli | K::ori | K::xori | K::andi if !matches!(ty, Type::Integer { .. }) => {
+            K::addf | K::maximumf | K::minimumf | K::mulf if !matches!(itn.ty_data(ty), TypeData::Float(_)) => Err(format!("with kind '{kind:?}' expects a floating-point type")),
+            K::addi | K::maxs | K::maxu | K::mins | K::minu | K::muli | K::ori | K::xori | K::andi if !matches!(itn.ty_data(ty), TypeData::Integer { .. }) => {
                 Err(format!("with kind '{kind:?}' expects an integer type"))
             }
             _ => Ok(()),
@@ -253,8 +254,8 @@ impl Constraint<(&AtomicRMWKind, &Type<'_>)> for AtomicKind {
 /// `memref.distinct_objects`：`DistinctObjectsOp::verify`
 pub struct DistinctObjects;
 
-impl Constraint<(&[&Type<'_>], &[&Type<'_>])> for DistinctObjects {
-    fn check((operands, results): (&[&Type<'_>], &[&Type<'_>])) -> Result<(), String> {
+impl Constraint<(&[Ty], &[Ty])> for DistinctObjects {
+    fn check(_: &Interners, (operands, results): (&[Ty], &[Ty])) -> Result<(), String> {
         if operands.len() != results.len() || operands.iter().zip(results).any(|(v, &t)| *v != t) {
             return Err(String::from("operand types and result types must match"));
         }
@@ -269,7 +270,7 @@ impl Constraint<(&[&Type<'_>], &[&Type<'_>])> for DistinctObjects {
 pub struct PowerOfTwoAlignment;
 
 impl Constraint<(&Attribute<'static>,)> for PowerOfTwoAlignment {
-    fn check((alignment,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Interners, (alignment,): (&Attribute<'static>,)) -> Result<(), String> {
         match alignment.as_i64().and_then(|v| u32::try_from(v).ok()) {
             Some(v) if !v.is_power_of_two() => Err(String::from("alignment must be power of 2")),
             _ => Ok(()),
@@ -280,9 +281,9 @@ impl Constraint<(&Attribute<'static>,)> for PowerOfTwoAlignment {
 /// `memref.dma_wait`：下标个数等于 tag memref 的秩
 pub struct DmaWaitIndices;
 
-impl Constraint<(&Type<'_>, &[&Type<'_>])> for DmaWaitIndices {
-    fn check((tag, indices): (&Type<'_>, &[&Type<'_>])) -> Result<(), String> {
-        match memref(tag).and_then(|m| m.rank()) {
+impl Constraint<(Ty, &[Ty])> for DmaWaitIndices {
+    fn check(itn: &Interners, (tag, indices): (Ty, &[Ty])) -> Result<(), String> {
+        match memref(itn, tag).and_then(|m| m.rank()) {
             Some(r) if r != indices.len() => Err(format!("expected tagIndices to have the same number of elements as the tagMemRef rank, expected {r}, but got {}", indices.len())),
             _ => Ok(()),
         }
@@ -310,7 +311,7 @@ fn dim(n: i64) -> Dim {
 }
 
 /// 上游 `computeMemRefRankReductionMask`：静态大小为 1 的维先记为去掉；多了再按步长出现次数、否则按位置消歧
-fn memref_rank_reduction_mask(original: &MemRefType<'_, '_>, reduced: &MemRefType<'_, '_>, sizes: &[i64]) -> Option<Vec<bool>> {
+fn memref_rank_reduction_mask(itn: &Interners, original: &Shaped<'_>, reduced: &Shaped<'_>, sizes: &[i64]) -> Option<Vec<bool>> {
     let (orank, rrank) = (original.rank()?, reduced.rank()?);
     let mut unused: Vec<bool> = sizes.iter().map(|n| *n == 1).collect();
     unused.resize(orank, false);
@@ -321,7 +322,7 @@ fn memref_rank_reduction_mask(original: &MemRefType<'_, '_>, reduced: &MemRefTyp
     if count(&unused) + rrank == orank {
         return Some(unused);
     }
-    let ((os, _), (cs, _)) = (original.strides_and_offset()?, reduced.strides_and_offset()?);
+    let ((os, _), (cs, _)) = (original.strides_and_offset(itn)?, reduced.strides_and_offset(itn)?);
     let nontrivial = |s: &[i64]| s.len() > 1 && s[..s.len() - 1].iter().any(|n| *n != Dim::DYNAMIC);
     if nontrivial(&os) || nontrivial(&cs) {
         let occurrences = |s: &[i64], v: i64| s.iter().filter(|n| **n == v).count();
@@ -369,41 +370,41 @@ fn memref_rank_reduction_mask(original: &MemRefType<'_, '_>, reduced: &MemRefTyp
 /// `memref.subview`：`SubViewOp::verify`
 pub struct SubView;
 
-impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for SubView {
-    fn check((source, so, ss, st, result): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)> for SubView {
+    fn check(itn: &Interners, (source, so, ss, st, result): (Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)) -> Result<(), String> {
         let base_ty = source;
-        let (Some(base), Some(sub)) = (memref(base_ty), memref(result)) else { return Ok(()) };
-        if base.memory_space() != sub.memory_space() {
-            return Err(format!("different memory spaces specified for base memref type '{base_ty}' and subview memref type '{result}'"));
+        let (Some(base), Some(sub)) = (memref(itn, base_ty), memref(itn, result)) else { return Ok(()) };
+        if base.memory_space(itn) != sub.memory_space(itn) {
+            return Err(format!("different memory spaces specified for base memref type '{base_ty}' and subview memref type '{result}'", base_ty = Printer::type_text(itn, base_ty), result = Printer::type_text(itn, result)));
         }
-        let Some((src_strides, src_offset)) = base.strides_and_offset() else {
-            return Err(format!("base type '{base_ty}' is not strided"));
+        let Some((src_strides, src_offset)) = base.strides_and_offset(itn) else {
+            return Err(format!("base type '{base_ty}' is not strided", base_ty = Printer::type_text(itn, base_ty)));
         };
         let (offsets, sizes, strides) = (so.ints().unwrap_or_default(), ss.ints().unwrap_or_default(), st.ints().unwrap_or_default());
         // 期望的结果类型（不降秩）
         let offset = offsets.iter().zip(&src_strides).fold(src_offset, |acc, (o, s)| sat_add(acc, sat_mul(*o, *s)));
         let target_strides: Vec<i64> = src_strides.iter().zip(&strides).map(|(a, b)| sat_mul(*a, *b)).collect();
         let layout = Attribute::from(mlircontext::StridedLayout { strides: target_strides.clone(), offset });
-        let expected = memref_type(&sizes, base_ty.element_type(), Some(layout), base.memory_space());
-        let layout_mismatch = || format!("expected result type to be '{expected}' or a rank-reduced version. (mismatch of result layout), but got '{result}'");
-        if expected != *result {
-            let (Some(ed), Some(rd)) = (expected.dims(), result.dims()) else { return Ok(()) };
+        let expected = memref_type(itn, &sizes, Shaped::elem_of(base_ty, itn), Some(layout), base.memory_space(itn));
+        let layout_mismatch = || format!("expected result type to be '{expected}' or a rank-reduced version. (mismatch of result layout), but got '{result}'", result = Printer::type_text(itn, result), expected = Printer::type_text(itn, expected));
+        if expected != result {
+            let (Some(ed), Some(rd)) = (Shaped::dims_of(expected, itn), Shaped::dims_of(result, itn)) else { return Ok(()) };
             if rd.len() > ed.len() {
-                return Err(format!("expected result rank to be smaller or equal to the source rank, but got '{result}'"));
+                return Err(format!("expected result rank to be smaller or equal to the source rank, but got '{result}'", result = Printer::type_text(itn, result)));
             }
             if rank_reduction_mask(&ed, &rd).is_none() {
-                return Err(format!("expected result type to be '{expected}' or a rank-reduced version. (mismatch of result sizes), but got '{result}'"));
+                return Err(format!("expected result type to be '{expected}' or a rank-reduced version. (mismatch of result sizes), but got '{result}'", result = Printer::type_text(itn, result), expected = Printer::type_text(itn, expected)));
             }
-            if expected.element_type() != result.element_type() {
-                return Err(format!("expected result element type to be '{}', but got '{result}'", expected.element_type()));
+            if Shaped::elem_of(expected, itn) != Shaped::elem_of(result, itn) {
+                return Err(format!("expected result element type to be '{}', but got '{result}'", Printer::type_text(itn, Shaped::elem_of(expected, itn)), result = Printer::type_text(itn, result)));
             }
         }
-        let exp = memref(&expected).expect("memref");
-        let (Some((_, eo)), Some((rs, ro))) = (exp.strides_and_offset(), sub.strides_and_offset()) else { return Err(layout_mismatch()) };
+        let exp = memref(itn, expected).expect("memref");
+        let (Some((_, eo)), Some((rs, ro))) = (exp.strides_and_offset(itn), sub.strides_and_offset(itn)) else { return Err(layout_mismatch()) };
         if eo != ro {
             return Err(layout_mismatch());
         }
-        let Some(unused) = memref_rank_reduction_mask(&exp, &sub, &sizes) else { return Err(layout_mismatch()) };
+        let Some(unused) = memref_rank_reduction_mask(itn, &exp, &sub, &sizes) else { return Err(layout_mismatch()) };
         let kept: Vec<i64> = target_strides.iter().zip(&unused).filter(|(_, u)| !**u).map(|(s, _)| *s).collect();
         if kept != rs {
             return Err(layout_mismatch());
@@ -416,16 +417,16 @@ impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute
 /// `memref.reinterpret_cast`：`ReinterpretCastOp::verify`
 pub struct ReinterpretCast;
 
-impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ReinterpretCast {
-    fn check((source, so, ss, st, result): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)> for ReinterpretCast {
+    fn check(itn: &Interners, (source, so, ss, st, result): (Ty, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)) -> Result<(), String> {
         let src_ty = source;
-        let (Some(src), Some(res)) = (memref(src_ty), memref(result)) else { return Ok(()) };
-        if src.memory_space() != res.memory_space() {
-            return Err(format!("different memory spaces specified for source type '{src_ty}' and result memref type '{result}'"));
+        let (Some(src), Some(res)) = (memref(itn, src_ty), memref(itn, result)) else { return Ok(()) };
+        if src.memory_space(itn) != res.memory_space(itn) {
+            return Err(format!("different memory spaces specified for source type '{src_ty}' and result memref type '{result}'", src_ty = Printer::type_text(itn, src_ty), result = Printer::type_text(itn, result)));
         }
-        let (se, re) = (src_ty.element_type(), result.element_type());
+        let (se, re) = (Shaped::elem_of(src_ty, itn), Shaped::elem_of(result, itn));
         if se != re {
-            return Err(format!("source element type ('{se}') does not match result element type ('{re}')"));
+            return Err(format!("source element type ('{se}') does not match result element type ('{re}')", se = Printer::type_text(itn, se), re = Printer::type_text(itn, re)));
         }
         let show = |n: i64| if n == Dim::DYNAMIC { String::from("dynamic") } else { format!("{n}") };
         let (offsets, sizes, strides) = (so.ints().unwrap_or_default(), ss.ints().unwrap_or_default(), st.ints().unwrap_or_default());
@@ -434,8 +435,8 @@ impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute
                 return Err(format!("expected result type with size = {} instead of {r} in dim = {i}", show(e)));
             }
         }
-        let Some((rs, ro)) = res.strides_and_offset() else {
-            return Err(format!("expected result type to have strided layout but found '{result}'"));
+        let Some((rs, ro)) = res.strides_and_offset(itn) else {
+            return Err(format!("expected result type to have strided layout but found '{result}'", result = Printer::type_text(itn, result)));
         };
         let e = offsets.first().copied().unwrap_or(0);
         if ro != Dim::DYNAMIC && ro != e {
@@ -451,9 +452,9 @@ impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute
 }
 
 /// 建 memref 类型：各维、元素、布局（`None` 为恒等）、内存空间
-fn memref_type<'a>(dims: &[i64], elem: &Type<'a>, layout: Option<Attribute<'a>>, space: Option<&Attribute<'a>>) -> Type<'a> {
-    let extras = layout.into_iter().chain(space.cloned()).collect();
-    Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: mlircontext::ShapedKind::MemRef, shape: Some(dims.iter().map(|n| dim(*n)).collect()), elem: alloc::boxed::Box::new(elem.clone()), extras }))
+fn memref_type(itn: &Interners, dims: &[i64], elem: Ty, layout: Option<Attribute<'static>>, space: Option<&Attribute<'static>>) -> Ty {
+    let extras = layout.iter().chain(space).map(|a| itn.legacy_attr_id(a)).collect();
+    itn.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(dims.iter().map(|n| dim(*n)).collect()), elem, extras })
 }
 
 /// 上游 `verifyCollapsedShape`（允许一组里有多个动态维）
@@ -497,20 +498,20 @@ fn collapsed_shape(collapsed: &[i64], expanded: &[i64], groups: &[Vec<i64>]) -> 
 /// `memref.expand_shape`：`ExpandShapeOp::verify`
 pub struct ExpandShape;
 
-impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExpandShape {
-    fn check((src, output_shape, reassoc, static_shape, result): (&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, &[Ty], &Attribute<'static>, &Attribute<'static>, Ty)> for ExpandShape {
+    fn check(itn: &Interners, (src, output_shape, reassoc, static_shape, result): (Ty, &[Ty], &Attribute<'static>, &Attribute<'static>, Ty)) -> Result<(), String> {
         let src_ty = src;
-        let (Some(s), Some(r)) = (memref(src_ty), memref(result)) else { return Ok(()) };
+        let (Some(s), Some(r)) = (memref(itn, src_ty), memref(itn, result)) else { return Ok(()) };
         let (Some(sd), Some(rd)) = (s.dims(), r.dims()) else { return Ok(()) };
         if sd.len() > rd.len() {
             return Err(format!("has source rank {} and result rank {}. This is not an expansion ({} > {}).", sd.len(), rd.len(), sd.len(), rd.len()));
         }
         let groups = reassociation(reassoc);
         collapsed_shape(&sd, &rd, &groups)?;
-        let layout = if identity(&s) {
+        let layout = if identity(itn, &s) {
             None
         } else {
-            let (src_strides, offset) = s.strides_and_offset().ok_or_else(|| String::from("invalid source layout map"))?;
+            let (src_strides, offset) = s.strides_and_offset(itn).ok_or_else(|| String::from("invalid source layout map"))?;
             let mut rev = Vec::new();
             let mut at = rd.len();
             for (group, stride) in groups.iter().zip(&src_strides).rev() {
@@ -525,9 +526,9 @@ impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'stati
             strides.resize(rd.len(), 1);
             Some(Attribute::from(mlircontext::StridedLayout { strides, offset }))
         };
-        let expected = memref_type(&rd, src_ty.element_type(), layout, s.memory_space());
-        if expected != *result {
-            return Err(format!("expected expanded type to be '{expected}' but found '{result}'"));
+        let expected = memref_type(itn, &rd, Shaped::elem_of(src_ty, itn), layout, s.memory_space(itn));
+        if expected != result {
+            return Err(format!("expected expanded type to be '{expected}' but found '{result}'", result = Printer::type_text(itn, result), expected = Printer::type_text(itn, expected)));
         }
         let statics = static_shape.ints().unwrap_or_default();
         if statics.len() != rd.len() {
@@ -551,21 +552,21 @@ impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'stati
 /// `memref.collapse_shape`：`CollapseShapeOp::verify`
 pub struct CollapseShape;
 
-impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for CollapseShape {
-    fn check((src, reassoc, result): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, &Attribute<'static>, Ty)> for CollapseShape {
+    fn check(itn: &Interners, (src, reassoc, result): (Ty, &Attribute<'static>, Ty)) -> Result<(), String> {
         let src_ty = src;
-        let (Some(s), Some(r)) = (memref(src_ty), memref(result)) else { return Ok(()) };
+        let (Some(s), Some(r)) = (memref(itn, src_ty), memref(itn, result)) else { return Ok(()) };
         let (Some(sd), Some(rd)) = (s.dims(), r.dims()) else { return Ok(()) };
         if sd.len() < rd.len() {
             return Err(format!("has source rank {} and result rank {}. This is not a collapse ({} < {}).", sd.len(), rd.len(), sd.len(), rd.len()));
         }
         let groups = reassociation(reassoc);
         collapsed_shape(&rd, &sd, &groups)?;
-        let layout = if identity(&s) {
+        let layout = if identity(itn, &s) {
             None
         } else {
             let bad = || String::from("invalid source layout map or collapsing non-contiguous dims");
-            let (src_strides, offset) = s.strides_and_offset().ok_or_else(bad)?;
+            let (src_strides, offset) = s.strides_and_offset(itn).ok_or_else(bad)?;
             let mut strides = Vec::new();
             for group in &groups {
                 let mut end = group.len();
@@ -591,9 +592,9 @@ impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for CollapseSh
             }
             Some(Attribute::from(mlircontext::StridedLayout { strides, offset }))
         };
-        let expected = memref_type(&rd, src_ty.element_type(), layout, s.memory_space());
-        if expected != *result {
-            return Err(format!("expected collapsed type to be '{expected}' but found '{result}'"));
+        let expected = memref_type(itn, &rd, Shaped::elem_of(src_ty, itn), layout, s.memory_space(itn));
+        if expected != result {
+            return Err(format!("expected collapsed type to be '{expected}' but found '{result}'", result = Printer::type_text(itn, result), expected = Printer::type_text(itn, expected)));
         }
         Ok(())
     }
@@ -602,8 +603,8 @@ impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for CollapseSh
 /// `memref.transpose`：`TransposeOp::verify` 的置换检查（结果类型与规范化布局的比较还没做）
 pub struct TransposePermutation;
 
-impl Constraint<(&Type<'_>, &Attribute<'static>)> for TransposePermutation {
-    fn check((input, permutation): (&Type<'_>, &Attribute<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, &Attribute<'static>)> for TransposePermutation {
+    fn check(itn: &Interners, (input, permutation): (Ty, &Attribute<'static>)) -> Result<(), String> {
         let map = mlircontext::AffineMap::try_from(permutation).ok();
         let permutes = map.as_ref().is_some_and(|m| {
             let mut seen = alloc::vec![false; m.dims as usize];
@@ -614,7 +615,7 @@ impl Constraint<(&Type<'_>, &Attribute<'static>)> for TransposePermutation {
                 })
         });
         let Some(map) = map.filter(|_| permutes) else { return Err(String::from("expected a permutation map")) };
-        if Some(map.dims as usize) != input.dims().map(|d| d.len()) {
+        if Some(map.dims as usize) != Shaped::dims_of(input, itn).map(|d| d.len()) {
             return Err(String::from("expected a permutation map of same rank as the input"));
         }
         Ok(())
@@ -624,15 +625,15 @@ impl Constraint<(&Type<'_>, &Attribute<'static>)> for TransposePermutation {
 /// `memref.dma_start`：操作数按 源、源下标、目标、目标下标、元素数、标记、标记下标、[步长、每段元素数] 排（`DmaStartOp::verify`）
 pub struct DmaStartLayout;
 
-impl Constraint<(&[&Type<'_>],)> for DmaStartLayout {
-    fn check((ops,): (&[&Type<'_>],)) -> Result<(), String> {
+impl Constraint<(&[Ty],)> for DmaStartLayout {
+    fn check(itn: &Interners, (ops,): (&[Ty],)) -> Result<(), String> {
         let n = ops.len();
         if n < 4 {
             return Err(String::from("expected at least 4 operands"));
         }
         let ty = |i: usize| ops[i];
-        let rank_of = |i: usize| memref(ty(i)).and_then(|m| m.rank());
-        let all_index = |from: usize, len: usize| (from..from + len).all(|i| *ty(i) == Type::Index);
+        let rank_of = |i: usize| memref(itn, ty(i)).and_then(|m| m.rank());
+        let all_index = |from: usize, len: usize| (from..from + len).all(|i| ty(i) == Ty::INDEX);
         // 1. 源
         let Some(src_rank) = rank_of(0) else { return Err(String::from("expected source to be of memref type")) };
         if n < src_rank + 4 {
@@ -653,7 +654,7 @@ impl Constraint<(&[&Type<'_>],)> for DmaStartLayout {
         }
         // 3. 元素数
         let num = dst + 1 + dst_rank;
-        if *ty(num) != Type::Index {
+        if ty(num) != Ty::INDEX {
             return Err(String::from("expected num elements to be of index type"));
         }
         // 4. 标记
@@ -670,7 +671,7 @@ impl Constraint<(&[&Type<'_>],)> for DmaStartLayout {
             return Err(String::from("incorrect number of operands"));
         }
         // 5. 步长
-        if n == expected + 2 && (*ty(n - 2) != Type::Index || *ty(n - 1) != Type::Index) {
+        if n == expected + 2 && (ty(n - 2) != Ty::INDEX || ty(n - 1) != Ty::INDEX) {
             return Err(String::from("expected stride and num elements per stride to be of type index"));
         }
         Ok(())

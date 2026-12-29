@@ -3,19 +3,19 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::Type;
+use mlircontext::{Interners, Ty};
 
-use crate::Constraint;
+use crate::{Constraint, Printer};
 
 /// `index.casts` / `index.castu`：两边恰有一边是 `index`（`CastSOp::areCastCompatible`，经 `CastOpInterface` 校验）
 pub struct IndexCastPair;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for IndexCastPair {
-    fn check((input, output): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Ty, Ty)> for IndexCastPair {
+    fn check(itn: &Interners, (input, output): (Ty, Ty)) -> Result<(), String> {
         let src = input;
-        if (*src == Type::Index) != (*output == Type::Index) {
+        if (src == Ty::INDEX) != (output == Ty::INDEX) {
             return Ok(());
         }
-        Err(format!("operand type '{src}' and result type '{output}' are cast incompatible"))
+        Err(format!("operand type '{src}' and result type '{output}' are cast incompatible", src = Printer::type_text(itn, src), output = Printer::type_text(itn, output)))
     }
 }

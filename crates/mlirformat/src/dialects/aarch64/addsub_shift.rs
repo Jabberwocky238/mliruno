@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{Interners, Type, ValueId};
 
 use super::common::{asm_gpr, asm_shift, asm_shift_suffix, bits, gpr_read, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, R31};
@@ -59,7 +59,7 @@ impl ShiftRange {
 }
 
 impl Constraint<(&u8, &u8, &Gpr)> for ShiftRange {
-    fn check((shift, amount, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check(_: &Interners, (shift, amount, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*shift, *amount, *rd).map_err(|e| String::from(e).into())
     }
 }

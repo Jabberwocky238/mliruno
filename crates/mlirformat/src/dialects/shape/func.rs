@@ -10,7 +10,7 @@ use super::*;
 pub struct FuncOp {
     pub sym_name: String,
     #[attr]
-    pub function_type: Type<'static>,
+    pub function_type: Ty,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
     pub sym_visibility: Option<String>,

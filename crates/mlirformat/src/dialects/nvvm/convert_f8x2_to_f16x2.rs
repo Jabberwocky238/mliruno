@@ -10,7 +10,7 @@ pub struct ConvertF8x2ToF16x2Op {
     pub src: ValueId,
     #[name = "srcType"]
     #[attr]
-    pub src_type: Type<'static>,
+    pub src_type: Ty,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'static>>,
     pub dst: Ty,

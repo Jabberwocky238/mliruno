@@ -22,10 +22,10 @@ impl<'a> IRParse<'a> for IndexSwitch {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = IndexSwitch::default();
         op.arg = p.value(ssa)?;
-        p.typed(ssa, op.arg, Type::Index);
+        p.typed(ssa, op.arg, Ty::INDEX);
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         if p.eat("->") {
-            op.results = p.types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.results = p.types()?;
         }
         // region 的顺序：default 在前、各 case 在后，但文本里 case 先出现：先读 case，最后把 default 挪到最前
         let mut values = Vec::new();
@@ -51,7 +51,7 @@ impl IRPrint for IndexSwitch {
         let mut out = format!(" {}", p.value(self.arg));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         out.push(' ');
         let values = self.cases.ints().unwrap_or_default();

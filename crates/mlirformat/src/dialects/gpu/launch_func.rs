@@ -54,11 +54,11 @@ fn triple<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<[ValueId; 
 
 impl<'a> IRParse<'a> for LaunchFunc {
     fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = crate::Cursor::fixed_type("!gpu.async.token");
+        let token = crate::Cursor::fixed_type(ssa.interners(), "!gpu.async.token");
         let mut f = LaunchFunc::default();
         let (mut async_object_ty, mut kernel_operands_ty) = (Vec::new(), Vec::new());
         if p.eat_kw("async") {
-            f.async_token = Some(ssa.interners().legacy_ty(&token));
+            f.async_token = Some(token);
         }
         if p.eat("[") {
             f.async_dependencies = p.list("]", |p| p.value(ssa))?;
@@ -66,7 +66,7 @@ impl<'a> IRParse<'a> for LaunchFunc {
         if p.eat("<") {
             f.async_object.push(p.value(ssa)?);
             p.expect(":")?;
-            async_object_ty.push(p.ty()?.into_static());
+            async_object_ty.push(p.ty()?);
             p.expect(">")?;
         }
         f.kernel = p.attr()?.into_static();
@@ -82,7 +82,7 @@ impl<'a> IRParse<'a> for LaunchFunc {
         p.expect_lit("threads")?;
         p.expect_lit("in")?;
         [f.block_size_x, f.block_size_y, f.block_size_z] = triple(p, ssa)?;
-        let grid_size_x_ty = if p.eat(":") { p.ty()?.into_static() } else { Type::Index };
+        let grid_size_x_ty = if p.eat(":") { p.ty()? } else { Ty::INDEX };
         if let Some([x, y, z]) = clusters {
             (f.cluster_size_x, f.cluster_size_y, f.cluster_size_z) = (vec![x], vec![y], vec![z]);
         }
@@ -95,7 +95,7 @@ impl<'a> IRParse<'a> for LaunchFunc {
             for (v, t) in p.list(")", |p| {
                 let v = p.value(ssa)?;
                 p.expect(":")?;
-                Ok((v, p.ty()?.into_static()))
+                Ok((v, p.ty()?))
             })? {
                 f.kernel_operands.push(v);
                 kernel_operands_ty.push(t);
@@ -106,16 +106,16 @@ impl<'a> IRParse<'a> for LaunchFunc {
         // 先用后定义的值取读到的类型
         let index = grid_size_x_ty.clone();
         for v in [f.grid_size_x, f.grid_size_y, f.grid_size_z, f.block_size_x, f.block_size_y, f.block_size_z].into_iter().chain(f.cluster_size_x.iter().chain(&f.cluster_size_y).chain(&f.cluster_size_z).copied()) {
-            p.typed(ssa, v, index.clone());
+            p.typed(ssa, v, index);
         }
         for (v, t) in f.async_dependencies.iter().zip(&async_dependencies_ty) {
-            p.typed(ssa, *v, t.clone());
+            p.typed(ssa, *v, *t);
         }
         for (v, t) in f.async_object.iter().zip(&async_object_ty).chain(f.kernel_operands.iter().zip(&kernel_operands_ty)) {
-            p.typed(ssa, *v, t.clone());
+            p.typed(ssa, *v, *t);
         }
         for v in &f.dynamic_shared_memory_size {
-            p.typed(ssa, *v, Type::int(32));
+            p.typed(ssa, *v, Ty::I32);
         }
         Ok(f)
     }

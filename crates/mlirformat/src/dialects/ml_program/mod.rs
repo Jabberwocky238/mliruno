@@ -2,7 +2,7 @@
 //! 注册哪些 op 由使用者负责：`MlProgramDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, Extended, FunctionType, IntoStatic, NamedAttr, RegionId, Str, Ty, Type, ValueId};
+use mlircontext::{Attribute, Context, Extended, FunctionType, Interners, IntoStatic, NamedAttr, RegionId, Str, Ty, Type, TypeData, ValueId};
 
 #[allow(unused_imports)]
 use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
@@ -39,8 +39,8 @@ impl MlProgramDialect {
 }
 
 /// `!ml_program.token`
-fn token_type() -> Type<'static> {
-    Type::Extended(alloc::boxed::Box::new(Extended { name: Str::from("ml_program.token"), body: None, params: alloc::vec::Vec::new() }))
+fn token_type(itn: &Interners) -> Ty {
+    itn.ty(TypeData::Extended { name: itn.sym("ml_program.token"), body: None, params: Default::default() })
 }
 
 /// `custom<SymbolVisibility>`：必须写 `public` / `private` / `nested` 之一
@@ -55,7 +55,7 @@ fn parse_visibility(p: &mut Cursor<'_, '_>) -> Result<String, ParseError> {
 
 /// `custom<TokenOrdering>`：`ordering(() -> !ml_program.token)`、`ordering(%a, %b -> !ml_program.token)`；
 /// 返回 (消耗的令牌, 是否产出令牌)
-fn parse_ordering<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<(alloc::vec::Vec<ValueId>, Option<Type<'static>>), ParseError> {
+fn parse_ordering<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<(alloc::vec::Vec<ValueId>, Option<Ty>), ParseError> {
     if !p.eat_kw("ordering") {
         return Ok((alloc::vec::Vec::new(), None));
     }
@@ -67,15 +67,16 @@ fn parse_ordering<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<(a
         p.values(ssa)?
     };
     for &v in &consume {
-        p.typed(ssa, v, token_type());
+        let t = token_type(ssa.interners());
+        p.typed(ssa, v, t);
     }
     p.expect("->")?;
-    let produce = p.ty()?.into_static();
+    let produce = p.ty()?;
     p.expect(")")?;
     Ok((consume, Some(produce)))
 }
 
-fn print_ordering(p: &Printer<'_>, consume: &[ValueId], produce: &Option<Type<'static>>) -> String {
+fn print_ordering(itn: &Interners, p: &Printer<'_>, consume: &[ValueId], produce: Option<Ty>) -> String {
     if consume.is_empty() && produce.is_none() {
         return String::new();
     }
@@ -86,7 +87,7 @@ fn print_ordering(p: &Printer<'_>, consume: &[ValueId], produce: &Option<Type<'s
         out.push_str(&p.values(consume));
     }
     if let Some(t) = produce {
-        out.push_str(&format!(" -> {t}"));
+        out.push_str(&format!(" -> {t}", t = Printer::type_text(itn, t)));
     }
     out.push(')');
     out

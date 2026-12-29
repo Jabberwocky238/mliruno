@@ -207,12 +207,12 @@ impl Lo12 {
 
 /// 符号存 `@foo`，addend 不为 0 时为 `[@foo, 16]`；没有名字的不存
 impl PropValue for Symbol {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         let (s, addend) = match a {
             None => return Ok(Self::default()),
             Some(Attribute::SymbolRef(s)) => (s, 0),
             Some(Attribute::Array(v)) => match v.as_slice() {
-                [Attribute::SymbolRef(s), k] => (s, <i64 as PropValue>::from_attr(Some(k), spec)?),
+                [Attribute::SymbolRef(s), k] => (s, <i64 as PropValue>::from_attr(itn, Some(k), spec)?),
                 _ => return Err(()),
             },
             Some(_) => return Err(()),
@@ -221,7 +221,7 @@ impl PropValue for Symbol {
         Ok(Self { name: name.to_string(), addend })
     }
 
-    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &mlircontext::Interners, _: &Slot) -> Option<Attribute<'static>> {
         if self.name.is_empty() {
             return None;
         }
@@ -233,15 +233,15 @@ impl PropValue for Symbol {
         Self::ir_parse(p)
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
         self.ir()
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
         !self.name.is_empty()
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self::default()
     }
 
@@ -252,17 +252,17 @@ impl PropValue for Symbol {
 
 /// 数存整数，符号存成符号属性（见 [`Symbol`]）；custom 形式为 `8` 或 `@foo+8`
 impl PropValue for Lo12 {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         match a {
-            Some(Attribute::SymbolRef(_) | Attribute::Array(_)) => Symbol::from_attr(a, spec).map(Self::Symbol),
-            _ => <i64 as PropValue>::from_attr(a, spec).map(Self::Imm),
+            Some(Attribute::SymbolRef(_) | Attribute::Array(_)) => Symbol::from_attr(itn, a, spec).map(Self::Symbol),
+            _ => <i64 as PropValue>::from_attr(itn, a, spec).map(Self::Imm),
         }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
         match self {
             Self::Imm(v) => Some(Attribute::bare_int(*v)),
-            Self::Symbol(s) => s.to_attr(spec),
+            Self::Symbol(s) => s.to_attr(itn, spec),
         }
     }
 
@@ -270,18 +270,18 @@ impl PropValue for Lo12 {
         if p.at(b'@') { Symbol::ir_parse(p).map(Self::Symbol) } else { <i64 as PropValue>::parse(p, spec).map(Self::Imm) }
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
         match self {
             Self::Imm(v) => format!("{v}"),
             Self::Symbol(s) => s.ir(),
         }
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self::default()
     }
 
@@ -292,17 +292,17 @@ impl PropValue for Lo12 {
 
 /// 数存整数，符号存成符号属性（见 [`Symbol`]）；custom 形式为 `+8` 或 `@foo+16`
 impl PropValue for PcRel {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        Ok(match Lo12::from_attr(a, spec)? {
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        Ok(match Lo12::from_attr(itn, a, spec)? {
             Lo12::Imm(v) => Self::Offset(v),
             Lo12::Symbol(s) => Self::Symbol(s),
         })
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
         match self {
             Self::Offset(v) => Some(Attribute::bare_int(*v)),
-            Self::Symbol(s) => s.to_attr(spec),
+            Self::Symbol(s) => s.to_attr(itn, spec),
         }
     }
 
@@ -310,15 +310,15 @@ impl PropValue for PcRel {
         Self::ir_parse(p)
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
         self.ir()
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self::default()
     }
 

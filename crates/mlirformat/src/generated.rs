@@ -99,7 +99,7 @@ pub fn flag_field(ssa: &SsaCfg<'_>, op: OpId, name: &str, at: usize, attr: &str,
         Some(a) => Some(itn.legacy_attr(a)),
         None => o.attr(itn, attr),
     };
-    <bool as PropValue>::from_attr(value, slot).ok()
+    <bool as PropValue>::from_attr(itn, value, slot).ok()
 }
 
 /// 原样存属性的字段：第 `at` 个 property，借驻留表里的

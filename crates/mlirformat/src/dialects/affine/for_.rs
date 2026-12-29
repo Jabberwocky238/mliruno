@@ -56,17 +56,16 @@ impl<'a> IRParse<'a> for ForOp {
         if p.eat_kw("iter_args") {
             iters = crate::dialects::scf::assignments(p, ssa)?;
             p.expect("->")?;
-            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.results = p.arrow_types()?;
         }
         if iters.len() != op.results.len() {
             return p.err("mismatch between the number of loop-carried values and results");
         }
-        let mut args = vec![(iv, Type::Index, None)];
+        let mut args = vec![(iv, Ty::INDEX, None)];
         for ((name, init), t) in iters.into_iter().zip(&op.results) {
             op.inits.push(init);
-            let t = ssa.interners().legacy_type(*t).clone();
-            p.typed(ssa, init, t.clone());
-            args.push((name, t, None));
+            p.typed(ssa, init, *t);
+            args.push((name, *t, None));
         }
         op.region = p.region_with_entry(ctx, ssa, args)?;
         p.close_region(ssa, op.region, "affine.yield");
@@ -87,7 +86,7 @@ impl IRPrint for ForOp {
         }
         out.push_str(&crate::dialects::scf::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.inits));
         if !self.inits.is_empty() {
-            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         out.push(' ');
         if self.inits.is_empty() {

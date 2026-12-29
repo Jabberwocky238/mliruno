@@ -505,7 +505,7 @@ impl Addr {
 }
 
 impl PropValue for Addr {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
+    fn from_attr(_: &mlircontext::Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         match a {
             None => Ok(Self::default()),
             Some(Attribute::Dict(es)) => Self::from_entries(es),
@@ -513,7 +513,7 @@ impl PropValue for Addr {
         }
     }
 
-    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &mlircontext::Interners, _: &Slot) -> Option<Attribute<'static>> {
         let es = self.entries();
         (!es.is_empty()).then_some(Attribute::Dict(es))
     }
@@ -526,15 +526,15 @@ impl PropValue for Addr {
         }
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.to_attr(spec).map_or_else(|| String::from("{}"), |a| format!("{a}"))
+    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
+        self.to_attr(itn, spec).map_or_else(|| String::from("{}"), |a| format!("{a}"))
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
         *self != Self::default()
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self::default()
     }
 
@@ -557,8 +557,9 @@ mod addr_tests {
             Addr { rip: true, disp: Disp::Symbol(crate::dialects::x86::symbol::Symbol { name: alloc::string::String::from("foo"), addend: 8 }), ..Addr::default() },
             Addr { disp_len: 4, sib: true, ..Addr::default() },
         ] {
-            let attr = a.to_attr(&spec);
-            assert_eq!(Addr::from_attr(attr.as_ref(), &spec), Ok(a));
+            let itn = mlircontext::Interners::default();
+            let attr = a.to_attr(&itn, &spec);
+            assert_eq!(Addr::from_attr(&itn, attr.as_ref(), &spec), Ok(a));
         }
     }
 }

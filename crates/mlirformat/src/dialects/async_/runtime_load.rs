@@ -23,15 +23,15 @@ impl<'a> IRParse<'a> for RuntimeLoadOp {
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
         let ty = p.ty_stripped("!async.value")?;
-        let Some(result) = unwrapped(&ty) else { return p.err("expected !async.value type") };
+        let itn = ssa.interners();
+        let Some(result) = unwrapped(itn, ty) else { return p.err("expected !async.value type") };
         p.typed(ssa, storage, ty);
-        let result = ssa.interners().legacy_ty(&result);
         Ok(RuntimeLoadOp { storage, result, attrs })
     }
 }
 
 impl IRPrint for RuntimeLoadOp {
     fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        alloc::format!(" {}{} : {}", p.value(self.storage), p.attr_dict(&self.attrs, &[]), Printer::type_stripped(ssa.value(self.storage).ty(), "!async.value"))
+        alloc::format!(" {}{} : {}", p.value(self.storage), p.attr_dict(&self.attrs, &[]), Printer::type_stripped(ssa.interners(), ssa.value(self.storage).ty_id(), "!async.value"))
     }
 }

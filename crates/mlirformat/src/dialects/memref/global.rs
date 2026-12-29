@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::{TypeData, Interners};
+
 /// `memref.global ["private"] [constant] @name : memref<..> [= uninitialized | = dense<..>] {attrs}`
 ///
 /// 初值在 custom 形式里不带类型，类型是 memref 对应的 tensor（MLIR 的 `getTensorTypeFromMemRefType`）；
@@ -13,7 +15,7 @@ pub struct GlobalOp {
     pub sym_visibility: Option<String>,
     #[name = "type"]
     #[attr]
-    pub type_: Type<'static>,
+    pub type_: Ty,
     pub initial_value: Option<Attribute<'static>>,
     pub constant: bool,
     #[attr(int = "i64")]
@@ -21,22 +23,23 @@ pub struct GlobalOp {
 }
 
 /// memref 类型对应的 tensor 类型：同形状、同元素，去掉布局与内存空间
-fn tensor_of(t: &Type<'_>) -> Type<'static> {
-    match t {
-        Type::Shaped(s) => Type::Shaped(Box::new(Shaped { kind: ShapedKind::Tensor, shape: s.shape.clone(), elem: Box::new((*s.elem).clone().into_static()), extras: Vec::new() })),
-        t => t.clone().into_static(),
+fn tensor_of(itn: &Interners, t: Ty) -> Ty {
+    match crate::Shaped::memref(t, itn) {
+        Some(s) => itn.ty(TypeData::Shaped { kind: mlircontext::ShapedKind::Tensor, shape: s.shape.map(Into::into), elem: s.elem, extras: Default::default() }),
+        None => t,
     }
 }
 
 impl<'a> IRParse<'a> for GlobalOp {
-    fn ir_parse(_: &Context, _: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.ws();
         let sym_visibility = if p.peek() == Some(b'"') { Some(String::from(p.string()?)) } else { None };
         let constant = p.eat_kw("constant");
         p.ws();
         let sym_name = String::from(p.symbol_name()?);
         p.expect(":")?;
-        let type_ = p.ty()?.into_static();
+        let type_ = p.ty()?;
+        let itn = ssa.interners();
         let mut initial_value = None;
         if p.eat("=") {
             initial_value = Some(if p.eat_kw("uninitialized") {
@@ -44,7 +47,7 @@ impl<'a> IRParse<'a> for GlobalOp {
             } else {
                 match p.attr_bare()?.into_static() {
                     Attribute::Builtin { name, body, ty: None } => {
-                        let a = Attribute::Builtin { name, body, ty: Some(tensor_of(&type_)) };
+                        let a = Attribute::Builtin { name, body, ty: Some(itn.legacy_type(tensor_of(itn, type_)).clone()) };
                         // 同 MLIR：dense 初值按元素值打印（splat、浮点 APFloat 写法）
                         match mlircontext::Const::try_from(&a) {
                             Ok(c) => c.into(),
@@ -69,7 +72,7 @@ impl<'a> IRParse<'a> for GlobalOp {
 }
 
 impl IRPrint for GlobalOp {
-    fn ir_print(&self, _: &Context, _: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::new();
         if let Some(v) = &self.sym_visibility {
             out.push_str(&format!(" \"{v}\""));
@@ -77,7 +80,7 @@ impl IRPrint for GlobalOp {
         if self.constant {
             out.push_str(" constant");
         }
-        out.push_str(&format!(" {} : {}", crate::Printer::symbol_text(&self.sym_name), self.type_));
+        out.push_str(&format!(" {} : {}", crate::Printer::symbol_text(&self.sym_name), crate::Printer::type_text(ssa.interners(), self.type_)));
         match &self.initial_value {
             None => {}
             Some(Attribute::Unit) => out.push_str(" = uninitialized"),

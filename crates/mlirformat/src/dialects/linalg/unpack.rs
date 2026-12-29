@@ -61,15 +61,15 @@ impl<'a> IRParse<'a> for UnPackOp {
         op.dest = p.value(ssa)?;
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let source_ty = p.ty()?.into_static();
+        let source_ty = p.ty()?;
         p.expect("->")?;
-        let dest_ty = p.ty()?.into_static();
+        let dest_ty = p.ty()?;
         p.typed(ssa, op.source, source_ty);
-        p.typed(ssa, op.dest, dest_ty.clone());
+        p.typed(ssa, op.dest, dest_ty);
         for v in &op.inner_tiles {
-            p.typed(ssa, *v, Type::Index);
+            p.typed(ssa, *v, Ty::INDEX);
         }
-        op.result = dest_ty.as_tensor().map(|t| ssa.interners().legacy_ty(t)).into_iter().collect();
+        op.result = Some(dest_ty).filter(|t| crate::Shaped::tensor(*t, ssa.interners()).is_some()).into_iter().collect();
         if !op.attrs.iter().any(|a| &*a.name == "operandSegmentSizes") {
             op.attrs.push(mlircontext::NamedAttr::of("operandSegmentSizes", mlircontext::Attribute::dense_i32(&[1, 1, 0, op.inner_tiles.len()])));
             op.attrs.sort_by(|a, b| a.name.cmp(&b.name));

@@ -25,7 +25,7 @@ pub struct ExecuteOp {
 
 impl<'a> IRParse<'a> for ExecuteOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = Cursor::fixed_type("!async.token");
+        let token = Cursor::fixed_type(ssa.interners(), "!async.token");
         let mut dependencies = Vec::new();
         p.ws();
         if p.eat("[") {
@@ -35,11 +35,11 @@ impl<'a> IRParse<'a> for ExecuteOp {
             }
             p.expect("]")?;
             for &d in &dependencies {
-                p.typed(ssa, d, token.clone());
+                p.typed(ssa, d, token);
             }
         }
         let mut body_operands = Vec::new();
-        let mut args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)> = Vec::new();
+        let mut args: Vec<(Str<'a>, Ty, Option<Str<'a>>)> = Vec::new();
         p.ws();
         if p.eat("(") && !p.eat(")") {
             loop {
@@ -53,7 +53,7 @@ impl<'a> IRParse<'a> for ExecuteOp {
                 let name = p.value_name()?;
                 p.expect(":")?;
                 let ty = p.ty()?;
-                let inner: Type<'a> = unwrapped(&ty).map_or_else(|| ty.clone(), Into::into);
+                let inner = unwrapped(ssa.interners(), ty).unwrap_or(ty);
                 p.typed(ssa, v, ty);
                 body_operands.push(v);
                 args.push((name, inner, None));
@@ -65,11 +65,10 @@ impl<'a> IRParse<'a> for ExecuteOp {
             p.expect(")")?;
         }
         p.ws();
-        let body_results: Vec<Type<'static>> = if p.eat("->") { p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect() } else { Vec::new() };
+        let body_results: Vec<Ty> = if p.eat("->") { p.arrow_types()? } else { Vec::new() };
         let attrs = p.opt_attributes()?.into_iter().map(IntoStatic::into_static).collect();
         p.ws();
         let body_region = p.region_with_entry(ctx, ssa, args)?;
-        let (token, body_results) = (ssa.interners().legacy_ty(&token), body_results.iter().map(|t| ssa.interners().legacy_ty(t)).collect());
         Ok(ExecuteOp { dependencies, body_operands, token, body_results, body_region, attrs })
     }
 }

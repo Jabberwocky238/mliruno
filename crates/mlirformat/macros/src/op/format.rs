@@ -376,7 +376,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .props()
         .map(|f| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
-            quote!(__op.#id = <#ty as #root::PropValue>::absent(&#sp);)
+            quote!(__op.#id = <#ty as #root::PropValue>::absent(ssa.interners(), &#sp);)
         })
         .collect();
     let typed = g.typed();
@@ -494,7 +494,7 @@ impl Gen<'_> {
                 quote! {
                     #name => {
                         let v = __a.value.clone().unwrap_or(#root::Attribute::Unit);
-                        __op.#id = <#ty as #root::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp)
+                        __op.#id = <#ty as #root::PropValue>::from_attr(ssa.interners(), ::core::option::Option::Some(&v), &#sp)
                             .map_err(|()| #root::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
                     }
                 }
@@ -511,8 +511,8 @@ impl Gen<'_> {
             .map(|f| {
                 let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
                 quote! {
-                    if <#ty as #root::PropValue>::present(&self.#id, &#sp)
-                        && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, &#sp)
+                    if <#ty as #root::PropValue>::present(&self.#id, ssa.interners(), &#sp)
+                        && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, ssa.interners(), &#sp)
                     {
                         __all.push(#root::NamedAttr::of(#sp.name, a));
                     }
@@ -619,8 +619,7 @@ impl Gen<'_> {
                     let arities = targets.iter().map(|t| t.arity.tokens(root));
                     let assigns = targets.iter().enumerate().map(|(k, t)| {
                         let id = self.at(&t.ident);
-                        let conv = Self::conv(root, t);
-                        let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().map(#conv));
+                                let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().copied());
                         match t.arity {
                             Arity::Variadic => quote!(#id = #take.collect();),
                             Arity::Optional => quote!(#id = #take.next();),
@@ -645,8 +644,8 @@ impl Gen<'_> {
                 out
             }
             Elem::FnType(ins, outs) => {
-                let assign_in = self.assign_types(ins, quote!(__fn.inputs))?;
-                let assign_out = self.assign_types(outs, quote!(__fn.results))?;
+                let assign_in = self.assign_types(ins, quote!(__fn.0))?;
+                let assign_out = self.assign_types(outs, quote!(__fn.1))?;
                 quote! {
                     let __fn = p.fn_ty()?;
                     #assign_in
@@ -863,7 +862,7 @@ impl Gen<'_> {
         if f.reg {
             let (id, ty, msg) = (&f.ident, super::arity_of(&f.ty).1, format!("`${}` 的类型不是寄存器", f.name));
             let one = quote! {
-                match <#ty as #root::Reg>::from_type(&p.ty()?) {
+                match <#ty as #root::Reg>::from_type(ssa.interners().legacy_type(p.ty()?)) {
                     ::core::result::Result::Ok(r) => r,
                     ::core::result::Result::Err(()) => return p.err(#msg),
                 }
@@ -886,15 +885,14 @@ impl Gen<'_> {
         // 变长 operand 共用一个类型变量：文本里每个 operand 各写一次类型，按个数读，取第一个
         if let (Role::Operand { .. }, Arity::Variadic, Arity::One) = (&f.role, f.arity, target.arity) {
             let oid = &f.ident;
-            let set_t = target.type_val(quote!(t));
             return Ok(quote! {
                 for k in 0..__op.#oid.len() {
                     if k > 0 {
                         p.expect(",")?;
                     }
-                    let t = #root::IntoStatic::into_static(p.ty()?);
+                    let t = p.ty()?;
                     if k == 0 {
-                        #id = #set_t;
+                        #id = t;
                     }
                 }
             });
@@ -904,15 +902,9 @@ impl Gen<'_> {
             Some(prefix) => quote!(p.ty_stripped(#prefix)),
             None => quote!(p.ty()),
         };
-        let read_one = if target.handle { quote!(ssa.interners().legacy_ty(&#read?)) } else { quote!(#root::IntoStatic::into_static(#read?)) };
-        let read_all = if target.handle {
-            quote!(p.types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect())
-        } else {
-            quote!(p.types()?.into_iter().map(#root::IntoStatic::into_static).collect())
-        };
         Ok(match target.arity {
-            Arity::One => quote!(#id = #read_one;),
-            Arity::Optional => quote!(#id = ::core::option::Option::Some(#read_one);),
+            Arity::One => quote!(#id = #read?;),
+            Arity::Optional => quote!(#id = ::core::option::Option::Some(#read?);),
             Arity::Variadic => {
                 // 变长：个数跟着对应 operand 的个数（operand 已先读到时）；否则读逗号分隔的列表
                 let count = match &f.role {
@@ -931,11 +923,11 @@ impl Gen<'_> {
                                 if k > 0 {
                                     p.expect(",")?;
                                 }
-                                v.push(#read_one);
+                                v.push(#read?);
                             }
                             v
                         }
-                        ::core::option::Option::None => #read_all,
+                        ::core::option::Option::None => p.types()?,
                     };
                 }
             }
@@ -954,7 +946,6 @@ impl Gen<'_> {
 
     /// `functional-type` 一边读到的类型分给几个分组
     fn assign_types(&self, ns: &[String], list: TokenStream) -> syn::Result<TokenStream> {
-        let root = &self.s.root;
         if ns.is_empty() {
             return Ok(quote!());
         }
@@ -963,27 +954,17 @@ impl Gen<'_> {
         }
         let target = self.type_target(self.field(&ns[0])?)?;
         let id = self.at(&target.ident);
-        let conv = Self::conv(root, target);
         Ok(match target.arity {
-            Arity::Variadic => quote!(#id = #list.iter().map(#conv).collect();),
-            Arity::Optional => quote!(#id = #list.first().map(#conv);),
-            Arity::One => quote!(#id = #list.first().map(#conv).unwrap_or_default();),
+            Arity::Variadic => quote!(#id = #list;),
+            Arity::Optional => quote!(#id = #list.first().copied();),
+            Arity::One => quote!(#id = #list.first().copied().unwrap_or_default();),
         })
-    }
-
-    /// 读到的 `&Type` 变成字段的元素：存句柄的结果字段驻留，其余转成 `'static`
-    fn conv(root: &TokenStream, target: &Field) -> TokenStream {
-        if target.handle {
-            quote!(|t| ssa.interners().legacy_ty(t))
-        } else {
-            quote!(|t| #root::IntoStatic::into_static(::core::clone::Clone::clone(t)))
-        }
     }
 
     /// 一边有多个分组（`functional-type($source $shape, $result)`）：按顺序分，单个分组各取一个，
     /// 至多一个变长分组拿走其余的；可选分组无法分辨，不支持
     fn assign_types_split(&self, ns: &[String], list: TokenStream) -> syn::Result<TokenStream> {
-        let root = &self.s.root;
+
         let fields: Vec<&Field> = ns.iter().map(|n| self.field(n)).collect::<syn::Result<_>>()?;
         // 全是 operand：它们已先读到，各组的个数已知（MLIR 同），可选、变长分组都能分
         if fields.iter().all(|f| matches!(f.role, Role::Operand { .. })) {
@@ -999,8 +980,7 @@ impl Gen<'_> {
                     Arity::Optional => quote!(usize::from(__op.#oid.is_some())),
                     Arity::Variadic => quote!(__op.#oid.len()),
                 };
-                let conv = Self::conv(root, t);
-                let take = quote!(__list.iter().skip(__at).take(__n).map(#conv));
+                    let take = quote!(__list.iter().skip(__at).take(__n).copied());
                 out.extend(match t.arity {
                     Arity::Variadic => quote! { let __n = #n; #id = #take.collect(); __at += __n; },
                     Arity::Optional => quote! { let __n = #n; #id = #take.next(); __at += __n; },
@@ -1025,14 +1005,13 @@ impl Gen<'_> {
         };
         for t in targets {
             let id = self.at(&t.ident);
-            let conv = Self::conv(root, t);
             out.extend(match t.arity {
                 Arity::Variadic => quote! {
-                    #id = __list.iter().skip(__at).take(__rest).map(#conv).collect();
+                    #id = __list.iter().skip(__at).take(__rest).copied().collect();
                     __at += __rest;
                 },
                 _ => quote! {
-                    #id = __list.get(__at).map(#conv).unwrap_or_default();
+                    #id = __list.get(__at).copied().unwrap_or_default();
                     __at += 1;
                 },
             });
@@ -1165,22 +1144,19 @@ impl Gen<'_> {
             let Role::Operand { var: Some(var) } = &f.role else { continue };
             let Some(v) = self.s.by_ident(var) else { continue };
             let (id, vid) = (&f.ident, self.at(&v.ident));
-            // 类型变量是存句柄的结果字段时，先经驻留表取出结构（取完再借 `ssa` 标类型）
-            let one = if v.handle { quote!(::core::clone::Clone::clone(ssa.interners().legacy_type(#vid))) } else { quote!(::core::clone::Clone::clone(&#vid)) };
-            let each = if v.handle { quote!(let t = ::core::clone::Clone::clone(ssa.interners().legacy_type(t));) } else { quote!() };
             out.extend(match (f.arity, v.arity) {
-                (Arity::One, Arity::One) => quote!({ let t = #one; p.typed(ssa, __op.#id, t); }),
+                (Arity::One, Arity::One) => quote!(p.typed(ssa, __op.#id, #vid);),
                 (Arity::Optional, Arity::One) => quote! {
-                    if let ::core::option::Option::Some(x) = __op.#id { let t = #one; p.typed(ssa, x, t); }
+                    if let ::core::option::Option::Some(x) = __op.#id { p.typed(ssa, x, #vid); }
                 },
                 (Arity::Variadic, Arity::One) => quote! {
-                    for x in __op.#id.clone() { let t = #one; p.typed(ssa, x, t); }
+                    for x in __op.#id.clone() { p.typed(ssa, x, #vid); }
                 },
                 (_, Arity::Variadic) => quote! {
-                    for (x, t) in __op.#id.iter().copied().zip(#vid.clone()) { #each p.typed(ssa, x, t); }
+                    for (x, t) in __op.#id.iter().copied().zip(#vid.clone()) { p.typed(ssa, x, t); }
                 },
                 (Arity::One, Arity::Optional) => quote! {
-                    if let ::core::option::Option::Some(t) = #vid.clone() { #each p.typed(ssa, __op.#id, t); }
+                    if let ::core::option::Option::Some(t) = #vid.clone() { p.typed(ssa, __op.#id, t); }
                 },
                 (_, Arity::Optional) => quote!(),
             });
@@ -1192,9 +1168,8 @@ impl Gen<'_> {
     fn apply(&self, f: &Field, rule: &Infer) -> TokenStream {
         let root = &self.s.root;
         let (id, me) = (&f.ident, self.at(&f.ident));
-        // 推出的 `Type` 值存进字段的一项（存句柄的字段先驻留）
+        // 推出的类型存进字段的一项
         let one = |e: TokenStream| {
-            let e = f.type_val(e);
             match f.arity {
                 Arity::One => quote!(#me = #e;),
                 Arity::Optional => quote!(if #me.is_some() { #me = ::core::option::Option::Some(#e); }),
@@ -1225,58 +1200,37 @@ impl Gen<'_> {
                 }
             }
         };
-        // 规则里的源字段 `x` 当 `&Type` 用（存句柄的经驻留表取）
-        let x_ref = |x: &syn::Ident| {
-            let at = self.at(x);
-            match self.s.by_ident(x) {
-                Some(v) => v.type_ref(at),
-                None => quote!(&#at),
-            }
-        };
-        let x_handle = |x: &syn::Ident| self.s.by_ident(x).is_some_and(|v| v.handle);
+        let itn = quote!(ssa.interners());
+        let variadic = |x: &syn::Ident| self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic);
         match rule {
             Infer::I1(x) => {
-                let x = x_ref(x);
-                one(quote!(#root::IntoStatic::into_static((#x).i1_like())))
+                let x = self.at(x);
+                one(quote!(#root::Shaped::i1_like(#x, #itn)))
             }
             // 变长对变长：整列照抄（如 `memref.distinct_objects` 的结果类型即操作数类型）
-            Infer::Eq(x) if f.arity == Arity::Variadic && self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic) => {
-                let (xh, xa) = (x_handle(x), self.at(x));
-                match (f.handle, xh) {
-                    (false, false) | (true, true) => quote!(#me = ::core::clone::Clone::clone(&#xa);),
-                    (true, false) => quote!(#me = #xa.iter().map(|t| ssa.interners().legacy_ty(t)).collect();),
-                    (false, true) => quote!(#me = #xa.iter().map(|&t| ::core::clone::Clone::clone(ssa.interners().legacy_type(t))).collect();),
-                }
+            Infer::Eq(x) if f.arity == Arity::Variadic && variadic(x) => {
+                let x = self.at(x);
+                quote!(#me = ::core::clone::Clone::clone(&#x);)
             }
-            Infer::Eq(x) => {
-                let x = x_ref(x);
-                one(quote!(::core::clone::Clone::clone(#x)))
-            }
+            Infer::Eq(x) => one(self.at(x)),
             Infer::Of(x) => {
-                let x = x_ref(x);
-                one(quote!((#x).own_type().map(#root::IntoStatic::into_static).unwrap_or_default()))
+                let x = self.at(x);
+                one(quote!((#x).own_type().map(|t| #itn.legacy_ty(&t)).unwrap_or_default()))
             }
-            Infer::Is(t) => one(quote!(#root::Cursor::fixed_type(#t))),
+            Infer::Is(t) => one(quote!(#root::Cursor::fixed_type(#itn, #t))),
             Infer::El(x) => {
-                let x = x_ref(x);
-                one(quote!(#root::IntoStatic::into_static((#x).element_type().clone())))
+                let x = self.at(x);
+                one(quote!(#root::Shaped::elem_of(#x, #itn)))
             }
             Infer::Tensor(x) => {
-                let x = x_ref(x);
-                if f.handle {
-                    quote!(#me = (#x).as_tensor().map(|t| ssa.interners().legacy_ty(t)).into_iter().collect();)
-                } else {
-                    quote!(#me = (#x).as_tensor().cloned().map(#root::IntoStatic::into_static).into_iter().collect();)
-                }
+                let x = self.at(x);
+                quote!(#me = ::core::option::Option::Some(#x).filter(|t| #root::Shaped::tensor(*t, #itn).is_some()).into_iter().collect();)
             }
-            // 映射函数收 `&[Type]`：存句柄的变长字段先取回类型
-            Infer::Map(x, fun) if x_handle(x) && self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic) => {
-                let xa = self.at(x);
-                one(quote!(#fun(&#xa.iter().map(|&t| ::core::clone::Clone::clone(ssa.interners().legacy_type(t))).collect::<::std::vec::Vec<_>>())))
-            }
+            // 映射函数 `fn(&Interners, Ty) -> Ty`；源是变长字段时收 `&[Ty]`
             Infer::Map(x, fun) => {
-                let x = x_ref(x);
-                one(quote!(#fun(#x)))
+                let at = self.at(x);
+                let x = if variadic(x) { quote!(&#at) } else { at };
+                one(quote!(#fun(#itn, #x)))
             }
         }
     }
@@ -1353,7 +1307,7 @@ impl Gen<'_> {
                     let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
                     return Ok(quote! {
                         #lead
-                        if let ::core::option::Option::Some(__a) = <#ty as #root::PropValue>::to_attr(&self.#id, &#sp) {
+                        if let ::core::option::Option::Some(__a) = <#ty as #root::PropValue>::to_attr(&self.#id, ssa.interners(), &#sp) {
                             out.push_str(&::std::format!("{__a}"));
                         }
                     });
@@ -1406,11 +1360,11 @@ impl Gen<'_> {
                 match &f.stripped {
                     Some(prefix) => quote! {
                         #lead
-                        out.push_str(&#ts.iter().map(|t| #root::Printer::type_stripped(t, #prefix)).collect::<::std::vec::Vec<_>>().join(", "));
+                        out.push_str(&#ts.iter().map(|&t| #root::Printer::type_stripped(ssa.interners(), t, #prefix)).collect::<::std::vec::Vec<_>>().join(", "));
                     },
                     None => quote! {
                         #lead
-                        out.push_str(&#root::Type::join(&#ts));
+                        out.push_str(&#root::Printer::types_text(ssa.interners(), #ts));
                     },
                 }
             }
@@ -1424,7 +1378,7 @@ impl Gen<'_> {
                     #lead
                     let mut __ts = ::std::vec::Vec::new();
                     #(__ts.extend(#parts);)*
-                    out.push_str(&#root::Type::join(&__ts));
+                    out.push_str(&#root::Printer::types_text(ssa.interners(), __ts));
                 }
             }
             Elem::FnType(ins, outs) => {
@@ -1437,7 +1391,7 @@ impl Gen<'_> {
                     #(__ins.extend(#a);)*
                     let mut __outs = ::std::vec::Vec::new();
                     #(__outs.extend(#b);)*
-                    out.push_str(&::std::format!("{}", #root::Signature(&__ins, &__outs)));
+                    out.push_str(&#root::Printer::signature_text(ssa.interners(), &__ins, &__outs));
                 }
             }
             Elem::AttrDict(kw) => {
@@ -1553,7 +1507,7 @@ impl Gen<'_> {
             (Role::Operand { .. }, Arity::Variadic) => quote!(out.push_str(&p.values(&self.#id));),
             (Role::Prop { .. }, _) => {
                 let (ty, sp) = (&f.ty, spec(root, f));
-                quote!(out.push_str(&<#ty as #root::PropValue>::print(&self.#id, &#sp));)
+                quote!(out.push_str(&<#ty as #root::PropValue>::print(&self.#id, ssa.interners(), &#sp));)
             }
             (Role::Region, Arity::One) => {
                 let show = self.show_region(quote!(self.#id));
@@ -1579,17 +1533,17 @@ impl Gen<'_> {
         })
     }
 
-    /// `type($x)` 打印的类型列表（`Vec<Type>` 表达式）：operand 取自 SsaCfg，结果 / 类型变量取自字段
+    /// `type($x)` 打印的类型列表（`Vec<Ty>` 表达式）：operand 取自 SsaCfg，结果 / 类型变量取自字段
     fn types_of(&self, f: &Field) -> syn::Result<TokenStream> {
         let root = &self.s.root;
         let id = &f.ident;
         Ok(match (&f.role, f.arity) {
-            (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value(self.#id).ty())]),
-            (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value(*v).ty())).collect::<::std::vec::Vec<_>>()),
-            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![#root::Reg::to_type(self.#id)]),
-            (Role::Result { .. }, _) if f.reg => quote!(self.#id.iter().map(|&r| #root::Reg::to_type(r)).collect::<::std::vec::Vec<_>>()),
-            (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.interners().legacy_type(self.#id))]),
-            (Role::Result { .. }, _) => quote!(self.#id.iter().map(|&t| ::core::clone::Clone::clone(ssa.interners().legacy_type(t))).collect::<::std::vec::Vec<_>>()),
+            (Role::Operand { .. }, Arity::One) => quote!(::std::vec![ssa.value(self.#id).ty_id()]),
+            (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ssa.value(*v).ty_id()).collect::<::std::vec::Vec<_>>()),
+            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![#root::Reg::ty(self.#id, ssa.interners())]),
+            (Role::Result { .. }, _) if f.reg => quote!(self.#id.iter().map(|&r| #root::Reg::ty(r, ssa.interners())).collect::<::std::vec::Vec<_>>()),
+            (Role::Result { .. }, Arity::One) => quote!(::std::vec![self.#id]),
+            (Role::Result { .. }, _) => quote!(self.#id.iter().copied().collect::<::std::vec::Vec<_>>()),
             // 只在 custom 形式里出现的类型变量：取用它的第一个 operand 的类型
             (Role::TypeVar, _) => {
                 let users = self.s.operands_of(id);
@@ -1607,7 +1561,7 @@ impl Gen<'_> {
         Ok(match (&f.role, f.arity) {
             (Role::Prop { .. }, _) => {
                 let (ty, sp) = (&f.ty, spec(root, f));
-                quote!(<#ty as #root::PropValue>::present(&self.#id, &#sp))
+                quote!(<#ty as #root::PropValue>::present(&self.#id, ssa.interners(), &#sp))
             }
             (_, Arity::Optional) => quote!(self.#id.is_some()),
             (_, Arity::Variadic) => quote!(!self.#id.is_empty()),

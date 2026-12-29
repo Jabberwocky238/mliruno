@@ -24,7 +24,7 @@ impl<'a> IRParse<'a> for Map {
         m.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         m.mapper = match short {
             Some((name, attrs)) => {
-                let types: Vec<Type<'static>> = inputs_ty.iter().chain([init_ty]).cloned().collect();
+                let types: Vec<Ty> = inputs_ty.iter().chain([init_ty]).copied().collect();
                 let mut b = RegionBuilder::new(p, ssa, &types);
                 let operands: Vec<usize> = (0..m.inputs.len()).collect();
                 let Some(v) = b.payload(p, ssa, &name, attrs, &operands) else { return p.err(format!("linalg.map: cannot build `{name}`")) };

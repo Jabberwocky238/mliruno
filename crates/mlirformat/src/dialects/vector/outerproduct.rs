@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{NamedAttr, Shaped, ShapedKind, Str};
+use mlircontext::{Interners, NamedAttr, ShapedKind, Str, TypeData};
 
 /// `vector.outerproduct %lhs, %rhs[, %acc {attrs}] : vector<..>, vector<..> | t`
 ///
@@ -20,13 +20,13 @@ pub struct OuterProductOp {
 }
 
 /// 结果类型：`[lhs 首维, rhs 首维]`（`rhs` 不是向量时只有 `lhs` 首维），元素同 `lhs`
-fn result_type(lhs: &Type<'_>, rhs: &Type<'_>) -> Option<Type<'static>> {
-    let l = lhs.shaped()?;
-    let mut shape = vec![l.shape.as_ref()?.first()?.clone()];
-    if let Some(r) = rhs.shaped().filter(|s| s.kind == ShapedKind::Vector) {
-        shape.push(r.shape.as_ref()?.first()?.clone());
+fn result_type(itn: &Interners, lhs: Ty, rhs: Ty) -> Option<Ty> {
+    let l = crate::Shaped::vector(lhs, itn)?;
+    let mut shape = vec![l.shape?.first()?.clone()];
+    if let Some(r) = crate::Shaped::vector(rhs, itn) {
+        shape.push(r.shape?.first()?.clone());
     }
-    Some(Type::Shaped(Box::new(Shaped { kind: ShapedKind::Vector, shape: Some(shape), elem: Box::new((*l.elem).clone().into_static()), extras: Vec::new() })))
+    Some(itn.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(shape.into()), elem: l.elem, extras: Default::default() }))
 }
 
 impl<'a> IRParse<'a> for OuterProductOp {
@@ -47,15 +47,15 @@ impl<'a> IRParse<'a> for OuterProductOp {
             op.kind = Some(Attribute::dialect_with("vector.kind", "add"));
         }
         p.expect(":")?;
-        let lhs_ty = p.ty()?.into_static();
+        let lhs_ty = p.ty()?;
         p.expect(",")?;
-        let rhs_ty = p.ty()?.into_static();
-        let Some(t) = result_type(&lhs_ty, &rhs_ty) else { return p.err("expected vector type for operand #1") };
-        op.result = ssa.interners().legacy_ty(&t);
-        p.typed(ssa, op.lhs, lhs_ty.clone());
-        p.typed(ssa, op.rhs, rhs_ty.clone());
+        let rhs_ty = p.ty()?;
+        let Some(t) = result_type(ssa.interners(), lhs_ty, rhs_ty) else { return p.err("expected vector type for operand #1") };
+        op.result = t;
+        p.typed(ssa, op.lhs, lhs_ty);
+        p.typed(ssa, op.rhs, rhs_ty);
         for v in &op.acc {
-            p.typed(ssa, *v, t.clone());
+            p.typed(ssa, *v, t);
         }
         Ok(op)
     }

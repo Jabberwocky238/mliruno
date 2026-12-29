@@ -5,24 +5,25 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, OpId, Type, ValueId};
+use mlircontext::{Attribute, Context, Interners, OpId, Ty, TypeData, ValueId};
 
 use super::{FuncOp, SubgraphOp};
 use crate::constraint::type_constraint;
-use crate::{Constraint, ContextConstraint, SsaCfg, VerifyMsg};
+use crate::shaped::dialect_type;
+use crate::{Constraint, ContextConstraint, Printer, SsaCfg, VerifyMsg};
 
 type_constraint!(
     #[doc = "`MLProgram_TokenType`：`!ml_program.token`"]
     MLProgram_TokenType,
     "Token for establishing execution ordering in a graph",
-    |ty| ty.extended().is_some_and(|e| &*e.name == "ml_program.token")
+    |itn, ty| dialect_type(itn, ty) == Some("ml_program.token")
 );
 
 /// `ml_program.global`：不可变的全局量要有初值（`GlobalOp::verify`）
 pub struct ImmutableHasValue;
 
 impl Constraint<(&bool, &Option<Attribute<'static>>)> for ImmutableHasValue {
-    fn check((mutable, value): (&bool, &Option<Attribute<'static>>)) -> Result<(), VerifyMsg> {
+    fn check(_: &Interners, (mutable, value): (&bool, &Option<Attribute<'static>>)) -> Result<(), VerifyMsg> {
         if !*mutable && value.is_none() {
             return Err(String::from("immutable global must have an initial value").into());
         }
@@ -30,22 +31,22 @@ impl Constraint<(&bool, &Option<Attribute<'static>>)> for ImmutableHasValue {
     }
 }
 
-fn types<'s>(ssa: &'s SsaCfg<'_>, vs: &[ValueId]) -> Vec<&'s Type<'s>> {
-    vs.iter().map(|&v| ssa.value(v).ty()).collect()
+fn types(ssa: &SsaCfg<'_>, vs: &[ValueId]) -> Vec<Ty> {
+    vs.iter().map(|&v| ssa.value(v).ty_id()).collect()
 }
 
 /// 操作数个数、类型同外层函数类型的结果（`ReturnOp::verify` / `OutputOp::verify`）：`word` 是报错里的 "return" / "output"，
 /// `verb` 是 "returns" / "outputs"
-fn match_results(operands: &[&Type<'_>], name: &str, ft: &Type<'_>, word: &str, verb: &str) -> Result<(), VerifyMsg> {
-    let Some(ft) = ft.function() else { return Ok(()) };
-    if operands.len() != ft.results.len() {
-        return Err(format!("has {} operands, but enclosing function (@{name}) {verb} {}", operands.len(), ft.results.len()).into());
+fn match_results(itn: &Interners, operands: &[Ty], name: &str, ft: Ty, word: &str, verb: &str) -> Result<(), VerifyMsg> {
+    let TypeData::Function { results, .. } = itn.ty_data(ft) else { return Ok(()) };
+    if operands.len() != results.len() {
+        return Err(format!("has {} operands, but enclosing function (@{name}) {verb} {}", operands.len(), results.len()).into());
     }
-    for (i, (v, want)) in operands.iter().zip(&ft.results).enumerate() {
+    for (i, (v, &want)) in operands.iter().zip(results).enumerate() {
         if *v != want {
             let got = *v;
             // 上游这里是 emitError()：不带 op 前缀；诊断里的类型自动加单引号（同 func.return）
-            return Err(VerifyMsg::plain(format!("type of {word} operand {i} ('{got}') doesn't match function result type ('{want}') in function @{name}")));
+            return Err(VerifyMsg::plain(format!("type of {word} operand {i} ('{got}') doesn't match function result type ('{want}') in function @{name}", got = Printer::type_text(itn, got), want = Printer::type_text(itn, want))));
         }
     }
     Ok(())
@@ -56,8 +57,9 @@ pub struct ReturnMatchesFunc;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), VerifyMsg> {
+        let itn = ssa.interners();
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<FuncOp>()) else { return Ok(()) };
-        match_results(&types(ssa, operands), &f.sym_name, &f.function_type, "return", "returns")
+        match_results(itn, &types(ssa, operands), &f.sym_name, f.function_type, "return", "returns")
     }
 }
 
@@ -66,7 +68,8 @@ pub struct OutputMatchesSubgraph;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for OutputMatchesSubgraph {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), VerifyMsg> {
+        let itn = ssa.interners();
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<SubgraphOp>()) else { return Ok(()) };
-        match_results(&types(ssa, operands), &f.sym_name, &f.function_type, "output", "outputs")
+        match_results(itn, &types(ssa, operands), &f.sym_name, f.function_type, "output", "outputs")
     }
 }

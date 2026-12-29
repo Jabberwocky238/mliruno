@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, IntoStatic, NamedAttr, Str, Ty, Type, ValueId};
+use mlircontext::{Attribute, Extended, Interners, IntoStatic, NamedAttr, Str, Ty, Type, TypeData, ValueId};
 
 use super::{UnnamedAddr, Visibility};
 use crate::{Cases, Cursor, ParseError, Printer, SsaCfg};
@@ -114,7 +114,7 @@ pub(super) fn with_props(attrs: &[NamedAttr<'static>], props: &[(&'static str, O
 }
 
 /// 比较 op 的 `"pred" %lhs, %rhs attr-dict : type`：返回谓词词、两个操作数、属性、结果类型（同形状的 i1）
-pub(super) fn parse_cmp<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<(&'a str, ValueId, ValueId, Vec<NamedAttr<'static>>, Type<'static>), ParseError> {
+pub(super) fn parse_cmp<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<(&'a str, ValueId, ValueId, Vec<NamedAttr<'static>>, Ty), ParseError> {
     p.ws();
     let pred = p.string()?;
     let lhs = p.value(ssa)?;
@@ -122,10 +122,10 @@ pub(super) fn parse_cmp<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Res
     let rhs = p.value(ssa)?;
     let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
     p.expect(":")?;
-    let ty = p.ty()?.into_static();
-    p.typed(ssa, lhs, ty.clone());
-    p.typed(ssa, rhs, ty.clone());
-    Ok((pred, lhs, rhs, attrs, ty.i1_like()))
+    let ty = p.ty()?;
+    p.typed(ssa, lhs, ty);
+    p.typed(ssa, rhs, ty);
+    Ok((pred, lhs, rhs, attrs, crate::Shaped::i1_like(ty, ssa.interners())))
 }
 
 /// 比较 op 的 ` "pred" %lhs, %rhs attr-dict : type`（`attrs` 已含要写出的 property）
@@ -164,12 +164,12 @@ pub(super) fn print_position(a: &Attribute<'_>) -> String {
 
 /// 聚合类型 `ty` 按 `pos` 一层层取下去的元素类型（MLIR 的 `getInsertExtractValueElementType`）；
 /// `ty` 不是 `!llvm.struct` / `!llvm.array` 或下标越界时为 `None`
-pub(super) fn element_type(ty: &Type<'_>, pos: &[i64]) -> Option<Type<'static>> {
-    let mut t = ty.clone().into_static();
+pub(super) fn element_type(itn: &Interners, ty: Ty, pos: &[i64]) -> Option<Ty> {
+    let mut t = ty;
     for &i in pos {
-        let Type::Extended(e) = &t else { return None };
-        let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
-        let elem = match &*e.name {
+        let TypeData::Extended { name, body, .. } = itn.ty_data(t) else { return None };
+        let body = itn.sym_str((*body)?).trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+        let elem = match itn.sym_str(*name) {
             "llvm.array" => {
                 let (n, elem) = body.split_once('x')?;
                 if i < 0 || i >= n.trim().parse::<i64>().ok()? {
@@ -186,20 +186,20 @@ pub(super) fn element_type(ty: &Type<'_>, pos: &[i64]) -> Option<Type<'static>> 
             }
             _ => return None,
         };
-        t = llvm_nested_type(elem)?;
+        t = llvm_nested_type(itn, elem)?;
     }
     Some(t)
 }
 
 /// llvm 类型体里的元素类型原文：llvm 方言类型在里面省略 `!llvm.` 前缀（`array<2 x f32>`、`ptr`）
-pub(super) fn llvm_nested_type(s: &str) -> Option<Type<'static>> {
+pub(super) fn llvm_nested_type(itn: &Interners, s: &str) -> Option<Ty> {
     const LLVM_TYPES: [&str; 11] = ["array", "struct", "ptr", "vec", "func", "void", "label", "metadata", "token", "x86_amx", "target"];
     let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
     if LLVM_TYPES.contains(&head) {
         // `array <500 x i32>` 这类类型名和 `<` 之间带空格的写法也收
-        return crate::text::parse_type(&alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())).ok();
+        return crate::text::parse_type(itn, &alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())).ok();
     }
-    crate::text::parse_type(s).ok()
+    crate::text::parse_type(itn, s).ok()
 }
 
 /// 按最外层逗号切开（括号、尖括号、方括号、花括号、字符串里的逗号不算）
@@ -281,16 +281,16 @@ pub(super) fn parse_callee<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> 
 }
 
 /// 可选的 `vararg(type)`
-pub(super) fn parse_vararg(p: &mut Cursor<'_, '_>) -> Result<Option<Attribute<'static>>, ParseError> {
+pub(super) fn parse_vararg(itn: &Interners, p: &mut Cursor<'_, '_>) -> Result<Option<Attribute<'static>>, ParseError> {
     if !p.eat_kw("vararg") {
         return Ok(None);
     }
     p.expect("(")?;
-    let t = p.ty()?.into_static();
+    let t = p.ty()?;
     p.expect(")")?;
     // 类型体按 MLIR 的写法规范化（`!llvm.struct<..>` 在里面写成 `struct<..>`）
-    let t = llvm_func_parts(&t).map_or(t, |(ins, res, va)| llvm_func_type(&ins, res.as_ref(), va));
-    Ok(Some(Attribute::Type(t)))
+    let t = llvm_func_parts(itn, t).map_or(t, |(ins, res, va)| llvm_func_type(itn, &ins, res, va));
+    Ok(Some(Attribute::Type(itn.legacy_type(t).clone())))
 }
 
 /// ` vararg(type)`（没有为空串）
@@ -327,7 +327,7 @@ pub(super) fn parse_bundles<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) ->
                     return p.err(alloc::format!("expected {} types for operand bundle operands for operand bundle #{}, but actually got {}", vs.len(), tags.len(), ts.len()));
                 }
                 for (v, t) in vs.iter().zip(ts) {
-                    p.typed(ssa, *v, t.into_static());
+                    p.typed(ssa, *v, t);
                 }
                 n = vs.len();
                 operands.extend(vs);
@@ -369,7 +369,7 @@ pub(super) fn print_bundles(p: &Printer<'_>, ssa: &SsaCfg<'_>, operands: &[Value
             if vs.is_empty() {
                 return alloc::format!("{tag}()");
             }
-            alloc::format!("{tag}({} : {})", p.values(vs), Type::join(vs.iter().map(|v| ssa.value(*v).ty())))
+            alloc::format!("{tag}({} : {})", p.values(vs), crate::Printer::types_text(ssa.interners(), vs.iter().map(|v| ssa.value(*v).ty_id())))
         })
         .collect();
     alloc::format!(" [{}]", parts.join(", "))
@@ -380,7 +380,7 @@ pub(super) fn print_bundles(p: &Printer<'_>, ssa: &SsaCfg<'_>, operands: &[Value
 pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, fnptr: Option<ValueId>, args: &[ValueId]) -> Result<(Vec<Ty>, Option<Attribute<'static>>, Option<Attribute<'static>>), ParseError> {
     p.expect(":")?;
     if let Some(f) = fnptr {
-        let t = p.ty()?.into_static();
+        let t = p.ty()?;
         p.typed(ssa, f, t);
         p.expect(",")?;
     }
@@ -393,9 +393,8 @@ pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, f
         return p.err("expected function with 0 or 1 result");
     }
     for (v, t) in args.iter().zip(&a.types) {
-        p.typed(ssa, *v, t.clone());
+        p.typed(ssa, *v, *t);
     }
-    let results = results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
     Ok((results, crate::function::per_value(a.attrs), crate::function::per_value(res_attrs)))
 }
 
@@ -407,34 +406,33 @@ pub(super) fn print_call_sig(ssa: &SsaCfg<'_>, fnptr: Option<ValueId>, args: &[V
     }
     let ins: Vec<String> = args.iter().enumerate().map(|(i, v)| alloc::format!("{}{}", ssa.value(*v).ty(), crate::function::dict_text(crate::function::dict_at(arg_attrs, i)))).collect();
     out.push_str(&alloc::format!("({})", ins.join(", ")));
-    let results: Vec<Type<'_>> = results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
-    let rs = crate::function::print_results(&results, res_attrs);
+    let rs = crate::function::print_results(ssa.interners(), results, res_attrs);
     out.push_str(if rs.is_empty() { " -> ()" } else { &rs });
     out
 }
 
 /// `!llvm.func<ret (args, ...)>`：结果为空时 `void`；元素类型按 llvm 类型体的写法去掉 `!llvm.` 前缀
-pub(super) fn llvm_func_type(inputs: &[Type<'_>], result: Option<&Type<'_>>, variadic: bool) -> Type<'static> {
-    let short = |t: &Type<'_>| {
-        let s = alloc::format!("{t}");
+pub(super) fn llvm_func_type(itn: &Interners, inputs: &[Ty], result: Option<Ty>, variadic: bool) -> Ty {
+    let short = |t: Ty| {
+        let s = Printer::type_text(itn, t);
         String::from(s.strip_prefix("!llvm.").unwrap_or(&s))
     };
-    let mut args: Vec<String> = inputs.iter().map(short).collect();
+    let mut args: Vec<String> = inputs.iter().copied().map(short).collect();
     if variadic {
         args.push(String::from("..."));
     }
     let ret = result.map_or_else(|| String::from("void"), short);
     let body = alloc::format!("<{ret} ({})>", args.join(", "));
-    Type::Extended(alloc::boxed::Box::new(Extended { name: Str::Owned(String::from("llvm.func")), body: Some(Str::Owned(body)), params: Vec::new() }))
+    itn.ty(TypeData::Extended { name: itn.sym("llvm.func"), body: Some(itn.sym(&body)), params: Default::default() })
 }
 
 /// [`llvm_func_type`] 的反面：参数类型、结果类型（`void` 为 `None`）、是否变参；不是 `!llvm.func` 时为 `None`
-pub(super) fn llvm_func_parts(ty: &Type<'_>) -> Option<(Vec<Type<'static>>, Option<Type<'static>>, bool)> {
-    let Type::Extended(e) = ty else { return None };
-    if &*e.name != "llvm.func" {
+pub(super) fn llvm_func_parts(itn: &Interners, ty: Ty) -> Option<(Vec<Ty>, Option<Ty>, bool)> {
+    let TypeData::Extended { name, body, .. } = itn.ty_data(ty) else { return None };
+    if itn.sym_str(*name) != "llvm.func" {
         return None;
     }
-    let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+    let body = itn.sym_str((*body)?).trim().strip_prefix('<')?.strip_suffix('>')?.trim();
     // 结果类型与参数表之间：最外层的 ` (`
     let (mut depth, mut split) = (0i32, None);
     for (i, c) in body.char_indices() {
@@ -454,10 +452,10 @@ pub(super) fn llvm_func_parts(ty: &Type<'_>) -> Option<(Vec<Type<'static>>, Opti
         if a == "..." {
             variadic = true;
         } else {
-            inputs.push(llvm_nested_type(a)?);
+            inputs.push(llvm_nested_type(itn, a)?);
         }
     }
-    let result = if ret == "void" { None } else { Some(llvm_nested_type(ret)?) };
+    let result = if ret == "void" { None } else { Some(llvm_nested_type(itn, ret)?) };
     Some((inputs, result, variadic))
 }
 

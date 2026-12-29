@@ -17,7 +17,7 @@ pub struct GatherToLDSOp {
     pub dst_indices: Vec<ValueId>,
     #[name = "transferType"]
     #[attr]
-    pub transfer_type: Type<'static>,
+    pub transfer_type: Ty,
     #[name = "async"]
     pub async_: bool,
 }

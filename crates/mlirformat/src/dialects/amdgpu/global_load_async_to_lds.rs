@@ -17,7 +17,7 @@ pub struct GlobalLoadAsyncToLDSOp {
     pub dst_indices: Vec<ValueId>,
     #[name = "transferType"]
     #[attr]
-    pub transfer_type: Type<'static>,
+    pub transfer_type: Ty,
     #[dtype(is = i1)]
     pub mask: Option<ValueId>,
 }

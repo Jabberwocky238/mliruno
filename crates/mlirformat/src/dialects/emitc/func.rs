@@ -10,7 +10,7 @@ use super::*;
 pub struct FuncOp {
     pub sym_name: String,
     #[attr]
-    pub function_type: Type<'static>,
+    pub function_type: Ty,
     pub specifiers: Option<Attribute<'static>>,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
@@ -44,7 +44,7 @@ impl<'a> IRParse<'a> for FuncOp {
         let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
         Ok(FuncOp {
             sym_name,
-            function_type: Type::Function(Box::new(FunctionType { inputs: args.types, results })),
+            function_type: ssa.interners().ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
             specifiers,
             arg_attrs: per_value(args.attrs),
             res_attrs: per_value(out_attrs),
@@ -57,8 +57,8 @@ impl<'a> IRParse<'a> for FuncOp {
 
 impl IRPrint for FuncOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (inputs, results) = match &self.function_type {
-            Type::Function(f) => (&f.inputs[..], &f.results[..]),
+        let (inputs, results) = match ssa.interners().ty_data(self.function_type) {
+            TypeData::Function { inputs, results } => (&inputs[..], &results[..]),
             _ => (&[][..], &[][..]),
         };
         let mut out = String::from(" ");
@@ -69,7 +69,7 @@ impl IRPrint for FuncOp {
         out.push_str(&Printer::symbol_text(&self.sym_name));
         let entry = ssa.region(self.body).blocks().first().copied();
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&print_results(results, &self.res_attrs));
+        out.push_str(&print_results(ssa.interners(), results, &self.res_attrs));
         let mut attrs = self.attrs.clone();
         if let Some(s) = &self.specifiers {
             attrs.push(NamedAttr::of("specifiers", s.clone()));

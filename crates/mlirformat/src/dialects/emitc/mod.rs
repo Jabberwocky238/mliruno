@@ -1,13 +1,12 @@
 //! emitc 方言（按上游 EmitC.td 由 scripts/port/td_dialect.py 生成，op 由 `#[mlir::op]` 生成；上游手写 parse/print 的 op 手写
 //! IRParse/IRPrint）。注册哪些 op 由使用者负责。
 
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Ty, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, FunctionType, Interners, IntoStatic, NamedAttr, RegionId, Ty, Type, TypeData, ValueId};
 
 use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
 #[allow(unused_imports)]
@@ -200,36 +199,35 @@ pub enum ClassType {
 }
 
 /// `!emitc.lvalue<T>` 的 `T`（`emitc.load` 的结果类型，上游 `LValueType::getValueType`）；不是左值类型时为它本身
-fn lvalue_value_type(t: &Type<'_>) -> Type<'static> {
-    if let Type::Extended(e) = t
-        && &*e.name == "emitc.lvalue"
-        && let Some(inner) = e.body.as_deref().and_then(|b| b.strip_prefix('<')).and_then(|b| b.strip_suffix('>'))
-        && let Ok(t) = crate::text::parse_type(inner)
+fn lvalue_value_type(itn: &Interners, t: Ty) -> Ty {
+    if let TypeData::Extended { name, body: Some(body), .. } = itn.ty_data(t)
+        && itn.sym_str(*name) == "emitc.lvalue"
+        && let Some(inner) = itn.sym_str(*body).strip_prefix('<').and_then(|b| b.strip_suffix('>'))
+        && let Ok(t) = crate::text::parse_type(itn, inner)
     {
         return t;
     }
-    t.clone().into_static()
+    t
 }
 
 /// 初值按什么类型读（上游 `getInitializerTypeForGlobal`）：`!emitc.array<..>` 按同形状的 tensor，其余按它本身
-fn initializer_type(t: &Type<'_>) -> Type<'static> {
-    if let Type::Extended(e) = t
-        && &*e.name == "emitc.array"
-        && let Some(body) = e.body.as_deref()
-        && let Ok(t) = crate::text::parse_type(&format!("tensor{body}"))
+fn initializer_type(itn: &Interners, t: Ty) -> Ty {
+    if let TypeData::Extended { name, body: Some(body), .. } = itn.ty_data(t)
+        && itn.sym_str(*name) == "emitc.array"
+        && let Ok(t) = crate::text::parse_type(itn, &format!("tensor{}", itn.sym_str(*body)))
     {
         return t;
     }
-    t.clone().into_static()
+    t
 }
 
 /// `type [= value]`（`emitc.global` / `emitc.field` 的 custom 片段）：初值不写类型，按 [`initializer_type`] 补上
-fn parse_type_and_initial_value(p: &mut Cursor<'_, '_>) -> Result<(Type<'static>, Option<Attribute<'static>>), ParseError> {
-    let ty = p.ty()?.into_static();
+fn parse_type_and_initial_value(itn: &Interners, p: &mut Cursor<'_, '_>) -> Result<(Ty, Option<Attribute<'static>>), ParseError> {
+    let ty = p.ty()?;
     if !p.eat("=") {
         return Ok((ty, None));
     }
-    let want = initializer_type(&ty);
+    let want = itn.legacy_type(initializer_type(itn, ty)).clone();
     let a = match p.attr_bare()?.into_static() {
         a @ (Attribute::Int { ty: None, .. } | Attribute::Float { ty: None, .. }) => a.retyped(Some(want)),
         Attribute::Builtin { name, body, ty: None } => {
@@ -245,9 +243,10 @@ fn parse_type_and_initial_value(p: &mut Cursor<'_, '_>) -> Result<(Type<'static>
 }
 
 /// 写 `type [= value]`（初值不写类型，上游 `printAttributeWithoutType`）
-fn print_type_and_initial_value(ty: &Type<'_>, init: &Option<Attribute<'static>>) -> String {
+fn print_type_and_initial_value(itn: &Interners, ty: Ty, init: &Option<Attribute<'static>>) -> String {
+    let ty = Printer::type_text(itn, ty);
     match init {
         Some(a) => format!("{ty} = {}", a.clone().untyped()),
-        None => format!("{ty}"),
+        None => ty,
     }
 }

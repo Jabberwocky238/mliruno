@@ -3,13 +3,13 @@
 //! 用 arith 的 op 结构体建 op（`Default` 加字段，`state()` 写回，缺省属性随之带上）。
 //! `#[mlir::linalg_named]` 把 `body = ".."` 在编译期翻译成对这里各方法的调用。
 
-use mlircontext::{BlockId, RegionId, ShapedKind, Ty, Type, ValueId};
+use mlircontext::{BlockId, Interners, RegionId, ShapedKind, Ty, Type, TypeData, ValueId};
 
 use crate::dialects::{arith, complex, math};
-use crate::{Cursor, SsaCfg};
+use crate::{Cursor, Shaped, SsaCfg};
 
 /// 一个值和它的类型
-pub type Typed = (ValueId, Type<'static>);
+pub type Typed = (ValueId, Ty);
 
 /// 正在造的函数体：region、它唯一的块、块参数（每个操作数的元素类型）
 pub struct RegionBuilder {
@@ -19,33 +19,33 @@ pub struct RegionBuilder {
 }
 
 /// 操作数的元素类型：memref / tensor 取元素，其余为它本身
-fn element(t: &Type<'static>) -> Type<'static> {
-    match t {
-        Type::Shaped(s) if matches!(s.kind, ShapedKind::MemRef | ShapedKind::Tensor) => (*s.elem).clone(),
-        t => t.clone(),
+fn element(itn: &Interners, t: Ty) -> Ty {
+    match Shaped::of(t, itn) {
+        Some(s) if s.kind != ShapedKind::Vector => s.elem,
+        _ => t,
     }
 }
 
-fn float(t: &Type<'_>) -> bool {
-    matches!(t, Type::Float(_))
+fn float(t: &TypeData) -> bool {
+    matches!(t, TypeData::Float(_))
 }
 
-fn complex(t: &Type<'_>) -> bool {
-    matches!(t, Type::Complex(_))
+fn complex(t: &TypeData) -> bool {
+    matches!(t, TypeData::Complex(_))
 }
 
-fn int(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { .. })
+fn int(t: &TypeData) -> bool {
+    matches!(t, TypeData::Integer { .. })
 }
 
-fn i1(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { width: 1, .. })
+fn i1(t: &TypeData) -> bool {
+    matches!(t, TypeData::Integer { width: 1, .. })
 }
 
-fn width(t: &Type<'_>) -> u32 {
+fn width(t: &TypeData) -> u32 {
     match t {
-        Type::Integer { width, .. } => *width,
-        Type::Float(k) => match format!("{k}").as_str() {
+        TypeData::Integer { width, .. } => *width,
+        TypeData::Float(k) => match format!("{k}").as_str() {
             "f16" | "bf16" => 16,
             "f32" | "tf32" => 32,
             "f64" => 64,
@@ -59,14 +59,14 @@ fn width(t: &Type<'_>) -> u32 {
 
 impl RegionBuilder {
     /// 为正在读的 op 建函数体的 region 与块：块参数是各操作数（`ins` 再 `outs`）的元素类型
-    pub fn new<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, operands: &[Type<'static>]) -> Self {
+    pub fn new<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, operands: &[Ty]) -> Self {
         let region = p.empty_region(ssa);
         let block = ssa.region_mut(region).add_block();
         let args = operands
             .iter()
-            .map(|t| {
-                let e = element(t);
-                ({ let h_ty = ssa.interners().legacy_ty(&e); ssa.block_mut(block).add_arg(h_ty, None) }, e)
+            .map(|&t| {
+                let e = element(ssa.interners(), t);
+                (ssa.block_mut(block).add_arg(e, None), e)
             })
             .collect();
         RegionBuilder { region, block, args }
@@ -78,22 +78,22 @@ impl RegionBuilder {
 
     /// 第 `i` 个块参数
     pub fn arg(&self, i: usize) -> Typed {
-        self.args[i].clone()
+        self.args[i]
     }
 
     /// 把 `v` 转成第 `to` 个块参数的类型（MLIR 的 `buildTypeFn(cast_signed / cast_unsigned)`）
     pub fn cast<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, v: Typed, to: usize, unsigned: bool) -> Typed {
-        let to = self.args[to].1.clone();
+        let to = self.args[to].1;
         let (input, from) = v;
         if from == to {
             return (input, from);
         }
         let b = self.block;
-        let out = ssa.interners().legacy_ty(&to);
-        let made = match (&from, &to) {
-            (f, Type::Integer { .. }) if float(f) && unsigned => p.emit(ssa, b, &arith::FPToUI { input, out, ..Default::default() }),
-            (f, Type::Integer { .. }) if float(f) => p.emit(ssa, b, &arith::FPToSI { input, out, ..Default::default() }),
-            (Type::Index, Type::Integer { .. }) | (Type::Integer { .. }, Type::Index) => p.emit(ssa, b, &arith::IndexCast { input, out, ..Default::default() }),
+        let (out, itn) = (to, ssa.interners().clone());
+        let made = match (itn.ty_data(from), itn.ty_data(to)) {
+            (f, TypeData::Integer { .. }) if float(f) && unsigned => p.emit(ssa, b, &arith::FPToUI { input, out, ..Default::default() }),
+            (f, TypeData::Integer { .. }) if float(f) => p.emit(ssa, b, &arith::FPToSI { input, out, ..Default::default() }),
+            (TypeData::Index, TypeData::Integer { .. }) | (TypeData::Integer { .. }, TypeData::Index) => p.emit(ssa, b, &arith::IndexCast { input, out, ..Default::default() }),
             (f, t) if int(f) && int(t) && width(t) > width(f) && unsigned => p.emit(ssa, b, &arith::ExtUI { input, out, ..Default::default() }),
             (f, t) if int(f) && int(t) && width(t) > width(f) => p.emit(ssa, b, &arith::ExtSI { input, out, ..Default::default() }),
             (f, t) if int(f) && int(t) && width(t) < width(f) => p.emit(ssa, b, &arith::TruncI { input, out, ..Default::default() }),
@@ -109,23 +109,22 @@ impl RegionBuilder {
     /// 二元运算 `name`（MLIR opdsl 的 `BinaryFn`），按元素类型选 op；`i1` 的加 / 乘为 `ori` / `andi`，
     /// 复数的加减乘除用 complex 方言
     pub fn binary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &str, l: Typed, r: Typed) -> Typed {
-        let (lhs, rhs, result) = (l.0, r.0, l.1.clone());
+        let (lhs, rhs, result) = (l.0, r.0, l.1);
         let b = self.block;
-        let f = float(&result);
-        let c = complex(&result);
-        // 结果字段存驻留句柄
-        let rh = ssa.interners().legacy_ty(&result);
+        let data = ssa.interners().ty_data(result);
+        let (f, c, is_i1) = (float(data), complex(data), i1(data));
+        let rh = result;
         let made = match name {
             "add" if c => p.emit(ssa, b, &complex::AddOp { lhs, rhs, result: rh, ..Default::default() }),
             "sub" if c => p.emit(ssa, b, &complex::SubOp { lhs, rhs, result: rh, ..Default::default() }),
             "mul" if c => p.emit(ssa, b, &complex::MulOp { lhs, rhs, result: rh, ..Default::default() }),
             "div" if c => p.emit(ssa, b, &complex::DivOp { lhs, rhs, result: rh, ..Default::default() }),
-            "add" if i1(&result) => p.emit(ssa, b, &arith::OrI { lhs, rhs, result: rh, ..Default::default() }),
+            "add" if is_i1 => p.emit(ssa, b, &arith::OrI { lhs, rhs, result: rh, ..Default::default() }),
             "add" if f => p.emit(ssa, b, &arith::AddF { lhs, rhs, result: rh, ..Default::default() }),
             "add" => p.emit(ssa, b, &arith::AddI { lhs, rhs, result: rh, ..Default::default() }),
             "sub" if f => p.emit(ssa, b, &arith::SubF { lhs, rhs, result: rh, ..Default::default() }),
             "sub" => p.emit(ssa, b, &arith::SubI { lhs, rhs, result: rh, ..Default::default() }),
-            "mul" if i1(&result) => p.emit(ssa, b, &arith::AndI { lhs, rhs, result: rh, ..Default::default() }),
+            "mul" if is_i1 => p.emit(ssa, b, &arith::AndI { lhs, rhs, result: rh, ..Default::default() }),
             "mul" if f => p.emit(ssa, b, &arith::MulF { lhs, rhs, result: rh, ..Default::default() }),
             "mul" => p.emit(ssa, b, &arith::MulI { lhs, rhs, result: rh, ..Default::default() }),
             "div" if f => p.emit(ssa, b, &arith::DivF { lhs, rhs, result: rh, ..Default::default() }),
@@ -148,9 +147,9 @@ impl RegionBuilder {
     /// 一元运算 `name`（MLIR opdsl 的 `UnaryFn`）：多数是 math 的同名 op；`negf` 用 arith，
     /// `reciprocal` 是 `1.0 / x`，`square` 是 `x * x`
     pub fn unary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &str, x: Typed) -> Typed {
-        let (operand, result) = (x.0, x.1.clone());
+        let (operand, result) = (x.0, x.1);
         let b = self.block;
-        let rh = ssa.interners().legacy_ty(&result);
+        let rh = result;
         let made = match name {
             "exp" => p.emit(ssa, b, &math::ExpOp { operand, result: rh, ..Default::default() }),
             "log" => p.emit(ssa, b, &math::LogOp { operand, result: rh, ..Default::default() }),
@@ -175,9 +174,9 @@ impl RegionBuilder {
             "log1p" => p.emit(ssa, b, &math::Log1pOp { operand, result: rh, ..Default::default() }),
             "log2" => p.emit(ssa, b, &math::Log2Op { operand, result: rh, ..Default::default() }),
             "negf" => p.emit(ssa, b, &arith::NegF { operand, result: rh, ..Default::default() }),
-            "square" => return self.binary(p, ssa, "mul", x.clone(), x),
+            "square" => return self.binary(p, ssa, "mul", x, x),
             "reciprocal" => {
-                let Some(one) = mlircontext::Scalar::parse("1.000000e+00", &result).map(|v| v.into_attr(result.clone())) else { return x };
+                let Some(one) = mlircontext::Scalar::parse("1.000000e+00", ssa.interners().legacy_type(result)).map(|v| v.into_attr(ssa.interners().legacy_type(result).clone())) else { return x };
                 let Some(c) = p.emit(ssa, b, &arith::Constant { value: one, result: rh, ..Default::default() }) else { return x };
                 return self.binary(p, ssa, "div", (c, result), x);
             }
@@ -188,16 +187,16 @@ impl RegionBuilder {
 
     /// `select(c, a, b)`：`arith.select`
     pub fn select<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, c: Typed, t: Typed, f: Typed) -> Typed {
-        let result = t.1.clone();
-        let op = arith::Select { condition: c.0, true_value: t.0, false_value: f.0, result: ssa.interners().legacy_ty(&result), ..Default::default() };
+        let result = t.1;
+        let op = arith::Select { condition: c.0, true_value: t.0, false_value: f.0, result, ..Default::default() };
         (p.emit(ssa, self.block, &op).unwrap_or(t.0), result)
     }
 
     /// 短形式的函数体：按 op 名 `name` 对块参数 `operands`（下标）建一个 op，结果类型为最后一个块参数的类型
     pub fn payload<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &str, attrs: Vec<mlircontext::NamedAttr<'a>>, operands: &[usize]) -> Option<Typed> {
-        let ty = self.args.last()?.1.clone();
+        let ty = self.args.last()?.1;
         let vs: Vec<ValueId> = operands.iter().map(|i| self.args[*i].0).collect();
-        let v = p.emit_by_name(ssa, self.block, name, &vs, &[ty.clone()], attrs)?;
+        let v = p.emit_by_name(ssa, self.block, name, &vs, &[ty], attrs)?;
         Some((v, ty))
     }
 
@@ -205,15 +204,14 @@ impl RegionBuilder {
     pub fn index<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, dim: i64) -> Typed {
         let attr = mlircontext::Attribute::of_int(dim as i128, Type::int(64));
         let v = p.emit(ssa, self.block, &super::IndexOp { dim: attr, result: Ty::INDEX, ..Default::default() });
-        (v.unwrap_or_else(|| self.args[0].0), Type::Index)
+        (v.unwrap_or_else(|| self.args[0].0), Ty::INDEX)
     }
 
     /// 常量（MLIR opdsl 的 `const(..)`）：`lit` 是属性的数字文本，类型为 `ty`
-    pub fn constant<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, lit: &str, ty: Type<'static>) -> Typed {
+    pub fn constant<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, lit: &str, ty: Ty) -> Typed {
         // 按类型读出字面量再写回（规范写法，同上游建出的常量）
-        let Some(value) = mlircontext::Scalar::parse(lit, &ty).map(|v| v.into_attr(ty.clone())) else { return (self.args[0].0, ty) };
-        let h = ssa.interners().legacy_ty(&ty);
-        let v = p.emit(ssa, self.block, &arith::Constant { value, result: h, ..Default::default() });
+        let Some(value) = mlircontext::Scalar::parse(lit, ssa.interners().legacy_type(ty)).map(|v| v.into_attr(ssa.interners().legacy_type(ty).clone())) else { return (self.args[0].0, ty) };
+        let v = p.emit(ssa, self.block, &arith::Constant { value, result: ty, ..Default::default() });
         (v.unwrap_or_else(|| self.args[0].0), ty)
     }
 

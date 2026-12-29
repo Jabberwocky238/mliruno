@@ -5,9 +5,10 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FloatKind, MemRefType, ShapedKind, Type};
+use mlircontext::{Attribute, FloatKind, Interners, ShapedKind, Ty, TypeData};
 
-use crate::{Constraint, VerifyMsg};
+use crate::shaped::{Shaped, dialect_type};
+use crate::{Constraint, Printer, VerifyMsg};
 
 /// 上游 `kWarpSize`
 const WARP_SIZE: i64 = 32;
@@ -23,9 +24,9 @@ const TMA_LASTDIM_BYTE: i64 = 16;
 const WGMMA_SIZE_M: i64 = 64;
 
 /// 上游 `NVGPUDialect::hasSharedMemoryAddressSpace`：地址空间是整数 3 或 `#gpu.address_space<workgroup>`
-fn shared(ty: &Type<'_>) -> bool {
-    let Ok(m) = MemRefType::try_from(ty) else { return false };
-    match m.memory_space() {
+fn shared(itn: &Interners, ty: Ty) -> bool {
+    let Some(m) = Shaped::memref(ty, itn) else { return false };
+    match m.memory_space(itn) {
         Some(a @ Attribute::Int { .. }) => a.as_i64() == Some(SHARED_MEMORY),
         Some(a) => a.case_of("gpu.address_space") == Some("workgroup"),
         None => false,
@@ -33,37 +34,37 @@ fn shared(ty: &Type<'_>) -> bool {
 }
 
 /// 元素的位宽（整数、浮点）
-fn elem_bits(ty: &Type<'_>) -> i64 {
-    ty.element_type().bit_width().map_or(0, i64::from)
+fn elem_bits(itn: &Interners, ty: Ty) -> i64 {
+    Shaped::bit_width_of(ty, itn).map_or(0, i64::from)
 }
 
 /// 静态形状（动态维记作 -1）
-fn shape(ty: &Type<'_>) -> Vec<i64> {
-    ty.dims().unwrap_or_default()
+fn shape(itn: &Interners, ty: Ty) -> Vec<i64> {
+    Shaped::dims_of(ty, itn).unwrap_or_default()
 }
 
-fn is_vector(ty: &Type<'_>) -> bool {
-    ty.shaped().is_some_and(|s| s.kind == ShapedKind::Vector)
+fn is_vector(itn: &Interners, ty: Ty) -> bool {
+    Shaped::of(ty, itn).is_some_and(|s| s.kind == ShapedKind::Vector)
 }
 
-fn float(ty: &Type<'_>, k: FloatKind) -> bool {
-    *ty == Type::Float(k)
+fn float(itn: &Interners, ty: Ty, k: FloatKind) -> bool {
+    *itn.ty_data(ty) == TypeData::Float(k)
 }
 
-fn int(ty: &Type<'_>, w: u32) -> bool {
-    ty.int_width().is_some_and(|(x, _)| x == w)
+fn int(itn: &Interners, ty: Ty, w: u32) -> bool {
+    Shaped::int_width_of(ty, itn).is_some_and(|(x, _)| x == w)
 }
 
 /// 最内维步长为 1（上游 `MemRefType::isLastDimUnitStride`）
-fn last_dim_unit_stride(ty: &Type<'_>) -> bool {
-    let Ok(m) = MemRefType::try_from(ty) else { return false };
-    m.strides_and_offset().is_none_or(|(s, _)| s.last().is_none_or(|&x| x == 1))
+fn last_dim_unit_stride(itn: &Interners, ty: Ty) -> bool {
+    let Some(m) = Shaped::memref(ty, itn) else { return false };
+    m.strides_and_offset(itn).is_none_or(|(s, _)| s.last().is_none_or(|&x| x == 1))
 }
 
 /// nvgpu 类型正文 `key = value, ..` 里 `key` 的值（只看顶层逗号）
-fn param<'b>(ty: &'b Type<'_>, key: &str) -> Option<&'b str> {
-    let Type::Extended(e) = ty else { return None };
-    let body = e.body.as_deref()?;
+fn param<'b>(itn: &'b Interners, ty: Ty, key: &str) -> Option<&'b str> {
+    let TypeData::Extended { body, .. } = itn.ty_data(ty) else { return None };
+    let body = itn.sym_str((*body)?);
     let body = body.trim().strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
     let mut depth = 0i32;
     let mut start = 0usize;
@@ -87,13 +88,13 @@ fn param<'b>(ty: &'b Type<'_>, key: &str) -> Option<&'b str> {
 }
 
 /// `!nvgpu.tensormap.descriptor` / `!nvgpu.warpgroup.descriptor` 的 `tensor`（memref）
-fn tensor_of(ty: &Type<'_>) -> Option<Type<'static>> {
-    crate::text::parse_type(param(ty, "tensor")?).ok()
+fn tensor_of(itn: &Interners, ty: Ty) -> Option<Ty> {
+    crate::text::parse_type(itn, param(itn, ty, "tensor")?).ok()
 }
 
 /// `!nvgpu.warpgroup.accumulator` 的 `fragmented`（vector）
-fn fragmented(ty: &Type<'_>) -> Option<Type<'static>> {
-    crate::text::parse_type(param(ty, "fragmented")?).ok()
+fn fragmented(itn: &Interners, ty: Ty) -> Option<Ty> {
+    crate::text::parse_type(itn, param(itn, ty, "fragmented")?).ok()
 }
 
 /// 上游 `getSwizzleBytes`
@@ -107,16 +108,16 @@ fn swizzle_bytes(kind: &str) -> i64 {
 }
 
 /// 上游 `verifyTmaDescriptorWithMemref`：描述符本身，以及（给了时）与目的 / 源 memref 的一致
-fn tma_descriptor(desc: &Type<'_>, memref: Option<&Type<'_>>) -> Result<(), crate::VerifyMsg> {
-    let Some(d) = tensor_of(desc) else { return Ok(()) };
-    let interleave = param(desc, "interleave").unwrap_or("none").to_ascii_lowercase();
+fn tma_descriptor(itn: &Interners, desc: Ty, memref: Option<Ty>) -> Result<(), crate::VerifyMsg> {
+    let Some(d) = tensor_of(itn, desc) else { return Ok(()) };
+    let interleave = param(itn, desc, "interleave").unwrap_or("none").to_ascii_lowercase();
     if !matches!(interleave.as_str(), "none" | "interleave_none") {
         return Err(VerifyMsg::plain(String::from("Interleave options are not supported yet.")));
     }
-    if !shared(&d) {
+    if !shared(itn, d) {
         return Err(VerifyMsg::plain(String::from("the tensor map descriptor has incorrect address space, it must be shared memory address space.")));
     }
-    let ds = shape(&d);
+    let ds = shape(itn, d);
     if ds.iter().any(|&x| x < 0) {
         return Err(VerifyMsg::plain(String::from("the tensor map descriptor must be static shaped")));
     }
@@ -125,22 +126,22 @@ fn tma_descriptor(desc: &Type<'_>, memref: Option<&Type<'_>>) -> Result<(), crat
             return Err(VerifyMsg::plain(format!("the tensor map descriptor must have dimensions between 1 and {MAX_TMA_DIMENSION} but it is {dim}")));
         }
     }
-    let swizzle = param(desc, "swizzle").unwrap_or("none").to_ascii_lowercase();
+    let swizzle = param(itn, desc, "swizzle").unwrap_or("none").to_ascii_lowercase();
     if ds.len() > 1 && !matches!(swizzle.as_str(), "none" | "swizzle_none") {
-        let last = elem_bits(&d) * ds.last().copied().unwrap_or(0) / 8;
+        let last = elem_bits(itn, d) * ds.last().copied().unwrap_or(0) / 8;
         let expect = swizzle_bytes(&swizzle);
         if last != expect {
             return Err(VerifyMsg::plain(format!("the tensormap descriptor must have last dimension of {expect} bytes but it is {last} bytes")));
         }
     }
     let Some(m) = memref else { return Ok(()) };
-    if d.element_type() != m.element_type() {
+    if Shaped::elem_of(d, itn) != Shaped::elem_of(m, itn) {
         return Err(VerifyMsg::plain(String::from("the element type of tensor map descriptor and memref must be same")));
     }
-    if !shared(m) {
+    if !shared(itn, m) {
         return Err(VerifyMsg::plain(String::from("the destination memref has incorrect address space, it must be shared memory address space.")));
     }
-    let ms = shape(m);
+    let ms = shape(itn, m);
     if ms.iter().any(|&x| x < 0) {
         return Err(VerifyMsg::plain(String::from("the destination memref must be static shaped")));
     }
@@ -148,9 +149,9 @@ fn tma_descriptor(desc: &Type<'_>, memref: Option<&Type<'_>>) -> Result<(), crat
         return Err(VerifyMsg::plain(String::from("the shape of tensor map descriptor and memref must have same rank")));
     }
     if ms != ds {
-        return Err(VerifyMsg::plain(format!("memref and tensor map shapes mismatch {d} != {m}")));
+        return Err(VerifyMsg::plain(format!("memref and tensor map shapes mismatch {d} != {m}", d = Printer::type_text(itn, d), m = Printer::type_text(itn, m))));
     }
-    let last = ds.last().copied().unwrap_or(0) * elem_bits(&d) / 8;
+    let last = ds.last().copied().unwrap_or(0) * elem_bits(itn, d) / 8;
     if last % TMA_LASTDIM_BYTE != 0 {
         return Err(VerifyMsg::plain(String::from("the bytes in the last dimension of the tensor map must be a multiple of 16")));
     }
@@ -160,29 +161,29 @@ fn tma_descriptor(desc: &Type<'_>, memref: Option<&Type<'_>>) -> Result<(), crat
 /// `nvgpu.device_async_copy`：`DeviceAsyncCopyOp::verify`
 pub struct DeviceAsyncCopy;
 
-impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Attribute<'static>, &bool)> for DeviceAsyncCopy {
-    fn check((dst, dst_indices, src, src_indices, dst_elements, bypass_l1): (&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &[Ty], Ty, &[Ty], &Attribute<'static>, &bool)> for DeviceAsyncCopy {
+    fn check(itn: &Interners, (dst, dst_indices, src, src_indices, dst_elements, bypass_l1): (Ty, &[Ty], Ty, &[Ty], &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
         let (s, d) = (src, dst);
-        if !last_dim_unit_stride(s) {
+        if !last_dim_unit_stride(itn, s) {
             return Err(String::from("source memref most minor dim must have unit stride").into());
         }
-        if !last_dim_unit_stride(d) {
+        if !last_dim_unit_stride(itn, d) {
             return Err(String::from("destination memref most minor dim must have unit stride").into());
         }
-        if !shared(d) {
+        if !shared(itn, d) {
             return Err(VerifyMsg::plain(format!("destination memref must have a memory space attribute of IntegerAttr({SHARED_MEMORY}) or gpu::AddressSpaceAttr(Workgroup)")));
         }
-        if d.element_type() != s.element_type() {
+        if Shaped::elem_of(d, itn) != Shaped::elem_of(s, itn) {
             return Err(String::from("source and destination must have the same element type").into());
         }
-        if shape(s).len() != src_indices.len() {
-            return Err(format!("expected {} source indices, got {}", shape(s).len(), src_indices.len()).into());
+        if shape(itn, s).len() != src_indices.len() {
+            return Err(format!("expected {} source indices, got {}", shape(itn, s).len(), src_indices.len()).into());
         }
-        if shape(d).len() != dst_indices.len() {
-            return Err(format!("expected {} destination indices, got {}", shape(d).len(), dst_indices.len()).into());
+        if shape(itn, d).len() != dst_indices.len() {
+            return Err(format!("expected {} destination indices, got {}", shape(itn, d).len(), dst_indices.len()).into());
         }
         let n = dst_elements.as_i64().unwrap_or(0);
-        let w = elem_bits(d);
+        let w = elem_bits(itn, d);
         let bytes = w * n / 8;
         if !matches!(bytes, 4 | 8 | 16) {
             let mut m = format!("Requested copy elements is {n} with width {w}. But copy elements could be one of ");
@@ -201,29 +202,29 @@ impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Attribute<'s
         }
         if *bypass_l1 && bytes != 16 {
             let req = if w > 0 { 16 * 8 / w } else { 0 };
-            return Err(format!("bypassL1 does not satify alignment for '{d}' with destination element {n}. Unset bypassL1, or set destination element to {req}").into());
+            return Err(format!("bypassL1 does not satify alignment for '{d}' with destination element {n}. Unset bypassL1, or set destination element to {req}", d = Printer::type_text(itn, d)).into());
         }
         Ok(())
     }
 }
 
 /// 上游 `verifyMmaSyncOp`（`mma.sync` 与 `mma.sp.sync` 共用）
-fn mma_sync(a: &Type<'_>, b: &Type<'_>, c: &Type<'_>, mma_shape: &Attribute<'_>, tf32: bool, sparse: bool) -> Result<(), crate::VerifyMsg> {
+fn mma_sync(itn: &Interners, a: Ty, b: Ty, c: Ty, mma_shape: &Attribute<'_>, tf32: bool, sparse: bool) -> Result<(), crate::VerifyMsg> {
     let shape3 = mma_shape.ints().unwrap_or_default();
     if shape3.len() != 3 {
         return Err(String::from("mmaShape must have exactly 3 elements").into());
     }
     let (at, bt, ct) = (a, b, c);
-    let (ash, bsh, csh) = (shape(at), shape(bt), shape(ct));
-    let ae = at.element_type();
-    if sparse && float(ae, FloatKind::F64) {
+    let (ash, bsh, csh) = (shape(itn, at), shape(itn, bt), shape(itn, ct));
+    let ae = Shaped::elem_of(at, itn);
+    if sparse && float(itn, ae, FloatKind::F64) {
         return Err(VerifyMsg::plain(String::from("f64 is not supported for sparse mode")));
     }
     let (shape_m, shape_n) = (8i64, 8i64);
-    let (shape_k, num_a, num_b) = if float(ae, FloatKind::F64) {
+    let (shape_k, num_a, num_b) = if float(itn, ae, FloatKind::F64) {
         (4, 1, 1)
-    } else if float(ae, FloatKind::F32) || float(ae, FloatKind::BF16) || float(ae, FloatKind::F16) || int(ae, 8) || int(ae, 4) {
-        let w = elem_bits(at).max(1);
+    } else if float(itn, ae, FloatKind::F32) || float(itn, ae, FloatKind::BF16) || float(itn, ae, FloatKind::F16) || int(itn, ae, 8) || int(itn, ae, 4) {
+        let w = elem_bits(itn, at).max(1);
         (128 / w, 32 / w, 32 / w)
     } else {
         return Err(VerifyMsg::plain(String::from("expected input data type (i4,i8,f16,bf16,tf32,f64) supported by nvgpu.mma.sync").replace("nvgpu.mma.sync", if sparse { "nvgpu.mma.sp.sync" } else { "nvgpu.mma.sync" })));
@@ -248,7 +249,7 @@ fn mma_sync(a: &Type<'_>, b: &Type<'_>, c: &Type<'_>, mma_shape: &Attribute<'_>,
     if csh[0] * csh[1] * WARP_SIZE != m * n {
         return Err(format!("expected {} warp-wide matrix C elements", m * n).into());
     }
-    if tf32 && !float(ae, FloatKind::F32) {
+    if tf32 && !float(itn, ae, FloatKind::F32) {
         return Err(String::from("expected tf32 tensor cores only for F32 operands").into());
     }
     let (mt, nt, kt) = (m / shape_m, n / shape_n, k / shape_k);
@@ -267,30 +268,30 @@ fn mma_sync(a: &Type<'_>, b: &Type<'_>, c: &Type<'_>, mma_shape: &Attribute<'_>,
 /// `nvgpu.mma.sync`：`MmaSyncOp::verify`
 pub struct MmaSync;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &bool)> for MmaSync {
-    fn check((a, b, c, s, tf32): (&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
-        mma_sync(a, b, c, s, *tf32, false)
+impl Constraint<(Ty, Ty, Ty, &Attribute<'static>, &bool)> for MmaSync {
+    fn check(itn: &Interners, (a, b, c, s, tf32): (Ty, Ty, Ty, &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
+        mma_sync(itn, a, b, c, s, *tf32, false)
     }
 }
 
 /// `nvgpu.mma.sp.sync`：`MmaSparseSyncOp::verify`
 pub struct MmaSparseSync;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &Option<Attribute<'static>>, &bool)> for MmaSparseSync {
-    fn check((a, b, c, s, selector, tf32): (&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &Option<Attribute<'static>>, &bool)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty, Ty, &Attribute<'static>, &Option<Attribute<'static>>, &bool)> for MmaSparseSync {
+    fn check(itn: &Interners, (a, b, c, s, selector, tf32): (Ty, Ty, Ty, &Attribute<'static>, &Option<Attribute<'static>>, &bool)) -> Result<(), crate::VerifyMsg> {
         if selector.as_ref().and_then(|x| x.as_i64()).unwrap_or(0) > 1 {
             return Err(String::from("sparsity selector should be 0 or 1").into());
         }
-        mma_sync(a, b, c, s, *tf32, true)
+        mma_sync(itn, a, b, c, s, *tf32, true)
     }
 }
 
 /// 上游 `PredOpTrait<"matrixA and matrixB have same element type", ..>`（`mma.sync` / `mma.sp.sync`）
 pub struct SameAbElement;
 
-impl Constraint<(&Type<'_>, &Type<'_>)> for SameAbElement {
-    fn check((a, b): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
-        if a.element_type() == b.element_type() {
+impl Constraint<(Ty, Ty)> for SameAbElement {
+    fn check(itn: &Interners, (a, b): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        if Shaped::elem_of(a, itn) == Shaped::elem_of(b, itn) {
             Ok(())
         } else {
             Err(String::from("failed to verify that matrixA and matrixB have same element type").into())
@@ -301,16 +302,16 @@ impl Constraint<(&Type<'_>, &Type<'_>)> for SameAbElement {
 /// `nvgpu.ldmatrix`：`LdMatrixOp::verify` 与 `PredOpTrait<"srcMemref and res have same element type">`
 pub struct LdMatrix;
 
-impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for LdMatrix {
-    fn check((src, transpose, num_tiles, res): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &Attribute<'static>, &Attribute<'static>, Ty)> for LdMatrix {
+    fn check(itn: &Interners, (src, transpose, num_tiles, res): (Ty, &Attribute<'static>, &Attribute<'static>, Ty)) -> Result<(), crate::VerifyMsg> {
         let src = src;
-        if src.element_type() != res.element_type() {
+        if Shaped::elem_of(src, itn) != Shaped::elem_of(res, itn) {
             return Err(String::from("failed to verify that srcMemref and res have same element type").into());
         }
-        let w = elem_bits(res);
+        let w = elem_bits(itn, res);
         let per32 = if w > 0 { 32 / w } else { 0 };
-        let rs = shape(res);
-        if !shared(src) {
+        let rs = shape(itn, res);
+        if !shared(itn, src) {
             return Err(VerifyMsg::plain(format!("expected nvgpu.ldmatrix srcMemref must have a memory space attribute of IntegerAttr({SHARED_MEMORY}) or gpu::AddressSpaceAttr(Workgroup)")));
         }
         if w > 32 {
@@ -335,14 +336,14 @@ impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'sta
 /// `nvgpu.tma.async.load` / `nvgpu.tma.async.store`：`TmaAsyncLoadOp::verify` / `TmaAsyncStoreOp::verify`
 pub struct TmaAsync;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &[&Type<'_>])> for TmaAsync {
-    fn check((memref, desc, coordinates): (&Type<'_>, &Type<'_>, &[&Type<'_>])) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty, &[Ty])> for TmaAsync {
+    fn check(itn: &Interners, (memref, desc, coordinates): (Ty, Ty, &[Ty])) -> Result<(), crate::VerifyMsg> {
         let desc = desc;
-        tma_descriptor(desc, Some(memref))?;
+        tma_descriptor(itn, desc, Some(memref))?;
         if coordinates.len() > MAX_TMA_TENSOR_DIMENSION {
             return Err(VerifyMsg::plain(format!("Maximum {MAX_TMA_TENSOR_DIMENSION} coordinates are supported.")));
         }
-        if tensor_of(desc).is_some_and(|t| shape(&t).len() != coordinates.len()) {
+        if tensor_of(itn, desc).is_some_and(|t| shape(itn, t).len() != coordinates.len()) {
             return Err(VerifyMsg::plain(String::from("number of coordinates do not match with the rank of tensor descriptor map.")));
         }
         Ok(())
@@ -352,26 +353,26 @@ impl Constraint<(&Type<'_>, &Type<'_>, &[&Type<'_>])> for TmaAsync {
 /// `nvgpu.tma.create.descriptor`：`TmaCreateDescriptorOp::verify`
 pub struct TmaCreateDescriptor;
 
-impl Constraint<(&[&Type<'_>], &Type<'static>)> for TmaCreateDescriptor {
-    fn check((box_dimensions, tensor_map): (&[&Type<'_>], &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[Ty], Ty)> for TmaCreateDescriptor {
+    fn check(itn: &Interners, (box_dimensions, tensor_map): (&[Ty], Ty)) -> Result<(), crate::VerifyMsg> {
         if box_dimensions.len() > MAX_TMA_TENSOR_DIMENSION {
             return Err(VerifyMsg::plain(format!("Maximum {MAX_TMA_TENSOR_DIMENSION} coordinates are supported.")));
         }
-        tma_descriptor(tensor_map, None)
+        tma_descriptor(itn, tensor_map, None)
     }
 }
 
 /// `nvgpu.warpgroup.generate.descriptor`：`WarpgroupGenerateDescriptorOp::verify`
 pub struct WarpgroupGenerateDescriptor;
 
-impl Constraint<(&Type<'_>,)> for WarpgroupGenerateDescriptor {
-    fn check((tensor_map,): (&Type<'_>,)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty,)> for WarpgroupGenerateDescriptor {
+    fn check(itn: &Interners, (tensor_map,): (Ty,)) -> Result<(), crate::VerifyMsg> {
         let t = tensor_map;
-        tma_descriptor(t, None)?;
-        if param(t, "swizzle").map(str::to_ascii_lowercase).as_deref() != Some("swizzle_128b") {
+        tma_descriptor(itn, t, None)?;
+        if param(itn, t, "swizzle").map(str::to_ascii_lowercase).as_deref() != Some("swizzle_128b") {
             return Err(VerifyMsg::plain(String::from("supports only swizzle_128b is supported for the time being")));
         }
-        if !matches!(param(t, "interleave").map(str::to_ascii_lowercase).as_deref(), None | Some("none") | Some("interleave_none")) {
+        if !matches!(param(itn, t, "interleave").map(str::to_ascii_lowercase).as_deref(), None | Some("none") | Some("interleave_none")) {
             return Err(VerifyMsg::plain(String::from("supports only none is supported for the time being")));
         }
         Ok(())
@@ -379,39 +380,39 @@ impl Constraint<(&Type<'_>,)> for WarpgroupGenerateDescriptor {
 }
 
 /// 上游 `isAllowedWGMMADataType`
-fn wgmma_types(d: &Type<'_>, a: &Type<'_>, b: &Type<'_>) -> bool {
-    let f8 = |t: &Type<'_>| float(t, FloatKind::F8E5M2) || float(t, FloatKind::F8E4M3FN);
-    let d32_16 = float(d, FloatKind::F32) || float(d, FloatKind::F16);
-    (float(a, FloatKind::F16) && float(b, FloatKind::F16) && d32_16)
-        || (float(a, FloatKind::TF32) && float(b, FloatKind::TF32) && float(d, FloatKind::F32))
-        || (int(a, 16) && int(b, 16) && int(d, 32))
-        || (int(a, 1) && int(b, 1) && int(d, 32))
-        || (float(a, FloatKind::BF16) && float(b, FloatKind::BF16) && d32_16)
+fn wgmma_types(itn: &Interners, d: Ty, a: Ty, b: Ty) -> bool {
+    let f8 = |t: Ty| float(itn, t, FloatKind::F8E5M2) || float(itn, t, FloatKind::F8E4M3FN);
+    let d32_16 = float(itn, d, FloatKind::F32) || float(itn, d, FloatKind::F16);
+    (float(itn, a, FloatKind::F16) && float(itn, b, FloatKind::F16) && d32_16)
+        || (float(itn, a, FloatKind::TF32) && float(itn, b, FloatKind::TF32) && float(itn, d, FloatKind::F32))
+        || (int(itn, a, 16) && int(itn, b, 16) && int(itn, d, 32))
+        || (int(itn, a, 1) && int(itn, b, 1) && int(itn, d, 32))
+        || (float(itn, a, FloatKind::BF16) && float(itn, b, FloatKind::BF16) && d32_16)
         || (f8(a) && f8(b) && d32_16)
 }
 
 /// 上游 `isAllowedSizeN`
-fn wgmma_n(n: i64, a: &Type<'_>) -> bool {
+fn wgmma_n(itn: &Interners, n: i64, a: Ty) -> bool {
     let long = (8..=256).step_by(8).any(|x| x == n);
     let short = [8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256].contains(&n);
-    let fl = float(a, FloatKind::BF16) || float(a, FloatKind::F16) || float(a, FloatKind::F32) || float(a, FloatKind::TF32) || float(a, FloatKind::F8E5M2) || float(a, FloatKind::F8E4M3FN);
-    (fl && long) || ((int(a, 8) || int(a, 1)) && short)
+    let fl = float(itn, a, FloatKind::BF16) || float(itn, a, FloatKind::F16) || float(itn, a, FloatKind::F32) || float(itn, a, FloatKind::TF32) || float(itn, a, FloatKind::F8E5M2) || float(itn, a, FloatKind::F8E4M3FN);
+    (fl && long) || ((int(itn, a, 8) || int(itn, a, 1)) && short)
 }
 
 /// `nvgpu.warpgroup.mma`：`WarpgroupMmaOp::verify`
 pub struct WarpgroupMma;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &bool, &bool, &Type<'_>, &Type<'static>)> for WarpgroupMma {
-    fn check((da, db, ta, tb, c, d): (&Type<'_>, &Type<'_>, &bool, &bool, &Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty, &bool, &bool, Ty, Ty)> for WarpgroupMma {
+    fn check(itn: &Interners, (da, db, ta, tb, c, d): (Ty, Ty, &bool, &bool, Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         if *ta && !*tb {
             return Err(String::from("supports non-transpose A (Row Major) and transpose B (Column Major) for the time being ").into());
         }
-        let (Some(a), Some(b), Some(mc), Some(md)) = (tensor_of(da), tensor_of(db), fragmented(c), fragmented(d)) else { return Ok(()) };
+        let (Some(a), Some(b), Some(mc), Some(md)) = (tensor_of(itn, da), tensor_of(itn, db), fragmented(itn, c), fragmented(itn, d)) else { return Ok(()) };
         if mc != md {
             return Err(String::from("type of matrix C and matrix D must be the same").into());
         }
-        let (sa, sb, sc) = (shape(&a), shape(&b), shape(&mc));
-        if sa.len() != 2 || sb.len() != 2 || sc.len() != 2 || shape(&md).len() != 2 {
+        let (sa, sb, sc) = (shape(itn, a), shape(itn, b), shape(itn, mc));
+        if sa.len() != 2 || sb.len() != 2 || sc.len() != 2 || shape(itn, md).len() != 2 {
             return Err(String::from("has matrices A, B, C and D, they must be 2 dimensional").into());
         }
         if sa[1] != sb[0] {
@@ -423,15 +424,15 @@ impl Constraint<(&Type<'_>, &Type<'_>, &bool, &bool, &Type<'_>, &Type<'static>)>
         if sb[1] != sc[1] {
             return Err(format!("2nd dim matrix-B ( {} ) != 2nd dim matrix-C ( {} )", sb[1], sc[1]).into());
         }
-        let (ec, ea, eb) = (mc.element_type(), a.element_type(), b.element_type());
-        if !wgmma_types(ec, ea, eb) {
-            return Err(format!("'{ec}' += '{ea}' * '{eb}', it is not supported.").into());
+        let (ec, ea, eb) = (Shaped::elem_of(mc, itn), Shaped::elem_of(a, itn), Shaped::elem_of(b, itn));
+        if !wgmma_types(itn, ec, ea, eb) {
+            return Err(format!("'{ec}' += '{ea}' * '{eb}', it is not supported.", ec = Printer::type_text(itn, ec), ea = Printer::type_text(itn, ea), eb = Printer::type_text(itn, eb)).into());
         }
-        if !wgmma_n(sb[1], ea) {
-            return Err(format!("has input type '{b}' n is set to {}, it is not supported", sb[1]).into());
+        if !wgmma_n(itn, sb[1], ea) {
+            return Err(format!("has input type '{b}' n is set to {}, it is not supported", sb[1], b = Printer::type_text(itn, b)).into());
         }
-        if !float(ec, FloatKind::F32) && !float(ea, FloatKind::F16) && !float(ea, FloatKind::BF16) {
-            return Err(format!("hit a limitation: '{ec}' += '{ea}' * '{eb}', it is not supported yet").into());
+        if !float(itn, ec, FloatKind::F32) && !float(itn, ea, FloatKind::F16) && !float(itn, ea, FloatKind::BF16) {
+            return Err(format!("hit a limitation: '{ec}' += '{ea}' * '{eb}', it is not supported yet", ec = Printer::type_text(itn, ec), ea = Printer::type_text(itn, ea), eb = Printer::type_text(itn, eb)).into());
         }
         Ok(())
     }
@@ -440,17 +441,17 @@ impl Constraint<(&Type<'_>, &Type<'_>, &bool, &bool, &Type<'_>, &Type<'static>)>
 /// `nvgpu.warpgroup.mma.store`：`WarpgroupMmaStoreOp::verify`
 pub struct WarpgroupMmaStore;
 
-impl Constraint<(&Type<'_>, &Type<'_>)> for WarpgroupMmaStore {
-    fn check((matrix_d, dst): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
-        let Some(v) = fragmented(matrix_d) else { return Ok(()) };
+impl Constraint<(Ty, Ty)> for WarpgroupMmaStore {
+    fn check(itn: &Interners, (matrix_d, dst): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        let Some(v) = fragmented(itn, matrix_d) else { return Ok(()) };
         let m = dst;
-        if !float(v.element_type(), FloatKind::F32) {
+        if !float(itn, Shaped::elem_of(v, itn), FloatKind::F32) {
             return Err(String::from("hit a limitation: only f32 results for the time being").into());
         }
-        let (vs, ms) = (shape(&v), shape(m));
+        let (vs, ms) = (shape(itn, v), shape(itn, m));
         if vs.get(0) != ms.get(0) || vs.get(1) != ms.get(1) {
             let at = |s: &[i64], i: usize| s.get(i).copied().unwrap_or(0);
-            return Err(format!("results [{v}][{}] values. However, destination memref[{}][{}]  does not have same size as results", at(&vs, 1), at(&ms, 0), at(&ms, 1)).into());
+            return Err(format!("results [{v}][{}] values. However, destination memref[{}][{}]  does not have same size as results", at(&vs, 1), at(&ms, 0), at(&ms, 1), v = Printer::type_text(itn, v)).into());
         }
         Ok(())
     }
@@ -459,13 +460,13 @@ impl Constraint<(&Type<'_>, &Type<'_>)> for WarpgroupMmaStore {
 /// `nvgpu.warpgroup.mma.init.accumulator`：`WarpgroupMmaInitAccumulatorOp::verify`
 pub struct WarpgroupMmaInitAccumulator;
 
-impl Constraint<(&Type<'static>,)> for WarpgroupMmaInitAccumulator {
-    fn check((acc,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
-        let Some(v) = fragmented(acc) else { return Ok(()) };
-        let s = shape(&v);
+impl Constraint<(Ty,)> for WarpgroupMmaInitAccumulator {
+    fn check(itn: &Interners, (acc,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        let Some(v) = fragmented(itn, acc) else { return Ok(()) };
+        let s = shape(itn, v);
         let (m, n) = (s.first().copied().unwrap_or(0), s.get(1).copied().unwrap_or(0));
-        if m % WGMMA_SIZE_M != 0 || !wgmma_n(n, v.element_type()) {
-            return Err(format!("has type {v}. It does not fit into warp-group level (wgmma) matrix multiplication instruction (or not supported yet)").into());
+        if m % WGMMA_SIZE_M != 0 || !wgmma_n(itn, n, Shaped::elem_of(v, itn)) {
+            return Err(format!("has type {v}. It does not fit into warp-group level (wgmma) matrix multiplication instruction (or not supported yet)", v = Printer::type_text(itn, v)).into());
         }
         Ok(())
     }
@@ -475,7 +476,7 @@ impl Constraint<(&Type<'static>,)> for WarpgroupMmaInitAccumulator {
 pub struct Rcp;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Rcp {
-    fn check((rounding, approx, ftz): (&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (rounding, approx, ftz): (&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let on = |a: &Option<Attribute<'static>>| a.as_ref().and_then(Attribute::as_bool).unwrap_or(false);
         if !on(approx) || !on(ftz) {
             return Err(String::from("has a limitation. non-approx or non-ftz is not supported yet.").into());
@@ -495,12 +496,12 @@ fn rnd(a: Option<&Attribute<'_>>) -> String {
 }
 
 /// 上游 `verifyConversionShapes`
-fn conversion_shapes(i: &Type<'_>, o: &Type<'_>) -> Result<(), crate::VerifyMsg> {
-    if is_vector(i) != is_vector(o) {
-        return Err(format!("input and output must both be scalars or both be vectors, got '{i}' and '{o}'").into());
+fn conversion_shapes(itn: &Interners, i: Ty, o: Ty) -> Result<(), crate::VerifyMsg> {
+    if is_vector(itn, i) != is_vector(itn, o) {
+        return Err(format!("input and output must both be scalars or both be vectors, got '{i}' and '{o}'", i = Printer::type_text(itn, i), o = Printer::type_text(itn, o)).into());
     }
-    if is_vector(i) && shape(i) != shape(o) {
-        return Err(format!("input and output shapes must match, got '{i}' and '{o}'").into());
+    if is_vector(itn, i) && shape(itn, i) != shape(itn, o) {
+        return Err(format!("input and output shapes must match, got '{i}' and '{o}'", i = Printer::type_text(itn, i), o = Printer::type_text(itn, o)).into());
     }
     Ok(())
 }
@@ -508,32 +509,32 @@ fn conversion_shapes(i: &Type<'_>, o: &Type<'_>) -> Result<(), crate::VerifyMsg>
 /// `nvgpu.truncf`：`TruncfOp::verify`
 pub struct Truncf;
 
-impl Constraint<(&Type<'_>, &Option<Attribute<'static>>, Option<&Type<'_>>, &Type<'static>)> for Truncf {
-    fn check((input, rnd_attr, random_bits, out): (&Type<'_>, &Option<Attribute<'static>>, Option<&Type<'_>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &Option<Attribute<'static>>, Option<Ty>, Ty)> for Truncf {
+    fn check(itn: &Interners, (input, rnd_attr, random_bits, out): (Ty, &Option<Attribute<'static>>, Option<Ty>, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        let (src, dst) = (i.element_type(), out.element_type());
-        let (sw, dw) = (src.bit_width().map_or(0, i64::from), dst.bit_width().map_or(0, i64::from));
+        let (src, dst) = (Shaped::elem_of(i, itn), Shaped::elem_of(out, itn));
+        let (sw, dw) = (Shaped::bit_width_of(src, itn).map_or(0, i64::from), Shaped::bit_width_of(dst, itn).map_or(0, i64::from));
         let r = rnd(rnd_attr.as_ref());
         let shown = rnd_attr.as_ref().map_or_else(|| String::from("#nvvm.fp_rnd_mode<rn>"), ToString::to_string);
-        conversion_shapes(i, out)?;
+        conversion_shapes(itn, i, out)?;
         if sw <= dw {
-            return Err(format!("result type '{dst}' must be narrower than operand type '{src}'").into());
+            return Err(format!("result type '{dst}' must be narrower than operand type '{src}'", dst = Printer::type_text(itn, dst), src = Printer::type_text(itn, src)).into());
         }
         if !matches!(sw, 64 | 32 | 16) {
             return Err(format!("input type must be 64/32/16 bitwidth, but got {sw}").into());
         }
-        if float(dst, FloatKind::F8E8M0FNU) {
+        if float(itn, dst, FloatKind::F8E8M0FNU) {
             if r != "rz" && r != "rp" {
                 return Err(format!("expects RZ or RP rounding mode when result type is e8m0, but got {shown}").into());
             }
         } else if r == "rs" {
             if !(sw == 32 && dw == 16) {
-                return Err(format!("RS (stochastic) rounding is only supported for f32->f16/bf16, got '{src}' -> '{dst}'").into());
+                return Err(format!("RS (stochastic) rounding is only supported for f32->f16/bf16, got '{src}' -> '{dst}'", src = Printer::type_text(itn, src), dst = Printer::type_text(itn, dst)).into());
             }
             if random_bits.is_none() {
                 return Err(String::from("random_bits operand is required with RS rounding").into());
             }
-        } else if float(src, FloatKind::F64) && dw >= 16 {
+        } else if float(itn, src, FloatKind::F64) && dw >= 16 {
             if r != "rn" {
                 return Err(format!("expects RN rounding mode for f64 input, but got {shown}").into());
             }
@@ -554,26 +555,26 @@ impl Constraint<(&Type<'_>, &Option<Attribute<'static>>, Option<&Type<'_>>, &Typ
 /// `nvgpu.extf`：`ExtfOp::verify`
 pub struct Extf;
 
-impl Constraint<(&Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for Extf {
-    fn check((input, rnd_attr, relu, out): (&Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &Option<Attribute<'static>>, &Option<Attribute<'static>>, Ty)> for Extf {
+    fn check(itn: &Interners, (input, rnd_attr, relu, out): (Ty, &Option<Attribute<'static>>, &Option<Attribute<'static>>, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        let (src, dst) = (i.element_type(), out.element_type());
-        let (sw, dw) = (src.bit_width().map_or(0, i64::from), dst.bit_width().map_or(0, i64::from));
-        conversion_shapes(i, out)?;
+        let (src, dst) = (Shaped::elem_of(i, itn), Shaped::elem_of(out, itn));
+        let (sw, dw) = (Shaped::bit_width_of(src, itn).map_or(0, i64::from), Shaped::bit_width_of(dst, itn).map_or(0, i64::from));
+        conversion_shapes(itn, i, out)?;
         if sw >= dw {
-            return Err(format!("result type '{dst}' must be wider than operand type '{src}'").into());
+            return Err(format!("result type '{dst}' must be wider than operand type '{src}'", dst = Printer::type_text(itn, dst), src = Printer::type_text(itn, src)).into());
         }
         if !matches!(dw, 16 | 32 | 64) {
             return Err(format!("result type must be 16, 32, or 64 bitwidth, but got {dw}").into());
         }
-        if float(src, FloatKind::F8E8M0FNU) && !float(dst, FloatKind::BF16) && !float(dst, FloatKind::F32) {
+        if float(itn, src, FloatKind::F8E8M0FNU) && !float(itn, dst, FloatKind::BF16) && !float(itn, dst, FloatKind::F32) {
             return Err(String::from("expects bf16 or f32 output type when input type is e8m0.").into());
         }
         if rnd(rnd_attr.as_ref()) != "rn" {
             let shown = rnd_attr.as_ref().map_or_else(|| String::from("#nvvm.fp_rnd_mode<rn>"), ToString::to_string);
             return Err(format!("expects RN rounding mode, but got {shown}").into());
         }
-        if relu.as_ref().and_then(Attribute::as_bool) == Some(true) && float(dst, FloatKind::BF16) {
+        if relu.as_ref().and_then(Attribute::as_bool) == Some(true) && float(itn, dst, FloatKind::BF16) {
             return Err(String::from("relu is not supported for bf16 destination").into());
         }
         Ok(())
@@ -581,8 +582,8 @@ impl Constraint<(&Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'stat
 }
 
 /// nvgpu 的类型是不是 `!nvgpu.<name>`
-fn nvgpu_type(ty: &Type<'_>, name: &str) -> bool {
-    matches!(ty, Type::Extended(e) if &*e.name == name)
+fn nvgpu_type(itn: &Interners, ty: Ty, name: &str) -> bool {
+    dialect_type(itn, ty) == Some(name)
 }
 
 /// ODS `NVGPU_DeviceAsyncToken`
@@ -590,8 +591,8 @@ fn nvgpu_type(ty: &Type<'_>, name: &str) -> bool {
 pub struct NVGPU_DeviceAsyncToken;
 
 impl crate::TypeConstraint for NVGPU_DeviceAsyncToken {
-    fn holds(ty: &Type<'_>) -> bool {
-        nvgpu_type(ty, "nvgpu.device.async.token")
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        nvgpu_type(itn, ty, "nvgpu.device.async.token")
     }
     fn summary() -> String {
         String::from("device async token type")
@@ -603,8 +604,8 @@ impl crate::TypeConstraint for NVGPU_DeviceAsyncToken {
 pub struct NVGPU_MBarrierGroup;
 
 impl crate::TypeConstraint for NVGPU_MBarrierGroup {
-    fn holds(ty: &Type<'_>) -> bool {
-        nvgpu_type(ty, "nvgpu.mbarrier.group")
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        nvgpu_type(itn, ty, "nvgpu.mbarrier.group")
     }
     fn summary() -> String {
         String::from("mbarrier barrier type")
@@ -616,8 +617,8 @@ impl crate::TypeConstraint for NVGPU_MBarrierGroup {
 pub struct NVGPU_MBarrierToken;
 
 impl crate::TypeConstraint for NVGPU_MBarrierToken {
-    fn holds(ty: &Type<'_>) -> bool {
-        nvgpu_type(ty, "nvgpu.mbarrier.token")
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        nvgpu_type(itn, ty, "nvgpu.mbarrier.token")
     }
     fn summary() -> String {
         String::new()
@@ -629,8 +630,8 @@ impl crate::TypeConstraint for NVGPU_MBarrierToken {
 pub struct NVGPU_TensorMapDescriptor;
 
 impl crate::TypeConstraint for NVGPU_TensorMapDescriptor {
-    fn holds(ty: &Type<'_>) -> bool {
-        nvgpu_type(ty, "nvgpu.tensormap.descriptor")
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        nvgpu_type(itn, ty, "nvgpu.tensormap.descriptor")
     }
     fn summary() -> String {
         String::from("TensorMap descriptor")
@@ -642,10 +643,10 @@ impl crate::TypeConstraint for NVGPU_TensorMapDescriptor {
 pub struct NVGPU_FloatLike;
 
 impl crate::TypeConstraint for NVGPU_FloatLike {
-    fn holds(ty: &Type<'_>) -> bool {
-        match ty.shaped() {
-            Some(s) => s.kind == ShapedKind::Vector && ty.dims().is_some_and(|d| !d.is_empty()) && matches!(ty.element_type(), Type::Float(_)),
-            None => matches!(ty, Type::Float(_)),
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        match Shaped::of(ty, itn) {
+            Some(s) => s.kind == ShapedKind::Vector && Shaped::dims_of(ty, itn).is_some_and(|d| !d.is_empty()) && matches!(itn.ty_data(Shaped::elem_of(ty, itn)), TypeData::Float(_)),
+            None => matches!(itn.ty_data(ty), TypeData::Float(_)),
         }
     }
 
@@ -659,7 +660,7 @@ impl crate::TypeConstraint for NVGPU_FloatLike {
 pub struct NVGPU_SatMode;
 
 impl crate::AttrConstraint for NVGPU_SatMode {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         matches!(a.case_of("nvvm.sat_mode").map(str::trim), Some("none" | "satfinite"))
     }
 

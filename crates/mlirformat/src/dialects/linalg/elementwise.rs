@@ -68,7 +68,7 @@ impl<'a> IRParse<'a> for Elementwise {
             p.ws();
             return p.err(format!("Elementwise regionBuilder expects {} args, got {}", arity + 1, types.len()));
         }
-        let rank = n.outputs_ty.last().and_then(|t| t.dims()).map_or(0, |d| d.len() as u32);
+        let rank = n.outputs_ty.last().and_then(|&t| crate::Shaped::dims_of(t, ssa.interners())).map_or(0, |d| d.len() as u32);
         let maps = n.maps.clone().unwrap_or_else(|| maps_attr(&Self::default_maps(arity + 1, rank)));
         let mut b = RegionBuilder::new(p, ssa, &types);
         let v = match arity {

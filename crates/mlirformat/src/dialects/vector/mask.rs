@@ -37,14 +37,14 @@ impl<'a> IRParse<'a> for MaskOp {
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let mask_ty = p.ty()?.into_static();
+        let mask_ty = p.ty()?;
         if p.eat("->") {
-            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.results = p.arrow_types()?;
         }
-        p.typed(ssa, op.mask, mask_ty.clone());
+        p.typed(ssa, op.mask, mask_ty);
         if let Some(&v) = op.passthru.first() {
-            let Some(t) = op.results.first().map(|&t| ssa.interners().legacy_type(t).clone()) else { return p.err("expects a result if passthru operand is provided") };
-            p.typed(ssa, v, t.clone());
+            let Some(t) = op.results.first().copied() else { return p.err("expects a result if passthru operand is provided") };
+            p.typed(ssa, v, t);
         }
         Ok(op)
     }
@@ -64,7 +64,7 @@ impl IRPrint for MaskOp {
         out.push_str(&p.attr_dict(&self.attrs, &[]));
         out.push_str(&format!(" : {}", ssa.value(self.mask).ty()));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         out
     }

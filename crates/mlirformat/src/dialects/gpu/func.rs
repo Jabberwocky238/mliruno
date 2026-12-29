@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::TypeData;
+
 /// `gpu.func @name(%arg0: t, ..) [-> ..] [workgroup(%a : t, ..)] [private(%b : t, ..)] [kernel] [attributes {..}] { .. }`
 ///
 /// `sym_name` 是可丢弃属性；workgroup / private 附属内存是入口块里排在参数之后的块参数。
@@ -9,7 +11,7 @@ use super::*;
 )]
 pub struct Func {
     #[attr]
-    pub function_type: Type<'static>,
+    pub function_type: Ty,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
     pub workgroup_attrib_attrs: Option<Attribute<'static>>,
@@ -83,7 +85,7 @@ impl<'a> IRParse<'a> for Func {
         entry.extend(workgroup);
         entry.extend(private);
         f.body = p.region_with_entry(ctx, ssa, entry)?;
-        f.function_type = Type::Function(Box::new(FunctionType { inputs: args.types, results }));
+        f.function_type = ssa.interners().ty(TypeData::Function { inputs: args.types.into(), results: results.into() });
         f.arg_attrs = per_value(args.attrs);
         f.res_attrs = per_value(res_dicts);
         f.workgroup_attrib_attrs = per_value(workgroup_dicts);
@@ -95,8 +97,8 @@ impl<'a> IRParse<'a> for Func {
 
 impl IRPrint for Func {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (inputs, results) = match &self.function_type {
-            Type::Function(f) => (&f.inputs[..], &f.results[..]),
+        let (inputs, results) = match ssa.interners().ty_data(self.function_type) {
+            TypeData::Function { inputs, results } => (&inputs[..], &results[..]),
             _ => (&[][..], &[][..]),
         };
         let name = match self.attrs.iter().find(|a| &*a.name == "sym_name").and_then(|a| a.value.as_ref()) {
@@ -106,7 +108,7 @@ impl IRPrint for Func {
         let entry = ssa.region(self.body).blocks().first().copied();
         let mut out = format!(" {}", crate::Printer::symbol_text(&name));
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&print_results(results, &self.res_attrs));
+        out.push_str(&print_results(ssa.interners(), results, &self.res_attrs));
         let extra: Vec<ValueId> = entry.map(|b| ssa.block(b).args().iter().skip(inputs.len()).copied().collect()).unwrap_or_default();
         let workgroups = match &self.workgroup_attributions {
             Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| v.try_into().ok()).unwrap_or(0),

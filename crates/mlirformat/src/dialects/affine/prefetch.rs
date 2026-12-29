@@ -43,8 +43,8 @@ impl<'a> IRParse<'a> for PrefetchOp {
         };
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let memref_ty = p.ty()?.into_static();
-        p.typed(ssa, memref, memref_ty.clone());
+        let memref_ty = p.ty()?;
+        p.typed(ssa, memref, memref_ty);
         let locality_hint = Attribute::of_int(hint as i128, Type::int(32));
         Ok(PrefetchOp { memref, indices, is_write: Attribute::Bool(is_write), locality_hint, is_data_cache: Attribute::Bool(is_data_cache), map, attrs })
     }

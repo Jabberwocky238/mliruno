@@ -4,23 +4,26 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::Type;
+use mlircontext::{Interners, Ty, TypeData};
 
 use crate::text::{parse_type, split_top};
 
 /// `!gpu.mma_matrix<..>`
 pub struct MmaMatrix {
     pub shape: Vec<i64>,
-    pub elem: Type<'static>,
+    pub elem: Ty,
     /// 操作数种类（`AOp` / `BOp` / `COp`，去掉引号）
     pub operand: String,
 }
 
 impl MmaMatrix {
     /// 类型是 `!gpu.mma_matrix` 时读出来；写法不认识时为 `None`
-    pub fn of(ty: &Type<'_>) -> Option<Self> {
-        let e = ty.extended().filter(|e| &*e.name == "gpu.mma_matrix")?;
-        let (head, op) = split_top(e.inner()?)?;
+    pub fn of(ty: Ty, itn: &Interners) -> Option<Self> {
+        let TypeData::Extended { name, body, .. } = itn.ty_data(ty) else { return None };
+        if itn.sym_str(*name) != "gpu.mma_matrix" {
+            return None;
+        }
+        let (head, op) = split_top(itn.sym_str((*body)?).strip_prefix('<')?.strip_suffix('>')?)?;
         let mut shape = Vec::new();
         let mut s = head.trim();
         loop {
@@ -31,7 +34,7 @@ impl MmaMatrix {
             shape.push(s[..n].parse().ok()?);
             s = &s[n + 1..];
         }
-        let elem = parse_type(s).ok()?;
+        let elem = parse_type(itn, s).ok()?;
         let operand = String::from(op.trim().strip_prefix('"')?.strip_suffix('"')?);
         Some(Self { shape, elem, operand })
     }

@@ -37,7 +37,7 @@ impl<'a> IRParse<'a> for Transpose {
             ..Default::default()
         };
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
-        let b = RegionBuilder::new(p, ssa, &[input_ty.clone(), init_ty.clone()]);
+        let b = RegionBuilder::new(p, ssa, &[*input_ty, *init_ty]);
         let x = b.arg(0);
         op.region = b.finish(p, ssa, &[x]);
         Ok(op)

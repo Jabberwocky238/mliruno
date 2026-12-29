@@ -33,9 +33,9 @@ impl<'a> IRParse<'a> for TransposeOp {
         op.permutation = mlircontext::AffineMap::try_from(&raw).map_or(raw, |m| (&m).into());
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let in_ty = p.ty()?.into_static();
+        let in_ty = p.ty()?;
         p.expect_lit("to")?;
-        op.result = ssa.interners().legacy_ty(&p.ty()?);
+        op.result = p.ty()?;
         p.typed(ssa, op.in_, in_ty);
         Ok(op)
     }

@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, NamedAttr, Op, Operation, OperationState, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, NamedAttr, Op, Operation, OperationState, Str, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
@@ -52,16 +52,16 @@ pub(super) fn parse<'a, T: Op<'a>>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>,
     }
     p.expect(":")?;
     let fty = p.fn_ty()?;
-    if fty.inputs.len() != operands.len() {
-        return p.err(format!("{} operands present, but expected {}", operands.len(), fty.inputs.len()));
+    if fty.0.len() != operands.len() {
+        return p.err(format!("{} operands present, but expected {}", operands.len(), fty.0.len()));
     }
-    for (v, t) in operands.iter().zip(&fty.inputs) {
-        p.typed(ssa, *v, t.clone());
+    for (v, t) in operands.iter().zip(&fty.0) {
+        p.typed(ssa, *v, *t);
     }
     let mut op = Operation::new(name);
     op.operands_mut().extend(operands);
     let itn = ssa.interners();
-    op.result_types_mut().extend(fty.results.iter().map(|t| itn.legacy_ty(t)));
+    op.result_types_mut().extend(fty.1.iter().copied());
     op.extend_attrs(itn, attrs);
     T::from_op(&op, itn).map_or_else(|_| p.err(format!("`{name}`: invalid attributes or types")), Ok)
 }
@@ -94,11 +94,7 @@ pub(super) fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, n
         let parts: Vec<String> = attrs.iter().map(show).collect();
         out.push_str(&format!(" {{{}}}", parts.join(", ")));
     }
-    let results: Vec<Type<'_>> = s.results.iter().map(|&r| ssa.interners().legacy_type(r).clone()).collect();
-    out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(operands.iter().map(|v| ssa.value(*v).ty()))));
-    match &results[..] {
-        [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),
-        ts => out.push_str(&format!("({})", mlircontext::Type::join(ts))),
-    }
+    out.push_str(&format!(" : ({}) -> ", crate::Printer::types_text(ssa.interners(), operands.iter().map(|v| ssa.value(*v).ty_id()))));
+    out.push_str(&crate::Printer::results_text(ssa.interners(), &s.results));
     out
 }

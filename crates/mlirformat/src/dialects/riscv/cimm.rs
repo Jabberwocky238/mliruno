@@ -45,12 +45,12 @@ impl<const LO: i64, const HI: i64, const STEP: i64, const NZ: bool> McBits for C
 }
 
 impl<const LO: i64, const HI: i64, const STEP: i64, const NZ: bool> PropValue for CImm<LO, HI, STEP, NZ> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        Self::new(<i64 as PropValue>::from_attr(a, spec)?).ok_or(())
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        Self::new(<i64 as PropValue>::from_attr(itn, a, spec)?).ok_or(())
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
-        self.0.to_attr(spec)
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
+        self.0.to_attr(itn, spec)
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -58,15 +58,15 @@ impl<const LO: i64, const HI: i64, const STEP: i64, const NZ: bool> PropValue fo
         Self::new(v).map_or_else(|| p.err(Self::bad(v)), Ok)
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.0.print(spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
+        self.0.print(itn, spec)
     }
 
-    fn present(&self, spec: &Slot) -> bool {
-        self.0.present(spec)
+    fn present(&self, itn: &mlircontext::Interners, spec: &Slot) -> bool {
+        self.0.present(itn, spec)
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self(0)
     }
 

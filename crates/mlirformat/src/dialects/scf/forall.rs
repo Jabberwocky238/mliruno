@@ -70,21 +70,20 @@ impl<'a> IRParse<'a> for ForallOp {
             (op.dynamic_step, op.static_step) = p.index_list(ssa, "(", ")")?;
         }
         for v in op.dynamic_lower_bound.iter().chain(&op.dynamic_upper_bound).chain(&op.dynamic_step) {
-            p.typed(ssa, *v, Type::Index);
+            p.typed(ssa, *v, Ty::INDEX);
         }
         let mut outs = Vec::new();
         if p.eat_kw("shared_outs") {
             outs = super::assignments(p, ssa)?;
             if p.eat("->") {
-                op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+                op.results = p.arrow_types()?;
             }
         }
-        let mut args: Vec<_> = ivs.into_iter().map(|n| (n, Type::Index, None)).collect();
+        let mut args: Vec<_> = ivs.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
         for ((name, v), t) in outs.into_iter().zip(&op.results) {
-            let t = ssa.interners().legacy_type(*t).clone();
-            p.typed(ssa, v, t.clone());
+            p.typed(ssa, v, *t);
             op.outputs.push(v);
-            args.push((name, t, None));
+            args.push((name, *t, None));
         }
         op.region = p.region_with_entry(ctx, ssa, args)?;
         p.close_region(ssa, op.region, "scf.forall.in_parallel");
@@ -117,7 +116,7 @@ impl IRPrint for ForallOp {
         out.push_str(&super::print_assignments(p, " shared_outs", outs, &self.outputs));
         out.push(' ');
         if !outs.is_empty() {
-            out.push_str(&format!("-> ({}) ", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!("-> ({}) ", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         if self.results.is_empty() {
             out.push_str(&p.region_eliding(ctx, ssa, self.region, false, "scf.forall.in_parallel"));

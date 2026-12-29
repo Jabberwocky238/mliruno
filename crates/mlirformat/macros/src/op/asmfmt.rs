@@ -204,7 +204,7 @@ impl Gen<'_> {
                     } else {
                         // 非 bool 锚点同 format：属性不取缺省值时才写出这一组
                         let sp = super::spec(root, f);
-                        quote!(if <#ty as #root::PropValue>::present(&self.#id, &#sp) { #body })
+                        quote!(if <#ty as #root::PropValue>::present(&self.#id, ssa.interners(), &#sp) { #body })
                     }
                 }
                 _ => return Err((self.err)("asmfmt 只能有字面量、`$f` 与可选组".into())),

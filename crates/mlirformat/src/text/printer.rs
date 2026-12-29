@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use functable::{Executor, MultiThreadExecutor};
-use mlircontext::{BlockId, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
+use mlircontext::{BlockId, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, ValueId};
 
 use smallvec::SmallVec;
 
@@ -932,8 +932,8 @@ impl<'p> Printer<'p> {
 
     /// 省掉方言前缀的类型（MLIR 的 `printStrippedAttrOrType`）：`!llvm.ptr<3>` 写成 `<3>`；
     /// 去掉前缀后什么都不剩（或不是这个前缀）时写完整类型
-    pub fn type_stripped(t: &mlircontext::Type<'_>, prefix: &str) -> String {
-        let s = format!("{t}");
+    pub fn type_stripped(itn: &mlircontext::Interners, t: mlircontext::Ty, prefix: &str) -> String {
+        let s = Printer::type_text(itn, t);
         match s.strip_prefix(prefix) {
             Some(rest) if rest.starts_with('<') => String::from(rest),
             _ => s,
@@ -1011,7 +1011,7 @@ impl<'p> Printer<'p> {
         if vs.is_empty() {
             return self.label(b);
         }
-        format!("{}({} : {})", self.label(b), self.values(vs), mlircontext::Type::join(vs.iter().map(|v| ssa.value(*v).ty())))
+        format!("{}({} : {})", self.label(b), self.values(vs), crate::Printer::types_text(ssa.interners(), vs.iter().map(|v| ssa.value(*v).ty_id())))
     }
 
     /// 块的标签：`^bb1`
@@ -1292,13 +1292,14 @@ impl<'p> Printer<'p> {
             let attrs: Vec<(&str, &mlircontext::Attribute<'_>)> = o.attr_list(itn).collect();
             let _ = write!(out, " {UNVISITED_START}{{{}}}{UNVISITED_END}", named_list(&attrs));
         }
-        let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value(*v).ty().clone()).collect();
-        let results: Vec<_> = o.results().iter().map(|v| ssa.value(*v).ty().clone()).collect();
-        let _ = write!(out, " : {UNVISITED_START}{}{UNVISITED_END}", Signature(&inputs, &results));
+        let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value(*v).ty_id()).collect();
+        let results: Vec<_> = o.results().iter().map(|v| ssa.value(*v).ty_id()).collect();
+        let _ = write!(out, " : {UNVISITED_START}{}{UNVISITED_END}", Printer::signature_text(itn, &inputs, &results));
         let mut all: Vec<(&str, &mlircontext::Attribute<'_>)> = o.attr_list(itn).collect();
         all.extend(props);
         all.sort_by(|a, b| a.0.cmp(b.0));
-        let _ = write!(out, "{VISIT_ONLY_START}{} {}", Sep(&inputs, " "), Sep(&results, " "));
+        let spaced = |ts: &[mlircontext::Ty]| ts.iter().map(|&t| Printer::type_text(itn, t)).collect::<Vec<_>>().join(" ");
+        let _ = write!(out, "{VISIT_ONLY_START}{} {}", spaced(&inputs), spaced(&results));
         for (_, v) in all {
             if !matches!(v, mlircontext::Attribute::Unit) {
                 let _ = write!(out, " = {v}");

@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Signedness, Type};
+use mlircontext::{Interners, Signedness, Ty, TypeData};
 
 use crate::text::split_top;
 
@@ -24,18 +24,18 @@ pub struct UniformQuantized {
     pub width: u32,
     /// 存储类型显式写了范围时的 (min, max)
     pub bounds: Option<(i64, i64)>,
-    pub expressed: Type<'static>,
+    pub expressed: Ty,
     pub params: QuantParams,
 }
 
 impl UniformQuantized {
     /// 读 `!quant.uniform<..>`；不是这种类型、或写法不认识时为 `None`
-    pub fn of(t: &Type<'_>) -> Option<Self> {
-        let e = t.extended()?;
-        if &*e.name != "quant.uniform" {
+    pub fn of(t: Ty, itn: &Interners) -> Option<Self> {
+        let TypeData::Extended { name, body, .. } = itn.ty_data(t) else { return None };
+        if itn.sym_str(*name) != "quant.uniform" {
             return None;
         }
-        let inner = e.body.as_deref()?.strip_prefix('<')?.strip_suffix('>')?.trim();
+        let inner = itn.sym_str((*body)?).strip_prefix('<')?.strip_suffix('>')?.trim();
         let (head, params) = split_top(inner)?;
         let end = head.find([':', '<'])?;
         let (storage, mut rest) = head.split_at(end);
@@ -74,13 +74,13 @@ impl UniformQuantized {
             (rest, QuantParams::Layer(s, z))
         };
         // 表达类型是浮点（上游 `UniformQuantizedType::verifyInvariants`：expressed type must be floating point）
-        let expressed = crate::text::parse_type(expressed.trim()).ok().filter(|t| matches!(t, Type::Float(_)))?;
+        let expressed = crate::text::parse_type(itn, expressed.trim()).ok().filter(|t| matches!(itn.ty_data(*t), TypeData::Float(_)))?;
         Some(Self { signed, width, bounds, expressed, params })
     }
 
     /// 存储类型（无符号的也是无符号性不定的整数）
-    pub fn storage(&self) -> Type<'static> {
-        Type::Integer { signedness: Signedness::Signless, width: self.width }
+    pub fn storage(&self, itn: &Interners) -> Ty {
+        itn.ty(TypeData::Integer { signedness: Signedness::Signless, width: self.width })
     }
 }
 

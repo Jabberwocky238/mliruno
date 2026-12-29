@@ -187,7 +187,7 @@ fn rename(expr: &str, dims: &[String], syms: &[String]) -> String {
 
 impl SparseEncoding {
     /// 读 `<{ .. }>` 正文；不合语法为 `None`
-    pub fn parse(body: &str) -> Option<Self> {
+    pub fn parse(itn: &mlircontext::Interners, body: &str) -> Option<Self> {
         let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim().strip_prefix('{')?.strip_suffix('}')?;
         let mut enc = SparseEncoding { dim_to_lvl: AffineMap { dims: 0, syms: 0, results: Vec::new() }, lvl_types: Vec::new(), dim_slices: Vec::new(), pos_width: 0, crd_width: 0, explicit_val: None, implicit_val: None };
         for item in split_top(inner, ',').into_iter().map(str::trim).filter(|s| !s.is_empty()) {
@@ -197,8 +197,8 @@ impl SparseEncoding {
                 "map" => enc.parse_map(value)?,
                 "posWidth" => enc.pos_width = value.parse().ok()?,
                 "crdWidth" => enc.crd_width = value.parse().ok()?,
-                "explicitVal" => enc.explicit_val = Some(Self::value_text(value)),
-                "implicitVal" => enc.implicit_val = Some(Self::value_text(value)),
+                "explicitVal" => enc.explicit_val = Some(Self::value_text(itn, value)),
+                "implicitVal" => enc.implicit_val = Some(Self::value_text(itn, value)),
                 _ => return None,
             }
         }
@@ -206,8 +206,8 @@ impl SparseEncoding {
     }
 
     /// 数值属性按属性的打印规整（`1.0 : f32` → `1.000000e+00 : f32`）；读不了时只规整空白
-    fn value_text(value: &str) -> String {
-        match crate::text::parse_attr(value) {
+    fn value_text(itn: &mlircontext::Interners, value: &str) -> String {
+        match crate::text::parse_attr(itn, value) {
             Ok(a) => format!("{a}"),
             Err(_) => value.split_whitespace().collect::<Vec<_>>().join(" "),
         }
@@ -297,17 +297,17 @@ impl SparseEncoding {
     }
 
     /// 读入时规整：`#sparse_tensor.encoding` 的正文换成上游的打印形式；不是它或读不了为 `None`
-    pub fn normalize(name: &str, body: &str) -> Option<String> {
+    pub fn normalize(itn: &mlircontext::Interners, name: &str, body: &str) -> Option<String> {
         if name != "sparse_tensor.encoding" {
             return None;
         }
-        let out = Self::parse(body)?.show();
+        let out = Self::parse(itn, body)?.show();
         (out != body).then_some(out)
     }
 
     /// 正文里嵌着的各个 `#sparse_tensor.encoding<..>`（如 `!sparse_tensor.storage_specifier<#sparse_tensor.encoding<..>>`）
     /// 都换成规整形式；没有要换的为 `None`
-    pub fn normalize_nested(body: &str) -> Option<String> {
+    pub fn normalize_nested(itn: &mlircontext::Interners, body: &str) -> Option<String> {
         const KEY: &str = "#sparse_tensor.encoding";
         if !body.contains(KEY) {
             return None;
@@ -338,7 +338,7 @@ impl SparseEncoding {
             }
             let Some(end) = end else { break };
             let inner = &rest[..end];
-            match Self::parse(inner) {
+            match Self::parse(itn, inner) {
                 Some(e) => {
                     let n = e.show();
                     changed |= n != inner;
@@ -437,7 +437,7 @@ mod tests {
     use super::SparseEncoding;
 
     fn norm(s: &str) -> String {
-        SparseEncoding::parse(s).expect("能读").show()
+        SparseEncoding::parse(&mlircontext::Interners::default(), s).expect("能读").show()
     }
 
     #[test]

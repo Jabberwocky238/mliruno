@@ -60,7 +60,7 @@ impl<'a> IRParse<'a> for Generic {
         }
         g.region = p.region(ctx, ssa)?;
         if p.eat("->") {
-            g.result_tensors = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            g.result_tensors = p.arrow_types()?;
         }
         Ok(g)
     }
@@ -90,11 +90,10 @@ impl IRPrint for Generic {
             out.push(' ');
             out.push_str(&p.region(ctx, ssa, self.region, true));
         }
-        let result_tensors: Vec<Type<'static>> = self.result_tensors.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
-        match &result_tensors[..] {
+        match &self.result_tensors[..] {
             [] => {}
-            [t] => out.push_str(&format!(" -> {t}")),
-            ts => out.push_str(&format!(" -> ({})", mlircontext::Type::join(ts))),
+            [t] => out.push_str(&format!(" -> {}", crate::Printer::type_text(ssa.interners(), *t))),
+            ts => out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), ts.iter().copied()))),
         }
         out
     }

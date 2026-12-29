@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Attribute, Extended, Interners, IntoStatic, Signedness, Slot, Str, Type};
+use mlircontext::{Attr, Attribute, Extended, Interners, IntoStatic, Signedness, Slot, Str, Ty, Type};
 
 use crate::{Cursor, ParseError};
 
@@ -22,7 +22,7 @@ fn dialect_body(ns: &str, d: &str) -> String {
 }
 
 /// 缺省值对应的属性
-fn default_attr(spec: &Slot) -> Option<Attribute<'static>> {
+fn default_attr(itn: &Interners, spec: &Slot) -> Option<Attribute<'static>> {
     let d = spec.default?;
     // 最常见的 `false` / `true`（同 `Cursor` 读出的 `Attribute::Bool`）：不必每次现解析
     if spec.dialect.is_none() && spec.int.is_none() {
@@ -34,7 +34,7 @@ fn default_attr(spec: &Slot) -> Option<Attribute<'static>> {
     }
     // 完整写出的属性（`#gpu.select_object`、`false`）：既不是方言属性的 `<..>` 部分、也不是带整数类型的数字
     if d.starts_with('#') || (spec.dialect.is_none() && spec.int.is_none()) {
-        return crate::text::parse_attr(d).ok();
+        return crate::text::parse_attr(itn, d).ok();
     }
     Some(match spec.dialect {
         // 方言枚举属性 `#gpu<mat_transpose_mode NON_TRANSPOSE>`（名字取 `<` 之前），`<none>`（`#arith.fastmath<none>`），
@@ -99,28 +99,28 @@ fn is_default(a: &Attribute<'_>, spec: &Slot) -> Option<bool> {
 #[allow(clippy::result_unit_err)]
 pub trait PropValue: Sized {
     /// 从 op 的属性读（`None`：op 没有这个属性）；值不合法时为 `Err`
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()>;
+    fn from_attr(itn: &Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()>;
 
     /// 写回成属性；`None` 表示不写
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>>;
+    fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attribute<'static>>;
 
     /// 写回成驻留句柄（`Op::state` 走这里）：须与 `to_attr` 再驻留给出同一个句柄。缺省就是那样做；
     /// 每个 op 都写一次的类型另给不建临时属性的做法
     fn to_attr_id(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
-        self.to_attr(spec).map(|a| itn.legacy_attr_id(&a))
+        self.to_attr(itn, spec).map(|a| itn.legacy_attr_id(&a))
     }
 
     /// custom 形式读
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError>;
 
     /// custom 形式写
-    fn print(&self, spec: &Slot) -> String;
+    fn print(&self, itn: &Interners, spec: &Slot) -> String;
 
     /// 作为可选组锚点时是否出现
-    fn present(&self, spec: &Slot) -> bool;
+    fn present(&self, itn: &Interners, spec: &Slot) -> bool;
 
     /// 可选组缺席时的值
-    fn absent(spec: &Slot) -> Self;
+    fn absent(itn: &Interners, spec: &Slot) -> Self;
 
     /// custom 形式下当前位置是否像是这个属性（可选组的判断）
     fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool;
@@ -183,14 +183,14 @@ fn print_dialect_attr(a: &Attribute<'_>, ns: &str) -> String {
 }
 
 impl PropValue for Attribute<'static> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         match a {
             Some(a) => Ok(a.clone().into_static()),
-            None => default_attr(spec).ok_or(()),
+            None => default_attr(itn, spec).ok_or(()),
         }
     }
 
-    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Interners, _: &Slot) -> Option<Attribute<'static>> {
         Some(self.clone())
     }
 
@@ -220,7 +220,7 @@ impl PropValue for Attribute<'static> {
         }
     }
 
-    fn print(&self, spec: &Slot) -> String {
+    fn print(&self, _: &Interners, spec: &Slot) -> String {
         if spec.dense.is_some()
             && let Attribute::DenseArray { values, .. } = self
         {
@@ -238,12 +238,12 @@ impl PropValue for Attribute<'static> {
         }
     }
 
-    fn present(&self, spec: &Slot) -> bool {
-        default_attr(spec).as_ref() != Some(self)
+    fn present(&self, itn: &Interners, spec: &Slot) -> bool {
+        default_attr(itn, spec).as_ref() != Some(self)
     }
 
-    fn absent(spec: &Slot) -> Self {
-        default_attr(spec).unwrap_or(Attribute::Unit)
+    fn absent(itn: &Interners, spec: &Slot) -> Self {
+        default_attr(itn, spec).unwrap_or(Attribute::Unit)
     }
 
     fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
@@ -270,29 +270,29 @@ impl PropValue for Attribute<'static> {
 }
 
 impl PropValue for Option<Attribute<'static>> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         // 等于默认值时直接用现做的默认值（字符串是静态的），不把借自 IR 的字符串逐个复制成静态的
         Ok(match a {
-            None => default_attr(spec),
+            None => default_attr(itn, spec),
             Some(a) => match is_default(a, spec) {
-                Some(true) => default_attr(spec),
+                Some(true) => default_attr(itn, spec),
                 Some(false) => Some(a.clone().into_static()),
                 None => {
-                    let d = default_attr(spec);
+                    let d = default_attr(itn, spec);
                     if d.as_ref() == Some(a) { d } else { Some(a.clone().into_static()) }
                 }
             },
         })
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
-        self.clone().or_else(|| default_attr(spec))
+    fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attribute<'static>> {
+        self.clone().or_else(|| default_attr(itn, spec))
     }
 
     fn to_attr_id(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
         match self {
             Some(a) => Some(itn.legacy_attr_id(a)),
-            None => default_attr(spec).map(|a| itn.legacy_attr_id(&a)),
+            None => default_attr(itn, spec).map(|a| itn.legacy_attr_id(&a)),
         }
     }
 
@@ -300,16 +300,16 @@ impl PropValue for Option<Attribute<'static>> {
         <Attribute<'static> as PropValue>::parse(p, spec).map(Some)
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.as_ref().map_or_else(String::new, |a| <Attribute<'static> as PropValue>::print(a, spec))
+    fn print(&self, itn: &Interners, spec: &Slot) -> String {
+        self.as_ref().map_or_else(String::new, |a| <Attribute<'static> as PropValue>::print(a, itn, spec))
     }
 
-    fn present(&self, spec: &Slot) -> bool {
-        self.as_ref().is_some_and(|a| default_attr(spec).as_ref() != Some(a))
+    fn present(&self, itn: &Interners, spec: &Slot) -> bool {
+        self.as_ref().is_some_and(|a| default_attr(itn, spec).as_ref() != Some(a))
     }
 
-    fn absent(spec: &Slot) -> Self {
-        default_attr(spec)
+    fn absent(itn: &Interners, spec: &Slot) -> Self {
+        default_attr(itn, spec)
     }
 
     fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
@@ -319,14 +319,14 @@ impl PropValue for Option<Attribute<'static>> {
 
 /// 字符串属性：custom 形式写 `"text"`（存的是源码写法；打印时同字符串属性规整转义，如换行写成 `\0A`）
 impl PropValue for String {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
+    fn from_attr(_: &Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         match a {
             Some(Attribute::Str { lit, .. }) => Ok(String::from(&**lit)),
             _ => Err(()),
         }
     }
 
-    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Interners, _: &Slot) -> Option<Attribute<'static>> {
         Some(Attribute::Str { lit: Str::from(self.clone()), ty: None })
     }
 
@@ -334,15 +334,15 @@ impl PropValue for String {
         p.string().map(String::from)
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &Interners, _: &Slot) -> String {
         format!("{}", Attribute::Str { lit: Str::from(self.as_str()), ty: None })
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         String::new()
     }
 
@@ -353,30 +353,30 @@ impl PropValue for String {
 }
 
 impl PropValue for Option<String> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(itn: &Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         match a {
             None => Ok(None),
-            a => <String as PropValue>::from_attr(a, spec).map(Some),
+            a => <String as PropValue>::from_attr(itn, a, spec).map(Some),
         }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
-        self.as_ref().and_then(|s| s.to_attr(spec))
+    fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attribute<'static>> {
+        self.as_ref().and_then(|s| s.to_attr(itn, spec))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         <String as PropValue>::parse(p, spec).map(Some)
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.as_ref().map_or_else(String::new, |s| s.print(spec))
+    fn print(&self, itn: &Interners, spec: &Slot) -> String {
+        self.as_ref().map_or_else(String::new, |s| s.print(itn, spec))
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         self.is_some()
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         None
     }
 
@@ -386,32 +386,32 @@ impl PropValue for Option<String> {
 }
 
 /// 类型属性（`function_type = (i32) -> i32`）
-impl PropValue for Type<'static> {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
+impl PropValue for Ty {
+    fn from_attr(itn: &Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         match a {
-            Some(Attribute::Type(t)) => Ok(t.clone().into_static()),
+            Some(Attribute::Type(t)) => Ok(itn.legacy_ty(t)),
             _ => Err(()),
         }
     }
 
-    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
-        Some(Attribute::Type(self.clone()))
+    fn to_attr(&self, itn: &Interners, _: &Slot) -> Option<Attribute<'static>> {
+        Some(Attribute::Type(itn.legacy_type(*self).clone()))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
-        Ok(p.ty()?.into_static())
+        p.ty()
     }
 
-    fn print(&self, _: &Slot) -> String {
-        format!("{self}")
+    fn print(&self, itn: &Interners, _: &Slot) -> String {
+        crate::Printer::type_text(itn, *self)
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Slot) -> Self {
-        Type::NoneType
+    fn absent(_: &Interners, _: &Slot) -> Self {
+        Ty::NONE
     }
 
     fn ahead(_: &mut Cursor<'_, '_>, _: &Slot) -> bool {
@@ -423,7 +423,7 @@ impl PropValue for Type<'static> {
 /// unit 属性：为真时为 `unit`，为假时不写。`#[attr(default = "false")]` 时是 MLIR 的 `UnitProp`：
 /// 为假时也写出 `= false`
 impl PropValue for bool {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
+    fn from_attr(_: &Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         match a {
             None | Some(Attribute::Bool(false)) => Ok(false),
             Some(Attribute::Unit | Attribute::Bool(true)) => Ok(true),
@@ -431,7 +431,7 @@ impl PropValue for bool {
         }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Interners, spec: &Slot) -> Option<Attribute<'static>> {
         match (*self, spec.default) {
             (true, _) => Some(Attribute::Unit),
             (false, Some("false")) => Some(Attribute::Bool(false)),
@@ -443,15 +443,15 @@ impl PropValue for bool {
         Ok(true)
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &Interners, _: &Slot) -> String {
         String::new()
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         *self
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         false
     }
 
@@ -543,14 +543,14 @@ fn word_ahead<E: Cases>(p: &mut Cursor<'_, '_>) -> bool {
 
 impl<E: Cases + Default> PropValue for E {
     /// 没有这个属性时取缺省值（`#[attr(default = "PROPAGATE")]`，MLIR 的 `DefaultValuedAttr`）
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(_: &Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         match a {
             Some(a) => enum_of(a, spec).ok_or(()),
             None => spec.default.and_then(E::from_word).ok_or(()),
         }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Interners, spec: &Slot) -> Option<Attribute<'static>> {
         Some(enum_attr(*self, spec))
     }
 
@@ -558,16 +558,16 @@ impl<E: Cases + Default> PropValue for E {
         parse_word(p)
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &Interners, _: &Slot) -> String {
         show_word(self.word())
     }
 
     /// 有缺省值时，等于缺省值不算出现（MLIR 的 `genNonDefaultValueCheck`）
-    fn present(&self, spec: &Slot) -> bool {
+    fn present(&self, _: &Interners, spec: &Slot) -> bool {
         spec.default.and_then(E::from_word).is_none_or(|d| d.index() != self.index())
     }
 
-    fn absent(spec: &Slot) -> Self {
+    fn absent(_: &Interners, spec: &Slot) -> Self {
         spec.default.and_then(E::from_word).unwrap_or_default()
     }
 
@@ -577,14 +577,14 @@ impl<E: Cases + Default> PropValue for E {
 }
 
 impl<E: Cases> PropValue for Option<E> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+    fn from_attr(_: &Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         match a {
             None => Ok(None),
             Some(a) => enum_of(a, spec).map(Some).ok_or(()),
         }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Interners, spec: &Slot) -> Option<Attribute<'static>> {
         self.map(|e| enum_attr(e, spec))
     }
 
@@ -592,15 +592,15 @@ impl<E: Cases> PropValue for Option<E> {
         parse_word(p).map(Some)
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &Interners, _: &Slot) -> String {
         self.map_or_else(String::new, |e| show_word(e.word()))
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         self.is_some()
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         None
     }
 
@@ -614,8 +614,8 @@ const DYNAMIC: i64 = i64::MIN;
 
 impl<'a> Cursor<'_, 'a> {
     /// 固定类型（`#[dtype(is = "..")]` 的文字）读成类型；读不出时为 `none`
-    pub fn fixed_type(text: &str) -> Type<'static> {
-        crate::text::parse_type(text).unwrap_or(Type::NoneType)
+    pub fn fixed_type(itn: &Interners, text: &str) -> Ty {
+        crate::text::parse_type(itn, text).unwrap_or(Ty::NONE)
     }
 
     /// 读一个符号（`@name` 或 `@"name"`），得名字本身：去掉引号，转义保持原样
@@ -754,14 +754,14 @@ impl OverflowFlags {
 }
 
 impl PropValue for OverflowFlags {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
+    fn from_attr(_: &Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         match a {
             None => Ok(Self::NONE),
             Some(a) => Self::from_attribute(a).ok_or(()),
         }
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Interners, spec: &Slot) -> Option<Attribute<'static>> {
         let name = spec.dialect.unwrap_or("arith.overflow");
         Some(Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(Str::from(self.body_str())), params: Vec::new() }), ty: None })
     }
@@ -780,15 +780,15 @@ impl PropValue for OverflowFlags {
         Self::from_body(body).map_or_else(|| p.err(format!("不认识的溢出标志 {body}")), Ok)
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &Interners, _: &Slot) -> String {
         self.body()
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &Interners, _: &Slot) -> bool {
         !self.is_empty()
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &Interners, _: &Slot) -> Self {
         Self::NONE
     }
 

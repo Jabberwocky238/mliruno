@@ -9,24 +9,26 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{FloatKind, ShapedKind, Signedness, Type};
+use mlircontext::{FloatKind, Interners, ShapedKind, Signedness, Ty, TypeData};
+
+use crate::shaped::Shaped;
 
 /// 一种类型约束：判定与报错里的名字（上游约束的 `summary`）
 pub trait TypeConstraint {
     /// `ty` 满足约束
-    fn holds(ty: &Type<'_>) -> bool;
+    fn holds(itn: &Interners, ty: Ty) -> bool;
 
     /// 报错里的名字
     fn summary() -> String;
 
     /// 第 `index` 个操作数（`what` 为 `operand`）或结果（`result`）的类型 `ty` 须满足约束，`index` 按全部操作数 / 结果平铺数；
     /// `variadic` 时它属于可变个数的一组。不满足时的报错同上游
-    fn check(what: &str, index: usize, variadic: bool, ty: &Type<'_>) -> Result<(), String> {
-        if Self::holds(ty) {
+    fn check(itn: &Interners, what: &str, index: usize, variadic: bool, ty: Ty) -> Result<(), String> {
+        if Self::holds(itn, ty) {
             return Ok(());
         }
         let of = if variadic { "variadic of " } else { "" };
-        Err(format!("{what} #{index} must be {of}{}, but got '{ty}'", Self::summary()))
+        Err(format!("{what} #{index} must be {of}{}, but got '{}'", Self::summary(), crate::Printer::type_text(itn, ty)))
     }
 }
 
@@ -35,8 +37,8 @@ pub trait TypeConstraint {
 pub struct AnyTypeOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for AnyTypeOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        T::holds(ty)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        T::holds(itn, ty)
     }
 
     fn summary() -> String {
@@ -48,13 +50,29 @@ impl<T: TypeConstraint> TypeConstraint for AnyTypeOf<T> {
 /// 定义一个类型约束：单元结构体 `$name` 实现 [`TypeConstraint`]（summary 与判定）。各方言 constraints.rs 里
 /// 具名的类型约束都用它（op 的 `traits(..)` 按类型名引用约束，所以要生成类型，写不成普通函数）
 macro_rules! type_constraint {
+    ($(#[$m:meta])* $name:ident, $summary:literal, |$itn:ident, $t:ident| $holds:expr) => {
+        $(#[$m])*
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+
+        impl $crate::TypeConstraint for $name {
+            fn holds($itn: &mlircontext::Interners, $t: mlircontext::Ty) -> bool {
+                $holds
+            }
+
+            fn summary() -> alloc::string::String {
+                alloc::string::String::from($summary)
+            }
+        }
+    };
     ($(#[$m:meta])* $name:ident, $summary:literal, |$t:ident| $holds:expr) => {
         $(#[$m])*
         #[allow(non_camel_case_types)]
         pub struct $name;
 
         impl $crate::TypeConstraint for $name {
-            fn holds($t: &mlircontext::Type<'_>) -> bool {
+            fn holds(itn: &mlircontext::Interners, $t: mlircontext::Ty) -> bool {
+                let $t = itn.legacy_type($t);
                 $holds
             }
 
@@ -69,8 +87,8 @@ pub(crate) use type_constraint;
 macro_rules! any_of_tuple {
     ($($t:ident),+) => {
         impl<$($t: TypeConstraint),+> TypeConstraint for ($($t,)+) {
-            fn holds(ty: &Type<'_>) -> bool {
-                $($t::holds(ty))||+
+            fn holds(itn: &mlircontext::Interners, ty: mlircontext::Ty) -> bool {
+                $($t::holds(itn, ty))||+
             }
 
             fn summary() -> String {
@@ -94,8 +112,8 @@ any_of_tuple!(A, B, C, D, E, G, H, J);
 pub struct AnyType;
 
 impl TypeConstraint for AnyType {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty != Type::Token
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) != TypeData::Token
     }
 
     fn summary() -> String {
@@ -107,8 +125,8 @@ impl TypeConstraint for AnyType {
 pub struct I<const W: u32>;
 
 impl<const W: u32> TypeConstraint for I<W> {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Integer { signedness: Signedness::Signless, width } if *width == W)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Signless, width } if *width == W)
     }
 
     fn summary() -> String {
@@ -127,8 +145,8 @@ pub type I128 = I<128>;
 pub struct SI<const W: u32>;
 
 impl<const W: u32> TypeConstraint for SI<W> {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Integer { signedness: Signedness::Signed, width } if *width == W)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Signed, width } if *width == W)
     }
 
     fn summary() -> String {
@@ -140,8 +158,8 @@ impl<const W: u32> TypeConstraint for SI<W> {
 pub struct UI<const W: u32>;
 
 impl<const W: u32> TypeConstraint for UI<W> {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Integer { signedness: Signedness::Unsigned, width } if *width == W)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Unsigned, width } if *width == W)
     }
 
     fn summary() -> String {
@@ -153,8 +171,8 @@ impl<const W: u32> TypeConstraint for UI<W> {
 pub struct AnyI<const W: u32>;
 
 impl<const W: u32> TypeConstraint for AnyI<W> {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Integer { width, .. } if *width == W)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Integer { width, .. } if *width == W)
     }
 
     fn summary() -> String {
@@ -166,8 +184,8 @@ impl<const W: u32> TypeConstraint for AnyI<W> {
 pub struct AnyInteger;
 
 impl TypeConstraint for AnyInteger {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Integer { .. })
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Integer { .. })
     }
 
     fn summary() -> String {
@@ -179,8 +197,8 @@ impl TypeConstraint for AnyInteger {
 pub struct AnySignlessInteger;
 
 impl TypeConstraint for AnySignlessInteger {
-    fn holds(ty: &Type<'_>) -> bool {
-        signless(ty, true)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        signless(itn, ty, true)
     }
 
     fn summary() -> String {
@@ -192,8 +210,8 @@ impl TypeConstraint for AnySignlessInteger {
 pub struct AnySignedInteger;
 
 impl TypeConstraint for AnySignedInteger {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Integer { signedness: Signedness::Signed, .. })
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Signed, .. })
     }
 
     fn summary() -> String {
@@ -205,8 +223,8 @@ impl TypeConstraint for AnySignedInteger {
 pub struct AnyUnsignedInteger;
 
 impl TypeConstraint for AnyUnsignedInteger {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Integer { signedness: Signedness::Unsigned, .. })
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Unsigned, .. })
     }
 
     fn summary() -> String {
@@ -218,8 +236,8 @@ impl TypeConstraint for AnyUnsignedInteger {
 pub struct Index;
 
 impl TypeConstraint for Index {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Index
+    fn holds(_: &Interners, ty: Ty) -> bool {
+        ty == Ty::INDEX
     }
 
     fn summary() -> String {
@@ -231,8 +249,8 @@ impl TypeConstraint for Index {
 pub struct AnySignlessIntegerOrIndex;
 
 impl TypeConstraint for AnySignlessIntegerOrIndex {
-    fn holds(ty: &Type<'_>) -> bool {
-        signless(ty, true) || *ty == Type::Index
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        signless(itn, ty, true) || ty == Ty::INDEX
     }
 
     fn summary() -> String {
@@ -244,8 +262,8 @@ impl TypeConstraint for AnySignlessIntegerOrIndex {
 pub struct AnyFloat;
 
 impl TypeConstraint for AnyFloat {
-    fn holds(ty: &Type<'_>) -> bool {
-        float(ty)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        float(itn, ty)
     }
 
     fn summary() -> String {
@@ -257,7 +275,7 @@ impl TypeConstraint for AnyFloat {
 pub struct F<const W: u32>;
 
 impl<const W: u32> TypeConstraint for F<W> {
-    fn holds(ty: &Type<'_>) -> bool {
+    fn holds(itn: &Interners, ty: Ty) -> bool {
         let want = match W {
             16 => FloatKind::F16,
             32 => FloatKind::F32,
@@ -266,7 +284,7 @@ impl<const W: u32> TypeConstraint for F<W> {
             128 => FloatKind::F128,
             _ => return false,
         };
-        *ty == Type::Float(want)
+        *itn.ty_data(ty) == TypeData::Float(want)
     }
 
     fn summary() -> String {
@@ -284,8 +302,8 @@ pub type F128 = F<128>;
 pub struct BF16;
 
 impl TypeConstraint for BF16 {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::BF16)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::BF16)
     }
 
     fn summary() -> String {
@@ -297,8 +315,8 @@ impl TypeConstraint for BF16 {
 pub struct TF32;
 
 impl TypeConstraint for TF32 {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::TF32)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::TF32)
     }
 
     fn summary() -> String {
@@ -310,8 +328,8 @@ impl TypeConstraint for TF32 {
 pub struct F8E4M3FN;
 
 impl TypeConstraint for F8E4M3FN {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::F8E4M3FN)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::F8E4M3FN)
     }
 
     fn summary() -> String {
@@ -323,8 +341,8 @@ impl TypeConstraint for F8E4M3FN {
 pub struct F8E5M2;
 
 impl TypeConstraint for F8E5M2 {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::F8E5M2)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::F8E5M2)
     }
 
     fn summary() -> String {
@@ -336,8 +354,8 @@ impl TypeConstraint for F8E5M2 {
 pub struct F8E4M3FNUZ;
 
 impl TypeConstraint for F8E4M3FNUZ {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::F8E4M3FNUZ)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::F8E4M3FNUZ)
     }
 
     fn summary() -> String {
@@ -349,8 +367,8 @@ impl TypeConstraint for F8E4M3FNUZ {
 pub struct F8E5M2FNUZ;
 
 impl TypeConstraint for F8E5M2FNUZ {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::F8E5M2FNUZ)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::F8E5M2FNUZ)
     }
 
     fn summary() -> String {
@@ -362,8 +380,8 @@ impl TypeConstraint for F8E5M2FNUZ {
 pub struct F8E8M0FNU;
 
 impl TypeConstraint for F8E8M0FNU {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::F8E8M0FNU)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::F8E8M0FNU)
     }
 
     fn summary() -> String {
@@ -375,8 +393,8 @@ impl TypeConstraint for F8E8M0FNU {
 pub struct F6E2M3FN;
 
 impl TypeConstraint for F6E2M3FN {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::F6E2M3FN)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::F6E2M3FN)
     }
 
     fn summary() -> String {
@@ -388,8 +406,8 @@ impl TypeConstraint for F6E2M3FN {
 pub struct F6E3M2FN;
 
 impl TypeConstraint for F6E3M2FN {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::F6E3M2FN)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::F6E3M2FN)
     }
 
     fn summary() -> String {
@@ -401,8 +419,8 @@ impl TypeConstraint for F6E3M2FN {
 pub struct F4E2M1FN;
 
 impl TypeConstraint for F4E2M1FN {
-    fn holds(ty: &Type<'_>) -> bool {
-        *ty == Type::Float(FloatKind::F4E2M1FN)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        *itn.ty_data(ty) == TypeData::Float(FloatKind::F4E2M1FN)
     }
 
     fn summary() -> String {
@@ -414,8 +432,8 @@ impl TypeConstraint for F4E2M1FN {
 pub struct AnyComplex;
 
 impl TypeConstraint for AnyComplex {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Complex(_))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Complex(_))
     }
 
     fn summary() -> String {
@@ -427,8 +445,8 @@ impl TypeConstraint for AnyComplex {
 pub struct Complex<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for Complex<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Complex(e) if T::holds(e))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(itn.ty_data(ty), TypeData::Complex(e) if T::holds(itn, *e))
     }
 
     fn summary() -> String {
@@ -442,8 +460,8 @@ impl<T: TypeConstraint> TypeConstraint for Complex<T> {
 pub struct BoolLike;
 
 impl TypeConstraint for BoolLike {
-    fn holds(ty: &Type<'_>) -> bool {
-        like(ty, |t| *t == Type::I1)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        like(itn, ty, |t| t == Ty::I1)
     }
 
     fn summary() -> String {
@@ -455,8 +473,8 @@ impl TypeConstraint for BoolLike {
 pub struct FloatLike;
 
 impl TypeConstraint for FloatLike {
-    fn holds(ty: &Type<'_>) -> bool {
-        like(ty, float)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        like(itn, ty, |t| float(itn, t))
     }
 
     fn summary() -> String {
@@ -468,8 +486,8 @@ impl TypeConstraint for FloatLike {
 pub struct SignlessIntegerOrIndexLike;
 
 impl TypeConstraint for SignlessIntegerOrIndexLike {
-    fn holds(ty: &Type<'_>) -> bool {
-        like(ty, |t| signless(t, true) || *t == Type::Index)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        like(itn, ty, |t| signless(itn, t, true) || t == Ty::INDEX)
     }
 
     fn summary() -> String {
@@ -481,8 +499,8 @@ impl TypeConstraint for SignlessIntegerOrIndexLike {
 pub struct NonZeroSignlessIntegerOrIndexLike;
 
 impl TypeConstraint for NonZeroSignlessIntegerOrIndexLike {
-    fn holds(ty: &Type<'_>) -> bool {
-        like(ty, non_zero_or_index)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        like(itn, ty, |t| non_zero_or_index(itn, t))
     }
 
     fn summary() -> String {
@@ -494,8 +512,8 @@ impl TypeConstraint for NonZeroSignlessIntegerOrIndexLike {
 pub struct SignlessFixedWidthIntegerLike;
 
 impl TypeConstraint for SignlessFixedWidthIntegerLike {
-    fn holds(ty: &Type<'_>) -> bool {
-        like(ty, |t| signless(t, false))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        like(itn, ty, |t| signless(itn, t, false))
     }
 
     fn summary() -> String {
@@ -507,8 +525,8 @@ impl TypeConstraint for SignlessFixedWidthIntegerLike {
 pub struct IndexCastLike;
 
 impl TypeConstraint for IndexCastLike {
-    fn holds(ty: &Type<'_>) -> bool {
-        like(ty, non_zero_or_index) || memref_of(ty, non_zero_or_index)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        like(itn, ty, |t| non_zero_or_index(itn, t)) || memref_of(itn, ty, |t| non_zero_or_index(itn, t))
     }
 
     fn summary() -> String {
@@ -520,9 +538,9 @@ impl TypeConstraint for IndexCastLike {
 pub struct BitcastLike;
 
 impl TypeConstraint for BitcastLike {
-    fn holds(ty: &Type<'_>) -> bool {
-        let scalar = |t: &Type<'_>| signless(t, false) || float(t);
-        like(ty, scalar) || memref_of(ty, scalar)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        let scalar = |t: Ty| signless(itn, t, false) || float(itn, t);
+        like(itn, ty, scalar) || memref_of(itn, ty, scalar)
     }
 
     fn summary() -> String {
@@ -531,28 +549,27 @@ impl TypeConstraint for BitcastLike {
 }
 
 /// 标量本身满足 `scalar`，或是元素满足 `scalar` 的 vector / tensor
-fn like(ty: &Type<'_>, scalar: impl Fn(&Type<'_>) -> bool) -> bool {
-    match ty.shaped() {
-        Some(s) if s.kind != ShapedKind::MemRef => scalar(&s.elem),
-        Some(_) => false,
+fn like(itn: &Interners, ty: Ty, scalar: impl Fn(Ty) -> bool) -> bool {
+    match Shaped::of(ty, itn) {
+        Some(s) => s.kind != ShapedKind::MemRef && scalar(s.elem),
         None => scalar(ty),
     }
 }
 
 /// 元素满足 `scalar` 的 memref
-fn memref_of(ty: &Type<'_>, scalar: impl Fn(&Type<'_>) -> bool) -> bool {
-    ty.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef && scalar(&s.elem))
+fn memref_of(itn: &Interners, ty: Ty, scalar: impl Fn(Ty) -> bool) -> bool {
+    Shaped::of(ty, itn).is_some_and(|s| s.kind == ShapedKind::MemRef && scalar(s.elem))
 }
 
-fn float(t: &Type<'_>) -> bool {
-    matches!(t, Type::Float(_))
+fn float(itn: &Interners, t: Ty) -> bool {
+    matches!(itn.ty_data(t), TypeData::Float(_))
 }
 
 /// 无符号性的整数；`zero` 时也要 `i0`
-fn signless(t: &Type<'_>, zero: bool) -> bool {
-    matches!(t, Type::Integer { signedness: Signedness::Signless, width } if zero || *width != 0)
+fn signless(itn: &Interners, t: Ty, zero: bool) -> bool {
+    matches!(itn.ty_data(t), TypeData::Integer { signedness: Signedness::Signless, width } if zero || *width != 0)
 }
 
-fn non_zero_or_index(t: &Type<'_>) -> bool {
-    signless(t, false) || *t == Type::Index
+fn non_zero_or_index(itn: &Interners, t: Ty) -> bool {
+    signless(itn, t, false) || t == Ty::INDEX
 }

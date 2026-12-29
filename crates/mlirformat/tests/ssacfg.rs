@@ -1,6 +1,6 @@
 //! SsaCfg 冒烟测试：建 op、按类型取回、方言前缀索引、custom 形式经结构体读写。
 
-use mlircontext::{Context, Interners, IntoStatic, Op, Operation, OperationState, Type, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, Ty, ValueId};
 use mlirformat::{At, Cursor, Dialect, Dialects, IRParse, IRPrint, OpTable, ParseError, Printer, SsaCfg};
 
 /// `test.add %a, %b : t`
@@ -8,20 +8,20 @@ use mlirformat::{At, Cursor, Dialect, Dialects, IRParse, IRPrint, OpTable, Parse
 struct AddOp {
     lhs: ValueId,
     rhs: ValueId,
-    ty: Type<'static>,
+    ty: Ty,
 }
 
 impl<'a> Op<'a> for AddOp {
     const NAME: &str = "add";
     const DIALECT: &str = "test";
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().operand(self.lhs).operand(self.rhs).result_ty(itn.legacy_ty(&self.ty))
+    fn state(&self, _: &mlircontext::Interners) -> OperationState<'a> {
+        OperationState::default().operand(self.lhs).operand(self.rhs).result_ty(self.ty)
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, _: &Interners) -> Result<Self, ()> {
         match (&**op.name(), op.operands(), op.result_types()) {
-            ("test.add", [lhs, rhs], [ty]) => Ok(AddOp { lhs: *lhs, rhs: *rhs, ty: itn.legacy_type(*ty).clone() }),
+            ("test.add", [lhs, rhs], [ty]) => Ok(AddOp { lhs: *lhs, rhs: *rhs, ty: *ty }),
             _ => Err(()),
         }
     }
@@ -34,9 +34,9 @@ impl<'a> IRParse<'a> for AddOp {
         let rhs = p.value(ssa)?;
         p.expect(":")?;
         let ty = p.ty()?;
-        p.typed(ssa, lhs, ty.clone());
-        p.typed(ssa, rhs, ty.clone());
-        Ok(AddOp { lhs, rhs, ty: ty.into_static() })
+        p.typed(ssa, lhs, ty);
+        p.typed(ssa, rhs, ty);
+        Ok(AddOp { lhs, rhs, ty })
     }
 }
 
@@ -44,28 +44,28 @@ impl mlirformat::IRVerify for AddOp {}
 impl mlirformat::MemAccess for AddOp {}
 
 impl IRPrint for AddOp {
-    fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        format!(" {}, {} : {}", p.value(self.lhs), p.value(self.rhs), self.ty)
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        format!(" {}, {} : {}", p.value(self.lhs), p.value(self.rhs), Printer::type_text(ssa.interners(), self.ty))
     }
 }
 
 /// `test.arg : t`：给测试一个值的来源
 #[derive(Debug, Default)]
 struct ArgOp {
-    ty: Type<'static>,
+    ty: Ty,
 }
 
 impl<'a> Op<'a> for ArgOp {
     const NAME: &str = "arg";
     const DIALECT: &str = "test";
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().result_ty(itn.legacy_ty(&self.ty))
+    fn state(&self, _: &mlircontext::Interners) -> OperationState<'a> {
+        OperationState::default().result_ty(self.ty)
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, _: &Interners) -> Result<Self, ()> {
         match (&**op.name(), op.operands(), op.result_types()) {
-            ("test.arg", [], [ty]) => Ok(ArgOp { ty: itn.legacy_type(*ty).clone() }),
+            ("test.arg", [], [ty]) => Ok(ArgOp { ty: *ty }),
             _ => Err(()),
         }
     }
@@ -74,7 +74,7 @@ impl<'a> Op<'a> for ArgOp {
 impl<'a> IRParse<'a> for ArgOp {
     fn ir_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.expect(":")?;
-        Ok(ArgOp { ty: p.ty()?.into_static() })
+        Ok(ArgOp { ty: p.ty()? })
     }
 }
 
@@ -82,8 +82,8 @@ impl mlirformat::IRVerify for ArgOp {}
 impl mlirformat::MemAccess for ArgOp {}
 
 impl IRPrint for ArgOp {
-    fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
-        format!(" : {}", self.ty)
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
+        format!(" : {}", Printer::type_text(ssa.interners(), self.ty))
     }
 }
 
@@ -126,7 +126,7 @@ fn create_and_get() {
     assert!(ir.op(add).is::<AddOp>());
     assert!(!ir.op(c).is::<AddOp>());
     let a = ir.op(add).get::<AddOp>().unwrap();
-    assert_eq!((a.lhs, a.rhs, &a.ty), (v, v, &Type::int(32)));
+    assert_eq!((a.lhs, a.rhs, a.ty), (v, v, Ty::I32));
     assert_eq!(ir.value(v).uses().len(), 2);
     assert_eq!(ir.op(add).data().operand_group(1), &[v]);
 }

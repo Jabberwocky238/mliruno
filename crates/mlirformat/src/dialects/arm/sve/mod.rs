@@ -1,22 +1,22 @@
 //! SVE（上游 `arm_sve`）：可伸缩向量（`vector<[4]xf32>`）与谓词掩码（`vector<[4]xi1>`）上的运算。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Ty, Type, ValueId};
+use mlircontext::{Attribute, Interners, Ty, Type, TypeData, ValueId};
 
 #[allow(unused_imports)]
 use crate::mlir;
 
-use mlircontext::{Dim, IntoStatic};
+use mlircontext::Dim;
 
 /// svbool：末维换成 `[16]`（可伸缩）的同形谓词（上游 `convert_to_svbool` / `convert_from_svbool` 的类型变换）
-fn svbool(t: &Type<'_>) -> Type<'static> {
-    let mut t = t.clone().into_static();
-    if let Type::Shaped(s) = &mut t {
-        if let Some(last) = s.shape.as_mut().and_then(|d| d.last_mut()) {
-            *last = Dim::Scalable(16);
-        }
+fn svbool(itn: &Interners, t: Ty) -> Ty {
+    let mut data = itn.ty_data(t).clone();
+    if let TypeData::Shaped { shape: Some(dims), .. } = &mut data
+        && let Some(last) = dims.last_mut()
+    {
+        *last = Dim::Scalable(16);
     }
-    t
+    itn.ty(data)
 }
 
 mod constraints;

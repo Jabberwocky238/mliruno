@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::TypeData;
+
 use super::common::{take, with_props};
 
 /// `llvm.alloca inalloca? %size x elem-type attr-dict : (size-type) -> res-type`。手写，照 MLIR `AllocaOp::parse` / `print`：
@@ -30,14 +32,16 @@ impl<'a> IRParse<'a> for AllocaOp {
         if !p.eat_kw("x") {
             return p.err("expected 'x'");
         }
-        let elem = p.ty()?.into_static();
+        let elem = p.ty()?;
         let mut attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let Type::Function(f) = p.ty()?.into_static() else { return p.err("expected trailing function type with one argument and one result") };
-        let ([input], [res]) = (&*f.inputs, &*f.results) else { return p.err("expected trailing function type with one argument and one result") };
-        p.typed(ssa, array_size, input.clone());
+        let ty = p.ty()?;
+        let itn = ssa.interners().clone();
+        let TypeData::Function { inputs, results } = itn.ty_data(ty) else { return p.err("expected trailing function type with one argument and one result") };
+        let ([input], [res]) = (&**inputs, &**results) else { return p.err("expected trailing function type with one argument and one result") };
+        p.typed(ssa, array_size, *input);
         let alignment = take(&mut attrs, "alignment").filter(|a| !is_zero(a));
-        Ok(AllocaOp { array_size, alignment, elem_type: Attribute::Type(elem), inalloca, res: ssa.interners().legacy_ty(res), attrs })
+        Ok(AllocaOp { array_size, alignment, elem_type: Attribute::Type(itn.legacy_type(elem).clone()), inalloca, res: *res, attrs })
     }
 }
 

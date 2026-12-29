@@ -29,8 +29,8 @@ impl<'a> IRParse<'a> for SwitchOp {
     fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let value = p.value(ssa)?;
         p.expect(":")?;
-        let ty = p.ty()?.into_static();
-        p.typed(ssa, value, ty.clone());
+        let ty = p.ty()?;
+        p.typed(ssa, value, ty);
         p.expect(",")?;
         let (default_destination, default_operands) = p.successor_typed_args(ssa)?;
         p.expect("[")?;
@@ -52,7 +52,7 @@ impl<'a> IRParse<'a> for SwitchOp {
             }
             p.expect("]")?;
         }
-        let case_values = if values.is_empty() { None } else { Some(case_values_attr(&values, &ty)?) };
+        let case_values = if values.is_empty() { None } else { Some(case_values_attr(&values, ssa.interners().legacy_type(ty))?) };
         let mut attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         let branch_weights = take(&mut attrs, "branch_weights");
         Ok(SwitchOp {

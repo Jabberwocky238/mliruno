@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim};
+use mlircontext::{Attribute, Dim, Interners, Ty};
 
 use crate::Constraint;
 
@@ -11,7 +11,7 @@ use crate::Constraint;
 pub struct Grid;
 
 impl Constraint<(&Attribute<'static>,)> for Grid {
-    fn check((shape,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (shape,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         let dims = shape.ints().unwrap_or_default();
         if dims.is_empty() {
             return Err(String::from("rank of grid is expected to be a positive integer").into());
@@ -44,7 +44,7 @@ pub(super) fn split_axes(a: &Attribute<'_>) -> Option<Vec<Vec<i64>>> {
 pub struct Sharding;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Sharding {
-    fn check((axes, halo, offsets): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (axes, halo, offsets): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let Some(groups) = split_axes(axes) else { return Ok(()) };
         let mut seen = Vec::new();
         for &a in groups.iter().flatten() {
@@ -73,8 +73,8 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
 pub struct Shard_Sharding;
 
 impl crate::TypeConstraint for Shard_Sharding {
-    fn holds(ty: &mlircontext::Type<'_>) -> bool {
-        matches!(ty, mlircontext::Type::Extended(e) if &*e.name == "shard.sharding")
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        crate::shaped::dialect_type(itn, ty) == Some("shard.sharding")
     }
 
     fn summary() -> String {
@@ -88,7 +88,7 @@ pub struct SameAsDestination;
 impl crate::TypesMatchWith for SameAsDestination {
     const SUMMARY: &'static str = "result has same type as destination";
 
-    fn transform(from: &mlircontext::Type<'_>) -> Option<mlircontext::Type<'static>> {
-        Some(mlircontext::IntoStatic::into_static(from.clone()))
+    fn transform(_: &Interners, from: Ty) -> Option<Ty> {
+        Some(from)
     }
 }

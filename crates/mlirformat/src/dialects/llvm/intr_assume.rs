@@ -21,7 +21,7 @@ impl<'a> IRParse<'a> for AssumeOp {
         let cond = p.value(ssa)?;
         let bundles = parse_bundles(p, ssa)?;
         p.expect(":")?;
-        let t = p.ty()?.into_static();
+        let t = p.ty()?;
         p.typed(ssa, cond, t);
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         Ok(AssumeOp { cond, op_bundle_operands: bundles.operands, op_bundle_sizes: bundles.sizes, op_bundle_tags: bundles.tags, attrs })

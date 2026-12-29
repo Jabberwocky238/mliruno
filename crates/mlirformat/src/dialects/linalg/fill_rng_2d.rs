@@ -26,27 +26,25 @@ impl<'a> IRParse<'a> for FillRng2d {
         }
         let mut b = RegionBuilder::new(p, ssa, &types);
         let (min, max, seed) = (b.arg(0), b.arg(1), b.arg(2));
-        let i32t = Type::int(32);
-        let f64t = Type::Float(mlircontext::FloatKind::F64);
-        let mult = b.constant(p, ssa, "1103515245", i32t.clone());
-        let incr = b.constant(p, ssa, "12345", i32t.clone());
+                let mult = b.constant(p, ssa, "1103515245", Ty::I32);
+        let incr = b.constant(p, ssa, "12345", Ty::I32);
         // rand1 = (i32(index 0) + seed) * mult + incr；rand2 = (i32(index 1) + rand1) * mult + incr
         let i1 = b.index(p, ssa, 1);
         let i1 = b.cast(p, ssa, i1, 2, false);
         let i0 = b.index(p, ssa, 0);
         let i0 = b.cast(p, ssa, i0, 2, false);
         let r = b.binary(p, ssa, "add", i0, seed);
-        let r = b.binary(p, ssa, "mul", r, mult.clone());
-        let r1 = b.binary(p, ssa, "add", r, incr.clone());
+        let r = b.binary(p, ssa, "mul", r, mult);
+        let r1 = b.binary(p, ssa, "add", r, incr);
         let r = b.binary(p, ssa, "add", i1, r1);
         let r = b.binary(p, ssa, "mul", r, mult);
         let r2 = b.binary(p, ssa, "add", r, incr);
         // (offset + f64(rand2)) * ((max - min) * inv_range) + min
-        let offset = b.constant(p, ssa, "2147483647.0", f64t.clone());
-        let inv = b.constant(p, ssa, "2.3283063999999999E-10", f64t);
+        let offset = b.constant(p, ssa, "2147483647.0", Ty::F64);
+        let inv = b.constant(p, ssa, "2.3283063999999999E-10", Ty::F64);
         let rf = b.cast(p, ssa, r2, 0, false);
         let x = b.binary(p, ssa, "add", rf, offset);
-        let range = b.binary(p, ssa, "sub", max, min.clone());
+        let range = b.binary(p, ssa, "sub", max, min);
         let scale = b.binary(p, ssa, "mul", range, inv);
         let y = b.binary(p, ssa, "mul", x, scale);
         let y = b.binary(p, ssa, "add", y, min);

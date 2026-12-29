@@ -81,11 +81,11 @@ impl IRPrint for SequenceOp {
             } else {
                 out.push_str(&format!(", {}", p.values(&self.extra_bindings)));
                 let ts = syntax::types_of(ssa, &self.extra_bindings);
-                out.push_str(&format!(" : ({}, {})", ssa.value(r).ty(), mlircontext::Type::join(&ts)));
+                out.push_str(&format!(" : ({}, {})", ssa.value(r).ty(), crate::Printer::types_text(ssa.interners(), ts)));
             }
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         out.push_str(&format!(" failures({})", crate::Cases::word(self.failure_propagation_mode)));
         out.push_str(&syntax::dict(p, ssa.interners(), &s, &["failure_propagation_mode"], &[], true));

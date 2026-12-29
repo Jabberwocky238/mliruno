@@ -66,7 +66,7 @@ impl<'a> IRParse<'a> for Bl {
         let callee = PcRel::ir_parse(p)?;
         let uses = Implicit::ir_parse_uses(ssa, p)?;
         let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &uses, 1)?;
-        if Gpr::try_from(&fixed[0]) != Ok(LR) {
+        if Gpr::try_from(ssa.interners().legacy_type(fixed[0])) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
         Ok(Self { callee, implicit_uses: uses, implicit_defs: defs })

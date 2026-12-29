@@ -46,12 +46,12 @@ impl<'a> IRParse<'a> for PrefetchOp {
         };
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let memref_ty = p.ty()?.into_static();
+        let memref_ty = p.ty()?;
         (op.is_write, op.is_data_cache) = (Attribute::Bool(write), Attribute::Bool(data));
         op.locality_hint = Attribute::of_int(i128::from(n), Type::int(32));
         p.typed(ssa, op.memref, memref_ty);
         for v in &op.indices {
-            p.typed(ssa, *v, Type::Index);
+            p.typed(ssa, *v, Ty::INDEX);
         }
         Ok(op)
     }

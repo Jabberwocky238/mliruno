@@ -17,9 +17,9 @@ impl<'a> IRParse<'a> for DmaWaitOp {
         p.expect(",")?;
         let num = p.value(ssa)?;
         p.expect(":")?;
-        let tag_ty = p.ty()?.into_static();
-        p.typed(ssa, tag, tag_ty.clone());
-        p.typed(ssa, num, Type::Index);
+        let tag_ty = p.ty()?;
+        p.typed(ssa, tag, tag_ty);
+        p.typed(ssa, num, Ty::INDEX);
         let mut op = DmaWaitOp { tag_map, ..Default::default() };
         op.operands.push(tag);
         op.operands.extend(idx);

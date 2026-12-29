@@ -1,7 +1,7 @@
 //! complex 方言。注册哪些 op 由使用者负责：`ComplexDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, IntoStatic, Ty, Type, ValueId};
+use mlircontext::{Attribute, Interners, IntoStatic, Ty, Type, TypeData, ValueId};
 
 use crate::mlir;
 #[allow(unused_imports)]
@@ -49,10 +49,10 @@ impl ComplexDialect {
 }
 
 /// `complex<T>` 的实部、虚部类型 `T`（MLIR 的 `ComplexType::getElementType`）；不是复数类型时为它本身
-fn part_type(t: &Type<'_>) -> Type<'static> {
-    match t {
-        Type::Complex(e) => (**e).clone().into_static(),
-        t => t.clone().into_static(),
+fn part_type(itn: &Interners, t: Ty) -> Ty {
+    match itn.ty_data(t) {
+        TypeData::Complex(e) => *e,
+        _ => t,
     }
 }
 

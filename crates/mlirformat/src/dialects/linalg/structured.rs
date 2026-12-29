@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, Context, Dim, OpId, RegionId, ShapedKind, Type, ValueId};
+use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, Context, Dim, Interners, OpId, RegionId, ShapedKind, Ty, Type, ValueId};
 
 use super::NamedParts;
 use crate::{Constraint, ContextConstraint, SsaCfg};
@@ -61,8 +61,10 @@ fn rank(ty: &Type<'_>) -> usize {
 /// 写了（或缺省填上）的 `indexing_maps`：个数等于操作数个数、没有符号、维数一致、结果个数等于操作数的秩
 pub struct StructuredMaps;
 
-impl Constraint<(&[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>)> for StructuredMaps {
-    fn check((ins, outs, maps): (&[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>)) -> Result<(), String> {
+impl Constraint<(&[Ty], &[Ty], &Option<Attribute<'static>>)> for StructuredMaps {
+    fn check(itn: &Interners, (ins, outs, maps): (&[Ty], &[Ty], &Option<Attribute<'static>>)) -> Result<(), String> {
+        let ins = &ins.iter().map(|&t| itn.legacy_type(t)).collect::<Vec<_>>()[..];
+        let outs = &outs.iter().map(|&t| itn.legacy_type(t)).collect::<Vec<_>>()[..];
         let Some(maps) = maps.as_ref().and_then(NamedParts::maps_of) else { return Ok(()) };
         let operands: Vec<&Type<'_>> = ins.iter().chain(outs).copied().collect();
         check_maps(&operands, &maps)
@@ -172,8 +174,10 @@ impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>)> for MemoMaps {
 /// 逐元素命名 op（秩多态）：标量操作数的 map 没有结果，其余是输出秩的恒等 map
 pub struct ElementwiseMaps;
 
-impl Constraint<(&[&Type<'_>], &[&Type<'_>])> for ElementwiseMaps {
-    fn check((ins, outs): (&[&Type<'_>], &[&Type<'_>])) -> Result<(), String> {
+impl Constraint<(&[Ty], &[Ty])> for ElementwiseMaps {
+    fn check(itn: &Interners, (ins, outs): (&[Ty], &[Ty])) -> Result<(), String> {
+        let ins = &ins.iter().map(|&t| itn.legacy_type(t)).collect::<Vec<_>>()[..];
+        let outs = &outs.iter().map(|&t| itn.legacy_type(t)).collect::<Vec<_>>()[..];
         let operands: Vec<&Type<'_>> = ins.iter().chain(outs).copied().collect();
         let Some(&out) = outs.first() else { return Ok(()) };
         let r = u32::try_from(rank(out)).unwrap_or(0);
@@ -219,7 +223,7 @@ fn user_maps(maps: &Option<Attribute<'static>>, defaults: &[AffineMap]) -> Optio
 pub struct MatmulMaps;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for MatmulMaps {
-    fn check((maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check(_: &Interners, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let defaults = [map_of(3, &[0, 2]), map_of(3, &[2, 1]), map_of(3, &[0, 1])];
         let Some(maps) = user_maps(maps, &defaults) else { return Ok(()) };
         for i in 0..2 {
@@ -283,7 +287,7 @@ fn batch_maps(maps: &[AffineMap], defaults: &[AffineMap; 3], reduce: bool) -> Re
 pub struct BatchMatmulMaps;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for BatchMatmulMaps {
-    fn check((maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check(_: &Interners, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let defaults = [map_of(4, &[0, 1, 3]), map_of(4, &[0, 3, 2]), map_of(4, &[0, 1, 2])];
         match user_maps(maps, &defaults) {
             Some(m) => batch_maps(&m, &defaults, false),
@@ -296,7 +300,7 @@ impl Constraint<(&Option<Attribute<'static>>,)> for BatchMatmulMaps {
 pub struct BatchReduceMatmulMaps;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for BatchReduceMatmulMaps {
-    fn check((maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check(_: &Interners, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let defaults = [map_of(4, &[0, 1, 3]), map_of(4, &[0, 3, 2]), map_of(4, &[1, 2])];
         match user_maps(maps, &defaults) {
             Some(m) => batch_maps(&m, &defaults, true),

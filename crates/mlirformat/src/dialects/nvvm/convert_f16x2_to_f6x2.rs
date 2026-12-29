@@ -12,6 +12,6 @@ pub struct ConvertF16x2ToF6x2Op {
     pub relu: Option<Attribute<'static>>,
     #[name = "dstTy"]
     #[attr]
-    pub dst_ty: Type<'static>,
+    pub dst_ty: Ty,
     pub dst: Ty,
 }

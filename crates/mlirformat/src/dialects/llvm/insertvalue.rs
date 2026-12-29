@@ -24,11 +24,11 @@ impl<'a> IRParse<'a> for InsertValueOp {
         let pos = parse_position(p)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let ty = p.ty()?.into_static();
-        let Some(elem) = element_type(&ty, &pos) else { return p.err("invalid position for the aggregate type") };
-        p.typed(ssa, container, ty.clone());
+        let ty = p.ty()?;
+        let Some(elem) = element_type(ssa.interners(), ty, &pos) else { return p.err("invalid position for the aggregate type") };
+        p.typed(ssa, container, ty);
         p.typed(ssa, value, elem);
-        Ok(InsertValueOp { container, value, position: position_attr(&pos, 64), res: ssa.interners().legacy_ty(&ty), attrs })
+        Ok(InsertValueOp { container, value, position: position_attr(&pos, 64), res: ty, attrs })
     }
 }
 

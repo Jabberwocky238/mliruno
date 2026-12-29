@@ -366,7 +366,7 @@ mod common;
 mod llvm_attr;
 mod llvm_type;
 pub use llvm_attr::LlvmAttr;
-pub use llvm_type::{LlvmArray, LlvmFunc, LlvmStruct, LlvmType};
+pub use llvm_type::{LlvmArray, LlvmFunc, LlvmPtr, LlvmStruct};
 mod constraints;
 #[cfg(test)]
 mod test_verify;

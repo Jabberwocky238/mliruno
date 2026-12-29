@@ -407,11 +407,11 @@ impl Default for CachePolicy {
 const CACHE_POLICY_FAMILIES: [(&str, &str); 4] = [("pre_gfx12", "pre_gfx12_cache_policy"), ("gfx942", "gfx942_cache_policy"), ("gfx12", "gfx12_cache_policy"), ("gfx12_atomic", "gfx12_atomic_cache_policy")];
 
 impl PropValue for CachePolicy {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
+    fn from_attr(_: &mlircontext::Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         Ok(a.map_or_else(Self::default, |a| Self(a.clone().into_static())))
     }
 
-    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &mlircontext::Interners, _: &Slot) -> Option<Attribute<'static>> {
         Some(self.0.clone())
     }
 
@@ -435,7 +435,7 @@ impl PropValue for CachePolicy {
         Ok(Self(Attribute::Extended { ext: Box::new(Extended { name: Str::from("rocdl"), body: Some(Str::from(format!("<{mnemonic} {flags}>"))), params: Vec::new() }), ty: None }))
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
         match &self.0 {
             a @ Attribute::Int { .. } => format!("{}", a.clone().untyped()),
             Attribute::Extended { ext, ty: None } if &*ext.name == "rocdl" => {
@@ -453,11 +453,11 @@ impl PropValue for CachePolicy {
         }
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self::default()
     }
 

@@ -2,7 +2,7 @@
 //! 属性：`#arm.sme.layout<horizontal|vertical>`、`#arm.sme.kind<add|sub>`、`#arm.sme.type_size<byte|half|word|double>`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Ty, Type, ValueId};
+use mlircontext::{Attribute, Interners, Ty, Type, TypeData, ValueId};
 
 #[allow(unused_imports)]
 use crate::mlir;
@@ -10,18 +10,17 @@ use crate::mlir;
 use constraints::{SveF16BF16x8, SveI16x8, SveI8x16, Tile2xI64, Tile4xF32, Tile4xI32, ExtractSlice, InsertSlice, LoadSliceMask, OuterProductMasks, OuterProductTile, SMETile, SVEPredicate, SVEVector, StoreSliceMask, TileLoad, TileStore, Widening2Way, Widening4Way};
 
 use alloc::boxed::Box;
-use alloc::vec;
 
-use mlircontext::{Dim, IntoStatic, Shaped, ShapedKind};
+use mlircontext::{Dim, ShapedKind};
 
 /// 外积的瓦片类型：`vector<[n]xT>` → `vector<[n]x[n]xT>`（上游 `outerproduct` 的结果 / `acc` 类型）
-fn square_tile(lhs: &Type<'_>) -> Type<'static> {
-    let Some(s) = lhs.shaped() else { return lhs.clone().into_static() };
-    let n = match s.shape.as_deref() {
+fn square_tile(itn: &Interners, lhs: Ty) -> Ty {
+    let Some(s) = crate::Shaped::of(lhs, itn) else { return lhs };
+    let n = match s.shape {
         Some([Dim::Static(n) | Dim::Scalable(n), ..]) => *n,
         _ => 0,
     };
-    Type::Shaped(Box::new(Shaped { kind: ShapedKind::Vector, shape: Some(vec![Dim::Scalable(n), Dim::Scalable(n)]), elem: Box::new((*s.elem).clone().into_static()), extras: alloc::vec::Vec::new() }))
+    itn.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Scalable(n), Dim::Scalable(n)])), elem: s.elem, extras: Box::default() })
 }
 
 mod constraints;

@@ -43,7 +43,7 @@ impl<'a> IRParse<'a> for CallIntrinsicOp {
             results,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -60,7 +60,7 @@ impl IRPrint for CallIntrinsicOp {
             " {intrin}({}){}{}{}",
             p.values(&self.args),
             print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
-            p.attr_dict(&self.__attrs_with_props(&["op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"]), &[]),
+            p.attr_dict(&self.__attrs_with_props(ssa.interners(), &["op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"]), &[]),
             print_call_sig(ssa, None, &self.args, &self.results, &self.arg_attrs, &self.res_attrs),
         )
     }

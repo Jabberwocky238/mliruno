@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, FunctionType, IntoStatic, Op, RegionId, Type};
+use mlircontext::{Context, Op, RegionId, TypeData};
 
 use super::*;
 use crate::dialects::func::{FuncDialect, FuncOp};
@@ -31,10 +31,10 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
     let mut draft = ssa.fork();
     let dr = draft.create_region();
     fill(&mut draft, dr);
-    let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty().clone().into_static()).collect();
+    let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty_id()).collect();
     let func = FuncOp {
         sym_name: "f".into(),
-        function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results: Vec::new() })),
+        function_type: ssa.interners().ty(TypeData::Function { inputs, results: Box::default() }),
         ..FuncOp::default()
     };
     let top = ssa.top();

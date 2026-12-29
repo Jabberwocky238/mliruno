@@ -19,16 +19,16 @@ impl<'a> IRParse<'a> for GlobalLoadGraphOp {
         let global = p.attr()?.into_static();
         let (consume_tokens, produce) = parse_ordering(ssa, p)?;
         p.expect(":")?;
-        let result = ssa.interners().legacy_ty(&p.ty()?);
+        let result = p.ty()?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
-        Ok(GlobalLoadGraphOp { global, consume_tokens, result, produce_token: ssa.interners().legacy_ty(&produce.unwrap_or_else(token_type)), attrs })
+        Ok(GlobalLoadGraphOp { global, consume_tokens, result, produce_token: produce.unwrap_or_else(|| token_type(ssa.interners())), attrs })
     }
 }
 
 impl IRPrint for GlobalLoadGraphOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let itn = ssa.interners();
-        let ordering = print_ordering(p, &self.consume_tokens, &Some(itn.legacy_type(self.produce_token).clone()));
-        format!(" {}{ordering} : {}{}", self.global, itn.legacy_type(self.result), p.attr_dict(&self.attrs, &[]))
+        let ordering = print_ordering(ssa.interners(), p, &self.consume_tokens, Some(self.produce_token));
+        format!(" {}{ordering} : {}{}", self.global, Printer::type_text(itn, self.result), p.attr_dict(&self.attrs, &[]))
     }
 }

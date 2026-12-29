@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Part, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Part, Ty, Type, ValueId};
 
 use super::reg::DataReg;
 use crate::{Cursor, ParseError, Printer, SsaCfg};
@@ -69,7 +69,7 @@ impl Implicit {
         p: &mut Cursor<'_, 'a>,
         operands: &[ValueId],
         fixed: usize,
-    ) -> Result<(Vec<Type<'a>>, Vec<DataReg>), ParseError> {
+    ) -> Result<(Vec<Ty>, Vec<DataReg>), ParseError> {
         p.expect(":")?;
         for (i, &v) in operands.iter().enumerate() {
             if i > 0 {
@@ -89,7 +89,7 @@ impl Implicit {
             return p.err(format!("应至少有 {fixed} 个结果"));
         }
         let rest = results.split_off(fixed);
-        let Ok(defs) = rest.iter().map(phys_reg).collect::<Result<Vec<_>, _>>() else {
+        let Ok(defs) = rest.iter().map(|&t| phys_reg(ssa.interners().legacy_type(t))).collect::<Result<Vec<_>, _>>() else {
             return p.err("隐式写的结果须为物理寄存器");
         };
         Ok((results, defs))

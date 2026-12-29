@@ -111,7 +111,7 @@ impl PcRel {
 
 /// 调用目标作属性 `target`（通用格式里是字典）：`target = {symbol = @foo, addend = 8}` 或 `target = {offset = 16}`
 impl PropValue for PcRel {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
+    fn from_attr(_: &mlircontext::Interners, a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         let Some(Attribute::Dict(es)) = a else { return Err(()) };
         let get = |n: &str| es.iter().find(|e| &*e.name == n).and_then(|e| e.value.as_ref());
         let num = |a: Option<&Attribute<'_>>| match a {
@@ -129,25 +129,25 @@ impl PropValue for PcRel {
         }
     }
 
-    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &mlircontext::Interners, _: &Slot) -> Option<Attribute<'static>> {
         Some(Attribute::Dict(self.attrs()))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let at = p.pos();
         let a = p.attr()?;
-        Self::from_attr(Some(&a), spec).or_else(|()| Err(ParseError::new(at, "调用目标应为 {symbol = @f[, addend = n]} 或 {offset = n}")))
+        Self::from_attr(p.interners(), Some(&a), spec).or_else(|()| Err(ParseError::new(at, "调用目标应为 {symbol = @f[, addend = n]} 或 {offset = n}")))
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.to_attr(spec).map(|a| format!("{a}")).unwrap_or_default()
+    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
+        self.to_attr(itn, spec).map(|a| format!("{a}")).unwrap_or_default()
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self::default()
     }
 

@@ -73,10 +73,10 @@ impl<'a> IRParse<'a> for ContractionOp {
         let types = p.types()?;
         let [lhs_ty, rhs_ty, ..] = &types[..] else { return p.err("expected `,`") };
         p.expect_lit("into")?;
-        let result = p.ty()?.into_static();
-        op.result = ssa.interners().legacy_ty(&result);
-        p.typed(ssa, op.lhs, lhs_ty.clone());
-        p.typed(ssa, op.rhs, rhs_ty.clone());
+        let result = p.ty()?;
+        op.result = result;
+        p.typed(ssa, op.lhs, *lhs_ty);
+        p.typed(ssa, op.rhs, *rhs_ty);
         p.typed(ssa, op.acc, result);
         Ok(op)
     }

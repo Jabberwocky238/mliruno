@@ -5,9 +5,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FloatKind, Type};
+use mlircontext::{Attribute, FloatKind, Interners, Ty, TypeData};
 
-use crate::{Constraint, LLVM_PointerInAddressSpace, StructParams, TypeConstraint, VerifyMsg};
+use crate::shaped::{Shaped, dialect_type};
+use crate::{Constraint, LLVM_PointerInAddressSpace, Printer, StructParams, TypeConstraint, VerifyMsg};
 
 /// 枚举属性的取值名（小写；`#nvvm.tma_store_mode<im2col>`、`#nvvm<load_cache_modifier cg>` 都取最后一个词），没写时取 `default`
 fn case(a: &Option<Attribute<'static>>, default: &str) -> String {
@@ -31,12 +32,12 @@ fn int(a: &Attribute<'_>) -> Option<i64> {
 }
 
 /// 指针在 `!llvm.ptr<N>` 地址空间（上游 `isPtrInAddrSpace`）
-fn in_space<const N: u32>(v: &Type<'_>) -> bool {
-    LLVM_PointerInAddressSpace::<N>::holds(v)
+fn in_space<const N: u32>(itn: &Interners, v: Ty) -> bool {
+    LLVM_PointerInAddressSpace::<N>::holds(itn, v)
 }
 
-fn is_kind(t: &Type<'_>, k: FloatKind) -> bool {
-    *t == Type::Float(k)
+fn is_kind(itn: &Interners, t: Ty, k: FloatKind) -> bool {
+    *itn.ty_data(t) == TypeData::Float(k)
 }
 
 /// 上游 `cpAsyncBulkTensorCommonVerifier`
@@ -58,8 +59,8 @@ fn tensor_common(dims: usize, im2col: bool, offsets: usize) -> Result<(), crate:
 /// `cp.async.bulk.tensor.global.shared.cta`（`CpAsyncBulkTensorSharedCTAToGlobalOp::verify`）
 pub struct TensorStore;
 
-impl Constraint<(&[&Type<'_>], Option<&Type<'_>>, &Option<Attribute<'static>>, Option<&Type<'_>>)> for TensorStore {
-    fn check((coords, hint, mode, pred): (&[&Type<'_>], Option<&Type<'_>>, &Option<Attribute<'static>>, Option<&Type<'_>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[Ty], Option<Ty>, &Option<Attribute<'static>>, Option<Ty>)> for TensorStore {
+    fn check(_: &Interners, (coords, hint, mode, pred): (&[Ty], Option<Ty>, &Option<Attribute<'static>>, Option<Ty>)) -> Result<(), crate::VerifyMsg> {
         let mode = case(mode, "tile");
         if pred.is_some() {
             if mode != "tile" {
@@ -82,7 +83,7 @@ impl Constraint<(&[&Type<'_>], Option<&Type<'_>>, &Option<Attribute<'static>>, O
 pub struct CpAsync;
 
 impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for CpAsync {
-    fn check((size, modifier): (&Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (size, modifier): (&Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         let m = case_of(modifier);
         let size = int(size).unwrap_or(0);
         if m != "cg" && m != "ca" {
@@ -124,8 +125,8 @@ fn tma_load(dims: usize, offsets: usize, mode: &str) -> Result<(), crate::Verify
 /// `cp.async.bulk.tensor.prefetch`（`CpAsyncBulkTensorPrefetchOp::verify`）
 pub struct TensorPrefetch;
 
-impl Constraint<(&[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>)> for TensorPrefetch {
-    fn check((coords, offsets, mode): (&[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[Ty], &[Ty], &Option<Attribute<'static>>)> for TensorPrefetch {
+    fn check(_: &Interners, (coords, offsets, mode): (&[Ty], &[Ty], &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         tma_load(coords.len(), offsets.len(), &case(mode, "tile"))
     }
 }
@@ -133,10 +134,10 @@ impl Constraint<(&[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>)> for T
 /// `cp.async.bulk.tensor.shared.cluster.global`（`CpAsyncBulkTensorGlobalToSharedClusterOp::verify`）
 pub struct TensorLoad;
 
-type TensorLoadArgs<'f> = (&'f Type<'f>, &'f [&'f Type<'f>], &'f [&'f Type<'f>], Option<&'f Type<'f>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Option<&'f Type<'f>>);
+type TensorLoadArgs<'f> = (Ty, &'f [Ty], &'f [Ty], Option<Ty>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Option<Ty>);
 
 impl Constraint<TensorLoadArgs<'_>> for TensorLoad {
-    fn check((dst, coords, offsets, multicast, mode, cta_only, group, pred): TensorLoadArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(itn: &Interners, (dst, coords, offsets, multicast, mode, cta_only, group, pred): TensorLoadArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let mode = case(mode, "tile");
         let cta_only = flag(cta_only);
         if pred.is_some() {
@@ -147,7 +148,7 @@ impl Constraint<TensorLoadArgs<'_>> for TensorLoad {
                 return Err(VerifyMsg::plain(String::from("Predicate is supported only for Tile and Im2col modes.")));
             }
         } else {
-            let ok = if cta_only { in_space::<3>(dst) } else { in_space::<7>(dst) };
+            let ok = if cta_only { in_space::<3>(itn, dst) } else { in_space::<7>(itn, dst) };
             if !ok {
                 return Err(VerifyMsg::plain(String::from(if cta_only {
                     "Shared::cta destination requires address-space 3."
@@ -171,8 +172,8 @@ impl Constraint<TensorLoadArgs<'_>> for TensorLoad {
 /// `cp.async.bulk.tensor.reduce`（`CpAsyncBulkTensorReduceOp::verify`）
 pub struct TensorReduce;
 
-impl Constraint<(&Option<Attribute<'static>>, &[&Type<'_>])> for TensorReduce {
-    fn check((mode, coords): (&Option<Attribute<'static>>, &[&Type<'_>])) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Option<Attribute<'static>>, &[Ty])> for TensorReduce {
+    fn check(_: &Interners, (mode, coords): (&Option<Attribute<'static>>, &[Ty])) -> Result<(), crate::VerifyMsg> {
         match case(mode, "tile").as_str() {
             "tile" => tensor_common(coords.len(), false, 0),
             "im2col" => tensor_common(coords.len(), true, 0),
@@ -184,9 +185,9 @@ impl Constraint<(&Option<Attribute<'static>>, &[&Type<'_>])> for TensorReduce {
 /// `cp.async.bulk.shared.cluster.global`（`CpAsyncBulkGlobalToSharedClusterOp::verify`）
 pub struct BulkLoad;
 
-impl Constraint<(&Type<'_>, Option<&Type<'_>>)> for BulkLoad {
-    fn check((dst, multicast): (&Type<'_>, Option<&Type<'_>>)) -> Result<(), crate::VerifyMsg> {
-        if in_space::<3>(dst) && multicast.is_some() {
+impl Constraint<(Ty, Option<Ty>)> for BulkLoad {
+    fn check(itn: &Interners, (dst, multicast): (Ty, Option<Ty>)) -> Result<(), crate::VerifyMsg> {
+        if in_space::<3>(itn, dst) && multicast.is_some() {
             return Err(VerifyMsg::plain(String::from("Multicast is not supported with shared::cta mode.")));
         }
         Ok(())
@@ -194,12 +195,12 @@ impl Constraint<(&Type<'_>, Option<&Type<'_>>)> for BulkLoad {
 }
 
 /// 上游 `verifyMBarrierArriveLikeOp`
-fn arrive_like(addr: &Type<'_>, scope: &Option<Attribute<'static>>, has_ret: bool) -> Result<(), crate::VerifyMsg> {
+fn arrive_like(itn: &Interners, addr: Ty, scope: &Option<Attribute<'static>>, has_ret: bool) -> Result<(), crate::VerifyMsg> {
     let scope = case(scope, "cta");
     if scope != "cta" && scope != "cluster" {
         return Err(VerifyMsg::plain(String::from("mbarrier scope must be either CTA or Cluster")));
     }
-    if in_space::<7>(addr) && has_ret {
+    if in_space::<7>(itn, addr) && has_ret {
         return Err(VerifyMsg::plain(String::from("mbarrier in shared_cluster space cannot return any value")));
     }
     Ok(())
@@ -208,33 +209,33 @@ fn arrive_like(addr: &Type<'_>, scope: &Option<Attribute<'static>>, has_ret: boo
 /// `mbarrier.arrive` / `arrive_drop` / `arrive_drop.expect_tx`（带可选结果）
 pub struct MBarrierArrive;
 
-impl Constraint<(&Type<'_>, &Option<Attribute<'static>>, Option<&Type<'_>>)> for MBarrierArrive {
-    fn check((addr, scope, res): (&Type<'_>, &Option<Attribute<'static>>, Option<&Type<'_>>)) -> Result<(), crate::VerifyMsg> {
-        arrive_like(addr, scope, res.is_some())
+impl Constraint<(Ty, &Option<Attribute<'static>>, Option<Ty>)> for MBarrierArrive {
+    fn check(itn: &Interners, (addr, scope, res): (Ty, &Option<Attribute<'static>>, Option<Ty>)) -> Result<(), crate::VerifyMsg> {
+        arrive_like(itn, addr, scope, res.is_some())
     }
 }
 
 /// `mbarrier.expect_tx` / `complete_tx` / `test.wait` / `try_wait`（结果不算）
 pub struct MBarrierScope;
 
-impl Constraint<(&Type<'_>, &Option<Attribute<'static>>)> for MBarrierScope {
-    fn check((addr, scope): (&Type<'_>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        arrive_like(addr, scope, false)
+impl Constraint<(Ty, &Option<Attribute<'static>>)> for MBarrierScope {
+    fn check(itn: &Interners, (addr, scope): (Ty, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+        arrive_like(itn, addr, scope, false)
     }
 }
 
 /// `mbarrier.arrive.expect_tx`（`MBarrierArriveExpectTxOp::verify`）
 pub struct MBarrierArriveExpectTx;
 
-type ExpectTxArgs<'f> = (&'f Type<'f>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Option<&'f Type<'f>>, Option<&'f Type<'f>>);
+type ExpectTxArgs<'f> = (Ty, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Option<Ty>, Option<Ty>);
 
 impl Constraint<ExpectTxArgs<'_>> for MBarrierArriveExpectTx {
-    fn check((addr, scope, relaxed, pred, res): ExpectTxArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(itn: &Interners, (addr, scope, relaxed, pred, res): ExpectTxArgs<'_>) -> Result<(), crate::VerifyMsg> {
         if pred.is_some() {
             if case(scope, "cta") != "cta" {
                 return Err(VerifyMsg::plain(String::from("mbarrier scope must be CTA when using predicate")));
             }
-            if in_space::<7>(addr) {
+            if in_space::<7>(itn, addr) {
                 return Err(VerifyMsg::plain(String::from("mbarrier in shared_cluster space is not supported when using predicate")));
             }
             if res.is_some() {
@@ -244,7 +245,7 @@ impl Constraint<ExpectTxArgs<'_>> for MBarrierArriveExpectTx {
                 return Err(VerifyMsg::plain(String::from("mbarrier with relaxed semantics is not supported when using predicate")));
             }
         }
-        arrive_like(addr, scope, res.is_some())
+        arrive_like(itn, addr, scope, res.is_some())
     }
 }
 
@@ -252,7 +253,7 @@ impl Constraint<ExpectTxArgs<'_>> for MBarrierArriveExpectTx {
 pub struct ConvertToTf32;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for ConvertToTf32 {
-    fn check((rnd, relu): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (rnd, relu): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         match case(rnd, "none").as_str() {
             "rna" if flag(relu) => Err(VerifyMsg::plain(String::from("Relu not supported with rna rounding mode."))),
             "rna" | "rn" | "rz" => Ok(()),
@@ -274,9 +275,9 @@ fn dst_rule(which: u8) -> (&'static [FloatKind], &'static str) {
     }
 }
 
-fn dst_in(which: u8, dst: &Type<'_>) -> Result<(), crate::VerifyMsg> {
+fn dst_in(itn: &Interners, which: u8, dst: Ty) -> Result<(), crate::VerifyMsg> {
     let (ok, msg) = dst_rule(which);
-    if !ok.iter().any(|k| is_kind(dst, *k)) {
+    if !ok.iter().any(|k| is_kind(itn, dst, *k)) {
         return Err(String::from(msg).into());
     }
     Ok(())
@@ -285,61 +286,61 @@ fn dst_in(which: u8, dst: &Type<'_>) -> Result<(), crate::VerifyMsg> {
 /// `ConvertF32x2ToF6x2Op::verify`
 pub struct ConvertF32x2ToF6x2;
 
-impl Constraint<(&Type<'static>,)> for ConvertF32x2ToF6x2 {
-    fn check((dst,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
-        dst_in(0, dst)
+impl Constraint<(Ty,)> for ConvertF32x2ToF6x2 {
+    fn check(itn: &Interners, (dst,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        dst_in(itn, 0, dst)
     }
 }
 
 /// `ConvertF16x2ToF8x2Op::verify`
 pub struct ConvertF16x2ToF8x2;
 
-impl Constraint<(&Type<'static>,)> for ConvertF16x2ToF8x2 {
-    fn check((dst,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
-        dst_in(1, dst)
+impl Constraint<(Ty,)> for ConvertF16x2ToF8x2 {
+    fn check(itn: &Interners, (dst,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        dst_in(itn, 1, dst)
     }
 }
 
 /// `ConvertF32x2ToF4x2Op::verify`
 pub struct ConvertF32x2ToF4x2;
 
-impl Constraint<(&Type<'static>,)> for ConvertF32x2ToF4x2 {
-    fn check((dst,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
-        dst_in(2, dst)
+impl Constraint<(Ty,)> for ConvertF32x2ToF4x2 {
+    fn check(itn: &Interners, (dst,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        dst_in(itn, 2, dst)
     }
 }
 
 /// `ConvertF32x4ToF8x4Op::verify`
 pub struct ConvertF32x4ToF8x4;
 
-impl Constraint<(&Type<'static>,)> for ConvertF32x4ToF8x4 {
-    fn check((dst,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
-        dst_in(3, dst)
+impl Constraint<(Ty,)> for ConvertF32x4ToF8x4 {
+    fn check(itn: &Interners, (dst,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        dst_in(itn, 3, dst)
     }
 }
 
 /// `ConvertF32x4ToF6x4Op::verify`
 pub struct ConvertF32x4ToF6x4;
 
-impl Constraint<(&Type<'static>,)> for ConvertF32x4ToF6x4 {
-    fn check((dst,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
-        dst_in(4, dst)
+impl Constraint<(Ty,)> for ConvertF32x4ToF6x4 {
+    fn check(itn: &Interners, (dst,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        dst_in(itn, 4, dst)
     }
 }
 
 /// `ConvertF32x4ToF4x4Op::verify`
 pub struct ConvertF32x4ToF4x4;
 
-impl Constraint<(&Type<'static>,)> for ConvertF32x4ToF4x4 {
-    fn check((dst,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
-        dst_in(5, dst)
+impl Constraint<(Ty,)> for ConvertF32x4ToF4x4 {
+    fn check(itn: &Interners, (dst,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        dst_in(itn, 5, dst)
     }
 }
 
 /// f32x2 / bf16x2 → f8x2（`ConvertF32x2ToF8x2Op` / `ConvertBF16x2ToF8x2Op::verify`）；`FROM` 是报错里的源名
-fn to_f8x2(from: &str, dst: &Type<'_>, rnd: &Option<Attribute<'static>>, sat: &Option<Attribute<'static>>, relu: bool) -> Result<(), crate::VerifyMsg> {
+fn to_f8x2(itn: &Interners, from: &str, dst: Ty, rnd: &Option<Attribute<'static>>, sat: &Option<Attribute<'static>>, relu: bool) -> Result<(), crate::VerifyMsg> {
     let (rnd, sat) = (case(rnd, "none"), case(sat, "none"));
-    if is_kind(dst, FloatKind::F8E4M3FN) || is_kind(dst, FloatKind::F8E5M2) {
+    if is_kind(itn, dst, FloatKind::F8E4M3FN) || is_kind(itn, dst, FloatKind::F8E5M2) {
         if rnd != "rn" {
             return Err(format!("Only RN rounding mode is supported for conversions from {from} to 'f8E4M3FN' and 'f8E5M2' types").into());
         }
@@ -348,7 +349,7 @@ fn to_f8x2(from: &str, dst: &Type<'_>, rnd: &Option<Attribute<'static>>, sat: &O
         }
         return Ok(());
     }
-    if is_kind(dst, FloatKind::F8E8M0FNU) {
+    if is_kind(itn, dst, FloatKind::F8E8M0FNU) {
         if rnd != "rz" && rnd != "rp" {
             return Err(format!("Only RZ and RP rounding modes are supported for conversions from {from} to 'f8E8M0FNU' type").into());
         }
@@ -363,11 +364,11 @@ fn to_f8x2(from: &str, dst: &Type<'_>, rnd: &Option<Attribute<'static>>, sat: &O
 /// `convert.f32x2.to.f8x2`
 pub struct ConvertF32x2ToF8x2;
 
-type F8x2Args<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Type<'static>);
+type F8x2Args<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Ty);
 
 impl Constraint<F8x2Args<'_>> for ConvertF32x2ToF8x2 {
-    fn check((rnd, sat, relu, dst): F8x2Args<'_>) -> Result<(), crate::VerifyMsg> {
-        to_f8x2("f32x2", dst, rnd, sat, flag(relu))
+    fn check(itn: &Interners, (rnd, sat, relu, dst): F8x2Args<'_>) -> Result<(), crate::VerifyMsg> {
+        to_f8x2(itn, "f32x2", dst, rnd, sat, flag(relu))
     }
 }
 
@@ -375,17 +376,17 @@ impl Constraint<F8x2Args<'_>> for ConvertF32x2ToF8x2 {
 pub struct ConvertBf16x2ToF8x2;
 
 impl Constraint<F8x2Args<'_>> for ConvertBf16x2ToF8x2 {
-    fn check((rnd, sat, relu, dst): F8x2Args<'_>) -> Result<(), crate::VerifyMsg> {
-        to_f8x2("bf16x2", dst, rnd, sat, flag(relu))
+    fn check(itn: &Interners, (rnd, sat, relu, dst): F8x2Args<'_>) -> Result<(), crate::VerifyMsg> {
+        to_f8x2(itn, "bf16x2", dst, rnd, sat, flag(relu))
     }
 }
 
 /// `convert.f8x2.to.bf16x2`（`ConvertF8x2ToBF16x2Op::verify`）
 pub struct ConvertF8x2ToBf16x2;
 
-impl Constraint<(Option<&Type<'_>>, &Type<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for ConvertF8x2ToBf16x2 {
-    fn check((scale, src_ty, sat, relu): (Option<&Type<'_>>, &Type<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        if is_kind(src_ty, FloatKind::F8E8M0FNU) {
+impl Constraint<(Option<Ty>, Ty, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for ConvertF8x2ToBf16x2 {
+    fn check(itn: &Interners, (scale, src_ty, sat, relu): (Option<Ty>, Ty, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+        if is_kind(itn, src_ty, FloatKind::F8E8M0FNU) {
             if case(sat, "none") != "none" {
                 return Err(String::from("Only NONE saturation mode is supported for conversions from 'f8E8M0FNU' type").into());
             }
@@ -403,8 +404,8 @@ impl Constraint<(Option<&Type<'_>>, &Type<'static>, &Option<Attribute<'static>>,
 /// `nvvm.prmt`（`PermuteOp::verify`）
 pub struct Permute;
 
-impl Constraint<(Option<&Type<'_>>, &Attribute<'static>)> for Permute {
-    fn check((hi, mode): (Option<&Type<'_>>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Option<Ty>, &Attribute<'static>)> for Permute {
+    fn check(_: &Interners, (hi, mode): (Option<Ty>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         let m = case_of(mode);
         let needs = matches!(m.as_str(), "default" | "f4e" | "b4e");
         if needs && hi.is_none() {
@@ -418,7 +419,7 @@ impl Constraint<(Option<&Type<'_>>, &Attribute<'static>)> for Permute {
 }
 
 /// f32x2 → f16x2 / bf16x2（`verifyConvertF32x2ToFP16x2Op`）
-fn to_fp16x2(dst: &str, bits: Option<&Type<'_>>, rnd: &Option<Attribute<'static>>) -> Result<(), crate::VerifyMsg> {
+fn to_fp16x2(dst: &str, bits: Option<Ty>, rnd: &Option<Attribute<'static>>) -> Result<(), crate::VerifyMsg> {
     let rnd = case(rnd, "none");
     if !["rn", "rz", "rs"].contains(&rnd.as_str()) {
         return Err(format!("Only RN, RZ, and RS rounding modes are supported for conversions from f32x2 to {dst}.").into());
@@ -435,8 +436,8 @@ fn to_fp16x2(dst: &str, bits: Option<&Type<'_>>, rnd: &Option<Attribute<'static>
 /// `ConvertF32x2ToF16x2Op::verify`
 pub struct ConvertF32x2ToF16x2;
 
-impl Constraint<(Option<&Type<'_>>, &Option<Attribute<'static>>)> for ConvertF32x2ToF16x2 {
-    fn check((bits, rnd): (Option<&Type<'_>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Option<Ty>, &Option<Attribute<'static>>)> for ConvertF32x2ToF16x2 {
+    fn check(_: &Interners, (bits, rnd): (Option<Ty>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         to_fp16x2("f16x2", bits, rnd)
     }
 }
@@ -444,8 +445,8 @@ impl Constraint<(Option<&Type<'_>>, &Option<Attribute<'static>>)> for ConvertF32
 /// `ConvertF32x2ToBf16x2Op::verify`
 pub struct ConvertF32x2ToBf16x2;
 
-impl Constraint<(Option<&Type<'_>>, &Option<Attribute<'static>>)> for ConvertF32x2ToBf16x2 {
-    fn check((bits, rnd): (Option<&Type<'_>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Option<Ty>, &Option<Attribute<'static>>)> for ConvertF32x2ToBf16x2 {
+    fn check(_: &Interners, (bits, rnd): (Option<Ty>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         to_fp16x2("bf16x2", bits, rnd)
     }
 }
@@ -454,7 +455,7 @@ impl Constraint<(Option<&Type<'_>>, &Option<Attribute<'static>>)> for ConvertF32
 pub struct BulkStore;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for BulkStore {
-    fn check((init,): (&Option<Attribute<'static>>,)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (init,): (&Option<Attribute<'static>>,)) -> Result<(), crate::VerifyMsg> {
         let v = init.as_ref().and_then(int).unwrap_or(0);
         if v != 0 {
             return Err(format!("only 0 is supported for initVal, got {v}").into());
@@ -467,7 +468,7 @@ impl Constraint<(&Option<Attribute<'static>>,)> for BulkStore {
 pub struct PmEvent;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for PmEvent {
-    fn check((mask, id): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (mask, id): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         match (mask, id) {
             (None, None) => Err(String::from("either `id` or `mask` must be set").into()),
             (Some(_), Some(_)) => Err(String::from("`id` and `mask` cannot be set at the same time").into()),
@@ -488,9 +489,12 @@ fn mn(a: &Attribute<'_>) -> (i64, i64) {
 }
 
 /// `!llvm.struct<(a, b)>` 的元素类型；不是字面 struct 时为 `None`
-fn struct_fields(t: &Type<'_>) -> Option<Vec<Type<'static>>> {
-    let e = t.extended().filter(|e| &*e.name == "llvm.struct")?;
-    let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+fn struct_fields(itn: &Interners, t: Ty) -> Option<Vec<Ty>> {
+    let TypeData::Extended { name, body, .. } = itn.ty_data(t) else { return None };
+    if itn.sym_str(*name) != "llvm.struct" {
+        return None;
+    }
+    let body = itn.sym_str((*body)?).trim().strip_prefix('<')?.strip_suffix('>')?.trim();
     let body = body.strip_prefix("packed").unwrap_or(body).trim();
     let fields = body.strip_prefix('(')?.strip_suffix(')')?;
     let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0usize);
@@ -508,37 +512,37 @@ fn struct_fields(t: &Type<'_>) -> Option<Vec<Type<'static>>> {
     if !fields.trim().is_empty() {
         out.push(fields[start..].trim());
     }
-    Some(out.into_iter().map(|s| crate::Cursor::fixed_type(s)).collect())
+    Some(out.into_iter().map(|s| ty(itn, s)).collect())
 }
 
-fn int_w(t: &Type<'_>, w: u32) -> bool {
-    matches!(t, Type::Integer { width, .. } if *width == w)
+fn int_w(itn: &Interners, t: Ty, w: u32) -> bool {
+    matches!(itn.ty_data(t), TypeData::Integer { width, .. } if *width == w)
 }
 
 /// 标量或 vector 的元素
-fn base<'t, 'a>(t: &'t Type<'a>) -> &'t Type<'a> {
-    t.element_type()
+fn base(itn: &Interners, t: Ty) -> Ty {
+    Shaped::elem_of(t, itn)
 }
 
 /// `nvvm.shfl.sync`（`ShflOp::verify`）
 pub struct Shfl;
 
-impl Constraint<(&Type<'_>, &bool, &Type<'static>)> for Shfl {
-    fn check((val, rvi, res): (&Type<'_>, &bool, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, &bool, Ty)> for Shfl {
+    fn check(itn: &Interners, (val, rvi, res): (Ty, &bool, Ty)) -> Result<(), crate::VerifyMsg> {
         let vt = val;
-        let err = |desc: &str, want: &Type<'_>, got: &Type<'_>| Err(format!("expected {desc} to be of type '{want}' but got '{got}' instead").into());
-        if let Some(fs) = struct_fields(res) {
+        let err = |desc: &str, want: Ty, got: Ty| Err(format!("expected {desc} to be of type '{want}' but got '{got}' instead", want = Printer::type_text(itn, want), got = Printer::type_text(itn, got)).into());
+        if let Some(fs) = struct_fields(itn, res) {
             if !*rvi {
                 return Err(String::from("\"return_value_and_is_valid\" attribute must be specified when the return type is a struct type").into());
             }
             if fs.len() != 2 {
                 return Err(String::from("expected return type to be a two-element struct").into());
             }
-            if fs[0] != *vt {
-                return err("first element in the returned struct", vt, &fs[0]);
+            if fs[0] != vt {
+                return err("first element in the returned struct", vt, fs[0]);
             }
-            if !int_w(&fs[1], 1) {
-                return err("second element in the returned struct", &Type::I1, &fs[1]);
+            if !int_w(itn, fs[1], 1) {
+                return err("second element in the returned struct", Ty::I1, fs[1]);
             }
         } else {
             if *rvi {
@@ -555,10 +559,10 @@ impl Constraint<(&Type<'_>, &bool, &Type<'static>)> for Shfl {
 /// `nvvm.ldmatrix`（`LdMatrixOp::verify`）
 pub struct LdMatrix;
 
-type LdMatrixArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Type<'static>);
+type LdMatrixArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, Ty);
 
 impl Constraint<LdMatrixArgs<'_>> for LdMatrix {
-    fn check((num, layout, shape, elt, res): LdMatrixArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(itn: &Interners, (num, layout, shape, elt, res): LdMatrixArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let num = int(num).unwrap_or(0);
         let (m, n) = mn(shape);
         let (layout, elt) = (enum_text(layout), enum_text(elt));
@@ -596,10 +600,10 @@ impl Constraint<LdMatrixArgs<'_>> for LdMatrix {
             _ => return Err(String::from("expected shape to be 8x8, 8x16 or 16x16").into()),
         }
         let count = if m == 16 && n == 16 { num * 2 } else { num };
-        if count == 1 && !int_w(res, 32) {
+        if count == 1 && !int_w(itn, res, 32) {
             return Err(String::from("expected destination type is i32").into());
         }
-        if (count == 2 || count == 4) && struct_fields(res).is_none_or(|fs| fs.len() as i64 != count || !fs.iter().all(|f| int_w(f, 32))) {
+        if (count == 2 || count == 4) && struct_fields(itn, res).is_none_or(|fs| fs.len() as i64 != count || !fs.iter().all(|&f| int_w(itn, f, 32))) {
             return Err(format!("expected destination type is a structure of {count} elements of type i32").into());
         }
         Ok(())
@@ -609,8 +613,8 @@ impl Constraint<LdMatrixArgs<'_>> for LdMatrix {
 /// `nvvm.stmatrix`（`StMatrixOp::verify`）
 pub struct StMatrix;
 
-impl Constraint<(&[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for StMatrix {
-    fn check((sources, layout, shape, elt): (&[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[Ty], &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for StMatrix {
+    fn check(_: &Interners, (sources, layout, shape, elt): (&[Ty], &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         if ![1, 2, 4].contains(&sources.len()) {
             return Err(String::from("expected num attribute to be 1, 2 or 4").into());
         }
@@ -630,7 +634,7 @@ impl Constraint<(&[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Attrib
 pub struct MovMatrix;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Attribute<'static>)> for MovMatrix {
-    fn check((shape, layout, elt): (&Attribute<'static>, &Option<Attribute<'static>>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (shape, layout, elt): (&Attribute<'static>, &Option<Attribute<'static>>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         if mn(shape) != (8, 8) {
             return Err(String::from("expected shape to be 8x8").into());
         }
@@ -648,7 +652,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Attribute<'s
 pub struct FenceProxy;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for FenceProxy {
-    fn check((kind, space): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (kind, space): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let shared = enum_text(kind) == "async.shared" || enum_text(kind) == "async_shared";
         if shared && space.is_none() {
             return Err(String::from("async_shared fence requires space attribute").into());
@@ -664,7 +668,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for FencePro
 pub struct FenceProxyUni;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for FenceProxyUni {
-    fn check((from, to): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (from, to): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         if from.as_ref().is_some_and(|a| enum_text(a) != "generic") {
             return Err(String::from("uni-directional proxies only support generic for from_proxy attribute").into());
         }
@@ -679,7 +683,7 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for 
 pub struct FenceProxySyncRestrict;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for FenceProxySyncRestrict {
-    fn check((from, to): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (from, to): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         if from.as_ref().is_some_and(|a| enum_text(a) != "generic") {
             return Err(String::from("only generic is support for from_proxy attribute").into());
         }
@@ -694,7 +698,7 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for 
 pub struct SetMaxRegister;
 
 impl Constraint<(&Attribute<'static>,)> for SetMaxRegister {
-    fn check((count,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (count,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         let c = int(count).unwrap_or(0);
         if c % 8 != 0 {
             return Err(String::from("new register size must be multiple of 8").into());
@@ -710,7 +714,7 @@ impl Constraint<(&Attribute<'static>,)> for SetMaxRegister {
 pub struct Tcgen05Cp;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Tcgen05Cp {
-    fn check((shape, mc): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (shape, mc): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let mc = mc.as_ref().map_or_else(|| String::from("none"), enum_text);
         match enum_text(shape).as_str() {
             "shape_64x128b" | "64x128b" if mc != "warpx2_01_23" && mc != "warpx2_02_13" => {
@@ -728,13 +732,13 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Tcgen05C
 /// `nvvm.match.sync`（`MatchSyncOp::verify`）
 pub struct MatchSync;
 
-impl Constraint<(&Attribute<'static>, &Type<'static>)> for MatchSync {
-    fn check((kind, res): (&Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Attribute<'static>, Ty)> for MatchSync {
+    fn check(itn: &Interners, (kind, res): (&Attribute<'static>, Ty)) -> Result<(), crate::VerifyMsg> {
         if enum_text(kind) == "all" {
-            if struct_fields(res).is_none_or(|fs| fs.len() != 2 || !int_w(&fs[0], 32) || !int_w(&fs[1], 1)) {
+            if struct_fields(itn, res).is_none_or(|fs| fs.len() != 2 || !int_w(itn, fs[0], 32) || !int_w(itn, fs[1], 1)) {
                 return Err(String::from("match.sync 'all' returns a two element struct with first element as i32 and second element as i1").into());
             }
-        } else if !int_w(res, 32) {
+        } else if !int_w(itn, res, 32) {
             return Err(String::from("match.sync 'any' returns an i32").into());
         }
         Ok(())
@@ -744,13 +748,13 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for MatchSync {
 /// `nvvm.vote.sync`（`VoteSyncOp::verify`）
 pub struct VoteSync;
 
-impl Constraint<(&Attribute<'static>, &Type<'static>)> for VoteSync {
-    fn check((kind, res): (&Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Attribute<'static>, Ty)> for VoteSync {
+    fn check(itn: &Interners, (kind, res): (&Attribute<'static>, Ty)) -> Result<(), crate::VerifyMsg> {
         if enum_text(kind) == "ballot" {
-            if !int_w(res, 32) {
+            if !int_w(itn, res, 32) {
                 return Err(String::from("vote.sync 'ballot' returns an i32").into());
             }
-        } else if !int_w(res, 1) {
+        } else if !int_w(itn, res, 1) {
             return Err(String::from("vote.sync 'any', 'all' and 'uni' returns an i1").into());
         }
         Ok(())
@@ -758,27 +762,27 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for VoteSync {
 }
 
 /// `!llvm.ptr<N>` 的地址空间（没写为 0）
-fn space(t: &Type<'_>) -> Option<u32> {
+fn space(itn: &Interners, t: Ty) -> Option<u32> {
     (0..=7).find(|n| match n {
-        0 => LLVM_PointerInAddressSpace::<0>::holds(t),
-        1 => LLVM_PointerInAddressSpace::<1>::holds(t),
-        2 => LLVM_PointerInAddressSpace::<2>::holds(t),
-        3 => LLVM_PointerInAddressSpace::<3>::holds(t),
-        4 => LLVM_PointerInAddressSpace::<4>::holds(t),
-        5 => LLVM_PointerInAddressSpace::<5>::holds(t),
-        6 => LLVM_PointerInAddressSpace::<6>::holds(t),
-        _ => LLVM_PointerInAddressSpace::<7>::holds(t),
+        0 => LLVM_PointerInAddressSpace::<0>::holds(itn, t),
+        1 => LLVM_PointerInAddressSpace::<1>::holds(itn, t),
+        2 => LLVM_PointerInAddressSpace::<2>::holds(itn, t),
+        3 => LLVM_PointerInAddressSpace::<3>::holds(itn, t),
+        4 => LLVM_PointerInAddressSpace::<4>::holds(itn, t),
+        5 => LLVM_PointerInAddressSpace::<5>::holds(itn, t),
+        6 => LLVM_PointerInAddressSpace::<6>::holds(itn, t),
+        _ => LLVM_PointerInAddressSpace::<7>::holds(itn, t),
     })
 }
 
 /// `nvvm.prefetch`（`PrefetchOp::verify`）
 pub struct Prefetch;
 
-type PrefetchArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Type<'f>, Option<&'f Type<'f>>, &'f bool, &'f bool, &'f bool);
+type PrefetchArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Ty, Option<Ty>, &'f bool, &'f bool, &'f bool);
 
 impl Constraint<PrefetchArgs<'_>> for Prefetch {
-    fn check((level, evict, addr, pred, tensormap, uniform, in_param): PrefetchArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        let sp = space(addr).unwrap_or(99);
+    fn check(itn: &Interners, (level, evict, addr, pred, tensormap, uniform, in_param): PrefetchArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        let sp = space(itn, addr).unwrap_or(99);
         if *tensormap && level.is_some() {
             return Err(String::from("cannot specify both tensormap and cache level").into());
         }
@@ -830,13 +834,13 @@ impl Constraint<PrefetchArgs<'_>> for Prefetch {
 /// `nvvm.clusterlaunchcontrol.query.cancel`（`ClusterLaunchControlQueryCancelOp::verify`）
 pub struct QueryCancel;
 
-impl Constraint<(&Attribute<'static>, &Type<'static>)> for QueryCancel {
-    fn check((q, res): (&Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Attribute<'static>, Ty)> for QueryCancel {
+    fn check(itn: &Interners, (q, res): (&Attribute<'static>, Ty)) -> Result<(), crate::VerifyMsg> {
         if enum_text(q) == "is_canceled" {
-            if !int_w(res, 1) {
+            if !int_w(itn, res, 1) {
                 return Err(String::from("is_canceled query type returns an i1").into());
             }
-        } else if !int_w(res, 32) {
+        } else if !int_w(itn, res, 32) {
             return Err(String::from("get_first_cta_id_x, get_first_cta_id_y, get_first_cta_id_z query types return an i32").into());
         }
         Ok(())
@@ -846,9 +850,9 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for QueryCancel {
 /// `nvvm.redux.sync`（`ReduxOp::verify`）
 pub struct Redux;
 
-impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for Redux {
-    fn check((kind, abs, nan, res): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let f32_ = is_kind(res, FloatKind::F32);
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, Ty)> for Redux {
+    fn check(itn: &Interners, (kind, abs, nan, res): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, Ty)) -> Result<(), crate::VerifyMsg> {
+        let f32_ = is_kind(itn, res, FloatKind::F32);
         if !f32_ {
             if flag(abs) {
                 return Err(String::from("abs attribute is supported only for f32 type").into());
@@ -860,10 +864,10 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
         let k = enum_text(kind);
         if k == "fmin" || k == "fmax" {
             if !f32_ {
-                return Err(format!("'{k}' reduction kind unsupported with '{res}' type. Only supported type is 'f32'.").into());
+                return Err(format!("'{k}' reduction kind unsupported with '{res}' type. Only supported type is 'f32'.", res = Printer::type_text(itn, res)).into());
             }
-        } else if !int_w(res, 32) {
-            return Err(format!("'{k}' reduction kind unsupported with '{res}' type. Only supported type is 'i32'.").into());
+        } else if !int_w(itn, res, 32) {
+            return Err(format!("'{k}' reduction kind unsupported with '{res}' type. Only supported type is 'i32'.", res = Printer::type_text(itn, res)).into());
         }
         Ok(())
     }
@@ -872,16 +876,16 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
 /// `nvvm.tensormap.replace`（`TensormapReplaceOp::verify`）
 pub struct TensormapReplace;
 
-type TensormapArgs<'f> = (&'f Attribute<'static>, Option<&'f Type<'f>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>);
+type TensormapArgs<'f> = (&'f Attribute<'static>, Option<Ty>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>);
 
 impl Constraint<TensormapArgs<'_>> for TensormapReplace {
-    fn check((field, new_value, ord, new_attr): TensormapArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(itn: &Interners, (field, new_value, ord, new_attr): TensormapArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let f = enum_text(field);
         let ordinal = ["box_dim", "global_dim", "global_stride", "element_stride"].contains(&f.as_str());
         if ord.is_some() && !ordinal {
             return Err(format!("ordinal is not supported for {f} field").into());
         }
-        let val_is = |w: u32| new_value.is_some_and(|v| int_w(v, w));
+        let val_is = |w: u32| new_value.is_some_and(|v| int_w(itn, v, w));
         let bad_val = |ty: &str| Err(format!("new_value must be specified and must be an {ty} for {f} field").into());
         match f.as_str() {
             "global_address" if !val_is(64) => bad_val("i64"),
@@ -909,19 +913,19 @@ impl Constraint<TensormapArgs<'_>> for TensormapReplace {
 /// `nvvm.addf` / `subf`（`verifyAddSubFOp`）
 pub struct AddSubF;
 
-type AddSubArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Type<'static>);
+type AddSubArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Ty);
 
 impl Constraint<AddSubArgs<'_>> for AddSubF {
-    fn check((rnd, sat, ftz, res): AddSubArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(itn: &Interners, (rnd, sat, ftz, res): AddSubArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let (rnd, sat, ftz) = (case(rnd, "none"), case(sat, "none"), flag(ftz));
-        let b = base(res);
-        if is_kind(b, FloatKind::F64) && (sat != "none" || ftz) {
+        let b = base(itn, res);
+        if is_kind(itn, b, FloatKind::F64) && (sat != "none" || ftz) {
             return Err(String::from("FTZ and saturation are not supported for additions/subtractions involving f64 type").into());
         }
-        if is_kind(b, FloatKind::F16) && rnd != "rn" && rnd != "none" {
+        if is_kind(itn, b, FloatKind::F16) && rnd != "rn" && rnd != "none" {
             return Err(String::from("only RN rounding mode is supported for f16 and vector<2xf16> additions/subtractions").into());
         }
-        if is_kind(b, FloatKind::BF16) {
+        if is_kind(itn, b, FloatKind::BF16) {
             if rnd != "rn" && rnd != "none" {
                 return Err(String::from("only RN rounding mode is supported for bf16 and vector<2xbf16> additions/subtractions").into());
             }
@@ -929,7 +933,7 @@ impl Constraint<AddSubArgs<'_>> for AddSubF {
                 return Err(String::from("FTZ and saturation are not supported for bf16 and vector<2xbf16> additions/subtractions").into());
             }
         }
-        if is_kind(b, FloatKind::F16) && ftz && sat == "none" {
+        if is_kind(itn, b, FloatKind::F16) && ftz && sat == "none" {
             return Err(String::from("FTZ with no saturation is not supported for f16 and vector<2xf16> additions/subtractions").into());
         }
         Ok(())
@@ -939,13 +943,13 @@ impl Constraint<AddSubArgs<'_>> for AddSubF {
 /// `nvvm.fma`（`FmaOp::verify`）
 pub struct Fma;
 
-type FmaArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Type<'static>);
+type FmaArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Ty);
 
 impl Constraint<FmaArgs<'_>> for Fma {
-    fn check((rnd, sat, ftz, relu, oob, res): FmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(itn: &Interners, (rnd, sat, ftz, relu, oob, res): FmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let (rnd, sat, ftz, relu, oob) = (case_of(rnd), case(sat, "none"), flag(ftz), flag(relu), flag(oob));
-        let b = base(res);
-        let half = is_kind(b, FloatKind::F16) || is_kind(b, FloatKind::BF16);
+        let b = base(itn, res);
+        let half = is_kind(itn, b, FloatKind::F16) || is_kind(itn, b, FloatKind::BF16);
         if rnd == "none" {
             return Err(String::from("rounding mode must be specified").into());
         }
@@ -958,13 +962,13 @@ impl Constraint<FmaArgs<'_>> for Fma {
         if !half && (relu || oob) {
             return Err(String::from("relu and oob are only supported for f16 and bf16").into());
         }
-        if is_kind(b, FloatKind::F64) && (sat != "none" || ftz) {
+        if is_kind(itn, b, FloatKind::F64) && (sat != "none" || ftz) {
             return Err(String::from("FTZ and saturation are not supported for f64 type").into());
         }
-        if is_kind(b, FloatKind::F16) && rnd != "rn" {
+        if is_kind(itn, b, FloatKind::F16) && rnd != "rn" {
             return Err(String::from("only RN rounding mode is supported for f16 and vector<2xf16>").into());
         }
-        if is_kind(b, FloatKind::BF16) {
+        if is_kind(itn, b, FloatKind::BF16) {
             if rnd != "rn" {
                 return Err(String::from("only RN rounding mode is supported for bf16 and vector<2xbf16>").into());
             }
@@ -979,12 +983,12 @@ impl Constraint<FmaArgs<'_>> for Fma {
 /// `nvvm.sqrt`（`SqrtOp::verify`）
 pub struct Sqrt;
 
-impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Type<'static>)> for Sqrt {
-    fn check((rnd, ftz, res): (&Attribute<'static>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, Ty)> for Sqrt {
+    fn check(itn: &Interners, (rnd, ftz, res): (&Attribute<'static>, &Option<Attribute<'static>>, Ty)) -> Result<(), crate::VerifyMsg> {
         if case_of(rnd) == "none" {
             return Err(String::from("rounding mode cannot be None").into());
         }
-        if is_kind(res, FloatKind::F64) && flag(ftz) {
+        if is_kind(itn, res, FloatKind::F64) && flag(ftz) {
             return Err(String::from("FTZ is not supported for f64").into());
         }
         Ok(())
@@ -994,11 +998,11 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Type<'static
 /// `nvvm.divf`（`DivFOp::verify`）
 pub struct DivF;
 
-type DivArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Type<'static>);
+type DivArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, Ty);
 
 impl Constraint<DivArgs<'_>> for DivF {
-    fn check((rnd, ftz, approx, full, res): DivArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        let (approx, full, f64_, ftz, rnd) = (flag(approx), flag(full), is_kind(res, FloatKind::F64), flag(ftz), case(rnd, "none"));
+    fn check(itn: &Interners, (rnd, ftz, approx, full, res): DivArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        let (approx, full, f64_, ftz, rnd) = (flag(approx), flag(full), is_kind(itn, res, FloatKind::F64), flag(ftz), case(rnd, "none"));
         if approx && full {
             return Err(String::from("'approx' and 'full' are mutually exclusive").into());
         }
@@ -1022,9 +1026,9 @@ impl Constraint<DivArgs<'_>> for DivF {
 }
 
 /// vector 的元素个数（标量为 1）
-fn vec_len(t: &Type<'_>) -> i64 {
-    match t.shaped() {
-        Some(s) => s.shape.as_ref().map_or(1, |d| d.iter().map(i64::from).product()),
+fn vec_len(itn: &Interners, t: Ty) -> i64 {
+    match Shaped::of(t, itn) {
+        Some(s) => s.shape.map_or(1, |d| d.iter().map(i64::from).product()),
         None => 1,
     }
 }
@@ -1041,8 +1045,8 @@ fn ldst_len_ok(shape: &str, n: i64) -> bool {
 /// `nvvm.tcgen05.ld`（`Tcgen05LdOp::verify`：报最后一条）
 pub struct Tcgen05Ld;
 
-impl Constraint<(&Attribute<'static>, Option<&Type<'_>>, &Type<'static>)> for Tcgen05Ld {
-    fn check((shape, offset, res): (&Attribute<'static>, Option<&Type<'_>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Attribute<'static>, Option<Ty>, Ty)> for Tcgen05Ld {
+    fn check(itn: &Interners, (shape, offset, res): (&Attribute<'static>, Option<Ty>, Ty)) -> Result<(), crate::VerifyMsg> {
         let shape = enum_text(shape);
         let mut out = Ok(());
         if shape == "shape_16x32bx2" && offset.is_none() {
@@ -1051,7 +1055,7 @@ impl Constraint<(&Attribute<'static>, Option<&Type<'_>>, &Type<'static>)> for Tc
         if shape != "shape_16x32bx2" && offset.is_some() {
             out = Err(VerifyMsg::plain(String::from("offset argument is only supported for shape 16x32bx2")));
         }
-        let n = vec_len(res);
+        let n = vec_len(itn, res);
         if !ldst_len_ok(&shape, n) {
             out = Err(VerifyMsg::plain(format!("invalid result type length {n} for shape {shape} in tcgen05.ld Op")));
         }
@@ -1062,14 +1066,14 @@ impl Constraint<(&Attribute<'static>, Option<&Type<'_>>, &Type<'static>)> for Tc
 /// `nvvm.tcgen05.st`（`Tcgen05StOp::verify`）
 pub struct Tcgen05St;
 
-impl Constraint<(&Attribute<'static>, &Type<'_>, Option<&Type<'_>>)> for Tcgen05St {
-    fn check((shape, val, offset): (&Attribute<'static>, &Type<'_>, Option<&Type<'_>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Attribute<'static>, Ty, Option<Ty>)> for Tcgen05St {
+    fn check(itn: &Interners, (shape, val, offset): (&Attribute<'static>, Ty, Option<Ty>)) -> Result<(), crate::VerifyMsg> {
         let shape = enum_text(shape);
         let mut out = Ok(());
         if shape == "shape_16x32bx2" && offset.is_none() {
             out = Err(VerifyMsg::plain(String::from("shape 16x32bx2 requires offset argument")));
         }
-        let n = vec_len(val);
+        let n = vec_len(itn, val);
         if !ldst_len_ok(&shape, n) {
             out = Err(VerifyMsg::plain(format!("invalid input length {n} for shape {shape} in tcgen05.st Op")));
         }
@@ -1080,18 +1084,18 @@ impl Constraint<(&Attribute<'static>, &Type<'_>, Option<&Type<'_>>)> for Tcgen05
 /// `tcgen05.mma` / `mma.sp`（`verifyTcgen05MMAOp`）
 pub struct Tcgen05Mma;
 
-type Tcgen05MmaArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f bool, &'f Type<'f>, Option<&'f Type<'f>>);
+type Tcgen05MmaArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f bool, Ty, Option<Ty>);
 
 impl Constraint<Tcgen05MmaArgs<'_>> for Tcgen05Mma {
-    fn check((group, collector, a_shift, a, lane): Tcgen05MmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(itn: &Interners, (group, collector, a_shift, a, lane): Tcgen05MmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let group = enum_text(group);
         if let Some(l) = lane {
-            let n = vec_len(l);
+            let n = vec_len(itn, l);
             if (group == "cta_1" && n != 4) || (group == "cta_2" && n != 8) {
                 return Err(VerifyMsg::plain(format!("Disable Output Lane of length {n} is incompatible with CtaGroupAttr")));
             }
         }
-        let a_tensor = crate::LLVM_AnyPointer::holds(a);
+        let a_tensor = crate::LLVM_AnyPointer::holds(itn, a);
         if *a_shift && !a_tensor {
             return Err(VerifyMsg::plain(String::from("A-shift can be applied only when matrix A is in tensor memory")));
         }
@@ -1107,7 +1111,7 @@ impl Constraint<Tcgen05MmaArgs<'_>> for Tcgen05Mma {
 pub struct Tcgen05MmaBlockScale;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Tcgen05MmaBlockScale {
-    fn check((kind, block): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (kind, block): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let kind = enum_text(kind);
         let block = block.as_ref().map_or_else(|| String::from("default"), enum_text);
         if block == "default" && kind == "mxf4nvf4" {
@@ -1123,18 +1127,18 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Tcgen05M
 /// `nvvm.tcgen05.ld.red`（`Tcgen05LdRedOp::verify`）
 pub struct Tcgen05LdRed;
 
-type LdRedArgs<'f> = (&'f Attribute<'static>, &'f bool, &'f bool, &'f Type<'static>, &'f Type<'static>);
+type LdRedArgs<'f> = (&'f Attribute<'static>, &'f bool, &'f bool, Ty, Ty);
 
 impl Constraint<LdRedArgs<'_>> for Tcgen05LdRed {
-    fn check((op, abs, nan, data, red): LdRedArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        if base(data) != red {
+    fn check(itn: &Interners, (op, abs, nan, data, red): LdRedArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        if base(itn, data) != red {
             return Err(VerifyMsg::plain(String::from("type of reduction value and element type of vector data should match")));
         }
         let op = enum_text(op);
         if op != "min" && op != "max" {
             return Err(VerifyMsg::plain(String::from("only min and max reduction kinds are supported")));
         }
-        if matches!(red, Type::Integer { .. }) && (*abs || *nan) {
+        if matches!(itn.ty_data(red), TypeData::Integer { .. }) && (*abs || *nan) {
             return Err(VerifyMsg::plain(String::from("abs or nan is only applicable for f32 type")));
         }
         Ok(())
@@ -1149,13 +1153,13 @@ fn shape_dim(a: &Attribute<'_>, key: &str) -> i64 {
 /// `nvvm.wgmma.mma_async`（`WgmmaMmaAsyncOp::verify`）
 pub struct WgmmaMmaAsync;
 
-type WgmmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Type<'static>);
+type WgmmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Option<Attribute<'static>>, Ty);
 
 impl Constraint<WgmmaArgs<'_>> for WgmmaMmaAsync {
-    fn check((shape, ta, tb, td, sa, sb, la, lb, satfinite, results): WgmmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        let Some(fields) = struct_fields(results) else { return Err(String::from("expected results to be struct").into()) };
-        if let Some(t) = fields.iter().find(|t| **t != fields[0]) {
-            return Err(format!("all elements in struct must be same type but there is '{t}'").into());
+    fn check(itn: &Interners, (shape, ta, tb, td, sa, sb, la, lb, satfinite, results): WgmmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        let Some(fields) = struct_fields(itn, results) else { return Err(String::from("expected results to be struct").into()) };
+        if let Some(t) = fields.iter().copied().find(|t| *t != fields[0]) {
+            return Err(format!("all elements in struct must be same type but there is '{t}'", t = Printer::type_text(itn, t)).into());
         }
         let (ta, tb, td) = (enum_text(ta), enum_text(tb), enum_text(td));
         if !["f32", "f16", "s32"].contains(&td.as_str()) {
@@ -1218,9 +1222,9 @@ impl Constraint<WgmmaArgs<'_>> for WgmmaMmaAsync {
 /// `nvvm.mapa`：(a, res) 的地址空间是 (shared, shared_cluster) 或 (generic, generic)（ODS `InputAddressIsCombinationOf`）
 pub struct Mapa;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for Mapa {
-    fn check((a, res): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let (sa, sr) = (space(a), space(res));
+impl Constraint<(Ty, Ty)> for Mapa {
+    fn check(itn: &Interners, (a, res): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        let (sa, sr) = (space(itn, a), space(itn, res));
         if !matches!((sa, sr), (Some(3), Some(7)) | (Some(0), Some(0))) {
             return Err(String::from("failed to verify that Valid address-space check(or mapping) for mapa Op").into());
         }
@@ -1231,31 +1235,31 @@ impl Constraint<(&Type<'_>, &Type<'static>)> for Mapa {
 // mma.sync / mma.sp.sync / mma(.sp).block_scale / wmma.*（上游 `MmaOp::verify` 等）。wmma 支持的组合见 `mma_tables.rs`（脚本生成）。
 
 /// 按文字建类型（`vector<2xf16>`、`!llvm.struct<(f32, f32)>`）
-fn ty(s: &str) -> Type<'static> {
-    crate::Cursor::fixed_type(s)
+fn ty(itn: &Interners, s: &str) -> Ty {
+    crate::Cursor::fixed_type(itn, s)
 }
 
 /// n 个 `elem` 的字面 struct
-fn struct_of(n: usize, elem: &str) -> Type<'static> {
-    ty(&format!("!llvm.struct<({})>", alloc::vec![elem; n].join(", ")))
+fn struct_of(itn: &Interners, n: usize, elem: &str) -> Ty {
+    ty(itn, &format!("!llvm.struct<({})>", alloc::vec![elem; n].join(", ")))
 }
 
 /// 上游 `MmaOp::inferOperandMMAType`
-fn infer_mma_type(t: &Type<'_>, accumulator: bool) -> Option<&'static str> {
-    if is_kind(t, FloatKind::F64) {
+fn infer_mma_type(itn: &Interners, t: Ty, accumulator: bool) -> Option<&'static str> {
+    if is_kind(itn, t, FloatKind::F64) {
         return Some("f64");
     }
-    if is_kind(t, FloatKind::F16) || *t == ty("vector<2xf16>") {
+    if is_kind(itn, t, FloatKind::F16) || t == ty(itn, "vector<2xf16>") {
         return Some("f16");
     }
-    if is_kind(t, FloatKind::F32) {
+    if is_kind(itn, t, FloatKind::F32) {
         return Some(if accumulator { "f32" } else { "tf32" });
     }
-    if matches!(t, Type::Integer { .. }) {
+    if matches!(itn.ty_data(t), TypeData::Integer { .. }) {
         return accumulator.then_some("s32");
     }
-    let fs = struct_fields(t)?;
-    infer_mma_type(fs.first()?, accumulator)
+    let fs = struct_fields(itn, t)?;
+    infer_mma_type(itn, *fs.first()?, accumulator)
 }
 
 fn is_int4(t: &str) -> bool {
@@ -1271,33 +1275,34 @@ fn is_int_ptx(t: &str) -> bool {
 }
 
 /// 乘数的 PTX 类型：写了属性取属性，否则同上游读入时由第一个操作数推断
-fn ptx_type(attr: &Option<Attribute<'static>>, operands: &[&Type<'_>]) -> String {
+fn ptx_type(itn: &Interners, attr: &Option<Attribute<'static>>, operands: &[Ty]) -> String {
     if let Some(a) = attr {
         return enum_text(a);
     }
-    operands.first().and_then(|v| infer_mma_type(*v, true)).map_or_else(String::new, String::from)
+    operands.first().and_then(|v| infer_mma_type(itn, *v, true)).map_or_else(String::new, String::from)
 }
 
 /// 允许的一组操作数类型：n 个某类型
-type Frag = (usize, Type<'static>);
+type Frag = (usize, Ty);
 
 /// `MmaOp::verify` / `MmaSpOp::verify` 共同的形状与类型检查；`sparse` 时按 mma.sp 的表
 fn mma_common(
+    itn: &Interners,
     sparse: bool,
     shape: &Attribute<'_>,
     a_type: &str,
-    operands: [&[&Type<'_>]; 3],
-    res: &Type<'_>,
+    operands: [&[Ty]; 3],
+    res: Ty,
 ) -> Result<(), crate::VerifyMsg> {
-    let (i32_, f16x2, f32_, f64_) = (|| Type::int(32), || ty("vector<2xf16>"), || Type::Float(FloatKind::F32), || Type::Float(FloatKind::F64));
-    let f16x2x2 = || ty("!llvm.struct<(vector<2xf16>, vector<2xf16>)>");
-    let f16x2x4 = || ty("!llvm.struct<(vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>)>");
-    let f32x4 = || struct_of(4, "f32");
+    let (i32_, f16x2, f32_, f64_) = (|| Ty::I32, || ty(itn, "vector<2xf16>"), || Ty::F32, || Ty::F64);
+    let f16x2x2 = || ty(itn, "!llvm.struct<(vector<2xf16>, vector<2xf16>)>");
+    let f16x2x4 = || ty(itn, "!llvm.struct<(vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>)>");
+    let f32x4 = || struct_of(itn, 4, "f32");
     let shape3 = [shape_dim(shape, "m"), shape_dim(shape, "n"), shape_dim(shape, "k")];
-    let (mut allowed, mut ea, mut eb, mut ec, mut er): (Vec<[i64; 3]>, Vec<Frag>, Vec<Frag>, Vec<Frag>, Vec<Type<'static>>) = Default::default();
+    let (mut allowed, mut ea, mut eb, mut ec, mut er): (Vec<[i64; 3]>, Vec<Frag>, Vec<Frag>, Vec<Frag>, Vec<Ty>) = Default::default();
     if shape3[0] == 16 {
         let fp8 = ["e4m3", "e5m2", "e3m2", "e2m3", "e2m1"];
-        let (k_factor, mut frag_ty): (i64, Option<Type<'static>>) = match a_type {
+        let (k_factor, mut frag_ty): (i64, Option<Ty>) = match a_type {
             "tf32" => {
                 er.push(f32x4());
                 if sparse {
@@ -1342,7 +1347,7 @@ fn mma_common(
             t => return Err(VerifyMsg::plain(format!("invalid shape or multiplicand type: {t}"))),
         };
         if is_int_ptx(a_type) {
-            er.push(struct_of(4, "i32"));
+            er.push(struct_of(itn, 4, "i32"));
             ec.push((4, i32_()));
             frag_ty = Some(i32_());
         } else {
@@ -1356,8 +1361,8 @@ fn mma_common(
         if !sparse {
             allowed.extend([[16, 8, k_factor], [16, 8, k_factor * 2]]);
         }
-        let result_ptx = infer_mma_type(res, true);
-        let accum_ptx = operands[2].first().and_then(|v| infer_mma_type(*v, true));
+        let result_ptx = infer_mma_type(itn, res, true);
+        let accum_ptx = operands[2].first().and_then(|v| infer_mma_type(itn, *v, true));
         if result_ptx != accum_ptx {
             return Err(String::from("ctype does not match dtype").into());
         }
@@ -1366,7 +1371,7 @@ fn mma_common(
         if a_type == "f16" {
             ea.push((2, f16x2()));
             eb.push((2, f16x2()));
-            er.extend([f16x2x4(), struct_of(8, "f32")]);
+            er.extend([f16x2x4(), struct_of(itn, 8, "f32")]);
             ec.extend([(4, f16x2()), (8, f32_())]);
             allowed.push([8, 8, 4]);
         }
@@ -1374,14 +1379,14 @@ fn mma_common(
             ea.push((1, f64_()));
             eb.push((1, f64_()));
             ec.push((2, f64_()));
-            er.push(struct_of(2, "f64"));
+            er.push(struct_of(itn, 2, "f64"));
             allowed.push([8, 8, 4]);
         }
         if is_int_ptx(a_type) {
             ea.push((1, i32_()));
             eb.push((1, i32_()));
             ec.push((2, i32_()));
-            er.push(struct_of(2, "i32"));
+            er.push(struct_of(itn, 2, "i32"));
             if is_int4(a_type) {
                 allowed.push([8, 8, 32]);
             }
@@ -1397,16 +1402,16 @@ fn mma_common(
         return Err(format!("unimplemented variant for MMA shape <{}, {}, {}>", shape3[0], shape3[1], shape3[2]).into());
     }
     for ((name, want), vals) in ["A", "B", "C"].iter().zip([&ea, &eb, &ec]).zip(operands) {
-        let got: Vec<&Type<'_>> = vals.iter().map(|v| *v).collect();
-        if !want.iter().any(|(n, t)| got.len() == *n && got.iter().all(|g| *g == t)) {
-            let exp: String = want.iter().map(|(n, t)| format!("{n}x{t} ")).collect();
-            let got: Vec<String> = got.iter().map(|t| format!("{t}")).collect();
+        let got: Vec<Ty> = vals.iter().map(|v| *v).collect();
+        if !want.iter().any(|&(n, t)| got.len() == n && got.iter().all(|g| *g == t)) {
+            let exp: String = want.iter().map(|&(n, t)| format!("{n}x{t} ", t = Printer::type_text(itn, t))).collect();
+            let got: Vec<String> = got.iter().map(|&t| Printer::type_text(itn, t)).collect();
             return Err(format!("Could not match types for the {name} operands; expected one of {exp}but got {}", got.join(", ")).into());
         }
     }
-    if !er.iter().any(|t| t == res) {
-        let exp: Vec<String> = er.iter().map(|t| format!("{t}")).collect();
-        return Err(format!("Could not match allowed types for the result; expected one of {} but got {res}", exp.join(", ")).into());
+    if !er.contains(&res) {
+        let exp: Vec<String> = er.iter().map(|&t| Printer::type_text(itn, t)).collect();
+        return Err(format!("Could not match allowed types for the result; expected one of {} but got {res}", exp.join(", "), res = Printer::type_text(itn, res)).into());
     }
     Ok(())
 }
@@ -1414,12 +1419,12 @@ fn mma_common(
 /// `nvvm.mma.sync`（`MmaOp::verify`）
 pub struct MmaSync;
 
-type MmaArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f [&'f Type<'f>], &'f [&'f Type<'f>], &'f [&'f Type<'f>], &'f Type<'static>);
+type MmaArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f [Ty], &'f [Ty], &'f [Ty], Ty);
 
 impl Constraint<MmaArgs<'_>> for MmaSync {
-    fn check((shape, b1, ovf, la, lb, ta, tb, a, b, c, res): MmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        let a_type = ptx_type(ta, a);
-        mma_common(false, shape, &a_type, [a, b, c], res)?;
+    fn check(itn: &Interners, (shape, b1, ovf, la, lb, ta, tb, a, b, c, res): MmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        let a_type = ptx_type(itn, ta, a);
+        mma_common(itn, false, shape, &a_type, [a, b, c], res)?;
         if a_type == "b1" && b1.is_none() {
             return Err(String::from("op requires b1Op attribute").into());
         }
@@ -1429,7 +1434,7 @@ impl Constraint<MmaArgs<'_>> for MmaSync {
         let (m, n, k) = (shape_dim(shape, "m"), shape_dim(shape, "n"), shape_dim(shape, "k"));
         let m8n8k4_f16 = m == 8 && n == 8 && k == 4 && a_type == "f16";
         if !m8n8k4_f16 && (enum_text(la) != "row" || enum_text(lb) != "col") {
-            let b_type = ptx_type(tb, b);
+            let b_type = ptx_type(itn, tb, b);
             return Err(format!(
                 "requires layoutA = #nvvm.mma_layout<row> and layoutB = #nvvm.mma_layout<col> for shape <{m}, {n}, {k}> with element types {a_type} and {b_type}. Only m8n8k4 with f16 supports other layouts."
             ).into());
@@ -1441,19 +1446,19 @@ impl Constraint<MmaArgs<'_>> for MmaSync {
 /// `nvvm.mma.sp.sync`（`MmaSpOp::verify`）
 pub struct MmaSpSync;
 
-type MmaSpArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f [&'f Type<'f>], &'f [&'f Type<'f>], &'f [&'f Type<'f>], &'f Type<'f>, &'f Type<'f>, &'f Type<'static>);
+type MmaSpArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f [Ty], &'f [Ty], &'f [Ty], Ty, Ty, Ty);
 
 impl Constraint<MmaSpArgs<'_>> for MmaSpSync {
-    fn check((shape, ovf, ta, a, b, c, meta, sel, res): MmaSpArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        let a_type = ptx_type(ta, a);
-        mma_common(true, shape, &a_type, [a, b, c], res)?;
+    fn check(itn: &Interners, (shape, ovf, ta, a, b, c, meta, sel, res): MmaSpArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        let a_type = ptx_type(itn, ta, a);
+        mma_common(itn, true, shape, &a_type, [a, b, c], res)?;
         if (is_int4(&a_type) || is_int8(&a_type)) && ovf.is_none() {
             return Err(String::from("op requires intOverflowBehavior attribute").into());
         }
-        if !int_w(meta, 32) {
+        if !int_w(itn, meta, 32) {
             return Err(String::from("sparse metadata must be i32 type").into());
         }
-        if !int_w(sel, 32) {
+        if !int_w(itn, sel, 32) {
             return Err(String::from("sparsity selector must be i32 type").into());
         }
         Ok(())
@@ -1498,7 +1503,7 @@ fn block_scale_f8f6f4(geom: &str, kind: &str, vec: &str, fmt: &str) -> Result<()
 }
 
 impl Constraint<BlockScaleArgs<'_>> for MmaBlockScale {
-    fn check((shape, ta, tb, vec, fmt, kind): BlockScaleArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (shape, ta, tb, vec, fmt, kind): BlockScaleArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let (ta, tb) = (ta.as_ref().map(enum_text).unwrap_or_default(), tb.as_ref().map(enum_text).unwrap_or_default());
         let (vec, fmt, kind) = (enum_text(vec), enum_text(fmt), enum_text(kind));
         match (shape_dim(shape, "m"), shape_dim(shape, "n"), shape_dim(shape, "k")) {
@@ -1515,7 +1520,7 @@ pub struct MmaSpBlockScale;
 type SpBlockScaleArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f bool);
 
 impl Constraint<SpBlockScaleArgs<'_>> for MmaSpBlockScale {
-    fn check((shape, ta, tb, vec, fmt, kind, ordered): SpBlockScaleArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Interners, (shape, ta, tb, vec, fmt, kind, ordered): SpBlockScaleArgs<'_>) -> Result<(), crate::VerifyMsg> {
         if !*ordered {
             return Err(String::from("'orderedMetadata' attribute is mandatory").into());
         }
@@ -1530,7 +1535,7 @@ impl Constraint<SpBlockScaleArgs<'_>> for MmaSpBlockScale {
 }
 
 /// 上游 `inferMMATypeFromMNK`：片段的元素类型与个数
-fn mma_frag_type(eltype: &str, frag: &str, m: i64, n: i64, k: i64) -> Option<(Type<'static>, usize)> {
+fn mma_frag_type(itn: &Interners, eltype: &str, frag: &str, m: i64, n: i64, k: i64) -> Option<(Ty, usize)> {
     let (rows, cols) = match frag {
         "a" => (m, k),
         "b" => (k, n),
@@ -1538,24 +1543,24 @@ fn mma_frag_type(eltype: &str, frag: &str, m: i64, n: i64, k: i64) -> Option<(Ty
     };
     let ab = frag == "a" || frag == "b";
     let (elem, count) = match eltype {
-        "f16" => (ty("vector<2xf16>"), if ab { 8 } else { 4 }),
-        "f32" => (Type::Float(FloatKind::F32), 8),
-        "f64" => (Type::Float(FloatKind::F64), if ab { 1 } else { 2 }),
-        "tf32" => (Type::int(32), 4),
+        "f16" => (ty(itn, "vector<2xf16>"), if ab { 8 } else { 4 }),
+        "f32" => (Ty::F32, 8),
+        "f64" => (Ty::F64, if ab { 1 } else { 2 }),
+        "tf32" => (Ty::I32, 4),
         "s8" | "u8" => {
             let par = match frag {
                 "a" => rows,
                 "b" => cols,
                 _ => 0,
             };
-            (Type::int(32), match par {
+            (Ty::I32, match par {
                 16 => 2,
                 8 => 1,
                 32 => 4,
                 _ => 0,
             })
         }
-        "s32" => (Type::int(32), 8),
+        "s32" => (Ty::I32, 8),
         _ => return None,
     };
     (count != 0).then_some((elem, count))
@@ -1568,26 +1573,26 @@ fn attr_i64(a: &Attribute<'_>) -> i64 {
 /// `nvvm.wmma.load`（`WMMALoadOp::verify`）
 pub struct WmmaLoad;
 
-type WmmaLoadArgs<'f> = (&'f Type<'f>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Type<'static>);
+type WmmaLoadArgs<'f> = (Ty, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, Ty);
 
 impl Constraint<WmmaLoadArgs<'_>> for WmmaLoad {
-    fn check((ptr, m, n, k, eltype, frag, res): WmmaLoadArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        if !matches!(space(ptr), Some(0 | 1 | 3)) {
+    fn check(itn: &Interners, (ptr, m, n, k, eltype, frag, res): WmmaLoadArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        if !matches!(space(itn, ptr), Some(0 | 1 | 3)) {
             return Err(String::from("expected source pointer in memory space 0, 1, 3").into());
         }
         let (m, n, k, eltype, frag) = (attr_i64(m), attr_i64(n), attr_i64(k), enum_text(eltype), enum_text(frag));
         if !super::mma_tables::WMMA_LOAD.iter().any(|r| *r == (m, n, k, frag.as_str(), eltype.as_str())) {
             return Err(String::from("invalid attribute combination").into());
         }
-        let Some((elem, count)) = mma_frag_type(&eltype, &frag, m, n, k) else { return Err(String::from("invalid attribute combination").into()) };
-        if is_kind(&elem, FloatKind::F64) && count == 1 {
-            if !is_kind(res, FloatKind::F64) {
+        let Some((elem, count)) = mma_frag_type(itn, &eltype, &frag, m, n, k) else { return Err(String::from("invalid attribute combination").into()) };
+        if is_kind(itn, elem, FloatKind::F64) && count == 1 {
+            if !is_kind(itn, res, FloatKind::F64) {
                 return Err(String::from("expected destination type to be f64").into());
             }
             return Ok(());
         }
-        if *res != struct_of(count, &format!("{elem}")) {
-            return Err(format!("expected destination type is a structure of {count} elements of type '{elem}'").into());
+        if res != struct_of(itn, count, &Printer::type_text(itn, elem)) {
+            return Err(format!("expected destination type is a structure of {count} elements of type '{elem}'", elem = Printer::type_text(itn, elem)).into());
         }
         Ok(())
     }
@@ -1596,23 +1601,23 @@ impl Constraint<WmmaLoadArgs<'_>> for WmmaLoad {
 /// `nvvm.wmma.store`（`WMMAStoreOp::verify`）
 pub struct WmmaStore;
 
-type WmmaStoreArgs<'f> = (&'f Type<'f>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f [&'f Type<'f>]);
+type WmmaStoreArgs<'f> = (Ty, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f [Ty]);
 
 impl Constraint<WmmaStoreArgs<'_>> for WmmaStore {
-    fn check((ptr, m, n, k, eltype, args): WmmaStoreArgs<'_>) -> Result<(), crate::VerifyMsg> {
-        if !matches!(space(ptr), Some(0 | 1 | 3)) {
+    fn check(itn: &Interners, (ptr, m, n, k, eltype, args): WmmaStoreArgs<'_>) -> Result<(), crate::VerifyMsg> {
+        if !matches!(space(itn, ptr), Some(0 | 1 | 3)) {
             return Err(String::from("expected operands to be a source pointer in memory space 0, 1, 3").into());
         }
         let (m, n, k, eltype) = (attr_i64(m), attr_i64(n), attr_i64(k), enum_text(eltype));
         if !super::mma_tables::WMMA_STORE.iter().any(|r| *r == (m, n, k, "d", eltype.as_str())) {
             return Err(String::from("invalid attribute combination").into());
         }
-        let Some((elem, count)) = mma_frag_type(&eltype, "c", m, n, k) else { return Err(String::from("invalid attribute combination").into()) };
+        let Some((elem, count)) = mma_frag_type(itn, &eltype, "c", m, n, k) else { return Err(String::from("invalid attribute combination").into()) };
         if args.len() != count {
             return Err(format!("expected {count} data operands").into());
         }
-        if args.iter().any(|v| **v != elem) {
-            return Err(format!("expected data operands of type '{elem}'").into());
+        if args.iter().any(|v| *v != elem) {
+            return Err(format!("expected data operands of type '{elem}'", elem = Printer::type_text(itn, elem)).into());
         }
         Ok(())
     }
@@ -1621,25 +1626,25 @@ impl Constraint<WmmaStoreArgs<'_>> for WmmaStore {
 /// `nvvm.wmma.mma`（`WMMAMmaOp::verify`）
 pub struct WmmaMma;
 
-type WmmaMmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f [&'f Type<'f>], &'f Type<'static>);
+type WmmaMmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f [Ty], Ty);
 
 impl Constraint<WmmaMmaArgs<'_>> for WmmaMma {
-    fn check((m, n, k, ea, eb, args, res): WmmaMmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
+    fn check(itn: &Interners, (m, n, k, ea, eb, args, res): WmmaMmaArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let (m, n, k, ea, eb) = (attr_i64(m), attr_i64(n), attr_i64(k), enum_text(ea), enum_text(eb));
         if !super::mma_tables::WMMA_MMA.iter().any(|r| *r == (m, n, k, ea.as_str(), eb.as_str())) {
             return Err(String::from("invalid attribute combination").into());
         }
-        let frags = [mma_frag_type(&ea, "a", m, n, k), mma_frag_type(&ea, "b", m, n, k), mma_frag_type(&eb, "c", m, n, k)];
+        let frags = [mma_frag_type(itn, &ea, "a", m, n, k), mma_frag_type(itn, &ea, "b", m, n, k), mma_frag_type(itn, &eb, "c", m, n, k)];
         let [Some(fa), Some(fb), Some(fc)] = frags else { return Err(String::from("invalid attribute combination").into()) };
-        let want: Vec<&Type<'static>> = [&fa, &fb, &fc].iter().flat_map(|(t, n)| core::iter::repeat_n(t, *n)).collect();
+        let want: Vec<Ty> = [&fa, &fb, &fc].iter().flat_map(|(t, n)| core::iter::repeat_n(*t, *n)).collect();
         if args.len() != want.len() {
             return Err(format!("expected {} arguments", want.len()).into());
         }
         if let Some(i) = args.iter().zip(&want).position(|(v, t)| *v != *t) {
-            return Err(format!("expected argument {i} to be of type '{}'", want[i]).into());
+            return Err(format!("expected argument {i} to be of type '{}'", Printer::type_text(itn, want[i])).into());
         }
-        if *res != struct_of(fc.1, &format!("{}", fc.0)) {
-            return Err(format!("expected destination type is a structure of {} elements of type '{}'", fc.1, fc.0).into());
+        if res != struct_of(itn, fc.1, &Printer::type_text(itn, fc.0)) {
+            return Err(format!("expected destination type is a structure of {} elements of type '{}'", fc.1, Printer::type_text(itn, fc.0)).into());
         }
         Ok(())
     }
@@ -1652,8 +1657,8 @@ impl Constraint<WmmaMmaArgs<'_>> for WmmaMma {
 pub struct LLVMStructType;
 
 impl TypeConstraint for LLVMStructType {
-    fn holds(ty: &Type<'_>) -> bool {
-        ty.extended().is_some_and(|e| &*e.name == "llvm.struct")
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        dialect_type(itn, ty) == Some("llvm.struct")
     }
 
     fn summary() -> String {
@@ -1662,8 +1667,8 @@ impl TypeConstraint for LLVMStructType {
 }
 
 /// 一维 vector，元素满足 `elem`，元素个数在 `lens` 里
-fn vec_of(ty: &Type<'_>, elem: impl Fn(&Type<'_>) -> bool, lens: &[i64]) -> bool {
-    ty.shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| !d.is_empty()) && elem(&s.elem)) && lens.contains(&vec_len(ty))
+fn vec_of(itn: &Interners, ty: Ty, elem: impl Fn(Ty) -> bool, lens: &[i64]) -> bool {
+    Shaped::of(ty, itn).is_some_and(|s| s.kind == mlircontext::ShapedKind::Vector && s.shape.is_some_and(|d| !d.is_empty()) && elem(s.elem)) && lens.contains(&vec_len(itn, ty))
 }
 
 /// tcgen05.ld 的结果 / st 的值：`VectorOfLengthAndType<[1, 2, 4, .., 128], [I32]>`
@@ -1671,8 +1676,8 @@ fn vec_of(ty: &Type<'_>, elem: impl Fn(&Type<'_>) -> bool, lens: &[i64]) -> bool
 pub struct Tcgen05LdStVector;
 
 impl TypeConstraint for Tcgen05LdStVector {
-    fn holds(ty: &Type<'_>) -> bool {
-        vec_of(ty, |e| int_w(e, 32), &[1, 2, 4, 8, 16, 32, 64, 128])
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        vec_of(itn, ty, |e| int_w(itn, e, 32), &[1, 2, 4, 8, 16, 32, 64, 128])
     }
 
     fn summary() -> String {
@@ -1685,8 +1690,8 @@ impl TypeConstraint for Tcgen05LdStVector {
 pub struct Tcgen05LdRedVector;
 
 impl TypeConstraint for Tcgen05LdRedVector {
-    fn holds(ty: &Type<'_>) -> bool {
-        vec_of(ty, |e| int_w(e, 32) || is_kind(e, FloatKind::F32), &[2, 4, 8, 16, 32, 64, 128])
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        vec_of(itn, ty, |e| int_w(itn, e, 32) || is_kind(itn, e, FloatKind::F32), &[2, 4, 8, 16, 32, 64, 128])
     }
 
     fn summary() -> String {
@@ -1720,7 +1725,7 @@ pub struct NVVM_ShflKindAttr;
 pub struct NVVM_ReductionKindAttr;
 
 impl crate::AttrConstraint for NVVM_GridDepActionAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         nvvm_enum(a, "grid_dep_action")
     }
 
@@ -1730,7 +1735,7 @@ impl crate::AttrConstraint for NVVM_GridDepActionAttr {
 }
 
 impl crate::AttrConstraint for NVVM_MemScopeKindAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         nvvm_enum(a, "mem_scope")
     }
 
@@ -1740,7 +1745,7 @@ impl crate::AttrConstraint for NVVM_MemScopeKindAttr {
 }
 
 impl crate::AttrConstraint for NVVM_Tcgen05FenceKindAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         nvvm_enum(a, "tcgen05_fence")
     }
 
@@ -1750,7 +1755,7 @@ impl crate::AttrConstraint for NVVM_Tcgen05FenceKindAttr {
 }
 
 impl crate::AttrConstraint for NVVM_Tcgen05WaitKindAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         nvvm_enum(a, "tcgen05_wait")
     }
 
@@ -1760,7 +1765,7 @@ impl crate::AttrConstraint for NVVM_Tcgen05WaitKindAttr {
 }
 
 impl crate::AttrConstraint for NVVM_MatchSyncKindAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         nvvm_enum(a, "match_sync_kind")
     }
 
@@ -1770,7 +1775,7 @@ impl crate::AttrConstraint for NVVM_MatchSyncKindAttr {
 }
 
 impl crate::AttrConstraint for NVVM_ShflKindAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         nvvm_enum(a, "shfl_kind")
     }
 
@@ -1780,7 +1785,7 @@ impl crate::AttrConstraint for NVVM_ShflKindAttr {
 }
 
 impl crate::AttrConstraint for NVVM_ReductionKindAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         nvvm_enum(a, "reduction_kind")
     }
 

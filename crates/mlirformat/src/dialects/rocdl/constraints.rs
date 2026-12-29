@@ -3,7 +3,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attribute, Signedness, Type};
+use mlircontext::{Attribute, Interners, Signedness, Ty, Type, TypeData};
 
 use super::CachePolicy;
 use crate::{AttrConstraint, AttrField, TypeConstraint};
@@ -13,10 +13,10 @@ use crate::{AttrConstraint, AttrField, TypeConstraint};
 pub struct ROCDL_I32PairStruct;
 
 impl TypeConstraint for ROCDL_I32PairStruct {
-    fn holds(ty: &Type<'_>) -> bool {
-        let Some(e) = ty.extended() else { return false };
-        let body: String = e.body.as_deref().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
-        e.name == "llvm.struct" && body == "<(i32,i32)>"
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        let TypeData::Extended { name, body, .. } = itn.ty_data(ty) else { return false };
+        let body: String = body.map_or("", |b| itn.sym_str(b)).chars().filter(|c| !c.is_whitespace()).collect();
+        itn.sym_str(*name) == "llvm.struct" && body == "<(i32,i32)>"
     }
 
     fn summary() -> String {
@@ -29,7 +29,7 @@ impl TypeConstraint for ROCDL_I32PairStruct {
 pub struct ROCDL_SchedGroupMaskAttr;
 
 impl AttrConstraint for ROCDL_SchedGroupMaskAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         matches!(a, Attribute::Extended { ext, .. } if ext.name == "rocdl.sched_group_mask" || ext.body.as_deref().is_some_and(|b| b.starts_with("<sched_group_mask")))
     }
 
@@ -63,7 +63,7 @@ fn policy(allowed: &[&str], a: &Attribute<'_>) -> bool {
 pub struct ROCDL_PreGfx12CachePolicyCompatAttr;
 
 impl AttrConstraint for ROCDL_PreGfx12CachePolicyCompatAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         policy(&["pre_gfx12_cache_policy", "gfx942_cache_policy"], a)
     }
 
@@ -77,7 +77,7 @@ impl AttrConstraint for ROCDL_PreGfx12CachePolicyCompatAttr {
 pub struct ROCDL_Gfx12NonAtomicCachePolicyCompatAttr;
 
 impl AttrConstraint for ROCDL_Gfx12NonAtomicCachePolicyCompatAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         policy(&["gfx12_cache_policy"], a)
     }
 
@@ -91,7 +91,7 @@ impl AttrConstraint for ROCDL_Gfx12NonAtomicCachePolicyCompatAttr {
 pub struct ROCDL_NonAtomicBufferCachePolicyCompatAttr;
 
 impl AttrConstraint for ROCDL_NonAtomicBufferCachePolicyCompatAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         policy(&["pre_gfx12_cache_policy", "gfx942_cache_policy", "gfx12_cache_policy"], a)
     }
 
@@ -105,7 +105,7 @@ impl AttrConstraint for ROCDL_NonAtomicBufferCachePolicyCompatAttr {
 pub struct ROCDL_AtomicBufferCachePolicyCompatAttr;
 
 impl AttrConstraint for ROCDL_AtomicBufferCachePolicyCompatAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         policy(&["pre_gfx12_cache_policy", "gfx942_cache_policy", "gfx12_atomic_cache_policy"], a)
     }
 

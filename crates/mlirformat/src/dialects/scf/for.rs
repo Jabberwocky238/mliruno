@@ -36,23 +36,22 @@ impl<'a> IRParse<'a> for For {
         if p.eat_kw("iter_args") {
             iters = super::assignments(p, ssa)?;
             p.expect("->")?;
-            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.results = p.arrow_types()?;
         }
         if iters.len() != op.results.len() {
             return p.err("mismatch in number of loop-carried values and defined values");
         }
-        let ty: Type<'a> = if p.eat(":") { p.ty()? } else { Type::Index };
-        let mut args = vec![(iv, ty.clone(), None)];
+        let ty: Ty = if p.eat(":") { p.ty()? } else { Ty::INDEX };
+        let mut args = vec![(iv, ty, None)];
         for ((name, init), t) in iters.into_iter().zip(&op.results) {
             op.init_args.push(init);
-            let t = ssa.interners().legacy_type(*t).clone();
-            p.typed(ssa, init, t.clone());
-            args.push((name, t, None));
+            p.typed(ssa, init, *t);
+            args.push((name, *t, None));
         }
         op.region = p.region_with_entry(ctx, ssa, args)?;
         p.close_region(ssa, op.region, "scf.yield");
         for v in [op.lower_bound, op.upper_bound, op.step] {
-            p.typed(ssa, v, ty.clone().into_static());
+            p.typed(ssa, v, ty);
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         Ok(op)
@@ -70,7 +69,7 @@ impl IRPrint for For {
         out.push_str(&format!(" {iv} = {} to {} step {}", p.value(self.lower_bound), p.value(self.upper_bound), p.value(self.step)));
         out.push_str(&super::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.init_args));
         if !self.init_args.is_empty() {
-            out.push_str(&format!(" -> ({})", mlircontext::Type::join(self.init_args.iter().map(|v| ssa.value(*v).ty()))));
+            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.interners(), self.init_args.iter().map(|v| ssa.value(*v).ty_id()))));
         }
         out.push(' ');
         let ty = ssa.value(self.lower_bound).ty();

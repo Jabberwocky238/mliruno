@@ -3,27 +3,24 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Attribute, Dim, Shaped, ShapedKind, Type};
+use mlircontext::{Attribute, Dim, Interners, ShapedKind, Ty};
 
 use super::types::{AnyType, TypeConstraint};
+use crate::shaped::Shaped;
 
 /// `ty` 是 `kind` 种的容器、满足 `more`，且元素满足 `T`
-fn container<T: TypeConstraint>(ty: &Type<'_>, kind: ShapedKind, more: impl Fn(&Shaped<'_>) -> bool) -> bool {
-    ty.shaped().is_some_and(|s| s.kind == kind && more(s) && T::holds(&s.elem))
-}
-
-fn rank(s: &Shaped<'_>) -> Option<usize> {
-    s.shape.as_ref().map(alloc::vec::Vec::len)
+fn container<T: TypeConstraint>(itn: &Interners, ty: Ty, kind: ShapedKind, more: impl Fn(&Shaped<'_>) -> bool) -> bool {
+    Shaped::of(ty, itn).is_some_and(|s| s.kind == kind && more(&s) && T::holds(itn, s.elem))
 }
 
 /// 定长向量：没有可伸缩的维
 fn fixed(s: &Shaped<'_>) -> bool {
-    s.shape.as_ref().is_some_and(|d| !d.iter().any(|x| matches!(x, Dim::Scalable(_))))
+    s.shape.is_some_and(|d| !d.iter().any(|x| matches!(x, Dim::Scalable(_))))
 }
 
 /// 元素个数（各维之积，可伸缩维取其基数）
 fn elements(s: &Shaped<'_>) -> Option<i64> {
-    s.shape.as_ref()?.iter().try_fold(1i64, |n, d| match d {
+    s.shape?.iter().try_fold(1i64, |n, d| match d {
         Dim::Static(x) | Dim::Scalable(x) => n.checked_mul(*x),
         Dim::Dynamic => None,
     })
@@ -33,8 +30,8 @@ fn elements(s: &Shaped<'_>) -> Option<i64> {
 pub struct VectorOfNonZeroRankOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for VectorOfNonZeroRankOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, |s| rank(s).is_some_and(|r| r > 0))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Vector, |s| s.rank().is_some_and(|r| r > 0))
     }
 
     fn summary() -> String {
@@ -46,8 +43,8 @@ impl<T: TypeConstraint> TypeConstraint for VectorOfNonZeroRankOf<T> {
 pub struct VectorOfAnyRankOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for VectorOfAnyRankOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, |_| true)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Vector, |_| true)
     }
 
     fn summary() -> String {
@@ -59,8 +56,8 @@ impl<T: TypeConstraint> TypeConstraint for VectorOfAnyRankOf<T> {
 pub struct FixedVectorOfAnyRank<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for FixedVectorOfAnyRank<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, fixed)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Vector, fixed)
     }
 
     fn summary() -> String {
@@ -82,8 +79,8 @@ fn lengths(ns: &[i64]) -> String {
 pub struct VectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
 
 impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for VectorOfLengthAndType<N, T, N2, N3, N4> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, |s| rank(s).is_some_and(|r| r > 0) && length_in(s, &[N, N2, N3, N4]))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Vector, |s| s.rank().is_some_and(|r| r > 0) && length_in(s, &[N, N2, N3, N4]))
     }
 
     fn summary() -> String {
@@ -95,8 +92,8 @@ impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i6
 pub struct FixedVectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
 
 impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for FixedVectorOfLengthAndType<N, T, N2, N3, N4> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, |s| fixed(s) && length_in(s, &[N, N2, N3, N4]))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Vector, |s| fixed(s) && length_in(s, &[N, N2, N3, N4]))
     }
 
     fn summary() -> String {
@@ -106,15 +103,15 @@ impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i6
 
 /// 至少有一维可伸缩
 fn scalable_any(s: &Shaped<'_>) -> bool {
-    s.shape.as_ref().is_some_and(|d| d.iter().any(|x| matches!(x, Dim::Scalable(_))))
+    s.shape.is_some_and(|d| d.iter().any(|x| matches!(x, Dim::Scalable(_))))
 }
 
 /// `ScalableVectorOfAnyRank<[T]>`：至少一维可伸缩的 vector
 pub struct ScalableVectorOfAnyRank<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for ScalableVectorOfAnyRank<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, scalable_any)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Vector, scalable_any)
     }
 
     fn summary() -> String {
@@ -126,8 +123,8 @@ impl<T: TypeConstraint> TypeConstraint for ScalableVectorOfAnyRank<T> {
 pub struct ScalableVectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
 
 impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for ScalableVectorOfLengthAndType<N, T, N2, N3, N4> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, |s| scalable_any(s) && length_in(s, &[N, N2, N3, N4]))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Vector, |s| scalable_any(s) && length_in(s, &[N, N2, N3, N4]))
     }
 
     fn summary() -> String {
@@ -139,8 +136,8 @@ impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i6
 pub struct VectorOfRankAndType<const R: usize, T>(PhantomData<T>);
 
 impl<const R: usize, T: TypeConstraint> TypeConstraint for VectorOfRankAndType<R, T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, |s| R > 0 && rank(s) == Some(R))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Vector, |s| R > 0 && s.rank() == Some(R))
     }
 
     fn summary() -> String {
@@ -157,8 +154,8 @@ pub type AnyVectorOfAnyRank = VectorOfAnyRankOf<AnyType>;
 pub struct TensorOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for TensorOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Tensor, |_| true)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Tensor, |_| true)
     }
 
     fn summary() -> String {
@@ -170,8 +167,8 @@ impl<T: TypeConstraint> TypeConstraint for TensorOf<T> {
 pub struct RankedTensorOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for RankedTensorOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Tensor, |s| s.shape.is_some())
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Tensor, |s| s.shape.is_some())
     }
 
     fn summary() -> String {
@@ -186,8 +183,8 @@ pub type AnyTensor = TensorOf<AnyType>;
 pub struct TensorOrMemRef<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for TensorOrMemRef<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        ty.shaped().is_some_and(|s| matches!(s.kind, ShapedKind::Tensor | ShapedKind::MemRef) && T::holds(&s.elem))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        Shaped::of(ty, itn).is_some_and(|s| matches!(s.kind, ShapedKind::Tensor | ShapedKind::MemRef) && T::holds(itn, s.elem))
     }
 
     fn summary() -> String {
@@ -199,8 +196,8 @@ impl<T: TypeConstraint> TypeConstraint for TensorOrMemRef<T> {
 pub struct TensorRankOf<T, const R: usize>(PhantomData<T>);
 
 impl<T: TypeConstraint, const R: usize> TypeConstraint for TensorRankOf<T, R> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Tensor, |s| rank(s) == Some(R))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Tensor, |s| s.rank() == Some(R))
     }
 
     fn summary() -> String {
@@ -214,8 +211,8 @@ pub type AnyRankedTensor = RankedTensorOf<AnyType>;
 pub struct AnyUnrankedTensor;
 
 impl TypeConstraint for AnyUnrankedTensor {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<AnyType>(ty, ShapedKind::Tensor, |s| s.shape.is_none())
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<AnyType>(itn, ty, ShapedKind::Tensor, |s| s.shape.is_none())
     }
 
     fn summary() -> String {
@@ -227,8 +224,8 @@ impl TypeConstraint for AnyUnrankedTensor {
 pub struct AnyNon0RankedTensor;
 
 impl TypeConstraint for AnyNon0RankedTensor {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<AnyType>(ty, ShapedKind::Tensor, |s| rank(s).is_some_and(|r| r >= 1))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<AnyType>(itn, ty, ShapedKind::Tensor, |s| s.rank().is_some_and(|r| r >= 1))
     }
 
     fn summary() -> String {
@@ -240,8 +237,8 @@ impl TypeConstraint for AnyNon0RankedTensor {
 pub struct AnyNon0RankedOrUnrankedTensor;
 
 impl TypeConstraint for AnyNon0RankedOrUnrankedTensor {
-    fn holds(ty: &Type<'_>) -> bool {
-        AnyUnrankedTensor::holds(ty) || AnyNon0RankedTensor::holds(ty)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        AnyUnrankedTensor::holds(itn, ty) || AnyNon0RankedTensor::holds(itn, ty)
     }
 
     fn summary() -> String {
@@ -253,8 +250,8 @@ impl TypeConstraint for AnyNon0RankedOrUnrankedTensor {
 pub struct StaticShapeTensorOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for StaticShapeTensorOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Tensor, |s| s.shape.as_ref().is_some_and(|d| d.iter().all(|x| matches!(x, Dim::Static(_)))))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::Tensor, |s| s.is_static())
     }
 
     fn summary() -> String {
@@ -269,8 +266,8 @@ pub type AnyStaticShapeTensor = StaticShapeTensorOf<AnyType>;
 pub struct AnySparseTensor;
 
 impl TypeConstraint for AnySparseTensor {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<AnyType>(ty, ShapedKind::Tensor, |s| s.shape.is_some() && matches!(s.extras.first(), Some(Attribute::Extended { ext, .. }) if &*ext.name == "sparse_tensor.encoding"))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<AnyType>(itn, ty, ShapedKind::Tensor, |s| s.shape.is_some() && matches!(s.extras.first().map(|&a| itn.legacy_attr(a)), Some(Attribute::Extended { ext, .. }) if &*ext.name == "sparse_tensor.encoding"))
     }
 
     fn summary() -> String {
@@ -282,8 +279,8 @@ impl TypeConstraint for AnySparseTensor {
 pub struct MemRefOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for MemRefOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::MemRef, |s| s.shape.is_some())
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::MemRef, |s| s.shape.is_some())
     }
 
     fn summary() -> String {
@@ -298,8 +295,8 @@ pub type AnyMemRef = MemRefOf<AnyType>;
 pub struct MemRefRankOf<T, const R: usize>(PhantomData<T>);
 
 impl<T: TypeConstraint, const R: usize> TypeConstraint for MemRefRankOf<T, R> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::MemRef, |s| rank(s) == Some(R))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::MemRef, |s| s.rank() == Some(R))
     }
 
     fn summary() -> String {
@@ -311,8 +308,8 @@ impl<T: TypeConstraint, const R: usize> TypeConstraint for MemRefRankOf<T, R> {
 pub struct AnyShaped;
 
 impl TypeConstraint for AnyShaped {
-    fn holds(ty: &Type<'_>) -> bool {
-        ty.shaped().is_some()
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        Shaped::of(ty, itn).is_some()
     }
 
     fn summary() -> String {
@@ -324,8 +321,8 @@ impl TypeConstraint for AnyShaped {
 pub struct AnyUnrankedMemRef;
 
 impl TypeConstraint for AnyUnrankedMemRef {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<AnyType>(ty, ShapedKind::MemRef, |s| s.shape.is_none())
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<AnyType>(itn, ty, ShapedKind::MemRef, |s| s.shape.is_none())
     }
 
     fn summary() -> String {
@@ -337,8 +334,8 @@ impl TypeConstraint for AnyUnrankedMemRef {
 pub struct AnyRankedOrUnrankedMemRef;
 
 impl TypeConstraint for AnyRankedOrUnrankedMemRef {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<AnyType>(ty, ShapedKind::MemRef, |_| true)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<AnyType>(itn, ty, ShapedKind::MemRef, |_| true)
     }
 
     fn summary() -> String {
@@ -350,8 +347,8 @@ impl TypeConstraint for AnyRankedOrUnrankedMemRef {
 pub struct AnyNon0RankedMemRef;
 
 impl TypeConstraint for AnyNon0RankedMemRef {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<AnyType>(ty, ShapedKind::MemRef, |s| rank(s).is_some_and(|r| r >= 1))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<AnyType>(itn, ty, ShapedKind::MemRef, |s| s.rank().is_some_and(|r| r >= 1))
     }
 
     fn summary() -> String {
@@ -366,8 +363,8 @@ pub type AnyNon0RankedOrUnrankedMemRef = super::types::AnyTypeOf<(AnyUnrankedMem
 pub struct StaticShapeMemRefOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for StaticShapeMemRefOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::MemRef, |s| s.shape.as_ref().is_some_and(|d| d.iter().all(|x| matches!(x, Dim::Static(_)))))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        container::<T>(itn, ty, ShapedKind::MemRef, |s| s.is_static())
     }
 
     fn summary() -> String {
@@ -379,16 +376,16 @@ impl<T: TypeConstraint> TypeConstraint for StaticShapeMemRefOf<T> {
 pub type AnyStaticShapeMemRef = StaticShapeMemRefOf<AnyType>;
 
 /// 有秩、布局可写成步长与偏移的 memref（上游 `isStrided()`）
-fn strided(ty: &Type<'_>) -> bool {
-    mlircontext::MemRefType::try_from(ty).is_ok_and(|m| m.strides_and_offset().is_some())
+fn strided(itn: &Interners, ty: Ty) -> bool {
+    Shaped::memref(ty, itn).is_some_and(|m| m.strides_and_offset(itn).is_some())
 }
 
 /// `AnyStridedMemRef`
 pub struct AnyStridedMemRef;
 
 impl TypeConstraint for AnyStridedMemRef {
-    fn holds(ty: &Type<'_>) -> bool {
-        strided(ty)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        strided(itn, ty)
     }
 
     fn summary() -> String {
@@ -400,8 +397,8 @@ impl TypeConstraint for AnyStridedMemRef {
 pub struct AnyStridedMemRefOfRank<const R: usize>;
 
 impl<const R: usize> TypeConstraint for AnyStridedMemRefOfRank<R> {
-    fn holds(ty: &Type<'_>) -> bool {
-        strided(ty) && ty.shaped().and_then(rank) == Some(R)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        strided(itn, ty) && Shaped::of(ty, itn).and_then(|s| s.rank()) == Some(R)
     }
 
     fn summary() -> String {

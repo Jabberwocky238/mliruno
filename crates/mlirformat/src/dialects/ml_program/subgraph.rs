@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::TypeData;
+
 /// `ml_program.subgraph [private] @name(%arg0: t, ..) [-> (r, ..)] [attributes {..}] [{ body }]`：图 region 的函数，以 `ml_program.output` 结束
 #[mlir::op(
     "ml_program.subgraph",
@@ -8,7 +10,7 @@ use super::*;
 pub struct SubgraphOp {
     pub sym_name: String,
     #[attr]
-    pub function_type: Type<'static>,
+    pub function_type: Ty,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
     pub sym_visibility: Option<String>,
@@ -33,7 +35,7 @@ impl<'a> IRParse<'a> for SubgraphOp {
         let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
         Ok(SubgraphOp {
             sym_name,
-            function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs: args.types, results })),
+            function_type: ssa.interners().ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
             arg_attrs: per_value(args.attrs),
             res_attrs: per_value(out_attrs),
             sym_visibility,
@@ -45,8 +47,8 @@ impl<'a> IRParse<'a> for SubgraphOp {
 
 impl IRPrint for SubgraphOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (inputs, results) = match &self.function_type {
-            Type::Function(f) => (&f.inputs[..], &f.results[..]),
+        let (inputs, results) = match ssa.interners().ty_data(self.function_type) {
+            TypeData::Function { inputs, results } => (&inputs[..], &results[..]),
             _ => (&[][..], &[][..]),
         };
         let mut out = String::from(" ");
@@ -57,7 +59,7 @@ impl IRPrint for SubgraphOp {
         out.push_str(&crate::Printer::symbol_text(&self.sym_name));
         let entry = ssa.region(self.body).blocks().first().copied();
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&print_results(results, &self.res_attrs));
+        out.push_str(&print_results(ssa.interners(), results, &self.res_attrs));
         out.push_str(&p.attributes(&self.attrs, &[]));
         if entry.is_some() {
             out.push(' ');

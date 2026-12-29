@@ -7,35 +7,36 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{ShapedKind, Signedness, Type};
+use mlircontext::{Interners, ShapedKind, Signedness, Ty, TypeData};
 
+use crate::shaped::{Shaped, dialect_type};
 use crate::{Constraint, TypeConstraint, VerifyMsg};
 
 use super::uniform::{QuantParams, UniformQuantized};
 
 /// 量化类型（`!quant.uniform` / `!quant.any` / `!quant.quantile`）
-fn quantized(ty: &Type<'_>) -> bool {
-    ty.extended().is_some_and(|e| matches!(&*e.name, "quant.uniform" | "quant.any" | "quant.quantile"))
+fn quantized(itn: &Interners, ty: Ty) -> bool {
+    matches!(dialect_type(itn, ty), Some("quant.uniform" | "quant.any" | "quant.quantile"))
 }
 
-fn signless_int(ty: &Type<'_>) -> bool {
-    matches!(ty, Type::Integer { signedness: Signedness::Signless, .. })
+fn signless_int(itn: &Interners, ty: Ty) -> bool {
+    matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Signless, .. })
 }
 
 /// `x` 或元素为 `x` 的张量（上游 `quant_ScalarOrTensorOf`）
-fn scalar_or_tensor(ty: &Type<'_>, elem: fn(&Type<'_>) -> bool) -> bool {
-    match ty.shaped() {
-        Some(s) if s.kind == ShapedKind::Tensor => elem(&s.elem),
+fn scalar_or_tensor(itn: &Interners, ty: Ty, elem: fn(&Interners, Ty) -> bool) -> bool {
+    match Shaped::of(ty, itn) {
+        Some(s) if s.kind == ShapedKind::Tensor => elem(itn, s.elem),
         Some(_) => false,
-        None => elem(ty),
+        None => elem(itn, ty),
     }
 }
 
 pub struct quant_QuantizedScalarOrTensor;
 
 impl TypeConstraint for quant_QuantizedScalarOrTensor {
-    fn holds(ty: &Type<'_>) -> bool {
-        scalar_or_tensor(ty, quantized)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        scalar_or_tensor(itn, ty, quantized)
     }
 
     fn summary() -> String {
@@ -46,8 +47,8 @@ impl TypeConstraint for quant_QuantizedScalarOrTensor {
 pub struct quant_FloatScalarOrTensor;
 
 impl TypeConstraint for quant_FloatScalarOrTensor {
-    fn holds(ty: &Type<'_>) -> bool {
-        scalar_or_tensor(ty, |t| matches!(t, Type::Float(_)))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        scalar_or_tensor(itn, ty, |itn, t| matches!(itn.ty_data(t), TypeData::Float(_)))
     }
 
     fn summary() -> String {
@@ -58,8 +59,8 @@ impl TypeConstraint for quant_FloatScalarOrTensor {
 pub struct quant_IntegerOrQuantizedScalarOrTensor;
 
 impl TypeConstraint for quant_IntegerOrQuantizedScalarOrTensor {
-    fn holds(ty: &Type<'_>) -> bool {
-        scalar_or_tensor(ty, |t| signless_int(t) || quantized(t))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        scalar_or_tensor(itn, ty, |itn, t| signless_int(itn, t) || quantized(itn, t))
     }
 
     fn summary() -> String {
@@ -70,11 +71,11 @@ impl TypeConstraint for quant_IntegerOrQuantizedScalarOrTensor {
 /// `quant_SameScalarOrTensorShape`：都是标量，或都是无秩张量，或都是有秩张量且形状相同
 pub struct SameScalarOrTensorShape;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for SameScalarOrTensorShape {
-    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty)> for SameScalarOrTensorShape {
+    fn check(itn: &Interners, (input, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        let scalar = |t: &Type<'_>| signless_int(t) || matches!(t, Type::Float(_)) || quantized(t);
-        let tensor = |t: &Type<'_>| t.shaped().filter(|s| s.kind == ShapedKind::Tensor).map(|s| s.shape.clone());
+        let scalar = |t: Ty| signless_int(itn, t) || matches!(itn.ty_data(t), TypeData::Float(_)) || quantized(itn, t);
+        let tensor = |t: Ty| Shaped::tensor(t, itn).map(|s| s.shape);
         let ok = match (tensor(i), tensor(result)) {
             (None, None) => scalar(i) && scalar(result),
             (Some(None), Some(None)) => true,
@@ -88,31 +89,31 @@ impl Constraint<(&Type<'_>, &Type<'static>)> for SameScalarOrTensorShape {
 /// `quant_IntegerAndQuantizedCombination`
 pub struct IntegerAndQuantizedCombination;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for IntegerAndQuantizedCombination {
-    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty)> for IntegerAndQuantizedCombination {
+    fn check(itn: &Interners, (input, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        let (iq, ii) = (scalar_or_tensor(i, quantized), scalar_or_tensor(i, signless_int));
-        let (rq, ri) = (scalar_or_tensor(result, quantized), scalar_or_tensor(result, signless_int));
+        let (iq, ii) = (scalar_or_tensor(itn, i, quantized), scalar_or_tensor(itn, i, signless_int));
+        let (rq, ri) = (scalar_or_tensor(itn, result, quantized), scalar_or_tensor(itn, result, signless_int));
         if (iq && ri) || (ii && rq) { Ok(()) } else { Err(String::from("failed to verify that input must be integer and result must be quantized, or vice versa").into()) }
     }
 }
 
 /// `!quant.uniform` 读成结构；别的量化类型（`!quant.any` / `!quant.quantile`）为 `None`。名字是 `quant.uniform` 却读不出时报错
 /// （上游在读类型时就报：存储类型、表达类型、轴、块、参数表形状不合法）
-fn uniform(ty: &Type<'_>) -> Result<Option<UniformQuantized>, crate::VerifyMsg> {
-    if !ty.extended().is_some_and(|e| &*e.name == "quant.uniform") {
+fn uniform(itn: &Interners, ty: Ty) -> Result<Option<UniformQuantized>, crate::VerifyMsg> {
+    if dialect_type(itn, ty) != Some("quant.uniform") {
         return Ok(None);
     }
-    UniformQuantized::of(ty).map(Some).ok_or_else(|| format!("invalid quantized type '{ty}'").into())
+    UniformQuantized::of(ty, itn).map(Some).ok_or_else(|| format!("invalid quantized type '{}'", crate::Printer::type_text(itn, ty)).into())
 }
 
-fn elem_of<'t>(ty: &'t Type<'t>) -> &'t Type<'t> {
-    ty.element_type()
+fn elem_of(itn: &Interners, ty: Ty) -> Ty {
+    Shaped::elem_of(ty, itn)
 }
 
 /// 上游 `verifyPerAxisQuantization`
-fn per_axis(container: &Type<'_>, axis: i64, scales: usize) -> Result<(), crate::VerifyMsg> {
-    let Some(s) = container.shaped().filter(|s| s.kind == ShapedKind::Tensor) else { return Err(String::from("scalar types may not use per-axis quantization").into()) };
+fn per_axis(itn: &Interners, container: Ty, axis: i64, scales: usize) -> Result<(), crate::VerifyMsg> {
+    let Some(s) = Shaped::tensor(container, itn) else { return Err(String::from("scalar types may not use per-axis quantization").into()) };
     let Some(dims) = s.dims() else { return Ok(()) };
     let rank = i64::try_from(dims.len()).unwrap_or(i64::MAX);
     if axis >= rank {
@@ -126,29 +127,29 @@ fn per_axis(container: &Type<'_>, axis: i64, scales: usize) -> Result<(), crate:
 }
 
 /// 上游 `verifyQuantizationOp`：表达类型同浮点类型，按轴量化时轴与尺度个数对得上
-fn quantization(q: &Type<'_>, float: &Type<'_>, container: &Type<'_>) -> Result<(), crate::VerifyMsg> {
-    let Some(q) = uniform(q)? else { return Ok(()) };
-    if q.expressed != *float {
+fn quantization(itn: &Interners, q: Ty, float: Ty, container: Ty) -> Result<(), crate::VerifyMsg> {
+    let Some(q) = uniform(itn, q)? else { return Ok(()) };
+    if q.expressed != float {
         return Err(String::from("expressed type in quantized type expected to match float type").into());
     }
-    granularity(container, &q)
+    granularity(itn, container, &q)
 }
 
-fn granularity(container: &Type<'_>, q: &UniformQuantized) -> Result<(), crate::VerifyMsg> {
+fn granularity(itn: &Interners, container: Ty, q: &UniformQuantized) -> Result<(), crate::VerifyMsg> {
     match &q.params {
         QuantParams::Layer(..) => Ok(()),
-        QuantParams::Axis(axis, scales) => per_axis(container, i64::try_from(*axis).unwrap_or(i64::MAX), scales.len()),
+        QuantParams::Axis(axis, scales) => per_axis(itn, container, i64::try_from(*axis).unwrap_or(i64::MAX), scales.len()),
         QuantParams::Sub(blocks, shape, _) => {
             let blocks: Vec<(i64, i64)> = blocks.iter().map(|&(d, k)| (i64::try_from(d).unwrap_or(i64::MAX), k)).collect();
             let shape: Vec<usize> = shape.iter().map(|&n| usize::try_from(n).unwrap_or(0)).collect();
-            sub_channel(container, &blocks, &shape)
+            sub_channel(itn, container, &blocks, &shape)
         }
     }
 }
 
 /// 上游 `verifySubChannelQuantization`
-fn sub_channel(container: &Type<'_>, blocks: &[(i64, i64)], scales: &[usize]) -> Result<(), crate::VerifyMsg> {
-    let Some(s) = container.shaped().filter(|s| s.kind == ShapedKind::Tensor) else { return Err(String::from("scalar types may not use sub-channel quantization").into()) };
+fn sub_channel(itn: &Interners, container: Ty, blocks: &[(i64, i64)], scales: &[usize]) -> Result<(), crate::VerifyMsg> {
+    let Some(s) = Shaped::tensor(container, itn) else { return Err(String::from("scalar types may not use sub-channel quantization").into()) };
     let Some(dims) = s.dims() else { return Err(String::from("tensor containing the sub-channel quantized type must be ranked").into()) };
     let rank = i64::try_from(dims.len()).unwrap_or(i64::MAX);
     let mut expected: Vec<i64> = alloc::vec![1; dims.len()];
@@ -180,36 +181,36 @@ fn sub_channel(container: &Type<'_>, blocks: &[(i64, i64)], scales: &[usize]) ->
 /// `quant.dcast`：输入量化、结果浮点
 pub struct Dcast;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for Dcast {
-    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty)> for Dcast {
+    fn check(itn: &Interners, (input, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        quantization(elem_of(i), elem_of(result), i).map_err(|m| crate::VerifyMsg::plain(m.text()))
+        quantization(itn, elem_of(itn, i), elem_of(itn, result), i).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
 
 /// `quant.qcast`：输入浮点、结果量化
 pub struct Qcast;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for Qcast {
-    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty)> for Qcast {
+    fn check(itn: &Interners, (input, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        quantization(elem_of(result), elem_of(i), i).map_err(|m| crate::VerifyMsg::plain(m.text()))
+        quantization(itn, elem_of(itn, result), elem_of(itn, i), i).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
 
 /// `quant.scast`：量化类型的存储类型同整数类型
 pub struct Scast;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for Scast {
-    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(Ty, Ty)> for Scast {
+    fn check(itn: &Interners, (input, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let i = input;
-        let (ie, re) = (elem_of(i), elem_of(result));
-        let (q, int) = if quantized(ie) { (ie, re) } else { (re, ie) };
-        let Some(q) = uniform(q).map_err(|m| crate::VerifyMsg::plain(m.text()))? else { return Ok(()) };
-        if !matches!(int, Type::Integer { width, .. } if *width == q.width) {
+        let (ie, re) = (elem_of(itn, i), elem_of(itn, result));
+        let (q, int) = if quantized(itn, ie) { (ie, re) } else { (re, ie) };
+        let Some(q) = uniform(itn, q).map_err(|m| crate::VerifyMsg::plain(m.text()))? else { return Ok(()) };
+        if !matches!(itn.ty_data(int), TypeData::Integer { width, .. } if *width == q.width) {
             return Err(VerifyMsg::plain("storage type in quantized type expected to match integer type"));
         }
-        granularity(i, &q).map_err(|m| crate::VerifyMsg::plain(m.text()))
+        granularity(itn, i, &q).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
 

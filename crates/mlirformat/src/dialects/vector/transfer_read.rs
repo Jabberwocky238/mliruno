@@ -30,20 +30,20 @@ impl<'a> IRParse<'a> for TransferReadOp {
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let base_ty = p.ty()?.into_static();
+        let base_ty = p.ty()?;
         p.expect(",")?;
-        let vector = p.ty()?.into_static();
-        op.vector = ssa.interners().legacy_ty(&vector);
+        let vector = p.ty()?;
+        op.vector = vector;
         let mask_ty;
-        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, &mut op.attrs, &base_ty, &vector)?;
-        let padding_ty = base_ty.element_type().clone();
-        p.typed(ssa, op.base, base_ty.clone());
+        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, ssa.interners(), &mut op.attrs, base_ty, vector)?;
+        let padding_ty = crate::Shaped::elem_of(base_ty, ssa.interners());
+        p.typed(ssa, op.base, base_ty);
         for v in &op.indices {
-            p.typed(ssa, *v, Type::Index);
+            p.typed(ssa, *v, Ty::INDEX);
         }
-        p.typed(ssa, op.padding, padding_ty.clone());
+        p.typed(ssa, op.padding, padding_ty);
         for v in &op.mask {
-            p.typed(ssa, *v, mask_ty.clone());
+            p.typed(ssa, *v, mask_ty);
         }
         Ok(op)
     }
@@ -51,13 +51,13 @@ impl<'a> IRParse<'a> for TransferReadOp {
 
 impl IRPrint for TransferReadOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (base_ty, vector) = (ssa.value(self.base).ty(), ssa.interners().legacy_type(self.vector));
+        let (base_ty, vector) = (ssa.value(self.base).ty_id(), self.vector);
         let mut out = format!(" {}[{}], {}", p.value(self.base), p.values(&self.indices), p.value(self.padding));
         for v in &self.mask {
             out.push_str(&format!(", {}", p.value(*v)));
         }
-        out.push_str(&p.attr_dict(&super::transfer::shown(&self.attrs, &self.permutation_map, &self.in_bounds, base_ty, vector), &["operandSegmentSizes"]));
-        out.push_str(&format!(" : {base_ty}, {vector}"));
+        out.push_str(&p.attr_dict(&super::transfer::shown(&self.attrs, &self.permutation_map, &self.in_bounds, ssa.interners(), base_ty, vector), &["operandSegmentSizes"]));
+        out.push_str(&format!(" : {}", Printer::types_text(ssa.interners(), [base_ty, vector])));
         out
     }
 }

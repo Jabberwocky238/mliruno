@@ -5,10 +5,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, OpId, Shaped, ShapedKind, Type, ValueId};
+use mlircontext::{Attribute, Context, Dim, Interners, OpId, ShapedKind, Ty, TypeData, ValueId};
 
 use super::{Generic, WinogradConv2DFmr};
-use crate::{Constraint, ContextConstraint, SsaCfg, VerifyMsg};
+use crate::shaped::Shaped;
+use crate::{Constraint, ContextConstraint, Printer, SsaCfg, VerifyMsg};
 
 /// 不实现 LinalgOp 接口的 linalg op（其余 linalg op——generic、map / reduce 等、具名 op——都是）
 const NOT_LINALG_OPS: [&str; 8] = ["index", "yield", "softmax", "pack", "unpack", "winograd_filter_transform", "winograd_input_transform", "winograd_output_transform"];
@@ -19,8 +20,8 @@ fn is_linalg_op(ssa: &SsaCfg<'_>, op: OpId) -> bool {
 }
 
 /// 静态的各维（动态为 [`Dim::DYNAMIC`]）
-fn shape(ty: &Type<'_>) -> Option<Vec<i64>> {
-    ty.dims()
+fn shape(itn: &Interners, ty: Ty) -> Option<Vec<i64>> {
+    Shaped::dims_of(ty, itn)
 }
 
 /// 上游 `verifyCompatibleShape`（两组维）：秩相同、静态的维相同
@@ -57,6 +58,7 @@ pub struct LinalgYield;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (values,): (&Vec<ValueId>,)) -> Result<(), String> {
+        let itn = ssa.interners();
         let Some(parent) = ssa.op(op).parent_op() else { return Ok(()) };
         let p = ssa.op(parent);
         if p.regions().len() != 1 || ssa.region(p.regions()[0]).blocks().is_empty() {
@@ -74,14 +76,14 @@ impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
             return Err(format!("expected number of yield values ({}) to match the number of inits / outs operands of the enclosing LinalgOp ({})", values.len(), outs.len()));
         }
         for (i, (v, o)) in values.iter().zip(outs).enumerate() {
-            let ot = ssa.value(*o).ty();
-            let elem = match ot.shaped() {
-                Some(s) if s.kind == ShapedKind::MemRef || (s.kind == ShapedKind::Tensor && s.shape.is_some()) => ot.element_type(),
+            let ot = ssa.value(*o).ty_id();
+            let elem = match Shaped::of(ot, itn) {
+                Some(s) if s.kind == ShapedKind::MemRef || (s.kind == ShapedKind::Tensor && s.shape.is_some()) => Shaped::elem_of(ot, itn),
                 _ => ot,
             };
-            let vt = ssa.value(*v).ty();
+            let vt = ssa.value(*v).ty_id();
             if vt != elem {
-                return Err(format!("type of yield operand {} ('{vt}') doesn't match the element type of the enclosing linalg.generic op ('{elem}')", i + 1));
+                return Err(format!("type of yield operand {} ('{vt}') doesn't match the element type of the enclosing linalg.generic op ('{elem}')", i + 1, vt = Printer::type_text(itn, vt), elem = Printer::type_text(itn, elem)));
             }
         }
         Ok(())
@@ -91,9 +93,9 @@ impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
 /// `linalg.softmax`：输出形状同输入，维号在秩内（`SoftmaxOp::verify`）
 pub struct Softmax;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>)> for Softmax {
-    fn check((input, output, dimension): (&Type<'_>, &Type<'_>, &Attribute<'static>)) -> Result<(), String> {
-        let (Some(a), Some(b)) = (shape(input), shape(output)) else { return Ok(()) };
+impl Constraint<(Ty, Ty, &Attribute<'static>)> for Softmax {
+    fn check(itn: &Interners, (input, output, dimension): (Ty, Ty, &Attribute<'static>)) -> Result<(), String> {
+        let (Some(a), Some(b)) = (shape(itn, input), shape(itn, output)) else { return Ok(()) };
         if !compatible(&a, &b) {
             return Err(String::from("incompatible output shape"));
         }
@@ -106,9 +108,9 @@ impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>)> for Softmax {
 
 /// `linalg.pack` / `linalg.unpack` 的通用检查（`commonVerifierPackAndUnPackOp`，上游是 emitError）：`unpacked` 是未打包的一边
 /// （pack 的源、unpack 的目标），`packed` 是另一边
-fn pack_unpack(unpacked: &Type<'_>, packed: &Type<'_>, results: usize, inner_tiles: usize, outer_dims_perm: Option<&Attribute<'static>>, inner_dims_pos: &Attribute<'static>, static_tiles: &Attribute<'static>) -> Result<(), VerifyMsg> {
+fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_tiles: usize, outer_dims_perm: Option<&Attribute<'static>>, inner_dims_pos: &Attribute<'static>, static_tiles: &Attribute<'static>) -> Result<(), VerifyMsg> {
     let (ut, pt) = (unpacked, packed);
-    let (Some(us), Some(ps)) = (ut.shaped(), pt.shaped()) else { return Ok(()) };
+    let (Some(us), Some(ps)) = (Shaped::of(ut, itn), Shaped::of(pt, itn)) else { return Ok(()) };
     let (Some(ushape), Some(pshape)) = (us.shape.as_ref(), ps.shape.as_ref()) else {
         return Err(VerifyMsg::plain("expected both source and destination to have rank"));
     };
@@ -185,7 +187,7 @@ fn pack_unpack(unpacked: &Type<'_>, packed: &Type<'_>, results: usize, inner_til
     expected.extend(&tiles);
     if !compatible(&expected, &packed_dims) {
         let kind = if tensor { ShapedKind::Tensor } else { ShapedKind::MemRef };
-        let make = |dims: &[i64]| Type::Shaped(alloc::boxed::Box::new(Shaped { kind, shape: Some(dims.iter().map(|&d| Dim::from(d)).collect()), elem: us.elem.clone(), extras: Vec::new() }));
+        let make = |dims: &[i64]| Printer::type_text(itn, itn.ty(TypeData::Shaped { kind, shape: Some(dims.iter().map(|&d| Dim::from(d)).collect()), elem: us.elem, extras: Default::default() }));
         return Err(VerifyMsg::plain(format!("expected '{}' for the packed domain value, got '{}'", make(&expected), make(&packed_dims))));
     }
     Ok(())
@@ -194,11 +196,11 @@ fn pack_unpack(unpacked: &Type<'_>, packed: &Type<'_>, results: usize, inner_til
 /// `linalg.unpack`：`UnPackOp::verify`
 pub struct UnPack;
 
-type UnPackArgs<'f> = (&'f Type<'f>, &'f Type<'f>, &'f [&'f Type<'f>], &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f [&'f Type<'f>]);
+type UnPackArgs<'f> = (Ty, Ty, &'f [Ty], &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f [Ty]);
 
 impl Constraint<UnPackArgs<'_>> for UnPack {
-    fn check((source, dest, inner_tiles, perm, pos, tiles, result): UnPackArgs<'_>) -> Result<(), VerifyMsg> {
-        pack_unpack(dest, source, result.len(), inner_tiles.len(), perm.as_ref(), pos, tiles)
+    fn check(itn: &Interners, (source, dest, inner_tiles, perm, pos, tiles, result): UnPackArgs<'_>) -> Result<(), VerifyMsg> {
+        pack_unpack(itn, dest, source, result.len(), inner_tiles.len(), perm.as_ref(), pos, tiles)
     }
 }
 
@@ -214,9 +216,9 @@ fn fmr(f: &WinogradConv2DFmr) -> (i64, i64) {
 /// `linalg.winograd_filter_transform`：`WinogradFilterTransformOp::verify`（滤波器 (F, H, W, C)，输出 (alphaH, alphaW, C, F)）
 pub struct WinogradFilter;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &WinogradConv2DFmr)> for WinogradFilter {
-    fn check((filter, output, f): (&Type<'_>, &Type<'_>, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(fs), Some(os)) = (shape(filter), shape(output)) else { return Ok(()) };
+impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradFilter {
+    fn check(itn: &Interners, (filter, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(fs), Some(os)) = (shape(itn, filter), shape(itn, output)) else { return Ok(()) };
         if fs.len() != 4 {
             return Ok(());
         }
@@ -242,9 +244,9 @@ impl Constraint<(&Type<'_>, &Type<'_>, &WinogradConv2DFmr)> for WinogradFilter {
 /// `linalg.winograd_input_transform`：`WinogradInputTransformOp::verify`（输入 (N, H, W, C)，输出 (alphaH, alphaW, tileH, tileW, N, C)）
 pub struct WinogradInput;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &WinogradConv2DFmr)> for WinogradInput {
-    fn check((input, output, f): (&Type<'_>, &Type<'_>, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(is), Some(os)) = (shape(input), shape(output)) else { return Ok(()) };
+impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradInput {
+    fn check(itn: &Interners, (input, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(is), Some(os)) = (shape(itn, input), shape(itn, output)) else { return Ok(()) };
         if is.len() != 4 || os.len() != 6 {
             return Ok(());
         }
@@ -275,9 +277,9 @@ impl Constraint<(&Type<'_>, &Type<'_>, &WinogradConv2DFmr)> for WinogradInput {
 /// `linalg.winograd_output_transform`：`WinogradOutputTransformOp::verify`（值 (alphaH, alphaW, tileH, tileW, N, F)，输出 (N, H, W, F)）
 pub struct WinogradOutput;
 
-impl Constraint<(&Type<'_>, &Type<'_>, &WinogradConv2DFmr)> for WinogradOutput {
-    fn check((value, output, f): (&Type<'_>, &Type<'_>, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(vs), Some(os)) = (shape(value), shape(output)) else { return Ok(()) };
+impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradOutput {
+    fn check(itn: &Interners, (value, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(vs), Some(os)) = (shape(itn, value), shape(itn, output)) else { return Ok(()) };
         if vs.len() != 6 || os.len() != 4 {
             return Ok(());
         }

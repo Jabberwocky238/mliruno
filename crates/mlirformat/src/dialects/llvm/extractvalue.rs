@@ -21,10 +21,10 @@ impl<'a> IRParse<'a> for ExtractValueOp {
         let pos = parse_position(p)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let ty = p.ty()?.into_static();
-        p.typed(ssa, container, ty.clone());
-        let Some(res) = element_type(&ty, &pos) else { return p.err("invalid position for the aggregate type") };
-        Ok(ExtractValueOp { container, position: position_attr(&pos, 64), res: ssa.interners().legacy_ty(&res), attrs })
+        let ty = p.ty()?;
+        p.typed(ssa, container, ty);
+        let Some(res) = element_type(ssa.interners(), ty, &pos) else { return p.err("invalid position for the aggregate type") };
+        Ok(ExtractValueOp { container, position: position_attr(&pos, 64), res, attrs })
     }
 }
 

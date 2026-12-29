@@ -27,7 +27,7 @@ pub struct IFuncOp {
 }
 
 impl<'a> IRParse<'a> for IFuncOp {
-    fn ir_parse(_: &Context, _: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut linkage = dialect_attr("llvm.linkage", "external");
         let (mut visibility, mut unnamed_addr, mut stage) = (Visibility::Default, UnnamedAddr::None, 0);
         loop {
@@ -51,9 +51,15 @@ impl<'a> IRParse<'a> for IFuncOp {
         }
         let sym_name = Attribute::Str { lit: Str::Owned(String::from(p.symbol_name()?)), ty: None };
         p.expect(":")?;
-        let i_func_type = Attribute::Type(p.ty()?.into_static());
+        let i_func_type = {
+            let t = p.ty()?;
+            Attribute::Type(ssa.interners().legacy_type(t).clone())
+        };
         p.expect(",")?;
-        let resolver_type = Attribute::Type(p.ty()?.into_static());
+        let resolver_type = {
+            let t = p.ty()?;
+            Attribute::Type(ssa.interners().legacy_type(t).clone())
+        };
         let resolver = p.attr()?.into_static();
         let dict = p.opt_dict()?;
         let mut op = IFuncOp {
@@ -66,7 +72,7 @@ impl<'a> IRParse<'a> for IFuncOp {
             visibility_: Some(visibility),
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -74,7 +80,7 @@ impl<'a> IRParse<'a> for IFuncOp {
 }
 
 impl IRPrint for IFuncOp {
-    fn ir_print(&self, _: &Context, _: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
         out.push_str(dialect_word(&self.linkage, "llvm.linkage").unwrap_or("external"));
         out.push(' ');
@@ -93,7 +99,7 @@ impl IRPrint for IFuncOp {
             a => alloc::format!("{a}"),
         };
         out.push_str(&alloc::format!("{name} : {}, {} {}", ty(&self.i_func_type), ty(&self.resolver_type), self.resolver));
-        out.push_str(&p.attr_dict(&self.__attrs_with_props(&["sym_name", "i_func_type", "resolver", "resolver_type", "linkage", "unnamed_addr", "visibility_"]), &[]));
+        out.push_str(&p.attr_dict(&self.__attrs_with_props(ssa.interners(), &["sym_name", "i_func_type", "resolver", "resolver_type", "linkage", "unnamed_addr", "visibility_"]), &[]));
         out
     }
 }

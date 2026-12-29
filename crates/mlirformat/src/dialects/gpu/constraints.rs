@@ -1,43 +1,44 @@
 //! gpu 方言自己的类型约束（`GPUBase.td` / `GPUOps.td`），写在各 op 的 `traits(..)` 里（SPEC 6.4）。summary 照上游。
 
+use crate::shaped::{Shaped, dialect_type};
 use crate::constraint::type_constraint;
 use alloc::string::String;
 
-use mlircontext::{MemRefType, ShapedType as _, Type};
+use mlircontext::{Interners, Ty, TypeData};
 
 /// 类型是 `!gpu.<name>`（`gpu.mma_matrix` 带参数，只看名字）
-fn is_gpu(ty: &Type<'_>, name: &str) -> bool {
-    matches!(ty, Type::Extended(e) if e.name.strip_prefix("gpu.") == Some(name))
+fn is_gpu(itn: &Interners, ty: Ty, name: &str) -> bool {
+    dialect_type(itn, ty).and_then(|n| n.strip_prefix("gpu.")) == Some(name)
 }
 
 /// 元素是 i8 / i32 / f16 / f32 / f64（`GPU_MMAMemRef` 与 `gpu.subgroup_mma_store_matrix` 的源用）
-fn mma_scalar(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { width: 8 | 32, signedness: mlircontext::Signedness::Signless })
-        || matches!(t, Type::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64))
+fn mma_scalar(itn: &Interners, t: Ty) -> bool {
+    matches!(itn.ty_data(t), TypeData::Integer { width: 8 | 32, signedness: mlircontext::Signedness::Signless })
+        || matches!(itn.ty_data(t), TypeData::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64))
 }
 
-type_constraint!(GPU_AsyncToken, "async token type", |t| is_gpu(t, "async.token"));
-type_constraint!(GPU_SparseSpMatHandle, "sparse matrix handle type", |t| is_gpu(t, "sparse.spmat_handle"));
-type_constraint!(GPU_SparseDnTensorHandle, "dense tensor handle type", |t| is_gpu(t, "sparse.dntensor_handle"));
-type_constraint!(GPU_SparseSpGEMMOpHandle, "SpGEMM operation handle type", |t| is_gpu(t, "sparse.spgemmop_handle"));
-type_constraint!(GPU_MMAMatrix, "MMAMatrix type", |t| is_gpu(t, "mma_matrix"));
-type_constraint!(GPU_NamedBarrier, "named barrier type", |t| is_gpu(t, "named_barrier"));
+type_constraint!(GPU_AsyncToken, "async token type", |itn, t| is_gpu(itn, t, "async.token"));
+type_constraint!(GPU_SparseSpMatHandle, "sparse matrix handle type", |itn, t| is_gpu(itn, t, "sparse.spmat_handle"));
+type_constraint!(GPU_SparseDnTensorHandle, "dense tensor handle type", |itn, t| is_gpu(itn, t, "sparse.dntensor_handle"));
+type_constraint!(GPU_SparseSpGEMMOpHandle, "SpGEMM operation handle type", |itn, t| is_gpu(itn, t, "sparse.spgemmop_handle"));
+type_constraint!(GPU_MMAMatrix, "MMAMatrix type", |itn, t| is_gpu(itn, t, "mma_matrix"));
+type_constraint!(GPU_NamedBarrier, "named barrier type", |itn, t| is_gpu(itn, t, "named_barrier"));
 type_constraint!(
     GPU_MMAMemRef,
     "memref of 8-bit signless integer or 32-bit signless integer or 16-bit float or 32-bit float or 64-bit float or vector of 8-bit signless integer or 32-bit signless integer or 16-bit float or 32-bit float or 64-bit float values of ranks 1 values",
-    |t| MemRefType::try_from(t).is_ok_and(|m| {
-        let e = m.elem();
-        mma_scalar(e) || mlircontext::VectorType::try_from(e).is_ok_and(|v| v.rank() == Some(1) && mma_scalar(v.elem()))
+    |itn, t| Shaped::memref(t, itn).is_some_and(|m| {
+        let e = m.elem;
+        mma_scalar(itn, e) || Shaped::vector(e, itn).is_some_and(|v| v.rank() == Some(1) && mma_scalar(itn, v.elem))
     })
 );
-type_constraint!(AnyIntegerOrFloat, "Integer or Float", |t| matches!(t, Type::Integer { .. } | Type::Float(_)));
-type_constraint!(GPU_DynamicSharedMemRef, "1D memref of 8-bit signless integer values", |t| MemRefType::try_from(t)
-    .is_ok_and(|m| m.rank() == Some(1) && matches!(m.elem(), Type::Integer { width: 8, signedness: mlircontext::Signedness::Signless })));
-type_constraint!(GPU_PrintfArg, "integer or index or floating-point", |t| matches!(t, Type::Integer { .. } | Type::Index | Type::Float(_)));
+type_constraint!(AnyIntegerOrFloat, "Integer or Float", |itn, t| matches!(itn.ty_data(t), TypeData::Integer { .. } | TypeData::Float(_)));
+type_constraint!(GPU_DynamicSharedMemRef, "1D memref of 8-bit signless integer values", |itn, t| Shaped::memref(t, itn)
+    .is_some_and(|m| m.rank() == Some(1) && matches!(itn.ty_data(m.elem), TypeData::Integer { width: 8, signedness: mlircontext::Signedness::Signless })));
+type_constraint!(GPU_PrintfArg, "integer or index or floating-point", |itn, t| matches!(itn.ty_data(t), TypeData::Integer { .. } | TypeData::Index | TypeData::Float(_)));
 type_constraint!(
     GPU_MMAStoreSrc,
     "gpu.mma_matrix of 8-bit signed integer or 8-bit unsigned integer or 32-bit signless integer or 16-bit float or 32-bit float or 64-bit float values",
-    |t| is_gpu(t, "mma_matrix")
+    |itn, t| is_gpu(itn, t, "mma_matrix")
 );
 
 // ---- 上游手写的 verify()（`GPUDialect.cpp`） ----
@@ -47,15 +48,15 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, OpId, Traits, ValueId};
 
-use crate::{Constraint, ContextConstraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, Printer, SsaCfg};
 
 /// `GpuAllocSymbols(symbol_operands, memref)`：符号操作数个数等于布局的符号数（`AllocOp::verify`；报错同上游，不带个数）
 pub struct GpuAllocSymbols;
 
-impl Constraint<(&[&Type<'_>], &Type<'static>)> for GpuAllocSymbols {
-    fn check((symbols, ty): (&[&Type<'_>], &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let Ok(m) = MemRefType::try_from(ty) else { return Ok(()) };
-        let want = m.layout().filter(|l| !l.is_identity_map()).and_then(|l| mlircontext::AffineMap::try_from(l).ok()).map_or(0, |map| map.syms as usize);
+impl Constraint<(&[Ty], Ty)> for GpuAllocSymbols {
+    fn check(itn: &Interners, (symbols, ty): (&[Ty], Ty)) -> Result<(), crate::VerifyMsg> {
+        let Some(m) = Shaped::memref(ty, itn) else { return Ok(()) };
+        let want = m.layout(itn).filter(|l| !l.is_identity_map()).and_then(|l| mlircontext::AffineMap::try_from(l).ok()).map_or(0, |map| map.syms as usize);
         if symbols.len() != want {
             return Err(String::from("symbol operand count does not equal memref symbol count").into());
         }
@@ -66,8 +67,8 @@ impl Constraint<(&[&Type<'_>], &Type<'static>)> for GpuAllocSymbols {
 /// `NamedBarrierScope(named_barrier, scope)`：带命名屏障时作用域须是 workgroup（缺省即 workgroup；`BarrierOp::verify`）
 pub struct NamedBarrierScope;
 
-impl Constraint<(&[&Type<'_>], &Option<Attribute<'static>>)> for NamedBarrierScope {
-    fn check((named, scope): (&[&Type<'_>], &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[Ty], &Option<Attribute<'static>>)> for NamedBarrierScope {
+    fn check(_: &Interners, (named, scope): (&[Ty], &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         if !named.is_empty() && scope.as_ref().is_some_and(|s| !format!("{s}").contains("workgroup")) {
             return Err(String::from("named barriers require workgroup scope").into());
         }
@@ -78,8 +79,9 @@ impl Constraint<(&[&Type<'_>], &Option<Attribute<'static>>)> for NamedBarrierSco
 /// `DynamicSharedMemory(result_memref)`：在有符号表的 op 里；地址空间 workgroup；形状不是静态的（`DynamicSharedMemoryOp::verify`）
 pub struct DynamicSharedMemory;
 
-impl ContextConstraint<(&Type<'static>,)> for DynamicSharedMemory {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (ty,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
+impl ContextConstraint<(Ty,)> for DynamicSharedMemory {
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (ty,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        let itn = ssa.interners();
         let mut at = ssa.op(op).parent_op();
         let mut in_table = false;
         while let Some(p) = at {
@@ -92,11 +94,11 @@ impl ContextConstraint<(&Type<'static>,)> for DynamicSharedMemory {
         if !in_table {
             return Err(String::from("must be inside an op with symbol table").into());
         }
-        let Ok(m) = MemRefType::try_from(ty) else { return Ok(()) };
-        if !m.memory_space().is_some_and(|s| format!("{s}").contains("workgroup")) {
+        let Some(m) = Shaped::memref(ty, itn) else { return Ok(()) };
+        if !m.memory_space(itn).is_some_and(|s| format!("{s}").contains("workgroup")) {
             return Err(String::from("address space must be address_space<workgroup>").into());
         }
-        if m.shape().is_some_and(|d| d.iter().all(|x| !matches!(x, mlircontext::Dim::Dynamic))) {
+        if m.shape.is_some_and(|d| d.iter().all(|x| !matches!(x, mlircontext::Dim::Dynamic))) {
             return Err(String::from("result memref type must be memref<?xi8, #gpu.address_space<workgroup>>").into());
         }
         Ok(())
@@ -106,13 +108,13 @@ impl ContextConstraint<(&Type<'static>,)> for DynamicSharedMemory {
 /// `MemcpyCompatible(dst, src)`：元素类型相同、形状相容（`MemcpyOp::verify`）
 pub struct MemcpyCompatible;
 
-impl Constraint<(&Type<'_>, &Type<'_>)> for MemcpyCompatible {
-    fn check((dst, src): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
-        let (Ok(d), Ok(s)) = (MemRefType::try_from(dst), MemRefType::try_from(src)) else { return Ok(()) };
-        if d.elem() != s.elem() {
+impl Constraint<(Ty, Ty)> for MemcpyCompatible {
+    fn check(itn: &Interners, (dst, src): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        let (Some(d), Some(s)) = (Shaped::memref(dst, itn), Shaped::memref(src, itn)) else { return Ok(()) };
+        if d.elem != s.elem {
             return Err(String::from("arguments have incompatible element type").into());
         }
-        if let (Some(a), Some(b)) = (d.shape(), s.shape())
+        if let (Some(a), Some(b)) = (d.shape, s.shape)
             && (a.len() != b.len() || a.iter().zip(b).any(|(x, y)| !matches!(x, mlircontext::Dim::Dynamic) && !matches!(y, mlircontext::Dim::Dynamic) && x != y))
         {
             return Err(String::from("arguments have incompatible shape").into());
@@ -127,14 +129,14 @@ pub struct GpuReturn;
 impl ContextConstraint<(&Vec<ValueId>,)> for GpuReturn {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<super::Func>()) else { return Ok(()) };
-        let Type::Function(ft) = &f.function_type else { return Ok(()) };
-        let results = &ft.results;
+        let itn = ssa.interners();
+        let TypeData::Function { results, .. } = itn.ty_data(f.function_type) else { return Ok(()) };
         if results.len() != operands.len() {
             return Err(format!("expected {} result operands", results.len()).into());
         }
-        for (i, (t, &v)) in results.iter().zip(operands).enumerate() {
-            if ssa.value(v).ty() != t {
-                return Err(format!("unexpected type `{}' for operand #{i}", ssa.value(v).ty()).into());
+        for (i, (&t, &v)) in results.iter().zip(operands).enumerate() {
+            if ssa.value(v).ty_id() != t {
+                return Err(format!("unexpected type `{}' for operand #{i}", Printer::type_text(itn, ssa.value(v).ty_id())).into());
             }
         }
         Ok(())
@@ -142,24 +144,24 @@ impl ContextConstraint<(&Vec<ValueId>,)> for GpuReturn {
 }
 
 /// `!gpu.mma_matrix<.., "XOp">` 的操作数种类
-fn mma_operand(t: &Type<'_>) -> Option<String> {
-    super::MmaMatrix::of(t).map(|m| m.operand)
+fn mma_operand(itn: &Interners, t: Ty) -> Option<String> {
+    super::MmaMatrix::of(t, itn).map(|m| m.operand)
 }
 
 /// 最内维步长为 1（上游 `isLastDimUnitStride`；无秩、取不到步长的不算）
-fn last_dim_unit_stride(t: &Type<'_>) -> bool {
-    MemRefType::try_from(t).ok().and_then(|m| m.strides_and_offset()).is_some_and(|(s, _)| s.last().is_none_or(|&x| x == 1))
+fn last_dim_unit_stride(itn: &Interners, t: Ty) -> bool {
+    Shaped::memref(t, itn).and_then(|m| m.strides_and_offset(itn)).is_some_and(|(s, _)| s.last().is_none_or(|&x| x == 1))
 }
 
 /// `MmaLoad(src_memref, res)`（`SubgroupMmaLoadMatrixOp::verify`）
 pub struct MmaLoad;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for MmaLoad {
-    fn check((src, res): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        if !last_dim_unit_stride(src) {
+impl Constraint<(Ty, Ty)> for MmaLoad {
+    fn check(itn: &Interners, (src, res): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        if !last_dim_unit_stride(itn, src) {
             return Err(crate::VerifyMsg::plain("expected source memref most minor dim must have unit stride"));
         }
-        if !matches!(mma_operand(res).as_deref(), Some("AOp" | "BOp" | "COp")) {
+        if !matches!(mma_operand(itn, res).as_deref(), Some("AOp" | "BOp" | "COp")) {
             return Err(crate::VerifyMsg::plain("only AOp, BOp and COp can be loaded"));
         }
         Ok(())
@@ -169,12 +171,12 @@ impl Constraint<(&Type<'_>, &Type<'static>)> for MmaLoad {
 /// `MmaStore(src, dst_memref)`（`SubgroupMmaStoreMatrixOp::verify`）
 pub struct MmaStore;
 
-impl Constraint<(&Type<'_>, &Type<'_>)> for MmaStore {
-    fn check((src, dst): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
-        if !last_dim_unit_stride(dst) {
+impl Constraint<(Ty, Ty)> for MmaStore {
+    fn check(itn: &Interners, (src, dst): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        if !last_dim_unit_stride(itn, dst) {
             return Err(crate::VerifyMsg::plain("expected destination memref most minor dim must have unit stride"));
         }
-        if mma_operand(src).as_deref() != Some("COp") {
+        if mma_operand(itn, src).as_deref() != Some("COp") {
             return Err(crate::VerifyMsg::plain("expected the operand matrix being stored to have 'COp' operand type"));
         }
         Ok(())
@@ -185,7 +187,7 @@ impl Constraint<(&Type<'_>, &Type<'_>)> for MmaStore {
 pub struct GPUObjectArrayAttr;
 
 impl crate::AttrConstraint for GPUObjectArrayAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
+    fn holds(_: &Interners, a: &Attribute<'_>) -> bool {
         let Attribute::Array(xs) = a else { return false };
         xs.iter().all(|x| matches!(x, Attribute::Extended { ext, .. } if &*ext.name == "gpu.object"))
     }

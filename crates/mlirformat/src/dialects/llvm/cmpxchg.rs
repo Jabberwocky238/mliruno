@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::Interners;
+
 #[mlir::op(
     "llvm.cmpxchg",
     format = "(`weak` $weak^)? (`volatile` $volatile_^)? $ptr `,` $cmp `,` $val (`syncscope` `(` $syncscope^ `)`)? $success_ordering $failure_ordering attr-dict `:` qualified(type($ptr)) `,` type($val)",
@@ -25,8 +27,8 @@ pub struct AtomicCmpXchgOp {
 }
 
 /// 结果类型 `!llvm.struct<(T, i1)>`（MLIR `getValAndBoolStructType`）：`T` 是 `val` 的类型
-fn cmpxchg_result(t: &Type<'_>) -> Type<'static> {
-    super::LlvmStruct { name: None, packed: false, opaque: false, fields: Some(alloc::vec![t.to_static(), Type::int(1)]) }.to_type()
+fn cmpxchg_result(itn: &Interners, t: Ty) -> Ty {
+    super::LlvmStruct { name: None, packed: false, opaque: false, fields: Some(alloc::vec![t, Ty::I1]) }.ty(itn)
 }
 
 /// 结果类型由 `val` 推出（custom 形式里不写），generic / custom 读写都同 mlir-opt

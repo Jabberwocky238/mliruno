@@ -42,22 +42,22 @@ impl<'a> IRParse<'a> for DmaStartOp {
         let types = p.types()?;
         let [src_ty, dst_ty, tag_ty] = &types[..] else { return p.err("fewer/more types expected") };
         let mut op = DmaStartOp { attrs, ..Default::default() };
-        let mut push = |p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, v: ValueId, t: Type<'a>| {
+        let mut push = |p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, v: ValueId, t: Ty| {
             p.typed(ssa, v, t);
             op.operands.push(v);
         };
-        push(p, ssa, src, src_ty.clone());
+        push(p, ssa, src, *src_ty);
         for v in src_idx {
-            push(p, ssa, v, Type::Index);
+            push(p, ssa, v, Ty::INDEX);
         }
-        push(p, ssa, dst, dst_ty.clone());
+        push(p, ssa, dst, *dst_ty);
         for v in dst_idx {
-            push(p, ssa, v, Type::Index);
+            push(p, ssa, v, Ty::INDEX);
         }
-        push(p, ssa, num, Type::Index);
-        push(p, ssa, tag, tag_ty.clone());
+        push(p, ssa, num, Ty::INDEX);
+        push(p, ssa, tag, *tag_ty);
         for v in tag_idx.into_iter().chain(stride) {
-            push(p, ssa, v, Type::Index);
+            push(p, ssa, v, Ty::INDEX);
         }
         Ok(op)
     }

@@ -79,27 +79,27 @@ impl<'a> IRParse<'a> for GEPOp {
         let attrs: Vec<NamedAttr<'_>> = p.opt_dict()?;
         p.expect(":")?;
         let f = p.fn_ty()?;
-        let (ins, outs) = (&f.inputs, &f.results);
+        let (ins, outs) = (&f.0, &f.1);
         if ins.len() != 1 + dynamic_indices.len() || outs.len() != 1 {
             return p.err("operand and result count does not match the function type");
         }
-        p.typed(ssa, base, ins[0].clone().into_static());
+        p.typed(ssa, base, ins[0]);
         for (v, t) in dynamic_indices.iter().zip(&ins[1..]) {
-            p.typed(ssa, *v, t.clone().into_static());
+            p.typed(ssa, *v, *t);
         }
-        let res = ssa.interners().legacy_ty(&outs[0]);
+        let res = outs[0];
         p.expect(",")?;
-        let elem = p.ty()?.into_static();
+        let elem = p.ty()?;
         let mut op = GEPOp {
             base,
             dynamic_indices,
             raw_constant_indices: position_attr(&raw, 32),
-            elem_type: Attribute::Type(elem),
+            elem_type: Attribute::Type(ssa.interners().legacy_type(elem).clone()),
             no_wrap_flags: Some(Attribute::of_int(i128::from(bits), Type::int(32))),
             res,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(attrs) {
+        if let Err(e) = op.__absorb_attrs(ssa.interners(), attrs) {
             return p.err(e);
         }
         Ok(op)
@@ -118,7 +118,7 @@ impl IRPrint for GEPOp {
             .into_iter()
             .map(|i| if i == DYNAMIC_INDEX { dynamic.next().map_or_else(String::new, |v| p.value(*v)) } else { alloc::format!("{i}") })
             .collect();
-        let ins: Vec<Type<'_>> = core::iter::once(self.base).chain(self.dynamic_indices.iter().copied()).map(|v| ssa.value(v).ty().clone()).collect();
+        let ins: Vec<Ty> = core::iter::once(self.base).chain(self.dynamic_indices.iter().copied()).map(|v| ssa.value(v).ty_id()).collect();
         let elem = match &self.elem_type {
             Attribute::Type(t) => alloc::format!("{t}"),
             a => alloc::format!("{a}"),
@@ -129,8 +129,8 @@ impl IRPrint for GEPOp {
             if flags.is_empty() { "" } else { " " },
             p.value(self.base),
             indices.join(", "),
-            p.attr_dict(&self.__attrs_with_props(&["elem_type", "noWrapFlags", "rawConstantIndices"]), &[]),
-            Signature(&ins, core::slice::from_ref(ssa.interners().legacy_type(self.res))),
+            p.attr_dict(&self.__attrs_with_props(ssa.interners(), &["elem_type", "noWrapFlags", "rawConstantIndices"]), &[]),
+            crate::Printer::signature_text(ssa.interners(), &ins, &[self.res]),
         )
     }
 }

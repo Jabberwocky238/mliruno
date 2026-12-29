@@ -5,7 +5,9 @@
 
 use alloc::{format, string::String};
 
-use mlircontext::Type;
+use mlircontext::{Interners, Ty};
+
+use crate::shaped::Shaped;
 
 /// `AllTypesMatch` 一族比较的是类型的哪一部分
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,14 +24,16 @@ pub enum TypeMatch {
 
 impl TypeMatch {
     /// `names` 是各字段在 ODS 里的名字，`types` 是它们的类型；不全相同时报错同上游
-    pub fn check(self, names: &str, types: &[&Type<'_>]) -> Result<(), String> {
+    pub fn check(self, itn: &Interners, names: &str, types: &[Ty]) -> Result<(), String> {
         let Some((first, rest)) = types.split_first() else { return Ok(()) };
-        let same = match self {
-            Self::Type => rest.iter().all(|t| *t == *first),
-            Self::ElementType => rest.iter().all(|t| t.element_type() == first.element_type()),
-            Self::Shape => rest.iter().all(|t| t.shaped().map(|s| &s.shape) == first.shaped().map(|s| &s.shape)),
-            Self::Rank => rest.iter().all(|t| t.shaped().map(|s| s.shape.as_ref().map(alloc::vec::Vec::len)) == first.shaped().map(|s| s.shape.as_ref().map(alloc::vec::Vec::len))),
-        };
+        let shape = |t: Ty| Shaped::of(t, itn).map(|s| s.shape);
+        let rank = |t: Ty| Shaped::of(t, itn).map(|s| s.rank());
+        let same = rest.iter().all(|t| match self {
+            Self::Type => t == first,
+            Self::ElementType => Shaped::elem_of(*t, itn) == Shaped::elem_of(*first, itn),
+            Self::Shape => shape(*t) == shape(*first),
+            Self::Rank => rank(*t) == rank(*first),
+        });
         if same {
             return Ok(());
         }
@@ -50,12 +54,12 @@ pub trait TypesMatchWith {
     const SUMMARY: &'static str;
 
     /// 由 `from` 的类型得到 `to` 应有的类型；得不到时为 `None`（视为不满足）
-    fn transform(from: &Type<'_>) -> Option<Type<'static>>;
+    fn transform(itn: &Interners, from: Ty) -> Option<Ty>;
 
     /// 检查；报错同上游
-    fn check(from: &Type<'_>, to: &Type<'_>) -> Result<(), String> {
-        match Self::transform(from) {
-            Some(t) if t == *to => Ok(()),
+    fn check(itn: &Interners, from: Ty, to: Ty) -> Result<(), String> {
+        match Self::transform(itn, from) {
+            Some(t) if t == to => Ok(()),
             _ => Err(format!("failed to verify that {}", Self::SUMMARY)),
         }
     }

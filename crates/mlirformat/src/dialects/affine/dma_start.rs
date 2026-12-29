@@ -42,13 +42,12 @@ impl<'a> IRParse<'a> for DmaStartOp {
         let types = p.types()?;
         let [src_ty, dst_ty, tag_ty] = &types[..] else { return p.err("fewer/more types expected") };
         for ((m, idx), t) in memrefs.into_iter().zip([src_ty, dst_ty, tag_ty]) {
-            let t = t.clone().into_static();
-            p.typed(ssa, m, t.clone());
+            p.typed(ssa, m, *t);
             op.operands.push(m);
             op.operands.extend(idx);
         }
         for v in std::iter::once(num).chain(stride) {
-            p.typed(ssa, v, Type::Index);
+            p.typed(ssa, v, Ty::INDEX);
             op.operands.push(v);
         }
         let [src_map, dst_map, tag_map]: [Attribute<'static>; 3] = maps.try_into().unwrap_or_default();

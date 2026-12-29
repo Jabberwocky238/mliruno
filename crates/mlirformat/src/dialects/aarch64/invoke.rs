@@ -131,10 +131,10 @@ impl<'a> IRParse<'a> for Invoke {
         p.expect("->")?;
         let results = p.types()?;
         let Some((lr, rest)) = results.split_first() else { return p.err("第一个结果必须是 !aarch64.x<30>") };
-        if Gpr::try_from(lr) != Ok(LR) {
+        if Gpr::try_from(ssa.interners().legacy_type(*lr)) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
-        let Ok(defs) = rest.iter().map(|t| DataReg::try_from(t).ok().filter(|r| r.num().is_some()).ok_or(())).collect::<Result<Vec<_>, _>>() else {
+        let Ok(defs) = rest.iter().map(|&t| DataReg::try_from(ssa.interners().legacy_type(t)).ok().filter(|r| r.num().is_some()).ok_or(())).collect::<Result<Vec<_>, _>>() else {
             return p.err("隐式写的结果须为物理寄存器");
         };
         Ok(Self { callee, rn, implicit_uses: uses, implicit_defs: defs, dest, dest_args, unwind, unwind_args })

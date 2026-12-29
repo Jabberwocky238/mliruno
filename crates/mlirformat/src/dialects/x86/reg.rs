@@ -235,12 +235,12 @@ impl Reg for Gpr {
 
 /// 操作位宽作属性（没有结果寄存器的 op，如 `cmp`、写内存）：通用格式里是位数 `size = 64`
 impl PropValue for Size {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        Self::from_bits(<i64 as PropValue>::from_attr(a, spec)?).ok_or(())
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        Self::from_bits(<i64 as PropValue>::from_attr(itn, a, spec)?).ok_or(())
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
-        i64::from(self.bits()).to_attr(spec)
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
+        i64::from(self.bits()).to_attr(itn, spec)
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -248,15 +248,15 @@ impl PropValue for Size {
         Self::from_bits(v).map_or_else(|| p.err(format!("位宽 {v} 应为 8 / 16 / 32 / 64")), Ok)
     }
 
-    fn print(&self, _: &Slot) -> String {
+    fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
         format!("{}", self.bits())
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self::Q
     }
 

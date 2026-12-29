@@ -26,19 +26,19 @@ impl<'a> IRParse<'a> for IfOp {
             return p.err("expected type for condition operand");
         }
         let cond = p.ty()?;
-        p.typed(ssa, op.condition, cond.clone());
+        p.typed(ssa, op.condition, cond);
         if list {
             let fty = p.fn_ty()?;
-            if fty.inputs.len() != assigns.len() {
-                return p.err(format!("expected as many input types as operands (expected {} got {})", assigns.len(), fty.inputs.len()));
+            if fty.0.len() != assigns.len() {
+                return p.err(format!("expected as many input types as operands (expected {} got {})", assigns.len(), fty.0.len()));
             }
-            for ((_, v), t) in assigns.into_iter().zip(&fty.inputs) {
-                p.typed(ssa, v, t.clone());
+            for ((_, v), t) in assigns.into_iter().zip(&fty.0) {
+                p.typed(ssa, v, *t);
                 op.input_list.push(v);
             }
-            op.output_list = fty.results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.output_list = fty.1;
         } else if p.eat("->") {
-            op.output_list = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.output_list = p.arrow_types()?;
         }
         op.then_graph = p.region(ctx, ssa)?;
         op.else_graph = if p.eat_kw("else") { p.region(ctx, ssa)? } else { p.empty_region(ssa) };
@@ -54,13 +54,9 @@ impl IRPrint for IfOp {
         out.push_str(&crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list));
         out.push_str(&format!(" : {}", ssa.value(self.condition).ty()));
         if !self.input_list.is_empty() {
-            out.push_str(&format!(" ({})", mlircontext::Type::join(self.input_list.iter().map(|v| ssa.value(*v).ty()))));
+            out.push_str(&format!(" ({})", crate::Printer::types_text(ssa.interners(), self.input_list.iter().map(|v| ssa.value(*v).ty_id()))));
         }
-        let output_list: Vec<Type<'static>> = self.output_list.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
-        match &output_list[..] {
-            [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!(" -> {t}")),
-            ts => out.push_str(&format!(" -> ({})", mlircontext::Type::join(ts))),
-        }
+        out.push_str(&format!(" -> {}", crate::Printer::results_text(ssa.interners(), &self.output_list)));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.then_graph, true));
         if !ssa.region(self.else_graph).blocks().is_empty() {

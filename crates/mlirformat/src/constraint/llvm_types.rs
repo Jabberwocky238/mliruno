@@ -5,26 +5,30 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{FloatKind, ShapedKind, Signedness, Type};
+use mlircontext::{FloatKind, Interners, ShapedKind, Signedness, Ty, TypeData};
 
 use super::types::{AnyTypeOf, TypeConstraint};
+use crate::shaped::Shaped;
 
 /// `!llvm.<名字>` 类型的名字（不是 llvm 方言类型时为 `None`）
-fn llvm_name<'t>(ty: &'t Type<'_>) -> Option<&'t str> {
-    ty.extended()?.name.strip_prefix("llvm.")
+fn llvm_name(itn: &Interners, ty: Ty) -> Option<&str> {
+    match itn.ty_data(ty) {
+        TypeData::Extended { name, .. } => itn.sym_str(*name).strip_prefix("llvm."),
+        _ => None,
+    }
 }
 
 /// 上游 `isCompatibleFloatingPointType`
-fn llvm_float(ty: &Type<'_>) -> bool {
-    matches!(ty, Type::Float(FloatKind::BF16 | FloatKind::F16 | FloatKind::F32 | FloatKind::F64 | FloatKind::F80 | FloatKind::F128)) || llvm_name(ty) == Some("ppc_fp128")
+fn llvm_float(itn: &Interners, ty: Ty) -> bool {
+    matches!(itn.ty_data(ty), TypeData::Float(FloatKind::BF16 | FloatKind::F16 | FloatKind::F32 | FloatKind::F64 | FloatKind::F80 | FloatKind::F128)) || llvm_name(itn, ty) == Some("ppc_fp128")
 }
 
 /// 上游 `isCompatibleVectorType`：一维 vector，元素是无符号性整数、llvm 浮点或指针
-fn llvm_vector(ty: &Type<'_>) -> bool {
-    ty.shaped().is_some_and(|s| {
+fn llvm_vector(itn: &Interners, ty: Ty) -> bool {
+    Shaped::of(ty, itn).is_some_and(|s| {
         s.kind == ShapedKind::Vector
-            && s.shape.as_ref().is_some_and(|d| d.len() == 1)
-            && (matches!(&*s.elem, Type::Integer { signedness: Signedness::Signless, .. }) || llvm_float(&s.elem) || llvm_name(&s.elem) == Some("ptr"))
+            && s.rank() == Some(1)
+            && (matches!(itn.ty_data(s.elem), TypeData::Integer { signedness: Signedness::Signless, .. }) || llvm_float(itn, s.elem) || llvm_name(itn, s.elem) == Some("ptr"))
     })
 }
 
@@ -32,13 +36,13 @@ fn llvm_vector(ty: &Type<'_>) -> bool {
 pub struct LLVM_Type;
 
 impl TypeConstraint for LLVM_Type {
-    fn holds(ty: &Type<'_>) -> bool {
-        match ty {
-            Type::Integer { signedness, .. } => *signedness == Signedness::Signless,
-            Type::Token => true,
-            Type::Shaped(s) => s.kind == ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| d.len() == 1),
-            Type::Extended(_) => matches!(llvm_name(ty), Some("array" | "byte" | "func" | "label" | "metadata" | "ppc_fp128" | "ptr" | "struct" | "target" | "void" | "x86_amx")),
-            _ => llvm_float(ty),
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        match itn.ty_data(ty) {
+            TypeData::Integer { signedness, .. } => *signedness == Signedness::Signless,
+            TypeData::Token => true,
+            TypeData::Shaped { kind, shape, .. } => *kind == ShapedKind::Vector && shape.as_ref().is_some_and(|d| d.len() == 1),
+            TypeData::Extended { .. } => matches!(llvm_name(itn, ty), Some("array" | "byte" | "func" | "label" | "metadata" | "ppc_fp128" | "ptr" | "struct" | "target" | "void" | "x86_amx")),
+            _ => llvm_float(itn, ty),
         }
     }
 
@@ -51,8 +55,8 @@ impl TypeConstraint for LLVM_Type {
 pub struct LLVM_AnyFloat;
 
 impl TypeConstraint for LLVM_AnyFloat {
-    fn holds(ty: &Type<'_>) -> bool {
-        llvm_float(ty)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        llvm_float(itn, ty)
     }
 
     fn summary() -> String {
@@ -64,8 +68,8 @@ impl TypeConstraint for LLVM_AnyFloat {
 pub struct LLVM_AnyPointer;
 
 impl TypeConstraint for LLVM_AnyPointer {
-    fn holds(ty: &Type<'_>) -> bool {
-        llvm_name(ty) == Some("ptr")
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        llvm_name(itn, ty) == Some("ptr")
     }
 
     fn summary() -> String {
@@ -77,9 +81,12 @@ impl TypeConstraint for LLVM_AnyPointer {
 pub struct LLVM_PointerInAddressSpace<const N: u32>;
 
 impl<const N: u32> TypeConstraint for LLVM_PointerInAddressSpace<N> {
-    fn holds(ty: &Type<'_>) -> bool {
-        let Some(e) = ty.extended().filter(|_| llvm_name(ty) == Some("ptr")) else { return false };
-        let space = match e.body.as_deref().map(str::trim) {
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        if llvm_name(itn, ty) != Some("ptr") {
+            return false;
+        }
+        let TypeData::Extended { body, .. } = itn.ty_data(ty) else { return false };
+        let space = match body.map(|b| itn.sym_str(b).trim()) {
             None | Some("") => Some(0),
             Some(b) => b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).and_then(|n| n.trim().parse::<u32>().ok()),
         };
@@ -95,8 +102,8 @@ impl<const N: u32> TypeConstraint for LLVM_PointerInAddressSpace<N> {
 pub struct LLVM_AnyStruct;
 
 impl TypeConstraint for LLVM_AnyStruct {
-    fn holds(ty: &Type<'_>) -> bool {
-        llvm_name(ty) == Some("struct")
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        llvm_name(itn, ty) == Some("struct")
     }
 
     fn summary() -> String {
@@ -108,8 +115,8 @@ impl TypeConstraint for LLVM_AnyStruct {
 pub struct LLVM_AnyAggregate;
 
 impl TypeConstraint for LLVM_AnyAggregate {
-    fn holds(ty: &Type<'_>) -> bool {
-        matches!(llvm_name(ty), Some("struct" | "array"))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        matches!(llvm_name(itn, ty), Some("struct" | "array"))
     }
 
     fn summary() -> String {
@@ -121,8 +128,8 @@ impl TypeConstraint for LLVM_AnyAggregate {
 pub struct LLVM_AnyVector;
 
 impl TypeConstraint for LLVM_AnyVector {
-    fn holds(ty: &Type<'_>) -> bool {
-        llvm_vector(ty)
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        llvm_vector(itn, ty)
     }
 
     fn summary() -> String {
@@ -134,8 +141,8 @@ impl TypeConstraint for LLVM_AnyVector {
 pub struct LLVM_VectorOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for LLVM_VectorOf<T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        llvm_vector(ty) && T::holds(ty.element_type())
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        llvm_vector(itn, ty) && T::holds(itn, Shaped::elem_of(ty, itn))
     }
 
     fn summary() -> String {

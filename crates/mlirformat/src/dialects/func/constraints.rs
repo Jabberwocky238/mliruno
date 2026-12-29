@@ -4,10 +4,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, RegionId, Type, ValueId};
+use mlircontext::{Context, Interners, OpId, RegionId, Ty, TypeData, ValueId};
 
 use super::FuncOp;
-use crate::{Constraint, ContextConstraint, SsaCfg, VerifyMsg};
+use crate::{Constraint, ContextConstraint, Printer, SsaCfg, VerifyMsg};
 
 /// `func.return`：操作数个数与类型同所在函数的结果（`ReturnOp::verify`）
 pub struct ReturnMatchesFunc;
@@ -15,15 +15,16 @@ pub struct ReturnMatchesFunc;
 impl ContextConstraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<FuncOp>()) else { return Ok(()) };
-        let Some(ft) = f.function_type.function() else { return Ok(()) };
-        if operands.len() != ft.results.len() {
-            return Err(format!("has {} operands, but enclosing function (@{}) returns {}", operands.len(), f.sym_name, ft.results.len()).into());
+        let itn = ssa.interners();
+        let TypeData::Function { results, .. } = itn.ty_data(f.function_type) else { return Ok(()) };
+        if operands.len() != results.len() {
+            return Err(format!("has {} operands, but enclosing function (@{}) returns {}", operands.len(), f.sym_name, results.len()).into());
         }
-        for (i, (v, want)) in operands.iter().zip(&ft.results).enumerate() {
-            if ssa.value(*v).ty() != want {
-                let got = ssa.value(*v).ty();
+        for (i, (v, &want)) in operands.iter().zip(results).enumerate() {
+            let got = ssa.value(*v).ty_id();
+            if got != want {
                 // 上游这里是 emitError()：不带 op 前缀
-                return Err(VerifyMsg::plain(format!("type of return operand {i} ('{got}') doesn't match function result type ('{want}') in function @{}", f.sym_name)));
+                return Err(VerifyMsg::plain(format!("type of return operand {i} ('{got}') doesn't match function result type ('{want}') in function @{}", f.sym_name, got = Printer::type_text(itn, got), want = Printer::type_text(itn, want))));
             }
         }
         Ok(())
@@ -33,13 +34,13 @@ impl ContextConstraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
 /// `func.call_indirect`：被调函数类型的参数、结果同实参、结果（ODS 的两条 `PredOpTrait`）
 pub struct CalleeTypes;
 
-impl Constraint<(&Type<'_>, &[&Type<'_>], &[&Type<'_>])> for CalleeTypes {
-    fn check((callee, args, results): (&Type<'_>, &[&Type<'_>], &[&Type<'_>])) -> Result<(), crate::VerifyMsg> {
-        let Some(ft) = callee.function() else { return Ok(()) };
-        if ft.inputs.len() != args.len() || ft.inputs.iter().zip(args).any(|(t, v)| *v != t) {
+impl Constraint<(Ty, &[Ty], &[Ty])> for CalleeTypes {
+    fn check(itn: &Interners, (callee, args, results): (Ty, &[Ty], &[Ty])) -> Result<(), crate::VerifyMsg> {
+        let TypeData::Function { inputs, results: want } = itn.ty_data(callee) else { return Ok(()) };
+        if **inputs != *args {
             return Err(String::from("failed to verify that callee input types match argument types").into());
         }
-        if ft.results.len() != results.len() || ft.results.iter().zip(results).any(|(t, &r)| t != r) {
+        if **want != *results {
             return Err(String::from("failed to verify that callee result types match result types").into());
         }
         Ok(())
@@ -49,18 +50,19 @@ impl Constraint<(&Type<'_>, &[&Type<'_>], &[&Type<'_>])> for CalleeTypes {
 /// `func.func`：有函数体时入口块参数同签名的参数（`FunctionOpInterface::verifyBody`）
 pub struct EntryMatchesSignature;
 
-impl ContextConstraint<(&Type<'static>, &RegionId)> for EntryMatchesSignature {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ty, body): (&Type<'static>, &RegionId)) -> Result<(), crate::VerifyMsg> {
-        let Some(ft) = ty.function() else { return Ok(()) };
+impl ContextConstraint<(Ty, &RegionId)> for EntryMatchesSignature {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ty, body): (Ty, &RegionId)) -> Result<(), crate::VerifyMsg> {
+        let itn = ssa.interners();
+        let TypeData::Function { inputs, .. } = itn.ty_data(ty) else { return Ok(()) };
         let Some(&entry) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let args = ssa.block(entry).args();
-        if args.len() != ft.inputs.len() {
-            return Err(format!("entry block must have {} arguments to match function signature", ft.inputs.len()).into());
+        if args.len() != inputs.len() {
+            return Err(format!("entry block must have {} arguments to match function signature", inputs.len()).into());
         }
-        for (i, (v, want)) in args.iter().zip(&ft.inputs).enumerate() {
-            let got = ssa.value(*v).ty();
+        for (i, (v, &want)) in args.iter().zip(inputs).enumerate() {
+            let got = ssa.value(*v).ty_id();
             if got != want {
-                return Err(format!("type of entry block argument #{i}('{got}') must match the type of the corresponding argument in function signature('{want}')").into());
+                return Err(format!("type of entry block argument #{i}('{}') must match the type of the corresponding argument in function signature('{}')", Printer::type_text(itn, got), Printer::type_text(itn, want)).into());
             }
         }
         Ok(())

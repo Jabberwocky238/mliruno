@@ -68,7 +68,7 @@ impl<'a> IRParse<'a> for Blr {
         let uses = Implicit::ir_parse_uses(ssa, p)?;
         let all: Vec<ValueId> = core::iter::once(rn).chain(uses.iter().copied()).collect();
         let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &all, 1)?;
-        if Gpr::try_from(&fixed[0]) != Ok(LR) {
+        if Gpr::try_from(ssa.interners().legacy_type(fixed[0])) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
         Ok(Self { rn, implicit_uses: uses, implicit_defs: defs })

@@ -1,5 +1,7 @@
 use super::*;
 
+use mlircontext::TypeData;
+
 /// `func.call_indirect %callee(%args) {attrs} : (ins) -> outs`
 #[mlir::op(
     "func.call_indirect",
@@ -21,18 +23,19 @@ impl<'a> IRParse<'a> for CallIndirect {
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
         let f = p.fn_ty()?;
-        p.typed(ssa, callee, Type::Function(Box::new(f.clone())));
-        for (v, t) in callee_operands.iter().zip(&f.inputs) {
-            p.typed(ssa, *v, t.clone());
+        let callee_ty = ssa.interners().ty(TypeData::Function { inputs: f.0.clone().into(), results: f.1.clone().into() });
+        p.typed(ssa, callee, callee_ty);
+        for (v, t) in callee_operands.iter().zip(&f.0) {
+            p.typed(ssa, *v, *t);
         }
-        let results = f.results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+        let results = f.1;
         Ok(CallIndirect { callee, callee_operands, results, attrs })
     }
 }
 
 impl IRPrint for CallIndirect {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let ins: Vec<Type<'_>> = self.callee_operands.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-        format!(" {}({}){} : {}", p.value(self.callee), p.values(&self.callee_operands), p.attr_dict(&self.attrs, &[]), Signature(&ins, &self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>()))
+        let ins: Vec<Ty> = self.callee_operands.iter().map(|v| ssa.value(*v).ty_id()).collect();
+        format!(" {}({}){} : {}", p.value(self.callee), p.values(&self.callee_operands), p.attr_dict(&self.attrs, &[]), crate::Printer::signature_text(ssa.interners(), &ins, &self.results))
     }
 }

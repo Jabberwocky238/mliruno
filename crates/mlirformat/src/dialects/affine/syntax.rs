@@ -6,7 +6,7 @@
 //! 读 SSA 形式时把每个值换成 `d<i>` / `s<j>`、拼成仿射映射的文字再交给 [`AffineMap::parse`]，
 //! 化简规则与读 `affine_map<..>` 时完全相同。
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Interners, Ty, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
@@ -95,7 +95,7 @@ pub(super) fn read_exprs<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, close
     }
     let (map, operands) = finish(p, &exprs, ids)?;
     for v in &operands {
-        p.typed(ssa, *v, Type::Index);
+        p.typed(ssa, *v, Ty::INDEX);
     }
     Ok((map, operands))
 }
@@ -132,7 +132,7 @@ pub(super) fn read_grouped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, kw:
     }
     let (map, operands) = finish(p, &exprs, ids)?;
     for v in &operands {
-        p.typed(ssa, *v, Type::Index);
+        p.typed(ssa, *v, Ty::INDEX);
     }
     Ok((map, operands, groups))
 }
@@ -162,7 +162,7 @@ pub(super) fn read_call<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Res
     let dims = vs.len();
     vs.extend(p.opt_list("[", "]", |p| p.value(ssa))?);
     for v in &vs {
-        p.typed(ssa, *v, Type::Index);
+        p.typed(ssa, *v, Ty::INDEX);
     }
     Ok((vs, dims))
 }
@@ -183,7 +183,7 @@ pub(super) fn read_bound<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, kw: &
     let prefixed = p.eat_kw(kw);
     if p.at(b'%') {
         let v = p.value(ssa)?;
-        p.typed(ssa, v, Type::Index);
+        p.typed(ssa, v, Ty::INDEX);
         let map = AffineMap { dims: 0, syms: 1, results: vec![AffineExpr::Sym(0)] };
         return Ok((Attribute::from(&map), vec![v]));
     }
@@ -223,10 +223,9 @@ pub(super) fn show_bound(p: &Printer<'_>, map: &Attribute<'static>, operands: &[
 }
 
 /// `-> t` / `-> (t, u)`（MLIR 的 `printOptionalArrowTypeList`：单个非函数类型不加括号）；没有类型时为空串
-pub(super) fn show_arrow(types: &[Type<'static>]) -> String {
+pub(super) fn show_arrow(itn: &Interners, types: &[Ty]) -> String {
     match types {
         [] => String::new(),
-        [t] if !matches!(t, Type::Function(_)) => format!(" -> {t}"),
-        ts => format!(" -> ({})", mlircontext::Type::join(ts)),
+        ts => format!(" -> {}", crate::Printer::results_text(itn, ts)),
     }
 }

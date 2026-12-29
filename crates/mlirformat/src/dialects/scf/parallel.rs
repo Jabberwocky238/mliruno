@@ -37,19 +37,18 @@ impl<'a> IRParse<'a> for ParallelOp {
         p.expect_lit("step")?;
         op.step = operands(p, ssa)?;
         for v in op.lower_bound.iter().chain(&op.upper_bound).chain(&op.step) {
-            p.typed(ssa, *v, Type::Index);
+            p.typed(ssa, *v, Ty::INDEX);
         }
         if p.eat_kw("init") {
             op.init_vals = operands(p, ssa)?;
         }
         if p.eat("->") {
-            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.results = p.arrow_types()?;
         }
         for (v, t) in op.init_vals.iter().zip(&op.results) {
-            let t = ssa.interners().legacy_type(*t).clone();
-            p.typed(ssa, *v, t);
+            p.typed(ssa, *v, *t);
         }
-        let args = ivs.into_iter().map(|n| (n, Type::Index, None)).collect();
+        let args = ivs.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
         op.region = p.region_with_entry(ctx, ssa, args)?;
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.close_region(ssa, op.region, "scf.reduce");
@@ -64,7 +63,7 @@ impl IRPrint for ParallelOp {
         if !self.init_vals.is_empty() {
             out.push_str(&format!(" init ({})", p.values(&self.init_vals)));
         }
-        out.push_str(&crate::function::print_results(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>(), &None));
+        out.push_str(&crate::function::print_results(ssa.interners(), &self.results, &None));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.region, false));
         out.push_str(&p.attr_dict(&self.attrs, &["operandSegmentSizes"]));

@@ -20,9 +20,9 @@ impl<'a> IRParse<'a> for LoadOp {
         let (map, indices) = read_access(p, ssa)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let memref_ty = p.ty()?.into_static();
-        p.typed(ssa, memref, memref_ty.clone());
-        let result = ssa.interners().legacy_ty(memref_ty.element_type());
+        let memref_ty = p.ty()?;
+        p.typed(ssa, memref, memref_ty);
+        let result = crate::Shaped::elem_of(memref_ty, ssa.interners());
         Ok(LoadOp { memref, indices, map, result, attrs })
     }
 }

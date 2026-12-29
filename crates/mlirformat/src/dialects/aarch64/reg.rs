@@ -852,12 +852,12 @@ impl McBits for FpSize {
 
 /// IR 里写位数（`[size = 64]`）
 impl PropValue for FpSize {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        u32::from_attr(a, spec).and_then(|b| Self::from_bits(b).ok_or(()))
+    fn from_attr(itn: &mlircontext::Interners, a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        u32::from_attr(itn, a, spec).and_then(|b| Self::from_bits(b).ok_or(()))
     }
 
-    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
-        self.bits().to_attr(spec)
+    fn to_attr(&self, itn: &mlircontext::Interners, spec: &Slot) -> Option<Attribute<'static>> {
+        self.bits().to_attr(itn, spec)
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -865,15 +865,15 @@ impl PropValue for FpSize {
         Self::from_bits(b).map_or_else(|| p.err(format!("{b} 不是浮点宽度")), Ok)
     }
 
-    fn print(&self, spec: &Slot) -> String {
-        self.bits().print(spec)
+    fn print(&self, itn: &mlircontext::Interners, spec: &Slot) -> String {
+        self.bits().print(itn, spec)
     }
 
-    fn present(&self, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Slot) -> Self {
+    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
         Self::S
     }
 

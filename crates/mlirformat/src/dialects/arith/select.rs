@@ -23,12 +23,12 @@ impl<'a> IRParse<'a> for Select {
         let false_value = p.value(ssa)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let first = p.ty()?.into_static();
-        let (condition_ty, result) = if p.eat(",") { (first, p.ty()?.into_static()) } else { (Type::int(1), first) };
-        p.typed(ssa, condition, condition_ty.clone());
-        p.typed(ssa, true_value, result.clone());
-        p.typed(ssa, false_value, result.clone());
-        Ok(Select { condition, true_value, false_value, result: ssa.interners().legacy_ty(&result), attrs })
+        let first = p.ty()?;
+        let (condition_ty, result) = if p.eat(",") { (first, p.ty()?) } else { (Ty::I1, first) };
+        p.typed(ssa, condition, condition_ty);
+        p.typed(ssa, true_value, result);
+        p.typed(ssa, false_value, result);
+        Ok(Select { condition, true_value, false_value, result, attrs })
     }
 }
 

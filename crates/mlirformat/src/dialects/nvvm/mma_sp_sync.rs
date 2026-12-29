@@ -51,15 +51,15 @@ impl<'a> IRParse<'a> for MmaSpOp {
         let types = MmaOp::parse_signature(p)?;
         for (frag, t) in [&a, &b, &c].into_iter().zip(&types) {
             for v in frag {
-                p.typed(ssa, *v, t.clone());
+                p.typed(ssa, *v, *t);
             }
         }
         p.expect("->")?;
-        op.res = { let t = p.ty()?.into_static(); ssa.interners().legacy_ty(&t) };
+        op.res = p.ty()?;
         op.sparse_metadata = MmaOp::single(p, meta, "sparseMetadata")?;
         op.sparsity_selector = MmaOp::single(p, sel, "selector")?;
-        p.typed(ssa, op.sparse_metadata, Type::Integer { signedness: mlircontext::Signedness::Signless, width: 32 });
-        p.typed(ssa, op.sparsity_selector, Type::Integer { signedness: mlircontext::Signedness::Signless, width: 32 });
+        p.typed(ssa, op.sparse_metadata, Ty::I32);
+        p.typed(ssa, op.sparsity_selector, Ty::I32);
         // 单元属性没有值，按名字看在不在
         op.ordered_metadata = attrs.iter().position(|a| &*a.name == "orderedMetadata").map(|i| attrs.remove(i)).is_some();
         let mut take = |name: &str| attrs.iter().position(|a| &*a.name == name).and_then(|i| attrs.remove(i).value);
@@ -71,7 +71,7 @@ impl<'a> IRParse<'a> for MmaSpOp {
         for (i, name) in ["multiplicandAPtxType", "multiplicandBPtxType"].into_iter().enumerate() {
             let v = match take(name) {
                 Some(v) => v,
-                None => match MmaOp::infer_mma_type(&format!("{}", types[i]), false) {
+                None => match MmaOp::infer_mma_type(&crate::Printer::type_text(ssa.interners(), types[i]), false) {
                     Some(w) => MmaOp::mma_type_attr(w),
                     None => return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred")),
                 },

@@ -3,7 +3,7 @@
 
 use mlircontext::Attribute;
 
-/// llvm 方言属性的查询，实现在 [`Attribute`] 上（数据在 mlircontext，解释在方言；同 [`super::LlvmType`]）
+/// llvm 方言属性的查询，实现在 [`Attribute`] 上（数据在 mlircontext，解释在方言；同 [`super::LlvmPtr`] 等类型）
 pub trait LlvmAttr {
     /// `#llvm.constant_range<iN, lo, hi>` 的 (lo, hi)；不是这种属性、或读不出时为 `None`
     fn llvm_constant_range(&self) -> Option<(i128, i128)>;

@@ -21,11 +21,11 @@ impl<'a> IRParse<'a> for VectorStoreOp {
         let (map, indices) = read_access(p, ssa)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let memref_ty = p.ty()?.into_static();
+        let memref_ty = p.ty()?;
         p.expect(",")?;
-        let value_ty = p.ty()?.into_static();
-        p.typed(ssa, memref, memref_ty.clone());
-        p.typed(ssa, value, value_ty.clone());
+        let value_ty = p.ty()?;
+        p.typed(ssa, memref, memref_ty);
+        p.typed(ssa, value, value_ty);
         Ok(VectorStoreOp { value, memref, indices, map, attrs })
     }
 }

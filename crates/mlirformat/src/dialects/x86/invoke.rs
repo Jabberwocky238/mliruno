@@ -139,7 +139,7 @@ impl<'a> IRParse<'a> for Invoke {
             p.expect(")")?;
             Vec::new()
         } else {
-            p.types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect()
+            p.types()?
         };
         Ok(Self { callee, rn, rsp, implicit_uses: uses, implicit_defs: defs, dest, dest_args, unwind, unwind_args })
     }

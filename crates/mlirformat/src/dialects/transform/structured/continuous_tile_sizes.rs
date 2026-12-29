@@ -26,9 +26,9 @@ impl<'a> IRParse<'a> for ContinuousTileSizesOp {
         f.read_dict(p)?;
         p.expect(":")?;
         let ft = p.fn_ty()?;
-        let ([arg], [r]) = (&ft.inputs[..], &ft.results[..]) else { return p.err("expected a trailing functional type with one argument and one result") };
-        p.typed(ssa, v, arg.clone());
-        f.results(core::iter::repeat_n(r.clone(), 2));
+        let ([arg], [r]) = (&ft.0[..], &ft.1[..]) else { return p.err("expected a trailing functional type with one argument and one result") };
+        p.typed(ssa, v, *arg);
+        f.results(core::iter::repeat_n(*r, 2));
         f.finish(ssa, p)
     }
 }

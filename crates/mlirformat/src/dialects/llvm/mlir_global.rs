@@ -12,7 +12,7 @@ use super::common::{parse_common, print_common, str_len, take, with_props};
 )]
 pub struct GlobalOp {
     #[attr]
-    pub global_type: Type<'static>,
+    pub global_type: Ty,
     pub constant: bool,
     pub sym_name: String,
     #[attr(dialect = "llvm.linkage")]
@@ -63,12 +63,12 @@ impl<'a> IRParse<'a> for GlobalOp {
         };
         let mut attrs: Vec<NamedAttr<'static>> = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         let (global_type, initializer) = if p.eat(":") {
-            let t = p.ty()?.into_static();
+            let t = p.ty()?;
             p.ws();
             let r = if p.peek() == Some(b'{') { p.region(ctx, ssa)? } else { p.empty_region(ssa) };
             (t, r)
         } else if let Some(Attribute::Str { lit, .. }) = &value {
-            (crate::text::parse_type(&alloc::format!("!llvm.array<{} x i8>", str_len(lit)))?, p.empty_region(ssa))
+            (crate::text::parse_type(ssa.interners(), &alloc::format!("!llvm.array<{} x i8>", str_len(lit)))?, p.empty_region(ssa))
         } else {
             return p.err("type can only be omitted for string globals");
         };
@@ -143,7 +143,7 @@ impl IRPrint for GlobalOp {
         out.push_str(&p.attr_dict(&dict, &[]));
         let empty = ssa.region(self.initializer).blocks().is_empty();
         if !string || !empty {
-            out.push_str(&alloc::format!(" : {}", self.global_type));
+            out.push_str(&alloc::format!(" : {}", Printer::type_text(ssa.interners(), self.global_type)));
             if !empty {
                 out.push(' ');
                 out.push_str(&p.region(ctx, ssa, self.initializer, false));

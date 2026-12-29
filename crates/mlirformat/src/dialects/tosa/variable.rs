@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Dim;
+use mlircontext::{Dim, Interners, TypeData};
 
 /// `tosa.variable @name {attrs} : tensor<2x?x8xi32>`，或带初值 `tosa.variable @name = dense<-1> : tensor<..>`
 ///
@@ -21,26 +21,26 @@ pub struct VariableOp {
 
 impl VariableOp {
     /// 变量的张量类型（MLIR 的 `getVariableType`）；`var_shape` / `type` 不合法时为 `None`
-    pub fn variable_type(&self) -> Option<Type<'static>> {
-        join(&self.var_shape, &self.type_)
+    pub fn variable_type(&self, itn: &Interners) -> Option<Ty> {
+        join(itn, &self.var_shape, &self.type_)
     }
 }
 
 /// 张量类型 → (`var_shape`, `type`)
-fn split(p: &Cursor<'_, '_>, t: &Type<'_>) -> Result<(Attribute<'static>, Attribute<'static>), ParseError> {
-    let Some(s) = t.shaped().filter(|s| s.shape.is_some()) else { return p.err("expected a ranked tensor type") };
-    let dims: Vec<i64> = s.shape.iter().flatten().map(|d| if let Dim::Static(n) = d { *n } else { -1 }).collect();
+fn split(p: &Cursor<'_, '_>, itn: &Interners, t: Ty) -> Result<(Attribute<'static>, Attribute<'static>), ParseError> {
+    let Some(s) = crate::Shaped::of(t, itn).filter(|s| s.shape.is_some()) else { return p.err("expected a ranked tensor type") };
+    let dims: Vec<i64> = s.shape.unwrap_or(&[]).iter().map(|d| if let Dim::Static(n) = d { *n } else { -1 }).collect();
     let body = match &dims[..] {
         [] => String::new(),
         [first, rest @ ..] if rest.iter().all(|d| d == first) => format!("{first}"),
         ds => format!("[{}]", ds.iter().map(|d| format!("{d}")).collect::<Vec<_>>().join(", ")),
     };
-    let shape = crate::text::parse_attr(&format!("dense<{body}> : tensor<{}xindex>", dims.len()))?;
-    Ok((shape, Attribute::Type(s.elem.as_ref().clone().into_static())))
+    let shape = crate::text::parse_attr(itn, &format!("dense<{body}> : tensor<{}xindex>", dims.len()))?;
+    Ok((shape, Attribute::Type(itn.legacy_type(s.elem).clone())))
 }
 
 /// (`var_shape`, `type`) → 张量类型；不合法时为 `None`
-fn join(shape: &Attribute<'_>, elem: &Attribute<'_>) -> Option<Type<'static>> {
+fn join(itn: &Interners, shape: &Attribute<'_>, elem: &Attribute<'_>) -> Option<Ty> {
     let (Attribute::Builtin { name, body, ty: Some(ty) }, Attribute::Type(elem)) = (shape, elem) else { return None };
     if &**name != "dense" {
         return None;
@@ -52,17 +52,17 @@ fn join(shape: &Attribute<'_>, elem: &Attribute<'_>) -> Option<Type<'static>> {
         vs = alloc::vec![vs[0]; usize::try_from(n).ok()?];
     }
     let dims: Vec<i64> = vs.into_iter().map(|d| if d < 0 { Dim::DYNAMIC } else { d }).collect();
-    Some(Type::tensor(&dims, elem.clone().into_static()))
+    Some(itn.ty(TypeData::Shaped { kind: mlircontext::ShapedKind::Tensor, shape: Some(dims.into_iter().map(Dim::from).collect()), elem: itn.legacy_ty(elem), extras: Default::default() }))
 }
 
 impl<'a> IRParse<'a> for VariableOp {
-    fn ir_parse(_: &Context, _: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = VariableOp { sym_name: Attribute::Str { lit: p.symbol()?.into(), ty: None }.into_static(), ..Default::default() };
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         let ty = if p.eat("=") {
             let a = p.attr()?.into_static();
             let ty = match &a {
-                Attribute::Int { ty: Some(t), .. } | Attribute::Float { ty: Some(t), .. } | Attribute::Str { ty: Some(t), .. } | Attribute::Builtin { ty: Some(t), .. } | Attribute::Extended { ty: Some(t), .. } => t.clone(),
+                Attribute::Int { ty: Some(t), .. } | Attribute::Float { ty: Some(t), .. } | Attribute::Str { ty: Some(t), .. } | Attribute::Builtin { ty: Some(t), .. } | Attribute::Extended { ty: Some(t), .. } => ssa.interners().legacy_ty(t),
                 _ => return p.err("expected Typed attr"),
             };
             op.initial_value = Some(a);
@@ -71,21 +71,21 @@ impl<'a> IRParse<'a> for VariableOp {
             if !p.eat(":") {
                 return p.err("expected type after colon");
             }
-            p.ty()?.into_static()
+            p.ty()?
         };
-        (op.var_shape, op.type_) = split(p, &ty)?;
+        (op.var_shape, op.type_) = split(p, ssa.interners(), ty)?;
         Ok(op)
     }
 }
 
 impl IRPrint for VariableOp {
-    fn ir_print(&self, _: &Context, _: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let name = if let Attribute::Str { lit, .. } = &self.sym_name { crate::Printer::symbol_text(lit) } else { format!("{}", self.sym_name) };
         let mut out = format!(" {name}{}", p.attr_dict(&self.attrs, &[]));
         let typed = matches!(&self.initial_value, Some(Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Str { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } | Attribute::Extended { ty: Some(_), .. }));
         if !typed {
-            match join(&self.var_shape, &self.type_) {
-                Some(t) => out.push_str(&format!(" : {t}")),
+            match join(ssa.interners(), &self.var_shape, &self.type_) {
+                Some(t) => out.push_str(&format!(" : {}", Printer::type_text(ssa.interners(), t))),
                 None => out.push_str(" : <<invalid>>"),
             }
         }

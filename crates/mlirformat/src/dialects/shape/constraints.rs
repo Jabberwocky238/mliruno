@@ -1,28 +1,31 @@
 //! shape 方言自己的结构约束（`Shape.cpp` 的手写校验），写在各 op 的 `traits(..)` 里（SPEC 6.4）。报错同上游。
 
+use crate::shaped::{Shaped, dialect_type};
 use crate::constraint::type_constraint;
 use alloc::string::String;
 
-use mlircontext::{Context, OpId, ShapedType as _, Type, ValueId};
+use mlircontext::{Context, Interners, OpId, Ty, TypeData, ValueId};
 
 use crate::{Constraint, ContextConstraint, SsaCfg};
 
 /// 类型是 `!shape.<name>`
-fn is_shape_type(t: &Type<'_>, name: &str) -> bool {
-    matches!(t, Type::Extended(e) if e.name.strip_prefix("shape.") == Some(name))
+fn is_shape_type(itn: &Interners, t: Ty, name: &str) -> bool {
+    dialect_type(itn, t).and_then(|n| n.strip_prefix("shape.")) == Some(name)
 }
 
 /// 有操作数能带错误值（`!shape.size` / `!shape.shape` / `!shape.value_shape`，上游 `isErrorPropagationPossible`）
 fn error_propagation_possible(ssa: &SsaCfg<'_>, op: OpId) -> bool {
-    ssa.op(op).operands().iter().any(|&v| ["size", "shape", "value_shape"].iter().any(|n| is_shape_type(ssa.value(v).ty(), n)))
+    let itn = ssa.interners();
+    ssa.op(op).operands().iter().any(|&v| ["size", "shape", "value_shape"].iter().any(|n| is_shape_type(itn, ssa.value(v).ty_id(), n)))
 }
 
 /// `SizeOrIndex(result)`：有操作数能带错误值时结果须是 `!shape.size`（上游 `verifySizeOrIndexOp`）
 pub struct SizeOrIndex;
 
-impl ContextConstraint<(&Type<'static>,)> for SizeOrIndex {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (&Type<'static>,)) -> Result<(), String> {
-        if error_propagation_possible(ssa, op) && !is_shape_type(result, "size") {
+impl ContextConstraint<(Ty,)> for SizeOrIndex {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (Ty,)) -> Result<(), String> {
+        let itn = ssa.interners();
+        if error_propagation_possible(ssa, op) && !is_shape_type(itn, result, "size") {
             return Err(String::from("if at least one of the operands can hold error values then the result must be of type `size` to propagate them"));
         }
         Ok(())
@@ -32,9 +35,10 @@ impl ContextConstraint<(&Type<'static>,)> for SizeOrIndex {
 /// `ShapeOrExtentTensor(result)`：有操作数能带错误值时结果须是 `!shape.shape`（上游 `verifyShapeOrExtentTensorOp`）
 pub struct ShapeOrExtentTensor;
 
-impl ContextConstraint<(&Type<'static>,)> for ShapeOrExtentTensor {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (&Type<'static>,)) -> Result<(), String> {
-        if error_propagation_possible(ssa, op) && !is_shape_type(result, "shape") {
+impl ContextConstraint<(Ty,)> for ShapeOrExtentTensor {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (Ty,)) -> Result<(), String> {
+        let itn = ssa.interners();
+        if error_propagation_possible(ssa, op) && !is_shape_type(itn, result, "shape") {
             return Err(String::from("if at least one of the operands can hold error values then the result must be of type `shape` to propagate them"));
         }
         Ok(())
@@ -44,8 +48,8 @@ impl ContextConstraint<(&Type<'static>,)> for ShapeOrExtentTensor {
 /// `AssumingAllInputs(inputs)`：至少一个操作数（`AssumingAllOp::verify`）
 pub struct AssumingAllInputs;
 
-impl Constraint<(&[&Type<'_>],)> for AssumingAllInputs {
-    fn check((inputs,): (&[&Type<'_>],)) -> Result<(), String> {
+impl Constraint<(&[Ty],)> for AssumingAllInputs {
+    fn check(_: &Interners, (inputs,): (&[Ty],)) -> Result<(), String> {
         if inputs.is_empty() {
             return Err(String::from("no operands specified"));
         }
@@ -56,8 +60,8 @@ impl Constraint<(&[&Type<'_>],)> for AssumingAllInputs {
 /// `CstrBroadcastableShapes(shapes)`：至少两个操作数（`CstrBroadcastableOp::verify`）
 pub struct CstrBroadcastableShapes;
 
-impl Constraint<(&[&Type<'_>],)> for CstrBroadcastableShapes {
-    fn check((shapes,): (&[&Type<'_>],)) -> Result<(), String> {
+impl Constraint<(&[Ty],)> for CstrBroadcastableShapes {
+    fn check(_: &Interners, (shapes,): (&[Ty],)) -> Result<(), String> {
         if shapes.len() < 2 {
             return Err(String::from("required at least 2 input shapes"));
         }
@@ -83,33 +87,33 @@ impl ContextConstraint<(&alloc::vec::Vec<ValueId>,)> for YieldMatchesParent {
 }
 
 /// 有秩、一维、元素为 `index` 的张量（上游 `Shape_ExtentTensorType`）
-fn extent_tensor(t: &Type<'_>) -> bool {
-    mlircontext::TensorType::try_from(t).is_ok_and(|x| x.rank() == Some(1) && *x.elem() == Type::Index)
+fn extent_tensor(itn: &Interners, t: Ty) -> bool {
+    Shaped::tensor(t, itn).is_some_and(|x| x.rank() == Some(1) && x.elem == Ty::INDEX)
 }
 
-type_constraint!(Shape_ShapeType, "", |t| is_shape_type(t, "shape"));
-type_constraint!(Shape_SizeType, "", |t| is_shape_type(t, "size"));
-type_constraint!(Shape_WitnessType, "", |t| is_shape_type(t, "witness"));
-type_constraint!(Shape_ValueShapeType, "", |t| is_shape_type(t, "value_shape"));
-type_constraint!(Shape_ExtentTensorType, "1D tensor of index values", |t| extent_tensor(t));
-type_constraint!(Shape_ShapeOrExtentTensorType, "shape or extent tensor", |t| is_shape_type(t, "shape") || extent_tensor(t));
-type_constraint!(Shape_SizeOrIndexType, "size or index", |t| is_shape_type(t, "size") || *t == Type::Index);
-type_constraint!(Shape_ShapeOrSizeType, "shape or size", |t| is_shape_type(t, "shape") || is_shape_type(t, "size"));
-type_constraint!(Shape_AnyShapeOrSizeType, "any shape or size", |t| is_shape_type(t, "shape") || is_shape_type(t, "size") || extent_tensor(t) || *t == Type::Index);
-type_constraint!(IndexTensor, "tensor of index values", |t| mlircontext::TensorType::try_from(t).is_ok_and(|x| *x.elem() == Type::Index));
-type_constraint!(ShapedOrValueShape, "shaped of any non-token type values or ", |t| matches!(t, Type::Shaped(_)) || is_shape_type(t, "value_shape"));
-type_constraint!(ValueAsShapeArg, "1D tensor of integer or index values or ", |t| {
-    mlircontext::TensorType::try_from(t).is_ok_and(|x| x.rank() == Some(1) && matches!(x.elem(), Type::Integer { .. } | Type::Index)) || is_shape_type(t, "value_shape")
+type_constraint!(Shape_ShapeType, "", |itn, t| is_shape_type(itn, t, "shape"));
+type_constraint!(Shape_SizeType, "", |itn, t| is_shape_type(itn, t, "size"));
+type_constraint!(Shape_WitnessType, "", |itn, t| is_shape_type(itn, t, "witness"));
+type_constraint!(Shape_ValueShapeType, "", |itn, t| is_shape_type(itn, t, "value_shape"));
+type_constraint!(Shape_ExtentTensorType, "1D tensor of index values", |itn, t| extent_tensor(itn, t));
+type_constraint!(Shape_ShapeOrExtentTensorType, "shape or extent tensor", |itn, t| is_shape_type(itn, t, "shape") || extent_tensor(itn, t));
+type_constraint!(Shape_SizeOrIndexType, "size or index", |itn, t| is_shape_type(itn, t, "size") || t == Ty::INDEX);
+type_constraint!(Shape_ShapeOrSizeType, "shape or size", |itn, t| is_shape_type(itn, t, "shape") || is_shape_type(itn, t, "size"));
+type_constraint!(Shape_AnyShapeOrSizeType, "any shape or size", |itn, t| is_shape_type(itn, t, "shape") || is_shape_type(itn, t, "size") || extent_tensor(itn, t) || t == Ty::INDEX);
+type_constraint!(IndexTensor, "tensor of index values", |itn, t| Shaped::tensor(t, itn).is_some_and(|x| x.elem == Ty::INDEX));
+type_constraint!(ShapedOrValueShape, "shaped of any non-token type values or ", |itn, t| Shaped::of(t, itn).is_some() || is_shape_type(itn, t, "value_shape"));
+type_constraint!(ValueAsShapeArg, "1D tensor of integer or index values or ", |itn, t| {
+    Shaped::tensor(t, itn).is_some_and(|x| x.rank() == Some(1) && matches!(itn.ty_data(x.elem), TypeData::Integer { .. } | TypeData::Index)) || is_shape_type(itn, t, "value_shape")
 });
 
 /// `IndexElementsAttr`：元素为 `index` 的 dense 属性
 pub struct IndexElementsAttr;
 
 impl crate::AttrConstraint for IndexElementsAttr {
-    fn holds(a: &mlircontext::Attribute<'_>) -> bool {
+    fn holds(itn: &Interners, a: &mlircontext::Attribute<'_>) -> bool {
         match a {
             mlircontext::Attribute::Builtin { name, ty: Some(t), .. } if &**name == "dense" => {
-                mlircontext::TensorType::try_from(t).is_ok_and(|x| *x.elem() == Type::Index)
+                Shaped::tensor(itn.legacy_ty(t), itn).is_some_and(|x| x.elem == Ty::INDEX)
             }
             _ => false,
         }

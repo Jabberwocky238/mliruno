@@ -13,7 +13,7 @@ pub struct ConvertF4x2ToBF16x2Op {
     pub scale_factor: Option<ValueId>,
     #[name = "srcType"]
     #[attr]
-    pub src_type: Type<'static>,
+    pub src_type: Ty,
     #[attr(dialect = "nvvm.sat_mode", default = "<NONE>")]
     pub sat: Option<Attribute<'static>>,
     #[attr(default = "false")]

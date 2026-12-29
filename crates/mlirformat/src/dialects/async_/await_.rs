@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Context, IntoStatic};
+use mlircontext::{Context, Interners, IntoStatic, Ty, TypeData};
 
 use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
@@ -16,17 +16,17 @@ pub struct AwaitOp {
 }
 
 /// `!async.value<T>` 的 `T`
-pub(super) fn unwrapped(t: &Type<'_>) -> Option<Type<'static>> {
-    let Type::Extended(e) = t else { return None };
-    if &*e.name != "async.value" {
+pub(super) fn unwrapped(itn: &Interners, t: Ty) -> Option<Ty> {
+    let TypeData::Extended { name, body, params } = itn.ty_data(t) else { return None };
+    if itn.sym_str(*name) != "async.value" {
         return None;
     }
-    if let Some(Attribute::Type(t)) = e.params.first() {
-        return Some(t.clone().into_static());
+    if let Some(Attribute::Type(t)) = params.first().map(|&a| itn.legacy_attr(a)) {
+        return Some(itn.legacy_ty(t));
     }
-    let body = e.body.as_deref()?.trim();
+    let body = itn.sym_str((*body)?).trim();
     let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
-    Some(Cursor::fixed_type(inner))
+    Some(Cursor::fixed_type(itn, inner))
 }
 
 impl<'a> IRParse<'a> for AwaitOp {
@@ -34,7 +34,7 @@ impl<'a> IRParse<'a> for AwaitOp {
         let operand = p.value(ssa)?;
         p.expect(":")?;
         let ty = p.ty()?;
-        let result = unwrapped(&ty).map(|t| ssa.interners().legacy_ty(&t));
+        let result = unwrapped(ssa.interners(), ty);
         p.typed(ssa, operand, ty);
         p.ws();
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();

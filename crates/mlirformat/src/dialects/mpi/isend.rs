@@ -29,7 +29,7 @@ impl<'a> IRParse<'a> for ISendOp {
             p.typed(ssa, v, t);
         }
         p.expect("->")?;
-        let (retval, req) = parse_results(p, ssa)?;
+        let (retval, req) = parse_results(p)?;
         Ok(ISendOp { ref_, tag, dest, comm, retval, req, attrs })
     }
 }

@@ -21,16 +21,16 @@ impl<'a> IRParse<'a> for WhileOp {
         let assigns = if p.peek() == Some(b'(') { crate::dialects::scf::assignments(p, ssa)? } else { Vec::new() };
         p.expect(":")?;
         let fty = p.fn_ty()?;
-        if fty.inputs.len() != assigns.len() {
-            return p.err(format!("expected as many input types as operands (expected {} got {})", assigns.len(), fty.inputs.len()));
+        if fty.0.len() != assigns.len() {
+            return p.err(format!("expected as many input types as operands (expected {} got {})", assigns.len(), fty.0.len()));
         }
         let mut args = Vec::new();
-        for ((name, v), t) in assigns.into_iter().zip(fty.inputs.iter()) {
-            p.typed(ssa, v, t.clone());
+        for ((name, v), t) in assigns.into_iter().zip(fty.0.iter()) {
+            p.typed(ssa, v, *t);
             op.input_list.push(v);
             args.push((name, t.clone(), None));
         }
-        op.output_list = fty.results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+        op.output_list = fty.1;
         op.cond_graph = p.region_with_entry(ctx, ssa, args)?;
         p.expect_lit("do")?;
         op.body_graph = p.region(ctx, ssa)?;
@@ -43,12 +43,8 @@ impl IRPrint for WhileOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let entry = ssa.region(self.cond_graph).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list);
-        out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(self.input_list.iter().map(|v| ssa.value(*v).ty()))));
-        let output_list: Vec<Type<'static>> = self.output_list.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
-        match &output_list[..] {
-            [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),
-            ts => out.push_str(&format!("({})", mlircontext::Type::join(ts))),
-        }
+        out.push_str(&format!(" : ({}) -> ", crate::Printer::types_text(ssa.interners(), self.input_list.iter().map(|v| ssa.value(*v).ty_id()))));
+        out.push_str(&format!("{}", crate::Printer::results_text(ssa.interners(), &self.output_list)));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.cond_graph, false));
         out.push_str(" do ");

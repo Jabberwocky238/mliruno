@@ -33,13 +33,13 @@ impl<'a> IRParse<'a> for ReduceOp {
         }
         p.typed(ssa, shape, shape_ty);
         for (&v, t) in init_vals.iter().zip(&result) {
-            p.typed(ssa, v, t.clone());
+            p.typed(ssa, v, *t);
         }
         p.ws();
         let region = p.region(ctx, ssa)?;
         p.ws();
         let attrs = p.opt_dict()?.into_iter().map(|a| a.into_static()).collect();
-        Ok(ReduceOp { shape, init_vals: init_vals.to_vec(), result: result.iter().map(|t| ssa.interners().legacy_ty(t)).collect(), region, attrs })
+        Ok(ReduceOp { shape, init_vals: init_vals.to_vec(), result, region, attrs })
     }
 }
 

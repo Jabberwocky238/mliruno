@@ -187,7 +187,7 @@ pub struct Field {
     pub arity: Arity,
     /// 寄存器类型的结果（字段类型不是 `Type`，经 `mlirformat::Reg` 与 `Type` 互转）
     pub reg: bool,
-    /// 存驻留句柄 `Ty` 的字段：结果字段除寄存器外都是；宏合成的类型变量不是（存结构化的 `Type`）
+    /// 存驻留句柄 `Ty` 的字段：结果字段除寄存器外都是，宏合成的类型变量也是
     pub handle: bool,
     /// 条件隐式寄存器 operand（`#[dtype(reg = R, when = f)]`，字段为 `Option<ValueId>`）：字段 `f` 的
     /// `mlirformat::ImpliesReg` 为真时才有，读汇编 / 机器码时接上寄存器 `R` 的当前值；不出现在 asmfmt / mcfmt 里
@@ -196,18 +196,6 @@ pub struct Field {
     pub slot: usize,
     /// `#[dtype(stripped = "!llvm.ptr")]`：`type($x)` 省掉这个方言前缀（MLIR 里约束是具体方言类型时）
     pub stripped: Option<String>,
-}
-
-impl Field {
-    /// 结果字段的一个类型值 `place`（字段本身或其中一项）当 `&Type` 用：存句柄的经驻留表取（生成代码里要有 `ssa`）
-    pub fn type_ref(&self, place: TokenStream) -> TokenStream {
-        if self.handle { quote!(ssa.interners().legacy_type(#place)) } else { quote!(&#place) }
-    }
-
-    /// 把 `Type` 值 `e` 变成这个字段的一项：存句柄的驻留（生成代码里要有 `ssa`）
-    pub fn type_val(&self, e: TokenStream) -> TokenStream {
-        if self.handle { quote!(ssa.interners().legacy_ty(&(#e))) } else { e }
-    }
 }
 
 /// op 的全部静态信息，交给各段格式的生成器
@@ -510,11 +498,11 @@ fn type_groups(root: &TokenStream, args: &Args, fields: &mut Vec<Field>, fixed: 
                 // 只有一个 operand 的组：类型变量的个数同它；多个 operand 共用一个类型
                 let arity = if ops.len() == 1 { fields.iter().find(|f| f.ident == **first).map_or(Arity::One, |f| f.arity) } else { Arity::One };
                 let ty: Type = match arity {
-                    Arity::One => syn::parse_quote!(#root::Type<'static>),
-                    Arity::Optional => syn::parse_quote!(::core::option::Option<#root::Type<'static>>),
-                    Arity::Variadic => syn::parse_quote!(::std::vec::Vec<#root::Type<'static>>),
+                    Arity::One => syn::parse_quote!(#root::Ty),
+                    Arity::Optional => syn::parse_quote!(::core::option::Option<#root::Ty>),
+                    Arity::Variadic => syn::parse_quote!(::std::vec::Vec<#root::Ty>),
                 };
-                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, handle: false, when: None, slot: usize::MAX, stripped: None });
+                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, handle: true, when: None, slot: usize::MAX, stripped: None });
                 var
             }
         };
@@ -728,7 +716,7 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
             let Role::Prop { name, .. } = &f.role else { unreachable!() };
             prop_names.push(name.clone());
-            quote!(#id: <#ty as #root::PropValue>::from_attr(__props[#k], &#sp)?)
+            quote!(#id: <#ty as #root::PropValue>::from_attr(itn, __props[#k], &#sp)?)
         })
         .collect();
     // 属性只扫一遍、按名字分派到各字段（同 `prop_or_attr_ref`：先 properties 后可丢弃属性，同名取第一个）；
@@ -807,13 +795,13 @@ fn hand_written(s: &Schema) -> TokenStream {
         arms.push(quote! {
             #name => {
                 let v = __a.value.clone().unwrap_or(#root::Attribute::Unit);
-                self.#id = <#ty as #root::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp).map_err(|()| ::std::format!("bad attribute `{}`", #name))?;
+                self.#id = <#ty as #root::PropValue>::from_attr(itn, ::core::option::Option::Some(&v), &#sp).map_err(|()| ::std::format!("bad attribute `{}`", #name))?;
             }
         });
         pushes.push(quote! {
             if !elided.contains(&#name)
-                && <#ty as #root::PropValue>::present(&self.#id, &#sp)
-                && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, &#sp)
+                && <#ty as #root::PropValue>::present(&self.#id, itn, &#sp)
+                && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, itn, &#sp)
             {
                 __all.push(#root::NamedAttr::of(#name, a));
             }
@@ -823,7 +811,7 @@ fn hand_written(s: &Schema) -> TokenStream {
         impl #ident {
             /// 读到的 attr-dict：名字是 property 的落到对应字段，其余追加到 `self.attrs`
             #[doc(hidden)]
-            pub fn __absorb_attrs(&mut self, attrs: ::std::vec::Vec<#root::NamedAttr<'_>>) -> ::core::result::Result<(), ::std::string::String> {
+            pub fn __absorb_attrs(&mut self, itn: &#root::Interners, attrs: ::std::vec::Vec<#root::NamedAttr<'_>>) -> ::core::result::Result<(), ::std::string::String> {
                 for __a in attrs {
                     match &*__a.name {
                         #(#arms)*
@@ -835,7 +823,7 @@ fn hand_written(s: &Schema) -> TokenStream {
 
             /// 要写进 attr-dict 的属性：`self.attrs` 加上不在 `elided` 里、取值不是缺省值的 property，按名字排序
             #[doc(hidden)]
-            pub fn __attrs_with_props(&self, elided: &[&str]) -> ::std::vec::Vec<#root::NamedAttr<'static>> {
+            pub fn __attrs_with_props(&self, itn: &#root::Interners, elided: &[&str]) -> ::std::vec::Vec<#root::NamedAttr<'static>> {
                 let _ = elided;
                 let mut __all: ::std::vec::Vec<#root::NamedAttr<'static>> = self.attrs.clone();
                 #(#pushes)*

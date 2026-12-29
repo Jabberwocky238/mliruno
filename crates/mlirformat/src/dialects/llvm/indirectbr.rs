@@ -20,7 +20,7 @@ impl<'a> IRParse<'a> for IndirectBrOp {
     fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let addr = p.value(ssa)?;
         p.expect(":")?;
-        let ty = p.ty()?.into_static();
+        let ty = p.ty()?;
         p.typed(ssa, addr, ty);
         p.expect(",")?;
         p.expect("[")?;

@@ -5,23 +5,30 @@ use alloc::format;
 use alloc::string::String;
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, IntoStatic, ShapedKind, Type};
+use mlircontext::{Dim, Interners, ShapedKind, Signedness, Ty, TypeData};
 
+use crate::shaped::Shaped;
 use crate::{Constraint, TypeConstraint};
 
 /// 定长 vector 的各维与元素类型
-fn fixed<'t, 'a>(ty: &'t Type<'a>) -> Option<(alloc::vec::Vec<i64>, &'t Type<'a>)> {
-    let s = ty.shaped().filter(|s| s.kind == ShapedKind::Vector)?;
-    let dims = s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<_>>()?;
-    Some((dims, &s.elem))
+fn fixed(itn: &Interners, ty: Ty) -> Option<(alloc::vec::Vec<i64>, Ty)> {
+    let s = Shaped::vector(ty, itn)?;
+    let dims = s.shape?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<_>>()?;
+    Some((dims, s.elem))
+}
+
+/// 定长 vector，元素是 `width` 位的无符号性整数
+fn vector_of(itn: &Interners, dims: &[i64], width: u32) -> Ty {
+    let elem = itn.ty(TypeData::Integer { signedness: Signedness::Signless, width });
+    itn.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(dims.iter().map(|&n| Dim::Static(n)).collect()), elem, extras: Default::default() })
 }
 
 /// `NeonVectorOfLength<N, T>`：形状正好是 `[N]` 的定长 vector，元素满足 `T`
 pub struct NeonVectorOfLength<const N: i64, T>(PhantomData<T>);
 
 impl<const N: i64, T: TypeConstraint> TypeConstraint for NeonVectorOfLength<N, T> {
-    fn holds(ty: &Type<'_>) -> bool {
-        fixed(ty).is_some_and(|(d, e)| d == [N] && T::holds(e))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        fixed(itn, ty).is_some_and(|(d, e)| d == [N] && T::holds(itn, e))
     }
 
     fn summary() -> String {
@@ -36,11 +43,11 @@ fn fail(what: &str) -> Result<(), String> {
 /// `smull`：结果是 `a` 的同形状、元素位宽翻倍（`scaleElementBitwidth(2)`）
 pub struct SmullWidened;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for SmullWidened {
-    fn check((a, res): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
-        let Some((d, e)) = fixed(a) else { return Ok(()) };
-        let Some(w) = e.bit_width() else { return Ok(()) };
-        if Type::vector(&d, &alloc::vec![false; d.len()], Type::int(w * 2)).into_static() == *res {
+impl Constraint<(Ty, Ty)> for SmullWidened {
+    fn check(itn: &Interners, (a, res): (Ty, Ty)) -> Result<(), String> {
+        let Some((d, e)) = fixed(itn, a) else { return Ok(()) };
+        let Some(w) = Shaped::bit_width_of(e, itn) else { return Ok(()) };
+        if vector_of(itn, &d, w * 2) == res {
             return Ok(());
         }
         fail("res has same vector shape and element bitwidth scaled by 2 as a")
@@ -50,11 +57,11 @@ impl Constraint<(&Type<'_>, &Type<'static>)> for SmullWidened {
 /// `sdot`：结果是 `vector<(b 的第 0 维 / 4) x i32>`
 pub struct SdotResult;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for SdotResult {
-    fn check((b, res): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
-        let Some((d, _)) = fixed(b) else { return Ok(()) };
+impl Constraint<(Ty, Ty)> for SdotResult {
+    fn check(itn: &Interners, (b, res): (Ty, Ty)) -> Result<(), String> {
+        let Some((d, _)) = fixed(itn, b) else { return Ok(()) };
         let Some(&n) = d.first() else { return Ok(()) };
-        if Type::vector(&[n / 4], &[false], Type::int(32)).into_static() == *res {
+        if vector_of(itn, &[n / 4], 32) == res {
             return Ok(());
         }
         fail("res has the same number of elements as operand b")
@@ -64,9 +71,9 @@ impl Constraint<(&Type<'_>, &Type<'static>)> for SdotResult {
 /// `2d.sdot`：`a` 一维、`b` 二维、`b` 4 列、`b` 的行数等于 `a` 的长度（四条 `PredOpTrait`，依次报）
 pub struct Sdot2dShapes;
 
-impl Constraint<(&Type<'_>, &Type<'_>)> for Sdot2dShapes {
-    fn check((a, b): (&Type<'_>, &Type<'_>)) -> Result<(), String> {
-        let (Some((da, _)), Some((db, _))) = (fixed(a), fixed(b)) else { return Ok(()) };
+impl Constraint<(Ty, Ty)> for Sdot2dShapes {
+    fn check(itn: &Interners, (a, b): (Ty, Ty)) -> Result<(), String> {
+        let (Some((da, _)), Some((db, _))) = (fixed(itn, a), fixed(itn, b)) else { return Ok(()) };
         if da.len() != 1 {
             return fail("operand `a` should be 1-dimensional");
         }

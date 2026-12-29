@@ -22,10 +22,10 @@ impl<'a> IRParse<'a> for StoreOp {
         let (map, indices) = read_access(p, ssa)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let memref_ty = p.ty()?.into_static();
-        let value_ty = mlircontext::IntoStatic::into_static(memref_ty.element_type().clone());
-        p.typed(ssa, memref, memref_ty.clone());
-        p.typed(ssa, value, value_ty.clone());
+        let memref_ty = p.ty()?;
+        let value_ty = crate::Shaped::elem_of(memref_ty, ssa.interners());
+        p.typed(ssa, memref, memref_ty);
+        p.typed(ssa, value, value_ty);
         Ok(StoreOp { value, memref, indices, map, attrs })
     }
 }

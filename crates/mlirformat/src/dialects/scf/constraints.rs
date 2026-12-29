@@ -5,11 +5,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{Attribute, Context, Interners, OpId, RegionId, Ty, TypeData, ValueId};
 
 use super::{ConditionOp, ForallOp, InParallelOp, ParallelOp, ReduceOp, ReduceReturnOp, YieldOp};
 use crate::dialects::{arith, tensor};
-use crate::{ContextConstraint, SsaCfg};
+use crate::{ContextConstraint, Printer, SsaCfg};
 
 /// region 的入口块里的 op 全体的最后一个（终结符）；没有块或块为空时为 `None`
 fn terminator(ssa: &SsaCfg<'_>, r: RegionId) -> Option<OpId> {
@@ -21,8 +21,8 @@ fn args<'s>(ssa: &'s SsaCfg<'_>, r: RegionId) -> &'s [ValueId] {
     ssa.region(r).blocks().first().map_or(&[], |b| ssa.block(*b).args())
 }
 
-fn types<'s, 'a>(ssa: &'s SsaCfg<'a>, vals: &[ValueId]) -> Vec<&'s Type<'a>> {
-    vals.iter().map(|v| ssa.value(*v).ty()).collect()
+fn types(ssa: &SsaCfg<'_>, vals: &[ValueId]) -> Vec<Ty> {
+    vals.iter().map(|v| ssa.value(*v).ty_id()).collect()
 }
 
 /// 上游 `verifyAndGetTerminator`：region 以 `want` 名字的 op 结尾，否则报 `message`
@@ -31,14 +31,14 @@ fn ends_with(ssa: &SsaCfg<'_>, r: RegionId, want: &str, message: &str) -> Result
 }
 
 /// 上游 `verifyRegionBranchOpInterface` 的一条边：`from` 处传出的值的类型 `operands` 与 `to` 处接收的 `inputs`
-fn edge<T: core::fmt::Display + PartialEq>(from: &str, to: &str, operands: &[T], inputs: &[T]) -> Result<(), String> {
+fn edge(itn: &Interners, from: &str, to: &str, operands: &[Ty], inputs: &[Ty]) -> Result<(), String> {
     let head = || format!("along control flow edge from {from} to {to}");
     if operands.len() != inputs.len() {
         return Err(format!("{}: region branch point has {} operands, but region successor needs {} inputs", head(), operands.len(), inputs.len()));
     }
     for (i, (a, b)) in operands.iter().zip(inputs).enumerate() {
         if a != b {
-            return Err(format!("{}: successor operand type #{i} '{a}' should match successor input type #{i} '{b}'", head()));
+            return Err(format!("{}: successor operand type #{i} '{a}' should match successor input type #{i} '{b}'", head(), a = Printer::type_text(itn, *a), b = Printer::type_text(itn, *b)));
         }
     }
     Ok(())
@@ -58,7 +58,7 @@ pub struct ForLoop;
 
 impl ContextConstraint<(&ValueId, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for ForLoop {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lb, inits, region, results): (&ValueId, &Vec<ValueId>, &RegionId, &Vec<Ty>)) -> Result<(), String> {
-        let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
+        let itn = ssa.interners();
         let body = args(ssa, *region);
         if body.is_empty() {
             return Err(String::from("expected body to have at least 1 argument(s) for the induction variable, but got 0"));
@@ -74,19 +74,19 @@ impl ContextConstraint<(&ValueId, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for ForLo
         if !yielded.is_empty() && yielded.len() != iters.len() {
             return Err(format!("different number of region iter_args and yielded values: {} != {}", iters.len(), yielded.len()));
         }
-        let iv = ssa.value(body[0]).ty();
-        if !matches!(iv, Type::Index | Type::Integer { signedness: mlircontext::Signedness::Signless, .. }) {
-            return Err(format!("0-th induction variable has invalid type: '{iv}'"));
+        let iv = ssa.value(body[0]).ty_id();
+        if !matches!(itn.ty_data(iv), TypeData::Index | TypeData::Integer { signedness: mlircontext::Signedness::Signless, .. }) {
+            return Err(format!("0-th induction variable has invalid type: '{iv}'", iv = Printer::type_text(itn, iv)));
         }
-        let (init_tys, iter_tys, res_tys) = (types(ssa, inits), types(ssa, iters), results.iter().collect::<Vec<_>>());
-        edge("parent", "Region #0", &init_tys, &iter_tys)?;
-        edge("parent", "Operation scf.for", &init_tys, &res_tys)?;
+        let (init_tys, iter_tys, res_tys) = (types(ssa, inits), types(ssa, iters), results);
+        edge(ssa.interners(), "parent", "Region #0", &init_tys, &iter_tys)?;
+        edge(ssa.interners(), "parent", "Operation scf.for", &init_tys, res_tys)?;
         if let Some(t) = terminator(ssa, *region).filter(|t| ssa.op(*t).is::<YieldOp>()) {
             let ys = types(ssa, terminator_operands(ssa, t));
-            edge("Operation scf.yield", "Region #0", &ys, &iter_tys)?;
-            edge("Operation scf.yield", "Operation scf.for", &ys, &res_tys)?;
+            edge(ssa.interners(), "Operation scf.yield", "Region #0", &ys, &iter_tys)?;
+            edge(ssa.interners(), "Operation scf.yield", "Operation scf.for", &ys, res_tys)?;
         }
-        if iv != ssa.value(*lb).ty() {
+        if iv != ssa.value(*lb).ty_id() {
             return Err(String::from("expected induction variable to be same type as bounds and step"));
         }
         Ok(())
@@ -98,14 +98,12 @@ pub struct IfBranches;
 
 impl ContextConstraint<(&RegionId, &RegionId, &Vec<Ty>)> for IfBranches {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (then, els, results): (&RegionId, &RegionId, &Vec<Ty>)) -> Result<(), String> {
-        let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         if !results.is_empty() && ssa.region(*els).blocks().is_empty() {
             return Err(String::from("must have an else block if defining values"));
         }
-        let res: Vec<&Type<'_>> = results.iter().collect();
         for r in [*then, *els] {
             if let Some(t) = terminator(ssa, r).filter(|t| ssa.op(*t).is::<YieldOp>()) {
-                edge("Operation scf.yield", "Operation scf.if", &types(ssa, terminator_operands(ssa, t)), &res)?;
+                edge(ssa.interners(), "Operation scf.yield", "Operation scf.if", &types(ssa, terminator_operands(ssa, t)), results)?;
             }
         }
         Ok(())
@@ -131,16 +129,15 @@ pub struct WhileLoop;
 
 impl ContextConstraint<(&Vec<ValueId>, &RegionId, &RegionId, &Vec<Ty>)> for WhileLoop {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (inits, before, after, results): (&Vec<ValueId>, &RegionId, &RegionId, &Vec<Ty>)) -> Result<(), String> {
-        let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         let cond = ends_with(ssa, *before, "scf.condition", "expects the 'before' region to terminate with 'scf.condition'")?;
         let yield_ = ends_with(ssa, *after, "scf.yield", "expects the 'after' region to terminate with 'scf.yield'")?;
         let before_args = types(ssa, args(ssa, *before));
         let after_args = types(ssa, args(ssa, *after));
-        edge("parent", "Region #0", &types(ssa, inits), &before_args)?;
+        edge(ssa.interners(), "parent", "Region #0", &types(ssa, inits), &before_args)?;
         let passed = ssa.op(cond).get::<ConditionOp>().map(|c| types(ssa, &c.args)).unwrap_or_default();
-        edge("Operation scf.condition", "Region #1", &passed, &after_args)?;
-        edge("Operation scf.condition", "Operation scf.while", &passed, &results.iter().collect::<Vec<_>>())?;
-        edge("Operation scf.yield", "Region #0", &types(ssa, terminator_operands(ssa, yield_)), &before_args)?;
+        edge(ssa.interners(), "Operation scf.condition", "Region #1", &passed, &after_args)?;
+        edge(ssa.interners(), "Operation scf.condition", "Operation scf.while", &passed, results)?;
+        edge(ssa.interners(), "Operation scf.yield", "Region #0", &types(ssa, terminator_operands(ssa, yield_)), &before_args)?;
         Ok(())
     }
 }
@@ -165,7 +162,6 @@ pub struct ParallelLoop;
 
 impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for ParallelLoop {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (step, inits, region, results): (&Vec<ValueId>, &Vec<ValueId>, &RegionId, &Vec<Ty>)) -> Result<(), String> {
-        let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         if step.is_empty() {
             return Err(String::from("needs at least one tuple element for lowerBound, upperBound and step"));
         }
@@ -196,18 +192,19 @@ pub struct Reductions;
 
 impl ContextConstraint<(&Vec<ValueId>, &Vec<RegionId>)> for Reductions {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands, reductions): (&Vec<ValueId>, &Vec<RegionId>)) -> Result<(), String> {
+        let itn = ssa.interners();
         if reductions.len() != operands.len() {
             return Err(format!("expects number of reduction regions: {} to be the same as number of reduction operands: {}", reductions.len(), operands.len()));
         }
         for (i, (v, r)) in operands.iter().zip(reductions).enumerate() {
-            let ty = ssa.value(*v).ty();
+            let ty = ssa.value(*v).ty_id();
             let Some(b) = ssa.region(*r).blocks().first() else { continue };
             if ssa.block(*b).last_op().is_none() {
                 return Err(String::from("empty block: expect at least a terminator"));
             }
             let a = ssa.block(*b).args();
-            if a.len() != 2 || a.iter().any(|x| ssa.value(*x).ty() != ty) {
-                return Err(format!("expected two block arguments with type '{ty}' in the {i}-th reduction region"));
+            if a.len() != 2 || a.iter().any(|x| ssa.value(*x).ty_id() != ty) {
+                return Err(format!("expected two block arguments with type '{ty}' in the {i}-th reduction region", ty = Printer::type_text(itn, ty)));
             }
             if !terminator(ssa, *r).is_some_and(|t| ssa.op(t).is::<ReduceReturnOp>()) {
                 return Err(String::from("reduction bodies must be terminated with an 'scf.reduce.return' op"));
@@ -218,10 +215,9 @@ impl ContextConstraint<(&Vec<ValueId>, &Vec<RegionId>)> for Reductions {
             return Ok(());
         }
         for (i, (v, &res)) in operands.iter().zip(&parallel.results).enumerate() {
-            let res = ssa.interners().legacy_type(res);
-            let ty = ssa.value(*v).ty();
+            let ty = ssa.value(*v).ty_id();
             if ty != res {
-                return Err(format!("expects type of {i}-th reduction operand: '{ty}' to be the same as the {i}-th result type: '{res}'"));
+                return Err(format!("expects type of {i}-th reduction operand: '{ty}' to be the same as the {i}-th result type: '{res}'", ty = Printer::type_text(itn, ty), res = Printer::type_text(itn, res)));
             }
         }
         Ok(())
@@ -233,11 +229,12 @@ pub struct ReduceReturnType;
 
 impl ContextConstraint<(&ValueId,)> for ReduceReturnType {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (&ValueId,)) -> Result<(), String> {
+        let itn = ssa.interners();
         let Some(b) = ssa.op(op).parent_block() else { return Ok(()) };
         let Some(first) = ssa.block(b).args().first() else { return Ok(()) };
-        let want = ssa.value(*first).ty();
-        if ssa.value(*result).ty() != want {
-            return Err(format!("must have type '{want}' (the type of the reduction inputs)"));
+        let want = ssa.value(*first).ty_id();
+        if ssa.value(*result).ty_id() != want {
+            return Err(format!("must have type '{want}' (the type of the reduction inputs)", want = Printer::type_text(itn, want)));
         }
         Ok(())
     }
@@ -248,7 +245,6 @@ pub struct SwitchCases;
 
 impl ContextConstraint<(&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Ty>)> for SwitchCases {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (cases, default, regions, results): (&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Ty>)) -> Result<(), String> {
-        let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         let values = cases.ints().unwrap_or_default();
         if values.len() != regions.len() {
             return Err(format!("has {} case regions but {} case values", regions.len(), values.len()));
@@ -268,9 +264,9 @@ impl ContextConstraint<(&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Ty>
             if ys.len() != results.len() {
                 return Err(format!("expected each region to return {} values, but {name} returns {}", results.len(), ys.len()));
             }
-            for (i, (y, res)) in ys.iter().zip(results).enumerate() {
-                if ssa.value(*y).ty() != res {
-                    return Err(format!("expected result #{i} of each region to be '{res}'"));
+            for (i, (y, &res)) in ys.iter().zip(results).enumerate() {
+                if ssa.value(*y).ty_id() != res {
+                    return Err(format!("expected result #{i} of each region to be '{res}'", res = Printer::type_text(ssa.interners(), res)));
                 }
             }
         }
@@ -283,7 +279,6 @@ pub struct ForallLoop;
 
 impl ContextConstraint<(&Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>)> for ForallLoop {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (outputs, static_step, mapping, region, results): (&Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>)) -> Result<(), String> {
-        let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         if let Some(t) = terminator(ssa, *region).filter(|t| !ssa.op(*t).is::<InParallelOp>()) {
             return Err(format!("expects regions to end with 'scf.forall.in_parallel', found '{}'", ssa.op(t).name()));
         }

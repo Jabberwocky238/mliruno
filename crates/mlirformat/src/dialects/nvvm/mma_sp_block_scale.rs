@@ -73,23 +73,21 @@ impl<'a> IRParse<'a> for MmaSpBlockScaleOp {
         let mut attrs: Vec<NamedAttr<'static>> = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         let types = MmaOp::parse_signature(p)?;
         p.expect("->")?;
-        op.res = { let t = p.ty()?.into_static(); ssa.interners().legacy_ty(&t) };
+        op.res = p.ty()?;
         for (frag, t) in [&a, &b, &c].into_iter().zip(&types) {
             for v in frag {
-                p.typed(ssa, *v, t.clone());
+                p.typed(ssa, *v, *t);
             }
         }
-        let int = |w| Type::Integer { signedness: mlircontext::Signedness::Signless, width: w };
-        let i32 = int(32);
-        op.sparse_metadata = MmaOp::single(p, meta, "sparseMetadata")?;
+                op.sparse_metadata = MmaOp::single(p, meta, "sparseMetadata")?;
         op.sparsity_selector = MmaOp::single(p, sel, "selector")?;
-        p.typed(ssa, op.sparse_metadata, i32.clone());
-        p.typed(ssa, op.sparsity_selector, i32.clone());
+        p.typed(ssa, op.sparse_metadata, Ty::I32);
+        p.typed(ssa, op.sparsity_selector, Ty::I32);
         let [sa, ba, ta] = scale_a.as_slice() else { return p.err("expected 3 operands in `scaleA`") };
         let [sb, bb, tb] = scale_b.as_slice() else { return p.err("expected 3 operands in `scaleB`") };
         (op.scale_a_data, op.byte_id_a, op.thread_id_a, op.scale_b_data, op.byte_id_b, op.thread_id_b) = (*sa, *ba, *ta, *sb, *bb, *tb);
-        for (v, w) in [(*sa, 32), (*ba, 16), (*ta, 16), (*sb, 32), (*bb, 16), (*tb, 16)] {
-            p.typed(ssa, v, int(w));
+        for (v, t) in [(*sa, Ty::I32), (*ba, Ty::I16), (*ta, Ty::I16), (*sb, Ty::I32), (*bb, Ty::I16), (*tb, Ty::I16)] {
+            p.typed(ssa, v, t);
         }
         // 单元属性没有值，按名字看在不在
         op.ordered_metadata = attrs.iter().position(|a| &*a.name == "orderedMetadata").map(|i| attrs.remove(i)).is_some();
@@ -99,8 +97,8 @@ impl<'a> IRParse<'a> for MmaSpBlockScaleOp {
         };
         (op.shape, op.scale_vec_size, op.block_scale_format, op.kind) = (shape, vec_size, format, kind);
         // 没写时按乘数推断（上游 `inferAndSetMultiplicandTypes`），推不出就不设
-        op.multiplicand_a_ptx_type = take("multiplicandAPtxType").or_else(|| MmaOp::infer_mma_type(&format!("{}", types[0]), false).map(MmaOp::mma_type_attr));
-        op.multiplicand_b_ptx_type = take("multiplicandBPtxType").or_else(|| MmaOp::infer_mma_type(&format!("{}", types[1]), false).map(MmaOp::mma_type_attr));
+        op.multiplicand_a_ptx_type = take("multiplicandAPtxType").or_else(|| MmaOp::infer_mma_type(&crate::Printer::type_text(ssa.interners(), types[0]), false).map(MmaOp::mma_type_attr));
+        op.multiplicand_b_ptx_type = take("multiplicandBPtxType").or_else(|| MmaOp::infer_mma_type(&crate::Printer::type_text(ssa.interners(), types[1]), false).map(MmaOp::mma_type_attr));
         attrs.retain(|a| &*a.name != "operandSegmentSizes");
         op.attrs = attrs;
         (op.operand_a, op.operand_b, op.operand_c) = (a, b, c);

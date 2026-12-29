@@ -91,7 +91,7 @@ mod test_util;
 
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, Type};
+use mlircontext::{Dim, Interners, Ty, TypeData};
 
 use crate::{Dialect, OpTable};
 
@@ -104,15 +104,12 @@ fn reg_form(op: &mlircontext::Operation<'_>, ssa: &crate::SsaCfg<'_>) -> bool {
 }
 
 /// 位数等于向量 `t` 首维长度的整数（`vector<16xf32>` → `i16`），上游 x86 方言掩码 / 立即数的类型
-fn lane_bits(t: &Type<'_>) -> Type<'static> {
-    let n = match t {
-        Type::Shaped(s) => match s.shape.as_deref() {
-            Some([Dim::Static(n), ..]) => *n as u32,
-            _ => 0,
-        },
+fn lane_bits(itn: &Interners, t: Ty) -> Ty {
+    let width = match crate::Shaped::of(t, itn).and_then(|s| s.shape) {
+        Some([Dim::Static(n), ..]) => *n as u32,
         _ => 0,
     };
-    Type::Integer { signedness: mlircontext::Signedness::Signless, width: n }
+    itn.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width })
 }
 
 pub use amx_tile_load::TileLoadOp;

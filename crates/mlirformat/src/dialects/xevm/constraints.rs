@@ -4,8 +4,9 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use mlircontext::{Attribute, Context, FloatKind, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{Attribute, Context, FloatKind, Interners, OpId, ShapedKind, Ty, TypeData, ValueId};
 
+use crate::shaped::Shaped;
 use crate::{Constraint, ContextConstraint, SsaCfg};
 
 /// 上游 `subgroupSize`
@@ -15,25 +16,25 @@ fn flag(a: &Attribute<'_>) -> bool {
     a.as_bool().unwrap_or(false)
 }
 
-fn is_vector(ty: &Type<'_>) -> bool {
-    ty.shaped().is_some_and(|s| s.kind == ShapedKind::Vector)
+fn is_vector(itn: &Interners, ty: Ty) -> bool {
+    Shaped::of(ty, itn).is_some_and(|s| s.kind == ShapedKind::Vector)
 }
 
 /// 一维定长向量
-fn vec1(ty: &Type<'_>) -> bool {
-    is_vector(ty) && ty.dims().is_some_and(|d| d.len() == 1 && d[0] >= 0) && ty.shaped().is_some_and(|s| !s.shape.as_ref().is_some_and(|sh| sh.iter().any(|d| matches!(d, mlircontext::Dim::Scalable(_)))))
+fn vec1(itn: &Interners, ty: Ty) -> bool {
+    is_vector(itn, ty) && Shaped::dims_of(ty, itn).is_some_and(|d| d.len() == 1 && d[0] >= 0) && Shaped::of(ty, itn).is_some_and(|s| !s.shape.is_some_and(|sh| sh.iter().any(|d| matches!(d, mlircontext::Dim::Scalable(_)))))
 }
 
-fn signless(ty: &Type<'_>, ws: &[u32]) -> bool {
-    ty.int_width().is_some_and(|(w, s)| s == mlircontext::Signedness::Signless && ws.contains(&w))
+fn signless(itn: &Interners, ty: Ty, ws: &[u32]) -> bool {
+    Shaped::int_width_of(ty, itn).is_some_and(|(w, s)| s == mlircontext::Signedness::Signless && ws.contains(&w))
 }
 
-fn any_int(ty: &Type<'_>, ws: &[u32]) -> bool {
-    ty.int_width().is_some_and(|(w, _)| ws.contains(&w))
+fn any_int(itn: &Interners, ty: Ty, ws: &[u32]) -> bool {
+    Shaped::int_width_of(ty, itn).is_some_and(|(w, _)| ws.contains(&w))
 }
 
-fn float(ty: &Type<'_>, ks: &[FloatKind]) -> bool {
-    matches!(ty, Type::Float(k) if ks.contains(k))
+fn float(itn: &Interners, ty: Ty, ks: &[FloatKind]) -> bool {
+    matches!(itn.ty_data(ty), TypeData::Float(k) if ks.contains(k))
 }
 
 /// 常量整数操作数（`arith.constant` / `llvm.mlir.constant`）的值
@@ -69,12 +70,12 @@ fn matrix_input(ssa: &SsaCfg<'_>, width: ValueId, pitch: ValueId, elem: i64, til
 }
 
 /// 上游 `verify2DBlockLoadRestriction`
-fn load_restriction(res: &Type<'_>, elem: i64, th: i64, tw: i64, vb: i64, transpose: bool, pack: bool) -> Result<(), String> {
-    let e = res.element_type();
-    if e.bit_width().is_none() || !(e.int_width().is_some() || matches!(e, Type::Float(_))) {
+fn load_restriction(itn: &Interners, res: Ty, elem: i64, th: i64, tw: i64, vb: i64, transpose: bool, pack: bool) -> Result<(), String> {
+    let e = Shaped::elem_of(res, itn);
+    if Shaped::bit_width_of(e, itn).is_none() || !(Shaped::int_width_of(e, itn).is_some() || matches!(itn.ty_data(e), TypeData::Float(_))) {
         return Err(String::from("expecting result element type to be int or float"));
     }
-    let res_size = res.dims().unwrap_or_default().iter().product::<i64>() * i64::from(e.bit_width().unwrap_or(0));
+    let res_size = Shaped::dims_of(res, itn).unwrap_or_default().iter().product::<i64>() * i64::from(Shaped::bit_width_of(e, itn).unwrap_or(0));
     let expected = elem * th * tw * vb / SUBGROUP_SIZE;
     if res_size != expected {
         return Err(format!("result size of {res_size} bits does not match the expected size of {expected} bits"));
@@ -188,21 +189,22 @@ fn load_restriction(res: &Type<'_>, elem: i64, th: i64, tw: i64, vb: i64, transp
 /// `xevm.blockload2d`：`BlockLoad2dOp::verify`
 pub struct BlockLoad2d;
 
-impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for BlockLoad2d {
+impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty)> for BlockLoad2d {
     fn check(
         _: &Context,
         ssa: &SsaCfg<'_>,
         _: OpId,
-        (width, pitch, elem, tw, th, vb, transpose, pack, res): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>),
+        (width, pitch, elem, tw, th, vb, transpose, pack, res): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, Ty),
     ) -> Result<(), String> {
+        let itn = ssa.interners();
         let (elem, tw, th, vb, transpose, pack) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0), vb.as_i64().unwrap_or(0), flag(transpose), flag(pack));
-        load_restriction(res, elem, th, tw, vb, transpose, pack)?;
+        load_restriction(itn, res, elem, th, tw, vb, transpose, pack)?;
         matrix_input(ssa, *width, *pitch, elem, th, Some(vb))?;
-        let e = res.element_type();
-        if e.bit_width().is_none() {
+        let e = Shaped::elem_of(res, itn);
+        if Shaped::bit_width_of(e, itn).is_none() {
             return Err(String::from("expecting result element type to be int of float"));
         }
-        if (elem == 32 || pack) && e.bit_width() != Some(32) {
+        if (elem == 32 || pack) && Shaped::bit_width_of(e, itn) != Some(32) {
             return Err(String::from("expecting result element type to be 32 bits"));
         }
         if pack && tw != 16 {
@@ -256,12 +258,12 @@ impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'sta
 }
 
 /// 上游 `verify1DBlockArg`
-fn block_1d(ty: &Type<'_>) -> Result<(), String> {
-    if !is_vector(ty) {
+fn block_1d(itn: &Interners, ty: Ty) -> Result<(), String> {
+    if !is_vector(itn, ty) {
         return Ok(());
     }
-    let n = ty.dims().unwrap_or_default().iter().product::<i64>();
-    if ty.element_type().bit_width().unwrap_or(0) / 8 == 1 {
+    let n = Shaped::dims_of(ty, itn).unwrap_or_default().iter().product::<i64>();
+    if Shaped::bit_width_of(ty, itn).unwrap_or(0) / 8 == 1 {
         if matches!(n, 2 | 4 | 8 | 16) { Ok(()) } else { Err(String::from("vector size must be 2, 4, 8 or 16 for 8-bit element type")) }
     } else if matches!(n, 2 | 4 | 8) {
         Ok(())
@@ -273,26 +275,26 @@ fn block_1d(ty: &Type<'_>) -> Result<(), String> {
 /// `xevm.blockload`：`BlockLoadOp::verify`
 pub struct BlockLoad;
 
-impl Constraint<(&Type<'static>,)> for BlockLoad {
-    fn check((res,): (&Type<'static>,)) -> Result<(), String> {
-        block_1d(res)
+impl Constraint<(Ty,)> for BlockLoad {
+    fn check(itn: &Interners, (res,): (Ty,)) -> Result<(), String> {
+        block_1d(itn, res)
     }
 }
 
 /// `xevm.blockstore`：`BlockStoreOp::verify`
 pub struct BlockStore;
 
-impl Constraint<(&Type<'_>,)> for BlockStore {
-    fn check((val,): (&Type<'_>,)) -> Result<(), String> {
-        block_1d(val)
+impl Constraint<(Ty,)> for BlockStore {
+    fn check(itn: &Interners, (val,): (Ty,)) -> Result<(), String> {
+        block_1d(itn, val)
     }
 }
 
 /// `xevm.mma` / `xevm.mma_mx`：`MMAOp::verify` / `MMAMxOp::verify`
 pub struct Mma;
 
-impl Constraint<(Option<&Type<'_>>, &Type<'static>)> for Mma {
-    fn check((c, d): (Option<&Type<'_>>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Option<Ty>, Ty)> for Mma {
+    fn check(_: &Interners, (c, d): (Option<Ty>, Ty)) -> Result<(), String> {
         match c {
             Some(c) if c != d => Err(String::from("type of C operand must match result type")),
             _ => Ok(()),
@@ -301,11 +303,11 @@ impl Constraint<(Option<&Type<'_>>, &Type<'static>)> for Mma {
 }
 
 /// `xevm.truncf` / `xevm.extf`：`TruncfOp::verify` / `ExtfOp::verify`（`narrow` 为 truncf）
-fn convert(src: &Type<'_>, dst: &Type<'_>, narrow: bool) -> Result<(), String> {
-    if is_vector(src) != is_vector(dst) {
+fn convert(itn: &Interners, src: Ty, dst: Ty, narrow: bool) -> Result<(), String> {
+    if is_vector(itn, src) != is_vector(itn, dst) {
         return Err(String::from("both src and dst should be vector types or both should be scalar types"));
     }
-    let (s, d) = (src.element_type().bit_width().unwrap_or(0), dst.element_type().bit_width().unwrap_or(0));
+    let (s, d) = (Shaped::bit_width_of(src, itn).unwrap_or(0), Shaped::bit_width_of(dst, itn).unwrap_or(0));
     if narrow && s <= d {
         return Err(String::from("dst element bitwidth should be less than src element bitwidth"));
     }
@@ -318,18 +320,18 @@ fn convert(src: &Type<'_>, dst: &Type<'_>, narrow: bool) -> Result<(), String> {
 /// `xevm.truncf`
 pub struct Truncf;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for Truncf {
-    fn check((src, dst): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
-        convert(src, dst, true)
+impl Constraint<(Ty, Ty)> for Truncf {
+    fn check(itn: &Interners, (src, dst): (Ty, Ty)) -> Result<(), String> {
+        convert(itn, src, dst, true)
     }
 }
 
 /// `xevm.extf`
 pub struct Extf;
 
-impl Constraint<(&Type<'_>, &Type<'static>)> for Extf {
-    fn check((src, dst): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
-        convert(src, dst, false)
+impl Constraint<(Ty, Ty)> for Extf {
+    fn check(itn: &Interners, (src, dst): (Ty, Ty)) -> Result<(), String> {
+        convert(itn, src, dst, false)
     }
 }
 
@@ -337,7 +339,7 @@ impl Constraint<(&Type<'_>, &Type<'static>)> for Extf {
 pub struct Memfence;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Memfence {
-    fn check((scope, addrspace): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check(_: &Interners, (scope, addrspace): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let case = |a: &Attribute<'_>| a.to_string().rsplit('<').next().unwrap_or("").trim_end_matches('>').trim().to_string();
         if !matches!(case(scope).as_str(), "lane" | "subgroup" | "workgroup" | "cluster" | "device" | "system") {
             return Err(String::from("attribute 'scope' failed to satisfy constraint: Describe memory scopes"));
@@ -356,9 +358,9 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Memfence
 pub struct XeVM_1DBlockOperand;
 
 impl crate::TypeConstraint for XeVM_1DBlockOperand {
-    fn holds(ty: &Type<'_>) -> bool {
-        let ok = |t: &Type<'_>| signless(t, &[8, 16, 32, 64]);
-        ok(ty) || (vec1(ty) && ok(ty.element_type()))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        let ok = |t: Ty| signless(itn, t, &[8, 16, 32, 64]);
+        ok(ty) || (vec1(itn, ty) && ok(Shaped::elem_of(ty, itn)))
     }
     fn summary() -> String {
         String::from("8-bit signless integer or 16-bit signless integer or 32-bit signless integer or 64-bit signless integer or fixed-length vector of 8-bit signless integer or 16-bit signless integer or 32-bit signless integer or 64-bit signless integer values of ranks 1")
@@ -370,9 +372,9 @@ impl crate::TypeConstraint for XeVM_1DBlockOperand {
 pub struct XeVM_MatrixElemVector;
 
 impl crate::TypeConstraint for XeVM_MatrixElemVector {
-    fn holds(ty: &Type<'_>) -> bool {
-        let e = ty.element_type();
-        vec1(ty) && (any_int(e, &[8, 16, 32]) || float(e, &[FloatKind::F32, FloatKind::TF32, FloatKind::F16, FloatKind::BF16]))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        let e = Shaped::elem_of(ty, itn);
+        vec1(itn, ty) && (any_int(itn, e, &[8, 16, 32]) || float(itn, e, &[FloatKind::F32, FloatKind::TF32, FloatKind::F16, FloatKind::BF16]))
     }
     fn summary() -> String {
         String::from("fixed-length vector of 8-bit integer or 16-bit integer or 32-bit integer or 32-bit float or tf32 type or 16-bit float or bfloat16 type values of ranks 1")
@@ -384,9 +386,9 @@ impl crate::TypeConstraint for XeVM_MatrixElemVector {
 pub struct XeVM_NarrowInt;
 
 impl crate::TypeConstraint for XeVM_NarrowInt {
-    fn holds(ty: &Type<'_>) -> bool {
-        let ok = |t: &Type<'_>| signless(t, &[8, 4]);
-        ok(ty) || (vec1(ty) && ok(ty.element_type()))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        let ok = |t: Ty| signless(itn, t, &[8, 4]);
+        ok(ty) || (vec1(itn, ty) && ok(Shaped::elem_of(ty, itn)))
     }
     fn summary() -> String {
         String::from("fixed-length vector of 8-bit signless integer or 4-bit signless integer values of ranks 1 or 8-bit signless integer or 4-bit signless integer")
@@ -398,9 +400,9 @@ impl crate::TypeConstraint for XeVM_NarrowInt {
 pub struct XeVM_HalfFloat;
 
 impl crate::TypeConstraint for XeVM_HalfFloat {
-    fn holds(ty: &Type<'_>) -> bool {
-        let ok = |t: &Type<'_>| float(t, &[FloatKind::F16, FloatKind::BF16]);
-        ok(ty) || (vec1(ty) && ok(ty.element_type()))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        let ok = |t: Ty| float(itn, t, &[FloatKind::F16, FloatKind::BF16]);
+        ok(ty) || (vec1(itn, ty) && ok(Shaped::elem_of(ty, itn)))
     }
     fn summary() -> String {
         String::from("fixed-length vector of 16-bit float or bfloat16 type values of ranks 1 or 16-bit float or bfloat16 type")
@@ -412,9 +414,9 @@ impl crate::TypeConstraint for XeVM_HalfFloat {
 pub struct XeVM_ScaleOperand;
 
 impl crate::TypeConstraint for XeVM_ScaleOperand {
-    fn holds(ty: &Type<'_>) -> bool {
-        let ok = |t: &Type<'_>| signless(t, &[8]);
-        ok(ty) || (vec1(ty) && ok(ty.element_type()))
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        let ok = |t: Ty| signless(itn, t, &[8]);
+        ok(ty) || (vec1(itn, ty) && ok(Shaped::elem_of(ty, itn)))
     }
     fn summary() -> String {
         String::from("fixed-length vector of 8-bit signless integer values of ranks 1 or 8-bit signless integer")

@@ -23,7 +23,7 @@ impl<'a> IRParse<'a> for LandingpadOp {
             }
             let v = p.value(ssa)?;
             p.expect(":")?;
-            let t = p.ty()?.into_static();
+            let t = p.ty()?;
             p.typed(ssa, v, t);
             p.expect(")")?;
             operand.push(v);
@@ -31,8 +31,8 @@ impl<'a> IRParse<'a> for LandingpadOp {
         let mut attrs: Vec<NamedAttr<'static>> = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         attrs.retain(|a| &*a.name != "cleanup");
         p.expect(":")?;
-        let res = p.ty()?.into_static();
-        Ok(LandingpadOp { operand, cleanup, res: ssa.interners().legacy_ty(&res), attrs })
+        let res = p.ty()?;
+        Ok(LandingpadOp { operand, cleanup, res: res, attrs })
     }
 }
 

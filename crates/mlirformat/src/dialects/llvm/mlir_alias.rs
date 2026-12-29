@@ -28,10 +28,10 @@ impl<'a> IRParse<'a> for AliasOp {
         let name = String::from(p.symbol_name()?);
         let dict = p.opt_dict()?;
         p.expect(":")?;
-        let ty = p.ty()?.into_static();
+        let ty = p.ty()?;
         let initializer = p.region(ctx, ssa)?;
         let mut op = AliasOp {
-            alias_type: Attribute::Type(ty),
+            alias_type: Attribute::Type(ssa.interners().legacy_type(ty).clone()),
             sym_name: Attribute::Str { lit: Str::Owned(name), ty: None },
             linkage: c.linkage,
             thread_local_: c.thread_local,
@@ -40,7 +40,7 @@ impl<'a> IRParse<'a> for AliasOp {
             initializer,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.interners(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -57,7 +57,7 @@ impl IRPrint for AliasOp {
             a => alloc::format!("{a}"),
         };
         out.push_str(&crate::Printer::symbol_text(&name));
-        out.push_str(&p.attr_dict(&self.__attrs_with_props(&["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]), &[]));
+        out.push_str(&p.attr_dict(&self.__attrs_with_props(ssa.interners(), &["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]), &[]));
         let ty = match &self.alias_type {
             Attribute::Type(t) => alloc::format!("{t}"),
             a => alloc::format!("{a}"),

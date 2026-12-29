@@ -19,10 +19,10 @@ impl<'a> IRParse<'a> for VectorLoadOp {
         let (map, indices) = read_access(p, ssa)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let memref_ty = p.ty()?.into_static();
+        let memref_ty = p.ty()?;
         p.expect(",")?;
-        let result = ssa.interners().legacy_ty(&p.ty()?);
-        p.typed(ssa, memref, memref_ty.clone());
+        let result = p.ty()?;
+        p.typed(ssa, memref, memref_ty);
         Ok(VectorLoadOp { memref, indices, map, result, attrs })
     }
 }

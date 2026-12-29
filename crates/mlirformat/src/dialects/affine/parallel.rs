@@ -154,9 +154,9 @@ impl<'a> IRParse<'a> for ParallelOp {
         }
         op.reductions = ints(&kinds);
         if p.eat("->") {
-            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+            op.results = p.arrow_types()?;
         }
-        let args = ivs.into_iter().map(|n| (n, Type::Index, None)).collect();
+        let args = ivs.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
         op.region = p.region_with_entry(ctx, ssa, args)?;
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.close_region(ssa, op.region, "affine.yield");
@@ -178,7 +178,7 @@ impl IRPrint for ParallelOp {
         }
         if !self.results.is_empty() {
             let kinds: Vec<String> = ints_of(&self.reductions).into_iter().map(|k| format!("\"{}\"", AtomicRMWKind::from_index(k).map_or("", |k| k.word()))).collect();
-            out.push_str(&format!(" reduce ({}) -> ({})", kinds.join(", "), mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!(" reduce ({}) -> ({})", kinds.join(", "), crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         out.push(' ');
         if self.results.is_empty() {

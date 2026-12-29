@@ -257,10 +257,10 @@ impl MemItem {
         let cond = |k: u8| -> Option<bool> {
             let s = slot(k);
             Some(match (s.rust, s.arity) {
-                ("bool", _) => <bool as PropValue>::from_attr(raw(k), s).ok()?,
-                ("Attribute", SlotArity::Optional) => <Option<Attribute<'static>> as PropValue>::from_attr(raw(k), s).ok()?.is_some(),
+                ("bool", _) => <bool as PropValue>::from_attr(ssa.interners(), raw(k), s).ok()?,
+                ("Attribute", SlotArity::Optional) => <Option<Attribute<'static>> as PropValue>::from_attr(ssa.interners(), raw(k), s).ok()?.is_some(),
                 (_, SlotArity::Optional) => raw(k).is_some(),
-                _ => <Attribute<'static> as PropValue>::from_attr(raw(k), s).ok()?.is_set(),
+                _ => <Attribute<'static> as PropValue>::from_attr(ssa.interners(), raw(k), s).ok()?.is_set(),
             })
         };
         let is_op = |s: &Slot| s.part == Some(Part::Operands);
@@ -323,10 +323,10 @@ impl MemItem {
         let cond = |k: u8| -> Option<bool> {
             let s = slot(k);
             Some(match (s.rust, s.arity) {
-                ("bool", _) => <bool as PropValue>::from_attr(raw(k), s).ok()?,
-                ("Attribute", SlotArity::Optional) => <Option<Attribute<'static>> as PropValue>::from_attr(raw(k), s).ok()?.is_some(),
+                ("bool", _) => <bool as PropValue>::from_attr(ssa.interners(), raw(k), s).ok()?,
+                ("Attribute", SlotArity::Optional) => <Option<Attribute<'static>> as PropValue>::from_attr(ssa.interners(), raw(k), s).ok()?.is_some(),
                 (_, SlotArity::Optional) => raw(k).is_some(),
-                _ => <Attribute<'static> as PropValue>::from_attr(raw(k), s).ok()?.is_set(),
+                _ => <Attribute<'static> as PropValue>::from_attr(ssa.interners(), raw(k), s).ok()?.is_set(),
             })
         };
         // operand 槽 `k` 的值：都是单个时第几个就在第几位，否则按分组
@@ -355,8 +355,8 @@ impl MemItem {
         };
         let (scopes, noalias) = match first(MemItem::AliasScopes(&[])) {
             Some(&[a, b]) => (
-                <Option<Attribute<'static>> as PropValue>::from_attr(raw(a), slot(a)).ok()?,
-                <Option<Attribute<'static>> as PropValue>::from_attr(raw(b), slot(b)).ok()?,
+                <Option<Attribute<'static>> as PropValue>::from_attr(ssa.interners(), raw(a), slot(a)).ok()?,
+                <Option<Attribute<'static>> as PropValue>::from_attr(ssa.interners(), raw(b), slot(b)).ok()?,
             ),
             _ => (None, None),
         };
@@ -376,7 +376,7 @@ impl MemItem {
                 }
                 let &[addr, what] = a else { return None };
                 let size = match (bytes, slot(what).part) {
-                    (true, None) => AccessSize::of_attr(&<Attribute<'static> as PropValue>::from_attr(raw(what), slot(what)).ok()?),
+                    (true, None) => AccessSize::of_attr(&<Attribute<'static> as PropValue>::from_attr(ssa.interners(), raw(what), slot(what)).ok()?),
                     (true, _) => AccessSize::Bytes(*operands(what).first()?),
                     (false, Some(Part::Results)) => AccessSize::Type(ssa.value(result(what)).ty().clone().into_static()),
                     (false, _) => AccessSize::Type(ssa.value(*operands(what).first()?).ty().clone().into_static()),

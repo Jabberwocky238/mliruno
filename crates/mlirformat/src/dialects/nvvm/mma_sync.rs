@@ -94,10 +94,10 @@ impl MmaOp {
     }
 
     /// 读到的 `(tA, tB, tC)`，恰好三个
-    pub(super) fn parse_signature(p: &mut Cursor<'_, '_>) -> Result<Vec<Type<'static>>, ParseError> {
+    pub(super) fn parse_signature(p: &mut Cursor<'_, '_>) -> Result<Vec<Ty>, ParseError> {
         p.expect(":")?;
         p.expect("(")?;
-        let types = p.list(")", |p| p.ty().map(IntoStatic::into_static))?;
+        let types = p.list(")", |p| p.ty())?;
         if types.len() != 3 {
             return p.err(format!("expected one type for each operand segment but got {} types", types.len()));
         }
@@ -126,17 +126,17 @@ impl<'a> IRParse<'a> for MmaOp {
         let mut attrs: Vec<NamedAttr<'static>> = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
         p.expect("(")?;
-        let types = p.list(")", |p| p.ty().map(IntoStatic::into_static))?;
+        let types = p.list(")", |p| p.ty())?;
         if types.len() != 3 {
             return p.err(format!("expected one type for each operand segment but got {} types", types.len()));
         }
         for (frag, t) in frags.iter().zip(&types) {
             for v in frag {
-                p.typed(ssa, *v, t.clone());
+                p.typed(ssa, *v, *t);
             }
         }
         p.expect("->")?;
-        op.res = { let t = p.ty()?.into_static(); ssa.interners().legacy_ty(&t) };
+        op.res = p.ty()?;
         let mut take = |name: &str| attrs.iter().position(|a| &*a.name == name).and_then(|i| attrs.remove(i).value);
         let shape = take("shape");
         let layout_a = take("layoutA");
@@ -151,7 +151,7 @@ impl<'a> IRParse<'a> for MmaOp {
         for (i, name) in ["multiplicandAPtxType", "multiplicandBPtxType"].into_iter().enumerate() {
             let v = match take(name) {
                 Some(v) => Some(v),
-                None => match Self::infer_mma_type(&format!("{}", types[i]), true) {
+                None => match Self::infer_mma_type(&Printer::type_text(ssa.interners(), types[i]), true) {
                     Some(w) => Some(Self::mma_type_attr(w)),
                     None => return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred")),
                 },

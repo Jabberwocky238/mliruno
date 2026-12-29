@@ -12,12 +12,12 @@ pub struct UBSanTrap {
 }
 
 impl<'a> IRParse<'a> for UBSanTrap {
-    fn ir_parse(_: &Context, _: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.expect("<")?;
         let props = p.opt_dict()?;
         p.expect(">")?;
         let mut op = UBSanTrap::default();
-        if let Err(e) = op.__absorb_attrs(props) {
+        if let Err(e) = op.__absorb_attrs(ssa.interners(), props) {
             return p.err(e);
         }
         if !op.attrs.is_empty() {

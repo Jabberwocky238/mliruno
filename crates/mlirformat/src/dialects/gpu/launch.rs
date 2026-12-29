@@ -64,7 +64,7 @@ fn parse_assignment<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<
         sizes.push(p.value_name()?);
         p.expect("=")?;
         let v = p.value(ssa)?;
-        p.typed(ssa, v, Type::Index);
+        p.typed(ssa, v, Ty::INDEX);
         values.push(v);
     }
     p.expect(")")?;
@@ -122,16 +122,16 @@ fn parse_wrapped(p: &mut Cursor<'_, '_>, kw: &str) -> Result<Option<Attribute<'s
 
 impl<'a> IRParse<'a> for LaunchOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = crate::Cursor::fixed_type("!gpu.async.token");
+        let token = crate::Cursor::fixed_type(ssa.interners(), "!gpu.async.token");
         let mut f = LaunchOp::default();
         if p.eat_kw("async") {
-            f.async_token = Some(ssa.interners().legacy_ty(&token));
+            f.async_token = Some(token);
             if p.eat("[") {
                 f.async_dependencies = p.list("]", |p| p.value(ssa))?;
             }
         }
         for v in &f.async_dependencies {
-            p.typed(ssa, *v, token.clone());
+            p.typed(ssa, *v, token);
         }
         let clusters = if p.eat_kw("clusters") { Some(parse_assignment(p, ssa)?) } else { None };
         p.expect_lit("blocks")?;
@@ -142,7 +142,7 @@ impl<'a> IRParse<'a> for LaunchOp {
         [f.block_size_x, f.block_size_y, f.block_size_z] = block;
         if p.eat_kw("dynamic_shared_memory_size") {
             let s = p.value(ssa)?;
-            p.typed(ssa, s, Type::int(32));
+            p.typed(ssa, s, Ty::I32);
             f.dynamic_shared_memory_size.push(s);
         }
         f.module = parse_wrapped(p, "module")?;
@@ -158,7 +158,7 @@ impl<'a> IRParse<'a> for LaunchOp {
             names.extend(sizes);
             (f.cluster_size_x, f.cluster_size_y, f.cluster_size_z) = (vec![x], vec![y], vec![z]);
         }
-        let mut args: Vec<EntryArg<'a>> = names.into_iter().map(|n| (n, Type::Index, None)).collect();
+        let mut args: Vec<EntryArg<'a>> = names.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
         let workgroup = parse_attributions(p, "workgroup")?;
         let private = parse_attributions(p, "private")?;
         f.workgroup_attributions = (!workgroup.is_empty()).then(|| Attribute::of_int((workgroup.len()) as i128, Type::int(64)));

@@ -22,11 +22,11 @@ impl<'a> IRParse<'a> for GenericAtomicRMWOp {
         p.expect("[")?;
         op.indices = p.list("]", |p| p.value(ssa))?;
         p.expect(":")?;
-        let memref_ty = p.ty()?.into_static();
-        op.result = ssa.interners().legacy_ty(memref_ty.element_type());
+        let memref_ty = p.ty()?;
+        op.result = crate::Shaped::elem_of(memref_ty, ssa.interners());
         p.typed(ssa, op.memref, memref_ty);
         for v in &op.indices {
-            p.typed(ssa, *v, Type::Index);
+            p.typed(ssa, *v, Ty::INDEX);
         }
         op.atomic_body = p.region(ctx, ssa)?;
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();

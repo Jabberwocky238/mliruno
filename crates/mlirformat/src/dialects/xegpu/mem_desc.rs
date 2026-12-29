@@ -4,12 +4,11 @@
 //! 打印同上游 `MemDescType::print`：`<` 各维（动态 `?`）用 `x` 连、再 `x` 元素类型；有 `mem_layout` 时写
 //! `, #xegpu.mem_layout<键 = 值, ..>`（`MemLayoutAttr::print`：按书写顺序）；`>`。
 
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Extended, Str, Type};
+use mlircontext::{Attribute, Dim, Interners, Ty, TypeData};
 
 use crate::text::split_top;
 
@@ -18,19 +17,19 @@ use crate::text::split_top;
 pub struct MemDesc {
     /// 各维；动态维为 [`Dim::DYNAMIC`]
     pub shape: Vec<i64>,
-    pub elem: Type<'static>,
+    pub elem: Ty,
     /// `#xegpu.mem_layout<..>` 的各项（名字，值），按书写顺序
     pub mem_layout: Option<Vec<(String, Attribute<'static>)>>,
 }
 
 impl MemDesc {
     /// 类型是 `!xegpu.mem_desc` 时读出来；写法不认识时为 `None`
-    pub fn of(ty: &Type<'_>) -> Option<Self> {
-        let Type::Extended(e) = ty else { return None };
-        if &*e.name != "xegpu.mem_desc" {
+    pub fn of(ty: Ty, itn: &Interners) -> Option<Self> {
+        let TypeData::Extended { name, body, .. } = itn.ty_data(ty) else { return None };
+        if itn.sym_str(*name) != "xegpu.mem_desc" {
             return None;
         }
-        let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?;
+        let body = itn.sym_str((*body)?).trim().strip_prefix('<')?.strip_suffix('>')?;
         let (head, layout) = match split_top(body) {
             Some((h, l)) => (h.trim(), Some(l.trim())),
             None => (body.trim(), None),
@@ -45,22 +44,22 @@ impl MemDesc {
             shape.push(if &s[..n] == "?" { Dim::DYNAMIC } else { s[..n].parse().ok()? });
             s = &s[n + 1..];
         }
-        let elem = crate::text::parse_type(s).ok()?;
+        let elem = crate::text::parse_type(itn, s).ok()?;
         let mem_layout = match layout {
-            Some(l) => Some(Self::layout_items(l.strip_prefix("#xegpu.mem_layout<")?.strip_suffix('>')?)?),
+            Some(l) => Some(Self::layout_items(itn, l.strip_prefix("#xegpu.mem_layout<")?.strip_suffix('>')?)?),
             None => None,
         };
         Some(Self { shape, elem, mem_layout })
     }
 
     /// `键 = 值, ..`
-    fn layout_items(body: &str) -> Option<Vec<(String, Attribute<'static>)>> {
+    fn layout_items(itn: &Interners, body: &str) -> Option<Vec<(String, Attribute<'static>)>> {
         let mut out = Vec::new();
         let mut rest = body.trim();
         while !rest.is_empty() {
             let (item, after) = split_top(rest).unwrap_or((rest, ""));
             let (k, v) = item.split_once('=')?;
-            out.push((String::from(k.trim()), crate::text::parse_attr(v.trim()).ok()?));
+            out.push((String::from(k.trim()), crate::text::parse_attr(itn, v.trim()).ok()?));
             rest = after.trim();
         }
         Some(out)
@@ -72,7 +71,7 @@ impl MemDesc {
     }
 
     /// 写成类型
-    pub fn ty(&self) -> Type<'static> {
+    pub fn ty(&self, itn: &Interners) -> Ty {
         let mut body = String::from("<");
         for &d in &self.shape {
             if d == Dim::DYNAMIC {
@@ -82,12 +81,12 @@ impl MemDesc {
             }
             body.push('x');
         }
-        body.push_str(&format!("{}", self.elem));
+        body.push_str(&crate::Printer::type_text(itn, self.elem));
         if let Some(items) = &self.mem_layout {
             let xs: Vec<String> = items.iter().map(|(k, v)| format!("{k} = {v}")).collect();
             body.push_str(&format!(", #xegpu.mem_layout<{}>", xs.join(", ")));
         }
         body.push('>');
-        Type::Extended(Box::new(Extended { name: Str::from("xegpu.mem_desc"), body: Some(Str::from(body)), params: Vec::new() }))
+        itn.ty(TypeData::Extended { name: itn.sym("xegpu.mem_desc"), body: Some(itn.sym(&body)), params: Default::default() })
     }
 }

@@ -29,6 +29,7 @@ mod fastmath;
 mod prop;
 mod registry;
 mod sdm_table;
+mod shaped;
 mod lazy;
 mod ssacfg;
 mod struct_params;
@@ -53,7 +54,7 @@ pub use mlirformat_macros as mlir;
 // 宏（mlirformat-macros）生成的代码要用的 mlircontext 的项，经本 crate 二次导出：生成代码只写 `::mlirformat::..`，
 // 不直接写 `::mlircontext` / `::mliruno`（用户 12-16）。只列宏实际用到的
 #[doc(hidden)]
-pub use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, BlockId, Context, Interners, IntoStatic, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Signature, Slot, SlotArity, Str, Traits, Ty, Type, ValueId};
+pub use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, BlockId, Context, Interners, IntoStatic, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Slot, SlotArity, Str, Traits, Ty, Type, ValueId};
 #[doc(hidden)]
 pub use generated::{OperandField, attr_field, attr_slot, field_groups, flag_field, group_slot};
 pub use prop::{Cases, OverflowFlags, PropValue};
@@ -62,6 +63,8 @@ pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{AsmFns, Dialect, Dialects, GenericFn, IrFns, McFns, McPrefixes, OpRecord, OpTable, OpUNO};
 #[doc(hidden)]
 pub use sdm_table::SdmSrc;
+#[doc(hidden)]
+pub use shaped::Shaped;
 pub use struct_params::StructParams;
 pub use ssacfg::{At, BlockOps, BlockRef, Def, LendPlan, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolOp, SymbolTable, SymbolTables, Use, ValueRef};
 pub use symbol::{Linkage, Symbol, SymbolVisibility};

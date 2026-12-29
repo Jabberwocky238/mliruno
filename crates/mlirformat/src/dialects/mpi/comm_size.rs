@@ -17,7 +17,7 @@ impl<'a> IRParse<'a> for CommSizeOp {
         let [comm] = parse_operands(p, ssa, 1)?[..] else { return p.err("operand count") };
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let (retval, size) = parse_results(p, ssa)?;
+        let (retval, size) = parse_results(p)?;
         Ok(CommSizeOp { comm, retval, size, attrs })
     }
 }

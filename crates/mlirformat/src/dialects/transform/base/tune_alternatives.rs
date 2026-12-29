@@ -78,7 +78,7 @@ impl IRPrint for TuneAlternativesOp {
             out.push_str(&format!(" : {}", ssa.value(v).ty()));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
+            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.interners(), self.results.iter().copied())));
         }
         let regions: Vec<String> = self.alternatives.iter().map(|r| p.region_eliding(ctx, ssa, *r, true, "transform.yield")).collect();
         if !regions.is_empty() {
