@@ -6,7 +6,7 @@
 use alloc::boxed::Box;
 use core::num::NonZeroU32;
 
-use crate::{FloatKind, Interners, Sym, Ty};
+use crate::{FloatKind, Context, Sym, Ty};
 
 /// 驻留的属性。内部存编号 + 1：`Option<Attr>` 也只有 4 字节（缺席的 property 为 `None`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,21 +119,21 @@ pub trait AttrTrait: Sized {
     const NAME: &str;
 
     /// 从属性的内容取出；不是本属性或参数不合法为 `None`
-    fn from_attr(a: &AttrData, itn: &Interners) -> Option<Self>;
+    fn from_attr(a: &AttrData, ctx: &Context) -> Option<Self>;
 
     /// 属性的内容，与 [`from_attr`](Self::from_attr) 成对
-    fn to_attr(&self, itn: &Interners) -> AttrData;
+    fn to_attr(&self, ctx: &Context) -> AttrData;
 
     /// 从句柄取出
     #[inline]
-    fn of(a: Attr, itn: &Interners) -> Option<Self> {
-        Self::from_attr(itn.attr_data(a), itn)
+    fn of(a: Attr, ctx: &Context) -> Option<Self> {
+        Self::from_attr(ctx.attr_data(a), ctx)
     }
 
     /// 驻留后的句柄
     #[inline]
-    fn attr(&self, itn: &Interners) -> Attr {
-        itn.attr(self.to_attr(itn))
+    fn attr(&self, ctx: &Context) -> Attr {
+        ctx.attr(self.to_attr(ctx))
     }
 }
 

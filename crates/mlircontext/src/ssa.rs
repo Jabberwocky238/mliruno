@@ -1,6 +1,7 @@
-//! 静态单赋值 [`StaticSingleAssignment`]：由控制流图推出每个值在哪里定义、在哪里使用。
+//! 静态单赋值 [`StaticSingleAssignment`]：在控制流图上查每个值在哪里定义、在哪里使用，并经它改图。
 //!
-//! 它借着图，期间图只能经它改，改图的同时改好这张表，所以两边总对得上。类型、位置都在图里，这里不另存。
+//! 它只引用着图，自己不存东西。定义与使用表是图里的一份缓存：第一次查时才建，之后经它改图就跟着改；绕过它直接改图则作废，
+//! 下次查再建。查到的内容与缓存在不在无关。
 //!
 //! 句柄与 [`ControlFlowGraph`] 用同一套：只读的方法两边通用，可改的由这里另给一份。
 
@@ -8,8 +9,11 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::cfg::Slab;
-use crate::{At, AttrData, BlockId, BlockRef, ControlFlowGraph, IdSet, Ids, Interners, Mapping, Mismatch, Op, OpId, OpRef, Operation, Part, RegionId, RegionRef, Sym, Ty, Use, ValueId};
+use crate::cfg::{Slab, gone};
+use crate::{
+    At, AttrData, BlockId, BlockRef, ControlFlowGraph, Fork, IdSet, Ids, Context, Lend, LendError, Loan, Mapping, Mismatch, Op, OpId, OpRef, Operation, Part,
+    RegionId, RegionRef, Resource, Sym, Ty, Use, ValueId,
+};
 
 /// 值在哪里定义
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,21 +22,93 @@ pub enum Def {
     Result(OpId, u32),
     /// 块的第几个参数
     Arg(BlockId, u32),
-    /// 占位，带着类型：读入时先用后定义的，之后由 [`ValueRef::define`] 换成真的。建表时图里找不到定义的也算，类型为
-    /// [`Ty::NONE`]
+    /// 占位，带着类型：读入时先用后定义的（[`StaticSingleAssignment::forward`]），之后由 [`ValueRef::define`] 换成真的。
+    /// 有人用而图里找不到定义的也算，类型为 [`Ty::NONE`]
     Forward(Ty),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Default)]
 struct ValueData {
-    def: Def,
+    /// 图里没有定义的为 `None`
+    def: Option<Def>,
+    /// 按 [`Use`] 的次序
     uses: Ids<Use>,
 }
 
-impl ValueData {
-    #[inline]
-    fn new(def: Def) -> Self {
-        Self { def, uses: Ids::new() }
+/// 定义与使用表，内容全由图决定：有定义或有人用的值各一项。
+#[derive(Debug)]
+pub(crate) struct Table(Slab<ValueId, ValueData>);
+
+impl Table {
+    /// 走一遍图建成；借出去的 op 不看
+    fn build(cfg: &ControlFlowGraph) -> Self {
+        let mut defs: Vec<(ValueId, Def)> = Vec::new();
+        for o in cfg.all_ops() {
+            defs.extend((0..).zip(cfg.op(o).results()).map(|(i, &v)| (v, Def::Result(o, i))));
+        }
+        for b in cfg.all_blocks() {
+            defs.extend((0..).zip(cfg.block(b).args()).map(|(i, &v)| (v, Def::Arg(b, i))));
+        }
+        let mut table = Self(Slab::gather(defs, |_, def| ValueData { def: Some(def), uses: Ids::new() }));
+        for op in cfg.all_ops() {
+            table.add_uses(cfg, op);
+        }
+        table
+    }
+
+    fn entry(&mut self, v: ValueId) -> &mut ValueData {
+        if self.0.get(v).is_none() {
+            self.0.put(v, ValueData::default());
+        }
+        self.0.at_mut(v)
+    }
+
+    /// 记下 op 的各结果
+    fn define_results(&mut self, cfg: &ControlFlowGraph, op: OpId) {
+        for (i, &v) in (0..).zip(cfg.op(op).results()) {
+            self.entry(v).def = Some(Def::Result(op, i));
+        }
+    }
+
+    /// 记下块从第 `from` 个起的参数
+    fn define_args(&mut self, cfg: &ControlFlowGraph, b: BlockId, from: usize) {
+        for (i, &v) in (0..).zip(cfg.block(b).args()).skip(from) {
+            self.entry(v).def = Some(Def::Arg(b, i));
+        }
+    }
+
+    fn add_use(&mut self, v: ValueId, u: Use) {
+        let uses = &mut self.entry(v).uses;
+        // 多数是接在末尾
+        let at = if uses.last().is_none_or(|x| *x < u) { uses.len() } else { uses.partition_point(|x| *x < u) };
+        uses.insert(at, u);
+    }
+
+    fn drop_use(&mut self, v: ValueId, u: Use) {
+        let uses = &mut self.0.at_mut(v).uses;
+        let at = uses.binary_search(&u).expect("operand 与使用表对不上");
+        uses.remove(at);
+        self.tidy(v);
+    }
+
+    /// 给 op 的各 operand 记一处使用
+    fn add_uses(&mut self, cfg: &ControlFlowGraph, op: OpId) {
+        for (index, &v) in (0..).zip(cfg.op(op).operands()) {
+            self.add_use(v, Use { op, index });
+        }
+    }
+
+    fn drop_uses(&mut self, cfg: &ControlFlowGraph, op: OpId) {
+        for (index, &v) in (0..).zip(cfg.op(op).operands()) {
+            self.drop_use(v, Use { op, index });
+        }
+    }
+
+    /// `v` 既没有定义也没人用了就去掉这一项
+    fn tidy(&mut self, v: ValueId) {
+        if self.0.get(v).is_some_and(|d| d.def.is_none() && d.uses.is_empty()) {
+            self.0.take(v);
+        }
     }
 }
 
@@ -64,7 +140,6 @@ impl ValueData {
 /// ```
 pub struct StaticSingleAssignment<'c> {
     cfg: &'c mut ControlFlowGraph,
-    values: Slab<ValueId, ValueData>,
 }
 
 impl fmt::Debug for StaticSingleAssignment<'_> {
@@ -81,45 +156,16 @@ impl AsRef<ControlFlowGraph> for StaticSingleAssignment<'_> {
 }
 
 impl<'c> StaticSingleAssignment<'c> {
-    /// 走一遍图，建起各值的定义与使用；使用按 op 的 id 排。借出去的 op 不看
+    /// 引用着 `cfg`，不走图
+    #[inline]
     pub fn new(cfg: &'c mut ControlFlowGraph) -> Self {
-        let values = Self::build(cfg);
-        Self { cfg, values }
+        Self { cfg }
     }
 
-    fn build(cfg: &ControlFlowGraph) -> Slab<ValueId, ValueData> {
-        let mut defs: Vec<(ValueId, Def)> = Vec::new();
-        for o in cfg.all_ops() {
-            defs.extend((0..).zip(cfg.op(o).results()).map(|(i, &v)| (v, Def::Result(o, i))));
-        }
-        for b in cfg.all_blocks() {
-            defs.extend((0..).zip(cfg.block(b).args()).map(|(i, &v)| (v, Def::Arg(b, i))));
-        }
-        let mut values = Slab::gather(defs, |_, def| ValueData::new(def));
-        for op in cfg.all_ops() {
-            for (index, &v) in (0..).zip(cfg.op(op).operands()) {
-                if values.get(v).is_none() {
-                    values.put(v, ValueData::new(Def::Forward(Ty::NONE)));
-                }
-                values.at_mut(v).uses.push(Use { op, index });
-            }
-        }
-        values
-    }
-
-    /// 把图交给 `f` 随意改（如 [`lend_many`](ControlFlowGraph::lend_many) 再 [`unlend`](ControlFlowGraph::unlend)），
-    /// 之后重新建表，结果同 [`new`](Self::new)：使用按 op 的 id 排，占位值不留类型，没人用的占位值不在了。
-    /// 每次都走一遍整张图，零星的改动用 [`op_mut`](Self::op_mut) 等
-    ///
-    /// # Panics
-    ///
-    /// 只在 `f` panic 时。这时图停在 `f` 改到的地方，表是空的，查任何值都会 panic，不会给出过期的内容；
-    /// 接住 panic 后要接着用，先 `with_cfg(|_| ())` 重建
-    pub fn with_cfg<R>(&mut self, f: impl FnOnce(&mut ControlFlowGraph) -> R) -> R {
-        self.values = Slab::new();
-        let r = f(self.cfg);
-        self.values = Self::build(self.cfg);
-        r
+    /// 建图的 [`Context`]
+    #[inline]
+    pub fn ctx(&self) -> &Context {
+        self.cfg.ctx()
     }
 
     /// 它引用的控制流图，只读
@@ -128,14 +174,43 @@ impl<'c> StaticSingleAssignment<'c> {
         self.cfg
     }
 
-    /// 所有的值，按 id
-    pub fn all_values(&self) -> impl Iterator<Item = ValueId> + '_ {
-        self.values.entries().map(|(seg, i, _)| ValueId::at(seg, i))
+    #[inline]
+    fn table(&self) -> &Table {
+        self.cfg.table.get(|| Table::build(self.cfg))
     }
 
-    /// 还没定义的占位值
+    /// 改图，并由 `f` 把表（已建时才有）改得与图一致。`f` 中途 panic 时表就没了，下次查再建
+    fn keep<R>(&mut self, f: impl FnOnce(&mut ControlFlowGraph, Option<&mut Table>) -> R) -> R {
+        let mut table = self.cfg.table.take();
+        let r = f(self.cfg, table.as_deref_mut());
+        self.cfg.table.put(table);
+        r
+    }
+
+    /// 改 op 里不进表的内容
+    fn edit_op<R>(&mut self, op: OpId, f: impl FnOnce(&mut Operation, &Context) -> R) -> R {
+        self.keep(|cfg, _| cfg.op_mut(op).edit(f))
+    }
+
+    /// 所有的值，按 id
+    pub fn all_values(&self) -> impl Iterator<Item = ValueId> + '_ {
+        self.values(|_| true)
+    }
+
+    /// 还没定义的占位值，按 id
     pub fn undefined(&self) -> impl Iterator<Item = ValueId> + '_ {
-        self.values.entries().filter(|x| matches!(x.2.def, Def::Forward(_))).map(|(seg, i, _)| ValueId::at(seg, i))
+        self.values(|d| d.def.is_none())
+    }
+
+    /// 表里 `pick` 选中的，与各占位值
+    fn values(&self, pick: impl Fn(&ValueData) -> bool) -> impl Iterator<Item = ValueId> + '_ {
+        let mut all: Vec<ValueId> = self.table().0.entries().filter(|x| pick(x.2)).map(|(seg, i, _)| ValueId::at(seg, i)).collect();
+        if !self.cfg.forwards.is_empty() {
+            all.extend(self.cfg.forwards.keys());
+            all.sort_unstable();
+            all.dedup();
+        }
+        all.into_iter()
     }
 
     // ---- 句柄 ----
@@ -184,16 +259,20 @@ impl<'c> StaticSingleAssignment<'c> {
 
     /// 把 `op` 放进来，还不在任何块中，见 [`ControlFlowGraph::create`]
     pub fn create(&mut self, op: Operation) -> OpId {
-        let id = self.cfg.create(op);
-        self.record_results(id);
-        self.record_uses(id);
-        id
+        self.keep(|cfg, table| {
+            let id = cfg.create(op);
+            if let Some(t) = table {
+                t.define_results(cfg, id);
+                t.add_uses(cfg, id);
+            }
+            id
+        })
     }
 
     /// 占位值：读到使用而定义还没读到时用
     pub fn forward(&mut self, ty: Ty) -> ValueId {
         let v = self.cfg.new_value();
-        self.values.put(v, ValueData::new(Def::Forward(ty)));
+        self.cfg.forwards.insert(v, ty);
         v
     }
 
@@ -207,26 +286,14 @@ impl<'c> StaticSingleAssignment<'c> {
         self.cfg.create_region()
     }
 
-    /// 给刚建的 op 的各结果建项
-    fn record_results(&mut self, op: OpId) {
-        for (i, &v) in (0..).zip(self.cfg.op(op).results()) {
-            self.values.put(v, ValueData::new(Def::Result(op, i)));
-        }
+    /// 见 [`ControlFlowGraph::set_resource`]
+    pub fn set_resource(&mut self, r: Resource) {
+        self.cfg.set_resource(r);
     }
 
-    /// 给 op 的各 operand 记一处使用
-    fn record_uses(&mut self, op: OpId) {
-        for (index, &v) in (0..).zip(self.cfg.op(op).operands()) {
-            self.values.at_mut(v).uses.push(Use { op, index });
-        }
-    }
-
-    fn drop_use(&mut self, v: ValueId, u: Use) {
-        let uses = &mut self.values.at_mut(v).uses;
-        // 两头一起找：倒着删的在后面，顺着删的在前面
-        let n = uses.len();
-        let at = (0..n.div_ceil(2)).find_map(|i| [n - 1 - i, i].into_iter().find(|&k| uses[k] == u)).expect("operand 与使用表对不上");
-        uses.remove(at);
+    /// 见 [`ControlFlowGraph::reserve`]
+    pub fn reserve(&mut self, ops: usize) {
+        self.cfg.reserve(ops);
     }
 
     // ---- 删除 ----
@@ -256,25 +323,48 @@ impl<'c> StaticSingleAssignment<'c> {
         let mut values: Vec<ValueId> = all.iter().flat_map(|&o| self.op(o).results()).copied().collect();
         let inner = all.iter().flat_map(|&o| self.op(o).regions()).flat_map(|&r| self.region(r).blocks());
         values.extend(inner.chain(blocks).flat_map(|&b| self.block(b).args()));
-        if let [op] = *all {
-            // 多数是单独一个 op，不必建集合
-            values.iter().for_each(|&v| assert!(self.value(v).uses().iter().all(|u| u.op == op), "要删的 {v:?} 还有人用"));
-            for i in 0..self.op(op).operands().len() {
-                self.drop_use(self.cfg.op(op).operands()[i], Use { op, index: i as u32 });
+        // 多数是单独一个 op，不必建集合
+        let gone: IdSet<OpId> = if all.len() > 1 { all.iter().copied().collect() } else { IdSet::default() };
+        let inside = |u: &Use| if all.len() > 1 { gone.contains(&u.op) } else { all == [u.op] };
+        values.iter().for_each(|&v| assert!(self.value(v).uses().iter().all(inside), "要删的 {v:?} 还有人用"));
+        self.keep(|cfg, table| {
+            if let Some(t) = table {
+                if let [op] = *all {
+                    t.drop_uses(cfg, op);
+                } else {
+                    // 每个被用到的值只扫一遍使用表：许多 op 用同一个值时，逐处去掉是平方级
+                    let used: IdSet<ValueId> = all.iter().flat_map(|&o| cfg.op(o).operands()).copied().collect();
+                    for v in used {
+                        t.0.at_mut(v).uses.retain(|u| !gone.contains(&u.op));
+                        t.tidy(v);
+                    }
+                }
+                for v in values {
+                    t.0.take(v);
+                }
             }
-        } else {
-            let gone: IdSet<OpId> = all.iter().copied().collect();
-            values.iter().for_each(|&v| assert!(self.value(v).uses().iter().all(|u| gone.contains(&u.op)), "要删的 {v:?} 还有人用"));
-            // 每个被用到的值只扫一遍使用表：许多 op 用同一个值时，逐处去掉是平方级
-            let used: IdSet<ValueId> = all.iter().flat_map(|&o| self.op(o).operands()).copied().collect();
-            for v in used {
-                self.values.at_mut(v).uses.retain(|u| !gone.contains(&u.op));
-            }
-        }
-        for v in values {
-            self.values.take(v);
-        }
-        self.cfg.erase_checked(roots, all, blocks);
+            cfg.erase_checked(roots, all, blocks);
+        });
+    }
+}
+
+impl Lend for StaticSingleAssignment<'_> {
+    fn lend(&mut self, ops: &[OpId]) -> Vec<Loan<'_>> {
+        self.cfg.lend(ops)
+    }
+
+    fn unlend(&mut self, child: ControlFlowGraph) -> Result<(), LendError> {
+        self.cfg.unlend(child)
+    }
+}
+
+impl Fork for StaticSingleAssignment<'_> {
+    fn fork(&self) -> ControlFlowGraph {
+        self.cfg.fork()
+    }
+
+    fn absorb(&mut self, other: ControlFlowGraph, at: BlockId) {
+        self.cfg.absorb(other, at);
     }
 }
 
@@ -338,11 +428,11 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
 
     /// 改 properties、属性、位置、编号。operand、结果、后继、region 牵着别的表，各有自己的方法，不许在这里改；debug
     /// 构建会核对
-    pub fn edit<R>(&mut self, f: impl FnOnce(&mut Operation, &Interners) -> R) -> R {
-        self.ir.cfg.op_mut(self.id).edit(|op, itn| {
+    pub fn edit<R>(&mut self, f: impl FnOnce(&mut Operation, &Context) -> R) -> R {
+        self.ir.edit_op(self.id, |op, ctx| {
             #[cfg(debug_assertions)]
             let before = (op.operands().to_vec(), op.results().to_vec(), op.result_types().to_vec());
-            let out = f(op, itn);
+            let out = f(op, ctx);
             #[cfg(debug_assertions)]
             assert!((op.operands(), op.results(), op.result_types()) == (&before.0[..], &before.1[..], &before.2[..]), "edit 不许改 operand 与结果");
             out
@@ -358,9 +448,13 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
             return;
         }
         let u = Use { op: self.id, index: i as u32 };
-        self.ir.values.at_mut(v).uses.push(u);
-        self.ir.drop_use(old, u);
-        self.ir.cfg.op_mut(self.id).edit(|op, _| op.operands_mut()[i] = v);
+        self.ir.keep(|cfg, table| {
+            cfg.op_mut(u.op).edit(|op, _| op.operands_mut()[i] = v);
+            if let Some(t) = table {
+                t.add_use(v, u);
+                t.drop_use(old, u);
+            }
+        });
     }
 
     /// 是 `old` 的 operand 都改成 `new`
@@ -396,26 +490,30 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
     fn set_operands(&mut self, vs: &[ValueId], groups: &[u32]) {
         let op = self.id;
         if self.ir.cfg.op(op).operands() != vs {
-            for i in 0..self.ir.cfg.op(op).operands().len() {
-                self.ir.drop_use(self.ir.cfg.op(op).operands()[i], Use { op, index: i as u32 });
-            }
-            self.ir.cfg.op_mut(op).edit(|d, _| *d.operands_mut() = vs.into());
-            self.ir.record_uses(op);
+            self.ir.keep(|cfg, mut table| {
+                if let Some(t) = &mut table {
+                    t.drop_uses(cfg, op);
+                }
+                cfg.op_mut(op).edit(|d, _| *d.operands_mut() = vs.into());
+                if let Some(t) = table {
+                    t.add_uses(cfg, op);
+                }
+            });
         }
-        self.ir.cfg.op_mut(op).edit(|d, _| d.set_group_sizes(Part::Operands, groups.iter().copied()));
+        self.ir.edit_op(op, |d, _| d.set_group_sizes(Part::Operands, groups.iter().copied()));
     }
 
     /// 分组变了之后，分段属性（有且项数对得上时）跟着改，通用格式据此写出
     fn sync_segments(&mut self, part: Part) {
         let name = if part == Part::Operands { "operandSegmentSizes" } else { "resultSegmentSizes" };
-        self.ir.cfg.op_mut(self.id).edit(|d, itn| {
-            let Some(k) = d.prop_index(itn, name) else { return };
+        self.ir.edit_op(self.id, |d, ctx| {
+            let Some(k) = d.prop_index(ctx, name) else { return };
             let sizes: Box<[i64]> = d.group_sizes(part).iter().map(|&n| n.into()).collect();
-            if let Some(AttrData::DenseArray { elem, values }) = d.prop_at(k).map(|a| itn.attr_data(a))
+            if let Some(AttrData::DenseArray { elem, values }) = d.prop_at(k).map(|a| ctx.attr_data(a))
                 && values.len() == sizes.len()
             {
                 let new = AttrData::DenseArray { elem: *elem, values: sizes };
-                d.props_mut()[k] = Some(itn.attr(new));
+                d.props_mut()[k] = Some(ctx.attr(new));
             }
         });
     }
@@ -434,19 +532,21 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
         let gone: Vec<ValueId> = idxs.iter().map(|&i| d.results()[i]).collect();
         let sizes = shrink(d.group_sizes(Part::Results), &idxs);
         gone.iter().for_each(|&v| assert!(!self.ir.value(v).has_uses(), "要删的 {v:?} 还有人用"));
-        self.ir.cfg.op_mut(op).edit(|d, _| {
-            for &i in idxs.iter().rev() {
-                d.results_mut().remove(i);
-                d.result_types_mut().remove(i);
+        self.ir.keep(|cfg, table| {
+            cfg.op_mut(op).edit(|d, _| {
+                for &i in idxs.iter().rev() {
+                    d.results_mut().remove(i);
+                    d.result_types_mut().remove(i);
+                }
+                d.set_group_sizes(Part::Results, sizes);
+            });
+            if let Some(t) = table {
+                for v in gone {
+                    t.0.take(v);
+                }
+                t.define_results(cfg, op);
             }
-            d.set_group_sizes(Part::Results, sizes);
         });
-        for v in gone {
-            self.ir.values.take(v);
-        }
-        for (i, &v) in (0..).zip(self.ir.cfg.op(op).results()) {
-            self.ir.values.at_mut(v).def = Def::Result(op, i);
-        }
         self.sync_segments(Part::Results);
     }
 
@@ -468,7 +568,7 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
     /// 只能写回同名的 op，结果与 region 的分组也要相同，否则不做任何改动；换成别的 op 用 [`rewrite`](Self::rewrite)
     pub fn update<T: Op>(&mut self, new: &T) -> Result<(), Mismatch> {
         let op = self.id;
-        let new = new.to_op(self.ir.cfg().interners());
+        let new = new.to_op(self.ir.ctx());
         let old = self.ir.cfg.op(op).data();
         let same = |part| old.group_sizes(part) == new.group_sizes(part);
         let why = match () {
@@ -486,7 +586,7 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
             let v = self.ir.cfg.op(op).results()[i];
             self.ir.value_mut(v).set_ty(new.result_types()[i]);
         }
-        self.ir.cfg.op_mut(op).edit(|d, _| {
+        self.ir.edit_op(op, |d, _| {
             *d.props_mut() = new.props().into();
             d.set_attrs(new.attrs().to_vec());
             if new.loc().is_some() {
@@ -502,7 +602,7 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
     /// 否则不做任何改动
     pub fn rewrite<T: Op>(&mut self, new: &T, kind: Option<u32>) -> Result<OpId, Mismatch> {
         let op = self.id;
-        let mut new = new.to_op(self.ir.cfg().interners());
+        let mut new = new.to_op(self.ir.ctx());
         let old = self.ir.cfg.op(op).data();
         if old.result_types().len() != new.result_types().len() {
             return Err(Mismatch { op, why: "结果的个数不同" });
@@ -531,23 +631,18 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
 
     /// 复制它与 region 里的一切，副本不在任何块中，见 [`ControlFlowGraph::clone_tree`]
     pub fn clone_op(&mut self, map: &mut Mapping) -> OpId {
-        let made = self.ir.cfg.clone_tree(self.id, map);
-        let old: Vec<OpId> = self.ir.op(self.id).preorder().collect();
-        let copies: Vec<OpId> = old.iter().map(|&o| map.op(o).expect("刚复制的")).collect();
-        // 值先都建好项，再记使用：使用可以排在定义前面
-        for (&o, &copy) in old.iter().zip(&copies) {
-            self.ir.record_results(copy);
-            for &b in self.ir.cfg.op(o).regions().iter().flat_map(|&r| self.ir.cfg.region(r).blocks()) {
-                let to = map.block(b);
-                for (i, &v) in (0..).zip(self.ir.cfg.block(to).args()) {
-                    self.ir.values.put(v, ValueData::new(Def::Arg(to, i)));
+        let op = self.id;
+        self.ir.keep(|cfg, table| {
+            let made = cfg.clone_tree(op, map);
+            if let Some(t) = table {
+                for o in cfg.op(made).preorder() {
+                    t.define_results(cfg, o);
+                    t.add_uses(cfg, o);
+                    cfg.op(o).regions().iter().flat_map(|&r| cfg.region(r).blocks()).for_each(|&b| t.define_args(cfg, b, 0));
                 }
             }
-        }
-        for copy in copies {
-            self.ir.record_uses(copy);
-        }
-        made
+            made
+        })
     }
 }
 
@@ -561,10 +656,14 @@ impl BlockRef<&mut StaticSingleAssignment<'_>> {
 
     /// 添一个参数，作第 `i` 个
     pub fn insert_arg(&mut self, i: usize, ty: Ty, loc: Option<Sym>) -> ValueId {
-        let v = self.ir.cfg.block_mut(self.id).insert_arg(i, ty, loc);
-        self.ir.values.put(v, ValueData::new(Def::Arg(self.id, i as u32)));
-        self.renumber_args(i + 1);
-        v
+        let b = self.id;
+        self.ir.keep(|cfg, table| {
+            let v = cfg.block_mut(b).insert_arg(i, ty, loc);
+            if let Some(t) = table {
+                t.define_args(cfg, b, i);
+            }
+            v
+        })
     }
 
     /// 删掉第 `i` 个参数
@@ -573,21 +672,20 @@ impl BlockRef<&mut StaticSingleAssignment<'_>> {
     ///
     /// 它还有人用；这时什么都没改
     pub fn erase_arg(&mut self, i: usize) {
-        let v = self.ir.cfg.block(self.id).args()[i];
+        let b = self.id;
+        let v = self.ir.cfg.block(b).args()[i];
         assert!(!self.ir.value(v).has_uses(), "要删的 {v:?} 还有人用");
-        self.ir.cfg.block_mut(self.id).remove_arg(i);
-        self.ir.values.take(v);
-        self.renumber_args(i);
+        self.ir.keep(|cfg, table| {
+            cfg.block_mut(b).remove_arg(i);
+            if let Some(t) = table {
+                t.0.take(v);
+                t.define_args(cfg, b, i);
+            }
+        });
     }
 
     pub fn set_arg_loc(&mut self, i: usize, loc: Option<Sym>) {
         self.ir.cfg.block_mut(self.id).set_arg_loc(i, loc);
-    }
-
-    fn renumber_args(&mut self, from: usize) {
-        for (i, &v) in self.ir.cfg.block(self.id).args().iter().enumerate().skip(from) {
-            self.ir.values.at_mut(v).def = Def::Arg(self.id, i as u32);
-        }
     }
 
     /// 以它为后继的都改成 `new`
@@ -649,9 +747,13 @@ pub struct ValueRef<S> {
 
 impl<'s> ValueRef<&'s StaticSingleAssignment<'_>> {
     #[inline]
-    #[track_caller]
-    fn data(self) -> &'s ValueData {
-        self.ir.values.at(self.id)
+    fn data(self) -> Option<&'s ValueData> {
+        self.ir.table().0.get(self.id)
+    }
+
+    /// 占位值的类型
+    fn forward(self) -> Option<Ty> {
+        self.ir.cfg.forwards.get(&self.id).copied()
     }
 
     #[inline]
@@ -661,7 +763,7 @@ impl<'s> ValueRef<&'s StaticSingleAssignment<'_>> {
 
     #[inline]
     pub fn exists(self) -> bool {
-        self.ir.values.get(self.id).is_some()
+        self.data().is_some() || self.forward().is_some()
     }
 
     /// 类型，存在定义它的地方
@@ -676,8 +778,12 @@ impl<'s> ValueRef<&'s StaticSingleAssignment<'_>> {
 
     /// 在哪里定义
     #[inline]
+    #[track_caller]
     pub fn def(self) -> Def {
-        self.data().def
+        match self.data() {
+            Some(ValueData { def: Some(def), .. }) => *def,
+            data => Def::Forward(self.forward().unwrap_or_else(|| if data.is_some() { Ty::NONE } else { gone(self.id) })),
+        }
     }
 
     /// 定义它的 op；块参数、占位值没有
@@ -705,10 +811,15 @@ impl<'s> ValueRef<&'s StaticSingleAssignment<'_>> {
         }
     }
 
-    /// 各处使用，按先后；同一个 op 可以出现多次
+    /// 各处使用，按 op 的 id、再按第几个 operand；同一个 op 可以出现多次
     #[inline]
+    #[track_caller]
     pub fn uses(self) -> &'s [Use] {
-        &self.data().uses
+        match self.data() {
+            Some(d) => &d.uses,
+            None if self.forward().is_some() => &[],
+            None => gone(self.id),
+        }
     }
 
     #[inline]
@@ -719,10 +830,12 @@ impl<'s> ValueRef<&'s StaticSingleAssignment<'_>> {
 
 impl ValueRef<&mut StaticSingleAssignment<'_>> {
     pub fn set_ty(&mut self, ty: Ty) {
-        match &mut self.ir.values.at_mut(self.id).def {
-            Def::Result(o, i) => self.ir.cfg.op_mut(*o).edit(|d, _| d.result_types_mut()[*i as usize] = ty),
-            Def::Arg(b, i) => self.ir.cfg.block_mut(*b).set_arg_type(*i as usize, ty),
-            Def::Forward(t) => *t = ty,
+        match self.ir.value(self.id).def() {
+            Def::Result(o, i) => self.ir.edit_op(o, |d, _| d.result_types_mut()[i as usize] = ty),
+            Def::Arg(b, i) => self.ir.cfg.block_mut(b).set_arg_type(i as usize, ty),
+            Def::Forward(_) => {
+                self.ir.cfg.forwards.insert(self.id, ty);
+            }
         }
     }
 
@@ -736,12 +849,21 @@ impl ValueRef<&mut StaticSingleAssignment<'_>> {
         if new == self.id {
             return;
         }
-        let (moved, stay): (Ids<Use>, Ids<Use>) = self.ir.value(self.id).uses().iter().copied().partition(pick);
-        self.ir.values.at_mut(new).uses.extend_from_slice(&moved);
-        self.ir.values.at_mut(self.id).uses = stay;
-        for u in moved {
-            self.ir.cfg.op_mut(u.op).edit(|op, _| op.operands_mut()[u.index as usize] = new);
+        let old = self.id;
+        let (moved, stay): (Ids<Use>, Ids<Use>) = self.ir.value(old).uses().iter().copied().partition(pick);
+        if moved.is_empty() {
+            return;
         }
+        self.ir.keep(|cfg, table| {
+            for u in &moved {
+                cfg.op_mut(u.op).edit(|op, _| op.operands_mut()[u.index as usize] = new);
+            }
+            if let Some(t) = table {
+                t.0.at_mut(old).uses = stay;
+                t.tidy(old);
+                moved.into_iter().for_each(|u| t.add_use(new, u));
+            }
+        });
     }
 
     /// 占位值换成真的 `value`：使用都改过去，占位值去掉
@@ -752,7 +874,7 @@ impl ValueRef<&mut StaticSingleAssignment<'_>> {
     pub fn define(&mut self, value: ValueId) {
         assert!(matches!(self.ir.value(self.id).def(), Def::Forward(_)) && value != self.id, "{:?} 不是占位值，或换成了自己", self.id);
         self.replace_all_uses(value);
-        self.ir.values.take(self.id);
+        self.ir.cfg.forwards.remove(&self.id);
     }
 }
 
@@ -763,25 +885,78 @@ mod tests {
     use alloc::vec;
 
     use super::*;
-    use crate::{Attr, Context, DominatorTree, LendPlan, Slot};
+    use crate::{Attr, Context, DominatorTree, Slot};
 
     type Ssa<'c> = StaticSingleAssignment<'c>;
 
-    /// 边改边维护的表，与从图重新建的逐项相同；没有悬空的 operand
+    /// 查得到的一切：每个值的定义与使用
+    fn table(s: &Ssa<'_>) -> Vec<(ValueId, Def, Vec<Use>)> {
+        s.all_values().map(|v| (v, s.value(v).def(), s.value(v).uses().to_vec())).collect()
+    }
+
+    /// 边改边维护的表，与从图重新建的逐项相同
     fn check(ssa: &Ssa<'_>) {
-        fn table(s: &Ssa<'_>) -> Vec<(ValueId, Def, Vec<Use>)> {
-            let sorted = |v: ValueId| {
-                let mut uses = s.value(v).uses().to_vec();
-                uses.sort_unstable_by_key(|u| (u.op, u.index));
-                uses
-            };
-            s.all_values().map(|v| (v, s.value(v).def(), sorted(v))).filter(|x| !matches!(x.1, Def::Forward(_))).collect()
-        }
-        let undefined = |s: &Ssa<'_>| s.undefined().filter(|&v| s.value(v).has_uses()).collect::<Vec<_>>();
+        // 副本不带缓存
         let mut copy = ssa.cfg().clone();
         let built = Ssa::new(&mut copy);
         assert_eq!(table(ssa), table(&built));
-        assert_eq!(undefined(ssa), undefined(&built), "有悬空的 operand");
+        assert!(ssa.undefined().eq(built.undefined()));
+    }
+
+    /// 只借一个
+    fn lend(ssa: &mut Ssa<'_>, op: OpId) -> ControlFlowGraph {
+        ssa.lend(&[op]).remove(0).take().unwrap()
+    }
+
+    /// 在块 `b` 里随机改 `steps` 步，由 `seed` 决定；`forget` 时每步之前丢掉缓存
+    fn scramble(ssa: &mut Ssa<'_>, b: BlockId, seed: u64, steps: usize, forget: bool) {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 20) as usize % n
+        };
+        for _ in 0..steps {
+            if forget {
+                ssa.cfg.table.take();
+            }
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
+            let mut values = ssa.block(b).args().to_vec();
+            values.extend(ops.iter().flat_map(|&o| ssa.op(o).results()));
+            if ops.is_empty() || values.is_empty() {
+                let v = ssa.block_mut(b).add_arg(Ty::I32, None);
+                add(ssa, b, v, v);
+                continue;
+            }
+            let (o, v, w) = (ops[below(ops.len())], values[below(values.len())], values[below(values.len())]);
+            let (n, args) = (ssa.op(o).operands().len(), ssa.block(b).args().len());
+            match below(11) {
+                0 | 1 => {
+                    add(ssa, b, v, w);
+                }
+                2 if n > 0 => ssa.op_mut(o).set_operand(below(n), v),
+                3 => ssa.value_mut(v).replace_all_uses(w),
+                4 => ssa.value_mut(v).replace_uses_if(w, |u| u.index == 0),
+                5 if ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()) => ssa.op_mut(o).erase(),
+                6 => {
+                    ssa.block_mut(b).insert_arg(below(args + 1), Ty::I32, None);
+                }
+                7 if args > 0 => {
+                    let i = below(args);
+                    if !ssa.value(ssa.block(b).args()[i]).has_uses() {
+                        ssa.block_mut(b).erase_arg(i);
+                    }
+                }
+                8 => {
+                    let copy = ssa.op_mut(o).clone_op(&mut Mapping::new());
+                    ssa.op_mut(copy).insert(At::Start(b));
+                }
+                9 => ssa.op_mut(o).set_operand_group(below(2), &[v, w, v]),
+                10 if n > 0 => ssa.op_mut(o).erase_operands(&[below(n)]),
+                _ => {}
+            }
+        }
     }
 
     fn panics(ssa: &Ssa<'_>, f: impl FnOnce(&mut Ssa<'_>)) -> bool {
@@ -814,8 +989,8 @@ mod tests {
         const SLOTS: &[Slot] = &[Slot::prop("value")];
         const SEGMENTS: [bool; 2] = [true, false];
 
-        fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-            let ok = itn.sym_str(op.name()).strip_prefix("t.") == Some(Self::NAME) && op.group_sizes(Part::Operands).len() == 2;
+        fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+            let ok = ctx.sym_str(op.name()).strip_prefix("t.") == Some(Self::NAME) && op.group_sizes(Part::Operands).len() == 2;
             ok.then(|| Self {
                 a: op.operand_group(0).to_vec(),
                 b: op.operand_group(1).to_vec(),
@@ -826,24 +1001,24 @@ mod tests {
             })
         }
 
-        fn to_op(&self, itn: &Interners) -> Operation {
+        fn to_op(&self, ctx: &Context) -> Operation {
             let name = if ADD { "t.add" } else { "t.call" };
             let sizes = AttrData::DenseArray { elem: Ty::I32, values: Box::from([self.a.len() as i64, self.b.len() as i64]) };
-            Operation::new(itn.sym(name))
+            Operation::new(ctx.sym(name))
                 .with_operands(self.a.iter().copied())
                 .with_operands(self.b.iter().copied())
                 .with_results(self.tys.iter().copied())
                 .with_successors(self.succ.iter().copied())
                 .with_regions(self.regions)
                 .with_prop(self.value)
-                .with_prop(Some(itn.attr(sizes)))
+                .with_prop(Some(ctx.attr(sizes)))
         }
     }
 
     const KIND: u32 = 3;
 
     fn put(ssa: &mut Ssa<'_>, t: &impl Op, b: BlockId) -> OpId {
-        let mut op = t.to_op(ssa.cfg().interners());
+        let mut op = t.to_op(ssa.ctx());
         op.set_kind(Some(KIND));
         let o = ssa.create(op);
         ssa.op_mut(o).insert(At::End(b));
@@ -869,7 +1044,7 @@ mod tests {
 
     fn setup() -> (ControlFlowGraph, (OpId, BlockId, OpId, OpId)) {
         let ctx = Context::new();
-        ctx.interners().declare_slots(KIND, Add::SLOTS, Add::SEGMENTS);
+        ctx.declare_slots(KIND, Add::SLOTS, Add::SEGMENTS);
         let mut cfg = ControlFlowGraph::new(&ctx);
         let mut ssa = Ssa::new(&mut cfg);
         let f = function(&mut ssa);
@@ -950,7 +1125,7 @@ mod tests {
         let (mut cfg, (_, b, s, t)) = setup();
         let mut ssa = Ssa::new(&mut cfg);
         let [x, y] = *ssa.block(b).args() else { panic!() };
-        let segments = |ssa: &Ssa<'_>, o: OpId| match ssa.op(o).data().prop(ssa.cfg().interners(), "operandSegmentSizes").map(|a| ssa.cfg().interners().attr_data(a)) {
+        let segments = |ssa: &Ssa<'_>, o: OpId| match ssa.op(o).data().prop(ssa.ctx(), "operandSegmentSizes").map(|a| ssa.ctx().attr_data(a)) {
             Some(AttrData::DenseArray { values, .. }) => values.to_vec(),
             other => panic!("{other:?}"),
         };
@@ -1060,15 +1235,15 @@ mod tests {
         let mut fs = vec![first];
         let mut ssa = Ssa::new(&mut cfg);
         fs.extend((0..60).map(|_| function(&mut ssa)));
-        let plans: Vec<LendPlan> = fs.iter().map(|f| cfg.lend_plan(f.0).unwrap()).collect();
-        let loans = cfg.lend_many(&plans);
+        let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
+        let loans = ssa.lend(&heads);
         let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
             let hs: Vec<_> = loans
                 .into_iter()
                 .zip(&fs)
                 .map(|(l, &(_, b, x, y))| {
                     s.spawn(move || {
-                        let mut kid = l.take();
+                        let mut kid = l.take().unwrap();
                         let mut k = Ssa::new(&mut kid);
                         let v = k.op(x).results()[0];
                         add(&mut k, b, v, v);
@@ -1080,59 +1255,243 @@ mod tests {
                 .collect();
             hs.into_iter().map(|h| h.join().unwrap()).collect()
         });
-        assert_eq!(Ssa::new(&mut cfg).all_values().count(), 0, "都借出去了");
-        kids.into_iter().for_each(|k| cfg.unlend(k).unwrap());
-        let ssa = Ssa::new(&mut cfg);
+        assert_eq!(ssa.all_values().count(), 0, "都借出去了");
+        kids.into_iter().for_each(|k| ssa.unlend(k).unwrap());
+        check(&ssa);
         assert_eq!((ssa.undefined().count(), ssa.all_values().count()), (0, fs.len() * 4));
         assert!(ssa.block(ssa.cfg().top()).ops().eq(fs.iter().map(|f| f.0)));
         assert!(fs.iter().all(|f| ssa.block(f.1).len() == 2 && !ssa.op(f.3).exists()));
     }
 
-    /// 直接改图而留下悬空的 operand：建表时查得出来
+    /// 能在线程间传、能同时读
     #[test]
-    fn with_cfg_rebuilds() {
-        let (mut cfg, (func, b, s, _)) = setup();
+    fn crosses_threads() {
+        fn both<T: Send + Sync>() {}
+        both::<ControlFlowGraph>();
+        both::<Ssa<'_>>();
+        both::<Loan<'_>>();
+        both::<ValueRef<&Ssa<'_>>>();
+    }
+
+    /// 查到的内容、改出的图，与缓存在不在无关
+    #[test]
+    fn same_without_cache() {
+        for seed in 1..60 {
+            let run = |forget: bool| {
+                let (mut cfg, (f, b, ..)) = setup();
+                let mut ssa = Ssa::new(&mut cfg);
+                scramble(&mut ssa, b, seed, 150, forget);
+                check(&ssa);
+                let ops: Vec<_> = ssa.op(f).preorder().map(|o| (o, ssa.op(o).operands().to_vec(), ssa.op(o).results().to_vec())).collect();
+                (ops, table(&ssa))
+            };
+            assert_eq!(run(false), run(true), "seed {seed}");
+        }
+    }
+
+    /// 几个线程同时第一次查：撞上建表时看到的都对，而且是同一份
+    #[test]
+    fn first_query_races() {
+        let (mut cfg, (_, b, ..)) = setup();
         let mut ssa = Ssa::new(&mut cfg);
-        let v = ssa.op(s).results()[0];
-        let before = ssa.value(v).uses().len();
-        // 借出去改，多一处使用
-        let user = ssa.with_cfg(|cfg| {
-            let mut kid = cfg.lend(func).unwrap();
-            let user = kid.create(Operation::default().with_operand(v));
-            kid.op_mut(user).insert(At::Start(b));
-            cfg.unlend(kid).unwrap();
-            user
+        for round in 1..80 {
+            scramble(&mut ssa, b, round, 20, false);
+            let want = table(&ssa);
+            ssa.cfg.table.take();
+            let start = std::sync::Barrier::new(8);
+            let seen: Vec<(usize, _)> = std::thread::scope(|s| {
+                let run = || {
+                    start.wait();
+                    (core::ptr::from_ref(ssa.table()).addr(), table(&ssa))
+                };
+                let hs: Vec<_> = (0..8).map(|_| s.spawn(run)).collect();
+                hs.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert!(seen.iter().all(|x| x.0 == seen[0].0 && x.1 == want), "第 {round} 轮");
+        }
+    }
+
+    /// 几轮“借出、各线程随机改、乱序归还”，与单线程依次做的结果逐项相同
+    #[test]
+    fn parallel_edits_match_serial() {
+        const N: usize = 48;
+        let run = |threads: usize| {
+            let (mut cfg, first) = setup();
+            let mut ssa = Ssa::new(&mut cfg);
+            let mut fs = vec![first];
+            fs.extend((1..N).map(|_| function(&mut ssa)));
+            for round in 0..5 {
+                let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
+                let mut jobs: Vec<Vec<_>> = (0..threads).map(|_| Vec::new()).collect();
+                for (i, l) in ssa.lend(&heads).into_iter().enumerate() {
+                    jobs[i % threads].push((i, l));
+                }
+                let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
+                    let fs = &fs;
+                    let work = |job: Vec<(usize, Loan<'_>)>| {
+                        let edit = |(i, l): (usize, Loan<'_>)| {
+                            let mut kid = l.take().unwrap();
+                            let mut k = Ssa::new(&mut kid);
+                            scramble(&mut k, fs[i].1, (round * N + i) as u64 + 1, 60, false);
+                            check(&k);
+                            kid
+                        };
+                        job.into_iter().map(edit).collect::<Vec<_>>()
+                    };
+                    let hs: Vec<_> = jobs.into_iter().map(|job| s.spawn(move || work(job))).collect();
+                    hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+                });
+                // 归还的次序随线程数而变
+                kids.into_iter().for_each(|k| ssa.unlend(k).unwrap());
+                check(&ssa);
+            }
+            table(&ssa)
+        };
+        let serial = run(1);
+        assert!(serial.len() > N * 4);
+        assert!([2, 7, 16].iter().all(|&n| run(n) == serial));
+    }
+
+    /// 借来的图里再借：里层在别的线程上改，逐层归还
+    #[test]
+    fn nested_lending() {
+        let (mut cfg, _) = setup();
+        let mut ssa = Ssa::new(&mut cfg);
+        let top = ssa.cfg().top();
+        let module = put(&mut ssa, &Call { regions: 1, ..Default::default() }, top);
+        let r = ssa.op(module).regions()[0];
+        let body = ssa.region_mut(r).add_block();
+        let fs: Vec<_> = (0..12).map(|_| function(&mut ssa)).collect();
+        fs.iter().for_each(|f| ssa.op_mut(f.0).move_to(At::End(body)));
+        let mut outer = lend(&mut ssa, module);
+        let inner = outer.op(fs[0].2).results()[0];
+        assert!(!ssa.value(inner).exists(), "借出去的查不到");
+        std::thread::scope(|s| {
+            let outer = &mut outer;
+            s.spawn(move || {
+                let mut o = Ssa::new(outer);
+                let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
+                let loans = o.lend(&heads);
+                let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
+                    let edit = |(l, b): (Loan<'_>, BlockId)| {
+                        let mut kid = l.take().unwrap();
+                        scramble(&mut Ssa::new(&mut kid), b, crate::Id::index(b).into(), 40, false);
+                        kid
+                    };
+                    let hs: Vec<_> = loans.into_iter().zip(&fs).map(|(l, f)| s.spawn(move || edit((l, f.1)))).collect();
+                    hs.into_iter().map(|h| h.join().unwrap()).collect()
+                });
+                kids.into_iter().for_each(|k| o.unlend(k).unwrap());
+                check(&o);
+            });
         });
-        assert_eq!(ssa.value(v).uses().len(), before + 1);
-        assert!(ssa.value(v).uses().contains(&Use { op: user, index: 0 }));
+        ssa.unlend(outer).unwrap();
         check(&ssa);
-        // 表接着能边改边维护
-        ssa.op_mut(user).erase();
-        assert_eq!(ssa.value(v).uses().len(), before);
+        assert_eq!((ssa.block(body).len(), ssa.undefined().count()), (12, 0));
+    }
+
+    /// 各线程在自己的段里建，占位值也带过来，合并后都查得到
+    #[test]
+    fn fork_on_threads() {
+        let (mut cfg, _) = setup();
+        let mut ssa = Ssa::new(&mut cfg);
+        check(&ssa);
+        let parts: Vec<_> = std::thread::scope(|s| {
+            let ssa = &ssa;
+            let build = || {
+                let mut part = ssa.fork();
+                let mut p = Ssa::new(&mut part);
+                for _ in 0..20 {
+                    function(&mut p);
+                }
+                let hole = p.forward(Ty::I8);
+                let top = p.cfg().top();
+                let user = add(&mut p, top, hole, hole);
+                check(&p);
+                (part, hole, user)
+            };
+            let hs: Vec<_> = (0..8).map(|_| s.spawn(build)).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let top = ssa.cfg().top();
+        for (part, hole, user) in parts {
+            ssa.absorb(part, top);
+            assert_eq!((ssa.value(hole).ty(), ssa.value(hole).uses().len()), (Ty::I8, 2));
+            let v = ssa.op(user).results()[0];
+            assert!(ssa.value(v).defining_op() == Some(user));
+            check(&ssa);
+        }
+        assert_eq!((ssa.undefined().count(), ssa.block(top).len()), (8, 1 + 8 * 21));
+    }
+
+    /// 绕过它直接改图，缓存就作废：每种改法单独查
+    #[test]
+    fn direct_edits_show() {
+        type Edit = fn(&mut ControlFlowGraph, (OpId, BlockId, OpId, OpId));
+        let edits: [Edit; 6] = [
+            |c, (_, _, _, t)| c.op_mut(t).edit(|op, _| op.operands_mut().truncate(1)),
+            |c, (_, b, ..)| {
+                c.block_mut(b).insert_arg(0, Ty::I8, None);
+            },
+            |c, (_, b, ..)| {
+                c.block_mut(b).remove_arg(1);
+            },
+            |c, (_, _, _, t)| c.op_mut(t).erase(),
+            |c, _| {
+                c.create(Operation::default().with_result(Ty::I8));
+            },
+            |c, (f, ..)| {
+                c.clone_tree(f, &mut Mapping::new());
+            },
+        ];
+        for (i, edit) in edits.into_iter().enumerate() {
+            let (mut cfg, f) = setup();
+            let before = table(&Ssa::new(&mut cfg));
+            edit(&mut cfg, f);
+            let ssa = Ssa::new(&mut cfg);
+            check(&ssa);
+            assert_ne!(table(&ssa), before, "第 {i} 种");
+        }
+    }
+
+    /// 占位值在图里，换一个 `StaticSingleAssignment`、缓存作废都不丢；没人用也在
+    #[test]
+    fn placeholders_stay() {
+        let (mut cfg, (func, _, _, t)) = setup();
+        let hole = Ssa::new(&mut cfg).forward(Ty::I8);
+        let mut ssa = Ssa::new(&mut cfg);
+        assert!(ssa.undefined().eq([hole]) && ssa.value(hole).uses().is_empty());
+        let kid = lend(&mut ssa, func);
+        ssa.unlend(kid).unwrap();
+        ssa.op_mut(t).set_operand(0, hole);
+        cfg.op_mut(t).edit(|_, _| ());
+        let mut ssa = Ssa::new(&mut cfg);
+        assert_eq!((ssa.value(hole).ty(), ssa.value(hole).uses()), (Ty::I8, &[Use { op: t, index: 0 }][..]));
+        // 占位值算外面的值，用着它的借不出
+        assert!(ssa.lend(&[func]).remove(0).take().is_err());
+        ssa.op_mut(t).erase();
+        assert!(ssa.value(hole).exists() && ssa.undefined().eq([hole]));
         check(&ssa);
     }
 
+    /// 改到一半 panic：不留过期的内容
     #[test]
-    fn with_cfg_panicking() {
-        let (mut cfg, (func, _, s, _)) = setup();
+    fn panic_midway() {
+        let (mut cfg, (_, _, s, t)) = setup();
         let mut ssa = Ssa::new(&mut cfg);
-        let v = ssa.op(s).results()[0];
+        check(&ssa);
         let r = catch_unwind(AssertUnwindSafe(|| {
-            ssa.with_cfg(|cfg| {
-                let _kid = cfg.lend(func).unwrap();
-                panic!("借出后没归还");
+            ssa.op_mut(t).edit(|op, _| {
+                op.operands_mut().clear();
+                panic!("中途");
             })
         }));
         assert!(r.is_err());
-        // 不给过期的内容
-        assert!(!ssa.value(v).exists() && ssa.all_values().next().is_none());
-        assert!(catch_unwind(AssertUnwindSafe(|| ssa.value(v).uses().len())).is_err());
-        // 重建后与图一致：func 借丢了，里面的值也不在
-        ssa.with_cfg(|_| ());
-        assert!(ssa.cfg().op(func).is_lent() && !ssa.value(v).exists());
+        assert!(!ssa.value(ssa.op(s).results()[0]).has_uses());
         check(&ssa);
     }
 
+    /// 直接改图而留下悬空的 operand：查得出来
     #[test]
     fn dangling_operands_show() {
         let (mut cfg, (_, _, s, t)) = setup();
@@ -1147,7 +1506,7 @@ mod tests {
     #[test]
     fn fork_and_absorb() {
         let (mut cfg, _) = setup();
-        let (d, k) = (cfg.interners().sym("builtin"), cfg.interners().sym("blob"));
+        let (d, k) = (cfg.ctx().sym("builtin"), cfg.ctx().sym("blob"));
         let blob = |v: &str| crate::Resource { dialect: d, key: k, value: Box::from(v) };
         cfg.set_resource(blob("old"));
         let mut part = cfg.fork();

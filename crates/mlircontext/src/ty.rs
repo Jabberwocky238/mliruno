@@ -6,7 +6,7 @@
 use alloc::boxed::Box;
 use core::fmt;
 
-use crate::{Attr, Interners, Sym};
+use crate::{Attr, Context, Sym};
 
 /// 驻留的类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -205,21 +205,21 @@ pub trait TypeTrait: Sized {
     const NAME: &str;
 
     /// 从类型的内容取出；不是本类型或参数不合法为 `None`
-    fn from_type(t: &TypeData, itn: &Interners) -> Option<Self>;
+    fn from_type(t: &TypeData, ctx: &Context) -> Option<Self>;
 
     /// 类型的内容，与 [`from_type`](Self::from_type) 成对
-    fn to_type(&self, itn: &Interners) -> TypeData;
+    fn to_type(&self, ctx: &Context) -> TypeData;
 
     /// 从句柄取出
     #[inline]
-    fn of(t: Ty, itn: &Interners) -> Option<Self> {
-        Self::from_type(itn.ty_data(t), itn)
+    fn of(t: Ty, ctx: &Context) -> Option<Self> {
+        Self::from_type(ctx.ty_data(t), ctx)
     }
 
     /// 驻留后的句柄
     #[inline]
-    fn ty(&self, itn: &Interners) -> Ty {
-        itn.ty(self.to_type(itn))
+    fn ty(&self, ctx: &Context) -> Ty {
+        ctx.ty(self.to_type(ctx))
     }
 }
 
@@ -250,31 +250,31 @@ mod tests {
         const DIALECT: &str = "t";
         const NAME: &str = "array";
 
-        fn from_type(t: &TypeData, itn: &Interners) -> Option<Self> {
+        fn from_type(t: &TypeData, ctx: &Context) -> Option<Self> {
             let TypeData::Extended { name, params } = t else { return None };
             let [len, elem] = **params else { return None };
-            let AttrData::Type(elem) = *itn.attr_data(elem) else { return None };
-            (itn.sym_str(*name) == "t.array").then_some(Self { len: itn.attr_data(len).as_i64()?, elem })
+            let AttrData::Type(elem) = *ctx.attr_data(elem) else { return None };
+            (ctx.sym_str(*name) == "t.array").then_some(Self { len: ctx.attr_data(len).as_i64()?, elem })
         }
 
-        fn to_type(&self, itn: &Interners) -> TypeData {
-            TypeData::Extended { name: itn.sym("t.array"), params: Box::from([itn.attr(AttrData::int(self.len.into(), None)), itn.attr(AttrData::Type(self.elem))]) }
+        fn to_type(&self, ctx: &Context) -> TypeData {
+            TypeData::Extended { name: ctx.sym("t.array"), params: Box::from([ctx.attr(AttrData::int(self.len.into(), None)), ctx.attr(AttrData::Type(self.elem))]) }
         }
     }
 
     /// 互转成对；别的类型、同名而参数个数或种类不对的都读不出
     #[test]
     fn type_round_trips() {
-        let itn = Interners::default();
+        let ctx = Context::default();
         let a = Array { len: 4, elem: Ty::I32 };
-        let t = a.ty(&itn);
-        assert_eq!(Array::of(t, &itn), Some(a));
-        assert_eq!(Array::of(Ty::I32, &itn), None);
-        let made = |name: &str, params: &[Attr]| itn.ty(TypeData::Extended { name: itn.sym(name), params: Box::from(params) });
-        let (four, elem) = (itn.attr(AttrData::int(4, None)), itn.attr(AttrData::Type(Ty::I32)));
+        let t = a.ty(&ctx);
+        assert_eq!(Array::of(t, &ctx), Some(a));
+        assert_eq!(Array::of(Ty::I32, &ctx), None);
+        let made = |name: &str, params: &[Attr]| ctx.ty(TypeData::Extended { name: ctx.sym(name), params: Box::from(params) });
+        let (four, elem) = (ctx.attr(AttrData::int(4, None)), ctx.attr(AttrData::Type(Ty::I32)));
         assert_eq!(made("t.array", &[four, elem]), t);
-        assert_eq!(Array::of(made("t.vec", &[four, elem]), &itn), None);
-        assert_eq!(Array::of(made("t.array", &[four]), &itn), None);
-        assert_eq!(Array::of(made("t.array", &[elem, four]), &itn), None);
+        assert_eq!(Array::of(made("t.vec", &[four, elem]), &ctx), None);
+        assert_eq!(Array::of(made("t.array", &[four]), &ctx), None);
+        assert_eq!(Array::of(made("t.array", &[elem, four]), &ctx), None);
     }
 }

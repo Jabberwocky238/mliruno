@@ -8,7 +8,7 @@ use crate::OpId;
 /// 建不成借出、归还不了的原因
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LendError {
-    /// 不能借出（条件见 [`ControlFlowGraph::lend`](crate::ControlFlowGraph::lend)）
+    /// 不能借出（条件见 [`Lend::lend`](crate::Lend::lend)）
     NotLendable { op: OpId, why: &'static str },
     /// 归还的不是从这里借出的，或顶层不止一个 op
     NotLent,

@@ -8,7 +8,7 @@
 use alloc::boxed::Box;
 use core::hash::{Hash, Hasher};
 
-use crate::{Interners, Part, Signedness, Sym, Ty, TypeData};
+use crate::{Context, Part, Signedness, Sym, Ty, TypeData};
 
 /// 槽里有几个
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +67,7 @@ impl Slot {
     }
 
     /// `int` 的类型（`i32`、`ui8`、`index`）；没有或写法不对为 `None`
-    pub fn int_type(&self, itn: &Interners) -> Option<Ty> {
+    pub fn int_type(&self, ctx: &Context) -> Option<Ty> {
         let t = self.int?;
         if t == "index" {
             return Some(Ty::INDEX);
@@ -79,11 +79,11 @@ impl Slot {
         } else {
             (Signedness::Signless, t.strip_prefix('i')?)
         };
-        Some(itn.ty(TypeData::Integer { signedness, width: w.parse().ok()? }))
+        Some(ctx.ty(TypeData::Integer { signedness, width: w.parse().ok()? }))
     }
 }
 
-/// 一种 op 的 property 名，按注册编号登记（[`Interners::declare_slots`]）：properties 按槽位次序只存值，名字从这里取
+/// 一种 op 的 property 名，按注册编号登记（[`Context::declare_slots`]）：properties 按槽位次序只存值，名字从这里取
 #[derive(Debug)]
 pub struct KindSlots {
     kind: u32,
@@ -128,10 +128,10 @@ mod tests {
 
     #[test]
     fn int_types() {
-        let itn = Interners::default();
-        let of = |int| Slot { int, ..Slot::prop("x") }.int_type(&itn);
+        let ctx = Context::default();
+        let of = |int| Slot { int, ..Slot::prop("x") }.int_type(&ctx);
         assert_eq!((of(Some("i32")), of(Some("index"))), (Some(Ty::I32), Some(Ty::INDEX)));
-        assert_eq!(of(Some("ui8")).map(|t| itn.ty_data(t).clone()), Some(TypeData::Integer { signedness: Signedness::Unsigned, width: 8 }));
+        assert_eq!(of(Some("ui8")).map(|t| ctx.ty_data(t).clone()), Some(TypeData::Integer { signedness: Signedness::Unsigned, width: 8 }));
         assert_eq!((of(None), of(Some("f32")), of(Some("i"))), (None, None, None));
     }
 }

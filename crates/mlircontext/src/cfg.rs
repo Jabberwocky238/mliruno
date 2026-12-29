@@ -1,12 +1,12 @@
 //! 控制流图 [`ControlFlowGraph`]：op、块、region 的存放与次序，以及块之间的边。
 //!
-//! 这是 IR 的唯一来源：结果的类型在 op 里，参数的类型在块里，驻留表与资源也在这里。使用处、支配关系都由它推出，
+//! 这是 IR 的唯一来源：结果的类型在 op 里，参数的类型在块里，资源也在这里。使用处、支配关系都由它推出，
 //! 见 [`StaticSingleAssignment`](crate::StaticSingleAssignment) 与 [`DominatorTree`](crate::DominatorTree)。
 //!
 //! 访问都经句柄：`cfg.op(o)`、`cfg.block(b)`、`cfg.region(r)` 只读，`op_mut` 等可改；用了已删除的 id 会 panic。
 //!
-//! id 按段分配（[`Id`]）：[`ControlFlowGraph::fork`] 出来的在自己的段里建，[`ControlFlowGraph::absorb`] 合回时 id 不变，所以可以分在几个线程上建；
-//! [`ControlFlowGraph::lend`] 把一个 op 整个借出去改，[`ControlFlowGraph::unlend`] 归还，id 同样不变。
+//! id 按段分配（[`Id`]）：[`fork`](Fork::fork) 出来的在自己的段里建，[`absorb`](Fork::absorb) 合回时 id 不变，所以可以分在几个线程上建；
+//! [`lend`](Lend::lend) 把一个 op 整个借出去改，[`unlend`](Lend::unlend) 归还，id 同样不变。
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -18,7 +18,9 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use smallvec::SmallVec;
 
-use crate::{BlockId, Context, Id, IdMap, IdSet, Ids, Interners, LendError, Op, OpId, Operation, Part, RegionId, Sym, Ty, ValueId};
+use crate::lazy::Lazy;
+use crate::ssa::Table;
+use crate::{BlockId, Context, Fork, Id, IdMap, IdSet, Ids, Lend, LendError, Op, OpId, Operation, Part, RegionId, Sym, Ty, ValueId};
 
 /// op 放进块里的位置
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +32,7 @@ pub enum At {
 }
 
 /// 一处使用：`op` 的第 `index` 个（对块来说是第几个后继）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Use {
     pub op: OpId,
     pub index: u32,
@@ -352,7 +354,7 @@ impl<K: Id + Ord + fmt::Debug, T> Slab<K, T> {
         Self { rows, _k: PhantomData }
     }
 
-    /// 把 `lists` 各自要的槽分开借出，各线程可以同时搬各自的
+    /// 把 `lists` 各自要的槽分开借出，各线程可以同时搬各自的；每份按 id 排。只按要的项数计，与表有多大无关
     ///
     /// # Panics
     ///
@@ -361,36 +363,48 @@ impl<K: Id + Ord + fmt::Debug, T> Slab<K, T> {
     where
         K: 'k,
     {
-        /// 一行里还没分出去的槽
-        type Free<'s, T> = Vec<Option<&'s mut Option<T>>>;
-        enum Place<'s> {
-            From(u32),
-            Pages(&'s Pages),
+        let mut out: Vec<Slots<'s, K, T>> = Vec::new();
+        let mut want: Vec<(K, usize)> = Vec::new();
+        for (i, ks) in lists.enumerate() {
+            want.extend(ks.iter().map(|&k| (k, i)));
+            out.push(Vec::with_capacity(ks.len()));
         }
-        let mut rows: Vec<(u32, Place<'s>, Free<'s, T>)> = self
-            .rows
-            .iter_mut()
-            .map(|r| match &mut r.store {
-                Store::Dense { base, items } => (r.seg, Place::From(*base), items.iter_mut().map(Some).collect()),
-                Store::Sparse { items, pages } => (r.seg, Place::Pages(pages), items.iter_mut().map(|x| Some(&mut x.1)).collect()),
-            })
-            .collect();
-        let mut slot = |k: K| {
-            let r = rows.binary_search_by_key(&k.seg(), |r| r.0).ok()?;
-            let (_, place, slots) = &mut rows[r];
-            let at = match place {
-                Place::From(base) => k.index().checked_sub(*base)? as usize,
-                Place::Pages(pages) => pages.find(k.index())?,
+        // 多半已是几段升序，用能认出它们的稳定排序
+        want.sort_by_key(|x| x.0);
+        let mut rows = self.rows.iter_mut();
+        for ks in want.chunk_by(|a, b| a.0.seg() == b.0.seg()) {
+            let mut give = |(k, i): (K, usize), slot: Option<&'s mut Option<T>>| {
+                out[i].push((k, slot.filter(|s| s.is_some()).unwrap_or_else(|| gone(k))));
             };
-            slots.get_mut(at)?.take().filter(|s| s.is_some())
-        };
-        lists.map(|ks| ks.iter().map(|&k| (k, slot(k).unwrap_or_else(|| gone(k)))).collect()).collect()
+            match rows.find(|r| r.seg == ks[0].0.seg()).map(|r| &mut r.store) {
+                None => gone(ks[0].0),
+                Some(Store::Dense { base, items }) => {
+                    let mut pick = ascending(items);
+                    ks.iter().for_each(|&x| give(x, x.0.index().checked_sub(*base).and_then(|at| pick(at as usize))));
+                }
+                Some(Store::Sparse { items, pages }) => {
+                    let mut pick = ascending(items);
+                    ks.iter().for_each(|&x| give(x, pages.find(x.0.index()).and_then(&mut pick).map(|item| &mut item.1)));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// 依次取出 `items` 的几项，下标须递增；不递增的（重复要的）给 `None`
+fn ascending<'s, T>(items: &'s mut [T]) -> impl FnMut(usize) -> Option<&'s mut T> {
+    let (mut rest, mut next) = (items.iter_mut(), 0);
+    move |at| {
+        let skip = at.checked_sub(next)?;
+        next = at + 1;
+        rest.nth(skip)
     }
 }
 
 #[cold]
 #[track_caller]
-fn gone<K: fmt::Debug, R>(k: K) -> R {
+pub(crate) fn gone<K: fmt::Debug, R>(k: K) -> R {
     panic!("没有 {k:?}：已删除，或属于别的 ControlFlowGraph")
 }
 
@@ -402,27 +416,12 @@ pub struct Resource {
     pub value: Box<str>,
 }
 
-/// [`ControlFlowGraph::lend_plan`] 的结果：要借出的 op 与要一起搬的东西
-#[derive(Debug, Clone)]
-pub struct LendPlan {
-    op: OpId,
-    ops: Vec<OpId>,
-    blocks: Vec<BlockId>,
-    regions: Vec<RegionId>,
-}
-
-impl LendPlan {
-    /// 要借出的 op
-    #[inline]
-    pub fn op(&self) -> OpId {
-        self.op
-    }
-}
-
-/// [`ControlFlowGraph::lend_many`] 里的一份：东西还在原处，[`take`](Self::take) 才搬
+/// [`Lend::lend`] 给出的一份：东西还在原处，[`take`](Self::take) 才搬
 #[must_use = "不 take 就没有借出"]
 pub struct Loan<'s> {
     op: OpId,
+    /// 一看便知不能借的原因；这时下面几项是空的
+    why: Option<&'static str>,
     child: ControlFlowGraph,
     ops: Slots<'s, OpId, OpNode>,
     blocks: Slots<'s, BlockId, BlockData>,
@@ -436,17 +435,32 @@ impl Loan<'_> {
         self.op
     }
 
-    /// 搬成单独的一张图
-    pub fn take(self) -> ControlFlowGraph {
+    /// 查能不能借出，能就搬成单独的一张图；不能时原图不变
+    pub fn take(self) -> Result<ControlFlowGraph, LendError> {
         fn out<T>(slot: &mut Option<T>) -> T {
             slot.take().expect("分给这一份的槽都有内容")
         }
-        let Self { op, mut child, ops, blocks, regions } = self;
+        if let Some(why) = self.why.or_else(|| self.reaches_out()) {
+            return Err(LendError::NotLendable { op: self.op, why });
+        }
+        let Self { op, mut child, ops, blocks, regions, .. } = self;
         child.ops = Slab::gather(ops, |k, s| if k == op { s.as_mut().map(OpNode::lend).expect("分给这一份的槽都有内容") } else { out(s) });
         child.blocks.absorb(Slab::gather(blocks, |_, s| out(s)));
         child.regions = Slab::gather(regions, |_, s| out(s));
         child.settle(op);
-        child
+        Ok(child)
+    }
+
+    /// 里面用到了外面的什么
+    fn reaches_out(&self) -> Option<&'static str> {
+        let ops = || self.ops.iter().filter_map(|x| x.1.as_ref()).map(OpNode::data);
+        let blocks: IdSet<BlockId> = self.blocks.iter().map(|x| x.0).collect();
+        let mut values: IdSet<ValueId> = self.blocks.iter().filter_map(|x| x.1.as_ref()).flat_map(|b| &b.args).copied().collect();
+        values.extend(ops().flat_map(Operation::results));
+        if !ops().flat_map(Operation::operands).all(|v| values.contains(v)) {
+            return Some("里面用了外面的值");
+        }
+        (!ops().flat_map(Operation::successors).all(|b| blocks.contains(b))).then_some("里面跳到了外面的块")
     }
 }
 
@@ -490,7 +504,8 @@ impl Mapping {
     }
 }
 
-/// 控制流图：op、块、region 的存放与次序，以及块之间的边。IR 的内容都在这里；由它推出的使用处、支配关系另建，建时借着它。
+/// 控制流图：op、块、region 的存放与次序，以及块之间的边。IR 的内容都在这里；由它推出的使用处、支配关系经
+/// [`StaticSingleAssignment`](crate::StaticSingleAssignment)、[`DominatorTree`](crate::DominatorTree) 查，它们借着它。
 ///
 /// 顶层的 op 放在顶块 [`top`](Self::top) 里，它不属于任何 region。
 #[derive(Clone)]
@@ -509,8 +524,12 @@ pub struct ControlFlowGraph {
     /// 本图是借来的时：借的是哪个 op
     root: Option<OpId>,
     /// 来自建它的 [`Context`]，fork、借出的子图共享同一份
-    interners: Interners,
+    ctx: Context,
     resources: Vec<Resource>,
+    /// 占位值与它们的类型：有编号，还没有定义
+    pub(crate) forwards: IdMap<ValueId, Ty>,
+    /// 定义与使用表，由上面这些推出，查时才建；凡是改 operand、结果、块参数的都要清掉它
+    pub(crate) table: Lazy<Table>,
 }
 
 impl AsRef<ControlFlowGraph> for ControlFlowGraph {
@@ -529,41 +548,34 @@ impl fmt::Debug for ControlFlowGraph {
 impl ControlFlowGraph {
     /// 空的图：只有一个空的顶块
     pub fn new(ctx: &Context) -> Self {
-        Self::in_family(Arc::new(AtomicU32::new(0)), ctx.interners().clone())
+        Self::in_family(Arc::new(AtomicU32::new(0)), ctx.clone())
     }
 
-    fn in_family(segs: Arc<AtomicU32>, interners: Interners) -> Self {
+    fn in_family(segs: Arc<AtomicU32>, ctx: Context) -> Self {
         let seg = segs.fetch_add(1, Ordering::Relaxed);
         let mut blocks = Slab::new();
         let top = BlockId::at(seg, blocks.push(seg, BlockData::default()));
-        Self { ops: Slab::new(), blocks, regions: Slab::new(), values: 0, seg, segs, top, version: 0, root: None, interners, resources: Vec::new() }
+        Self {
+            ops: Slab::new(),
+            blocks,
+            regions: Slab::new(),
+            values: 0,
+            seg,
+            segs,
+            top,
+            version: 0,
+            root: None,
+            ctx,
+            resources: Vec::new(),
+            forwards: IdMap::default(),
+            table: Lazy::new(),
+        }
     }
 
-    /// 同一家的一张空图：在自己的段里分配 id，建好后用 [`absorb`](Self::absorb) 合回
-    pub fn fork(&self) -> Self {
-        Self::in_family(self.segs.clone(), self.interners.clone())
-    }
-
-    /// 并入 `other`：它顶层的 op 依次接到块 `at` 末尾，资源也并过来，id 都不变
-    ///
-    /// # Panics
-    ///
-    /// `other` 与本图不是一家
-    pub fn absorb(&mut self, other: ControlFlowGraph, at: BlockId) {
-        assert!(Arc::ptr_eq(&self.segs, &other.segs), "不是同一家的 ControlFlowGraph，id 可能相撞");
-        self.ops.absorb(other.ops);
-        self.blocks.absorb(other.blocks);
-        self.regions.absorb(other.regions);
-        self.block_mut(other.top).splice(At::End(at));
-        assert!(self.blocks.take(other.top).preds.is_empty(), "顶块不能当后继");
-        other.resources.into_iter().for_each(|r| self.set_resource(r));
-        self.version += 1;
-    }
-
-    /// 驻留表
+    /// 建它的 [`Context`]
     #[inline]
-    pub fn interners(&self) -> &Interners {
-        &self.interners
+    pub fn ctx(&self) -> &Context {
+        &self.ctx
     }
 
     /// 放顶层 op 的块
@@ -651,6 +663,7 @@ impl ControlFlowGraph {
     /// 把 `op` 放进图里，还不在任何块中。按结果类型与 region 的个数分配新的 id，`op` 原来带的结果、region 的 id 不要，
     /// 所以 `cfg.create(cfg.op(o).data().clone())` 得到一份 region 为空的副本
     pub fn create(&mut self, mut op: Operation) -> OpId {
+        self.table.take();
         let results = (0..op.result_types().len()).map(|_| self.new_value()).collect();
         *op.results_mut() = results;
         let regions = op.group_sizes(Part::Regions).iter().sum::<u32>();
@@ -725,6 +738,7 @@ impl ControlFlowGraph {
 
     /// 删掉 [`assert_unreferenced`](Self::assert_unreferenced) 查过的；`roots` 是 `all` 里最外层、要从块里摘下的
     pub(crate) fn erase_checked(&mut self, roots: &[OpId], all: &[OpId], blocks: &[BlockId]) {
+        self.table.take();
         self.version += 1;
         for &o in roots {
             self.op_mut(o).detach();
@@ -750,84 +764,16 @@ impl ControlFlowGraph {
 
     // ---- 借出与归还 ----
 
-    /// 把 `op` 连同 region 里的一切借出去，成为单独的一张图（在它的顶块里），可以拿到别的线程上改，再用
-    /// [`unlend`](Self::unlend) 归还。期间 `op` 在这里仍占着位置，但内容读不到；id 始终不变
-    ///
-    /// 能借出的条件：在块里；没有 operand、结果、后继；里面不用外面的值、不跳到外面的块
-    pub fn lend(&mut self, op: OpId) -> Result<ControlFlowGraph, LendError> {
-        Ok(self.lend_planned(self.lend_plan(op)?))
-    }
-
-    /// [`lend`](Self::lend) 的前一半：查能不能借出，记下要搬的东西。只读，几个 op 可以在几个线程上同时查
-    pub fn lend_plan(&self, op: OpId) -> Result<LendPlan, LendError> {
-        let not = |why| Err(LendError::NotLendable { op, why });
+    /// `op` 自己就不能借出的原因，不看里面
+    fn unlendable(&self, op: OpId) -> Option<&'static str> {
         if self.op(op).is_lent() {
-            return not("已经借出去了");
+            return Some("已经借出去了");
         }
         if self.op(op).parent_block().is_none() {
-            return not("它不在块里");
+            return Some("它不在块里");
         }
         let d = self.op(op).data();
-        if !(d.operands().is_empty() && d.results().is_empty() && d.successors().is_empty()) {
-            return not("它有 operand、结果或后继");
-        }
-        let mut plan = LendPlan { op, ops: self.op(op).preorder().collect(), blocks: Vec::new(), regions: Vec::new() };
-        let mut values: IdSet<ValueId> = IdSet::default();
-        for &o in &plan.ops {
-            let d = self.op(o).data();
-            values.extend(d.results());
-            for &r in d.regions() {
-                plan.regions.push(r);
-                for &b in self.region(r).blocks() {
-                    plan.blocks.push(b);
-                    values.extend(self.block(b).args());
-                }
-            }
-        }
-        let blocks: IdSet<BlockId> = plan.blocks.iter().copied().collect();
-        for &o in &plan.ops {
-            let d = self.op(o).data();
-            if !d.operands().iter().all(|v| values.contains(v)) {
-                return not("里面用了外面的值");
-            }
-            if !d.successors().iter().all(|b| blocks.contains(b)) {
-                return not("里面跳到了外面的块");
-            }
-        }
-        Ok(plan)
-    }
-
-    /// [`lend`](Self::lend) 的后一半
-    ///
-    /// # Panics
-    ///
-    /// 准备之后 `plan` 里的东西被删了或借出了
-    pub fn lend_planned(&mut self, plan: LendPlan) -> ControlFlowGraph {
-        let mut child = self.fork();
-        let LendPlan { op, ops, blocks, regions, .. } = plan;
-        let keys = |ks: Vec<OpId>| ks.into_iter().map(|k| (k, ())).collect();
-        child.ops = Slab::gather(keys(ops), |k, ()| if k == op { self.ops.at_mut(k).lend() } else { self.ops.take(k) });
-        child.blocks.absorb(Slab::gather(blocks.into_iter().map(|k| (k, ())).collect(), |k, ()| self.blocks.take(k)));
-        child.regions = Slab::gather(regions.into_iter().map(|k| (k, ())).collect(), |k, ()| self.regions.take(k));
-        child.settle(op);
-        self.version += 1;
-        child
-    }
-
-    /// 借出一批：结果同依次 [`lend_planned`](Self::lend_planned)（子图的段号也一样），但搬运留给各个 [`Loan::take`]，
-    /// 可以在几个线程上同时做。每一份都要 `take`，否则那个 op 就没有借出
-    ///
-    /// # Panics
-    ///
-    /// 有两份重叠：同一个 op，或一个在另一个里面
-    pub fn lend_many(&mut self, plans: &[LendPlan]) -> Vec<Loan<'_>> {
-        self.version += 1;
-        let children: Vec<ControlFlowGraph> = plans.iter().map(|_| self.fork()).collect();
-        let ops = self.ops.split(plans.iter().map(|p| &p.ops[..]));
-        let blocks = self.blocks.split(plans.iter().map(|p| &p.blocks[..]));
-        let regions = self.regions.split(plans.iter().map(|p| &p.regions[..]));
-        let parts = children.into_iter().zip(ops).zip(blocks.into_iter().zip(regions));
-        plans.iter().zip(parts).map(|(p, ((child, ops), (blocks, regions)))| Loan { op: p.op, child, ops, blocks, regions }).collect()
+        (!(d.operands().is_empty() && d.results().is_empty() && d.successors().is_empty())).then_some("它有 operand、结果或后继")
     }
 
     /// 刚搬进来的 `op` 放到顶块里，记下它是借来的
@@ -835,38 +781,6 @@ impl ControlFlowGraph {
         self.root = Some(op);
         let at = At::End(self.top);
         self.op_mut(op).insert(at);
-    }
-
-    /// 归还 [`lend`](Self::lend) 出去的图。里面的 op 可以改过，也可以换成别的 op（顶替原来的位置）或删掉（位置也去掉），
-    /// 后两种须已把原来的 op 删了
-    pub fn unlend(&mut self, mut child: ControlFlowGraph) -> Result<(), LendError> {
-        let top = child.block(child.top);
-        let (now, one) = (top.first_op(), top.len() <= 1);
-        let op = child.root.filter(|_| Arc::ptr_eq(&self.segs, &child.segs)).ok_or(LendError::NotLent)?;
-        if !self.op(op).is_lent() || !one || (now != Some(op) && child.ops.get(op).is_some()) {
-            return Err(LendError::NotLent);
-        }
-        if let Some(o) = now {
-            child.op_mut(o).detach();
-        }
-        child.blocks.take(child.top);
-        if now == Some(op) {
-            // 位置一直留在这里，只放回内容
-            self.ops.at_mut(op).op = child.ops.take(op).op;
-        }
-        self.ops.absorb(child.ops);
-        self.blocks.absorb(child.blocks);
-        self.regions.absorb(child.regions);
-        if now != Some(op) {
-            if let (Some(o), Some(_)) = (now, self.op(op).parent_block()) {
-                self.op_mut(o).insert(At::Before(op));
-            }
-            self.op_mut(op).detach();
-            self.ops.take(op);
-        }
-        child.resources.into_iter().for_each(|r| self.set_resource(r));
-        self.version += 1;
-        Ok(())
     }
 
     // ---- 克隆 ----
@@ -961,6 +875,87 @@ impl ControlFlowGraph {
     }
 }
 
+impl Fork for ControlFlowGraph {
+    fn fork(&self) -> Self {
+        Self::in_family(self.segs.clone(), self.ctx.clone())
+    }
+
+    fn absorb(&mut self, other: ControlFlowGraph, at: BlockId) {
+        assert!(Arc::ptr_eq(&self.segs, &other.segs), "不是同一家的 ControlFlowGraph，id 可能相撞");
+        self.ops.absorb(other.ops);
+        self.blocks.absorb(other.blocks);
+        self.regions.absorb(other.regions);
+        self.block_mut(other.top).splice(At::End(at));
+        assert!(self.blocks.take(other.top).preds.is_empty(), "顶块不能当后继");
+        other.resources.into_iter().for_each(|r| self.set_resource(r));
+        self.forwards.extend(other.forwards);
+        self.table.take();
+        self.version += 1;
+    }
+}
+
+impl Lend for ControlFlowGraph {
+    fn lend(&mut self, ops: &[OpId]) -> Vec<Loan<'_>> {
+        #[derive(Default)]
+        struct Inside {
+            why: Option<&'static str>,
+            ops: Vec<OpId>,
+            blocks: Vec<BlockId>,
+            regions: Vec<RegionId>,
+        }
+        let walk = |&op: &OpId| {
+            let mut x = Inside { why: self.unlendable(op), ..Inside::default() };
+            if x.why.is_none() {
+                x.ops.extend(self.op(op).preorder());
+                x.regions.extend(x.ops.iter().flat_map(|&o| self.op(o).regions()));
+                x.blocks.extend(x.regions.iter().flat_map(|&r| self.region(r).blocks()));
+            }
+            x
+        };
+        let inside: Vec<Inside> = ops.iter().map(walk).collect();
+        let children: Vec<ControlFlowGraph> = ops.iter().map(|_| self.fork()).collect();
+        self.table.take();
+        self.version += 1;
+        let parts = self.ops.split(inside.iter().map(|x| &x.ops[..])).into_iter();
+        let blocks = self.blocks.split(inside.iter().map(|x| &x.blocks[..]));
+        let regions = self.regions.split(inside.iter().map(|x| &x.regions[..]));
+        let parts = parts.zip(blocks).zip(regions).zip(children);
+        ops.iter().zip(&inside).zip(parts).map(|((&op, x), (((ops, blocks), regions), child))| Loan { op, why: x.why, child, ops, blocks, regions }).collect()
+    }
+
+    fn unlend(&mut self, mut child: ControlFlowGraph) -> Result<(), LendError> {
+        let top = child.block(child.top);
+        let (now, one) = (top.first_op(), top.len() <= 1);
+        let op = child.root.filter(|_| Arc::ptr_eq(&self.segs, &child.segs)).ok_or(LendError::NotLent)?;
+        if !self.op(op).is_lent() || !one || (now != Some(op) && child.ops.get(op).is_some()) {
+            return Err(LendError::NotLent);
+        }
+        if let Some(o) = now {
+            child.op_mut(o).detach();
+        }
+        child.blocks.take(child.top);
+        if now == Some(op) {
+            // 位置一直留在这里，只放回内容
+            self.ops.at_mut(op).op = child.ops.take(op).op;
+        }
+        self.ops.absorb(child.ops);
+        self.blocks.absorb(child.blocks);
+        self.regions.absorb(child.regions);
+        if now != Some(op) {
+            if let (Some(o), Some(_)) = (now, self.op(op).parent_block()) {
+                self.op_mut(o).insert(At::Before(op));
+            }
+            self.op_mut(op).detach();
+            self.ops.take(op);
+        }
+        child.resources.into_iter().for_each(|r| self.set_resource(r));
+        self.forwards.extend(child.forwards);
+        self.table.take();
+        self.version += 1;
+        Ok(())
+    }
+}
+
 // ---- op ----
 
 /// op 的句柄：`S` 为 `&ControlFlowGraph`（或带着 `ControlFlowGraph` 的 IR）时只读，为 `&mut ControlFlowGraph` 时可改
@@ -993,7 +988,7 @@ impl<'s, G: AsRef<ControlFlowGraph>> OpRef<&'s G> {
         self.cfg().ops.get(self.id).is_some_and(|n| n.op.is_some())
     }
 
-    /// 借出去了（[`ControlFlowGraph::lend`]）：位置还在，内容读不到
+    /// 借出去了（[`Lend::lend`]）：位置还在，内容读不到
     #[inline]
     pub fn is_lent(self) -> bool {
         self.cfg().ops.get(self.id).is_some_and(|n| n.op.is_none())
@@ -1016,13 +1011,13 @@ impl<'s, G: AsRef<ControlFlowGraph>> OpRef<&'s G> {
     /// 完整 op 名（`arith.addi`）
     #[inline]
     pub fn name(self) -> &'s str {
-        self.cfg().interners.sym_str(self.data().name())
+        self.cfg().ctx.sym_str(self.data().name())
     }
 
     /// 所属方言
     #[inline]
     pub fn dialect(self) -> &'s str {
-        self.data().dialect(&self.cfg().interners)
+        self.data().dialect(&self.cfg().ctx)
     }
 
     /// 是 op `T`
@@ -1034,7 +1029,7 @@ impl<'s, G: AsRef<ControlFlowGraph>> OpRef<&'s G> {
     /// 取出结构体；不是 `T` 为 `None`
     #[inline]
     pub fn get<T: Op>(self) -> Option<T> {
-        T::from_op(self.data(), &self.cfg().interners)
+        T::from_op(self.data(), &self.cfg().ctx)
     }
 
     #[inline]
@@ -1118,11 +1113,12 @@ impl<'s, G: AsRef<ControlFlowGraph>> OpRef<&'s G> {
 impl OpRef<&mut ControlFlowGraph> {
     /// 改 op 的内容（operand、属性、位置等）。后继与 region 不许在这里改，它们牵着别的表：后继用
     /// [`set_successor`](Self::set_successor) / [`set_successors`](Self::set_successors)；debug 构建会核对
-    pub fn edit<R>(&mut self, f: impl FnOnce(&mut Operation, &Interners) -> R) -> R {
+    pub fn edit<R>(&mut self, f: impl FnOnce(&mut Operation, &Context) -> R) -> R {
+        self.ir.table.take();
         let op = self.ir.ops.at_mut(self.id).data_mut();
         #[cfg(debug_assertions)]
         let before: (Ids<BlockId>, Ids<RegionId>) = (op.successors().into(), op.regions().into());
-        let out = f(op, &self.ir.interners);
+        let out = f(op, &self.ir.ctx);
         #[cfg(debug_assertions)]
         assert!(op.successors() == &before.0[..] && op.regions() == &before.1[..], "edit 不许改后继与 region");
         out
@@ -1382,6 +1378,7 @@ impl BlockRef<&mut ControlFlowGraph> {
 
     /// 添一个参数，作第 `i` 个
     pub fn insert_arg(&mut self, i: usize, ty: Ty, loc: Option<Sym>) -> ValueId {
+        self.ir.table.take();
         let v = self.ir.new_value();
         let d = self.ir.blocks.at_mut(self.id);
         d.args.insert(i, v);
@@ -1391,6 +1388,7 @@ impl BlockRef<&mut ControlFlowGraph> {
 
     /// 去掉第 `i` 个参数，返回它；这里不查还有没有人用
     pub fn remove_arg(&mut self, i: usize) -> ValueId {
+        self.ir.table.take();
         let d = self.ir.blocks.at_mut(self.id);
         d.arg_info.remove(i);
         d.args.remove(i)
@@ -1582,6 +1580,11 @@ mod tests {
         let o = cfg.create(op);
         cfg.op_mut(o).insert(At::End(b));
         o
+    }
+
+    /// 只借一个
+    fn lend(cfg: &mut ControlFlowGraph, op: OpId) -> Result<ControlFlowGraph, LendError> {
+        cfg.lend(&[op]).remove(0).take()
     }
 
     /// 顶层一个函数，里面是菱形：0 → 1、2 → 3；返回函数与四个块
@@ -1837,11 +1840,11 @@ mod tests {
     fn lend_and_return() {
         let (mut cfg, fs) = functions(200, 3);
         let top = cfg.top();
-        let mut kids: Vec<ControlFlowGraph> = fs[..3].iter().map(|&f| cfg.lend(f).unwrap()).collect();
+        let mut kids: Vec<ControlFlowGraph> = fs[..3].iter().map(|&f| lend(&mut cfg, f).unwrap()).collect();
         assert!(cfg.op(fs[1]).is_lent() && !cfg.op(fs[1]).exists());
         assert!(cfg.block(top).ops().eq(fs.iter().copied()), "位置还在");
         assert!(panics(&cfg, |c| c.op_mut(fs[1]).erase()), "借出的不能删");
-        assert_eq!(cfg.lend(fs[1]).unwrap_err(), LendError::NotLendable { op: fs[1], why: "已经借出去了" });
+        assert_eq!(lend(&mut cfg, fs[1]).unwrap_err(), LendError::NotLendable { op: fs[1], why: "已经借出去了" });
         // 0：里面添一个 op；1：换成另一个 op，region 搬过去；2：删掉
         let b = kids[0].region(kids[0].op(fs[0]).regions()[0]).blocks()[0];
         let added = put(&mut kids[0], Operation::default(), b);
@@ -1868,26 +1871,30 @@ mod tests {
     fn lend_refusals() {
         let (mut cfg, fs) = functions(2, 1);
         let b = |c: &ControlFlowGraph, f: usize| c.region(c.op(fs[f]).regions()[0]).blocks()[0];
-        let why = |r: Result<ControlFlowGraph, LendError>| match r {
-            Err(LendError::NotLendable { why, .. }) => why,
-            other => panic!("应当借不出：{other:?}"),
+        // 借不出时原图不变
+        let why = |c: &mut ControlFlowGraph, op: OpId| {
+            let n = c.all_ops().count();
+            let Err(LendError::NotLendable { op: o, why }) = lend(c, op) else { panic!("应当借不出") };
+            assert_eq!((o, c.all_ops().count()), (op, n));
+            check(c);
+            why
         };
         let inner = cfg.block(b(&cfg, 0)).first_op().unwrap();
-        assert_eq!(why(cfg.lend(inner)), "它有 operand、结果或后继");
+        assert_eq!(why(&mut cfg, inner), "它有 operand、结果或后继");
         let loose = cfg.create(Operation::default());
-        assert_eq!(why(cfg.lend(loose)), "它不在块里");
+        assert_eq!(why(&mut cfg, loose), "它不在块里");
         let v = cfg.op(inner).results()[0];
         let at = b(&cfg, 1);
         let user = put(&mut cfg, Operation::default().with_operand(v), at);
-        assert_eq!(why(cfg.lend(fs[1])), "里面用了外面的值");
+        assert_eq!(why(&mut cfg, fs[1]), "里面用了外面的值");
         cfg.op_mut(user).erase();
         let to = b(&cfg, 0);
         let jump = put(&mut cfg, Operation::default().with_successor(to), at);
-        assert_eq!(why(cfg.lend(fs[1])), "里面跳到了外面的块");
+        assert_eq!(why(&mut cfg, fs[1]), "里面跳到了外面的块");
         cfg.op_mut(jump).erase();
         // 不是借出的、顶层多了一个的、别家的，都归还不了
         assert_eq!(cfg.unlend(cfg.fork()), Err(LendError::NotLent));
-        let mut kid = cfg.lend(fs[1]).unwrap();
+        let mut kid = lend(&mut cfg, fs[1]).unwrap();
         let top = kid.top();
         put(&mut kid, Operation::default(), top);
         assert_eq!(cfg.clone().unlend(kid.clone()), Err(LendError::NotLent));
@@ -1895,27 +1902,26 @@ mod tests {
         assert_eq!(other.unlend(kid), Err(LendError::NotLent));
     }
 
-    /// 成批借出、各线程同时搬：与逐个借出的结果相同；重叠的不许
+    /// 一次借一批、各线程同时查同时搬：与逐个借出的结果相同；借不出的不碍着别的；重叠的不许
     #[test]
-    fn lend_many_matches_one_by_one() {
+    fn lend_batch_matches_one_by_one() {
         let (cfg, fs) = functions(120, 4);
         let run = |many: bool| {
             let mut c = cfg.clone();
             // 各用各的段号
             c.segs = Arc::new(AtomicU32::new(1));
-            let plans: Vec<LendPlan> = fs.iter().map(|&f| c.lend_plan(f).unwrap()).collect();
             let mut kids: Vec<ControlFlowGraph> = if many {
-                let mut loans = c.lend_many(&plans);
+                let mut loans = c.lend(&fs);
                 std::thread::scope(|s| {
                     let mut hs = Vec::new();
                     while !loans.is_empty() {
                         let part = loans.split_off(loans.len().saturating_sub(40));
-                        hs.push(s.spawn(move || part.into_iter().map(Loan::take).collect::<Vec<_>>()));
+                        hs.push(s.spawn(move || part.into_iter().map(|l| l.take().unwrap()).collect::<Vec<_>>()));
                     }
                     hs.into_iter().rev().flat_map(|h| h.join().unwrap()).collect()
                 })
             } else {
-                plans.into_iter().map(|p| c.lend_planned(p)).collect()
+                fs.iter().map(|&f| lend(&mut c, f).unwrap()).collect()
             };
             for (k, &f) in kids.iter_mut().zip(&fs) {
                 check(k);
@@ -1931,8 +1937,17 @@ mod tests {
         let (one, many) = (run(false), run(true));
         assert_eq!(one.len(), 120 * 6);
         assert_eq!(one, many);
-        let p = cfg.lend_plan(fs[0]).unwrap();
-        assert!(panics(&cfg, |c| drop(c.lend_many(&[p.clone(), p]))), "同一个 op 要了两次");
+        assert!(panics(&cfg, |c| drop(c.lend(&[fs[0], fs[0]]))), "同一个 op 要了两次");
+        let mut c = cfg.clone();
+        let inner = c.op(fs[1]).preorder().last().unwrap();
+        let taken: Vec<_> = c.lend(&[fs[0], inner, fs[2]]).into_iter().map(|l| (l.op(), l.take())).collect();
+        assert!(taken.iter().map(|x| (x.0, x.1.is_ok())).eq([(fs[0], true), (inner, false), (fs[2], true)]));
+        // 没 take 的没借出
+        drop(c.lend(&[fs[3]]));
+        assert_eq!([0, 1, 2, 3].map(|i| c.op(fs[i]).is_lent()), [true, false, true, false]);
+        let (cfg, f, b) = diamond();
+        let inner = cfg.block(b[3]).last_op().unwrap();
+        assert!(panics(&cfg, |c| drop(c.lend(&[f, inner]))), "一个在另一个里面");
     }
 
     /// 稀疏行：零散的下标逐个查得到，夹在中间的、两端之外的查不到；补进新下标、并回原表都对

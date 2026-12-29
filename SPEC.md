@@ -58,7 +58,7 @@ functable 与 moremath 是仓库外的库（crates.io）：前者提供执行器
 
 ## 5. mlircontext
 
-- 提供 `Context` 结构体，对应 MLIR 的 `MLIRContext`：持有各 op 的 trait 位图，以及类型、属性、字符串的驻留表。
+- 提供 `Context` 结构体，对应 MLIR 的 `MLIRContext`：持有各 op 的 trait 位图，以及类型、属性、字符串的内容、方言类型与属性的写法。没有单独的驻留表类型：存取都是 `Context` 的方法，图带着它，`ssa.ctx()` 可取。方言要在建图之前登记。
   已注册的方言与 op 不在这里，在 mlirformat 的 `Dialects`。
 - `Context` **不是全局单例，而是相对单例**：只为避免重复构建、让同一对象（类型、属性等）在一个 `Context`
   内唯一可匹配。它是普通值，显式创建并传递 / 借用，不做成 `static`（全局规则禁止全局变量）。
@@ -221,7 +221,7 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
   `Operation` 定义在 mlircontext。
 - 注册进方言的 op 结构体**不带生命周期参数**（类型、属性存 `'static`），同一张注册表可用于任意来源的文本。
 - `Operation` 也存结果类型（`Ty` 句柄，与 `SsaCfg` 值表同步）。
-- 所有结构化的 op 结构体都实现 `Op`：`from_op(&Operation, &Interners)` 从无类型的 operation 取出结构体，不匹配则失败；`state()` 反向生成建 op 用的 `OperationState`。
+- 所有结构化的 op 结构体都实现 `Op`：`from_op(&Operation, &Context)` 从无类型的 operation 取出结构体，不匹配则失败；`to_op(&Context)` 反向生成 `Operation`。
 - `register_op` 注册给方言的内容是 **op 结构体本身**。op 结构体 `#[derive(Default)]`，内部字段 `pub`，
   通过 `Default` 加字段赋值来构造、修改和拷贝。
 - 结构化 op 修改后写回 `SsaCfg`（`OpRef` 的方法）：

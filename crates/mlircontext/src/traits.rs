@@ -1,4 +1,8 @@
-//! op trait 的名字 [`Traits`]，与类型标记的 trait [`BitWide`]。
+//! op trait 的名字 [`Traits`]，类型标记的 trait [`BitWide`]，图的借出 [`Lend`] 与分建 [`Fork`]。
+
+use alloc::vec::Vec;
+
+use crate::{BlockId, ControlFlowGraph, LendError, Loan, OpId};
 
 /// op trait 的名字
 pub type TraitNameType = str;
@@ -103,10 +107,52 @@ pub trait BitWide {
     const BITS: u32;
 }
 
+/// 把一部分借出去单独改，再归还
+pub trait Lend {
+    /// 把 `ops` 连同 region 里的一切借出去，各成单独的一张图（在它的顶块里），可以拿到别的线程上改，再用
+    /// [`unlend`](Self::unlend) 归还。期间 op 在这里仍占着位置，但内容读不到；id 始终不变
+    ///
+    /// 这里只把东西分好，每个 op 一份，次序相同；检查与搬运在 [`Loan::take`] 里，可以在几个线程上同时做，不 `take` 就没有借出。
+    /// 能借出的条件：在块里；没有 operand、结果、后继；里面不用外面的值、不跳到外面的块
+    ///
+    /// ```
+    /// # use mlircontext::{At, Context, ControlFlowGraph, Lend, Loan, Operation};
+    /// # let mut cfg = ControlFlowGraph::new(&Context::new());
+    /// # let (op, top) = (cfg.create(Operation::default()), cfg.top());
+    /// # cfg.op_mut(op).insert(At::End(top));
+    /// let children: Vec<ControlFlowGraph> = cfg.lend(&[op]).into_iter().map(Loan::take).collect::<Result<_, _>>()?;
+    /// assert!(cfg.op(op).is_lent() && children[0].op(op).exists());
+    /// for child in children {
+    ///     cfg.unlend(child)?;
+    /// }
+    /// # Ok::<(), mlircontext::LendError>(())
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// 有两份重叠：同一个 op，或一个在另一个里面；或里面有已借出去的
+    fn lend(&mut self, ops: &[OpId]) -> Vec<Loan<'_>>;
+
+    /// 归还 [`lend`](Self::lend) 出去的图。里面的 op 可以改过，也可以换成别的 op（顶替原来的位置）或删掉（位置也去掉），
+    /// 后两种须已把原来的 op 删了
+    fn unlend(&mut self, child: ControlFlowGraph) -> Result<(), LendError>;
+}
+
+/// 另建一份，再合进来
+pub trait Fork {
+    /// 同一家的一张空图：在自己的段里分配 id，建好后用 [`absorb`](Self::absorb) 合回
+    fn fork(&self) -> ControlFlowGraph;
+
+    /// 并入 `other`：它顶层的 op 依次接到块 `at` 末尾，资源也并过来，id 都不变
+    ///
+    /// # Panics
+    ///
+    /// `other` 与本图不是一家
+    fn absorb(&mut self, other: ControlFlowGraph, at: BlockId);
+}
+
 #[cfg(test)]
 mod tests {
-    use alloc::vec::Vec;
-
     use super::*;
 
     /// 三处名单一致：`Traits` 的常量、`known_bit` 的位号、`KNOWN_BITS`。名单从源码里取，哪处漏改都会报错
