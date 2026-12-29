@@ -17,11 +17,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, R31};
-use crate::{AsmCursor, Constraint, McCursor, ParseError, PrintError, Reg, VerifyMsg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
+use crate::traits::ExtRange;
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -56,21 +57,6 @@ const fn rm_wide(wide: bool, option: u8) -> bool {
 /// 本位宽下可写成 `lsl` 的扩展方式
 const fn lsl_option(wide: bool) -> u8 {
     if wide { 3 } else { 2 }
-}
-
-/// 扩展方式与移位量在范围内
-pub(super) struct ExtRange;
-
-impl ExtRange {
-    fn ok(option: u8, amount: u8) -> Result<(), &'static str> {
-        if option > 7 || amount > 4 { Err("option / 移位量超出范围") } else { Ok(()) }
-    }
-}
-
-impl Constraint<(&u8, &u8)> for ExtRange {
-    fn check(_: &Interners, (option, amount): (&u8, &u8)) -> Result<(), VerifyMsg> {
-        Self::ok(*option, *amount).map_err(|e| String::from(e).into())
-    }
 }
 
 impl Form {

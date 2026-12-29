@@ -38,7 +38,6 @@ impl XegpuDialect {
     }
 }
 
-mod constraints;
 mod alloc_nbarrier;
 mod atomic_rmw;
 mod convert_layout;
@@ -63,7 +62,7 @@ mod layout_attr;
 mod tensor_desc;
 mod mem_desc;
 
-use constraints::{CreateNdDesc, PrefetchNd, LoadNd, StoreNd, Prefetch, LoadGather, StoreScatter, Dpas, ConvertLayout, LoadMatrix, StoreMatrix, Truncf, DpasMx, AtomicRmw, CreateMemDesc, XeGPU_Nbarrier, AllocNbarrier, Fence, TensorDescType, XeGPU_GatherScatterBaseAddrType, XeGPU_SlmMemRef, LoadMatrixElem, StoreMatrixElem};
+use crate::traits::{AllocNbarrier, AtomicRmw, ConvertLayout, CreateMemDesc, CreateNdDesc, Dpas, DpasMx, LoadGather, LoadMatrix, LoadMatrixElem, LoadNd, PrefetchNd, StoreMatrix, StoreMatrixElem, StoreNd, StoreScatter, TensorDescType, XeGPU_GatherScatterBaseAddrType, XeGPU_Nbarrier, XeGPU_SlmMemRef, XegpuFence, XegpuPrefetch, XegpuTruncf};
 pub use alloc_nbarrier::AllocNbarrierOp;
 pub use layout_attr::{DistributeLayout, LayoutAttr};
 pub use tensor_desc::TensorDesc;

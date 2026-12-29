@@ -6,7 +6,7 @@ use mlircontext::Attr;
     "tensor.gather",
     asm_name = "gather",
     format = "$source `[` $indices `]` `gather_dims` `(` $gather_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $indices, $result)",
-    traits(Pure, Gather(source, indices, gather_dims, result))
+    traits(Pure, TensorGather(source, indices, gather_dims, result))
 )]
 pub struct GatherOp {
     pub source: ValueId,

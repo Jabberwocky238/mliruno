@@ -8,6 +8,6 @@ use super::*;
 )]
 pub struct SveConvertToSvboolOp {
     pub source: ValueId,
-    #[dtype(map(source, svbool))]
+    #[dtype(map(source, ToSvbool::svbool))]
     pub result: Ty,
 }

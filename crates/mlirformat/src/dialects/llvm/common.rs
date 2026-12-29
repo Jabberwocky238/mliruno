@@ -7,6 +7,7 @@ use mlircontext::{Attr, AttrData, Interners, StaticSingleAssignment, Sym, Ty, Va
 
 use super::{UnnamedAddr, Visibility};
 use crate::{Body, Cases, Cursor, ParseError, Printer};
+use crate::traits::LlvmTy;
 
 /// `#llvm.linkage<..>` 的取值
 const LINKAGES: [&str; 11] = ["private", "internal", "available_externally", "linkonce", "weak", "common", "appending", "extern_weak", "linkonce_odr", "weak_odr", "external"];
@@ -24,11 +25,6 @@ pub(super) struct Common {
 /// 方言属性 `#<dialect><<word>>`，如 `#llvm.linkage<external>`
 pub(super) fn dialect_attr(itn: &Interners, dialect: &str, word: &str) -> Attr {
     Body::attr(itn, dialect, &alloc::format!("<{word}>"))
-}
-
-/// `#<dialect><word>` 里的 `word`；不是这个方言属性时为 `None`
-pub(super) fn dialect_word<'s>(itn: &'s Interners, a: Attr, dialect: &str) -> Option<&'s str> {
-    Body::of(itn, a, dialect)?.strip_prefix('<')?.strip_suffix('>').map(str::trim)
 }
 
 /// 字符串属性写成 `"..."`；不是字符串的照属性写
@@ -71,7 +67,7 @@ pub(super) fn parse_common(p: &mut Cursor<'_, '_>, constant: bool) -> Result<Com
 
 /// 写 [`parse_common`] 读的部分（不含 `constant`），每项后带一个空格；链接属性不是 `#llvm.linkage<..>` 时为 `None`
 pub(super) fn print_common(itn: &Interners, linkage: Attr, visibility: Visibility, thread_local: bool, unnamed_addr: UnnamedAddr) -> Option<String> {
-    let mut out = String::from(dialect_word(itn, linkage, "llvm.linkage")?);
+    let mut out = String::from(LlvmTy::dialect_word(itn, linkage, "llvm.linkage")?);
     out.push(' ');
     for (on, word) in [(visibility != Visibility::Default, visibility.word()), (thread_local, "thread_local"), (unnamed_addr != UnnamedAddr::None, unnamed_addr.word())] {
         if on {
@@ -84,12 +80,7 @@ pub(super) fn print_common(itn: &Interners, linkage: Attr, visibility: Visibilit
 
 /// 字符串内容 `text` 的字节数：不合法 UTF-8 的字节 b 存成字符 `U+10FF00 + b`，算一个
 pub(super) fn str_len(text: &str) -> usize {
-    text.chars().map(|c| if is_raw_byte(c) { 1 } else { c.len_utf8() }).sum()
-}
-
-/// 字符串内容里代表一个不合法 UTF-8 字节的字符
-pub(super) fn is_raw_byte(c: char) -> bool {
-    ('\u{10FF00}'..='\u{10FFFF}').contains(&c)
+    text.chars().map(|c| if LlvmTy::is_raw_byte(c) { 1 } else { c.len_utf8() }).sum()
 }
 
 /// 从属性列表里取出名为 `name` 的一项（其余留在原处）；没有值的写法取出后为 `None`
@@ -156,72 +147,6 @@ pub(super) fn print_position(itn: &Interners, a: Attr) -> String {
     alloc::format!("[{}]", pos.join(", "))
 }
 
-/// 聚合类型 `ty` 按 `pos` 一层层取下去的元素类型（MLIR 的 `getInsertExtractValueElementType`）；
-/// `ty` 不是 `!llvm.struct` / `!llvm.array` 或下标越界时为 `None`
-pub(super) fn element_type(itn: &Interners, ty: Ty, pos: &[i64]) -> Option<Ty> {
-    let mut t = ty;
-    for &i in pos {
-        let name = Body::name_ty(itn, t)?;
-        let body = Body::of_ty(itn, t, name)?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
-        let elem = match name {
-            "llvm.array" => {
-                let (n, elem) = body.split_once('x')?;
-                if i < 0 || i >= n.trim().parse::<i64>().ok()? {
-                    return None;
-                }
-                elem.trim()
-            }
-            "llvm.struct" => {
-                // 跳过名字 `"name",`，再跳过 `packed`
-                let rest = if body.starts_with('"') { body[1 + body[1..].find('"')? + 1..].trim_start().strip_prefix(',')?.trim_start() } else { body };
-                let rest = rest.strip_prefix("packed").unwrap_or(rest).trim_start();
-                let fields = rest.strip_prefix('(')?.strip_suffix(')')?;
-                *split_top(fields).get(usize::try_from(i).ok()?)?
-            }
-            _ => return None,
-        };
-        t = llvm_nested_type(itn, elem)?;
-    }
-    Some(t)
-}
-
-/// llvm 类型体里的元素类型原文：llvm 方言类型在里面省略 `!llvm.` 前缀（`array<2 x f32>`、`ptr`）
-pub(super) fn llvm_nested_type(itn: &Interners, s: &str) -> Option<Ty> {
-    const LLVM_TYPES: [&str; 11] = ["array", "struct", "ptr", "vec", "func", "void", "label", "metadata", "token", "x86_amx", "target"];
-    let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
-    if LLVM_TYPES.contains(&head) {
-        // `array <500 x i32>` 这类类型名和 `<` 之间带空格的写法也收
-        return crate::Cursor::parse_type(itn, &alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())).ok();
-    }
-    crate::Cursor::parse_type(itn, s).ok()
-}
-
-/// 按最外层逗号切开（括号、尖括号、方括号、花括号、字符串里的逗号不算）
-pub(super) fn split_top(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut start, mut in_str) = (0i32, 0, false);
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\\' if in_str => i += 1,
-            b'"' => in_str = !in_str,
-            b'(' | b'<' | b'[' | b'{' if !in_str => depth += 1,
-            b')' | b'>' | b']' | b'}' if !in_str => depth -= 1,
-            b',' if !in_str && depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if !s[start..].trim().is_empty() {
-        out.push(s[start..].trim());
-    }
-    out
-}
-
 /// 尾调用种类的关键字（`#llvm.tailcallkind<..>`）
 const TAIL_CALL_KINDS: [&str; 4] = ["none", "tail", "musttail", "notail"];
 
@@ -251,11 +176,11 @@ pub(super) fn parse_call_keywords(p: &mut Cursor<'_, '_>, tail: bool) -> Result<
 /// 调用前的 `cconv tailcallkind `（取缺省值的不写）
 pub(super) fn print_call_keywords(itn: &Interners, cconv: Option<Attr>, kind: Option<Attr>) -> String {
     let mut out = String::new();
-    if let Some(w) = cconv.and_then(|a| dialect_word(itn, a, "llvm.cconv")).filter(|w| *w != "ccc") {
+    if let Some(w) = cconv.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.cconv")).filter(|w| *w != "ccc") {
         out.push_str(w);
         out.push(' ');
     }
-    if let Some(w) = kind.and_then(|a| dialect_word(itn, a, "llvm.tailcallkind")).filter(|w| *w != "none") {
+    if let Some(w) = kind.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.tailcallkind")).filter(|w| *w != "none") {
         out.push_str(w);
         out.push(' ');
     }
@@ -433,14 +358,14 @@ pub(super) fn llvm_func_parts(itn: &Interners, ty: Ty) -> Option<(Vec<Ty>, Optio
     let params = body[i..].strip_prefix('(')?.strip_suffix(')')?;
     let mut variadic = false;
     let mut inputs = Vec::new();
-    for a in split_top(params) {
+    for a in LlvmTy::split_top(params) {
         if a == "..." {
             variadic = true;
         } else {
-            inputs.push(llvm_nested_type(itn, a)?);
+            inputs.push(LlvmTy::nested_type(itn, a)?);
         }
     }
-    let result = if ret == "void" { None } else { Some(llvm_nested_type(itn, ret)?) };
+    let result = if ret == "void" { None } else { Some(LlvmTy::nested_type(itn, ret)?) };
     Some((inputs, result, variadic))
 }
 

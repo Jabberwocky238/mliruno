@@ -59,7 +59,6 @@ impl VectorDialect {
 }
 
 mod bitcast;
-mod constraints;
 mod broadcast;
 mod compressstore;
 mod constant_mask;
@@ -100,8 +99,7 @@ mod type_cast;
 mod vscale;
 mod yield_;
 
-use constraints::{Contract, PrintString, ScalableExtract, VectorStepElementType, CompressStore, ExpandLoad, Gather, MaskedLoad, MaskedStore, Scatter, TypeCast, BitCast, Broadcast, ConstantMask, CreateMask, ExtractPosition, ExtractStridedSlice, InsertPosition, InsertStridedSlice, Load, MultiReduction, OuterProduct, Reduction, ShapeCast, ShuffleMask, Store, Transpose};
-
+use crate::traits::{BitCast, Broadcast, CompressStore, ConstantMask, Contract, CreateMask, ExpandLoad, ExtractPosition, ExtractStridedSlice, InsertPosition, InsertStridedSlice, Load, MaskedLoad, MaskedStore, MultiReduction, OuterProduct, PrintString, Reduction, ScalableExtract, ShapeCast, ShuffleMask, Store, Transpose, TypeCast, VectorGather, VectorScatter, VectorStepElementType};
 pub use bitcast::BitCastOp;
 pub use broadcast::BroadcastOp;
 pub use compressstore::CompressStoreOp;

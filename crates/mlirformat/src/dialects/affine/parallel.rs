@@ -168,7 +168,7 @@ impl IRPrint for ParallelOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let itn = ssa.cfg().interners();
         let ivs = ssa.region(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
-        let lb_inputs = inputs(itn, self.lower_bounds_map).min(self.map_operands.len());
+        let lb_inputs = AffineMap::inputs_of(itn, self.lower_bounds_map).min(self.map_operands.len());
         let (lb_ops, ub_ops) = self.map_operands.split_at(lb_inputs);
         let lb = show_bounds(p, itn, self.lower_bounds_map, self.lower_bounds_groups, lb_ops, "max");
         let ub = show_bounds(p, itn, self.upper_bounds_map, self.upper_bounds_groups, ub_ops, "min");

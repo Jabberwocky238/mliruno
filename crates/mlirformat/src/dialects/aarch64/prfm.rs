@@ -6,10 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::common::{Checked, Encodable};
 use super::prefetch::{Fields, Form, Mode};
 use super::symbol::Lo12;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::{Checked, Encodable};
 
 /// PRFM (immediate)
 #[mlir::op(

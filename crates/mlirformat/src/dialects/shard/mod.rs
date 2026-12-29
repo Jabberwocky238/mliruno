@@ -12,9 +12,7 @@ use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-mod constraints;
-use constraints::{Grid, SameAsDestination, Shard_Sharding, Sharding};
-
+use crate::traits::{Grid, SameAsDestination, Shard_Sharding, Sharding};
 #[mlir::dialect("shard")]
 pub struct ShardDialect;
 

@@ -6,10 +6,11 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::common::{Checked, Encodable, Round};
+use super::common::Round;
 use super::fp1src::{Fields, Form};
 use super::reg::Fpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::{Checked, Encodable};
 
 /// FRINT[NPMZAXI]：舍入到整数值
 #[mlir::op(

@@ -5,8 +5,7 @@ use mlircontext::{Interners, Ty, TypeData, ValueId};
 
 use crate::mlir;
 #[allow(unused_imports)]
-use constraints::{ComplexBitcast, ComplexConstant};
-
+use crate::traits::{ComplexBitcast, ComplexConstant};
 #[mlir::dialect("complex")]
 pub struct ComplexDialect;
 
@@ -56,7 +55,6 @@ fn part_type(itn: &Interners, t: Ty) -> Ty {
     }
 }
 
-mod constraints;
 mod abs;
 mod add;
 mod angle;

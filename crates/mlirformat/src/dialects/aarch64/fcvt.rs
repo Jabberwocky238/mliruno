@@ -6,10 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::common::{Checked, Encodable};
 use super::fp1src::{Fields, Form};
 use super::reg::{Fpr, FpSize};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::{Checked, Encodable};
 
 /// FCVT：浮点精度转换
 #[mlir::op(

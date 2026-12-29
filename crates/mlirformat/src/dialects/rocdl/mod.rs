@@ -5,8 +5,7 @@ use mlircontext::{Attr, AttrData, BlockId, Context, Interners, RegionId, Slot, T
 
 #[allow(unused_imports)]
 use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, PropValue};
-use constraints::{ROCDL_AtomicBufferCachePolicyCompatAttr, ROCDL_Gfx12NonAtomicCachePolicyCompatAttr, ROCDL_I32PairStruct, ROCDL_NonAtomicBufferCachePolicyCompatAttr, ROCDL_PreGfx12CachePolicyCompatAttr, ROCDL_SchedGroupMaskAttr};
-
+use crate::traits::{ROCDL_AtomicBufferCachePolicyCompatAttr, ROCDL_Gfx12NonAtomicCachePolicyCompatAttr, ROCDL_I32PairStruct, ROCDL_NonAtomicBufferCachePolicyCompatAttr, ROCDL_PreGfx12CachePolicyCompatAttr, RocdlSchedGroupMaskAttr};
 #[mlir::dialect("rocdl")]
 pub struct RocdlDialect;
 
@@ -464,7 +463,6 @@ impl PropValue for CachePolicy {
     }
 }
 
-mod constraints;
 #[cfg(test)]
 mod test_verify;
 mod cos;

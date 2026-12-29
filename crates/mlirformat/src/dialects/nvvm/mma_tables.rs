@@ -2,7 +2,7 @@
 //! 上游 `WMMALoadOp` / `WMMAStoreOp` / `WMMAMmaOp::getIntrinsicID` 非 0 的组合（layout 两种都有）。
 
 /// wmma.load：(m, n, k, frag, eltype)
-pub(super) const WMMA_LOAD: [(i64, i64, i64, &str, &str); 33] = [
+pub(crate) const WMMA_LOAD: [(i64, i64, i64, &str, &str); 33] = [
     (8, 8, 4, "a", "f64"),
     (8, 8, 4, "b", "f64"),
     (8, 8, 4, "c", "f64"),
@@ -39,7 +39,7 @@ pub(super) const WMMA_LOAD: [(i64, i64, i64, &str, &str); 33] = [
 ];
 
 /// wmma.store：(m, n, k, frag, eltype)
-pub(super) const WMMA_STORE: [(i64, i64, i64, &str, &str); 11] = [
+pub(crate) const WMMA_STORE: [(i64, i64, i64, &str, &str); 11] = [
     (8, 8, 4, "d", "f64"),
     (8, 32, 16, "d", "f16"),
     (8, 32, 16, "d", "f32"),
@@ -54,7 +54,7 @@ pub(super) const WMMA_STORE: [(i64, i64, i64, &str, &str); 11] = [
 ];
 
 /// wmma.mma：(m, n, k, eltypeA, eltypeB)（eltypeB 是累加 / 结果的类型）
-pub(super) const WMMA_MMA: [(i64, i64, i64, &str, &str); 14] = [
+pub(crate) const WMMA_MMA: [(i64, i64, i64, &str, &str); 14] = [
     (8, 8, 4, "f64", "f64"),
     (8, 32, 16, "f16", "f16"),
     (8, 32, 16, "f16", "f32"),

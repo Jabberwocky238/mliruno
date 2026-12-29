@@ -7,8 +7,9 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
-use super::jump::{Fields, Form, BCOND_MNEMONICS, Kind, BranchCond};
+use super::jump::{Fields, Form, BCOND_MNEMONICS, Kind};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::BranchCond;
 
 /// 条件跳转
 #[mlir::op(

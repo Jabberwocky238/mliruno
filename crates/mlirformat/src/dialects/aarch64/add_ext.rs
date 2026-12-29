@@ -6,9 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::addsub_ext::{Fields, Form, ExtRange};
+use super::addsub_ext::{Fields, Form};
 use super::reg::Gpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::ExtRange;
 
 /// ADD (extended register)
 #[mlir::op(

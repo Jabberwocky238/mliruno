@@ -1248,6 +1248,13 @@ pub struct StridedLayout {
     pub offset: i64,
 }
 
+impl AffineMap {
+    /// 映射属性 `a` 的操作数个数（维度加符号）；不是映射为 0
+    pub(crate) fn inputs_of(itn: &Interners, a: Attr) -> usize {
+        AffineMap::of(a, itn).map_or(0, |m| (m.dims + m.syms) as usize)
+    }
+}
+
 /// `affine_map<..>`
 impl AttrTrait for AffineMap {
     const DIALECT: &str = "builtin";

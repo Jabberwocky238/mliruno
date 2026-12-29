@@ -15,11 +15,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::common::{asm_gpr, asm_imm_width, gpr_read, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, Constraint, McCursor, ParseError, PrintError, Reg, VerifyMsg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
+use crate::traits::HwRange;
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -43,21 +44,6 @@ const MASK: u32 = 0x7F80_0000;
 const MOVN: u32 = 0;
 const MOVZ: u32 = 2;
 const MOVK: u32 = 3;
-
-/// `hw` 选的 16 位段在位宽内
-pub(super) struct HwRange;
-
-impl HwRange {
-    fn ok(hw: u8, rd: Gpr) -> Result<(), &'static str> {
-        if hw > 3 || (!rd.wide && hw > 1) { Err("hw 超出位宽") } else { Ok(()) }
-    }
-}
-
-impl Constraint<(&u8, &Gpr)> for HwRange {
-    fn check(_: &Interners, (hw, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
-        Self::ok(*hw, *rd).map_err(|e| String::from(e).into())
-    }
-}
 
 impl Form {
     const fn bits(&self) -> u32 {

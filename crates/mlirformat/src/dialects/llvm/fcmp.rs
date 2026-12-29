@@ -2,8 +2,9 @@ use super::*;
 
 use mlircontext::Attr;
 
-use super::common::{dialect_word, parse_cmp, print_cmp, take, with_props};
+use super::common::{parse_cmp, print_cmp, take, with_props};
 use crate::Cases;
+use crate::traits::LlvmTy;
 
 /// `llvm.fcmp "pred" %lhs, %rhs attr-dict : type`（结果是同形状的 i1）。手写，照 MLIR `parseCmpOp` / `printFCmpOp`：
 /// `fastmathFlags` 写在 attr-dict 里，取缺省值 `#llvm.fastmath<none>` 时不写。
@@ -33,7 +34,7 @@ impl<'a> IRParse<'a> for FCmpOp {
 
 impl IRPrint for FCmpOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let fmf = self.fastmath_flags.filter(|&a| dialect_word(ssa.cfg().interners(), a, "llvm.fastmath") != Some("none"));
+        let fmf = self.fastmath_flags.filter(|&a| LlvmTy::dialect_word(ssa.cfg().interners(), a, "llvm.fastmath") != Some("none"));
         print_cmp(ssa, p, self.predicate.word(), self.lhs, self.rhs, &with_props(ssa.cfg().interners(), &self.attrs, &[("fastmathFlags", fmf)]))
     }
 }

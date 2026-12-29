@@ -16,13 +16,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::branch::ADD_LO12;
 use super::common::{asm_gpr, asm_lsl12, gpr_read, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, R31};
 use super::symbol::Lo12;
-use crate::{AsmCursor, Constraint, McCursor, McOut, ParseError, PrintError, Reg, Target, VerifyMsg};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, Reg, Target};
+use crate::traits::AddImmRange;
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -48,40 +49,6 @@ pub(super) struct Fields {
 }
 
 const MASK: u32 = 0x7F80_0000;
-
-/// `add` 的立即数在 0..=4095，或是不移位的 `:lo12:` 符号
-pub(super) struct AddImmRange;
-
-impl AddImmRange {
-    fn ok(imm: &Lo12, lsl12: bool) -> Result<(), &'static str> {
-        match imm {
-            Lo12::Imm(v) if !(0..=0xFFF).contains(v) => Err("imm 超出 0..=4095"),
-            Lo12::Symbol(_) if lsl12 => Err(":lo12: 符号不能再移位"),
-            _ => Ok(()),
-        }
-    }
-}
-
-impl Constraint<(&Lo12, &bool)> for AddImmRange {
-    fn check(_: &Interners, (imm, lsl12): (&Lo12, &bool)) -> Result<(), VerifyMsg> {
-        Self::ok(imm, *lsl12).map_err(|e| String::from(e).into())
-    }
-}
-
-/// 立即数在 0..=4095
-pub(super) struct Imm12Range;
-
-impl Imm12Range {
-    fn ok(imm12: u16) -> Result<(), &'static str> {
-        if imm12 > 0xFFF { Err("imm 超出 0..=4095") } else { Ok(()) }
-    }
-}
-
-impl Constraint<(&u16,)> for Imm12Range {
-    fn check(_: &Interners, (imm12,): (&u16,)) -> Result<(), VerifyMsg> {
-        Self::ok(*imm12).map_err(|e| String::from(e).into())
-    }
-}
 
 impl Form {
     /// 固定位

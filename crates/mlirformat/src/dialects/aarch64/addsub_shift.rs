@@ -14,11 +14,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
-use super::common::{asm_gpr, asm_shift, asm_shift_suffix, bits, gpr_read, name, phys};
+use super::common::{asm_gpr, asm_shift, asm_shift_suffix, gpr_read, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, R31};
-use crate::{AsmCursor, Constraint, McCursor, ParseError, PrintError, Reg, VerifyMsg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
+use crate::traits::ShiftRange;
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -42,27 +43,6 @@ pub(super) struct Fields {
 }
 
 const MASK: u32 = 0x7F20_0000;
-
-/// 移位种类是 lsl / lsr / asr，移位量小于位宽
-pub(super) struct ShiftRange;
-
-impl ShiftRange {
-    fn ok(shift: u8, amount: u8, rd: Gpr) -> Result<(), &'static str> {
-        if shift > 2 {
-            Err("移位只能是 lsl / lsr / asr")
-        } else if u32::from(amount) >= bits(rd.wide) {
-            Err("移位量超出位宽")
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl Constraint<(&u8, &u8, &Gpr)> for ShiftRange {
-    fn check(_: &Interners, (shift, amount, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
-        Self::ok(*shift, *amount, *rd).map_err(|e| String::from(e).into())
-    }
-}
 
 impl Form {
     const fn bits(&self) -> u32 {

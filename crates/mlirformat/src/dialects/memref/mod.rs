@@ -75,7 +75,6 @@ pub enum AtomicRMWKind {
 }
 
 mod alloca;
-mod constraints;
 mod alloca_scope;
 mod alloca_scope_return;
 mod assume_alignment;
@@ -109,7 +108,8 @@ mod transpose;
 mod view;
 
 use crate::{DynamicSizes, IndexedAccess, OffsetSizeStride, SingleOffsetSizeStride};
-use constraints::{DmaStartLayout, AllocSymbols, AllocaScope, AtomicKind, AtomicYieldType, CastCompatible, CollapseShape, ExpandShape, DistinctObjects, DmaWaitIndices, GenericAtomicBody, Global, PowerOfTwoAlignment, Realloc, ReinterpretCast, Reshape, SubView, TransposePermutation, View};
+use crate::traits::{AllocSymbols, AtomicKind, DistinctObjects, DmaStartLayout, DmaWaitIndices, Global, MemrefCastCompatible, MemrefCollapseShape, MemrefExpandShape, MemrefReshape, PowerOfTwoAlignment, Realloc, ReinterpretCast, SubView, TransposePermutation, View};
+use crate::verifys::{AllocaScope, AtomicYieldType, GenericAtomicBody};
 pub use alloca::AllocaOp;
 pub use alloca_scope::AllocaScopeOp;
 pub use alloca_scope_return::AllocaScopeReturnOp;

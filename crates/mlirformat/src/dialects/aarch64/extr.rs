@@ -11,11 +11,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, StaticSingleAssignment, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, bits, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Constraint, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg, VerifyMsg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg};
+use crate::traits::LsbRange;
 
 /// EXTR
 #[mlir::op(
@@ -41,21 +42,6 @@ pub struct Extr {
 const OP: &str = "aarch64.extr";
 const MASK: u32 = 0x7FA0_0000;
 const BITS: u32 = 0x1380_0000;
-
-/// `lsb` 小于位宽
-pub(super) struct LsbRange;
-
-impl LsbRange {
-    fn ok(lsb: u8, rd: Gpr) -> Result<(), &'static str> {
-        if u32::from(lsb) >= bits(rd.wide) { Err("lsb 超出位宽") } else { Ok(()) }
-    }
-}
-
-impl Constraint<(&u8, &Gpr)> for LsbRange {
-    fn check(_: &Interners, (lsb, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
-        Self::ok(*lsb, *rd).map_err(|e| String::from(e).into())
-    }
-}
 
 impl Extr {
     fn check(&self) -> Result<(), &'static str> {

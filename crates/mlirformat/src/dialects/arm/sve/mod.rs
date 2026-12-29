@@ -6,23 +6,9 @@ use mlircontext::{Interners, Ty, TypeData, ValueId};
 #[allow(unused_imports)]
 use crate::mlir;
 
-use mlircontext::Dim;
 
-/// svbool：末维换成 `[16]`（可伸缩）的同形谓词（上游 `convert_to_svbool` / `convert_from_svbool` 的类型变换）
-fn svbool(itn: &Interners, t: Ty) -> Ty {
-    let mut data = itn.ty_data(t).clone();
-    if let TypeData::Shaped { shape: Some(dims), .. } = &mut data
-        && let Some(last) = dims.last_mut()
-    {
-        *last = Dim::Scalable(16);
-    }
-    itn.ty(data)
-}
 
-mod constraints;
-
-use constraints::{FromSvbool, MaskMatchesOperands, SVBoolMask, SVEPredicate, SVEPredicateMask, SVEVector, ToSvbool};
-
+use crate::traits::{FromSvbool, MaskMatchesOperands, SVBoolMask, SVEPredicateMask, SvePredicate, SveVector, ToSvbool};
 mod convert_from_svbool;
 mod convert_to_svbool;
 mod dupq_lane;

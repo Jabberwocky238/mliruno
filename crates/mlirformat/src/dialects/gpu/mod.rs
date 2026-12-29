@@ -8,11 +8,10 @@ use crate::ir::{Args, EntryArg};
 #[allow(unused_imports)]
 use crate::{Body, Cursor, DynamicSizes, IRParse, IRPrint, mlir, ParseError, Printer};
 
-mod constraints;
 mod mma_matrix;
 pub use mma_matrix::MmaMatrix;
-use constraints::{GPUObjectArrayAttr, DynamicSharedMemory, GpuAllocSymbols, GpuReturn, MemcpyCompatible, MmaLoad, MmaStore, NamedBarrierScope, AnyIntegerOrFloat, GPU_AsyncToken, GPU_DynamicSharedMemRef, GPU_MMAMatrix, GPU_MMAMemRef, GPU_MMAStoreSrc, GPU_NamedBarrier, GPU_PrintfArg, GPU_SparseDnTensorHandle, GPU_SparseSpGEMMOpHandle, GPU_SparseSpMatHandle};
-
+use crate::traits::{AnyIntegerOrFloat, GPUObjectArrayAttr, GPU_AsyncToken, GPU_DynamicSharedMemRef, GPU_MMAMatrix, GPU_MMAMemRef, GPU_MMAStoreSrc, GPU_NamedBarrier, GPU_PrintfArg, GPU_SparseDnTensorHandle, GPU_SparseSpGEMMOpHandle, GPU_SparseSpMatHandle, GpuAllocSymbols, MemcpyCompatible, MmaLoad, MmaStore, NamedBarrierScope};
+use crate::verifys::{DynamicSharedMemory, GpuReturn};
 #[mlir::dialect("gpu")]
 pub struct GpuDialect;
 

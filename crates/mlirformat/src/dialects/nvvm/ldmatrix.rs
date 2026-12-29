@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "nvvm.ldmatrix",
     format = "$ptr attr-dict `:` functional-type($ptr, $res)",
-    traits(I32Attr(num), LLVM_PointerInAddressSpace<3>(ptr), LdMatrix(num, layout, shape, elt_type, res))
+    traits(I32Attr(num), LLVM_PointerInAddressSpace<3>(ptr), NvvmLdMatrix(num, layout, shape, elt_type, res))
 )]
 pub struct LdMatrixOp {
     pub ptr: ValueId,

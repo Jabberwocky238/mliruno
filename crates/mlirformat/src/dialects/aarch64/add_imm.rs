@@ -6,10 +6,11 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::addsub_imm::{Fields, Form, AddImmRange};
+use super::addsub_imm::{Fields, Form};
 use super::reg::Gpr;
 use super::symbol::Lo12;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::AddImmRange;
 
 /// ADD (immediate)
 #[mlir::op(

@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use mlircontext::{Interners, Ty};
 
 use crate::{Body, Printer};
+use crate::traits::LlvmTy;
 
 /// `!llvm.ptr` / `!llvm.ptr<N>`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +108,7 @@ impl LlvmArray {
     /// `!llvm.array<N x T>`；不是数组为 `None`
     pub fn of(t: Ty, itn: &Interners) -> Option<Self> {
         let (len, elem) = body(t, "llvm.array", itn)?.strip_prefix('<')?.strip_suffix('>')?.split_once('x')?;
-        Some(Self { len: len.trim().parse().ok()?, elem: super::common::llvm_nested_type(itn, elem.trim())? })
+        Some(Self { len: len.trim().parse().ok()?, elem: LlvmTy::nested_type(itn, elem.trim())? })
     }
 }
 
@@ -137,7 +138,7 @@ impl LlvmStruct {
             None => (false, rest),
         };
         let fields = match rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
-            Some(fs) => Some(super::common::split_top(fs).into_iter().map(|f| super::common::llvm_nested_type(itn, f)).collect::<Option<Vec<_>>>()?),
+            Some(fs) => Some(LlvmTy::split_top(fs).into_iter().map(|f| LlvmTy::nested_type(itn, f)).collect::<Option<Vec<_>>>()?),
             None => None,
         };
         Some(LlvmStruct { name, packed, opaque: fields.is_none() && rest == "opaque", fields })

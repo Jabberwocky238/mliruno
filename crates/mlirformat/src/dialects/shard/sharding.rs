@@ -29,7 +29,7 @@ pub struct ShardingOp {
 impl ShardingOp {
     /// `split_axes` 的各组网格轴号（张量第 i 维切在哪些网格轴上）；读不出时为 `None`
     pub fn axes(&self, itn: &Interners) -> Option<Vec<Vec<i64>>> {
-        super::constraints::split_axes(itn, self.split_axes)
+        crate::traits::Sharding::split_axes(itn, self.split_axes)
     }
 
     /// `static_halo_sizes` 的值（没有为空）

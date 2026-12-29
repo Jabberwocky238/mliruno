@@ -5,8 +5,7 @@ use mlircontext::{AttrData, StaticSingleAssignment, Ty, ValueId};
 
 use crate::mlir;
 #[allow(unused_imports)]
-use constraints::IndexCastPair;
-
+use crate::traits::IndexCastPair;
 #[mlir::dialect("index")]
 pub struct IndexDialect;
 
@@ -66,7 +65,6 @@ mod add;
 mod r#and;
 mod bool_constant;
 mod casts;
-mod constraints;
 mod castu;
 mod ceildivs;
 mod ceildivu;

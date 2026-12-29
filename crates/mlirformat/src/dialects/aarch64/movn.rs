@@ -6,9 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment};
 
-use super::movewide::{Fields, Form, HwRange};
+use super::movewide::{Fields, Form};
 use super::reg::Gpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::HwRange;
 
 /// MOVN
 #[mlir::op(

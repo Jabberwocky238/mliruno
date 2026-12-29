@@ -6,7 +6,7 @@ use mlircontext::Attr;
     "tensor.pad",
     asm_name = "padded",
     format = "$source (`nofold` $nofold^)? `low` `` index_list($low, $static_low) `high` `` index_list($high, $static_high) $region attr-dict `:` type($source) `to` type($result)",
-    traits(Pure, SingleBlock, Pad(source, static_low, static_high, result)),
+    traits(Pure, SingleBlock, TensorPad(source, static_low, static_high, result)),
     verify(PadBody(region, result))
 )]
 pub struct PadOp {

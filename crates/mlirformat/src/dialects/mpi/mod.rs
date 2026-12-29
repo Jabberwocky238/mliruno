@@ -12,9 +12,7 @@ use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-mod constraints;
-use constraints::{MPI_Comm, MPI_ErrorClassAttr, MPI_Request, MPI_Retval, SameBufferElementType};
-
+use crate::traits::{MPI_Comm, MPI_ErrorClassAttr, MPI_Request, MPI_Retval, SameBufferElementType};
 /// 归约运算（上游 `MPI_ReductionOpEnum`，`I32EnumAttr`：custom 形式写关键字，通用形式存 `i32`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 #[cases(int = "i32")]

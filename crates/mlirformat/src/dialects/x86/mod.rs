@@ -180,8 +180,6 @@ pub use xbegin::Xbegin;
 pub struct X86<M: X86Mode = Bits64> {
     ops: OpTable,
     mode: PhantomData<M>,
-    /// 登记机器码读写（[`X86::ir`] 不登记）
-    codec: bool,
 }
 
 impl<M: X86Mode> Dialect for X86<M> {
@@ -212,16 +210,12 @@ impl<M: X86Mode> Dialect for X86<M> {
 
 
 impl<M: X86Mode> X86<M> {
-    /// 注册机器 op `T`：IR 文字、汇编，带编解码时再加机器码
+    /// 注册机器 op `T`：IR 文字、汇编、机器码
     fn insn<T>(&mut self)
     where
         T: for<'a> crate::OpUNO<'a> + for<'a> crate::AsmParse<'a> + crate::AsmPrint + for<'a> crate::MCParse<'a> + crate::MCPrint,
     {
-        self.register_op::<T>();
-        self.register_asm::<T>();
-        if self.codec {
-            self.register_mc::<T>();
-        }
+        self.register_insn::<T>();
     }
 
     /// 注册上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`）
@@ -249,7 +243,7 @@ impl<M: X86Mode> X86<M> {
     }
 }
 
-/// 预实例化：常用机器模式（64 / 32 / 16 位）的方言构造（带编解码的 `default`、只读写 IR 的 `ir`）在本 crate 单态化
+/// 预实例化：常用机器模式（64 / 32 / 16 位）的方言构造在本 crate 单态化
 /// 一次。工作区开了 `-Zshare-generics`（`.cargo/config.toml`），下游的 `X86::<Bits64>::default()` 等直接链接这里的实例，
 /// 不再各自展开 4000 多个 op 的登记代码、重做 ThinLTO。只取函数指针、从不调用；其他组合照旧在下游展开
 // 不加 inline(never) 时这个小函数会被 rustc 自动当成可跨 crate 内联的，上游不生成它，预实例化就落空
@@ -259,29 +253,18 @@ pub fn prebuilt() -> (Prebuilt<Bits64>, Prebuilt<Bits32>, Prebuilt<Bits16>) {
     (prebuilt_of::<Bits64>(), prebuilt_of::<Bits32>(), prebuilt_of::<Bits16>())
 }
 
-/// 一种模式的预实例化：带编解码的构造、只读写 IR 的构造、加进 [`Dialects`](crate::Dialects)
+/// 一种模式的预实例化：构造、加进 [`Dialects`](crate::Dialects)
 #[doc(hidden)]
-pub type Prebuilt<M> = (fn() -> X86<M>, fn() -> X86<M>, fn(&mut crate::Dialects, X86<M>));
+pub type Prebuilt<M> = (fn() -> X86<M>, fn(&mut crate::Dialects, X86<M>));
 
 fn prebuilt_of<M: X86Mode>() -> Prebuilt<M> {
-    (X86::<M>::default, X86::<M>::ir, crate::Dialects::add::<X86<M>>)
+    (X86::<M>::default, crate::Dialects::add::<X86<M>>)
 }
 
 impl<M: X86Mode> Default for X86<M> {
     /// 全部 op，带汇编与机器码读写
     fn default() -> Self {
-        Self::with_codec(true)
-    }
-}
-
-impl<M: X86Mode> X86<M> {
-    /// 全部 op，不登记机器码读写：只读写 IR 文字与汇编时用。要出机器码用 [`Default::default`]
-    pub fn ir() -> Self {
-        Self::with_codec(false)
-    }
-
-    fn with_codec(codec: bool) -> Self {
-        let mut d = Self { ops: OpTable::new(), mode: PhantomData, codec };
+        let mut d = Self { ops: OpTable::new(), mode: PhantomData };
         d.register_vector();
         register::register(&mut d);
         M::mode_ops(&mut d);

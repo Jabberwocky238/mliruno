@@ -1,9 +1,8 @@
 use super::*;
 
 use mlircontext::{Context, StaticSingleAssignment, Sym};
-
-use super::await_::unwrapped;
 use crate::{Cursor, IRParse, IRPrint, ParseError, Printer};
+use crate::traits::AsyncTy;
 
 /// `async.execute [%dep, ..] (%v as %arg: !async.value<T>, ..) -> !async.value<R>, .. [attributes {..}] { .. }`
 /// （上游手写的 `ExecuteOp::parse` / `print`）：第一个结果总是 `!async.token`；入口块参数写在 region 之前，
@@ -53,7 +52,7 @@ impl<'a> IRParse<'a> for ExecuteOp {
                 let name = p.value_name()?;
                 p.expect(":")?;
                 let ty = p.ty()?;
-                let inner = unwrapped(ssa.cfg().interners(), ty).unwrap_or(ty);
+                let inner = AsyncTy::unwrapped(ssa.cfg().interners(), ty).unwrap_or(ty);
                 p.typed(ssa, v, ty);
                 body_operands.push(v);
                 args.push((name, inner, None));

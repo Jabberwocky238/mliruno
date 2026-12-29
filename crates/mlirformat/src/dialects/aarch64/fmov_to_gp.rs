@@ -6,10 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::common::{Checked, Encodable};
 use super::fpint::{Fields, Form};
 use super::reg::{FpSize, Gpr};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::{Checked, Encodable};
 
 /// FMOV：浮点寄存器按位搬到通用寄存器
 #[mlir::op(

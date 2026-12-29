@@ -226,8 +226,8 @@ impl NvvmDialect {
     }
 }
 
-mod constraints;
 mod mma_tables;
+pub(crate) use mma_tables::{WMMA_LOAD, WMMA_MMA, WMMA_STORE};
 mod addf;
 mod read_ptx_sreg_aggr_smem_size;
 mod barrier_arrive;
@@ -646,21 +646,6 @@ pub use wgmma_commit_group_sync_aligned::WgmmaGroupSyncAlignedOp;
 pub use wgmma_mma_async::WgmmaMmaAsyncOp;
 pub use wgmma_wait_group_sync_aligned::WgmmaWaitGroupSyncOp;
 
-use constraints::{
-    BulkLoad, BulkStore, ConvertBf16x2ToF8x2, ConvertF16x2ToF8x2, ConvertF32x2ToBf16x2, ConvertF32x2ToF16x2, ConvertF32x2ToF4x2, ConvertF32x2ToF6x2, ConvertF32x2ToF8x2, ConvertF32x4ToF4x4, ConvertF32x4ToF6x4, ConvertF32x4ToF8x4, ConvertF8x2ToBf16x2, ConvertToTf32, CpAsync, MBarrierArrive, MBarrierArriveExpectTx, MBarrierScope, Permute, PmEvent, TensorLoad, TensorPrefetch, TensorReduce, TensorStore,
-};
-use constraints::{
-    AddSubF, DivF, FenceProxy, FenceProxySyncRestrict, FenceProxyUni, Fma, LdMatrix, MatchSync, MovMatrix, Prefetch, QueryCancel, Redux, SetMaxRegister, Shfl, Sqrt, StMatrix, Tcgen05Cp, TensormapReplace, VoteSync,
-};
-use constraints::{Tcgen05Ld, Tcgen05LdRed, Tcgen05Mma, Tcgen05MmaBlockScale, Tcgen05St};
-use constraints::WgmmaMmaAsync;
-use constraints::Mapa;
-
+use crate::traits::{AddSubF, BulkLoad, BulkStore, ConvertBf16x2ToF8x2, ConvertF16x2ToF8x2, ConvertF32x2ToBf16x2, ConvertF32x2ToF16x2, ConvertF32x2ToF4x2, ConvertF32x2ToF6x2, ConvertF32x2ToF8x2, ConvertF32x4ToF4x4, ConvertF32x4ToF6x4, ConvertF32x4ToF8x4, ConvertF8x2ToBf16x2, ConvertToTf32, CpAsync, DivF, FenceProxy, FenceProxySyncRestrict, FenceProxyUni, Fma, LLVMStructType, MBarrierArrive, MBarrierArriveExpectTx, MBarrierScope, Mapa, MatchSync, MmaBlockScale, MmaSpBlockScale, MmaSpSync, MovMatrix, NVVM_GridDepActionAttr, NVVM_MatchSyncKindAttr, NVVM_MemScopeKindAttr, NVVM_ReductionKindAttr, NVVM_ShflKindAttr, NVVM_Tcgen05FenceKindAttr, NVVM_Tcgen05WaitKindAttr, NvvmLdMatrix, NvvmMmaSync, NvvmPrefetch, Permute, PmEvent, QueryCancel, Redux, SetMaxRegister, Shfl, Sqrt, StMatrix, Tcgen05Cp, Tcgen05Ld, Tcgen05LdRed, Tcgen05LdRedVector, Tcgen05LdStVector, Tcgen05Mma, Tcgen05MmaBlockScale, Tcgen05St, TensorLoad, TensorPrefetch, TensorReduce, TensorStore, TensormapReplace, VoteSync, WgmmaMmaAsync, WmmaLoad, WmmaMma, WmmaStore};
 #[cfg(test)]
 mod test_verify;
-use constraints::{MmaBlockScale, MmaSpBlockScale, MmaSpSync, MmaSync, WmmaLoad, WmmaMma, WmmaStore};
-#[allow(unused_imports)]
-use constraints::{
-    LLVMStructType, NVVM_GridDepActionAttr, NVVM_MatchSyncKindAttr, NVVM_MemScopeKindAttr, NVVM_ReductionKindAttr, NVVM_ShflKindAttr, NVVM_Tcgen05FenceKindAttr, NVVM_Tcgen05WaitKindAttr,
-    Tcgen05LdRedVector, Tcgen05LdStVector,
-};

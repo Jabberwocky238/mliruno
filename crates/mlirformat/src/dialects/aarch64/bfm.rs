@@ -6,9 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::bitfield::{Fields, Form, FieldRange};
+use super::bitfield::{Fields, Form};
 use super::reg::Gpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::FieldRange;
 
 /// BFM
 #[mlir::op(

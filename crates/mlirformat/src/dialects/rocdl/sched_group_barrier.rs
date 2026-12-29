@@ -5,7 +5,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "rocdl.sched.group.barrier",
     format = "$mask `,` $size `,` $groupId attr-dict",
-    traits(AnyAttrOf<(ROCDL_SchedGroupMaskAttr,)>(mask), I32Attr(size), I32Attr(group_id))
+    traits(AnyAttrOf<(RocdlSchedGroupMaskAttr,)>(mask), I32Attr(size), I32Attr(group_id))
 )]
 pub struct SchedGroupBarrierOp {
     #[attr(dialect = "rocdl<sched_group_mask")]

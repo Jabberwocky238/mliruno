@@ -44,7 +44,6 @@ impl NvgpuDialect {
     }
 }
 
-mod constraints;
 mod device_async_copy;
 mod device_async_create_group;
 mod device_async_wait;
@@ -72,7 +71,7 @@ mod warpgroup_mma_init_accumulator;
 mod warpgroup_mma;
 mod warpgroup_mma_store;
 
-use constraints::{DeviceAsyncCopy, MmaSync, MmaSparseSync, SameAbElement, LdMatrix, TmaAsync, TmaCreateDescriptor, WarpgroupGenerateDescriptor, WarpgroupMma, WarpgroupMmaStore, WarpgroupMmaInitAccumulator, Rcp, Truncf, Extf, NVGPU_DeviceAsyncToken, NVGPU_MBarrierGroup, NVGPU_MBarrierToken, NVGPU_TensorMapDescriptor, NVGPU_FloatLike, NVGPU_SatMode};
+use crate::traits::{DeviceAsyncCopy, MmaSparseSync, NVGPU_DeviceAsyncToken, NVGPU_FloatLike, NVGPU_MBarrierGroup, NVGPU_MBarrierToken, NVGPU_SatMode, NVGPU_TensorMapDescriptor, NvgpuExtf, NvgpuLdMatrix, NvgpuMmaSync, NvgpuTruncf, Rcp, SameAbElement, TmaAsync, TmaCreateDescriptor, WarpgroupGenerateDescriptor, WarpgroupMma, WarpgroupMmaInitAccumulator, WarpgroupMmaStore};
 pub use device_async_copy::DeviceAsyncCopyOp;
 pub use device_async_create_group::DeviceAsyncCreateGroupOp;
 pub use device_async_wait::DeviceAsyncWaitOp;

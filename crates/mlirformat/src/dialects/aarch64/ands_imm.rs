@@ -6,9 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::logical_imm::{Fields, Form, BitMask};
+use super::logical_imm::{Fields, Form};
 use super::reg::{Gpr, Nzcv};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::BitMask;
 
 /// ANDS (immediate)
 #[mlir::op(

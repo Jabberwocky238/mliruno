@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "xevm.truncf",
     format = "$src ` ` `{` $src_etype `,` $dst_etype `}` attr-dict `:` functional-type(operands, results)",
-    traits(AnyTypeOf<XeVM_HalfFloat>(src), AnyTypeOf<XeVM_NarrowInt>(dst), Truncf(src, dst))
+    traits(AnyTypeOf<XeVM_HalfFloat>(src), AnyTypeOf<XeVM_NarrowInt>(dst), XevmTruncf(src, dst))
 )]
 pub struct TruncfOp {
     pub src: ValueId,

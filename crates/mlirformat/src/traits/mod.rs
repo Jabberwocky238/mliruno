@@ -8,13 +8,14 @@
 //! - 访存声明（`Reads`、`Writes`、`Allocates` 等，SPEC 12.17.1）：不是检查，是别名分析用的事实，在 `mem_access`。
 //! - 其余带参数的结构约束：实现 [`Constraint`]，在 `index_count`、`slice`。
 //!
-//! 静态约束只凭字段与类型判断，拿不到 `ssa`；名字同 ODS，报错文字照上游。要看上下文的在 [`verifys`](crate::verifys)；只一个方言用的放该方言的 `constraints.rs`。
+//! 静态约束只凭字段与类型判断，拿不到 `ssa`；名字同 ODS，报错文字照上游。要看上下文的在 [`verifys`](crate::verifys)；只一个方言用的也在这里，见 `dialects/`。
 
 mod attr_array;
 mod attr_constraint;
 mod attr_predicate;
 mod attr_scalar;
 mod complex;
+mod dialects;
 mod float;
 mod index_count;
 mod integer;
@@ -32,6 +33,7 @@ mod type_constraint;
 mod type_match;
 mod vector;
 
+pub(crate) use dialects::*;
 pub(crate) use mem_access::DeadClass;
 pub(crate) use reshape::reassociation;
 pub(crate) use slice::{in_bounds_slice, rank_reduction_mask};

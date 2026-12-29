@@ -2,7 +2,8 @@ use super::*;
 
 use mlircontext::Attr;
 
-use super::common::{element_type, parse_position, position_attr, print_position};
+use super::common::{parse_position, position_attr, print_position};
+use crate::traits::LlvmTy;
 
 /// `llvm.extractvalue %container[pos] attr-dict : container-type`（结果类型由聚合类型按位置推出）。
 /// 手写：上游格式里有 `custom<InsertExtractValueElementType>`。
@@ -25,7 +26,7 @@ impl<'a> IRParse<'a> for ExtractValueOp {
         p.expect(":")?;
         let ty = p.ty()?;
         p.typed(ssa, container, ty);
-        let Some(res) = element_type(ssa.cfg().interners(), ty, &pos) else { return p.err("invalid position for the aggregate type") };
+        let Some(res) = LlvmTy::element_type(ssa.cfg().interners(), ty, &pos) else { return p.err("invalid position for the aggregate type") };
         Ok(ExtractValueOp { container, position: position_attr(ssa.cfg().interners(), &pos, 64), res, attrs })
     }
 }

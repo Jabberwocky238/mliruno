@@ -173,7 +173,7 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
 #### 结构
 
-- 代码在 `mlirformat/src/ssacfg/`，**一个结构体一个文件**（`mod.rs` 只放 `SsaCfg` 本体）。
+- 代码在 `mlircontext`：图 `ControlFlowGraph`（`cfg.rs`）、use-def `StaticSingleAssignment`（`ssa.rs`）、`DominatorTree`（`dt.rs`）。mlirpass 迁移之前仍用旧的 `SsaCfg`，下文的 `SsaCfg` 即两者合称。
 - operation / value / block / region 各存一张按段分配 id 的表（`Slab`），互相用 id（`OpId`、`ValueId`、`BlockId`、
   `RegionId`）引用。
 - **use-def 存在 `SsaCfg` 里、由 `SsaCfg` 维护**：
@@ -374,7 +374,7 @@ pub struct AddI {
 - 宏的其他参数：`asm_name` / `asm_names`、`default_dialect`、`terminator` 等。机器指令（有 `asmfmt` / `mcfmt`）不写 `format` 就没有 custom 形式；别的 op 没有 custom 形式时手写 `IRPrint::PRINT = None`。
 - 宏还生成：`Op` 的 `NAME` / `DIALECT` / `state()`、`from_op`（按字段的个数把平铺的 operand / result 分组，
   必要时读 `operandSegmentSizes` / `resultSegmentSizes`）、`ISOLATED_FROM_ABOVE` / `DEFAULT_DIALECT`。
-- 宏只管 format、verify、asmfmt、mcfmt 与访存数据（12.17.1）四块加 op 的构造 / 取出，不再往里加东西：x86 的 SDM 编码串原样作常量，由 x86 方言注册时自己解析；
+- 宏只管 format、verify、asmfmt、mcfmt 与访存数据（12.17.1）四块加 op 的构造 / 取出，不再往里加东西：x86 的 SDM 编码串在宏展开时解析成常量（宏的 `x86_table.rs`），注册表与游标不认识具体 target；
   打印钩子是关联常量，不加宏参数。
 - **traits 是位图**（用户 2026-12-06 定）：不再对应一堆 Rust trait。trait 名是 `mlircontext::Traits` 上的字符串常量
   （`Traits::IS_TERMINATOR = "IsTerminator"`，编译期常量、不是全局变量）；`traits(IsTerminator, ..)` 生成 `Op::TRAITS`，
@@ -1042,7 +1042,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 #### 12.17.3 约束词汇
 
-写在 `#[mlir::op(.., traits(..))]` 里（要上下文的写在 `verify(..)` 里，分界见 6.4），定义在 `mlirformat/src/constraint/`，只一个方言用的放该方言的 `constraints.rs`。名字同 ODS，报错文字逐字照上游。
+写在 `#[mlir::op(.., traits(..))]` 里（要上下文的写在 `verify(..)` 里，分界见 6.4），定义在 `mlirformat/src/traits/` 与 `src/verifys/`，一类一个文件；只一个方言用的在两者的 `dialects/<方言>.rs`，跨方言重名的加方言名作前缀。名字同 ODS，报错文字逐字照上游。
 
 - 类型约束（`TypeConstraint`）：`I32(x)`、`I<32>`、`AnyMemRef(m)`、`VectorOfLengthAndType<3, I32>`、`LLVM_PointerInAddressSpace<3>`；ODS 的类型列表写成元组：`AnyTypeOf<(I32, F32)>(x)`。
   报错 "operand #k must be [variadic of ]…, but got '…'"，k 是全部 operand 平铺后的位置。
@@ -1080,7 +1080,7 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
   `MLIRUNO_DUMP_DIR` / `_FILTER` / `_PASSES` 逐 pass 写 IR，`MLIRUNO_SKIP_PASS` 二分。
 - debug（opt-level 0）走单独的短流水线（`passes_debug`）：只内联 alwaysinline，sroa / mem2reg / instcombine 各一次，再选指令、分配。
   2026-12-16 实测（7c2f45a46）：单 crate 编译用时合计 18.4 → 8.2 s（LLVM 5.0 s），sha2 1.34 → 0.31 s；debug 产物比原来慢 3.6 倍，仍比 LLVM 的 debug 快一倍。剩下的大头是 mem2reg 与寄存器分配。
-- 待做：合并内容重复的 pass（release 里 instcombine 现跑十余次）；uno-opt 启动登记方言要约 19 ms（x86 编码串在登记时解析，→ 73）。
+- 待做：合并内容重复的 pass（release 里 instcombine 现跑十余次）；uno-opt 启动登记方言的耗时重新量（x86 编码串改在编译期解析之前约 19 ms，→ 73）。
 - mliruno 自身的编译时间：op 宏只生成 format / verify / asmfmt / mcfmt 与访存数据，宏生成代码里每个 op 各单态化一份的东西只许变少（`migration_check.py` 的 X1、X2）。
 
 ### 12.19 产物速度
@@ -1221,7 +1221,7 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
 #### 12.24.5 编译时间记录
 
 mliruno 自身的编译时间见 `docs/zh-CN/src/benchmark.md`。2026-12-15 查到的大头：宏给每个 op 生成一份稳定排序（7519 份），收成一份；x86 方言注册拆成小函数；
-op 宏去掉 x86 编码串解析，改为注册方言时由 x86 方言自己解析，表随 `Context` 存放。
+x86 编码串由 op 宏解析成常量，只写与空行不同的字段。
 
 ### 12.25 成批借出与解析提速（2026-12-20）
 
@@ -1229,7 +1229,7 @@ op 宏去掉 x86 编码串解析，改为注册方言时由 x86 方言自己解�
 - 做法：`lend` 拆成只读的 `lend_plan`（检查、遍历、记下要搬的 op / 值 / 块 / region）与独占的 `lend_planned`；`lend_many` 让各线程同时把各自的项
   从父 IR 的四张表搬走，每项只搬一次（`Slab::move_many` / `Row::collected`）。`ssacfg/raw.rs` 的 `RawSlab` 给每个槽一位原子认领位，取之前先认领，
   对外接口是安全的（两个线程取同一项只有一个取到）；**ssacfg 里的 `unsafe` 只在这个文件**。
-- 解析：预扫别名定义按 8 字节找行首的 `#` / `!`；跳过 region 在 aarch64 上按 16 字节成块跳（`text/scan.rs`，**text 里的 `unsafe` 只在这个文件**，其它架构原地返回）。
+- 解析：预扫别名定义按 8 字节找行首的 `#` / `!`；跳过 region 在 aarch64 上按 16 字节成块跳（`scan.rs`，**解析、打印里的 `unsafe` 只在这个文件**，其它架构原地返回）。
   属性经 `PropValue::to_attr_id` / `Interners::ext_attr_id` 直接给驻留句柄。
 - 量得（`canonicalize,cse`，相对改前，多线程总时间；产物逐字节相同）：
 

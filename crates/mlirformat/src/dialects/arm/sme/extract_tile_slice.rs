@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "arm.sme.extract_tile_slice",
     format = "$tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($result) `from` type($tile)",
-    traits(Pure, AnyTypeOf<SMETile>(tile), Index(tile_slice_index), AnyTypeOf<SVEVector>(result), ExtractSlice(tile, result))
+    traits(Pure, AnyTypeOf<SMETile>(tile), Index(tile_slice_index), AnyTypeOf<SmeSveVector>(result), SmeExtractSlice(tile, result))
 )]
 pub struct SmeExtractTileSliceOp {
     pub tile: ValueId,

@@ -6,11 +6,11 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment};
 
-use super::common::{Checked, Encodable};
 use super::ldlit::{Fields, Form, Kind};
 use super::symbol::PcRel;
 use super::reg::Gpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::{Checked, Encodable};
 
 /// LDR (literal)
 #[mlir::op(

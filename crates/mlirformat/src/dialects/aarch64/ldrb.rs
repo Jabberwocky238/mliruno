@@ -6,11 +6,11 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::common::{Checked, Encodable};
 use super::ldst_imm::{Fields, Form, Access, Mode};
 use super::reg::{DataKind, DataReg};
 use super::symbol::Lo12;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::{Checked, Encodable};
 
 /// LDRB（偏移）：取字节（零扩展）
 #[mlir::op(

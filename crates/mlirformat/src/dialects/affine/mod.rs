@@ -38,17 +38,11 @@ impl AffineDialect {
 }
 
 mod syntax;
-mod constraints;
 #[cfg(test)]
 mod test_verify;
 #[allow(unused_imports)]
-use constraints::{DmaStart, DmaWait, YieldParent};
-
-/// 映射的操作数个数（维度加符号）
-fn inputs(itn: &Interners, map: Attr) -> usize {
-    let m = map_of(itn, map);
-    (m.dims + m.syms) as usize
-}
+use crate::traits::{DmaStart, DmaWait};
+use crate::verifys::YieldParent;
 
 /// `#map(%d, ..)[%s, ..]`：映射属性与它的操作数；`check` 时维数须与映射一致（`affine.apply`）
 fn read_mapped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, check: bool) -> Result<(Attr, Vec<ValueId>), ParseError> {

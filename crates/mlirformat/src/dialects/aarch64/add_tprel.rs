@@ -10,11 +10,12 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::common::{Checked, Encodable, asm_gpr, asm_lsl12, gpr_read, name, phys};
+use super::common::{asm_gpr, asm_lsl12, gpr_read, name, phys};
 use super::branch::{TPREL_HI12, TPREL_LO12_NC};
 use super::reg::{Gpr, R31};
 use super::symbol::Symbol;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, Reg, Target};
+use crate::traits::{Checked, Encodable};
 
 /// ADD 立即数带 tprel 重定位
 #[mlir::op(

@@ -6,9 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::addsub_shift::{Fields, Form, ShiftRange};
+use super::addsub_shift::{Fields, Form};
 use super::reg::{Gpr, Nzcv};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::ShiftRange;
 
 /// ADDS (shifted register)
 #[mlir::op(

@@ -35,7 +35,8 @@ x86、aarch64、riscv 的方言由特性 `dialect-x86`、`dialect-aarch64`、`di
   - 属性：`attr_constraint`（trait、`ConfinedAttr`、`AnyAttrOf`）、`attr_scalar`、`attr_array`、`attr_predicate`
   - 整个 op：`op_types`（`SameOperandsAndResultType` 等）、`type_match`（`AllTypesMatch`、`TypesMatchWith`）、`index_count`、`slice`、`reshape`
   - 访存：`mem_access`（`Reads`、`Writes`、`Allocates` 等），是给别名分析的声明，不是检查
-- `src/verifys/`：`branch`、`segments`，以及报错类型 `verify_msg`。
-  `AttrSizedOperandSegments` / `AttrSizedResultSegments` 按 ODS 写在 `traits(..)` 里，但要看 op 本身，所以放在这里。
+- `src/verifys/`：`branch`、`parent`（`HasParent`、`ParentOneOf`）、`regions`（`SingleBlock`、`NoRegionArguments`）、`segments`，以及报错类型 `verify_msg`。
+  `AttrSizedOperandSegments` / `AttrSizedResultSegments` 与 `regions` 按 ODS 写在 `traits(..)` 里，但要看 IR，所以放在这里。
 
-类型约束一律写在 `traits(..)`。只一个方言用的规则放该方言的 `constraints.rs`。
+类型约束一律写在 `traits(..)`。只一个方言用的规则在 `traits/dialects/<方言>.rs` 与 `verifys/dialects/<方言>.rs`；名字同 ODS，
+两个方言重名时加方言名作前缀（`TensorExpandShape`）。

@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "arm.sme.outerproduct",
     format = "$lhs `,` $rhs oilist( `kind` `` $kind | `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs)",
-    traits(Pure, AllTypesMatch(lhs, rhs), AllTypesMatch(acc, result), AnyTypeOf<SVEVector>(lhs, rhs), AnyTypeOf<SVEPredicate>(lhs_mask, rhs_mask), AnyTypeOf<SMETile>(acc, result), OuterProductMasks(lhs, rhs, lhs_mask, rhs_mask), OuterProductTile(lhs, acc, result))
+    traits(Pure, AllTypesMatch(lhs, rhs), AllTypesMatch(acc, result), AnyTypeOf<SmeSveVector>(lhs, rhs), AnyTypeOf<SmeSvePredicate>(lhs_mask, rhs_mask), AnyTypeOf<SMETile>(acc, result), OuterProductMasks(lhs, rhs, lhs_mask, rhs_mask), OuterProductTile(lhs, acc, result))
 )]
 pub struct SmeOuterProductOp {
     pub lhs: ValueId,

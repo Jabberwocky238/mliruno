@@ -336,66 +336,26 @@ pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
     })
 }
 
-/// `HasParent(A, B, ..)`：父 op 是这几种 op 之一（参数是 op 类型，不是字段）；报错同上游
+/// `HasParent(A)` / `ParentOneOf(A, ..)`：调 `mlirformat::HasParent::check`
 fn has_parent(root: &TokenStream, ops: &[Ident]) -> TokenStream {
-    let name = |t: &Ident| quote!(::std::format!("{}.{}", <#t as #root::Op>::DIALECT, <#t as #root::Op>::NAME));
-    let msg = if let [one] = ops {
-        let n = name(one);
-        quote!(::std::format!("expects parent op '{}'", #n))
-    } else {
-        let names = ops.iter().map(name);
-        quote!(::std::format!("expects parent op to be one of '{}'", [#(#names),*].join(", ")))
-    };
-    quote! {
-        if !ssa.op(op).parent_op().is_some_and(|__p| #(ssa.op(__p).is::<#ops>())||*) {
-            return ::core::result::Result::Err(#root::VerifyMsg::from(#msg));
-        }
-    }
+    quote!(#root::HasParent::check(ssa, op, |__p| #(ssa.op(__p).is::<#ops>())||*, &[#((<#ops as #root::Op>::DIALECT, <#ops as #root::Op>::NAME)),*])?;)
 }
 
-/// 对每个 region（按字段次序编号）的检查：`SingleBlock` 至多一个块、块非空（`NoTerminator` 时可空），
-/// `NoRegionArguments` 入口块没有参数；报错同上游
+/// `SingleBlock` / `NoRegionArguments`：各 region 按字段次序交给 `mlirformat` 的同名类型查；`NoTerminator` 时块可空
 fn regions(s: &Schema, trait_: &str, no_terminator: bool) -> TokenStream {
     let root = &s.root;
-    let check = match trait_ {
-        "SingleBlock" => {
-            let empty = if no_terminator {
-                quote!()
-            } else {
-                quote! {
-                    if __blocks.first().is_some_and(|b| ssa.block(*b).first_op().is_none()) {
-                        return ::core::result::Result::Err(#root::VerifyMsg::from("expects a non-empty block"));
-                    }
-                }
-            };
-            quote! {
-                let __blocks = ssa.region(__r).blocks();
-                if __blocks.len() > 1 {
-                    return ::core::result::Result::Err(#root::VerifyMsg::from(::std::format!("expects region #{} to have 0 or 1 blocks", __k)));
-                }
-                #empty
-            }
-        }
-        _ => quote! {
-            if ssa.region(__r).blocks().first().is_some_and(|b| !ssa.block(*b).args().is_empty()) {
-                return ::core::result::Result::Err(#root::VerifyMsg::from(::std::format!("region #{} should have no arguments", __k)));
-            }
-        },
-    };
     let each = s.fields.iter().filter(|f| matches!(f.role, Role::Region)).map(|f| {
         let i = &f.ident;
         match f.arity {
-            Arity::Variadic => quote!(for __r in self.#i.iter().copied() { #check __k += 1; }),
-            Arity::Optional => quote!(if let ::core::option::Option::Some(__r) = self.#i { #check __k += 1; }),
-            Arity::One => quote!({ let __r = self.#i; #check __k += 1; }),
+            Arity::Variadic => quote!(self.#i.iter().copied()),
+            Arity::Optional => quote!(self.#i.into_iter()),
+            Arity::One => quote!(::core::iter::once(self.#i)),
         }
     });
-    quote! {
-        {
-            let mut __k = 0usize;
-            #(#each)*
-            let _ = __k;
-        }
+    let all = quote!(::core::iter::empty::<#root::RegionId>()#(.chain(#each))*);
+    match trait_ {
+        "SingleBlock" => quote!(#root::SingleBlock::check(ssa, #all, #no_terminator)?;),
+        _ => quote!(#root::NoRegionArguments::check(ssa, #all)?;),
     }
 }
 

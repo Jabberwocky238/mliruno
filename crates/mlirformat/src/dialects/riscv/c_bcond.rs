@@ -7,8 +7,9 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
-use super::jump::{Fields, Form, Kind, ZeroCond};
+use super::jump::{Fields, Form, Kind};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::ZeroCond;
 
 /// 压缩的条件跳转
 #[mlir::op(

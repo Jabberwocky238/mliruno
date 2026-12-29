@@ -6,10 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment};
 
-use super::common::{Checked, Encodable};
 use super::fpimm::{Fields, Form};
 use super::reg::Fpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::{Checked, Encodable};
 
 /// FMOV：浮点立即数装入
 #[mlir::op(

@@ -4,6 +4,7 @@ use mlircontext::{Attr, AttrData, Interners};
 
 use super::common::{parse_common, print_common, str_len, take, with_props};
 use crate::Body;
+use crate::traits::LlvmTy;
 
 /// `llvm.mlir.global linkage? visibility? thread_local? unnamed_addr? constant? @x(value?) (comdat(@c))? attr-dict (: type region?)?`
 ///
@@ -173,6 +174,6 @@ impl crate::Symbol for GlobalOp {
 
     #[inline]
     fn linkage(&self, itn: &mlircontext::Interners) -> crate::Linkage {
-        super::common::dialect_word(itn, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+        LlvmTy::dialect_word(itn, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
     }
 }

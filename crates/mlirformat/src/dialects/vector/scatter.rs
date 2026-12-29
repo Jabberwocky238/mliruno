@@ -5,7 +5,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "vector.scatter",
     format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($valueToStore) (`->` type($result)^)?",
-    traits(Writes(base), Index(offsets), VectorOfNonZeroRankOf<(AnyInteger, Index)>(indices), VectorOfNonZeroRankOf<I1>(mask), AnyVectorOfNonZeroRank(value_to_store), AnyRankedTensor(result), Scatter(base, offsets, indices, mask, value_to_store, alignment))
+    traits(Writes(base), Index(offsets), VectorOfNonZeroRankOf<(AnyInteger, Index)>(indices), VectorOfNonZeroRankOf<I1>(mask), AnyVectorOfNonZeroRank(value_to_store), AnyRankedTensor(result), VectorScatter(base, offsets, indices, mask, value_to_store, alignment))
 )]
 pub struct ScatterOp {
     pub base: ValueId,

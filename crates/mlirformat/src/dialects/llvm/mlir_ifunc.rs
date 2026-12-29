@@ -2,8 +2,9 @@ use super::*;
 
 use mlircontext::{Attr, AttrData};
 
-use super::common::{dialect_attr, dialect_word};
+use super::common::dialect_attr;
 use crate::{Body, Cases};
+use crate::traits::LlvmTy;
 
 /// `llvm.mlir.ifunc linkage visibility? unnamed_addr? @name : ifunc-type, resolver-type @resolver attr-dict`。
 /// 手写：上游格式里有 `custom<LLVMLinkage>`。
@@ -78,7 +79,7 @@ impl<'a> IRParse<'a> for IFuncOp {
 impl IRPrint for IFuncOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
-        out.push_str(dialect_word(ssa.cfg().interners(), self.linkage, "llvm.linkage").unwrap_or("external"));
+        out.push_str(LlvmTy::dialect_word(ssa.cfg().interners(), self.linkage, "llvm.linkage").unwrap_or("external"));
         out.push(' ');
         for w in [self.visibility_.unwrap_or(Visibility::Default).word(), self.unnamed_addr.unwrap_or(UnnamedAddr::None).word()] {
             if !w.is_empty() {
@@ -108,6 +109,6 @@ impl crate::Symbol for IFuncOp {
 
     #[inline]
     fn linkage(&self, itn: &mlircontext::Interners) -> crate::Linkage {
-        super::common::dialect_word(itn, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+        LlvmTy::dialect_word(itn, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
     }
 }

@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "arm.sme.insert_tile_slice",
     format = "$vector `,` $tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($vector) `into` type($result)",
-    traits(Pure, AllTypesMatch(tile, result), AnyTypeOf<SVEVector>(vector), AnyTypeOf<SMETile>(tile, result), Index(tile_slice_index), InsertSlice(tile, vector))
+    traits(Pure, AllTypesMatch(tile, result), AnyTypeOf<SmeSveVector>(vector), AnyTypeOf<SMETile>(tile, result), Index(tile_slice_index), SmeInsertSlice(tile, vector))
 )]
 pub struct SmeInsertTileSliceOp {
     pub vector: ValueId,

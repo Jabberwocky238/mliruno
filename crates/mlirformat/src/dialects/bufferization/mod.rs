@@ -6,8 +6,7 @@ use mlircontext::{Ty, ValueId};
 
 use crate::mlir;
 #[allow(unused_imports)]
-use constraints::MaterializeInDestination;
-
+use crate::traits::MaterializeInDestination;
 #[mlir::dialect("bufferization")]
 pub struct BufferizationDialect;
 
@@ -27,7 +26,6 @@ impl BufferizationDialect {
     }
 }
 
-mod constraints;
 mod alloc_tensor;
 mod clone;
 mod dealloc;

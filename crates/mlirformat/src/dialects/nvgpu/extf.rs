@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "nvgpu.extf",
     format = "$in attr-dict `:` type($in) `to` type($out)",
-    traits(Pure, Extf(in_, rnd, relu, out), AnyTypeOf<NVGPU_FloatLike>(in_), AnyTypeOf<NVGPU_FloatLike>(out))
+    traits(Pure, NvgpuExtf(in_, rnd, relu, out), AnyTypeOf<NVGPU_FloatLike>(in_), AnyTypeOf<NVGPU_FloatLike>(out))
 )]
 pub struct ExtfOp {
     #[name = "in"]

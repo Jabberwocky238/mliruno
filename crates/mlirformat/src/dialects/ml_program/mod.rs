@@ -9,12 +9,11 @@ use crate::ir::Args;
 #[allow(unused_imports)]
 use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
-mod constraints;
 #[cfg(test)]
 mod test_verify;
 #[allow(unused_imports)]
-use constraints::{ImmutableHasValue, MLProgram_TokenType, OutputMatchesSubgraph, ReturnMatchesFunc};
-
+use crate::traits::{ImmutableHasValue, MLProgram_TokenType};
+use crate::verifys::{MlProgramReturnMatchesFunc, OutputMatchesSubgraph};
 #[mlir::dialect("ml_program")]
 pub struct MlProgramDialect;
 

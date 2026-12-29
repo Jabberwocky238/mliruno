@@ -7,8 +7,7 @@ use mlircontext::{Attr, Interners, Ty, TypeData, ValueId};
 #[allow(unused_imports)]
 use crate::mlir;
 #[allow(unused_imports)]
-use constraints::{SveF16BF16x8, SveI16x8, SveI8x16, Tile2xI64, Tile4xF32, Tile4xI32, ExtractSlice, InsertSlice, LoadSliceMask, OuterProductMasks, OuterProductTile, SMETile, SVEPredicate, SVEVector, StoreSliceMask, TileLoad, TileStore, Widening2Way, Widening4Way};
-
+use crate::traits::{LoadSliceMask, OuterProductMasks, OuterProductTile, SMETile, SmeExtractSlice, SmeInsertSlice, SmeSvePredicate, SmeSveVector, StoreSliceMask, SveF16BF16x8, SveI16x8, SveI8x16, Tile2xI64, Tile4xF32, Tile4xI32, TileLoad, TileStore, Widening2Way, Widening4Way};
 use alloc::boxed::Box;
 
 use mlircontext::{Dim, ShapedKind};
@@ -23,7 +22,6 @@ fn square_tile(itn: &Interners, lhs: Ty) -> Ty {
     itn.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Scalable(n), Dim::Scalable(n)])), elem: s.elem, extras: Box::default() })
 }
 
-mod constraints;
 mod copy_tile;
 mod extract_tile_slice;
 mod get_tile;

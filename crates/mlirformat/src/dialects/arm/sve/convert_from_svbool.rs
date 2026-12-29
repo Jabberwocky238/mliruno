@@ -7,7 +7,7 @@ use super::*;
     traits(Pure, AnyTypeOf<SVBoolMask>(source), AnyTypeOf<SVEPredicateMask>(result), FromSvbool(source, result))
 )]
 pub struct SveConvertFromSvboolOp {
-    #[dtype(map(result, svbool))]
+    #[dtype(map(result, ToSvbool::svbool))]
     pub source: ValueId,
     pub result: Ty,
 }

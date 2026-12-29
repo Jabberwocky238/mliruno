@@ -132,16 +132,13 @@ pub enum WinogradConv2DFmr {
 
 mod builder;
 mod named;
-mod constraints;
-mod structured;
 #[cfg(test)]
 mod test_structured;
 #[cfg(test)]
 mod test_verify;
 #[allow(unused_imports)]
-use constraints::{LinalgIndex, LinalgYield, Softmax, UnPack, WinogradFilter, WinogradInput, WinogradOutput};
-use structured::{BatchMatmulMaps, BatchReduceMatmulMaps, ElementwiseMaps, MatmulMaps, MemoMaps, StructuredMaps, StructuredOp};
-
+use crate::traits::{BatchMatmulMaps, BatchReduceMatmulMaps, ElementwiseMaps, MatmulMaps, Softmax, StructuredMaps, UnPack, WinogradFilter, WinogradInput, WinogradOutput};
+use crate::verifys::{LinalgIndex, LinalgYield, MemoMaps, StructuredOp};
 mod contract;
 mod conv_1d;
 mod conv_1d_ncw_fcw;

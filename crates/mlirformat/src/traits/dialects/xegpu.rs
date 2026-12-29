@@ -1,0 +1,826 @@
+//! xegpu 方言的静态约束，写在 op 的 `traits(..)` 里（SPEC 6.4）；上游 `XeGPUOps.cpp`。报错同上游。
+//!
+//! layout 的"能否分发"（`DistributeLayoutAttr::isDistributable`）照上游三段（子组、指令数据、通道）算；layout 缺字段、或是 `#xegpu.slice`
+//! 时按可分发处理（宁可漏报，不误报）。
+
+#![allow(non_camel_case_types)]
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Attr, AttrData, Interners, ShapedKind, Ty, TypeData};
+
+use crate::{Body, Const, Constraint, Printer, VerifyMsg};
+use crate::dialects::xegpu::{DistributeLayout, LayoutAttr, MemDesc, TensorDesc};
+use crate::shaped::Shaped;
+
+/// `!xegpu.tensor_desc<形状x元素, 属性..>` 的信息
+struct TDesc {
+    shape: Vec<i64>,
+    elem: Ty,
+    array_length: i64,
+    memory_space: i64,
+    has_layout: bool,
+}
+
+fn tdesc(itn: &Interners, ty: Ty) -> Option<TDesc> {
+    // 有动态维的不查（同原先按 vector 形状读的口径）
+    let t = TensorDesc::of(ty, itn).filter(|t| !t.shape.contains(&Shaped::DYNAMIC))?;
+    let has_layout = matches!(t.layout, Some(DistributeLayout::Plain(_)));
+    Some(TDesc { shape: t.shape, elem: t.elem, array_length: t.array_length, memory_space: if t.slm { 3 } else { 0 }, has_layout })
+}
+
+/// 上游 `getShapeOf`：shaped 取形状，标量为 `[1]`
+fn shape_of(itn: &Interners, ty: Ty) -> Vec<i64> {
+    match Shaped::dims_of(ty, itn) {
+        Some(d) if Shaped::of(ty, itn).is_some() => d,
+        _ => alloc::vec![1],
+    }
+}
+
+fn is_vector(itn: &Interners, ty: Ty) -> bool {
+    Shaped::of(ty, itn).is_some_and(|s| s.kind == ShapedKind::Vector)
+}
+
+/// 上游 `makeString`
+fn make_string(v: &[i64]) -> String {
+    format!("[{}]", v.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
+}
+
+/// 上游 `computeDistributedShape`：`layout` 与 `sub`（sg_data / lane_data）
+fn distribute(shape: &[i64], layout: &[i64], sub: &[i64]) -> Option<Vec<i64>> {
+    if sub.is_empty() || layout.len() != shape.len() || sub.len() != shape.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(shape.len());
+    for (i, &dim) in shape.iter().enumerate() {
+        let unit = layout[i] * sub[i];
+        if unit != 0 && dim % unit == 0 {
+            let d = dim / layout[i];
+            if d % sub[i] != 0 {
+                return None;
+            }
+            out.push(d);
+        } else {
+            if dim != sub[i] {
+                return None;
+            }
+            out.push(dim);
+        }
+    }
+    Some(out)
+}
+
+/// 上游 `DistributeLayoutAttr::isDistributable`；拿不准时为真
+fn distributable(itn: &Interners, layout: Attr, shape: &[i64]) -> bool {
+    match DistributeLayout::of(layout, itn) {
+        Some(DistributeLayout::Plain(l)) => distributable_layout(&l, shape),
+        _ => true,
+    }
+}
+
+fn distributable_layout(l: &LayoutAttr, shape: &[i64]) -> bool {
+    let mut cur = shape.to_vec();
+    let (sg_layout, sg_data) = (&l.sg_layout, &l.sg_data);
+    let inst = &l.inst_data;
+    let (lane_layout, lane_data) = (&l.lane_layout, &l.lane_data);
+    if let Some(sl) = sg_layout {
+        let Some(sd) = sg_data else { return true };
+        let Some(next) = distribute(&cur, sl, sd) else { return false };
+        cur = next;
+        if inst.is_none() && lane_layout.is_none() {
+            return true;
+        }
+    }
+    if let Some(id) = inst {
+        if id.len() != cur.len() {
+            return true;
+        }
+        if cur.iter().zip(id).any(|(&d, &k)| k == 0 || d % k != 0) {
+            return false;
+        }
+        cur = id.clone();
+        if lane_layout.is_none() {
+            return true;
+        }
+    }
+    match (lane_layout, lane_data) {
+        (Some(ll), Some(ld)) => distribute(&cur, ll, ld).is_some(),
+        _ => true,
+    }
+}
+
+/// 缓存提示：读的（`isReadHintOrNone`）/ 写的（`isWriteHintOrNone`）
+fn hint_ok(itn: &Interners, a: Option<Attr>, read: bool) -> bool {
+    let Some(a) = a else { return true };
+    let inner = Body::text(itn, a).and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>'));
+    let kind = inner.and_then(|b| b.split_whitespace().last()).unwrap_or("");
+    if read { matches!(kind, "cached" | "uncached" | "streaming" | "read_invalidate") } else { matches!(kind, "cached" | "uncached" | "write_back" | "write_through") }
+}
+
+fn hints(itn: &Interners, l1: Option<Attr>, l2: Option<Attr>, l3: Option<Attr>, read: bool) -> Result<(), crate::VerifyMsg> {
+    for (n, h) in [("l1_hint", l1), ("l2_hint", l2), ("l3_hint", l3)] {
+        if !hint_ok(itn, h, read) {
+            return Err(format!("invalid {n}: {}", h.map(|a| Printer::attr_text(itn, a)).unwrap_or_default()).into());
+        }
+    }
+    Ok(())
+}
+
+/// 偏移个数（动态值 + 静态数组）
+fn offsets_len(itn: &Interners, offsets: &[Ty], consts: Attr) -> usize {
+    let s = Const::ints_of(itn, consts).unwrap_or_default();
+    if s.is_empty() { offsets.len() } else { s.len() }
+}
+
+/// `xegpu.create_nd_tdesc`：`CreateNdDescOp::verify`
+pub struct CreateNdDesc;
+
+impl Constraint<(Ty, &[Ty], &[Ty], &Option<Attr>, &Option<Attr>, Ty)> for CreateNdDesc {
+    fn check(itn: &Interners, (source, shape, strides, &cshape, &cstrides, td): (Ty, &[Ty], &[Ty], &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+        let Some(t) = tdesc(itn, td) else { return Ok(()) };
+        let src = source;
+        let memref = Shaped::of(src, itn).is_some_and(|s| s.kind == ShapedKind::MemRef);
+        let n = |vs: &[Ty], c: Option<Attr>| c.and_then(|a| Const::ints_of(itn, a)).map_or(vs.len(), |v| v.len().max(vs.len()));
+        // 没给大小 / 步长时取 memref 的
+        let (sizes, strs) = if memref && n(shape, cshape) == 0 {
+            let r = Shaped::dims_of(src, itn).unwrap_or_default().len();
+            (r, r)
+        } else {
+            (n(shape, cshape), n(strides, cstrides))
+        };
+        let src_space = match Shaped::of(src, itn) {
+            Some(s) if s.kind == ShapedKind::MemRef => Shaped::memref(src, itn).and_then(|m| itn.attr_data(m.memory_space(itn)?).as_i64()).unwrap_or(0),
+            _ => 0,
+        };
+        if src_space != t.memory_space {
+            return Err(format!("Memory space mismatch. Source: {src_space}, TensorDesc: {}", t.memory_space).into());
+        }
+        if Shaped::int_width_of(src, itn).is_some() && (sizes == 0 || strs == 0) {
+            return Err(String::from("expecting strides and shape to be present for integer source.").into());
+        }
+        if sizes != strs {
+            return Err(String::from("Expecting the rank of shape, strides, and source (if source is a memref) should match with each other.").into());
+        }
+        if t.shape.len() > sizes {
+            return Err(String::from("Expecting the TensorDesc rank is not greater than the ranks of shape, strides or the memref source.").into());
+        }
+        if memref && Shaped::elem_of(src, itn) != t.elem {
+            return Err(String::from("TensorDesc should have the same element type with the source if it is a memref.\n").into());
+        }
+        Ok(())
+    }
+}
+
+/// `xegpu.prefetch_nd`：`PrefetchNdOp::verify`
+pub struct PrefetchNd;
+
+impl Constraint<(Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for PrefetchNd {
+    fn check(itn: &Interners, (td, offsets, &consts, &l1, &l2, &l3, &layout): (Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        let Some(t) = tdesc(itn, td) else { return Ok(()) };
+        hints(itn, l1, l2, l3, true)?;
+        if offsets_len(itn, offsets, consts) != t.shape.len() {
+            return Err(String::from("Mismatched ranks between offsets and tensor descriptor").into());
+        }
+        if let Some(l) = layout
+            && !distributable(itn, l, &t.shape)
+        {
+            return Err(String::from("TensorDesc shape is not distributable with the layout").into());
+        }
+        Ok(())
+    }
+}
+
+/// `xegpu.load_nd`：`LoadNdOp::verify`
+pub struct LoadNd;
+
+impl Constraint<(Ty, &[Ty], &Attr, &bool, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)> for LoadNd {
+    fn check(itn: &Interners, (td, offsets, &consts, packed, &transpose, &l1, &l2, &l3, &layout, value): (Ty, &[Ty], &Attr, &bool, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+        let ty = td;
+        let Some(t) = tdesc(itn, ty) else { return Ok(()) };
+        if !is_vector(itn, value) {
+            return Err(String::from("Invalid result, it should be a VectorType.\n").into());
+        }
+        hints(itn, l1, l2, l3, true)?;
+        let tdesc_elems = t.shape.iter().product::<i64>() * t.array_length;
+        let value_shape = shape_of(itn, value);
+        let value_elems = value_shape.iter().product::<i64>();
+        if value_elems < tdesc_elems && value_shape.len() == 1 {
+            if t.has_layout {
+                return Err(String::from("TensorDesc doesn't need LayoutAttr for SIMT code").into());
+            }
+            if value_elems == 0 || tdesc_elems % value_elems != 0 {
+                return Err(format!("Result shape {} is not a valid distribution for tensor descriptor {ty}", make_string(&value_shape), ty = Printer::type_text(itn, ty)).into());
+            }
+            return Ok(());
+        }
+        let mut ts = t.shape.clone();
+        if let Some(tr) = transpose.and_then(|a| Const::ints_of(itn, a))
+            && tr.iter().all(|&s| (s as usize) < ts.len())
+        {
+            ts = tr.iter().map(|&s| t.shape[s as usize]).collect();
+        }
+        if *packed && t.shape.len() == 2 {
+            let vnni = value_shape.last().copied().unwrap_or(1);
+            if vnni != 0 {
+                ts[0] /= vnni;
+            }
+            ts.push(vnni);
+        }
+        let mut stacked = ts.clone();
+        let mut three = ts.clone();
+        if t.array_length > 1 && !ts.is_empty() {
+            stacked[0] *= t.array_length;
+            three.insert(0, t.array_length);
+        }
+        if value_shape != stacked && value_shape != three {
+            return Err(format!("Result shape {} is not consistent with tensor descriptor {ty}", make_string(&value_shape), ty = Printer::type_text(itn, ty)).into());
+        }
+        if offsets_len(itn, offsets, consts) != t.shape.len() {
+            return Err(String::from("Mismatched ranks between offsets and tensor descriptor").into());
+        }
+        if let Some(l) = layout
+            && !distributable(itn, l, &t.shape)
+        {
+            return Err(String::from("TensorDesc shape is not distributable with the layout").into());
+        }
+        Ok(())
+    }
+}
+
+/// `xegpu.store_nd`：`StoreNdOp::verify`
+pub struct StoreNd;
+
+impl Constraint<(Ty, Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for StoreNd {
+    fn check(itn: &Interners, (value, td, offsets, &consts, &l1, &l2, &l3, &layout): (Ty, Ty, &[Ty], &Attr, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        let ty = td;
+        let Some(t) = tdesc(itn, ty) else { return Ok(()) };
+        let val = value;
+        if !is_vector(itn, val) {
+            return Err(String::from("Expecting a VectorType result.\n").into());
+        }
+        hints(itn, l1, l2, l3, false)?;
+        if t.array_length > 1 {
+            return Err(String::from("array length is not supported by store_nd.\n").into());
+        }
+        let tdesc_elems = t.shape.iter().product::<i64>();
+        let vs = shape_of(itn, val);
+        let value_elems = vs.iter().product::<i64>();
+        if vs.len() == 1 && value_elems < tdesc_elems {
+            if t.has_layout {
+                return Err(String::from("TensorDesc doesn't need LayoutAttr for SIMT code").into());
+            }
+            if value_elems == 0 || tdesc_elems % value_elems != 0 {
+                return Err(format!("Value shape {} is not a valid distribution for tensor descriptor {ty}", make_string(&vs), ty = Printer::type_text(itn, ty)).into());
+            }
+            return Ok(());
+        }
+        if t.shape != vs {
+            return Err(format!("Value shape {} is not consistent with tensor descriptor {ty}", make_string(&vs), ty = Printer::type_text(itn, ty)).into());
+        }
+        if offsets_len(itn, offsets, consts) != t.shape.len() {
+            return Err(String::from("Mismatched ranks between offsets and tensor descriptor").into());
+        }
+        if let Some(l) = layout
+            && !distributable(itn, l, &t.shape)
+        {
+            return Err(String::from("TensorDesc shape is not distributable with the layout").into());
+        }
+        Ok(())
+    }
+}
+
+/// `xegpu.prefetch`：`PrefetchOp::verify`
+pub struct XegpuPrefetch;
+
+impl Constraint<(Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for XegpuPrefetch {
+    fn check(itn: &Interners, (source, offsets, &l1, &l2, &l3, &align, &layout): (Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        hints(itn, l1, l2, l3, true)?;
+        let int = Shaped::int_width_of(source, itn).is_some();
+        if int && align.is_none() {
+            return Err(String::from("offset_align_byte is required with integer source.").into());
+        }
+        if align.is_some() && !int {
+            return Err(String::from("offset_align_byte only allowed with integer source.").into());
+        }
+        let ot = offsets;
+        if let Some(l) = layout
+            && is_vector(itn, ot)
+            && !distributable(itn, l, &shape_of(itn, ot))
+        {
+            return Err(String::from("offset shape is not distributable with the layout").into());
+        }
+        Ok(())
+    }
+}
+
+/// 上游 `isValidContiguity`
+fn contiguity(itn: &Interners, c: Option<Attr>, offsets: Ty) -> Result<(), crate::VerifyMsg> {
+    let Some(size) = c.and_then(|a| itn.attr_data(a).as_i64()) else { return Ok(()) };
+    if !is_vector(itn, offsets) {
+        return Err(VerifyMsg::plain(String::from("contiguity requires vector offsets (one per lane).")));
+    }
+    let inner = shape_of(itn, offsets).last().copied().unwrap_or(1);
+    if size < 2 {
+        return Err(VerifyMsg::plain(format!("contiguity = {size} (must be >= 2)")));
+    }
+    if inner % size != 0 {
+        return Err(VerifyMsg::plain(format!("contiguity = {size} (must divide the innermost offsets dim {inner})")));
+    }
+    Ok(())
+}
+
+/// 上游 `isValidGatherScatterBufferParams`
+fn gather_scatter(itn: &Interners, offsets: Ty, mask: Ty, value: Ty, chunk: i64) -> Result<(), crate::VerifyMsg> {
+    let (mv, ov) = (is_vector(itn, mask), is_vector(itn, offsets));
+    if !is_vector(itn, value) {
+        if chunk > 1 {
+            return Err(VerifyMsg::plain(String::from("Expecting chunk size == 1 for scalar result")));
+        }
+        if mv || ov {
+            return Err(VerifyMsg::plain(String::from("Expecting scalar mask and offsets.")));
+        }
+        return Ok(());
+    }
+    let value_shape = shape_of(itn, value);
+    let value_size = value_shape.iter().product::<i64>();
+    if !mv && !ov {
+        if value_size != chunk {
+            return Err(VerifyMsg::plain(format!("value elements must match chunk size {chunk}")));
+        }
+        return Ok(());
+    }
+    if !mv {
+        return Err(VerifyMsg::plain(String::from("Expecting a vector type mask.")));
+    }
+    let mask_shape = shape_of(itn, mask);
+    let mask_size = mask_shape.iter().product::<i64>();
+    if chunk > 1 {
+        if value_shape.len() == 1 && value_size != chunk {
+            return Err(VerifyMsg::plain(format!("value elements must match chunk size {chunk}")));
+        }
+    } else if value_size != mask_size {
+        return Err(VerifyMsg::plain(String::from("Mask should match value except the chunk size dim.")));
+    }
+    if mask_size == 1 {
+        return Ok(());
+    }
+    let mut expect = value_shape;
+    if chunk > 1 {
+        expect.pop();
+    }
+    if expect != mask_shape {
+        return Err(VerifyMsg::plain(String::from("Mask should match value except the chunk size dim.")));
+    }
+    Ok(())
+}
+
+/// `xegpu.load` / `xegpu.store`：`LoadGatherOp::verify` / `StoreScatterOp::verify` 共用
+fn gather(itn: &Interners, mem: Ty, offsets: Ty, mask: Ty, value: Ty, chunk: Option<Attr>, hs: (Option<Attr>, Option<Attr>, Option<Attr>), read: bool, layout: Option<Attr>, cont: Option<Attr>) -> Result<(), crate::VerifyMsg> {
+    hints(itn, hs.0, hs.1, hs.2, read)?;
+    let chunk = chunk.and_then(|a| itn.attr_data(a).as_i64()).unwrap_or(1);
+    let m = mem;
+    if Shaped::of(m, itn).is_some_and(|s| s.kind == ShapedKind::MemRef) && Shaped::elem_of(value, itn) != Shaped::elem_of(m, itn) {
+        return Err(VerifyMsg::plain(String::from("Value should have the same element type as MemRef.")));
+    }
+    if let Some(l) = layout
+        && !distributable(itn, l, &shape_of(itn, value))
+    {
+        return Err(String::from("Value shape is not distributable with the layout").into());
+    }
+    let ot = offsets;
+    contiguity(itn, cont, ot)?;
+    gather_scatter(itn, ot, mask, value, chunk)
+}
+
+/// `xegpu.load`：`LoadGatherOp::verify`
+pub struct LoadGather;
+
+impl Constraint<(Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)> for LoadGather {
+    fn check(itn: &Interners, (source, offsets, mask, &chunk, &l1, &l2, &l3, &layout, &cont, value): (Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+        gather(itn, source, offsets, mask, value, chunk, (l1, l2, l3), true, layout, cont)
+    }
+}
+
+/// `xegpu.store`：`StoreScatterOp::verify`
+pub struct StoreScatter;
+
+impl Constraint<(Ty, Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for StoreScatter {
+    fn check(itn: &Interners, (value, dest, offsets, mask, &chunk, &l1, &l2, &l3, &layout, &cont): (Ty, Ty, Ty, Ty, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        let v = value;
+        gather(itn, dest, offsets, mask, v, chunk, (l1, l2, l3), false, layout, cont)
+    }
+}
+
+/// 上游 `verifyLayoutDistributable`
+fn layout_dist(itn: &Interners, layout: Option<Attr>, shape: &[i64], name: &str) -> Result<(), crate::VerifyMsg> {
+    match layout {
+        Some(l) if !distributable(itn, l, shape) => Err(format!("{name} shape is not distributable with the layout").into()),
+        _ => Ok(()),
+    }
+}
+
+/// 上游 `verifyDpasDimensions`
+fn dpas_dims(a: &[i64], b: &[i64], r: &[i64]) -> Result<(), crate::VerifyMsg> {
+    let (ar, br, rr) = (a.len(), b.len(), r.len());
+    if ar == 1 && br == 1 && rr == 1 {
+        return Ok(());
+    }
+    if ar < 2 {
+        return Err(String::from("A operand must be at least a 2D vector.").into());
+    }
+    if br < 2 {
+        return Err(String::from("B operand must be at least a 2D vector.").into());
+    }
+    if rr < 2 {
+        return Err(String::from("Result must be at least a 2D vector.").into());
+    }
+    if br == ar + 1 {
+        return Ok(());
+    }
+    if ar != br || ar != rr {
+        return Err(String::from("Rank mismatch among A, B, and result.").into());
+    }
+    let batch = ar - 2;
+    for i in 0..batch {
+        if a[i] != r[i] {
+            return Err(format!("Batch dimension mismatch at dim {i}: A has {} but result has {}.", a[i], r[i]).into());
+        }
+        if a[i] != b[i] {
+            return Err(format!("Batch dimension mismatch at dim {i}: A has {} but B has {}.", a[i], b[i]).into());
+        }
+    }
+    let (am, ak, bk, bn, rm, rn) = (a[batch], a[batch + 1], b[batch], b[batch + 1], r[batch], r[batch + 1]);
+    if bk != ak {
+        return Err(format!("K-dimension mismatch: A has K={ak} but B has K={bk}.").into());
+    }
+    if am != rm {
+        return Err(format!("M-dimension mismatch: A has M={am} but result has M={rm}.").into());
+    }
+    if bn != rn {
+        return Err(format!("N-dimension mismatch: B has N={bn} but result has N={rn}.").into());
+    }
+    Ok(())
+}
+
+/// `xegpu.dpas`：`DpasOp::verify`
+pub struct Dpas;
+
+impl Constraint<(Ty, Ty, Option<Ty>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)> for Dpas {
+    fn check(itn: &Interners, (lhs, rhs, acc, &la, &lb, &lcd, result): (Ty, Ty, Option<Ty>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+        let (a, b, r) = (shape_of(itn, lhs), shape_of(itn, rhs), shape_of(itn, result));
+        layout_dist(itn, lcd, &r, "Result")?;
+        layout_dist(itn, la, &a, "A")?;
+        layout_dist(itn, lb, &b, "B")?;
+        if let Some(c) = acc
+            && c != result
+        {
+            return Err(String::from("Accumulator type must match result type.").into());
+        }
+        dpas_dims(&a, &b, &r)
+    }
+}
+
+/// `xegpu.convert_layout`：`ConvertLayoutOp::verify`
+pub struct ConvertLayout;
+
+impl Constraint<(Ty, &Attr, &Attr)> for ConvertLayout {
+    fn check(itn: &Interners, (source, &input, &target): (Ty, &Attr, &Attr)) -> Result<(), crate::VerifyMsg> {
+        let wg = |a: Attr| DistributeLayout::of(a, itn).is_some_and(|d| d.root().sg_layout.is_some());
+        let sg = |a: Attr| !wg(a);
+        if (!wg(input) || !wg(target)) && (!sg(input) || !sg(target)) {
+            return Err(String::from("expected input layout and target layout be WgLayout or SgLayout at the same time.").into());
+        }
+        let ty = source;
+        if is_vector(itn, ty) {
+            let s = shape_of(itn, ty);
+            if !distributable(itn, input, &s) {
+                return Err(String::from("invalid input layout, data cannot be evenly distributed.").into());
+            }
+            if !distributable(itn, target, &s) {
+                return Err(String::from("invalid target layout, data cannot be evenly distributed.").into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `!xegpu.mem_desc<形状x元素, #xegpu.mem_layout<..>>` 的形状、块形状、步长
+fn mem_desc(itn: &Interners, ty: Ty) -> Option<(Vec<i64>, Vec<i64>, Vec<i64>)> {
+    let d = static_mem_desc(itn, ty)?;
+    let block = d.layout_ints(itn, "block").unwrap_or_default();
+    let stride = d.layout_ints(itn, "stride").unwrap_or_default();
+    Some((d.shape, block, stride))
+}
+
+/// 读得出、没有动态维的 `!xegpu.mem_desc`（同原先按 vector 形状读的口径）
+fn static_mem_desc(itn: &Interners, ty: Ty) -> Option<MemDesc> {
+    MemDesc::of(ty, itn).filter(|d| !d.shape.contains(&Shaped::DYNAMIC))
+}
+
+/// 上游 `IsValidMatrixOpParams`（`load_matrix` / `store_matrix` 共用）
+fn matrix(itn: &Interners, data: Ty, md: Ty, block_io: bool, layout: Option<Attr>) -> Result<(), crate::VerifyMsg> {
+    if !is_vector(itn, data) {
+        if block_io {
+            return Err(VerifyMsg::plain(String::from("subgroup_block_io are only allowed when result is a VectorType.")));
+        }
+        return Ok(());
+    }
+    let Some((mshape, block, strides)) = mem_desc(itn, md) else { return Ok(()) };
+    let ds = shape_of(itn, data);
+    if block_io && let Some(l) = layout {
+        // 切片布局看根布局的各项（同原先在整段文字里找）
+        let root = DistributeLayout::of(l, itn).map(|d| d.root().clone()).unwrap_or_default();
+        if let (Some(ld), Some(ll)) = (root.lane_data, root.lane_layout)
+            && !ld.is_empty()
+        {
+            if !ld[..ld.len() - 1].iter().all(|&x| x == 1) {
+                return Err(VerifyMsg::plain(String::from("With subgroup_block_io, accessed data must be contiguous and coalesced.")));
+            }
+            for i in 0..ld.len() {
+                if ll.get(i) != block.get(i) {
+                    return Err(VerifyMsg::plain(String::from("With subgroup_block_io, the block shape must match the lane layout.")));
+                }
+                if ll.get(i).is_some_and(|&x| x != 1) && strides.get(i).is_some_and(|&s| s != 1) {
+                    return Err(VerifyMsg::plain(String::from("With subgroup_block_io, the distributed dimensions must be contiguous.")));
+                }
+            }
+        }
+    }
+    if let Some(l) = layout
+        && !distributable(itn, l, &ds)
+    {
+        return Err(VerifyMsg::plain("Value shape is not distributable with the layout"));
+    }
+    if ds.len() == mshape.len() && ds.iter().zip(&mshape).any(|(d, m)| d > m) {
+        return Err(VerifyMsg::plain(String::from("data shape must not exceed mem_desc shape.")));
+    }
+    if block_io && block.is_empty() {
+        return Err(VerifyMsg::plain(String::from("mem_desc must have block attribute when subgroup_block_io is set.")));
+    }
+    Ok(())
+}
+
+/// `xegpu.load_matrix`：`LoadMatrixOp::verify`
+pub struct LoadMatrix;
+
+impl Constraint<(Ty, &bool, &Option<Attr>, Ty)> for LoadMatrix {
+    fn check(itn: &Interners, (md, block_io, &layout, res): (Ty, &bool, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+        matrix(itn, res, md, *block_io, layout)
+    }
+}
+
+/// `xegpu.store_matrix`：`StoreMatrixOp::verify`
+pub struct StoreMatrix;
+
+impl Constraint<(Ty, Ty, &bool, &Option<Attr>)> for StoreMatrix {
+    fn check(itn: &Interners, (data, md, block_io, &layout): (Ty, Ty, &bool, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        matrix(itn, data, md, *block_io, layout)
+    }
+}
+
+/// `xegpu.truncf`：`TruncfOp::verify`
+pub struct XegpuTruncf;
+
+impl Constraint<(Ty, Ty)> for XegpuTruncf {
+    fn check(itn: &Interners, (source, result): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        let w = |t: Ty| Shaped::bit_width_of(t, itn).unwrap_or(0);
+        if w(source) <= w(result) {
+            return Err(String::from("input type must be wider than result type.").into());
+        }
+        Ok(())
+    }
+}
+
+/// `xegpu.dpas_mx`：`DpasMxOp::verify`
+pub struct DpasMx;
+
+impl Constraint<(Ty, Ty, Option<Ty>, Option<Ty>, Option<Ty>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)> for DpasMx {
+    fn check(itn: &Interners, (a, b, acc, sa, sb, &la, &lb, &lcd, &las, &lbs, result): (Ty, Ty, Option<Ty>, Option<Ty>, Option<Ty>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>, Ty)) -> Result<(), crate::VerifyMsg> {
+        let (ash, bsh, r) = (shape_of(itn, a), shape_of(itn, b), shape_of(itn, result));
+        layout_dist(itn, lcd, &r, "Result")?;
+        layout_dist(itn, la, &ash, "A")?;
+        layout_dist(itn, lb, &bsh, "B")?;
+        if let Some(c) = acc
+            && c != result
+        {
+            return Err(String::from("Accumulator type must match result type.").into());
+        }
+        dpas_dims(&ash, &bsh, &r)?;
+        let batch = ash.len().saturating_sub(2);
+        let vec2 = |v: Option<Ty>| v.filter(|&t| is_vector(itn, t) && shape_of(itn, t).len() > 1).map(|t| shape_of(itn, t));
+        let (sas, sbs) = (vec2(sa), vec2(sb));
+        if let Some(s) = &sas {
+            layout_dist(itn, las, s, "ScaleA")?;
+            if s[s.len() - 2] != ash[batch] {
+                return Err(format!("Scale A M dimension [{}] must match A M dimension [{}].", s[s.len() - 2], ash[batch]).into());
+            }
+        }
+        if let Some(s) = &sbs {
+            layout_dist(itn, lbs, s, "ScaleB")?;
+            let bn = bsh.last().copied().unwrap_or(0);
+            if s.last().copied().unwrap_or(0) != bn {
+                return Err(format!("Scale B N dimension [{}] must match B N dimension [{bn}].", s.last().copied().unwrap_or(0)).into());
+            }
+        }
+        if let (Some(x), Some(y)) = (&sas, &sbs)
+            && x.last() != y.get(y.len() - 2)
+        {
+            return Err(format!("Scale K dimension mismatch: scale_a has K={} but scale_b has K={}.", x.last().copied().unwrap_or(0), y[y.len() - 2]).into());
+        }
+        Ok(())
+    }
+}
+
+/// 元素类型与形状：tensor_desc 取其中的，其余取 shaped 的（上游 `getElementTypeOrSelf` / `getShape`）
+fn elem_and_shape(itn: &Interners, ty: Ty) -> (Ty, Vec<i64>) {
+    match tdesc(itn, ty) {
+        Some(t) => (t.elem, t.shape),
+        None => (Shaped::elem_of(ty, itn), shape_of(itn, ty)),
+    }
+}
+
+/// `xegpu.atomic_rmw`：`AllElementTypesMatch` / `AllShapesMatch<["tensorDesc", "value", "result"]>`
+pub struct AtomicRmw;
+
+impl Constraint<(Ty, Ty, Ty)> for AtomicRmw {
+    fn check(itn: &Interners, (td, value, result): (Ty, Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        let all = [elem_and_shape(itn, td), elem_and_shape(itn, value), elem_and_shape(itn, result)];
+        if all.iter().any(|(e, _)| *e != all[0].0) {
+            return Err(String::from("failed to verify that all of {tensorDesc, value, result} have same element type").into());
+        }
+        if all.iter().any(|(_, s)| *s != all[0].1) {
+            return Err(String::from("failed to verify that all of {tensorDesc, value, result} have same shape").into());
+        }
+        Ok(())
+    }
+}
+
+/// `xegpu.create_mem_desc`：`AllMemSizesMatch<["source", "mem_desc"]>`（位数相同）
+pub struct CreateMemDesc;
+
+impl Constraint<(Ty, Ty)> for CreateMemDesc {
+    fn check(itn: &Interners, (source, md): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        let src = source;
+        let bits = |shape: &[i64], elem: Ty| shape.iter().product::<i64>() * i64::from(Shaped::bit_width_of(elem, itn).unwrap_or(0));
+        let Some(s) = Shaped::dims_of(src, itn) else { return Ok(()) };
+        let Some(v) = static_mem_desc(itn, md) else { return Ok(()) };
+        if s.iter().any(|&d| d < 0) {
+            return Ok(());
+        }
+        if bits(&s, Shaped::elem_of(src, itn)) != bits(&v.shape, v.elem) {
+            return Err(String::from("failed to verify that all of {source, mem_desc} have same size in bits").into());
+        }
+        Ok(())
+    }
+}
+
+/// ODS `XeGPU_Nbarrier`
+#[allow(non_camel_case_types)]
+pub struct XeGPU_Nbarrier;
+
+impl crate::TypeConstraint for XeGPU_Nbarrier {
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        Body::name_ty(itn, ty) == Some("xegpu.nbarrier")
+    }
+    fn summary() -> String {
+        String::from("!xegpu.nbarrier a custom XeGPU type representing a barrier.")
+    }
+}
+
+/// `xegpu.alloc_nbarrier`：`nbarrier_num` 是 `I64Attr`
+pub struct AllocNbarrier;
+
+impl Constraint<(&Attr,)> for AllocNbarrier {
+    fn check(itn: &Interners, (&n,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
+        match itn.attr_data(n) {
+            AttrData::Int { ty, .. } | AttrData::WideInt { ty, .. } if ty.is_none_or(|t| Shaped::int_width_of(t, itn) == Some((64, mlircontext::Signedness::Signless))) => Ok(()),
+            _ => Err(String::from("attribute 'nbarrier_num' failed to satisfy constraint: 64-bit signless integer attribute").into()),
+        }
+    }
+}
+
+/// `xegpu.fence`：`memory_kind` 是 `XeGPU_MemorySpaceAttr`（global / slm），`fence_scope` 是 `XeGPU_FenceScopeAttr`（workgroup / gpu）
+pub struct XegpuFence;
+
+impl Constraint<(&Attr, &Attr)> for XegpuFence {
+    fn check(itn: &Interners, (&kind, &scope): (&Attr, &Attr)) -> Result<(), crate::VerifyMsg> {
+        // 枚举值是文字里最后一个词（`#xegpu.memory_space<global>`、`#xegpu<memory_space global>` 或裸的 `global`）
+        let case = |a: Attr| Printer::attr_text(itn, a).rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').find(|w| !w.is_empty()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(case(kind).as_str(), "global" | "slm") {
+            return Err(String::from("attribute 'memory_kind' failed to satisfy constraint: Describe the location of data described by a `TensorDesc`:\n                 Global device memory (`Global`) or Shared local memory (`SLM`).").into());
+        }
+        if !matches!(case(scope).as_str(), "workgroup" | "gpu") {
+            return Err(String::from("attribute 'fence_scope' failed to satisfy constraint: Describes the scope of fence.").into());
+        }
+        Ok(())
+    }
+}
+
+/// 上游 `TensorDescType::verify`（类型自身的校验；读入类型时上游就查，这里在用到它的 op 上查）
+fn tdesc_type(itn: &Interners, ty: Ty) -> Result<(), crate::VerifyMsg> {
+    // 读不出或有动态维的不查（同原先按 vector 形状读的口径）
+    let Some(t) = TensorDesc::of(ty, itn).filter(|t| !t.shape.contains(&Shaped::DYNAMIC)) else { return Ok(()) };
+    let shape = &t.shape;
+    if shape.is_empty() {
+        return Err(VerifyMsg::plain(String::from("expected non-zero rank tensor")));
+    }
+    if t.slm && shape.len() > 1 {
+        return Err(VerifyMsg::plain(String::from("SLM is only supported for 1D block tensor")));
+    }
+    let elem = t.elem;
+    if !matches!(itn.ty_data(elem), TypeData::Integer { .. } | TypeData::Float(_)) {
+        return Err(VerifyMsg::plain(format!("unsupported element type '{}': expected integer or float", Printer::type_text(itn, elem))));
+    }
+    if let Some(DistributeLayout::Plain(l)) = &t.layout {
+        let rank = [&l.sg_layout, &l.inst_data, &l.lane_layout, &l.sg_data, &l.lane_data].into_iter().find_map(|v| v.as_ref()).map(Vec::len);
+        if rank.is_some_and(|r| r != shape.len()) {
+            return Err(VerifyMsg::plain(String::from("expected layout rank to match tensor rank")));
+        }
+        if !distributable_layout(l, shape) {
+            return Err(VerifyMsg::plain(format!("cannot distribute [{}] using {}", shape.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "), l.text())));
+        }
+    }
+    Ok(())
+}
+
+/// `!xegpu.tensor_desc` 类型自身的校验（`TensorDescType::verify`），挂在产出 / 用到它的 op 上
+pub struct TensorDescType;
+
+impl Constraint<(Ty,)> for TensorDescType {
+    fn check(itn: &Interners, (ty,): (Ty,)) -> Result<(), crate::VerifyMsg> {
+        tdesc_type(itn, ty)
+    }
+}
+
+/// ODS `XeGPU_ScalarType`：元素类型
+fn scalar(itn: &Interners, t: Ty) -> bool {
+    matches!(
+        Printer::type_text(itn, t).as_str(),
+        "i1" | "i4" | "i8" | "i16" | "i32" | "i64" | "si1" | "si8" | "si16" | "si32" | "si64" | "ui1" | "ui8" | "ui16" | "ui32" | "ui64" | "f4E2M1FN" | "f8E4M3FN" | "f8E5M2" | "f8E8M0FNU" | "f16" | "f32" | "f64" | "bf16" | "tf32"
+    )
+}
+
+const SCALARS: &str = "1-bit signless integer or 4-bit signless integer or 8-bit signless integer or 16-bit signless integer or 32-bit signless integer or 64-bit signless integer or 1-bit signed integer or 8-bit signed integer or 16-bit signed integer or 32-bit signed integer or 64-bit signed integer or 1-bit unsigned integer or 8-bit unsigned integer or 16-bit unsigned integer or 32-bit unsigned integer or 64-bit unsigned integer or f4E2M1FN type or f8E4M3FN type or f8E5M2 type or f8E8M0FNU type or 16-bit float or 32-bit float or 64-bit float or bfloat16 type or tf32 type values";
+
+fn memref_rank(itn: &Interners, t: Ty) -> Option<usize> {
+    Shaped::memref(t, itn).map(|_| Shaped::dims_of(t, itn).unwrap_or_default().len())
+}
+
+/// ODS `XeGPU_GatherScatterBaseAddrType`：1D memref 或指针（`ui64` / `ui32` / `i64` / `i32`）
+#[allow(non_camel_case_types)]
+pub struct XeGPU_GatherScatterBaseAddrType;
+
+impl crate::TypeConstraint for XeGPU_GatherScatterBaseAddrType {
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        (memref_rank(itn, ty) == Some(1) && scalar(itn, Shaped::elem_of(ty, itn))) || matches!(Printer::type_text(itn, ty).as_str(), "ui64" | "ui32" | "i64" | "i32")
+    }
+
+    fn summary() -> String {
+        format!("1D memref of {SCALARS} or 64-bit unsigned integer or 32-bit unsigned integer or 64-bit signless integer or 32-bit signless integer")
+    }
+}
+
+/// `create_mem_desc` 的源：SLM（地址空间 3）上静态 1D / 2D 的 memref
+#[allow(non_camel_case_types)]
+pub struct XeGPU_SlmMemRef;
+
+impl crate::TypeConstraint for XeGPU_SlmMemRef {
+    fn holds(itn: &Interners, ty: Ty) -> bool {
+        let Some(r) = memref_rank(itn, ty) else { return false };
+        let space = Shaped::memref(ty, itn).and_then(|m| itn.attr_data(m.memory_space(itn)?).as_i64());
+        (r == 1 || r == 2) && space == Some(3) && Shaped::dims_of(ty, itn).is_some_and(|d| d.iter().all(|&x| x >= 0)) && scalar(itn, Shaped::elem_of(ty, itn))
+    }
+
+    fn summary() -> String {
+        format!("reside in share memory and statically 1d shaped memref of {SCALARS} or reside in share memory and statically 2d shaped memref of {SCALARS}")
+    }
+}
+
+/// 数据与 `!xegpu.mem_desc` 的元素类型是否相同（ODS `AllElementTypesMatch`）
+fn same_elem(itn: &Interners, data: Ty, md: Ty, what: &str) -> Result<(), crate::VerifyMsg> {
+    let Some(v) = static_mem_desc(itn, md) else { return Ok(()) };
+    if Shaped::elem_of(data, itn) != v.elem {
+        return Err(format!("failed to verify that all of {{mem_desc, {what}}} have same element type").into());
+    }
+    Ok(())
+}
+
+/// `load_matrix`：`AllElementTypesMatch<["mem_desc", "res"]>`
+pub struct LoadMatrixElem;
+
+impl Constraint<(Ty, Ty)> for LoadMatrixElem {
+    fn check(itn: &Interners, (md, res): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        same_elem(itn, res, md, "res")
+    }
+}
+
+/// `store_matrix`：`AllElementTypesMatch<["mem_desc", "data"]>`
+pub struct StoreMatrixElem;
+
+impl Constraint<(Ty, Ty)> for StoreMatrixElem {
+    fn check(itn: &Interners, (data, md): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
+        same_elem(itn, data, md, "data")
+    }
+}

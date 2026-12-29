@@ -6,10 +6,11 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::common::{Checked, Encodable, Round};
+use super::common::Round;
 use super::fpint::{Fields, Form};
 use super::reg::{FpSize, Gpr};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
+use crate::traits::{Checked, Encodable};
 
 /// FCVT[NPMZA][SU]：浮点转整数
 #[mlir::op(

@@ -27,7 +27,6 @@ impl FuncDialect {
 
 mod call;
 mod call_indirect;
-mod constraints;
 mod constant;
 mod func_op;
 mod return_;
@@ -36,7 +35,8 @@ mod test_verify;
 
 pub use call::Call;
 #[allow(unused_imports)]
-use constraints::{CalleeTypes, EntryMatchesSignature, ReturnMatchesFunc};
+use crate::traits::CalleeTypes;
+use crate::verifys::{EntryMatchesSignature, FuncReturnMatchesFunc};
 pub use call_indirect::CallIndirect;
 pub use constant::Constant;
 pub use func_op::FuncOp;

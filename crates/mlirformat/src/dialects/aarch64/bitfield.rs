@@ -17,11 +17,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::common::{asm_gpr, bits, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, Constraint, McCursor, ParseError, PrintError, Reg, VerifyMsg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
+use crate::traits::FieldRange;
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -54,26 +55,6 @@ fn asm_num(p: &mut AsmCursor<'_>, lo: i64, hi: i64) -> Result<u32, ParseError> {
         return p.err(format!("立即数超出 {lo}..={hi}"));
     }
     Ok(v as u32)
-}
-
-/// `immr` / `imms` 小于位宽
-pub(super) struct FieldRange;
-
-impl FieldRange {
-    fn ok(immr: u8, imms: u8, rd: Gpr) -> Result<(), &'static str> {
-        let w = bits(rd.wide);
-        if u32::from(immr) >= w || u32::from(imms) >= w {
-            Err("immr / imms 超出位宽")
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl Constraint<(&u8, &u8, &Gpr)> for FieldRange {
-    fn check(_: &Interners, (immr, imms, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
-        Self::ok(*immr, *imms, *rd).map_err(|e| String::from(e).into())
-    }
 }
 
 impl Form {

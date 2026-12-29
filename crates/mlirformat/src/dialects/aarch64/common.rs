@@ -1,15 +1,14 @@
 //! aarch64 各 op 共用的小工具：属性读写、寄存器取用、汇编读写的零件。不是 op。
 
-use core::marker::PhantomData;
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
-use crate::{AsmCursor, Cases, Constraint, ParseError, PrintError, Reg, VerifyMsg};
+use crate::{AsmCursor, Cases, ParseError, PrintError, Reg};
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
@@ -300,17 +299,3 @@ pub(super) fn unnamed<T>(_: &T, _: &StaticSingleAssignment<'_>) -> Vec<Option<St
     Vec::new()
 }
 
-/// 按编码前的检查校验字段的 op
-pub(super) trait Checked {
-    fn checked(&self) -> Result<(), String>;
-}
-
-/// 约束：op 的字段放得进编码。各 op 起别名 `type Fits = Encodable<自己>`，写 `traits(Fits())`；
-/// 限制牵涉的字段随寻址形式与数据种类而定，所以看整个 op，不逐个字段列
-pub(super) struct Encodable<T>(PhantomData<T>);
-
-impl<T: Checked> Constraint<&T> for Encodable<T> {
-    fn check(_: &Interners, op: &T) -> Result<(), VerifyMsg> {
-        op.checked().map_err(Into::into)
-    }
-}

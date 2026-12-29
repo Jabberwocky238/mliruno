@@ -35,7 +35,8 @@ Every rule belongs to exactly one of two folders, one file per category:
   - attributes: `attr_constraint` (the trait, `ConfinedAttr`, `AnyAttrOf`), `attr_scalar`, `attr_array`, `attr_predicate`
   - whole op: `op_types` (`SameOperandsAndResultType`, ...), `type_match` (`AllTypesMatch`, `TypesMatchWith`), `index_count`, `slice`, `reshape`
   - memory behaviour: `mem_access` (`Reads`, `Writes`, `Allocates`, ...) — a declaration for alias analysis, not a check
-- `src/verifys/`: `branch`, `segments`, and the message type `verify_msg`.
-  `AttrSizedOperandSegments` / `AttrSizedResultSegments` are written in `traits(..)` as in ODS, but need the op itself, so they live here.
+- `src/verifys/`: `branch`, `parent` (`HasParent`, `ParentOneOf`), `regions` (`SingleBlock`, `NoRegionArguments`), `segments`, and the message type `verify_msg`.
+  `AttrSizedOperandSegments` / `AttrSizedResultSegments` and `regions` are written in `traits(..)` as in ODS, but need the IR, so they live here.
 
-All type constraints go in `traits(..)`. A rule used by a single dialect stays in that dialect's `constraints.rs`.
+All type constraints go in `traits(..)`. Rules used by a single dialect live in `traits/dialects/<dialect>.rs` and
+`verifys/dialects/<dialect>.rs`; names follow ODS, prefixed with the dialect when two dialects share one (`TensorExpandShape`).

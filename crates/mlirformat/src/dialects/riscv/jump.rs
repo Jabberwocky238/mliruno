@@ -22,13 +22,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Interners, StaticSingleAssignment, ValueId};
+use mlircontext::{BlockId, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_of, name, phys, rs1_of, rs2_of};
 use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
 use super::reg::{Gpr, Reg};
 use super::rvc::{self, L_B, L_J};
-use crate::{AsmCursor, AsmPrinter, Constraint, McCursor, McOut, ParseError, PrintError, Target, VerifyMsg};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, Target};
+use crate::traits::BranchCond;
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,28 +87,6 @@ fn parse_mnemonic(m: &str) -> Option<(u8, bool, Option<bool>)> {
             (CONDS.iter().position(|n| *n == Some(c))? as u8, false, None)
         }
     })
-}
-
-fn valid_cond(c: i64) -> Option<u8> {
-    u8::try_from(c).ok().filter(|c| *c < 8 && CONDS[usize::from(*c)].is_some())
-}
-
-/// `bcond` 的条件：funct3 里不保留的那几个
-pub(super) struct BranchCond;
-
-impl Constraint<(&u8,)> for BranchCond {
-    fn check(_: &Interners, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
-        if valid_cond((*cond).into()).is_some() { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
-    }
-}
-
-/// `c_bcond` 的条件：只有 eq / ne
-pub(super) struct ZeroCond;
-
-impl Constraint<(&u8,)> for ZeroCond {
-    fn check(_: &Interners, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
-        if *cond < 2 { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
-    }
 }
 
 impl Form {
@@ -232,7 +211,7 @@ impl Form {
         let off = if self.kind == Kind::J {
             dec_j(w)
         } else {
-            let Some(c) = valid_cond(i64::from((w >> 12) & 7)) else { return p.err("条件跳转的 funct3 保留") };
+            let Some(c) = BranchCond::valid(i64::from((w >> 12) & 7)) else { return p.err("条件跳转的 funct3 保留") };
             f.cond = c;
             dec_b(w)
         };
@@ -279,7 +258,7 @@ impl Form {
             }
             Kind::J => (bits, JAL),
             Kind::Bcond => {
-                if valid_cond(f.cond.into()).is_none() {
+                if BranchCond::valid(f.cond.into()).is_none() {
                     return Err(PrintError::new(format!("{}: 条件无效", self.op)));
                 }
                 let (rs1, rs2) = (gpr_of(ssa, f.rs1, self.op)?, gpr_of(ssa, f.rs2, self.op)?);

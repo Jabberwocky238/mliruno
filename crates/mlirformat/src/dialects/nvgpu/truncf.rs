@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "nvgpu.truncf",
     format = "$in (`,` $random_bits^)? attr-dict `:` type($in) `to` type($out)",
-    traits(Pure, Truncf(in_, rnd, random_bits, out), AnyTypeOf<NVGPU_FloatLike>(in_), AnyTypeOf<NVGPU_FloatLike>(out), AnyAttrOf<(NVGPU_SatMode,)>(sat))
+    traits(Pure, NvgpuTruncf(in_, rnd, random_bits, out), AnyTypeOf<NVGPU_FloatLike>(in_), AnyTypeOf<NVGPU_FloatLike>(out), AnyAttrOf<(NVGPU_SatMode,)>(sat))
 )]
 pub struct TruncfOp {
     #[name = "in"]

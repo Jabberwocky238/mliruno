@@ -364,10 +364,10 @@ mod llvm_attr;
 mod llvm_type;
 pub use llvm_attr::LlvmAttr;
 pub use llvm_type::{LlvmArray, LlvmFunc, LlvmPtr, LlvmStruct};
-mod constraints;
 #[cfg(test)]
 mod test_verify;
-use constraints::{BlockAddress, PtrToAddr, Zero, Constant, Func, Landingpad, BlockTag, DbgLabel, NoAliasScopeDecl, GlobalCtors, GlobalDtors, IFuncLinkage, LinkerOptions, ModuleFlags, AtomicLoad, AtomicStore, Bitcast, ExtOp, ExtractValue, Fence, Gep, LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, MaskedGather, MaskedScatter, OperandBundles, Return, Sincos, Token};
+use crate::traits::{AtomicLoad, AtomicStore, Bitcast, BlockTag, Constant, DbgLabel, ExtOp, ExtractValue, Gep, GlobalCtors, GlobalDtors, IFuncLinkage, LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, LlvmFence, MaskedGather, MaskedScatter, NoAliasScopeDecl, OperandBundles, Sincos, Token, Zero};
+use crate::verifys::{BlockAddress, Func, Landingpad, LinkerOptions, ModuleFlags, PtrToAddr, Return};
 mod enums;
 pub use enums::*;
 mod add;

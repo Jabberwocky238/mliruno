@@ -15,11 +15,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
-use super::common::{asm_gpr, asm_shift, asm_shift_suffix, bits, gpr_read, name, phys};
+use super::common::{asm_gpr, asm_shift, asm_shift_suffix, gpr_read, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, R31};
-use crate::{AsmCursor, Constraint, McCursor, ParseError, PrintError, Reg, VerifyMsg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
+use crate::traits::RotateRange;
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -45,27 +46,6 @@ pub(super) struct Fields {
 const MASK: u32 = 0x7F20_0000;
 const ORR: u32 = 1;
 const ANDS: u32 = 3;
-
-/// 移位种类有效，移位量小于位宽
-pub(super) struct RotateRange;
-
-impl RotateRange {
-    fn ok(shift: u8, amount: u8, rd: Gpr) -> Result<(), &'static str> {
-        if shift > 3 {
-            Err("移位种类无效")
-        } else if u32::from(amount) >= bits(rd.wide) {
-            Err("移位量超出位宽")
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl Constraint<(&u8, &u8, &Gpr)> for RotateRange {
-    fn check(_: &Interners, (shift, amount, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
-        Self::ok(*shift, *amount, *rd).map_err(|e| String::from(e).into())
-    }
-}
 
 impl Form {
     const fn bits(&self) -> u32 {

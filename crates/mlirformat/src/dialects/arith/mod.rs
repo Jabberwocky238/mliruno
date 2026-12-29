@@ -7,14 +7,12 @@ use mlircontext::{AttrData, Context, StaticSingleAssignment, Ty, TypeData, Value
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, OverflowFlags, ParseError, Printer};
 
-mod constraints;
 #[cfg(test)]
 mod test_verify;
 #[cfg(test)]
 mod test_generic;
 #[allow(unused_imports)]
-use constraints::{BitcastCompatible, ConstantType, ConvertFCompatible, FloatNarrower, FloatToInt, FloatWider, IndexCastCompatible, IntNarrower, IntToFloat, IntWider, ResultI1SameShape, SameInputOutputTensorDims, SelectCondition};
-
+use crate::traits::{ArithBitcastCompatible, ConstantType, ConvertFCompatible, FloatNarrower, FloatToInt, FloatWider, IndexCastCompatible, IntNarrower, IntToFloat, IntWider, ResultI1SameShape, SameInputOutputTensorDims, SelectCondition};
 #[mlir::dialect("arith")]
 pub struct ArithDialect;
 

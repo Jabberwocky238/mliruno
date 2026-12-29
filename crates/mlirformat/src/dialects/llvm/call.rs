@@ -3,6 +3,7 @@ use super::*;
 use mlircontext::{Attr, Interners};
 
 use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_vararg};
+use crate::traits::LlvmTy;
 
 /// `llvm.call cconv? tailcallkind? (@f | %fnptr)(args) vararg(type)? [bundles]? attr-dict : (fnptr-type,)? (arg-types) -> results`。
 /// 手写，照 MLIR `CallOp::parse` / `print`：间接调用时函数指针是 `callee_operands` 的第一个。
@@ -71,7 +72,7 @@ impl CallOp {
 
     /// 保证的尾调用（`musttail`）：后面紧跟返回，返回的就是它的结果；不能退成普通调用
     pub fn is_musttail(&self, itn: &Interners) -> bool {
-        self.tail_call_kind.and_then(|a| super::common::dialect_word(itn, a, "llvm.tailcallkind")) == Some("musttail")
+        self.tail_call_kind.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.tailcallkind")) == Some("musttail")
     }
 }
 

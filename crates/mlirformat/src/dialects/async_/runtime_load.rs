@@ -1,9 +1,8 @@
 use super::*;
 
 use mlircontext::{Context, StaticSingleAssignment};
-
-use super::await_::unwrapped;
 use crate::{Cursor, IRParse, IRPrint, ParseError, Printer};
+use crate::traits::AsyncTy;
 
 /// `async.runtime.load %v [{attrs}] : <T>`：从 `!async.value<T>` 读出 `T`（结果类型由操作数类型解开，同上游
 /// `InferTypeOpInterface`；操作数类型按 `!async.value` 去掉前缀写）
@@ -24,7 +23,7 @@ impl<'a> IRParse<'a> for RuntimeLoadOp {
         p.expect(":")?;
         let ty = p.ty_stripped("!async.value")?;
         let itn = ssa.cfg().interners();
-        let Some(result) = unwrapped(itn, ty) else { return p.err("expected !async.value type") };
+        let Some(result) = AsyncTy::unwrapped(itn, ty) else { return p.err("expected !async.value type") };
         p.typed(ssa, storage, ty);
         Ok(RuntimeLoadOp { storage, result, attrs })
     }

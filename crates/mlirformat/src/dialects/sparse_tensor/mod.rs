@@ -84,7 +84,6 @@ pub enum CrdTransDirection {
     lvl_to_dim,
 }
 
-mod constraints;
 mod encoding;
 mod new;
 mod assemble;
@@ -153,12 +152,8 @@ pub use unary::UnaryOp;
 pub use binary::BinaryOp;
 pub use foreach::ForeachOp;
 
-use constraints::{
-    Assemble, Binary, Compress, Concatenate, Convert, CrdTranslate, Disassemble, Foreach, Lvl, PushBack, Reduce, ReinterpretMap, ReorderCoo, Select, SliceDim, Sort,
-    SpecifierAccess, ToCoordinates, ToCoordinatesBuffer, ToPositions, ToValues, Unary,
-};
+use crate::traits::{AnySparseTensorSlice, Assemble, Compress, Concatenate, Convert, CrdTranslate, Disassemble, ReinterpretMap, ReorderCoo, SliceDim, SparseTensorStorageSpecifier, SpecifierAccess, Strided1DMemRefOf, StridedMemRefRankOf, ToCoordinates, ToCoordinatesBuffer, ToPositions, ToValues};
+use crate::verifys::{Binary, Foreach, Lvl, PushBack, Reduce, Select, Sort, Unary};
 #[allow(unused_imports)]
-use constraints::{AnySparseTensorSlice, SparseTensorStorageSpecifier, Strided1DMemRefOf, StridedMemRefRankOf};
-
 #[cfg(test)]
 mod test_verify;

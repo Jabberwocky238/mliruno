@@ -17,11 +17,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
 use super::common::{asm_gpr, asm_imm_width, gpr_read, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, NZCV_UNIT, R31};
-use crate::{AsmCursor, Constraint, McCursor, ParseError, PrintError, Reg, VerifyMsg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
+use crate::traits::BitMask;
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -83,41 +84,28 @@ pub(super) fn decode_bitmask(n: bool, immr: u32, imms: u32, wide: bool) -> Optio
     Some(truncate(v, wide))
 }
 
-/// 编码位掩码值（已截到位宽）：返回 `(N, immr, imms)`；不能编码返回 `None`
-pub(super) fn encode_bitmask(value: u64, wide: bool) -> Option<(bool, u32, u32)> {
-    let width = if wide { 64 } else { 32 };
-    if value == 0 || value == ones(width) {
-        return None;
-    }
-    // 最小的重复周期
-    let mut size = width;
-    while size > 2 {
-        let half = size / 2;
-        if value & ones(half) != (value >> half) & ones(half) {
-            break;
-        }
-        size = half;
-    }
-    let elem = value & ones(size);
-    let k = elem.count_ones();
-    // elem = ror(ones(k), r)，即 ror(elem, size - r) = ones(k)
-    let r = (0..size).find(|&r| ror(elem, (size - r) % size, size) == ones(k))?;
-    let imms = (!(size * 2 - 1) & 0x3F) | (k - 1);
-    Some((size == 64, r, imms))
-}
-
-/// 立即数是这个位宽下能编码的位掩码
-pub(super) struct BitMask;
-
 impl BitMask {
-    fn ok(imm: u64, rd: Gpr) -> Result<(), &'static str> {
-        encode_bitmask(imm, rd.wide).map(|_| ()).ok_or("立即数不是可编码的位掩码")
-    }
-}
-
-impl Constraint<(&u64, &Gpr)> for BitMask {
-    fn check(_: &Interners, (imm, rd): (&u64, &Gpr)) -> Result<(), VerifyMsg> {
-        Self::ok(*imm, *rd).map_err(|e| String::from(e).into())
+    /// 编码位掩码值（已截到位宽）：返回 `(N, immr, imms)`；不能编码返回 `None`
+    pub(crate) fn encode(value: u64, wide: bool) -> Option<(bool, u32, u32)> {
+        let width = if wide { 64 } else { 32 };
+        if value == 0 || value == ones(width) {
+            return None;
+        }
+        // 最小的重复周期
+        let mut size = width;
+        while size > 2 {
+            let half = size / 2;
+            if value & ones(half) != (value >> half) & ones(half) {
+                break;
+            }
+            size = half;
+        }
+        let elem = value & ones(size);
+        let k = elem.count_ones();
+        // elem = ror(ones(k), r)，即 ror(elem, size - r) = ones(k)
+        let r = (0..size).find(|&r| ror(elem, (size - r) % size, size) == ones(k))?;
+        let imms = (!(size * 2 - 1) & 0x3F) | (k - 1);
+        Some((size == 64, r, imms))
     }
 }
 
@@ -235,7 +223,7 @@ impl Form {
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Vec<u8>, PrintError> {
         let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
-        let Some((n, immr, imms)) = encode_bitmask(f.imm, f.rd.wide) else {
+        let Some((n, immr, imms)) = BitMask::encode(f.imm, f.rd.wide) else {
             return Err(PrintError::new(format!("{}: 立即数 {:#x} 不是可编码的位掩码", self.op, f.imm)));
         };
         let word = (f.rd.wide as u32) << 31 | self.bits() | (n as u32) << 22 | immr << 16 | imms << 10 | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;
@@ -259,7 +247,7 @@ mod tests {
                             continue;
                         }
                         let Some(v) = decode_bitmask(n, immr, imms, wide) else { continue };
-                        let (n2, r2, s2) = encode_bitmask(v, wide).unwrap();
+                        let (n2, r2, s2) = BitMask::encode(v, wide).unwrap();
                         assert_eq!(decode_bitmask(n2, r2, s2, wide), Some(v));
                         values[wide as usize].insert(v);
                     }
@@ -272,10 +260,10 @@ mod tests {
 
     #[test]
     fn not_encodable() {
-        assert!(encode_bitmask(0, true).is_none());
-        assert!(encode_bitmask(u64::MAX, true).is_none());
-        assert!(encode_bitmask(0xFFFF_FFFF, false).is_none());
-        assert!(encode_bitmask(0x5, true).is_none());
-        assert!(encode_bitmask(0x1234, true).is_none());
+        assert!(BitMask::encode(0, true).is_none());
+        assert!(BitMask::encode(u64::MAX, true).is_none());
+        assert!(BitMask::encode(0xFFFF_FFFF, false).is_none());
+        assert!(BitMask::encode(0x5, true).is_none());
+        assert!(BitMask::encode(0x1234, true).is_none());
     }
 }

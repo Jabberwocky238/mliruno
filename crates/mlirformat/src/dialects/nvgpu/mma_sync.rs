@@ -5,7 +5,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "nvgpu.mma.sync",
     format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)",
-    traits(Pure, SameAbElement(matrix_a, matrix_b), MmaSync(matrix_a, matrix_b, matrix_c, mma_shape, tf32_enabled))
+    traits(Pure, SameAbElement(matrix_a, matrix_b), NvgpuMmaSync(matrix_a, matrix_b, matrix_c, mma_shape, tf32_enabled))
 )]
 pub struct MmaSyncOp {
     #[name = "matrixA"]

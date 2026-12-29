@@ -1,0 +1,52 @@
+//! bufferization 方言的静态约束，写在 op 的 `traits(..)` 里（SPEC 6.4）；上游 `BufferizationOps.cpp`。报错同上游。
+
+use alloc::format;
+use alloc::string::String;
+
+use mlircontext::{Interners, ShapedKind, Ty};
+
+use crate::Constraint;
+use crate::shaped::Shaped;
+
+/// `bufferization.materialize_in_destination`：`MaterializeInDestinationOp::verify`
+pub struct MaterializeInDestination;
+
+impl Constraint<(Ty, Ty, &bool, &bool, Option<Ty>)> for MaterializeInDestination {
+    fn check(itn: &Interners, (source, dest, restrict, writable, result): (Ty, Ty, &bool, &bool, Option<Ty>)) -> Result<(), String> {
+        let dt = dest;
+        let kind = Shaped::of(dt, itn).map(|s| s.kind);
+        let (tensor, memref) = (kind == Some(ShapedKind::Tensor), kind == Some(ShapedKind::MemRef));
+        if !tensor && !memref {
+            return Err(String::from("'dest' must be a tensor or a memref"));
+        }
+        if tensor {
+            let Some(r) = result else { return Err(String::from("tensor 'dest' implies exactly one tensor result")) };
+            if r != dt {
+                return Err(String::from("result and 'dest' types must match"));
+            }
+        }
+        if memref && result.is_some() {
+            return Err(String::from("memref 'dest' implies zero results"));
+        }
+        if *restrict && !memref {
+            return Err(String::from("'restrict' is valid only for memref destinations"));
+        }
+        if *writable != memref {
+            return Err(String::from("'writable' must be specified if and only if the destination is of memref type"));
+        }
+        let st = source;
+        let (sd, dd) = (Shaped::dims_of(st, itn), Shaped::dims_of(dt, itn));
+        if sd.is_some() != dd.is_some() {
+            return Err(String::from("source/destination shapes are incompatible"));
+        }
+        if let (Some(a), Some(b)) = (sd, dd) {
+            if a.len() != b.len() {
+                return Err(format!("source rank ({}) does not match destination rank ({})", a.len(), b.len()));
+            }
+            if a.iter().zip(&b).any(|(x, y)| *x != Shaped::DYNAMIC && *y != Shaped::DYNAMIC && x != y) {
+                return Err(String::from("source/destination shapes are incompatible"));
+            }
+        }
+        Ok(())
+    }
+}

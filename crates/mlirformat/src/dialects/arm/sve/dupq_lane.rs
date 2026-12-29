@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "arm.sve.dupq_lane",
     format = "$src `[` $lane `]` attr-dict `:` type($dst)",
-    traits(Pure, AllTypesMatch(src, dst), I64Attr(lane), AnyTypeOf<SVEVector>(src, dst))
+    traits(Pure, AllTypesMatch(src, dst), I64Attr(lane), AnyTypeOf<SveVector>(src, dst))
 )]
 pub struct SveDupqLaneOp {
     pub src: ValueId,

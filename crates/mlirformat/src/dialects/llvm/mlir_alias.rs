@@ -4,6 +4,7 @@ use mlircontext::{Attr, AttrData};
 
 use super::common::{parse_common, print_common};
 use crate::Body;
+use crate::traits::LlvmTy;
 
 /// `llvm.mlir.alias linkage visibility? thread_local? unnamed_addr? @name attr-dict : type { 初值 }`。
 /// 手写，照 MLIR `AliasOp::parse` / `print`。
@@ -79,6 +80,6 @@ impl crate::Symbol for AliasOp {
 
     #[inline]
     fn linkage(&self, itn: &mlircontext::Interners) -> crate::Linkage {
-        super::common::dialect_word(itn, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+        LlvmTy::dialect_word(itn, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
     }
 }

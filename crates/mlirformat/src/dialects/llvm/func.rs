@@ -2,9 +2,10 @@ use super::*;
 
 use mlircontext::{Attr, AttrData, Interners};
 
-use super::common::{dialect_attr, dialect_word, llvm_func_parts, llvm_func_type, parse_func_keywords};
+use super::common::{dialect_attr, llvm_func_parts, llvm_func_type, parse_func_keywords};
 use crate::ir::Args;
 use crate::{Body, Cases};
+use crate::traits::LlvmTy;
 
 /// `llvm.func linkage? visibility? unnamed_addr? cconv? @name(args, ...?) -> res? vscale_range(a, b)? comdat(@c)? attributes {..}? body?`。
 /// 手写，照 MLIR `LLVMFuncOp::parse` / `print`：函数类型存成 `!llvm.func<ret (args)>`，没有结果时为 `void`。
@@ -163,7 +164,7 @@ impl IRPrint for LLVMFuncOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let itn = ssa.cfg().interners();
         let mut out = String::from(" ");
-        if let Some(w) = self.linkage.and_then(|a| dialect_word(itn, a, "llvm.linkage")).filter(|w| *w != "external") {
+        if let Some(w) = self.linkage.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.linkage")).filter(|w| *w != "external") {
             out.push_str(w);
             out.push(' ');
         }
@@ -173,7 +174,7 @@ impl IRPrint for LLVMFuncOp {
                 out.push(' ');
             }
         }
-        if let Some(w) = self.c_conv.and_then(|a| dialect_word(itn, a, "llvm.cconv")).filter(|w| *w != "ccc") {
+        if let Some(w) = self.c_conv.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.cconv")).filter(|w| *w != "ccc") {
             out.push_str(w);
             out.push(' ');
         }
@@ -209,7 +210,7 @@ impl IRPrint for LLVMFuncOp {
 
 /// `#llvm.vscale_range<minRange = a : i32, maxRange = b : i32>` 的 `(a, b)`
 fn vscale_bounds(itn: &Interners, a: Attr) -> Option<(i64, i64)> {
-    let body = dialect_word(itn, a, "llvm.vscale_range")?;
+    let body = LlvmTy::dialect_word(itn, a, "llvm.vscale_range")?;
     let num = |key: &str| -> Option<i64> {
         let rest = &body[body.find(key)? + key.len()..];
         let rest = rest.trim_start().strip_prefix('=')?.trim_start();
@@ -220,7 +221,7 @@ fn vscale_bounds(itn: &Interners, a: Attr) -> Option<(i64, i64)> {
 }
 
 fn linkage_word(itn: &Interners, a: Option<Attr>) -> crate::Linkage {
-    a.and_then(|a| dialect_word(itn, a, "llvm.linkage")).and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+    a.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.linkage")).and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
 }
 
 /// 符号：链接属性取 `linkage` 字段（缺省 `external`）
