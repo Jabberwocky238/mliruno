@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::cfg::Slab;
-use crate::{At, AttrData, BlockId, BlockRef, ControlFlowGraph, IdSet, Ids, Interners, Mapping, Op, OpId, OpRef, Operation, Part, RegionId, RegionRef, Sym, Ty, Use, ValueId};
+use crate::{At, AttrData, BlockId, BlockRef, ControlFlowGraph, IdSet, Ids, Interners, Mapping, Mismatch, Op, OpId, OpRef, Operation, Part, RegionId, RegionRef, Sym, Ty, Use, ValueId};
 
 /// 值在哪里定义
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,21 +35,6 @@ impl ValueData {
         Self { def, uses: Ids::new() }
     }
 }
-
-/// op 结构体与要写回的 op 合不上
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Mismatch {
-    pub op: OpId,
-    pub why: &'static str,
-}
-
-impl fmt::Display for Mismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "op 结构体与原来的 op 合不上：{}", self.why)
-    }
-}
-
-impl core::error::Error for Mismatch {}
 
 /// 静态单赋值：控制流图上的定义与使用。
 ///

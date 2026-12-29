@@ -18,7 +18,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use smallvec::SmallVec;
 
-use crate::{BlockId, Context, Id, IdMap, IdSet, Ids, Interners, Op, OpId, Operation, Part, RegionId, Sym, Ty, ValueId};
+use crate::{BlockId, Context, Id, IdMap, IdSet, Ids, Interners, LendError, Op, OpId, Operation, Part, RegionId, Sym, Ty, ValueId};
 
 /// op 放进块里的位置
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,26 +401,6 @@ pub struct Resource {
     pub key: Sym,
     pub value: Box<str>,
 }
-
-/// 建不成借出、归还不了的原因
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LendError {
-    /// 不能借出（条件见 [`ControlFlowGraph::lend`]）
-    NotLendable { op: OpId, why: &'static str },
-    /// 归还的不是从这里借出的，或顶层不止一个 op
-    NotLent,
-}
-
-impl fmt::Display for LendError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LendError::NotLendable { why, .. } => write!(f, "这个 op 不能借出：{why}"),
-            LendError::NotLent => f.write_str("不是从这里借出的"),
-        }
-    }
-}
-
-impl core::error::Error for LendError {}
 
 /// [`ControlFlowGraph::lend_plan`] 的结果：要借出的 op 与要一起搬的东西
 #[derive(Debug, Clone)]
