@@ -1,9 +1,11 @@
+//! op：无类型的原始状态 [`Operation`]、建 op 用的 [`OperationState`]、结构化的 op [`Op`]。
+
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attr, AttrData, BlockId, Interners, RegionId, Slot, SlotArity, Sym, Ty, ValueId};
+use crate::{Attr, AttrData, BlockId, Interners, RegionId, Slot, SlotArity, Sym, TraitNameType, Ty, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -29,7 +31,7 @@ impl Part {
 }
 
 /// op 的原始状态：没有类型可言。`SsaCfg` 中存放的就是它；
-/// 结构化的 op 结构体经 [`Op::from_op`](crate::Op::from_op) 从它取出。
+/// 结构化的 op 结构体经 [`Op::from_op`] 从它取出。
 ///
 /// operand / result / successor / region 各自平铺存放，分组大小另存（`sizes`）。
 /// 改动这些 id 要经 `SsaCfg`，才能维持 use-def。
@@ -586,6 +588,33 @@ impl OperationState {
         self.loc = Some(l);
         self
     }
+}
+
+/// 结构化的 op：一个 `#[derive(Default)]`、字段 `pub` 的结构体，与无类型的 [`Operation`] 互转。
+pub trait Op: Default {
+    /// op 名，不含方言前缀（`arith.addi` 的 `addi`）。
+    const NAME: &str;
+    /// 所属方言的命名空间（`arith.addi` 的 `arith`）。
+    const DIALECT: &str;
+    /// region 是否与外部隔离（MLIR 的 `IsolatedFromAbove`）：custom 形式打印时值编号在此重新开始。
+    const ISOLATED_FROM_ABOVE: bool = false;
+    /// region 内 op 的默认方言（MLIR 的 `getDefaultDialect`）：其中的 op 可省略这一前缀。
+    const DEFAULT_DIALECT: &str = "";
+    /// op 的 trait 名（[`Traits`](crate::Traits) 的常量）；[`Context`](crate::Context) 按它们建位图。
+    const TRAITS: &[&TraitNameType] = &[];
+    /// 槽位表：每个字段一项，按字段次序（[`Slot`]）。`#[mlir::op]` 生成；手写的 op 可以不给。
+    const SLOTS: &[Slot] = &[];
+    /// 有没有 operand / 结果分段属性（`operandSegmentSizes` / `resultSegmentSizes`）：有的话存在 properties 的末尾
+    /// （见 [`Slot::prop_names`]）。`#[mlir::op]` 按可变组个数与 `SameVariadic*` 算
+    const SEGMENTS: [bool; 2] = [false, false];
+    /// 字节码里的指令编号（宏参数 `opcode = N`）：按编号编码的方言（CalVX 的 `.cvxo`）用；没有为 `None`。
+    const OPCODE: Option<u32> = None;
+
+    /// 从无类型的 `op` 取出；不是本 op 或分组不合为 `None`
+    fn from_op(op: &Operation, itn: &Interners) -> Option<Self>;
+
+    /// 建成 op 所需的各分组、properties 与属性，与 [`from_op`](Op::from_op) 成对
+    fn state(&self, itn: &Interners) -> OperationState;
 }
 
 #[cfg(test)]

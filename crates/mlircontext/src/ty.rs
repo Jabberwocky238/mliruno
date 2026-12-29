@@ -1,9 +1,50 @@
-//! 类型的内容 [`TypeData`]：子类型、属性、名字都是句柄，哈希与比较都是浅的。
+//! 类型：句柄 [`Ty`]、内容 [`TypeData`]、结构化的方言类型 [`TypeTrait`]。
+//!
+//! 内容里的子类型、属性、名字都是句柄，哈希与比较都是浅的。
+//! 句柄不实现 `Ord`：编号随并行调度而不确定，不许进产物次序。
 
 use alloc::boxed::Box;
 use core::fmt;
 
-use crate::{Attr, Sym, Ty};
+use crate::{Attr, Interners, Sym};
+
+/// 驻留的类型
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ty(u32);
+
+/// 预置的类型：编号固定，不用查表
+impl Ty {
+    pub const NONE: Ty = Ty(0);
+    pub const I1: Ty = Ty(1);
+    pub const I8: Ty = Ty(2);
+    pub const I16: Ty = Ty(3);
+    pub const I32: Ty = Ty(4);
+    pub const I64: Ty = Ty(5);
+    pub const INDEX: Ty = Ty(6);
+    pub const F16: Ty = Ty(7);
+    pub const BF16: Ty = Ty(8);
+    pub const F32: Ty = Ty(9);
+    pub const F64: Ty = Ty(10);
+
+    #[inline]
+    pub(crate) const fn at(id: u32) -> Self {
+        Self(id)
+    }
+
+    /// 驻留表给的编号
+    #[inline]
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// `none`：op 结构体以 `Default` 建出、类型还没填时的值
+impl Default for Ty {
+    #[inline]
+    fn default() -> Self {
+        Ty::NONE
+    }
+}
 
 /// 关键字枚举：写法 ↔ 变体
 macro_rules! keywords {
@@ -156,9 +197,36 @@ pub(crate) fn preset(data: &TypeData) -> Option<Ty> {
     })
 }
 
+/// 结构化的方言类型（`!llvm.array<4 x i32>` 读成长度与元素类型）
+pub trait TypeTrait: Sized {
+    /// 所属方言的命名空间（`llvm.array` 的 `llvm`）
+    const DIALECT: &str;
+    /// 名字，不含方言前缀（`array`）
+    const NAME: &str;
+
+    /// 从类型的内容取出；不是本类型或参数不合法为 `None`
+    fn from_type(t: &TypeData, itn: &Interners) -> Option<Self>;
+
+    /// 类型的内容，与 [`from_type`](Self::from_type) 成对
+    fn to_type(&self, itn: &Interners) -> TypeData;
+
+    /// 从句柄取出
+    #[inline]
+    fn of(t: Ty, itn: &Interners) -> Option<Self> {
+        Self::from_type(itn.ty_data(t), itn)
+    }
+
+    /// 驻留后的句柄
+    #[inline]
+    fn ty(&self, itn: &Interners) -> Ty {
+        itn.ty(self.to_type(itn))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AttrData;
 
     /// 写法读得回；不认得的、大小写不对的读不出
     #[test]
@@ -169,5 +237,44 @@ mod tests {
         assert_eq!("ui".parse(), Ok(Signedness::Unsigned));
         assert_eq!("F32".parse::<FloatKind>(), Err(()));
         assert_eq!("matrix".parse::<ShapedKind>(), Err(()));
+    }
+
+    /// `!t.array<len, elem>`
+    #[derive(Debug, PartialEq)]
+    struct Array {
+        len: i64,
+        elem: Ty,
+    }
+
+    impl TypeTrait for Array {
+        const DIALECT: &str = "t";
+        const NAME: &str = "array";
+
+        fn from_type(t: &TypeData, itn: &Interners) -> Option<Self> {
+            let TypeData::Extended { name, params } = t else { return None };
+            let [len, elem] = **params else { return None };
+            let AttrData::Type(elem) = *itn.attr_data(elem) else { return None };
+            (itn.sym_str(*name) == "t.array").then_some(Self { len: itn.attr_data(len).as_i64()?, elem })
+        }
+
+        fn to_type(&self, itn: &Interners) -> TypeData {
+            TypeData::Extended { name: itn.sym("t.array"), params: Box::from([itn.attr(AttrData::int(self.len.into(), None)), itn.attr(AttrData::Type(self.elem))]) }
+        }
+    }
+
+    /// 互转成对；别的类型、同名而参数个数或种类不对的都读不出
+    #[test]
+    fn type_round_trips() {
+        let itn = Interners::default();
+        let a = Array { len: 4, elem: Ty::I32 };
+        let t = a.ty(&itn);
+        assert_eq!(Array::of(t, &itn), Some(a));
+        assert_eq!(Array::of(Ty::I32, &itn), None);
+        let made = |name: &str, params: &[Attr]| itn.ty(TypeData::Extended { name: itn.sym(name), params: Box::from(params) });
+        let (four, elem) = (itn.attr(AttrData::int(4, None)), itn.attr(AttrData::Type(Ty::I32)));
+        assert_eq!(made("t.array", &[four, elem]), t);
+        assert_eq!(Array::of(made("t.vec", &[four, elem]), &itn), None);
+        assert_eq!(Array::of(made("t.array", &[four]), &itn), None);
+        assert_eq!(Array::of(made("t.array", &[elem, four]), &itn), None);
     }
 }

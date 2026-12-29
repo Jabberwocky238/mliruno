@@ -1,9 +1,43 @@
-//! 属性的内容 [`AttrData`]：与 [`TypeData`](crate::TypeData) 对称，子属性、类型、名字都是句柄，哈希与比较都是浅的。
-//! 常量存数值，不存写法。
+//! 属性：句柄 [`Attr`]、内容 [`AttrData`]、结构化的属性 [`AttrTrait`]。
+//!
+//! 内容与 [`TypeData`](crate::TypeData) 对称：子属性、类型、名字都是句柄，哈希与比较都是浅的。常量存数值，不存写法。
+//! 句柄不实现 `Ord`：编号随并行调度而不确定，不许进产物次序。
 
 use alloc::boxed::Box;
+use core::num::NonZeroU32;
 
-use crate::{Attr, FloatKind, Sym, Ty};
+use crate::{FloatKind, Interners, Sym, Ty};
+
+/// 驻留的属性。内部存编号 + 1：`Option<Attr>` 也只有 4 字节（缺席的 property 为 `None`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Attr(NonZeroU32);
+
+impl Attr {
+    /// 单元属性（预置）
+    pub const UNIT: Attr = Attr(NonZeroU32::MIN);
+
+    #[inline]
+    pub(crate) const fn at(id: u32) -> Self {
+        match NonZeroU32::new(id.wrapping_add(1)) {
+            Some(n) => Self(n),
+            None => panic!("属性编号溢出"),
+        }
+    }
+
+    /// 驻留表给的编号
+    #[inline]
+    pub const fn index(self) -> u32 {
+        self.0.get() - 1
+    }
+}
+
+/// 单元属性
+impl Default for Attr {
+    #[inline]
+    fn default() -> Self {
+        Attr::UNIT
+    }
+}
 
 /// 属性的内容
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -74,6 +108,32 @@ impl AttrData {
             | AttrData::Extended { ty, .. } => *ty,
             _ => None,
         }
+    }
+}
+
+/// 结构化的属性（`#llvm.linkage<internal>`、`affine_map<..>`）
+pub trait AttrTrait: Sized {
+    /// 所属方言的命名空间；内建属性为 `builtin`
+    const DIALECT: &str;
+    /// 名字，不含方言前缀
+    const NAME: &str;
+
+    /// 从属性的内容取出；不是本属性或参数不合法为 `None`
+    fn from_attr(a: &AttrData, itn: &Interners) -> Option<Self>;
+
+    /// 属性的内容，与 [`from_attr`](Self::from_attr) 成对
+    fn to_attr(&self, itn: &Interners) -> AttrData;
+
+    /// 从句柄取出
+    #[inline]
+    fn of(a: Attr, itn: &Interners) -> Option<Self> {
+        Self::from_attr(itn.attr_data(a), itn)
+    }
+
+    /// 驻留后的句柄
+    #[inline]
+    fn attr(&self, itn: &Interners) -> Attr {
+        itn.attr(self.to_attr(itn))
     }
 }
 

@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use fixedbitset::FixedBitSet;
 
 use crate::traits::{KNOWN_BITS, known_bit};
-use crate::type_data::{PRESETS, preset};
+use crate::ty::{PRESETS, preset};
 use crate::{Attr, AttrData, Dim, IdMap, Interner, KindSlots, Operation, ShapedKind, Signedness, Slot, Sym, TraitNameType, Ty, TypeData};
 
 /// 编译上下文，对应 MLIR 的 `MLIRContext`。

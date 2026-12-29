@@ -8,28 +8,24 @@
 
 extern crate alloc;
 
-mod attr_data;
-mod bit_wide;
+mod attr;
 mod context;
-mod handle;
 mod hash;
 mod id;
 mod interner;
-mod op;
 mod operation;
 mod slot;
+mod sym;
 mod traits;
-mod type_data;
+mod ty;
 
-pub use attr_data::AttrData;
-pub use bit_wide::BitWide;
+pub use attr::{Attr, AttrData, AttrTrait};
 pub use context::{Context, Interners};
-pub use handle::{Attr, Sym, Ty};
 pub use hash::{IdHasher, IdMap, IdSet};
 pub use id::{BlockId, Id, OpId, RegionId, ValueId};
 pub use interner::Interner;
-pub use op::Op;
-pub use operation::{Ids, Operation, OperationState, Part};
+pub use operation::{Ids, Op, Operation, OperationState, Part};
 pub use slot::{KindSlots, Slot, SlotArity};
-pub use traits::{AttrTrait, TraitNameType, Traits, TypeTrait};
-pub use type_data::{Dim, FloatKind, ShapedKind, Signedness, TypeData};
+pub use sym::Sym;
+pub use traits::{BitWide, TraitNameType, Traits};
+pub use ty::{Dim, FloatKind, ShapedKind, Signedness, Ty, TypeData, TypeTrait};
