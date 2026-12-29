@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Interners, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, Context, ShapedKind, Ty, TypeData};
 
 use crate::{AffineBin as Bin, AffineExpr, AffineMap, Const, Constraint, Printer, Shaped, VerifyMsg};
 use crate::dialects::linalg::{NamedParts, WinogradConv2DFmr};
@@ -16,12 +16,12 @@ pub(crate) struct LoopMaps;
 
 impl LoopMaps {
     /// 操作数的秩（非 shaped 为 0）
-    pub(crate) fn rank(itn: &Interners, ty: Ty) -> usize {
-        Shaped::of(ty, itn).and_then(|s| s.rank()).unwrap_or(0)
+    pub(crate) fn rank(ctx: &Context, ty: Ty) -> usize {
+        Shaped::of(ty, ctx).and_then(|s| s.rank()).unwrap_or(0)
     }
 
     /// 上游 `IndexingMapOpInterface::verifyImpl` 与循环维数一致的部分
-    pub(crate) fn check_maps(itn: &Interners, operands: &[Ty], maps: &[AffineMap]) -> Result<(), String> {
+    pub(crate) fn check_maps(ctx: &Context, operands: &[Ty], maps: &[AffineMap]) -> Result<(), String> {
         if maps.len() != operands.len() {
             return Err(format!("expected the number of indexing_map ({}) to be equal to the number of input/output operands ({})", maps.len(), operands.len()));
         }
@@ -29,7 +29,7 @@ impl LoopMaps {
             if m.syms != 0 {
                 return Err(format!("unexpected symbols in indexing_map #{k}"));
             }
-            let r = LoopMaps::rank(itn, v);
+            let r = LoopMaps::rank(ctx, v);
             if m.results.len() != r {
                 return Err(format!("expected operand #{k} rank ({r}) to match the result rank of indexing_map ({})", m.results.len()));
             }
@@ -40,13 +40,13 @@ impl LoopMaps {
                 return Err(format!("expected indexing_map #{k} to have {loops} dim(s) to match the number of loops"));
             }
         }
-        LoopMaps::loop_ranges(itn, operands, maps, loops)
+        LoopMaps::loop_ranges(ctx, operands, maps, loops)
     }
 
     /// 上游 `IndexingMapOpInterface::verifyImpl` 的形状一致：各循环维的范围取第一个恰为该维的结果所在的形状大小
     /// （`getShapesToLoopsMap`，取不全即不可逆，此时不查），再按 maps 推出每个操作数各维的范围与它的形状比对
-    pub(crate) fn loop_ranges(itn: &Interners, operands: &[Ty], maps: &[AffineMap], loops: u32) -> Result<(), String> {
-        let shapes: Vec<Vec<i64>> = operands.iter().map(|&v| Shaped::dims_of(v, itn).unwrap_or_default()).collect();
+    pub(crate) fn loop_ranges(ctx: &Context, operands: &[Ty], maps: &[AffineMap], loops: u32) -> Result<(), String> {
+        let shapes: Vec<Vec<i64>> = operands.iter().map(|&v| Shaped::dims_of(v, ctx).unwrap_or_default()).collect();
         let mut end: Vec<Option<i64>> = (0..loops).map(|_| None).collect();
         for (m, sh) in maps.iter().zip(&shapes) {
             for (r, &size) in m.results.iter().zip(sh) {
@@ -104,8 +104,8 @@ impl LoopMaps {
         })
     }
 
-    pub(crate) fn kind(itn: &Interners, ty: Ty) -> Option<ShapedKind> {
-        Shaped::of(ty, itn).map(|s| s.kind)
+    pub(crate) fn kind(ctx: &Context, ty: Ty) -> Option<ShapedKind> {
+        Shaped::of(ty, ctx).map(|s| s.kind)
     }
 }
 
@@ -118,12 +118,12 @@ fn compatible(a: &[i64], b: &[i64]) -> bool {
 pub struct Softmax;
 
 impl Constraint<(Ty, Ty, &Attr)> for Softmax {
-    fn check(itn: &Interners, (input, output, dimension): (Ty, Ty, &Attr)) -> Result<(), String> {
-        let (Some(a), Some(b)) = (Shaped::dims_of(input, itn), Shaped::dims_of(output, itn)) else { return Ok(()) };
+    fn check(ctx: &Context, (input, output, dimension): (Ty, Ty, &Attr)) -> Result<(), String> {
+        let (Some(a), Some(b)) = (Shaped::dims_of(input, ctx), Shaped::dims_of(output, ctx)) else { return Ok(()) };
         if !compatible(&a, &b) {
             return Err(String::from("incompatible output shape"));
         }
-        match itn.attr_data(*dimension).as_i64() {
+        match ctx.attr_data(*dimension).as_i64() {
             Some(d) if d < 0 || d >= a.len() as i64 => Err(String::from("incorrect dimension specified")),
             _ => Ok(()),
         }
@@ -132,9 +132,9 @@ impl Constraint<(Ty, Ty, &Attr)> for Softmax {
 
 /// `linalg.pack` / `linalg.unpack` 的通用检查（`commonVerifierPackAndUnPackOp`，上游是 emitError）：`unpacked` 是未打包的一边
 /// （pack 的源、unpack 的目标），`packed` 是另一边
-fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_tiles: usize, outer_dims_perm: Option<Attr>, inner_dims_pos: Attr, static_tiles: Attr) -> Result<(), VerifyMsg> {
+fn pack_unpack(ctx: &Context, unpacked: Ty, packed: Ty, results: usize, inner_tiles: usize, outer_dims_perm: Option<Attr>, inner_dims_pos: Attr, static_tiles: Attr) -> Result<(), VerifyMsg> {
     let (ut, pt) = (unpacked, packed);
-    let (Some(us), Some(ps)) = (Shaped::of(ut, itn), Shaped::of(pt, itn)) else { return Ok(()) };
+    let (Some(us), Some(ps)) = (Shaped::of(ut, ctx), Shaped::of(pt, ctx)) else { return Ok(()) };
     let (Some(ushape), Some(pshape)) = (us.dims(), ps.dims()) else {
         return Err(VerifyMsg::plain("expected both source and destination to have rank"));
     };
@@ -149,14 +149,14 @@ fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_
     if buffer && results != 0 {
         return Err(VerifyMsg::plain(format!("expected 0 results, got {results}")));
     }
-    let tiles = Const::ints_of(itn, static_tiles).unwrap_or_default();
+    let tiles = Const::ints_of(ctx, static_tiles).unwrap_or_default();
     let _ = inner_tiles;
     if tiles.contains(&0) {
         return Err(VerifyMsg::plain("invalid zero tile factor"));
     }
     let rank = ushape.len();
-    let pos = Const::ints_of(itn, inner_dims_pos).unwrap_or_default();
-    let perm = outer_dims_perm.and_then(|a| Const::ints_of(itn, a)).unwrap_or_default();
+    let pos = Const::ints_of(ctx, inner_dims_pos).unwrap_or_default();
+    let perm = outer_dims_perm.and_then(|a| Const::ints_of(ctx, a)).unwrap_or_default();
     let invalid = |v: &[i64]| {
         let mut seen = v.to_vec();
         seen.sort_unstable();
@@ -210,7 +210,7 @@ fn pack_unpack(itn: &Interners, unpacked: Ty, packed: Ty, results: usize, inner_
     expected.extend(&tiles);
     if !compatible(&expected, &pshape) {
         let kind = if tensor { ShapedKind::Tensor } else { ShapedKind::MemRef };
-        let make = |dims: &[i64]| Printer::type_text(itn, itn.ty(TypeData::Shaped { kind, shape: Some(dims.iter().map(|&d| Shaped::dim(d)).collect()), elem: us.elem, extras: Default::default() }));
+        let make = |dims: &[i64]| Printer::type_text(ctx, ctx.ty(TypeData::Shaped { kind, shape: Some(dims.iter().map(|&d| Shaped::dim(d)).collect()), elem: us.elem, extras: Default::default() }));
         return Err(VerifyMsg::plain(format!("expected '{}' for the packed domain value, got '{}'", make(&expected), make(&pshape))));
     }
     Ok(())
@@ -222,8 +222,8 @@ pub struct UnPack;
 type UnPackArgs<'f> = (Ty, Ty, &'f [Ty], &'f Option<Attr>, &'f Attr, &'f Attr, &'f [Ty]);
 
 impl Constraint<UnPackArgs<'_>> for UnPack {
-    fn check(itn: &Interners, (source, dest, inner_tiles, perm, pos, tiles, result): UnPackArgs<'_>) -> Result<(), VerifyMsg> {
-        pack_unpack(itn, dest, source, result.len(), inner_tiles.len(), *perm, *pos, *tiles)
+    fn check(ctx: &Context, (source, dest, inner_tiles, perm, pos, tiles, result): UnPackArgs<'_>) -> Result<(), VerifyMsg> {
+        pack_unpack(ctx, dest, source, result.len(), inner_tiles.len(), *perm, *pos, *tiles)
     }
 }
 
@@ -240,8 +240,8 @@ fn fmr(f: &WinogradConv2DFmr) -> (i64, i64) {
 pub struct WinogradFilter;
 
 impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradFilter {
-    fn check(itn: &Interners, (filter, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(fs), Some(os)) = (Shaped::dims_of(filter, itn), Shaped::dims_of(output, itn)) else { return Ok(()) };
+    fn check(ctx: &Context, (filter, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(fs), Some(os)) = (Shaped::dims_of(filter, ctx), Shaped::dims_of(output, ctx)) else { return Ok(()) };
         if fs.len() != 4 {
             return Ok(());
         }
@@ -268,8 +268,8 @@ impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradFilter {
 pub struct WinogradInput;
 
 impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradInput {
-    fn check(itn: &Interners, (input, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(is), Some(os)) = (Shaped::dims_of(input, itn), Shaped::dims_of(output, itn)) else { return Ok(()) };
+    fn check(ctx: &Context, (input, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(is), Some(os)) = (Shaped::dims_of(input, ctx), Shaped::dims_of(output, ctx)) else { return Ok(()) };
         if is.len() != 4 || os.len() != 6 {
             return Ok(());
         }
@@ -301,8 +301,8 @@ impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradInput {
 pub struct WinogradOutput;
 
 impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradOutput {
-    fn check(itn: &Interners, (value, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(vs), Some(os)) = (Shaped::dims_of(value, itn), Shaped::dims_of(output, itn)) else { return Ok(()) };
+    fn check(ctx: &Context, (value, output, f): (Ty, Ty, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(vs), Some(os)) = (Shaped::dims_of(value, ctx), Shaped::dims_of(output, ctx)) else { return Ok(()) };
         if vs.len() != 6 || os.len() != 4 {
             return Ok(());
         }
@@ -339,9 +339,9 @@ impl Constraint<(Ty, Ty, &WinogradConv2DFmr)> for WinogradOutput {
 pub struct StructuredMaps;
 
 impl Constraint<(&[Ty], &[Ty], &Option<Attr>)> for StructuredMaps {
-    fn check(itn: &Interners, (ins, outs, maps): (&[Ty], &[Ty], &Option<Attr>)) -> Result<(), String> {
-        let Some(maps) = maps.and_then(|a| NamedParts::maps_of(itn, a)) else { return Ok(()) };
-        LoopMaps::check_maps(itn, &[ins, outs].concat(), &maps)
+    fn check(ctx: &Context, (ins, outs, maps): (&[Ty], &[Ty], &Option<Attr>)) -> Result<(), String> {
+        let Some(maps) = maps.and_then(|a| NamedParts::maps_of(ctx, a)) else { return Ok(()) };
+        LoopMaps::check_maps(ctx, &[ins, outs].concat(), &maps)
     }
 }
 
@@ -349,18 +349,18 @@ impl Constraint<(&[Ty], &[Ty], &Option<Attr>)> for StructuredMaps {
 pub struct ElementwiseMaps;
 
 impl Constraint<(&[Ty], &[Ty])> for ElementwiseMaps {
-    fn check(itn: &Interners, (ins, outs): (&[Ty], &[Ty])) -> Result<(), String> {
+    fn check(ctx: &Context, (ins, outs): (&[Ty], &[Ty])) -> Result<(), String> {
         let operands = [ins, outs].concat();
         let Some(&out) = outs.first() else { return Ok(()) };
-        let r = u32::try_from(LoopMaps::rank(itn, out)).unwrap_or(0);
+        let r = u32::try_from(LoopMaps::rank(ctx, out)).unwrap_or(0);
         let maps: Vec<AffineMap> = operands
             .iter()
             .map(|&v| {
-                let results = if Shaped::of(v, itn).is_some() { (0..r).map(AffineExpr::Dim).collect() } else { Vec::new() };
+                let results = if Shaped::of(v, ctx).is_some() { (0..r).map(AffineExpr::Dim).collect() } else { Vec::new() };
                 AffineMap { dims: r, syms: 0, results }
             })
             .collect();
-        LoopMaps::check_maps(itn, &operands, &maps)
+        LoopMaps::check_maps(ctx, &operands, &maps)
     }
 }
 
@@ -384,8 +384,8 @@ fn subset(m: &AffineMap, default: &AffineMap) -> bool {
 }
 
 /// 写了的 maps；与缺省相同（没有自定义）时为 `None`
-fn user_maps(itn: &Interners, maps: &Option<Attr>, defaults: &[AffineMap]) -> Option<Vec<AffineMap>> {
-    let maps = NamedParts::maps_of(itn, (*maps)?)?;
+fn user_maps(ctx: &Context, maps: &Option<Attr>, defaults: &[AffineMap]) -> Option<Vec<AffineMap>> {
+    let maps = NamedParts::maps_of(ctx, (*maps)?)?;
     (maps != defaults).then_some(maps)
 }
 
@@ -393,9 +393,9 @@ fn user_maps(itn: &Interners, maps: &Option<Attr>, defaults: &[AffineMap]) -> Op
 pub struct MatmulMaps;
 
 impl Constraint<(&Option<Attr>,)> for MatmulMaps {
-    fn check(itn: &Interners, (maps,): (&Option<Attr>,)) -> Result<(), String> {
+    fn check(ctx: &Context, (maps,): (&Option<Attr>,)) -> Result<(), String> {
         let defaults = [map_of(3, &[0, 2]), map_of(3, &[2, 1]), map_of(3, &[0, 1])];
-        let Some(maps) = user_maps(itn, maps, &defaults) else { return Ok(()) };
+        let Some(maps) = user_maps(ctx, maps, &defaults) else { return Ok(()) };
         for i in 0..2 {
             let (Some(m), d) = (maps.get(i), &defaults[i]) else { continue };
             if !subset(m, d) {
@@ -457,9 +457,9 @@ fn batch_maps(maps: &[AffineMap], defaults: &[AffineMap; 3], reduce: bool) -> Re
 pub struct BatchMatmulMaps;
 
 impl Constraint<(&Option<Attr>,)> for BatchMatmulMaps {
-    fn check(itn: &Interners, (maps,): (&Option<Attr>,)) -> Result<(), String> {
+    fn check(ctx: &Context, (maps,): (&Option<Attr>,)) -> Result<(), String> {
         let defaults = [map_of(4, &[0, 1, 3]), map_of(4, &[0, 3, 2]), map_of(4, &[0, 1, 2])];
-        match user_maps(itn, maps, &defaults) {
+        match user_maps(ctx, maps, &defaults) {
             Some(m) => batch_maps(&m, &defaults, false),
             None => Ok(()),
         }
@@ -470,9 +470,9 @@ impl Constraint<(&Option<Attr>,)> for BatchMatmulMaps {
 pub struct BatchReduceMatmulMaps;
 
 impl Constraint<(&Option<Attr>,)> for BatchReduceMatmulMaps {
-    fn check(itn: &Interners, (maps,): (&Option<Attr>,)) -> Result<(), String> {
+    fn check(ctx: &Context, (maps,): (&Option<Attr>,)) -> Result<(), String> {
         let defaults = [map_of(4, &[0, 1, 3]), map_of(4, &[0, 3, 2]), map_of(4, &[1, 2])];
-        match user_maps(itn, maps, &defaults) {
+        match user_maps(ctx, maps, &defaults) {
             Some(m) => batch_maps(&m, &defaults, true),
             None => Ok(()),
         }

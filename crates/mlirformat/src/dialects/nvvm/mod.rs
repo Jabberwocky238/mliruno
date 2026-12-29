@@ -1,7 +1,7 @@
 //! nvvm 方言（按上游 NVVMOps.td 由 scripts/port/td_dialect.py 生成，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attr, BlockId, Context, Interners, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
+use mlircontext::{Attr, BlockId, Context, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};

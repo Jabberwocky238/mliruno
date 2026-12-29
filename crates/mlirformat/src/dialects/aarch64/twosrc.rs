@@ -48,9 +48,9 @@ impl Form {
             return p.err("寄存器位宽不一致");
         }
         p.end_line()?;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
-        let ty = rm.ty(ssa.cfg().interners());
+        let ty = rm.ty(ssa.ctx());
         let mv = p.read_reg(ssa, rm.unit(R31::Zr), ty);
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Fields { rn: n, rm: mv, rd })

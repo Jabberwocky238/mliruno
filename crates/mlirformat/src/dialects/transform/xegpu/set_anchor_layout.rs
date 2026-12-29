@@ -31,12 +31,12 @@ pub struct SetAnchorLayoutOp {
 impl<'a> IRParse<'a> for SetAnchorLayoutOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.xegpu.set_anchor_layout", true);
+        let mut f = syntax::Form::new(p.ctx(), "transform.xegpu.set_anchor_layout", true);
         let target = p.value(ssa)?;
         if p.eat_kw("index") {
             p.expect("=")?;
             let n = syntax::signed(p)?;
-            f.attr("index", Body::int_attr(p.interners(), n, Ty::I64));
+            f.attr("index", Body::int_attr(p.ctx(), n, Ty::I64));
         }
         if !p.eat_kw("sg_layout") {
             return p.err("expected `sg_layout`");
@@ -68,20 +68,19 @@ impl<'a> IRParse<'a> for SetAnchorLayoutOp {
 impl IRPrint for SetAnchorLayoutOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = format!(" {}", p.value(self.target));
-        if let Some(n) = self.index.and_then(|a| itn.attr_data(a).as_i64()) {
+        if let Some(n) = self.index.and_then(|a| ctx.attr_data(a).as_i64()) {
             out.push_str(&format!(" index = {n}"));
         }
-        out.push_str(&format!(" sg_layout = {}", syntax::show_list(p, itn, &self.sg_layout, self.static_sg_layout)));
-        out.push_str(&format!(" sg_data = {}", syntax::show_list(p, itn, &self.sg_data, self.static_sg_data)));
+        out.push_str(&format!(" sg_layout = {}", syntax::show_list(p, ctx, &self.sg_layout, self.static_sg_layout)));
+        out.push_str(&format!(" sg_data = {}", syntax::show_list(p, ctx, &self.sg_data, self.static_sg_data)));
         if self.static_inst_data.is_some() {
-            out.push_str(&format!(" inst_data = {}", syntax::show_list(p, itn, &self.inst_data, self.static_inst_data)));
+            out.push_str(&format!(" inst_data = {}", syntax::show_list(p, ctx, &self.inst_data, self.static_inst_data)));
         }
-        out.push_str(&syntax::show_opt_ints(itn, "order", self.order));
-        out.push_str(&syntax::show_opt_ints(itn, "slice_dims", self.slice_dims));
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["index", "static_sg_layout", "static_sg_data", "static_inst_data", "order", "slice_dims"], &[], false));
+        out.push_str(&syntax::show_opt_ints(ctx, "order", self.order));
+        out.push_str(&syntax::show_opt_ints(ctx, "slice_dims", self.slice_dims));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["index", "static_sg_layout", "static_sg_data", "static_inst_data", "order", "slice_dims"], &[], false));
         out.push_str(&syntax::show_operand_types(ssa, &s));
         out
     }

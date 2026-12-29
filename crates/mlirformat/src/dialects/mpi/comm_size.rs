@@ -25,6 +25,6 @@ impl<'a> IRParse<'a> for CommSizeOp {
 impl IRPrint for CommSizeOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ops: Vec<String> = [self.comm].iter().map(|&v| p.value(v)).collect();
-        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]), "", print_results(ssa, &self.retval, self.size))
+        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(ssa.ctx(), &self.attrs, &[]), "", print_results(ssa, &self.retval, self.size))
     }
 }

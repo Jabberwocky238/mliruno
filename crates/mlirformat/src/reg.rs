@@ -15,17 +15,17 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, BlockId, Interners, OpId, Operation, Part, RegionId, StaticSingleAssignment, Traits, Ty, ValueId};
+use mlircontext::{At, BlockId, Context, OpId, Operation, Part, RegionId, StaticSingleAssignment, Traits, Ty, ValueId};
 
 use crate::{Dialects, ParseError, PrintError, Printer};
 
 /// 寄存器类型：`!aarch64.x<5>`、`!riscv.x<10>` 这类值类型在 Rust 里的样子。
 pub trait Reg: Sized + Copy + Default {
     /// 从值的类型读；不是本类寄存器为 `Err`
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()>;
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()>;
 
     /// 寄存器类型的驻留句柄
-    fn ty(self, itn: &Interners) -> Ty;
+    fn ty(self, ctx: &Context) -> Ty;
 
     /// 汇编名；虚拟寄存器为 `None`
     fn asm_name(&self) -> Option<String>;
@@ -47,8 +47,8 @@ pub trait Reg: Sized + Copy + Default {
 
     /// 值 `v` 的寄存器（取自它的类型）；`op` 用于报错
     fn of_value(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<Self, PrintError> {
-        let (itn, ty) = (ssa.cfg().interners(), ssa.value(v).ty());
-        Self::from_type(itn, ty).map_err(|()| PrintError::new(format!("{op}: 操作数类型 {} 不是该类寄存器", Printer::type_text(itn, ty))))
+        let (ctx, ty) = (ssa.ctx(), ssa.value(v).ty());
+        Self::from_type(ctx, ty).map_err(|()| PrintError::new(format!("{op}: 操作数类型 {} 不是该类寄存器", Printer::type_text(ctx, ty))))
     }
 
     /// 汇编名；虚拟寄存器报错
@@ -141,7 +141,7 @@ impl Flow {
     /// 当前块最后一个 op 是终结 op
     fn ends_with_terminator(&self, ssa: &StaticSingleAssignment<'_>, dialects: &Dialects) -> bool {
         ssa.block(self.block).last_op()
-            .and_then(|op| dialects.entry(ssa.cfg().interners(), ssa.op(op).data()))
+            .and_then(|op| dialects.entry(ssa.ctx(), ssa.op(op).data()))
             .is_some_and(|e| e.traits.contains(&Traits::IS_TERMINATOR))
     }
 
@@ -176,8 +176,8 @@ impl Flow {
         if !self.ends_with_terminator(ssa, dialects) {
             let name = alloc::format!("{ns}.fallthrough");
             let kind = dialects.kind_of(&name).ok_or_else(|| alloc::format!("方言 {ns} 没有 `{name}`，块不能落空"))?;
-            let mut state = Operation::new(ssa.cfg().interners().sym(&name)).with_operands([]).with_successor(b);
-            dialects.stamp_as(ssa.cfg().interners(), &mut state, Some(kind));
+            let mut state = Operation::new(ssa.ctx().sym(&name)).with_operands([]).with_successor(b);
+            dialects.stamp_as(ssa.ctx(), &mut state, Some(kind));
             let op = ssa.create(state);
             ssa.op_mut(op).insert(At::End(self.block));
         }

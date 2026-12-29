@@ -23,16 +23,16 @@ pub struct LinalgIndex;
 
 impl ContextConstraint<(&Attr,)> for LinalgIndex {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (dim,): (&Attr,)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let Some(parent) = ssa.op(op).parent_op().filter(|&p| is_linalg_op(ssa, p)) else {
             return Err(String::from("expected parent op with LinalgOp interface"));
         };
         let Some(g) = ssa.op(parent).get::<Generic>() else { return Ok(()) };
-        let loops = match itn.attr_data(g.iterator_types) {
+        let loops = match ctx.attr_data(g.iterator_types) {
             AttrData::Array(xs) => xs.len() as i64,
             _ => return Ok(()),
         };
-        match itn.attr_data(*dim).as_i64() {
+        match ctx.attr_data(*dim).as_i64() {
             Some(d) if d >= loops => Err(format!("expected dim ({d}) to be lower than the number of loops ({loops}) of the enclosing LinalgOp")),
             _ => Ok(()),
         }
@@ -44,7 +44,7 @@ pub struct LinalgYield;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (values,): (&Vec<ValueId>,)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let Some(parent) = ssa.op(op).parent_op() else { return Ok(()) };
         let p = ssa.op(parent);
         if p.regions().len() != 1 || ssa.region(p.regions()[0]).blocks().is_empty() {
@@ -63,13 +63,13 @@ impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
         }
         for (i, (v, o)) in values.iter().zip(outs).enumerate() {
             let ot = ssa.value(*o).ty();
-            let elem = match Shaped::of(ot, itn) {
-                Some(s) if s.kind == ShapedKind::MemRef || (s.kind == ShapedKind::Tensor && s.shape.is_some()) => Shaped::elem_of(ot, itn),
+            let elem = match Shaped::of(ot, ctx) {
+                Some(s) if s.kind == ShapedKind::MemRef || (s.kind == ShapedKind::Tensor && s.shape.is_some()) => Shaped::elem_of(ot, ctx),
                 _ => ot,
             };
             let vt = ssa.value(*v).ty();
             if vt != elem {
-                return Err(format!("type of yield operand {} ('{vt}') doesn't match the element type of the enclosing linalg.generic op ('{elem}')", i + 1, vt = Printer::type_text(itn, vt), elem = Printer::type_text(itn, elem)));
+                return Err(format!("type of yield operand {} ('{vt}') doesn't match the element type of the enclosing linalg.generic op ('{elem}')", i + 1, vt = Printer::type_text(ctx, vt), elem = Printer::type_text(ctx, elem)));
             }
         }
         Ok(())
@@ -81,18 +81,18 @@ pub struct StructuredOp;
 
 impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId)> for StructuredOp {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (ins, outs, region): (&Vec<ValueId>, &Vec<ValueId>, &RegionId)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
         let tys: Vec<Ty> = operands.iter().map(|&v| ssa.value(v).ty()).collect();
-        let tensor = tys.iter().any(|&t| LoopMaps::kind(itn, t) == Some(ShapedKind::Tensor));
-        let memref = tys.iter().any(|&t| LoopMaps::kind(itn, t) == Some(ShapedKind::MemRef));
+        let tensor = tys.iter().any(|&t| LoopMaps::kind(ctx, t) == Some(ShapedKind::Tensor));
+        let memref = tys.iter().any(|&t| LoopMaps::kind(ctx, t) == Some(ShapedKind::MemRef));
         if tensor && memref {
             return Err(String::from("expected to have pure tensor or buffer semantics"));
         }
         for (k, &t) in tys.iter().enumerate() {
-            match Shaped::of(t, itn) {
-                Some(s) if s.kind == ShapedKind::Tensor && s.shape.is_none() => return Err(format!("operand #{k} must be a ranked tensor, but got '{}'", Printer::type_text(itn, t))),
-                Some(s) if s.kind == ShapedKind::MemRef && s.shape.is_none() => return Err(format!("operand #{k} must be a ranked memref, but got '{}'", Printer::type_text(itn, t))),
+            match Shaped::of(t, ctx) {
+                Some(s) if s.kind == ShapedKind::Tensor && s.shape.is_none() => return Err(format!("operand #{k} must be a ranked tensor, but got '{}'", Printer::type_text(ctx, t))),
+                Some(s) if s.kind == ShapedKind::MemRef && s.shape.is_none() => return Err(format!("operand #{k} must be a ranked memref, but got '{}'", Printer::type_text(ctx, t))),
                 _ => {}
             }
         }
@@ -103,13 +103,13 @@ impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId)> for Structured
             return Err(String::from("expected as many non-induction variable region arguments as the number of input/output operands"));
         }
         for (k, (&t, &a)) in tys.iter().zip(args).enumerate() {
-            let elem = match Shaped::of(t, itn) {
+            let elem = match Shaped::of(t, ctx) {
                 Some(s) if s.kind != ShapedKind::Vector => s.elem,
                 _ => t,
             };
             let at = ssa.value(a).ty();
             if at != elem {
-                return Err(format!("expected type of bb argument #{k} ({at}) to match element or self type of the corresponding operand ({elem})", at = Printer::type_text(itn, at), elem = Printer::type_text(itn, elem)));
+                return Err(format!("expected type of bb argument #{k} ({at}) to match element or self type of the corresponding operand ({elem})", at = Printer::type_text(ctx, at), elem = Printer::type_text(ctx, elem)));
             }
         }
         Ok(())
@@ -121,9 +121,9 @@ pub struct MemoMaps;
 
 impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>)> for MemoMaps {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (ins, outs): (&Vec<ValueId>, &Vec<ValueId>)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
-        let Some(maps) = ssa.op(op).data().attr(itn, "linalg.memoized_indexing_maps").and_then(|a| NamedParts::maps_of(itn, a)) else { return Ok(()) };
+        let ctx = ssa.ctx();
+        let Some(maps) = ssa.op(op).data().attr(ctx, "linalg.memoized_indexing_maps").and_then(|a| NamedParts::maps_of(ctx, a)) else { return Ok(()) };
         let operands: Vec<Ty> = ins.iter().chain(outs).map(|&v| ssa.value(v).ty()).collect();
-        LoopMaps::check_maps(itn, &operands, &maps)
+        LoopMaps::check_maps(ctx, &operands, &maps)
     }
 }

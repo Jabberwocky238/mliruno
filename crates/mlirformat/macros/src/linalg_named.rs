@@ -194,7 +194,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         .map(|i| match args.binds.iter().find(|b| b.0 == i) {
             Some((_, a, at)) => {
                 let v = if *a == "cast" { format_ident!("__cast_attr") } else { format_ident!("__prop_{}", a) };
-                quote!(#root::AffineExpr::Const(#root::dialects::linalg::dense_at(ssa.cfg().interners(), #v, #at)))
+                quote!(#root::AffineExpr::Const(#root::dialects::linalg::dense_at(ssa.ctx(), #v, #at)))
             }
             None => quote!(#root::AffineExpr::Sym(#i)),
         })
@@ -203,7 +203,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     // 都没有（逐元素 op）为 `None`
     let parts_maps = if has_maps {
         let fallback = if defaults.is_empty() { quote!(::core::option::Option::None) } else { quote!(::core::option::Option::Some(#defaults_fn_ident())) };
-        quote!(self.indexing_maps.and_then(|a| #root::dialects::linalg::NamedParts::maps_of(ssa.cfg().interners(), a)).or_else(|| #fallback))
+        quote!(self.indexing_maps.and_then(|a| #root::dialects::linalg::NamedParts::maps_of(ssa.ctx(), a)).or_else(|| #fallback))
     } else if !memo.is_empty() {
         let binds = args.attrs.iter().map(|a| {
             let v = if *a == "cast" { format_ident!("__cast_attr") } else { format_ident!("__prop_{}", a) };
@@ -212,7 +212,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         quote!({
             #(#binds)*
             let __syms: ::std::vec::Vec<#root::AffineExpr> = ::std::vec![#(#sym_exprs),*];
-            #root::dialects::linalg::NamedParts::maps_of(ssa.cfg().interners(), #root::dialects::linalg::memo_maps(ssa.cfg().interners(), &[#(#memo),*], &__syms))
+            #root::dialects::linalg::NamedParts::maps_of(ssa.ctx(), #root::dialects::linalg::memo_maps(ssa.ctx(), &[#(#memo),*], &__syms))
         })
     } else {
         quote!(::core::option::Option::None)
@@ -221,11 +221,11 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         quote!()
     } else {
         quote! {
-            if !__n.attrs.iter().any(|a| ssa.cfg().interners().sym_str(a.0) == "linalg.memoized_indexing_maps") {
+            if !__n.attrs.iter().any(|a| ssa.ctx().sym_str(a.0) == "linalg.memoized_indexing_maps") {
                 let __syms: ::std::vec::Vec<#root::AffineExpr> = ::std::vec![#(#sym_exprs),*];
-                let __maps = #root::dialects::linalg::memo_maps(ssa.cfg().interners(), &[#(#memo),*], &__syms);
-                __n.attrs.push((ssa.cfg().interners().sym("linalg.memoized_indexing_maps"), __maps));
-                #root::Printer::sort_by_name(ssa.cfg().interners(), &mut __n.attrs);
+                let __maps = #root::dialects::linalg::memo_maps(ssa.ctx(), &[#(#memo),*], &__syms);
+                __n.attrs.push((ssa.ctx().sym("linalg.memoized_indexing_maps"), __maps));
+                #root::Printer::sort_by_name(ssa.ctx(), &mut __n.attrs);
             }
         }
     };
@@ -269,29 +269,29 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let maps_init = if args.maps_required {
         quote!(indexing_maps: ::core::option::Option::Some(__n.maps.ok_or_else(|| #root::ParseError::new(p.pos(), ::std::format!("{}: needs indexing_maps", #name)))?),)
     } else if has_maps {
-        quote!(indexing_maps: __n.maps.or_else(|| ::core::option::Option::Some(#root::dialects::linalg::maps_attr(ssa.cfg().interners(), &#defaults_fn()))),)
+        quote!(indexing_maps: __n.maps.or_else(|| ::core::option::Option::Some(#root::dialects::linalg::maps_attr(ssa.ctx(), &#defaults_fn()))),)
     } else {
         quote!()
     };
     let maps_shown = if args.maps_required {
         quote!(self.indexing_maps)
     } else if has_maps {
-        quote!(self.indexing_maps.filter(|&m| !#root::dialects::linalg::is_default_maps(ssa.cfg().interners(), m, &#defaults_fn())))
+        quote!(self.indexing_maps.filter(|&m| !#root::dialects::linalg::is_default_maps(ssa.ctx(), m, &#defaults_fn())))
     } else {
         quote!(::core::option::Option::None)
     };
     let unsigned = if prop_names.iter().any(|n| n == "cast") {
-        quote!(let __unsigned = __cast_attr.is_some_and(|a| #root::Printer::attr_text(ssa.cfg().interners(), a).contains("cast_unsigned"));)
+        quote!(let __unsigned = __cast_attr.is_some_and(|a| #root::Printer::attr_text(ssa.ctx(), a).contains("cast_unsigned"));)
     } else {
         quote!(let __unsigned = false;)
     };
     let prop_takes = props.iter().map(|p| {
         let n = p.to_string();
         if n == "cast" {
-            quote!(let __cast_attr = __n.take(ssa.cfg().interners(), #n);)
+            quote!(let __cast_attr = __n.take(ssa.ctx(), #n);)
         } else {
             let v = format_ident!("__prop_{}", p);
-            quote!(let #v = __n.take(ssa.cfg().interners(), #n);)
+            quote!(let #v = __n.take(ssa.ctx(), #n);)
         }
     });
     let prop_inits = props.iter().map(|p| {
@@ -306,7 +306,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         let n = p.to_string();
         quote! {
             if let ::core::option::Option::Some(a) = self.#p {
-                __props.push((ssa.cfg().interners().sym(#n), a));
+                __props.push((ssa.ctx().sym(#n), a));
             }
         }
     });

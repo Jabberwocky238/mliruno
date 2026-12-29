@@ -122,12 +122,12 @@ impl McBits for FliImm {
 
 /// IR 里写下标（`[imm = 16]`）
 impl PropValue for FliImm {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
-        <u8 as PropValue>::from_attr(itn, a, spec).ok().and_then(|v| Self::checked(i128::from(v))).ok_or(())
+    fn from_attr(ctx: &mlircontext::Context, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
+        <u8 as PropValue>::from_attr(ctx, a, spec).ok().and_then(|v| Self::checked(i128::from(v))).ok_or(())
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, _: &Slot) -> Option<Attr> {
-        Some(itn.attr(AttrData::int(i128::from(self.0), None)))
+    fn to_attr(&self, ctx: &mlircontext::Context, _: &Slot) -> Option<Attr> {
+        Some(ctx.attr(AttrData::int(i128::from(self.0), None)))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -135,15 +135,15 @@ impl PropValue for FliImm {
         Self::checked(i128::from(v)).map_or_else(|| p.err(format!("fli 立即数下标 {v} 超出 0–31")), Ok)
     }
 
-    fn print(&self, _: &mlircontext::Interners, _: &Slot) -> String {
+    fn print(&self, _: &mlircontext::Context, _: &Slot) -> String {
         format!("{}", self.0)
     }
 
-    fn present(&self, _: &mlircontext::Interners, _: &Slot) -> bool {
+    fn present(&self, _: &mlircontext::Context, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Interners, _: &Slot) -> Self {
+    fn absent(_: &mlircontext::Context, _: &Slot) -> Self {
         Self(0)
     }
 

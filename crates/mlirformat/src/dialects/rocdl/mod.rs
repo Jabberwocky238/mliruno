@@ -1,7 +1,7 @@
 //! rocdl 方言（按上游 ROCDLOps.td 由 scripts/port/td_dialect.py 生成，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attr, AttrData, BlockId, Context, Interners, RegionId, Slot, Ty, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Context, RegionId, Slot, Ty, ValueId};
 
 #[allow(unused_imports)]
 use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, PropValue};
@@ -398,8 +398,8 @@ pub struct CachePolicy(pub Attr);
 
 impl CachePolicy {
     /// 缺省：`0 : i32`
-    fn zero(itn: &Interners) -> Self {
-        Self(Body::int_attr(itn, 0, Ty::I32))
+    fn zero(ctx: &Context) -> Self {
+        Self(Body::int_attr(ctx, 0, Ty::I32))
     }
 }
 
@@ -407,11 +407,11 @@ impl CachePolicy {
 const CACHE_POLICY_FAMILIES: [(&str, &str); 4] = [("pre_gfx12", "pre_gfx12_cache_policy"), ("gfx942", "gfx942_cache_policy"), ("gfx12", "gfx12_cache_policy"), ("gfx12_atomic", "gfx12_atomic_cache_policy")];
 
 impl PropValue for CachePolicy {
-    fn from_attr(itn: &Interners, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
-        Ok(a.map_or_else(|| Self::zero(itn), Self))
+    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        Ok(a.map_or_else(|| Self::zero(ctx), Self))
     }
 
-    fn to_attr(&self, _: &Interners, _: &Slot) -> Option<Attr> {
+    fn to_attr(&self, _: &Context, _: &Slot) -> Option<Attr> {
         Some(self.0)
     }
 
@@ -419,7 +419,7 @@ impl PropValue for CachePolicy {
         p.ws();
         if p.peek().is_some_and(|c| c.is_ascii_digit()) {
             let n: u32 = p.number()?;
-            return Ok(Self(Body::int_attr(p.interners(), n.into(), Ty::I32)));
+            return Ok(Self(Body::int_attr(p.ctx(), n.into(), Ty::I32)));
         }
         let family = p.ident()?;
         let Some((_, mnemonic)) = CACHE_POLICY_FAMILIES.iter().find(|(f, _)| *f == family) else {
@@ -432,28 +432,28 @@ impl PropValue for CachePolicy {
             flags.push_str(p.ident()?);
         }
         p.expect(">")?;
-        Ok(Self(Body::attr(p.interners(), "rocdl", &format!("<{mnemonic} {flags}>"))))
+        Ok(Self(Body::attr(p.ctx(), "rocdl", &format!("<{mnemonic} {flags}>"))))
     }
 
-    fn print(&self, itn: &Interners, _: &Slot) -> String {
+    fn print(&self, ctx: &Context, _: &Slot) -> String {
         let family = |body: &str| {
             let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
             let (m, flags) = inner.split_once(' ')?;
             let (f, _) = CACHE_POLICY_FAMILIES.iter().find(|(_, x)| *x == m)?;
             Some(format!("{f}<{flags}>"))
         };
-        match itn.attr_data(self.0) {
-            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(itn, self.0),
-            AttrData::Extended { ty: None, .. } => Body::of(itn, self.0, "rocdl").and_then(family).unwrap_or_else(|| Printer::attr_text(itn, self.0)),
-            _ => Printer::attr_text(itn, self.0),
+        match ctx.attr_data(self.0) {
+            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(ctx, self.0),
+            AttrData::Extended { ty: None, .. } => Body::of(ctx, self.0, "rocdl").and_then(family).unwrap_or_else(|| Printer::attr_text(ctx, self.0)),
+            _ => Printer::attr_text(ctx, self.0),
         }
     }
 
-    fn present(&self, _: &Interners, _: &Slot) -> bool {
+    fn present(&self, _: &Context, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Interners, _: &Slot) -> Self {
+    fn absent(_: &Context, _: &Slot) -> Self {
         Self::default()
     }
 

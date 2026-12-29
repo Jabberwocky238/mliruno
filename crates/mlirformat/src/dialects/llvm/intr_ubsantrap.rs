@@ -19,7 +19,7 @@ impl<'a> IRParse<'a> for UBSanTrap {
         let props = p.opt_dict()?;
         p.expect(">")?;
         let mut op = UBSanTrap::default();
-        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), props) {
+        if let Err(e) = op.__absorb_attrs(ssa.ctx(), props) {
             return p.err(e);
         }
         if !op.attrs.is_empty() {
@@ -32,6 +32,6 @@ impl<'a> IRParse<'a> for UBSanTrap {
 
 impl IRPrint for UBSanTrap {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        alloc::format!(" <{{failureKind = {}}}>{}", Printer::attr_text(ssa.cfg().interners(), self.failure_kind), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]))
+        alloc::format!(" <{{failureKind = {}}}>{}", Printer::attr_text(ssa.ctx(), self.failure_kind), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }

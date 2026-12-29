@@ -4,7 +4,7 @@
 
 use alloc::string::{String, ToString};
 
-use mlircontext::{Attr, FloatKind, Interners, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, FloatKind, Context, ShapedKind, Ty, TypeData};
 
 use crate::{Constraint, Printer};
 use crate::shaped::Shaped;
@@ -13,35 +13,35 @@ use crate::shaped::Shaped;
 pub(crate) struct XevmTy;
 
 impl XevmTy {
-    pub(crate) fn float(itn: &Interners, ty: Ty, ks: &[FloatKind]) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Float(k) if ks.contains(k))
+    pub(crate) fn float(ctx: &Context, ty: Ty, ks: &[FloatKind]) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Float(k) if ks.contains(k))
     }
 }
 
-fn is_vector(itn: &Interners, ty: Ty) -> bool {
-    Shaped::of(ty, itn).is_some_and(|s| s.kind == ShapedKind::Vector)
+fn is_vector(ctx: &Context, ty: Ty) -> bool {
+    Shaped::of(ty, ctx).is_some_and(|s| s.kind == ShapedKind::Vector)
 }
 
 /// 一维定长向量
-fn vec1(itn: &Interners, ty: Ty) -> bool {
-    is_vector(itn, ty) && Shaped::dims_of(ty, itn).is_some_and(|d| d.len() == 1 && d[0] >= 0) && Shaped::of(ty, itn).is_some_and(|s| !s.shape.is_some_and(|sh| sh.iter().any(|d| matches!(d, mlircontext::Dim::Scalable(_)))))
+fn vec1(ctx: &Context, ty: Ty) -> bool {
+    is_vector(ctx, ty) && Shaped::dims_of(ty, ctx).is_some_and(|d| d.len() == 1 && d[0] >= 0) && Shaped::of(ty, ctx).is_some_and(|s| !s.shape.is_some_and(|sh| sh.iter().any(|d| matches!(d, mlircontext::Dim::Scalable(_)))))
 }
 
-fn signless(itn: &Interners, ty: Ty, ws: &[u32]) -> bool {
-    Shaped::int_width_of(ty, itn).is_some_and(|(w, s)| s == mlircontext::Signedness::Signless && ws.contains(&w))
+fn signless(ctx: &Context, ty: Ty, ws: &[u32]) -> bool {
+    Shaped::int_width_of(ty, ctx).is_some_and(|(w, s)| s == mlircontext::Signedness::Signless && ws.contains(&w))
 }
 
-fn any_int(itn: &Interners, ty: Ty, ws: &[u32]) -> bool {
-    Shaped::int_width_of(ty, itn).is_some_and(|(w, _)| ws.contains(&w))
+fn any_int(ctx: &Context, ty: Ty, ws: &[u32]) -> bool {
+    Shaped::int_width_of(ty, ctx).is_some_and(|(w, _)| ws.contains(&w))
 }
 
 /// 上游 `verify1DBlockArg`
-fn block_1d(itn: &Interners, ty: Ty) -> Result<(), String> {
-    if !is_vector(itn, ty) {
+fn block_1d(ctx: &Context, ty: Ty) -> Result<(), String> {
+    if !is_vector(ctx, ty) {
         return Ok(());
     }
-    let n = Shaped::dims_of(ty, itn).unwrap_or_default().iter().product::<i64>();
-    if Shaped::bit_width_of(ty, itn).unwrap_or(0) / 8 == 1 {
+    let n = Shaped::dims_of(ty, ctx).unwrap_or_default().iter().product::<i64>();
+    if Shaped::bit_width_of(ty, ctx).unwrap_or(0) / 8 == 1 {
         if matches!(n, 2 | 4 | 8 | 16) { Ok(()) } else { Err(String::from("vector size must be 2, 4, 8 or 16 for 8-bit element type")) }
     } else if matches!(n, 2 | 4 | 8) {
         Ok(())
@@ -54,8 +54,8 @@ fn block_1d(itn: &Interners, ty: Ty) -> Result<(), String> {
 pub struct BlockLoad;
 
 impl Constraint<(Ty,)> for BlockLoad {
-    fn check(itn: &Interners, (res,): (Ty,)) -> Result<(), String> {
-        block_1d(itn, res)
+    fn check(ctx: &Context, (res,): (Ty,)) -> Result<(), String> {
+        block_1d(ctx, res)
     }
 }
 
@@ -63,8 +63,8 @@ impl Constraint<(Ty,)> for BlockLoad {
 pub struct BlockStore;
 
 impl Constraint<(Ty,)> for BlockStore {
-    fn check(itn: &Interners, (val,): (Ty,)) -> Result<(), String> {
-        block_1d(itn, val)
+    fn check(ctx: &Context, (val,): (Ty,)) -> Result<(), String> {
+        block_1d(ctx, val)
     }
 }
 
@@ -72,7 +72,7 @@ impl Constraint<(Ty,)> for BlockStore {
 pub struct Mma;
 
 impl Constraint<(Option<Ty>, Ty)> for Mma {
-    fn check(_: &Interners, (c, d): (Option<Ty>, Ty)) -> Result<(), String> {
+    fn check(_: &Context, (c, d): (Option<Ty>, Ty)) -> Result<(), String> {
         match c {
             Some(c) if c != d => Err(String::from("type of C operand must match result type")),
             _ => Ok(()),
@@ -81,11 +81,11 @@ impl Constraint<(Option<Ty>, Ty)> for Mma {
 }
 
 /// `xevm.truncf` / `xevm.extf`：`TruncfOp::verify` / `ExtfOp::verify`（`narrow` 为 truncf）
-fn convert(itn: &Interners, src: Ty, dst: Ty, narrow: bool) -> Result<(), String> {
-    if is_vector(itn, src) != is_vector(itn, dst) {
+fn convert(ctx: &Context, src: Ty, dst: Ty, narrow: bool) -> Result<(), String> {
+    if is_vector(ctx, src) != is_vector(ctx, dst) {
         return Err(String::from("both src and dst should be vector types or both should be scalar types"));
     }
-    let (s, d) = (Shaped::bit_width_of(src, itn).unwrap_or(0), Shaped::bit_width_of(dst, itn).unwrap_or(0));
+    let (s, d) = (Shaped::bit_width_of(src, ctx).unwrap_or(0), Shaped::bit_width_of(dst, ctx).unwrap_or(0));
     if narrow && s <= d {
         return Err(String::from("dst element bitwidth should be less than src element bitwidth"));
     }
@@ -99,8 +99,8 @@ fn convert(itn: &Interners, src: Ty, dst: Ty, narrow: bool) -> Result<(), String
 pub struct XevmTruncf;
 
 impl Constraint<(Ty, Ty)> for XevmTruncf {
-    fn check(itn: &Interners, (src, dst): (Ty, Ty)) -> Result<(), String> {
-        convert(itn, src, dst, true)
+    fn check(ctx: &Context, (src, dst): (Ty, Ty)) -> Result<(), String> {
+        convert(ctx, src, dst, true)
     }
 }
 
@@ -108,8 +108,8 @@ impl Constraint<(Ty, Ty)> for XevmTruncf {
 pub struct XevmExtf;
 
 impl Constraint<(Ty, Ty)> for XevmExtf {
-    fn check(itn: &Interners, (src, dst): (Ty, Ty)) -> Result<(), String> {
-        convert(itn, src, dst, false)
+    fn check(ctx: &Context, (src, dst): (Ty, Ty)) -> Result<(), String> {
+        convert(ctx, src, dst, false)
     }
 }
 
@@ -117,8 +117,8 @@ impl Constraint<(Ty, Ty)> for XevmExtf {
 pub struct Memfence;
 
 impl Constraint<(&Attr, &Option<Attr>)> for Memfence {
-    fn check(itn: &Interners, (&scope, &addrspace): (&Attr, &Option<Attr>)) -> Result<(), String> {
-        let case = |a: Attr| Printer::attr_text(itn, a).rsplit('<').next().unwrap_or("").trim_end_matches('>').trim().to_string();
+    fn check(ctx: &Context, (&scope, &addrspace): (&Attr, &Option<Attr>)) -> Result<(), String> {
+        let case = |a: Attr| Printer::attr_text(ctx, a).rsplit('<').next().unwrap_or("").trim_end_matches('>').trim().to_string();
         if !matches!(case(scope).as_str(), "lane" | "subgroup" | "workgroup" | "cluster" | "device" | "system") {
             return Err(String::from("attribute 'scope' failed to satisfy constraint: Describe memory scopes"));
         }
@@ -136,9 +136,9 @@ impl Constraint<(&Attr, &Option<Attr>)> for Memfence {
 pub struct XeVM_1DBlockOperand;
 
 impl crate::TypeConstraint for XeVM_1DBlockOperand {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        let ok = |t: Ty| signless(itn, t, &[8, 16, 32, 64]);
-        ok(ty) || (vec1(itn, ty) && ok(Shaped::elem_of(ty, itn)))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        let ok = |t: Ty| signless(ctx, t, &[8, 16, 32, 64]);
+        ok(ty) || (vec1(ctx, ty) && ok(Shaped::elem_of(ty, ctx)))
     }
     fn summary() -> String {
         String::from("8-bit signless integer or 16-bit signless integer or 32-bit signless integer or 64-bit signless integer or fixed-length vector of 8-bit signless integer or 16-bit signless integer or 32-bit signless integer or 64-bit signless integer values of ranks 1")
@@ -150,9 +150,9 @@ impl crate::TypeConstraint for XeVM_1DBlockOperand {
 pub struct XeVM_MatrixElemVector;
 
 impl crate::TypeConstraint for XeVM_MatrixElemVector {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        let e = Shaped::elem_of(ty, itn);
-        vec1(itn, ty) && (any_int(itn, e, &[8, 16, 32]) || XevmTy::float(itn, e, &[FloatKind::F32, FloatKind::TF32, FloatKind::F16, FloatKind::BF16]))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        let e = Shaped::elem_of(ty, ctx);
+        vec1(ctx, ty) && (any_int(ctx, e, &[8, 16, 32]) || XevmTy::float(ctx, e, &[FloatKind::F32, FloatKind::TF32, FloatKind::F16, FloatKind::BF16]))
     }
     fn summary() -> String {
         String::from("fixed-length vector of 8-bit integer or 16-bit integer or 32-bit integer or 32-bit float or tf32 type or 16-bit float or bfloat16 type values of ranks 1")
@@ -164,9 +164,9 @@ impl crate::TypeConstraint for XeVM_MatrixElemVector {
 pub struct XeVM_NarrowInt;
 
 impl crate::TypeConstraint for XeVM_NarrowInt {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        let ok = |t: Ty| signless(itn, t, &[8, 4]);
-        ok(ty) || (vec1(itn, ty) && ok(Shaped::elem_of(ty, itn)))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        let ok = |t: Ty| signless(ctx, t, &[8, 4]);
+        ok(ty) || (vec1(ctx, ty) && ok(Shaped::elem_of(ty, ctx)))
     }
     fn summary() -> String {
         String::from("fixed-length vector of 8-bit signless integer or 4-bit signless integer values of ranks 1 or 8-bit signless integer or 4-bit signless integer")
@@ -178,9 +178,9 @@ impl crate::TypeConstraint for XeVM_NarrowInt {
 pub struct XeVM_HalfFloat;
 
 impl crate::TypeConstraint for XeVM_HalfFloat {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        let ok = |t: Ty| XevmTy::float(itn, t, &[FloatKind::F16, FloatKind::BF16]);
-        ok(ty) || (vec1(itn, ty) && ok(Shaped::elem_of(ty, itn)))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        let ok = |t: Ty| XevmTy::float(ctx, t, &[FloatKind::F16, FloatKind::BF16]);
+        ok(ty) || (vec1(ctx, ty) && ok(Shaped::elem_of(ty, ctx)))
     }
     fn summary() -> String {
         String::from("fixed-length vector of 16-bit float or bfloat16 type values of ranks 1 or 16-bit float or bfloat16 type")
@@ -192,9 +192,9 @@ impl crate::TypeConstraint for XeVM_HalfFloat {
 pub struct XeVM_ScaleOperand;
 
 impl crate::TypeConstraint for XeVM_ScaleOperand {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        let ok = |t: Ty| signless(itn, t, &[8]);
-        ok(ty) || (vec1(itn, ty) && ok(Shaped::elem_of(ty, itn)))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        let ok = |t: Ty| signless(ctx, t, &[8]);
+        ok(ty) || (vec1(ctx, ty) && ok(Shaped::elem_of(ty, ctx)))
     }
     fn summary() -> String {
         String::from("fixed-length vector of 8-bit signless integer values of ranks 1 or 8-bit signless integer")

@@ -21,7 +21,7 @@ pub struct FuseIntoContainingOp {
 impl<'a> IRParse<'a> for FuseIntoContainingOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.fuse_into_containing_op", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.fuse_into_containing_op", false);
         let producer = p.value(ssa)?;
         if !p.eat_kw("into") {
             return p.err("expected `into`");
@@ -41,10 +41,9 @@ impl IRPrint for FuseIntoContainingOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
-        let d = syntax::dict::<Self>(p, itn, &s, &["inner_tile_alignments"], &[], false);
-        format!(" {} into {}{}{d}{}", p.value(self.producer_op), p.value(self.containing_op), syntax::show_opt_alignments(itn, self.inner_tile_alignments), syntax::show_fn(ssa, &s))
+        let s = self.to_op(ctx);
+        let d = syntax::dict::<Self>(p, ctx, &s, &["inner_tile_alignments"], &[], false);
+        format!(" {} into {}{}{d}{}", p.value(self.producer_op), p.value(self.containing_op), syntax::show_opt_alignments(ctx, self.inner_tile_alignments), syntax::show_fn(ssa, &s))
     }
 }
 

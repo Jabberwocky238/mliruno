@@ -16,17 +16,17 @@ pub struct ComdatSelectorOp {
 /// 符号：COMDAT 选择子：`public`、`external`
 impl crate::Symbol for ComdatSelectorOp {
     #[inline]
-    fn name<'s>(&'s self, itn: &'s mlircontext::Interners) -> &'s str {
-        crate::Body::str(itn, self.sym_name).unwrap_or("")
+    fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
+        crate::Body::str(ctx, self.sym_name).unwrap_or("")
     }
 
     #[inline]
-    fn visibility(&self, _: &mlircontext::Interners) -> crate::SymbolVisibility {
+    fn visibility(&self, _: &mlircontext::Context) -> crate::SymbolVisibility {
         crate::SymbolVisibility::Public
     }
 
     #[inline]
-    fn linkage(&self, _: &mlircontext::Interners) -> crate::Linkage {
+    fn linkage(&self, _: &mlircontext::Context) -> crate::Linkage {
         crate::Linkage::External
     }
 }

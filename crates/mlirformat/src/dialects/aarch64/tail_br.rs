@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, StaticSingleAssignment, Traits, ValueId};
+use mlircontext::{Context, Op, Operation, StaticSingleAssignment, Traits, ValueId};
 
 use super::branch_reg::{Fields, Form};
 use super::implicit::Implicit;
@@ -42,15 +42,15 @@ impl Op for TailBr {
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        Implicit::state(FORM.state(&self.fields(), itn), &self.implicit_uses, &[], itn)
+    fn to_op(&self, ctx: &Context) -> Operation {
+        Implicit::state(FORM.state(&self.fields(), ctx), &self.implicit_uses, &[], ctx)
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        if itn.sym_str(op.name()) != FORM.op || !op.successors().is_empty() {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        if ctx.sym_str(op.name()) != FORM.op || !op.successors().is_empty() {
             return None;
         }
-        let Implicit { uses, defs } = Implicit::from_op(op, itn, 1, 0)?;
+        let Implicit { uses, defs } = Implicit::from_op(op, ctx, 1, 0)?;
         let &[rn] = op.operand_group(0) else { return None };
         if !defs.is_empty() {
             return None;
@@ -124,7 +124,7 @@ mod tests {
         let ctx = Context::new();
         let mut cfg = ControlFlowGraph::new(&ctx);
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        let h_ty = Gpr::x(16).ty(ssa.cfg().interners());
+        let h_ty = Gpr::x(16).ty(ssa.ctx());
         let rn = ssa.forward(h_ty);
         let mut out = McOut::new();
         TailBr { rn, ..TailBr::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();

@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, Context, ControlFlowGraph, Op, RegionId, StaticSingleAssignment};
+use mlircontext::{At, Context, ControlFlowGraph, Fork, Op, RegionId, StaticSingleAssignment};
 
 use super::*;
 use crate::dialects::func::{FuncDialect, FuncOp};
@@ -35,11 +35,11 @@ fn in_func(ssa: &mut StaticSingleAssignment<'_>, fill: impl Fn(&mut StaticSingle
     let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty()).collect();
     let func = FuncOp {
         sym_name: "f".into(),
-        function_type: ssa.cfg().interners().ty(TypeData::Function { inputs, results: Box::default() }),
+        function_type: ssa.ctx().ty(TypeData::Function { inputs, results: Box::default() }),
         ..FuncOp::default()
     };
     let top = ssa.cfg().top();
-    let op = ssa.create(func.to_op(ssa.cfg().interners()));
+    let op = ssa.create(func.to_op(ssa.ctx()));
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).regions()[0];
     fill(ssa, r);

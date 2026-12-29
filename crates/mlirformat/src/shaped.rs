@@ -4,7 +4,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrTrait, Dim, Interners, ShapedKind, Signedness, Ty, TypeData};
+use mlircontext::{Attr, AttrTrait, Dim, Context, ShapedKind, Signedness, Ty, TypeData};
 
 use crate::{AffineBin, AffineExpr, AffineMap, Body, StridedLayout};
 
@@ -37,47 +37,47 @@ impl<'t> Shaped<'t> {
     }
 
     /// 从句柄取出；没有形状的为 `None`
-    pub fn of(t: Ty, itn: &'t Interners) -> Option<Self> {
-        match itn.ty_data(t) {
+    pub fn of(t: Ty, ctx: &'t Context) -> Option<Self> {
+        match ctx.ty_data(t) {
             TypeData::Shaped { kind, shape, elem, extras } => Some(Self { kind: *kind, shape: shape.as_deref(), elem: *elem, extras }),
             _ => None,
         }
     }
 
-    fn of_kind(t: Ty, kind: ShapedKind, itn: &'t Interners) -> Option<Self> {
-        Self::of(t, itn).filter(|s| s.kind == kind)
+    fn of_kind(t: Ty, kind: ShapedKind, ctx: &'t Context) -> Option<Self> {
+        Self::of(t, ctx).filter(|s| s.kind == kind)
     }
 
     /// memref（有秩、无秩都算）
-    pub fn memref(t: Ty, itn: &'t Interners) -> Option<Self> {
-        Self::of_kind(t, ShapedKind::MemRef, itn)
+    pub fn memref(t: Ty, ctx: &'t Context) -> Option<Self> {
+        Self::of_kind(t, ShapedKind::MemRef, ctx)
     }
 
     /// tensor（有秩、无秩都算）
-    pub fn tensor(t: Ty, itn: &'t Interners) -> Option<Self> {
-        Self::of_kind(t, ShapedKind::Tensor, itn)
+    pub fn tensor(t: Ty, ctx: &'t Context) -> Option<Self> {
+        Self::of_kind(t, ShapedKind::Tensor, ctx)
     }
 
-    pub fn vector(t: Ty, itn: &'t Interners) -> Option<Self> {
-        Self::of_kind(t, ShapedKind::Vector, itn)
+    pub fn vector(t: Ty, ctx: &'t Context) -> Option<Self> {
+        Self::of_kind(t, ShapedKind::Vector, ctx)
     }
 
     /// 元素类型（没有形状的就是它自己）
-    pub fn elem_of(t: Ty, itn: &Interners) -> Ty {
-        itn.elem(t)
+    pub fn elem_of(t: Ty, ctx: &Context) -> Ty {
+        ctx.elem(t)
     }
 
     /// 同形状的 `i1`：附加项照留；没有形状的就是 `i1`
-    pub fn i1_like(t: Ty, itn: &Interners) -> Ty {
-        match Shaped::of(t, itn) {
-            Some(s) => itn.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem: Ty::I1, extras: s.extras.into() }),
+    pub fn i1_like(t: Ty, ctx: &Context) -> Ty {
+        match Shaped::of(t, ctx) {
+            Some(s) => ctx.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem: Ty::I1, extras: s.extras.into() }),
             None => Ty::I1,
         }
     }
 
     /// 整数类型的位宽与符号，`index` 当 64 位无符号性
-    pub fn int_width_of(t: Ty, itn: &Interners) -> Option<(u32, Signedness)> {
-        match itn.ty_data(t) {
+    pub fn int_width_of(t: Ty, ctx: &Context) -> Option<(u32, Signedness)> {
+        match ctx.ty_data(t) {
             TypeData::Integer { signedness, width } => Some((*width, *signedness)),
             TypeData::Index => Some((64, Signedness::Signless)),
             _ => None,
@@ -85,25 +85,25 @@ impl<'t> Shaped<'t> {
     }
 
     /// 换掉元素类型：形状不变，vector 不带附加项；没有形状的就是 `elem`
-    pub fn with_elem(t: Ty, elem: Ty, itn: &Interners) -> Ty {
-        let Some(s) = Shaped::of(t, itn) else { return elem };
+    pub fn with_elem(t: Ty, elem: Ty, ctx: &Context) -> Ty {
+        let Some(s) = Shaped::of(t, ctx) else { return elem };
         let extras = if s.kind == ShapedKind::Vector { Box::default() } else { Box::from(s.extras) };
-        itn.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem, extras })
+        ctx.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem, extras })
     }
 
     /// 元素的位宽（`index` 按 64）；元素不是整数、浮点为 `None`
-    pub fn bit_width_of(t: Ty, itn: &Interners) -> Option<u32> {
-        itn.bit_width(t)
+    pub fn bit_width_of(t: Ty, ctx: &Context) -> Option<u32> {
+        ctx.bit_width(t)
     }
 
     /// `t` 有秩时的各维
-    pub fn dims_of(t: Ty, itn: &Interners) -> Option<Vec<i64>> {
-        Shaped::of(t, itn)?.dims()
+    pub fn dims_of(t: Ty, ctx: &Context) -> Option<Vec<i64>> {
+        Shaped::of(t, ctx)?.dims()
     }
 
     /// 元素个数：没有形状的为 1，可伸缩维按最小长度；有动态维、无秩、放不下为 `None`
-    pub fn count_of(t: Ty, itn: &Interners) -> Option<usize> {
-        itn.element_count(t)
+    pub fn count_of(t: Ty, ctx: &Context) -> Option<usize> {
+        ctx.element_count(t)
     }
 
     /// 有秩时的各维
@@ -116,30 +116,30 @@ impl<'t> Shaped<'t> {
     }
 
     /// 布局（`strided<..>` / `affine_map<..>`）；没写为 `None`，即恒等布局
-    pub fn layout(&self, itn: &Interners) -> Option<Attr> {
-        self.extras.iter().copied().find(|&a| Body::is_layout(itn, a))
+    pub fn layout(&self, ctx: &Context) -> Option<Attr> {
+        self.extras.iter().copied().find(|&a| Body::is_layout(ctx, a))
     }
 
     /// 内存空间；没写为 `None`
-    pub fn memory_space(&self, itn: &Interners) -> Option<Attr> {
-        self.extras.iter().copied().find(|&a| !Body::is_layout(itn, a))
+    pub fn memory_space(&self, ctx: &Context) -> Option<Attr> {
+        self.extras.iter().copied().find(|&a| !Body::is_layout(ctx, a))
     }
 
     /// `strided<..>` 布局
-    pub fn strided(&self, itn: &Interners) -> Option<StridedLayout> {
-        StridedLayout::of(self.layout(itn)?, itn)
+    pub fn strided(&self, ctx: &Context) -> Option<StridedLayout> {
+        StridedLayout::of(self.layout(ctx)?, ctx)
     }
 
     /// 有秩 memref 的步长与偏移（MLIR `getStridesAndOffset`；动态的为 [`Self::DYNAMIC`]）。`strided<..>` 照写；没有布局或
     /// 恒等布局按行主序推（某维之后有动态大小则更外层步长动态）；单结果的线性 `affine_map` 按系数（乘符号的项为动态）；
     /// 其它布局与无秩为 `None`
-    pub fn strides_and_offset(&self, itn: &Interners) -> Option<(Vec<i64>, i64)> {
+    pub fn strides_and_offset(&self, ctx: &Context) -> Option<(Vec<i64>, i64)> {
         let shape = self.shape?;
-        if let Some(l) = self.layout(itn).filter(|&l| !Body::is_identity_map(itn, l)) {
-            if let Some(s) = self.strided(itn) {
+        if let Some(l) = self.layout(ctx).filter(|&l| !Body::is_identity_map(ctx, l)) {
+            if let Some(s) = self.strided(ctx) {
                 return Some((s.strides, s.offset));
             }
-            let map = AffineMap::of(l, itn)?;
+            let map = AffineMap::of(l, ctx)?;
             let [e] = &map.results[..] else { return None };
             if map.dims as usize != shape.len() {
                 return None;

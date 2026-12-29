@@ -19,5 +19,5 @@ pub struct BlockDimOp {
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`、加维度（`%block_dim_x`）
 fn names(op: &BlockDimOp, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-    index_names("gpu.block_dim", ssa.cfg().interners(), op.dimension)
+    index_names("gpu.block_dim", ssa.ctx(), op.dimension)
 }

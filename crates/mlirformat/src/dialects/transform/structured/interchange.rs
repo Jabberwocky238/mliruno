@@ -19,7 +19,7 @@ pub struct InterchangeOp {
 impl<'a> IRParse<'a> for InterchangeOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.interchange", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.interchange", false);
         let v = p.value(ssa)?;
         f.operand(v);
         if p.eat_kw("iterator_interchange") {
@@ -39,13 +39,12 @@ impl<'a> IRParse<'a> for InterchangeOp {
 impl IRPrint for InterchangeOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let ic = match self.iterator_interchange {
-            Some(a) if !syntax::ints(itn, Some(a)).is_empty() => format!(" iterator_interchange = {}", syntax::show_ints(itn, a)),
+            Some(a) if !syntax::ints(ctx, Some(a)).is_empty() => format!(" iterator_interchange = {}", syntax::show_ints(ctx, a)),
             _ => String::new(),
         };
-        let d = syntax::dict::<Self>(p, itn, &s, &["iterator_interchange"], &[], false);
-        format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(itn, ssa.value(self.target).ty(), &[self.transformed]))
+        let d = syntax::dict::<Self>(p, ctx, &s, &["iterator_interchange"], &[], false);
+        format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(ctx, ssa.value(self.target).ty(), &[self.transformed]))
     }
 }

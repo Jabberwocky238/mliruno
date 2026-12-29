@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Ty, TypeData};
+use mlircontext::{Context, Ty, TypeData};
 
 use crate::Shaped;
 
@@ -32,8 +32,8 @@ pub struct TensorDesc {
 
 impl TensorDesc {
     /// 类型是 `!xegpu.tensor_desc` 时读出来；写法不认识时为 `None`
-    pub fn of(ty: Ty, itn: &Interners) -> Option<Self> {
-        let body = Body::of_ty(itn, ty, "xegpu.tensor_desc")?.trim().strip_prefix('<')?.strip_suffix('>')?;
+    pub fn of(ty: Ty, ctx: &Context) -> Option<Self> {
+        let body = Body::of_ty(ctx, ty, "xegpu.tensor_desc")?.trim().strip_prefix('<')?.strip_suffix('>')?;
         let mut parts = Vec::new();
         let mut rest = body;
         while let Some((a, b)) = Body::split_top(rest) {
@@ -52,7 +52,7 @@ impl TensorDesc {
             shape.push(if &s[..n] == "?" { Shaped::DYNAMIC } else { s[..n].parse().ok()? });
             s = &s[n + 1..];
         }
-        let elem = crate::Cursor::parse_type(itn, s).ok()?;
+        let elem = crate::Cursor::parse_type(ctx, s).ok()?;
         let mut desc = Self { shape, elem, slm: false, array_length: 1, boundary_check: true, layout: None };
         for p in attrs {
             if let Some(b) = p.strip_prefix("#xegpu.block_tdesc_attr<").and_then(|b| b.strip_suffix('>')) {
@@ -96,7 +96,7 @@ impl TensorDesc {
     }
 
     /// 写成类型
-    pub fn ty(&self, itn: &Interners) -> Ty {
+    pub fn ty(&self, ctx: &Context) -> Ty {
         let mut body = String::from("<");
         for &d in &self.shape {
             if d == Shaped::DYNAMIC {
@@ -106,7 +106,7 @@ impl TensorDesc {
             }
             body.push('x');
         }
-        body.push_str(&crate::Printer::type_text(itn, self.elem));
+        body.push_str(&crate::Printer::type_text(ctx, self.elem));
         let mut enc = Vec::new();
         if self.slm {
             enc.push(String::from("memory_space = slm"));
@@ -124,17 +124,17 @@ impl TensorDesc {
             body.push_str(&format!(", {}", l.text()));
         }
         body.push('>');
-        Body::ty(itn, "xegpu.tensor_desc", &body)
+        Body::ty(ctx, "xegpu.tensor_desc", &body)
     }
 
     /// 元素位宽（`index` 为 64）
-    pub fn elem_bits(&self, itn: &Interners) -> Option<u32> {
-        crate::Shaped::bit_width_of(self.elem, itn)
+    pub fn elem_bits(&self, ctx: &Context) -> Option<u32> {
+        crate::Shaped::bit_width_of(self.elem, ctx)
     }
 
     /// 换成 `bits` 位整数元素
-    pub fn with_int_elem(mut self, bits: u32, itn: &Interners) -> Self {
-        self.elem = itn.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: bits });
+    pub fn with_int_elem(mut self, bits: u32, ctx: &Context) -> Self {
+        self.elem = ctx.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: bits });
         self
     }
 }

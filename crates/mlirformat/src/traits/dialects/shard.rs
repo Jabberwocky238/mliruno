@@ -5,7 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Interners, Ty};
+use mlircontext::{Attr, Context, Ty};
 
 use crate::{Const, Constraint, Printer, Shaped};
 
@@ -13,8 +13,8 @@ use crate::{Const, Constraint, Printer, Shaped};
 pub struct Grid;
 
 impl Constraint<(&Attr,)> for Grid {
-    fn check(itn: &Interners, (shape,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
-        let dims = Const::ints_of(itn, *shape).unwrap_or_default();
+    fn check(ctx: &Context, (shape,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
+        let dims = Const::ints_of(ctx, *shape).unwrap_or_default();
         if dims.is_empty() {
             return Err(String::from("rank of grid is expected to be a positive integer").into());
         }
@@ -31,8 +31,8 @@ pub struct Sharding;
 
 impl Sharding {
     /// `split_axes`（`[[0], [1, 2], []]`）的各组轴号；读不出时为 `None`
-    pub(crate) fn split_axes(itn: &Interners, a: Attr) -> Option<Vec<Vec<i64>>> {
-        let s = Printer::attr_text(itn, a).replace(' ', "");
+    pub(crate) fn split_axes(ctx: &Context, a: Attr) -> Option<Vec<Vec<i64>>> {
+        let s = Printer::attr_text(ctx, a).replace(' ', "");
         let inner = s.strip_prefix('[')?.strip_suffix(']')?;
         let mut groups = Vec::new();
         let mut rest = inner;
@@ -48,8 +48,8 @@ impl Sharding {
 }
 
 impl Constraint<(&Attr, &Option<Attr>, &Option<Attr>)> for Sharding {
-    fn check(itn: &Interners, (axes, halo, offsets): (&Attr, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
-        let Some(groups) = Sharding::split_axes(itn, *axes) else { return Ok(()) };
+    fn check(ctx: &Context, (axes, halo, offsets): (&Attr, &Option<Attr>, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
+        let Some(groups) = Sharding::split_axes(ctx, *axes) else { return Ok(()) };
         let mut seen = Vec::new();
         for &a in groups.iter().flatten() {
             if a < 0 {
@@ -60,7 +60,7 @@ impl Constraint<(&Attr, &Option<Attr>, &Option<Attr>)> for Sharding {
             }
             seen.push(a);
         }
-        let len = |x: &Option<Attr>| x.and_then(|a| Const::ints_of(itn, a)).map_or(0, |v| v.len());
+        let len = |x: &Option<Attr>| x.and_then(|a| Const::ints_of(ctx, a)).map_or(0, |v| v.len());
         let (halo, offsets) = (len(halo), len(offsets));
         if halo != 0 && offsets != 0 {
             return Err(String::from("halo sizes and shard offsets are mutually exclusive").into());
@@ -77,8 +77,8 @@ impl Constraint<(&Attr, &Option<Attr>, &Option<Attr>)> for Sharding {
 pub struct Shard_Sharding;
 
 impl crate::TypeConstraint for Shard_Sharding {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        crate::Body::name_ty(itn, ty) == Some("shard.sharding")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        crate::Body::name_ty(ctx, ty) == Some("shard.sharding")
     }
 
     fn summary() -> String {
@@ -92,7 +92,7 @@ pub struct SameAsDestination;
 impl crate::TypesMatchWith for SameAsDestination {
     const SUMMARY: &'static str = "result has same type as destination";
 
-    fn transform(_: &Interners, from: Ty) -> Option<Ty> {
+    fn transform(_: &Context, from: Ty) -> Option<Ty> {
         Some(from)
     }
 }

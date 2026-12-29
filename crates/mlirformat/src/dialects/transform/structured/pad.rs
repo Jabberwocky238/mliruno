@@ -33,7 +33,7 @@ pub struct PadOp {
 impl<'a> IRParse<'a> for PadOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.pad", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.pad", false);
         let target = p.value(ssa)?;
         let mut sizes = Vec::new();
         if p.eat_kw("pad_to_multiple_of") {
@@ -55,17 +55,16 @@ impl IRPrint for PadOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = format!(" {}", p.value(self.target));
         if self.static_pad_to_multiple_of.is_some() {
-            out.push_str(&format!(" pad_to_multiple_of {}", syntax::show_list(p, itn, &self.pad_to_multiple_of, self.static_pad_to_multiple_of)));
+            out.push_str(&format!(" pad_to_multiple_of {}", syntax::show_list(p, ctx, &self.pad_to_multiple_of, self.static_pad_to_multiple_of)));
         }
         if self.use_prescribed_tensor_shapes {
             out.push_str(" use_prescribed_tensor_shapes");
         }
         let defaults = [("padding_values", "[]"), ("padding_dimensions", "[]"), ("nofold_flags", "[]"), ("transpose_paddings", "[]"), ("copy_back_op", "\"bufferization.materialize_in_destination\"")];
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_pad_to_multiple_of", "use_prescribed_tensor_shapes"], &defaults, false));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["static_pad_to_multiple_of", "use_prescribed_tensor_shapes"], &defaults, false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

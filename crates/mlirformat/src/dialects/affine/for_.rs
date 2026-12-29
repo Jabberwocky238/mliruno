@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Interners};
+use mlircontext::{Attr, Context};
 
 /// `affine.for %i = lb to ub [step c] [iter_args(%a = %init, ..) -> (t, ..)] { .. } {attrs}`
 ///
@@ -28,8 +28,8 @@ pub struct ForOp {
 
 impl ForOp {
     /// 步长（整数）
-    pub fn step_value(&self, itn: &Interners) -> i64 {
-        itn.attr_data(self.step).as_i64().unwrap_or(1)
+    pub fn step_value(&self, ctx: &Context) -> i64 {
+        ctx.attr_data(self.step).as_i64().unwrap_or(1)
     }
 }
 
@@ -50,7 +50,7 @@ impl<'a> IRParse<'a> for ForOp {
         if step <= 0 {
             return p.err("expected step to be representable as a positive signed integer");
         }
-        op.step = Body::int_attr(ssa.cfg().interners(), step, Ty::INDEX);
+        op.step = Body::int_attr(ssa.ctx(), step, Ty::INDEX);
         let mut iters = Vec::new();
         if p.eat_kw("iter_args") {
             iters = crate::dialects::scf::assignments(p, ssa)?;
@@ -75,18 +75,17 @@ impl<'a> IRParse<'a> for ForOp {
 
 impl IRPrint for ForOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
         let entry = ssa.region(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let iv = entry.first().map_or_else(String::new, |v| p.value(*v));
-        let lb = show_bound(p, itn, self.lower_bound_map, &self.lower_bound_operands, "max");
-        let ub = show_bound(p, itn, self.upper_bound_map, &self.upper_bound_operands, "min");
+        let lb = show_bound(p, ctx, self.lower_bound_map, &self.lower_bound_operands, "max");
+        let ub = show_bound(p, ctx, self.upper_bound_map, &self.upper_bound_operands, "min");
         let mut out = format!(" {iv} = {lb} to {ub}");
-        if self.step_value(itn) != 1 {
-            out.push_str(&format!(" step {}", self.step_value(itn)));
+        if self.step_value(ctx) != 1 {
+            out.push_str(&format!(" step {}", self.step_value(ctx)));
         }
         out.push_str(&crate::dialects::scf::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.inits));
         if !self.inits.is_empty() {
-            out.push_str(&format!(" -> ({})", Printer::types_text(itn, self.results.iter().copied())));
+            out.push_str(&format!(" -> ({})", Printer::types_text(ctx, self.results.iter().copied())));
         }
         out.push(' ');
         if self.inits.is_empty() {
@@ -94,7 +93,7 @@ impl IRPrint for ForOp {
         } else {
             out.push_str(&p.region(ctx, ssa, self.region, false));
         }
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
         out
     }
 }

@@ -56,7 +56,7 @@ impl ContextConstraint<(&ValueId,)> for AtomicYieldType {
         let Some(want) = ssa.op(parent).results().first() else { return Ok(()) };
         let (want, got) = (ssa.value(*want).ty(), ssa.value(*result).ty());
         if want != got {
-            return Err(format!("types mismatch between yield op: '{got}' and its parent: '{want}'", got = Printer::type_text(ssa.cfg().interners(), got), want = Printer::type_text(ssa.cfg().interners(), want)));
+            return Err(format!("types mismatch between yield op: '{got}' and its parent: '{want}'", got = Printer::type_text(ssa.ctx(), got), want = Printer::type_text(ssa.ctx(), want)));
         }
         Ok(())
     }

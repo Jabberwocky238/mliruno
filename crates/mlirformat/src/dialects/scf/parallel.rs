@@ -63,10 +63,10 @@ impl IRPrint for ParallelOp {
         if !self.init_vals.is_empty() {
             out.push_str(&format!(" init ({})", p.values(&self.init_vals)));
         }
-        out.push_str(&crate::ir::Args::print_results(ssa.cfg().interners(), &self.results, &None));
+        out.push_str(&crate::ir::Args::print_results(ssa.ctx(), &self.results, &None));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.region, false));
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &["operandSegmentSizes"]));
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &["operandSegmentSizes"]));
         out
     }
 }

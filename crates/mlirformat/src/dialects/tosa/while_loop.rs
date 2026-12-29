@@ -43,13 +43,13 @@ impl IRPrint for WhileOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let entry = ssa.region(self.cond_graph).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list);
-        out.push_str(&format!(" : ({}) -> ", crate::Printer::types_text(ssa.cfg().interners(), self.input_list.iter().map(|v| ssa.value(*v).ty()))));
-        out.push_str(&format!("{}", crate::Printer::results_text(ssa.cfg().interners(), &self.output_list)));
+        out.push_str(&format!(" : ({}) -> ", crate::Printer::types_text(ssa.ctx(), self.input_list.iter().map(|v| ssa.value(*v).ty()))));
+        out.push_str(&format!("{}", crate::Printer::results_text(ssa.ctx(), &self.output_list)));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.cond_graph, false));
         out.push_str(" do ");
         out.push_str(&p.region(ctx, ssa, self.body_graph, true));
-        out.push_str(&p.attributes(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&p.attributes(ssa.ctx(), &self.attrs, &[]));
         out
     }
 }

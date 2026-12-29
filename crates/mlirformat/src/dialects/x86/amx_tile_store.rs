@@ -40,9 +40,9 @@ impl TileStoreOp {
         let (true, Some(stride)) = (self.indices.is_empty(), self.stride) else {
             return Err(PrintError::new(format!("{OP}: 寄存器形式须没有下标、带步长（地址已算好）")));
         };
-        let t = match Tmm::from_type(ssa.cfg().interners(), ssa.value(self.val).ty()) {
+        let t = match Tmm::from_type(ssa.ctx(), ssa.value(self.val).ty()) {
             Ok(Tmm { num: Some(n), .. }) => n,
-            _ => return Err(PrintError::new(format!("{OP}: 寄存器尚未分配（{} 不是已分配的 tile 寄存器）", Printer::type_text(ssa.cfg().interners(), ssa.value(self.val).ty())))),
+            _ => return Err(PrintError::new(format!("{OP}: 寄存器尚未分配（{} 不是已分配的 tile 寄存器）", Printer::type_text(ssa.ctx(), ssa.value(self.val).ty())))),
         };
         let (base, index) = (gpr_num(ssa, self.base, OP)?, gpr_num(ssa, stride, OP)?);
         Ok(Raw { map: M0F38, pp: PF3, opcode: 0x4B, reg: t, rm: mem(base, Some(index)), ..Raw::default() })
@@ -53,7 +53,7 @@ impl TileStoreOp {
         let base = read_addr(ssa, read, base, None);
         let stride = read_addr(ssa, read, index, None);
         let tr = Tmm::new(t, None);
-        let ty = tr.ty(ssa.cfg().interners());
+        let ty = tr.ty(ssa.ctx());
         let val = read(ssa, tr.unit(), ty);
         Self { base, indices: alloc::vec::Vec::new(), val, stride: Some(stride), ..Self::default() }
     }

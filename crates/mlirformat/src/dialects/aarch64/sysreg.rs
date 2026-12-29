@@ -149,7 +149,7 @@ impl Form {
                 return p.err("必须是 x 寄存器");
             }
             p.end_line()?;
-            let ty = rt.ty(ssa.cfg().interners());
+            let ty = rt.ty(ssa.ctx());
             f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
             if Self::nzcv(&f) {
                 f.nzcv = Some(Nzcv);
@@ -184,7 +184,7 @@ impl Form {
             }
             p.def_reg(rt.def_unit(R31::Zr));
         } else {
-            let ty = rt.ty(ssa.cfg().interners());
+            let ty = rt.ty(ssa.ctx());
             f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
             if Self::nzcv(&f) {
                 f.nzcv = Some(Nzcv);

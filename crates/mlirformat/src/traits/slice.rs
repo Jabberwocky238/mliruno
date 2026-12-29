@@ -2,19 +2,19 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use mlircontext::{Attr, Interners, Ty};
+use mlircontext::{Attr, Context, Ty};
 
 use crate::shaped::Shaped;
 use crate::{Const, Constraint};
 
 /// `static_*` 稠密数组属性的值（不是时为空）
-fn statics(itn: &Interners, a: Attr) -> Vec<i64> {
-    Const::ints_of(itn, a).unwrap_or_default()
+fn statics(ctx: &Context, a: Attr) -> Vec<i64> {
+    Const::ints_of(ctx, a).unwrap_or_default()
 }
 
 /// 上游 `verifyOffsetSizeAndStrideOp`：`max` 是 offsets / sizes / strides 各自的个数（`getArrayAttrMaxRanks`）
-fn offset_size_stride(itn: &Interners, max: [usize; 3], dynamic: [&[Ty]; 3], statics: [&Attr; 3]) -> Result<(), String> {
-    let [so, ss, st] = statics.map(|a| self::statics(itn, *a));
+fn offset_size_stride(ctx: &Context, max: [usize; 3], dynamic: [&[Ty]; 3], statics: [&Attr; 3]) -> Result<(), String> {
+    let [so, ss, st] = statics.map(|a| self::statics(ctx, *a));
     let [o, s, t] = dynamic;
     let count = |v: &[i64]| v.iter().filter(|n| **n == Shaped::DYNAMIC).count();
     for (name, vals, st_vals) in [("sizes", s, &ss), ("strides", t, &st), ("offsets", o, &so)] {
@@ -53,9 +53,9 @@ type Oss<'f, R> = (R, &'f [Ty], &'f [Ty], &'f [Ty], &'f Attr, &'f Attr, &'f Attr
 pub struct OffsetSizeStride;
 
 impl Constraint<Oss<'_, Ty>> for OffsetSizeStride {
-    fn check(itn: &Interners, (src, o, s, t, so, ss, st): Oss<'_, Ty>) -> Result<(), String> {
-        let r = Shaped::of(src, itn).and_then(|s| s.rank()).unwrap_or(0);
-        offset_size_stride(itn, [r; 3], [o, s, t], [so, ss, st])
+    fn check(ctx: &Context, (src, o, s, t, so, ss, st): Oss<'_, Ty>) -> Result<(), String> {
+        let r = Shaped::of(src, ctx).and_then(|s| s.rank()).unwrap_or(0);
+        offset_size_stride(ctx, [r; 3], [o, s, t], [so, ss, st])
     }
 }
 
@@ -63,9 +63,9 @@ impl Constraint<Oss<'_, Ty>> for OffsetSizeStride {
 pub struct SingleOffsetSizeStride;
 
 impl Constraint<Oss<'_, Ty>> for SingleOffsetSizeStride {
-    fn check(itn: &Interners, (ty, o, s, t, so, ss, st): Oss<'_, Ty>) -> Result<(), String> {
-        let r = Shaped::of(ty, itn).and_then(|s| s.rank()).unwrap_or(0);
-        offset_size_stride(itn, [1, r, r], [o, s, t], [so, ss, st])
+    fn check(ctx: &Context, (ty, o, s, t, so, ss, st): Oss<'_, Ty>) -> Result<(), String> {
+        let r = Shaped::of(ty, ctx).and_then(|s| s.rank()).unwrap_or(0);
+        offset_size_stride(ctx, [1, r, r], [o, s, t], [so, ss, st])
     }
 }
 

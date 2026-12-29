@@ -14,13 +14,13 @@ pub struct AsyncReturn;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for AsyncReturn {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let Some(func) = ssa.op(op).ancestors().find_map(|p| ssa.op(p).get::<FuncOp>()) else { return Ok(()) };
-        let mut results = AsyncTy::function_results(itn, func.function_type);
-        if results.first().is_some_and(|&t| AsyncTy::is_token(itn, t)) {
+        let mut results = AsyncTy::function_results(ctx, func.function_type);
+        if results.first().is_some_and(|&t| AsyncTy::is_token(ctx, t)) {
             results = &results[1..];
         }
-        let want: Vec<Option<Ty>> = results.iter().map(|&t| AsyncTy::unwrapped(itn, t)).collect();
+        let want: Vec<Option<Ty>> = results.iter().map(|&t| AsyncTy::unwrapped(ctx, t)).collect();
         let got = operands.iter().map(|v| ssa.value(*v).ty());
         if want.len() != operands.len() || !got.zip(&want).all(|(g, w)| *w == Some(g)) {
             return Err(String::from("operand types do not match the types returned from the parent FuncOp"));

@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Interners};
+use mlircontext::{Attr, Context};
 
 use crate::Const;
 
@@ -37,21 +37,21 @@ pub struct ForallOp {
     pub results: Vec<Ty>,
 }
 
-fn filled(itn: &Interners, n: usize, v: i64) -> Attr {
-    itn.attr(AttrData::DenseArray { elem: Ty::I64, values: (0..n).map(|_| v).collect() })
+fn filled(ctx: &Context, n: usize, v: i64) -> Attr {
+    ctx.attr(AttrData::DenseArray { elem: Ty::I64, values: (0..n).map(|_| v).collect() })
 }
 
 /// 混合列表（静态值，`i64::MIN` 处依次取动态值）是否全为 `want`：动态值要是 `arith.constant want`
 fn all_const(ssa: &StaticSingleAssignment<'_>, statics: Attr, dynamic: &[ValueId], want: i64) -> bool {
-    let itn = ssa.cfg().interners();
+    let ctx = ssa.ctx();
     let mut d = dynamic.iter();
-    Const::ints_of(itn, statics).unwrap_or_default().into_iter().all(|v| {
+    Const::ints_of(ctx, statics).unwrap_or_default().into_iter().all(|v| {
         if v != i64::MIN {
             return v == want;
         }
         let Some(x) = d.next() else { return false };
         let Some(o) = ssa.value(*x).defining_op() else { return false };
-        ssa.op(o).is::<crate::dialects::arith::Constant>() && ssa.op(o).data().prop(itn, "value").and_then(|a| itn.attr_data(a).as_i64()) == Some(want)
+        ssa.op(o).is::<crate::dialects::arith::Constant>() && ssa.op(o).data().prop(ctx, "value").and_then(|a| ctx.attr_data(a).as_i64()) == Some(want)
     })
 }
 
@@ -62,8 +62,8 @@ impl<'a> IRParse<'a> for ForallOp {
         let ivs = p.list(")", |p| p.value_name())?;
         if p.eat_kw("in") {
             (op.dynamic_upper_bound, op.static_upper_bound) = p.index_list(ssa, "(", ")")?;
-            op.static_lower_bound = filled(p.interners(), ivs.len(), 0);
-            op.static_step = filled(p.interners(), ivs.len(), 1);
+            op.static_lower_bound = filled(p.ctx(), ivs.len(), 0);
+            op.static_step = filled(p.ctx(), ivs.len(), 1);
         } else {
             p.expect("=")?;
             (op.dynamic_lower_bound, op.static_lower_bound) = p.index_list(ssa, "(", ")")?;
@@ -91,7 +91,7 @@ impl<'a> IRParse<'a> for ForallOp {
         op.region = p.region_with_entry(ctx, ssa, args)?;
         p.close_region(ssa, op.region, "scf.forall.in_parallel");
         let mut attrs = p.opt_dict()?;
-        if let Some(i) = attrs.iter().position(|a| p.interners().sym_str(a.0) == "mapping") {
+        if let Some(i) = attrs.iter().position(|a| p.ctx().sym_str(a.0) == "mapping") {
             // 只写名字、没有值的当没有
             op.mapping = Some(attrs.remove(i).1).filter(|a| *a != Attr::UNIT);
         }
@@ -102,12 +102,11 @@ impl<'a> IRParse<'a> for ForallOp {
 
 impl IRPrint for ForallOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
         let entry = ssa.region(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
-        let n = Const::ints_of(itn, self.static_upper_bound).map_or(0, |v| v.len());
+        let n = Const::ints_of(ctx, self.static_upper_bound).map_or(0, |v| v.len());
         let (ivs, outs) = entry.split_at(n.min(entry.len()));
         let mut out = format!(" ({}", p.values(ivs));
-        let list = |d: &[ValueId], s: Attr| p.index_list(itn, d, s, "(", ")");
+        let list = |d: &[ValueId], s: Attr| p.index_list(ctx, d, s, "(", ")");
         if all_const(ssa, self.static_lower_bound, &self.dynamic_lower_bound, 0) && all_const(ssa, self.static_step, &self.dynamic_step, 1) {
             out.push_str(&format!(") in {}", list(&self.dynamic_upper_bound, self.static_upper_bound)));
         } else {
@@ -121,7 +120,7 @@ impl IRPrint for ForallOp {
         out.push_str(&super::print_assignments(p, " shared_outs", outs, &self.outputs));
         out.push(' ');
         if !outs.is_empty() {
-            out.push_str(&format!("-> ({}) ", crate::Printer::types_text(itn, self.results.iter().copied())));
+            out.push_str(&format!("-> ({}) ", crate::Printer::types_text(ctx, self.results.iter().copied())));
         }
         if self.results.is_empty() {
             out.push_str(&p.region_eliding(ctx, ssa, self.region, false, "scf.forall.in_parallel"));
@@ -130,10 +129,10 @@ impl IRPrint for ForallOp {
         }
         let mut attrs = self.attrs.clone();
         if let Some(m) = self.mapping {
-            attrs.push((itn.sym("mapping"), m));
-            attrs.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
+            attrs.push((ctx.sym("mapping"), m));
+            attrs.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
         }
-        out.push_str(&p.attr_dict(itn, &attrs, &["operandSegmentSizes"]));
+        out.push_str(&p.attr_dict(ctx, &attrs, &["operandSegmentSizes"]));
         out
     }
 }

@@ -426,7 +426,7 @@ impl Dialects {
                 let asm = self.asm(kind).expect("助记符表只收有汇编读写的 op");
                 match (asm.parse)(ctx, ssa, &mut p) {
                     Ok(mut state) => {
-                        self.stamp_as(ssa.cfg().interners(), &mut state, Some(kind));
+                        self.stamp_as(ssa.ctx(), &mut state, Some(kind));
                         built = Some(ssa.create(state));
                         break;
                     }
@@ -470,7 +470,7 @@ impl Dialects {
             let mut head = (i > 0).then_some(b);
             for op in ssa.block(b).ops() {
                 let o = ssa.op(op).data();
-                let kind = self.kind_of_op(ssa.cfg().interners(), o);
+                let kind = self.kind_of_op(ssa.ctx(), o);
                 let asm = kind.and_then(|k| self.asm(k)).ok_or_else(|| PrintError::new(format!("`{}` 没有汇编形式", ssa.op(op).name())))?;
                 lines.push((head.take(), Some(op), (asm.print)(o, ctx, ssa, &printer)?));
             }

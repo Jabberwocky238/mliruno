@@ -171,7 +171,7 @@ impl Form {
         let v = if self.imm() {
             ValueId::default()
         } else {
-            let ty = rs1.ty(ssa.cfg().interners());
+            let ty = rs1.ty(ssa.ctx());
             p.read_reg(ssa, rs1.unit(), ty)
         };
         let frm = self.def(csr, rs1, uimm, rd, &mut |u| p.def_reg(u));
@@ -211,7 +211,7 @@ impl Form {
         let (v, uimm) = if self.imm() {
             (ValueId::default(), uimm)
         } else {
-            let ty = rs1.ty(ssa.cfg().interners());
+            let ty = rs1.ty(ssa.ctx());
             (p.read_reg(ssa, rs1.unit(), ty), 0)
         };
         let frm = self.def(csr, rs1, uimm, rd, &mut |u| p.def_reg(u));

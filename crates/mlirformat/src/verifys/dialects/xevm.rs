@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attr, Context, Interners, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
+use mlircontext::{Attr, Context, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
 use crate::ContextConstraint;
 use crate::shaped::Shaped;
@@ -11,13 +11,13 @@ use crate::shaped::Shaped;
 /// 上游 `subgroupSize`
 const SUBGROUP_SIZE: i64 = 16;
 
-fn flag(itn: &Interners, a: Attr) -> bool {
-    itn.attr_data(a).as_bool().unwrap_or(false)
+fn flag(ctx: &Context, a: Attr) -> bool {
+    ctx.attr_data(a).as_bool().unwrap_or(false)
 }
 
 /// 整数属性的值，不是整数为 0
-fn int(itn: &Interners, a: Attr) -> i64 {
-    itn.attr_data(a).as_i64().unwrap_or(0)
+fn int(ctx: &Context, a: Attr) -> i64 {
+    ctx.attr_data(a).as_i64().unwrap_or(0)
 }
 
 /// 常量整数操作数（`arith.constant` / `llvm.mlir.constant`）的值
@@ -27,8 +27,8 @@ fn const_int(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
     if !matches!(o.name(), "arith.constant" | "llvm.mlir.constant") {
         return None;
     }
-    let itn = ssa.cfg().interners();
-    itn.attr_data(o.data().prop_or_attr(itn, "value")?).as_i64()
+    let ctx = ssa.ctx();
+    ctx.attr_data(o.data().prop_or_attr(ctx, "value")?).as_i64()
 }
 
 /// 上游 `verifyMatrixInput`
@@ -54,12 +54,12 @@ fn matrix_input(ssa: &StaticSingleAssignment<'_>, width: ValueId, pitch: ValueId
 }
 
 /// 上游 `verify2DBlockLoadRestriction`
-fn load_restriction(itn: &Interners, res: Ty, elem: i64, th: i64, tw: i64, vb: i64, transpose: bool, pack: bool) -> Result<(), String> {
-    let e = Shaped::elem_of(res, itn);
-    if Shaped::bit_width_of(e, itn).is_none() || !(Shaped::int_width_of(e, itn).is_some() || matches!(itn.ty_data(e), TypeData::Float(_))) {
+fn load_restriction(ctx: &Context, res: Ty, elem: i64, th: i64, tw: i64, vb: i64, transpose: bool, pack: bool) -> Result<(), String> {
+    let e = Shaped::elem_of(res, ctx);
+    if Shaped::bit_width_of(e, ctx).is_none() || !(Shaped::int_width_of(e, ctx).is_some() || matches!(ctx.ty_data(e), TypeData::Float(_))) {
         return Err(String::from("expecting result element type to be int or float"));
     }
-    let res_size = Shaped::dims_of(res, itn).unwrap_or_default().iter().product::<i64>() * i64::from(Shaped::bit_width_of(e, itn).unwrap_or(0));
+    let res_size = Shaped::dims_of(res, ctx).unwrap_or_default().iter().product::<i64>() * i64::from(Shaped::bit_width_of(e, ctx).unwrap_or(0));
     let expected = elem * th * tw * vb / SUBGROUP_SIZE;
     if res_size != expected {
         return Err(format!("result size of {res_size} bits does not match the expected size of {expected} bits"));
@@ -175,15 +175,15 @@ pub struct BlockLoad2d;
 
 impl ContextConstraint<(&ValueId, &ValueId, &Attr, &Attr, &Attr, &Attr, &Attr, &Attr, Ty)> for BlockLoad2d {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (width, pitch, &elem, &tw, &th, &vb, &transpose, &pack, res): (&ValueId, &ValueId, &Attr, &Attr, &Attr, &Attr, &Attr, &Attr, Ty)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
-        let (elem, tw, th, vb, transpose, pack) = (int(itn, elem), int(itn, tw), int(itn, th), int(itn, vb), flag(itn, transpose), flag(itn, pack));
-        load_restriction(itn, res, elem, th, tw, vb, transpose, pack)?;
+        let ctx = ssa.ctx();
+        let (elem, tw, th, vb, transpose, pack) = (int(ctx, elem), int(ctx, tw), int(ctx, th), int(ctx, vb), flag(ctx, transpose), flag(ctx, pack));
+        load_restriction(ctx, res, elem, th, tw, vb, transpose, pack)?;
         matrix_input(ssa, *width, *pitch, elem, th, Some(vb))?;
-        let e = Shaped::elem_of(res, itn);
-        if Shaped::bit_width_of(e, itn).is_none() {
+        let e = Shaped::elem_of(res, ctx);
+        if Shaped::bit_width_of(e, ctx).is_none() {
             return Err(String::from("expecting result element type to be int of float"));
         }
-        if (elem == 32 || pack) && Shaped::bit_width_of(e, itn) != Some(32) {
+        if (elem == 32 || pack) && Shaped::bit_width_of(e, ctx) != Some(32) {
             return Err(String::from("expecting result element type to be 32 bits"));
         }
         if pack && tw != 16 {
@@ -198,8 +198,8 @@ pub struct BlockStore2d;
 
 impl ContextConstraint<(&ValueId, &ValueId, &Attr, &Attr, &Attr)> for BlockStore2d {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (width, pitch, &elem, &tw, &th): (&ValueId, &ValueId, &Attr, &Attr, &Attr)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
-        let (elem, tw, th) = (int(itn, elem), int(itn, tw), int(itn, th));
+        let ctx = ssa.ctx();
+        let (elem, tw, th) = (int(ctx, elem), int(ctx, tw), int(ctx, th));
         if !(1..=8).contains(&th) {
             return Err(String::from("expecting tile_height to be between 1 and 8"));
         }
@@ -226,8 +226,8 @@ pub struct BlockPrefetch2d;
 
 impl ContextConstraint<(&ValueId, &ValueId, &Attr, &Attr, &Attr, &Attr)> for BlockPrefetch2d {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (width, pitch, &elem, &tw, &th, &vb): (&ValueId, &ValueId, &Attr, &Attr, &Attr, &Attr)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
-        let (elem, tw, th, vb) = (int(itn, elem), int(itn, tw), int(itn, th), int(itn, vb));
+        let ctx = ssa.ctx();
+        let (elem, tw, th, vb) = (int(ctx, elem), int(ctx, tw), int(ctx, th), int(ctx, vb));
         matrix_input(ssa, *width, *pitch, elem, th, Some(vb))?;
         match elem {
             8 if tw != 16 && tw != 32 => Err(String::from("tile_width for 8 bit elements should be equal to 16 or 32")),

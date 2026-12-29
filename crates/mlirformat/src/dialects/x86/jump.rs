@@ -81,14 +81,14 @@ pub(super) trait JumpInsn: Op + Default {
             Kind::Jmp if m == "jmp" => {}
             Kind::Jcxz(z) if m == jcxz_name(z) => {
                 let g = Gpr::new(z, 1);
-                let ty = g.ty(ssa.cfg().interners());
+                let ty = g.ty(ssa.ctx());
                 flags = p.read_reg(ssa, g.unit(), ty);
             }
             Kind::Xbegin if m == "xbegin" => {}
             Kind::Jcc => {
                 let Some(c) = m.strip_prefix('j').and_then(cond_from) else { return p.err(format!("不是 {}", form.op)) };
                 cond = c;
-                let ty = Eflags.ty(ssa.cfg().interners());
+                let ty = Eflags.ty(ssa.ctx());
                 flags = p.read_reg(ssa, EFLAGS_UNIT, ty);
             }
             _ => return p.err(format!("不是 {}", form.op)),
@@ -156,12 +156,12 @@ pub(super) trait JumpInsn: Op + Default {
         match form.kind {
             Kind::Jcc => {
                 cond = d.cc;
-                let ty = Eflags.ty(ssa.cfg().interners());
+                let ty = Eflags.ty(ssa.ctx());
                 flags = p.read_reg(ssa, EFLAGS_UNIT, ty);
             }
             Kind::Jcxz(z) => {
                 let g = Gpr::new(z, 1);
-                let ty = g.ty(ssa.cfg().interners());
+                let ty = g.ty(ssa.ctx());
                 flags = p.read_reg(ssa, g.unit(), ty);
             }
             _ => {}

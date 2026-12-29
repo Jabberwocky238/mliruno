@@ -20,7 +20,7 @@ pub struct PackOp {
 impl<'a> IRParse<'a> for PackOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.pack", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.pack", false);
         let target = p.value(ssa)?;
         if !p.eat_kw("packed_sizes") {
             return p.err("expected `packed_sizes`");
@@ -38,9 +38,8 @@ impl<'a> IRParse<'a> for PackOp {
 impl IRPrint for PackOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
-        let d = syntax::dict::<Self>(p, itn, &s, &["static_packed_sizes"], &[], false);
-        format!(" {} packed_sizes = {}{d}{}", p.value(self.target), syntax::show_list(p, itn, &self.packed_sizes, self.static_packed_sizes), syntax::show_fn(ssa, &s))
+        let s = self.to_op(ctx);
+        let d = syntax::dict::<Self>(p, ctx, &s, &["static_packed_sizes"], &[], false);
+        format!(" {} packed_sizes = {}{d}{}", p.value(self.target), syntax::show_list(p, ctx, &self.packed_sizes, self.static_packed_sizes), syntax::show_fn(ssa, &s))
     }
 }

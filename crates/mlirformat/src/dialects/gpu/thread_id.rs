@@ -19,5 +19,5 @@ pub struct ThreadIdOp {
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`、加维度（`%thread_id_x`）
 fn names(op: &ThreadIdOp, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-    index_names("gpu.thread_id", ssa.cfg().interners(), op.dimension)
+    index_names("gpu.thread_id", ssa.ctx(), op.dimension)
 }

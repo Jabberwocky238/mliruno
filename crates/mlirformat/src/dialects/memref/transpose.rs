@@ -30,10 +30,10 @@ impl<'a> IRParse<'a> for TransposeOp {
         p.expect("->")?;
         map.push_str(" -> ");
         map.push_str(p.group_text()?);
-        let itn = ssa.cfg().interners();
-        let raw = Body::builtin_attr(itn, "affine_map", &format!("<{map}>"), None);
+        let ctx = ssa.ctx();
+        let raw = Body::builtin_attr(ctx, "affine_map", &format!("<{map}>"), None);
         // 同 MLIR：读成 affine map，维度改名 d0..（`(i, j) -> (j, i)` 打印为 `(d0, d1) -> (d1, d0)`）
-        op.permutation = AffineMap::of(raw, itn).map_or(raw, |m| m.attr(itn));
+        op.permutation = AffineMap::of(raw, ctx).map_or(raw, |m| m.attr(ctx));
         op.attrs = p.opt_dict()?;
         p.expect(":")?;
         let in_ty = p.ty()?;
@@ -48,14 +48,14 @@ impl IRPrint for TransposeOp {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let map = match itn.attr_data(self.permutation) {
-            AttrData::Builtin { body, .. } => itn.sym_str(*body).trim_start_matches('<').trim_end_matches('>').to_string(),
-            _ => Printer::attr_text(itn, self.permutation),
+        let ctx = ssa.ctx();
+        let map = match ctx.attr_data(self.permutation) {
+            AttrData::Builtin { body, .. } => ctx.sym_str(*body).trim_start_matches('<').trim_end_matches('>').to_string(),
+            _ => Printer::attr_text(ctx, self.permutation),
         };
         let mut out = format!(" {} {map}", p.value(self.in_));
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
-        out.push_str(&format!(" : {} to {}", Printer::type_text(itn, ssa.value(self.in_).ty()), Printer::type_text(itn, self.result)));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
+        out.push_str(&format!(" : {} to {}", Printer::type_text(ctx, ssa.value(self.in_).ty()), Printer::type_text(ctx, self.result)));
         out
     }
 }

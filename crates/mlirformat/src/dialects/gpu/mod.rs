@@ -1,7 +1,7 @@
 //! gpu 方言（自旧 mliruno 搬入，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attr, AttrData, Context, Interners, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Context, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
 #[allow(unused_imports)]
 use crate::ir::{Args, EntryArg};
@@ -93,8 +93,8 @@ impl GpuDialect {
 }
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`，加 `_` 与维度（`%thread_id_x`）
-fn index_names(name: &str, itn: &Interners, dimension: Attr) -> Vec<Option<String>> {
-    let inner = Body::text(itn, dimension).and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>'));
+fn index_names(name: &str, ctx: &Context, dimension: Attr) -> Vec<Option<String>> {
+    let inner = Body::text(ctx, dimension).and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>'));
     let dim = inner.and_then(|b| b.split_whitespace().last()).unwrap_or("");
     vec![Some(format!("{}_{dim}", name.strip_prefix("gpu.").unwrap_or(name)))]
 }

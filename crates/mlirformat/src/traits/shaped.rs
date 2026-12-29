@@ -3,22 +3,22 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Interners, ShapedKind, Ty};
+use mlircontext::{Context, ShapedKind, Ty};
 
 use super::type_constraint::TypeConstraint;
 use crate::shaped::Shaped;
 
 /// `ty` 是 `kind` 种的容器、满足 `more`，且元素满足 `T`
-pub(super) fn container<T: TypeConstraint>(itn: &Interners, ty: Ty, kind: ShapedKind, more: impl Fn(&Shaped<'_>) -> bool) -> bool {
-    Shaped::of(ty, itn).is_some_and(|s| s.kind == kind && more(&s) && T::holds(itn, s.elem))
+pub(super) fn container<T: TypeConstraint>(ctx: &Context, ty: Ty, kind: ShapedKind, more: impl Fn(&Shaped<'_>) -> bool) -> bool {
+    Shaped::of(ty, ctx).is_some_and(|s| s.kind == kind && more(&s) && T::holds(ctx, s.elem))
 }
 
 /// `TensorOrMemRef<[T]>`：tensor 或 memref（有秩无秩都算）
 pub struct TensorOrMemRef<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for TensorOrMemRef<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        Shaped::of(ty, itn).is_some_and(|s| matches!(s.kind, ShapedKind::Tensor | ShapedKind::MemRef) && T::holds(itn, s.elem))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        Shaped::of(ty, ctx).is_some_and(|s| matches!(s.kind, ShapedKind::Tensor | ShapedKind::MemRef) && T::holds(ctx, s.elem))
     }
 
     fn summary() -> String {
@@ -30,8 +30,8 @@ impl<T: TypeConstraint> TypeConstraint for TensorOrMemRef<T> {
 pub struct AnyShaped;
 
 impl TypeConstraint for AnyShaped {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        Shaped::of(ty, itn).is_some()
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        Shaped::of(ty, ctx).is_some()
     }
 
     fn summary() -> String {

@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, Part, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Context, Operation, Part, StaticSingleAssignment, Ty, ValueId};
 
 use super::reg::{DataReg, Gpr};
 use crate::{Cursor, ParseError, Printer, Reg};
@@ -23,24 +23,24 @@ pub(super) struct Implicit {
 }
 
 /// 物理寄存器（有编号的通用 / 浮点寄存器）
-pub(super) fn phys_reg(itn: &Interners, t: Ty) -> Option<DataReg> {
-    DataReg::from_type(itn, t).ok().filter(|r| r.num().is_some())
+pub(super) fn phys_reg(ctx: &Context, t: Ty) -> Option<DataReg> {
+    DataReg::from_type(ctx, t).ok().filter(|r| r.num().is_some())
 }
 
 impl Implicit {
     /// 在显式 operand / 结果之后各添一组
-    pub(super) fn state(s: Operation, uses: &[ValueId], defs: &[DataReg], itn: &Interners) -> Operation {
-        s.with_operands(uses.iter().copied()).with_results(defs.iter().map(|&r| r.ty(itn)))
+    pub(super) fn state(s: Operation, uses: &[ValueId], defs: &[DataReg], ctx: &Context) -> Operation {
+        s.with_operands(uses.iter().copied()).with_results(defs.iter().map(|&r| r.ty(ctx)))
     }
 
     /// 读回：显式 operand 有 `uses` 组、显式结果有 `defs` 组，各自后面恰好再有一组
-    pub(super) fn from_op(op: &Operation, itn: &Interners, uses: usize, defs: usize) -> Option<Self> {
+    pub(super) fn from_op(op: &Operation, ctx: &Context, uses: usize, defs: usize) -> Option<Self> {
         if op.group_sizes(Part::Operands).len() != uses + 1 || op.group_sizes(Part::Results).len() != defs + 1 {
             return None;
         }
         Some(Self {
             uses: op.operand_group(uses).to_vec(),
-            defs: op.result_type_group(defs).iter().map(|&t| phys_reg(itn, t)).collect::<Option<_>>()?,
+            defs: op.result_type_group(defs).iter().map(|&t| phys_reg(ctx, t)).collect::<Option<_>>()?,
         })
     }
 
@@ -88,7 +88,7 @@ impl Implicit {
             return p.err(format!("应至少有 {fixed} 个结果"));
         }
         let rest = results.split_off(fixed);
-        let Some(defs) = rest.iter().map(|&t| phys_reg(ssa.cfg().interners(), t)).collect::<Option<Vec<_>>>() else {
+        let Some(defs) = rest.iter().map(|&t| phys_reg(ssa.ctx(), t)).collect::<Option<Vec<_>>>() else {
             return p.err("隐式写的结果须为物理寄存器");
         };
         Ok((results, defs))
@@ -105,10 +105,10 @@ impl Implicit {
 
     /// 打印 ` : ta, tb -> tr, td..`
     pub(super) fn ir_print_types(ssa: &StaticSingleAssignment<'_>, operands: &[ValueId], uses: &[ValueId], fixed: &[Gpr], defs: &[DataReg]) -> String {
-        let itn = ssa.cfg().interners();
-        let ts: Vec<String> = operands.iter().chain(uses).map(|&v| Printer::type_text(itn, ssa.value(v).ty())).collect();
-        let mut rs: Vec<String> = fixed.iter().map(|&r| Printer::type_text(itn, r.ty(itn))).collect();
-        rs.extend(defs.iter().map(|&r| Printer::type_text(itn, r.ty(itn))));
+        let ctx = ssa.ctx();
+        let ts: Vec<String> = operands.iter().chain(uses).map(|&v| Printer::type_text(ctx, ssa.value(v).ty())).collect();
+        let mut rs: Vec<String> = fixed.iter().map(|&r| Printer::type_text(ctx, r.ty(ctx))).collect();
+        rs.extend(defs.iter().map(|&r| Printer::type_text(ctx, r.ty(ctx))));
         let rs = if rs.is_empty() { String::from("()") } else { rs.join(", ") };
         if ts.is_empty() { format!(" : -> {rs}") } else { format!(" : {} -> {rs}", ts.join(", ")) }
     }

@@ -15,9 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::{Executor, MultiThreadExecutor};
-use mlircontext::{
-    At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Def, Dim, FloatKind, IdMap, Interners, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Traits, Ty, TypeData, ValueId,
-};
+use mlircontext::{At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Fork, Def, Dim, FloatKind, IdMap, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Traits, Ty, TypeData, ValueId};
 use smallvec::SmallVec;
 use crate::{AffineMap, AffineSet, ApFloat, Body, Const, Dialects, ParseError, Printer, Scalar, StridedLayout};
 
@@ -52,7 +50,7 @@ impl Dialects {
         if src.len() >= RESERVE_FROM {
             cfg.reserve(src.len() / BYTES_PER_OP);
         }
-        let mut p = Cursor::new(self, cfg.interners(), src);
+        let mut p = Cursor::new(self, cfg.ctx(), src);
         p.defer = exec.threads() > 1;
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let read = p.module(ctx, &mut ssa).and_then(|()| {
@@ -143,7 +141,7 @@ struct Deferred<'s> {
 impl<'s> Deferred<'s> {
     /// 在 `ssa`（fork 出的 IR）里读这个 region，返回读到的 region（不在任何 op 上）
     fn read<'a>(dialects: &'s Dialects, ctx: &Context, src: &'a str, aliases: &BTreeMap<&'a str, (usize, usize)>, d: Self, ssa: &mut StaticSingleAssignment<'_>) -> R<RegionId> {
-        let mut c = Cursor::new(dialects, ssa.cfg().interners(), src);
+        let mut c = Cursor::new(dialects, ssa.ctx(), src);
         c.aliases = aliases.clone();
         c.pos = d.start;
         let r = ssa.create_region();
@@ -158,9 +156,9 @@ impl<'s> Deferred<'s> {
 
 impl Cursor<'_, '_> {
     /// 单独读一个属性（缺省值的文字等）
-    pub fn parse_attr(itn: &Interners, text: &str) -> Result<Attr, ParseError> {
+    pub fn parse_attr(ctx: &Context, text: &str) -> Result<Attr, ParseError> {
         let d = Dialects::new();
-        let mut p = Cursor::new(&d, itn, text);
+        let mut p = Cursor::new(&d, ctx, text);
         let a = p.attr()?;
         p.ws();
         if p.pos != text.len() {
@@ -170,9 +168,9 @@ impl Cursor<'_, '_> {
     }
 
     /// 单独读一个类型（固定类型的文字等）
-    pub fn parse_type(itn: &Interners, text: &str) -> Result<Ty, ParseError> {
+    pub fn parse_type(ctx: &Context, text: &str) -> Result<Ty, ParseError> {
         let d = Dialects::new();
-        let mut p = Cursor::new(&d, itn, text);
+        let mut p = Cursor::new(&d, ctx, text);
         let t = p.ty()?;
         p.ws();
         if p.pos != text.len() {
@@ -195,7 +193,7 @@ struct Frame<'s> {
 /// 解析游标：文本位置、名字作用域、正在读的 op。op 的 [`IRParse`](crate::IRParse) 用它读自己的 custom 形式。
 pub struct Cursor<'s, 'a> {
     /// 读到的类型、属性、名字当场驻留
-    itn: Interners,
+    ctx: Context,
     src: &'a str,
     pos: usize,
     dialects: &'s Dialects,
@@ -239,13 +237,13 @@ impl Cursor<'_, '_> {
 
 impl<'s, 'a> Cursor<'s, 'a> {
     /// 在 `src` 上读（方言集合 `dialects` 用来认方言的类型 / 属性）：给按槽读属性的外部编解码用（CalVX 的 `.cvx`）
-    pub fn new(dialects: &'s Dialects, itn: &Interners, src: &'a str) -> Self {
-        Self { itn: itn.clone(), src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new(), aliases: BTreeMap::new(), bare: false, defer: false, deferred: Vec::new(), metadata: None }
+    pub fn new(dialects: &'s Dialects, ctx: &Context, src: &'a str) -> Self {
+        Self { ctx: ctx.clone(), src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new(), aliases: BTreeMap::new(), bare: false, defer: false, deferred: Vec::new(), metadata: None }
     }
 
-    /// 类型、属性的驻留表
-    pub fn interners(&self) -> &Interners {
-        &self.itn
+    /// 读到的类型、属性、名字放进这个 [`Context`]
+    pub fn ctx(&self) -> &Context {
+        &self.ctx
     }
 
     // ---- 基础读取 ----
@@ -446,7 +444,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if self.eat_kw("loc") && self.peek() == Some(b'(') {
             let g = self.group()?;
             let text = self.expand(&g[1..g.len() - 1]);
-            return Ok(Some(self.itn.sym(&Self::line_only_col(text))));
+            return Ok(Some(self.ctx.sym(&Self::line_only_col(text))));
         }
         self.pos = save;
         Ok(None)
@@ -506,7 +504,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 类型作属性
     fn type_attr(&mut self) -> R<Attr> {
         let t = self.ty()?;
-        Ok(self.itn.attr(AttrData::Type(t)))
+        Ok(self.ctx.attr(AttrData::Type(t)))
     }
 
     /// 在别名定义处（`def` 区间）读一个值，再回到原处
@@ -603,7 +601,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             }
             format!("<{}>", items.join(", "))
         };
-        Ok(Some(Body::attr(&self.itn, name, &body)))
+        Ok(Some(Body::attr(&self.ctx, name, &body)))
     }
 
     /// DLTI 的一项：键（字符串或类型）、`sep`、值（属性）
@@ -612,11 +610,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
             format!("\"{}\"", self.raw_string()?)
         } else {
             let t = self.ty()?;
-            Printer::type_text(&self.itn, t)
+            Printer::type_text(&self.ctx, t)
         };
         self.expect(sep)?;
         let v = self.attr()?;
-        Ok((key, Printer::attr_text(&self.itn, v)))
+        Ok((key, Printer::attr_text(&self.ctx, v)))
     }
 
     /// 省掉方言前缀的类型（MLIR 的 `parseCustomTypeWithFallback`）：`!` 开头时是完整写法，
@@ -627,7 +625,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             return self.ty();
         }
         let body = self.group_text()?;
-        match Cursor::parse_type(&self.itn, &format!("{prefix}{body}")) {
+        match Cursor::parse_type(&self.ctx, &format!("{prefix}{body}")) {
             Ok(t) => Ok(t),
             Err(e) => self.err(e.message()),
         }
@@ -638,7 +636,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         match self.peek() {
             Some(b'(') => {
                 let (inputs, results) = self.fn_ty()?;
-                Ok(self.itn.ty(TypeData::Function { inputs: inputs.into(), results: results.into() }))
+                Ok(self.ctx.ty(TypeData::Function { inputs: inputs.into(), results: results.into() }))
             }
             Some(b'!') => {
                 let start = self.pos;
@@ -646,8 +644,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::ty);
                 }
-                let normal = body.as_deref().and_then(|b| Body::quant_uniform(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize_nested(&self.itn, b)));
-                Ok(Body::ty(&self.itn, name, normal.as_deref().or(body.as_deref()).unwrap_or("")))
+                let normal = body.as_deref().and_then(|b| Body::quant_uniform(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize_nested(&self.ctx, b)));
+                Ok(Body::ty(&self.ctx, name, normal.as_deref().or(body.as_deref()).unwrap_or("")))
             }
             _ => self.keyword_ty(),
         }
@@ -675,7 +673,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                     return self.shaped(kind);
                 }
                 if let Ok(k) = id.parse::<FloatKind>() {
-                    return Ok(self.itn.ty(TypeData::Float(k)));
+                    return Ok(self.ctx.ty(TypeData::Float(k)));
                 }
                 let split = id.find(|c: char| c.is_ascii_digit()).unwrap_or(id.len());
                 match (id[..split].parse::<Signedness>(), id[split..].parse()) {
@@ -687,7 +685,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 }
             }
         };
-        Ok(self.itn.ty(data))
+        Ok(self.ctx.ty(data))
     }
 
     fn shaped(&mut self, kind: ShapedKind) -> R<Ty> {
@@ -704,7 +702,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             extras.push(self.attr()?);
         }
         self.expect(">")?;
-        Ok(self.itn.ty(TypeData::Shaped { kind, shape, elem, extras: extras.into() }))
+        Ok(self.ctx.ty(TypeData::Shaped { kind, shape, elem, extras: extras.into() }))
     }
 
     fn dims(&mut self) -> R<Vec<Dim>> {
@@ -768,9 +766,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let bare = self.bare;
         let at = self.pos;
         let a = self.attr_bare()?;
-        if matches!(self.itn.attr_data(a), AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. }) {
+        if matches!(self.ctx.attr_data(a), AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. }) {
             let t = if bare { None } else { self.opt_ty()? };
-            return Ok(Body::retyped(&self.itn, a, Some(t.unwrap_or(ty))));
+            return Ok(Body::retyped(&self.ctx, a, Some(t.unwrap_or(ty))));
         }
         self.pos = at;
         if bare { self.attr_bare() } else { self.attr() }
@@ -795,7 +793,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             b'{' => AttrData::Dict(self.dict()?.into()),
             b'"' => {
                 let raw = self.raw_string()?;
-                let text = self.itn.sym(&Printer::unescape(raw));
+                let text = self.ctx.sym(&Printer::unescape(raw));
                 AttrData::Str { text, ty: if bare { None } else { self.opt_ty()? } }
             }
             b'@' => AttrData::SymbolRef(self.symbol_ref()?),
@@ -808,16 +806,16 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
                 }
-                let normal = body.as_deref().and_then(|b| crate::Body::fastmath(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize(&self.itn, name, b)));
-                let a = Body::attr(&self.itn, name, normal.as_deref().or(body.as_deref()).unwrap_or(""));
+                let normal = body.as_deref().and_then(|b| crate::Body::fastmath(name, b).or_else(|| Body::llvm(name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize(&self.ctx, name, b)));
+                let a = Body::attr(&self.ctx, name, normal.as_deref().or(body.as_deref()).unwrap_or(""));
                 let ty = if bare { None } else { self.opt_ty()? };
-                return Ok(if ty.is_some() { Body::retyped(&self.itn, a, ty) } else { a });
+                return Ok(if ty.is_some() { Body::retyped(&self.ctx, a, ty) } else { a });
             }
             b'-' | b'+' | b'0'..=b'9' => return self.number_attr(bare),
             b'!' | b'(' => return self.type_attr(),
             _ => return self.keyword_attr(bare),
         };
-        Ok(self.itn.attr(data))
+        Ok(self.ctx.attr(data))
     }
 
     fn keyword_attr(&mut self, bare: bool) -> R<Attr> {
@@ -833,9 +831,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
                     self.list(">", |p| {
                         p.ws();
                         let lit = p.nonempty("array element", |c| Cursor::is_id(c) || matches!(c, b'-' | b'+'))?;
-                        match Scalar::dense_elem_of(&p.itn, elem, lit) {
+                        match Scalar::dense_elem_of(&p.ctx, elem, lit) {
                             Some(v) => Ok(v),
-                            None => p.err(format!("bad `{}` array element `{lit}`", Printer::type_text(&p.itn, elem))),
+                            None => p.err(format!("bad `{}` array element `{lit}`", Printer::type_text(&p.ctx, elem))),
                         }
                     })?
                 } else {
@@ -856,21 +854,21 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 };
                 let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
                 let ty = if typed && !bare { self.opt_ty()? } else { None };
-                let itn = &self.itn;
+                let ctx = &self.ctx;
                 let body = match (name, ty) {
                     ("dense_resource", _) => Body::dense_resource(&body).map_or(body, Cow::Owned),
-                    ("sparse", Some(t)) => Body::sparse_values(itn, &body, t).map_or(body, Cow::Owned),
+                    ("sparse", Some(t)) => Body::sparse_values(ctx, &body, t).map_or(body, Cow::Owned),
                     _ => body,
                 };
-                let a = Body::builtin_attr(itn, name, &body, ty);
+                let a = Body::builtin_attr(ctx, name, &body, ty);
                 let normal = match name {
                     // 同 MLIR：dense 读入后按元素值打印（相同元素合成 splat、浮点 APFloat 写法、多于 100 个元素用十六进制）
-                    "dense" if ty.is_some() => Const::of(itn, a).map(|c| c.into_attr(itn)),
+                    "dense" if ty.is_some() => Const::of(ctx, a).map(|c| c.into_attr(ctx)),
                     // 同 MLIR：维度、符号改名 d0.. / s0..，括号按优先级只留必要的
-                    "affine_map" => AffineMap::of(a, itn).map(|m| m.attr(itn)),
-                    "affine_set" => AffineSet::of(a, itn).map(|m| m.attr(itn)),
+                    "affine_map" => AffineMap::of(a, ctx).map(|m| m.attr(ctx)),
+                    "affine_set" => AffineSet::of(a, ctx).map(|m| m.attr(ctx)),
                     // 同 MLIR：`strided<[?,?], offset:?>` 按值存，类型比较、打印都以规范写法为准
-                    "strided" => StridedLayout::of(a, itn).map(|l| l.attr(itn)),
+                    "strided" => StridedLayout::of(a, ctx).map(|l| l.attr(ctx)),
                     _ => None,
                 };
                 return Ok(normal.unwrap_or(a));
@@ -880,7 +878,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 return self.type_attr();
             }
         };
-        Ok(self.itn.attr(data))
+        Ok(self.ctx.attr(data))
     }
 
     fn number_attr(&mut self, bare: bool) -> R<Attr> {
@@ -911,16 +909,16 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let lit = self.since(start);
         if bare {
             return match Cursor::bare_number(lit, float) {
-                Some(a) => Ok(self.itn.attr(a)),
+                Some(a) => Ok(self.ctx.attr(a)),
                 None => self.err(format!("bad number `{lit}`")),
             };
         }
         // 不写类型时同 MLIR：整数 i64、浮点 f64
         let ty = self.opt_ty()?.unwrap_or(if float { Ty::F64 } else { Ty::I64 });
-        match Scalar::parse(&self.itn, lit, ty) {
-            Some(v) => Ok(v.into_attr(&self.itn, ty)),
+        match Scalar::parse(&self.ctx, lit, ty) {
+            Some(v) => Ok(v.into_attr(&self.ctx, ty)),
             None => match Cursor::bare_number(lit, float) {
-                Some(a) => Ok(Body::retyped(&self.itn, self.itn.attr(a), Some(ty))),
+                Some(a) => Ok(Body::retyped(&self.ctx, self.ctx.attr(a), Some(ty))),
                 None => self.err(format!("bad number `{lit}`")),
             },
         }
@@ -935,11 +933,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// `@a::@b`：各段存名字的内容（去掉引号、展开转义），带不带引号写的是同一个符号
     fn symbol_ref(&mut self) -> R<Box<[Sym]>> {
         let name = self.symbol_name()?;
-        let mut out = vec![self.itn.sym(&name)];
+        let mut out = vec![self.ctx.sym(&name)];
         while self.rest().starts_with("::") {
             self.pos += 2;
             let name = self.symbol_name()?;
-            out.push(self.itn.sym(&name));
+            out.push(self.ctx.sym(&name));
         }
         Ok(out.into())
     }
@@ -958,7 +956,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 p.ident()?
             };
             let value = if p.eat("=") { p.attr()? } else { Attr::UNIT };
-            Ok((p.itn.sym(name), value))
+            Ok((p.ctx.sym(name), value))
         })
     }
 
@@ -1107,12 +1105,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
         // properties 按槽位次序放（名字不在槽位表里的报错）；没写 `<{..}>` 时 `{..}` 里写的 inherent 属性同 MLIR 收进
         // properties。`shown`：报错时写出的 properties（读到的次序；收进来的按名字排序）
         let mut attrs = attrs;
-        let itn = self.itn.clone();
         let names: Vec<&str> = Slot::prop_names(entry.slots, entry.segs).collect();
         let mut placed: SmallVec<[Option<Attr>; 6]> = names.iter().map(|_| None).collect();
         let shown = if props.is_empty() {
-            let (mut inherent, rest): (Vec<_>, Vec<_>) = attrs.into_iter().partition(|a| names.contains(&itn.sym_str(a.0)));
-            inherent.sort_by(|x, y| itn.sym_str(x.0).cmp(itn.sym_str(y.0)));
+            let (mut inherent, rest): (Vec<_>, Vec<_>) = attrs.into_iter().partition(|a| names.contains(&ctx.sym_str(a.0)));
+            inherent.sort_by(|x, y| ctx.sym_str(x.0).cmp(ctx.sym_str(y.0)));
             attrs = rest;
             inherent
         } else {
@@ -1120,27 +1117,27 @@ impl<'s, 'a> Cursor<'s, 'a> {
         };
         let invalid = |m: &str| {
             let mut dict = String::new();
-            Printer::write_named(&mut dict, &itn, shown.iter().map(|&(n, a)| (itn.sym_str(n), a)));
+            Printer::write_named(&mut dict, ctx, shown.iter().map(|&(n, a)| (ctx.sym_str(n), a)));
             format!("invalid properties {{{dict}}} for op {name}: {m}")
         };
         for &(n, a) in &shown {
-            let n = itn.sym_str(n);
+            let n = ctx.sym_str(n);
             let Some(k) = names.iter().position(|x| *x == n) else {
                 return self.err(invalid(&format!("unknown property `{n}`")));
             };
             placed[k] = Some(a);
         }
-        let mut state = Operation::new(itn.sym(name)).with_operands(operands).with_results(results).with_successors(successors).with_regions(regions.len());
+        let mut state = Operation::new(ctx.sym(name)).with_operands(operands).with_results(results).with_successors(successors).with_regions(regions.len());
         *state.props_mut() = placed;
         state.set_attrs(attrs);
         state.set_loc(loc);
-        self.dialects.stamp_as(&itn, &mut state, Some(kind));
+        self.dialects.stamp_as(ctx, &mut state, Some(kind));
         let id = self.build(ssa, state, regions);
         // 读进来是每类一组；经结构体整理成它的分组（平铺的 operand、结果、后继、region 不变），否则之后按结构体
         // 写回会因分组不同被拒
-        let Some(st) = (entry.ir.restate)(ssa.op(id).data(), &itn) else {
+        let Some(st) = (entry.ir.restate)(ssa.op(id).data(), ctx) else {
             // 转不成结构体：先看是不是 property 转换失败（同上游，报在读入阶段）
-            if let Err(m) = entry.props(ssa.op(id).data(), &itn) {
+            if let Err(m) = entry.props(ssa.op(id).data(), ctx) {
                 return self.err(invalid(&m));
             }
             return self.err(format!("`{name}`: not a valid `{name}`"));
@@ -1151,7 +1148,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             }
         });
         // 同上游：属性的存储类不对时，读入阶段就报（property 转换失败）
-        if let Err(m) = entry.props(ssa.op(id).data(), &itn) {
+        if let Err(m) = entry.props(ssa.op(id).data(), ctx) {
             return self.err(invalid(&m));
         }
         let _ = ctx;
@@ -1183,7 +1180,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if state.loc().is_none() {
             state.set_loc(self.opt_loc()?);
         }
-        dialects.stamp_as(&self.itn, &mut state, Some(kind));
+        dialects.stamp_as(&self.ctx, &mut state, Some(kind));
         Ok(self.build(ssa, state, frame.regions))
     }
 
@@ -1467,14 +1464,14 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 值的名字 `%x`（只读名字，不查作用域）：在 region 之前写出的入口块参数用
     pub fn value_name(&mut self) -> R<Sym> {
         let name = self.sigil('%')?;
-        Ok(self.itn.sym(name))
+        Ok(self.ctx.sym(name))
     }
 
     /// 在块 `b` 末尾按 op 结构体 `op` 建一个 op（带注册编号），返回它的第一个结果（没有结果时为 `None`）。
     /// 用于读入时造出文本里省略的部分（如 linalg 命名 op 的函数体）。
     pub fn emit<T: Op>(&mut self, ssa: &mut StaticSingleAssignment<'_>, b: BlockId, op: &T) -> Option<ValueId> {
-        let mut state = op.to_op(&self.itn);
-        self.dialects.stamp(&self.itn, &mut state);
+        let mut state = op.to_op(&self.ctx);
+        self.dialects.stamp(&self.ctx, &mut state);
         let id = ssa.create(state);
         ssa.op_mut(id).insert(At::End(b));
         ssa.op(id).results().first().copied()
@@ -1484,12 +1481,12 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 缺省属性经它的结构体补齐。返回第一个结果；`name` 未注册或形状不对时为 `None`。
     pub fn emit_by_name(&mut self, ssa: &mut StaticSingleAssignment<'_>, b: BlockId, name: &str, operands: &[ValueId], results: &[Ty], attrs: Vec<(Sym, Attr)>) -> Option<ValueId> {
         let entry = self.dialects.lookup(name)?;
-        let mut tmp = Operation::new(self.itn.sym(name));
+        let mut tmp = Operation::new(self.ctx.sym(name));
         tmp.operands_mut().extend(operands.iter().copied());
         tmp.result_types_mut().extend(results.iter().copied());
         tmp.set_attrs(attrs);
-        let mut state = (entry.ir.restate)(&tmp, &self.itn)?;
-        self.dialects.stamp(&self.itn, &mut state);
+        let mut state = (entry.ir.restate)(&tmp, &self.ctx)?;
+        self.dialects.stamp(&self.ctx, &mut state);
         let id = ssa.create(state);
         ssa.op_mut(id).insert(At::End(b));
         ssa.op(id).results().first().copied()
@@ -1504,11 +1501,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if ssa.block(last).last_op().is_some_and(|o| ssa.op(o).name() == terminator) {
             return;
         }
-        let mut state = Operation::new(self.itn.sym(terminator));
+        let mut state = Operation::new(self.ctx.sym(terminator));
         if let Some(e) = self.dialects.lookup(terminator) {
-            state.set_group_sizes(Part::Regions, (e.ir.default_state)(&self.itn).group_sizes(Part::Regions).iter().copied());
+            state.set_group_sizes(Part::Regions, (e.ir.default_state)(&self.ctx).group_sizes(Part::Regions).iter().copied());
         }
-        self.dialects.stamp(&self.itn, &mut state);
+        self.dialects.stamp(&self.ctx, &mut state);
         let t = ssa.create(state);
         // 带 region 的终结符（`scf.forall.in_parallel`）：各 region 建一个空块（同 MLIR 的 build）
         for r in ssa.op(t).regions().to_vec() {
@@ -1575,7 +1572,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             let b = ssa.region_mut(r).add_block();
             for (name, ty, loc) in args {
                 let v = ssa.block_mut(b).add_arg(ty, loc);
-                let name = Cow::Owned(String::from(self.itn.sym_str(name)));
+                let name = Cow::Owned(String::from(self.ctx.sym_str(name)));
                 self.define(ssa, name, &[v])?;
             }
             self.ops_into(ctx, ssa, b)?;

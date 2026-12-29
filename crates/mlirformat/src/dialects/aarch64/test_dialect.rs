@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, Context, ControlFlowGraph, Op, RegionId, StaticSingleAssignment, TypeData};
+use mlircontext::{At, Context, ControlFlowGraph, Fork, Op, RegionId, StaticSingleAssignment, TypeData};
 
 use super::*;
 use crate::dialects::func::{FuncDialect, FuncOp};
@@ -35,11 +35,11 @@ fn in_func(ssa: &mut StaticSingleAssignment<'_>, fill: impl Fn(&mut StaticSingle
     let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty()).collect();
     let func = FuncOp {
         sym_name: "f".into(),
-        function_type: ssa.cfg().interners().ty(TypeData::Function { inputs, results: Box::default() }),
+        function_type: ssa.ctx().ty(TypeData::Function { inputs, results: Box::default() }),
         ..FuncOp::default()
     };
     let top = ssa.cfg().top();
-    let op = ssa.create(func.to_op(ssa.cfg().interners()));
+    let op = ssa.create(func.to_op(ssa.ctx()));
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).regions()[0];
     fill(ssa, r);
@@ -121,7 +121,7 @@ fn register_allocation() {
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let r = ssa.create_region();
     let top = ssa.region_mut(r).add_block();
-    let h_ty = Gpr::x(1).ty(ssa.cfg().interners());
+    let h_ty = Gpr::x(1).ty(ssa.ctx());
     let x1 = ssa.block_mut(top).add_arg(h_ty, None);
     let add = ssa.create(
         AddImm {
@@ -130,13 +130,13 @@ fn register_allocation() {
             imm: Lo12::Imm(16),
             ..AddImm::default()
         }
-        .to_op(ssa.cfg().interners()),
+        .to_op(ssa.ctx()),
     );
     ssa.op_mut(add).insert(At::End(top));
     assert!(ds.print_mc(&ctx, &ssa, r, 0, 0).is_err());
 
     let result = ssa.op(add).results()[0];
-    let h_ty = Gpr::x(0).ty(ssa.cfg().interners());
+    let h_ty = Gpr::x(0).ty(ssa.ctx());
     ssa.value_mut(result).set_ty(h_ty); // op 的属性不动
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), [0x20, 0x40, 0x00, 0x91]);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), "add x0, x1, #16\n");
@@ -545,7 +545,7 @@ fn implicit_operands() {
         implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0)), DataReg::Fpr(Fpr::new(FpSize::D, 0))],
         ..ssa.op(ops[1]).get::<Bl>().unwrap()
     };
-    let c = ssa.create(bl.to_op(ssa.cfg().interners()));
+    let c = ssa.create(bl.to_op(ssa.ctx()));
     ssa.op_mut(c).insert(At::Before(ops[1]));
     let new = ssa.op(c).results()[0];
     ssa.value_mut(ssa.op(ops[1]).results()[0]).replace_all_uses(new);
@@ -553,7 +553,7 @@ fn implicit_operands() {
     assert_eq!(ssa.op(c).get::<Bl>().as_ref(), Some(&bl));
     // blr 读 bl 返回的 x0、写 x0
     let blr = Blr { implicit_uses: alloc::vec![ssa.op(c).results()[1]], implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0))], ..ssa.op(ops[2]).get::<Blr>().unwrap() };
-    let d = ssa.create(blr.to_op(ssa.cfg().interners()));
+    let d = ssa.create(blr.to_op(ssa.ctx()));
     ssa.op_mut(d).insert(At::Before(ops[2]));
     let new = ssa.op(d).results()[0];
     ssa.value_mut(ssa.op(ops[2]).results()[0]).replace_all_uses(new);
@@ -561,7 +561,7 @@ fn implicit_operands() {
     assert_eq!(ssa.op(d).get::<Blr>().as_ref(), Some(&blr));
     // ret 读 blr 返回的 x0
     let ret = Ret { implicit: alloc::vec![ssa.op(d).results()[1]], ..ssa.op(ops[3]).get::<Ret>().unwrap() };
-    let j = ssa.create(ret.to_op(ssa.cfg().interners()));
+    let j = ssa.create(ret.to_op(ssa.ctx()));
     ssa.op_mut(j).insert(At::Before(ops[3]));
     ssa.op_mut(ops[3]).erase();
     assert_eq!(ssa.op(j).get::<Ret>().as_ref(), Some(&ret));

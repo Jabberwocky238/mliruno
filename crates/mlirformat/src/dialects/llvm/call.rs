@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Interners};
+use mlircontext::{Attr, Context};
 
 use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_vararg};
 use crate::traits::LlvmTy;
@@ -66,13 +66,13 @@ pub struct CallOp {
 
 impl CallOp {
     /// `musttail` 的 `tail_call_kind`
-    pub fn musttail(itn: &Interners) -> Attr {
-        super::common::dialect_attr(itn, "llvm.tailcallkind", "musttail")
+    pub fn musttail(ctx: &Context) -> Attr {
+        super::common::dialect_attr(ctx, "llvm.tailcallkind", "musttail")
     }
 
     /// 保证的尾调用（`musttail`）：后面紧跟返回，返回的就是它的结果；不能退成普通调用
-    pub fn is_musttail(&self, itn: &Interners) -> bool {
-        self.tail_call_kind.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.tailcallkind")) == Some("musttail")
+    pub fn is_musttail(&self, ctx: &Context) -> bool {
+        self.tail_call_kind.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.tailcallkind")) == Some("musttail")
     }
 }
 
@@ -86,7 +86,7 @@ impl<'a> IRParse<'a> for CallOp {
         p.expect("(")?;
         let args = p.values(ssa)?;
         p.expect(")")?;
-        let var_callee_type = parse_vararg(ssa.cfg().interners(), p)?;
+        let var_callee_type = parse_vararg(ssa.ctx(), p)?;
         let bundles = parse_bundles(p, ssa)?;
         let dict = p.opt_dict()?;
         let (result, arg_attrs, res_attrs) = parse_call_sig(p, ssa, fnptr, &args)?;
@@ -104,7 +104,7 @@ impl<'a> IRParse<'a> for CallOp {
             result,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.ctx(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -116,17 +116,17 @@ impl IRPrint for CallOp {
         let fnptr = if self.callee.is_none() { self.callee_operands.first().copied() } else { None };
         let args = &self.callee_operands[usize::from(fnptr.is_some())..];
         let callee = match (&self.callee, fnptr) {
-            (Some(c), _) => Printer::attr_text(ssa.cfg().interners(), *c),
+            (Some(c), _) => Printer::attr_text(ssa.ctx(), *c),
             (None, Some(f)) => p.value(f),
             (None, None) => String::new(),
         };
         alloc::format!(
             " {}{callee}({}){}{}{}{}",
-            print_call_keywords(ssa.cfg().interners(), self.c_conv, self.tail_call_kind),
+            print_call_keywords(ssa.ctx(), self.c_conv, self.tail_call_kind),
             p.values(args),
-            print_vararg(ssa.cfg().interners(), self.var_callee_type),
+            print_vararg(ssa.ctx(), self.var_callee_type),
             print_bundles(p, ssa, &self.op_bundle_operands, self.op_bundle_sizes, self.op_bundle_tags),
-            p.attr_dict(ssa.cfg().interners(), &self.__attrs_with_props(ssa.cfg().interners(), &CALL_ELIDED), &[]),
+            p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &CALL_ELIDED), &[]),
             print_call_sig(ssa, fnptr, args, &self.result, self.arg_attrs, self.res_attrs),
         )
     }

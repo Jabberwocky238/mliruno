@@ -3,14 +3,14 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Attr, AttrData, FloatKind, Interners, Signedness, Ty, TypeData};
+use mlircontext::{Attr, AttrData, FloatKind, Context, Signedness, Ty, TypeData};
 
 use super::type_constraint::TypeConstraint;
 use super::attr_constraint::AttrConstraint;
 
 /// 整数属性的值与类型（没写类型的整数是 `i64`）
-pub(super) fn int_attr(itn: &Interners, a: Attr) -> Option<(i128, Option<Ty>)> {
-    match itn.attr_data(a) {
+pub(super) fn int_attr(ctx: &Context, a: Attr) -> Option<(i128, Option<Ty>)> {
+    match ctx.attr_data(a) {
         AttrData::Int { value, ty } => Some((i128::from(*value), *ty)),
         // 只看低 128 位
         AttrData::WideInt { words, ty } => {
@@ -22,15 +22,15 @@ pub(super) fn int_attr(itn: &Interners, a: Attr) -> Option<(i128, Option<Ty>)> {
 }
 
 /// 存储类 `IntegerAttr`（`true` / `false` 也是）
-fn is_integer(itn: &Interners, a: Attr) -> bool {
-    matches!(itn.attr_data(a), AttrData::Int { .. } | AttrData::WideInt { .. } | AttrData::Bool(_))
+fn is_integer(ctx: &Context, a: Attr) -> bool {
+    matches!(ctx.attr_data(a), AttrData::Int { .. } | AttrData::WideInt { .. } | AttrData::Bool(_))
 }
 
 /// 整数属性的类型是 `signedness`、`width` 位的整数；没写类型的算满足（按自定义格式读入的属性不带类型，上游此时按 ODS 的种类读成该类型）
-pub(super) fn int_of(itn: &Interners, a: Attr, signedness: Signedness, w: u32) -> bool {
-    match int_attr(itn, a) {
+pub(super) fn int_of(ctx: &Context, a: Attr, signedness: Signedness, w: u32) -> bool {
+    match int_attr(ctx, a) {
         Some((_, None)) => true,
-        Some((_, Some(t))) => matches!(itn.ty_data(t), TypeData::Integer { signedness: s, width } if *s == signedness && *width == w),
+        Some((_, Some(t))) => matches!(ctx.ty_data(t), TypeData::Integer { signedness: s, width } if *s == signedness && *width == w),
         None => false,
     }
 }
@@ -40,13 +40,13 @@ pub struct IntAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for IntAttr<W> {
     /// 存储类 `IntegerAttr`
-    fn kind_holds(itn: &Interners, a: Attr) -> bool {
-        is_integer(itn, a)
+    fn kind_holds(ctx: &Context, a: Attr) -> bool {
+        is_integer(ctx, a)
     }
 
-    fn holds(itn: &Interners, a: Attr) -> bool {
+    fn holds(ctx: &Context, a: Attr) -> bool {
         // `true` / `false` 就是 `i1` 的整数属性（上游 BoolAttr 是 IntegerAttr<i1>）
-        (W == 1 && matches!(itn.attr_data(a), AttrData::Bool(_))) || int_of(itn, a, Signedness::Signless, W)
+        (W == 1 && matches!(ctx.attr_data(a), AttrData::Bool(_))) || int_of(ctx, a, Signedness::Signless, W)
     }
 
     fn summary() -> String {
@@ -65,12 +65,12 @@ pub struct SIntAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for SIntAttr<W> {
     /// 存储类 `IntegerAttr`
-    fn kind_holds(itn: &Interners, a: Attr) -> bool {
-        is_integer(itn, a)
+    fn kind_holds(ctx: &Context, a: Attr) -> bool {
+        is_integer(ctx, a)
     }
 
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        int_of(itn, a, Signedness::Signed, W)
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        int_of(ctx, a, Signedness::Signed, W)
     }
 
     fn summary() -> String {
@@ -86,12 +86,12 @@ pub struct UIntAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for UIntAttr<W> {
     /// 存储类 `IntegerAttr`
-    fn kind_holds(itn: &Interners, a: Attr) -> bool {
-        is_integer(itn, a)
+    fn kind_holds(ctx: &Context, a: Attr) -> bool {
+        is_integer(ctx, a)
     }
 
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        int_of(itn, a, Signedness::Unsigned, W)
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        int_of(ctx, a, Signedness::Unsigned, W)
     }
 
     fn summary() -> String {
@@ -106,13 +106,13 @@ pub type UI64Attr = UIntAttr<64>;
 pub struct IndexAttr;
 
 impl AttrConstraint for IndexAttr {
-    fn kind_holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Int { .. } | AttrData::WideInt { .. })
+    fn kind_holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Int { .. } | AttrData::WideInt { .. })
     }
 
     /// 没写类型的算满足（同 [`IntAttr`]：自定义格式读入的不带类型）
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(int_attr(itn, a), Some((_, None | Some(Ty::INDEX))))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(int_attr(ctx, a), Some((_, None | Some(Ty::INDEX))))
     }
 
     fn summary() -> String {
@@ -125,18 +125,18 @@ pub struct FloatAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for FloatAttr<W> {
     /// 存储类 `FloatAttr`
-    fn kind_holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Float { .. })
+    fn kind_holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Float { .. })
     }
 
-    fn holds(itn: &Interners, a: Attr) -> bool {
+    fn holds(ctx: &Context, a: Attr) -> bool {
         let want = match W {
             16 => FloatKind::F16,
             32 => FloatKind::F32,
             _ => FloatKind::F64,
         };
         // 没写类型的算满足（同整数）
-        matches!(itn.attr_data(a), AttrData::Float { ty, .. } if ty.is_none_or(|t| itn.ty_data(t).float() == Some(want)))
+        matches!(ctx.attr_data(a), AttrData::Float { ty, .. } if ty.is_none_or(|t| ctx.ty_data(t).float() == Some(want)))
     }
 
     fn summary() -> String {
@@ -152,8 +152,8 @@ pub type F64Attr = FloatAttr<64>;
 pub struct BoolAttr;
 
 impl AttrConstraint for BoolAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Bool(_))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Bool(_))
     }
 
     fn summary() -> String {
@@ -165,8 +165,8 @@ impl AttrConstraint for BoolAttr {
 pub struct UnitAttr;
 
 impl AttrConstraint for UnitAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Unit)
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Unit)
     }
 
     fn summary() -> String {
@@ -178,8 +178,8 @@ impl AttrConstraint for UnitAttr {
 pub struct StrAttr;
 
 impl AttrConstraint for StrAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Str { .. })
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Str { .. })
     }
 
     fn summary() -> String {
@@ -191,8 +191,8 @@ impl AttrConstraint for StrAttr {
 pub struct TypeAttr;
 
 impl AttrConstraint for TypeAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Type(_))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Type(_))
     }
 
     fn summary() -> String {
@@ -204,12 +204,12 @@ impl AttrConstraint for TypeAttr {
 pub struct TypeAttrOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> AttrConstraint for TypeAttrOf<T> {
-    fn kind_holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Type(_))
+    fn kind_holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Type(_))
     }
 
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Type(t) if T::holds(itn, *t))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Type(t) if T::holds(ctx, *t))
     }
 
     fn summary() -> String {
@@ -221,8 +221,8 @@ impl<T: TypeConstraint> AttrConstraint for TypeAttrOf<T> {
 pub struct SymbolRefAttr;
 
 impl AttrConstraint for SymbolRefAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::SymbolRef(_))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::SymbolRef(_))
     }
 
     fn summary() -> String {
@@ -234,8 +234,8 @@ impl AttrConstraint for SymbolRefAttr {
 pub struct FlatSymbolRefAttr;
 
 impl AttrConstraint for FlatSymbolRefAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::SymbolRef(p) if p.len() == 1)
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::SymbolRef(p) if p.len() == 1)
     }
 
     fn summary() -> String {
@@ -247,8 +247,8 @@ impl AttrConstraint for FlatSymbolRefAttr {
 pub struct DictionaryAttr;
 
 impl AttrConstraint for DictionaryAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Dict(_))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Dict(_))
     }
 
     fn summary() -> String {
@@ -260,8 +260,8 @@ impl AttrConstraint for DictionaryAttr {
 pub struct AffineMapAttr;
 
 impl AttrConstraint for AffineMapAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Builtin { name, .. } if itn.sym_str(*name) == "affine_map")
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Builtin { name, .. } if ctx.sym_str(*name) == "affine_map")
     }
 
     fn summary() -> String {

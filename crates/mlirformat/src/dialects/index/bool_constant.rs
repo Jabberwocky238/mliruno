@@ -16,7 +16,7 @@ pub struct BoolConstantOp {
 
 /// MLIR 的 `index::BoolConstantOp::getAsmResultNames`：`%true` / `%false`
 fn names(op: &BoolConstantOp, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-    vec![Some(String::from(if matches!(ssa.cfg().interners().attr_data(op.value), AttrData::Bool(true)) { "true" } else { "false" }))]
+    vec![Some(String::from(if matches!(ssa.ctx().attr_data(op.value), AttrData::Bool(true)) { "true" } else { "false" }))]
 }
 
 impl crate::ConstantLike for BoolConstantOp {

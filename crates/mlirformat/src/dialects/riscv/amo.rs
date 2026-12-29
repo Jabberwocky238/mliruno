@@ -71,10 +71,10 @@ impl Form {
         p.expect(")")?;
         p.end_line()?;
         let rs2 = data.map_or_else(ValueId::default, |r| {
-            let ty = r.ty(ssa.cfg().interners());
+            let ty = r.ty(ssa.ctx());
             p.read_reg(ssa, r.unit(), ty)
         });
-        let ty = base.ty(ssa.cfg().interners());
+        let ty = base.ty(ssa.ctx());
         let rs1 = p.read_reg(ssa, base.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((rs2, rs1, rd, order & 2 != 0, order & 1 != 0))

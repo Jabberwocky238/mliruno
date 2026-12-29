@@ -23,7 +23,7 @@ impl<'a> IRParse<'a> for CallIndirect {
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let f = p.fn_ty()?;
-        let callee_ty = ssa.cfg().interners().ty(TypeData::Function { inputs: f.0.clone().into(), results: f.1.clone().into() });
+        let callee_ty = ssa.ctx().ty(TypeData::Function { inputs: f.0.clone().into(), results: f.1.clone().into() });
         p.typed(ssa, callee, callee_ty);
         for (v, t) in callee_operands.iter().zip(&f.0) {
             p.typed(ssa, *v, *t);
@@ -36,6 +36,6 @@ impl<'a> IRParse<'a> for CallIndirect {
 impl IRPrint for CallIndirect {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ins: Vec<Ty> = self.callee_operands.iter().map(|v| ssa.value(*v).ty()).collect();
-        format!(" {}({}){} : {}", p.value(self.callee), p.values(&self.callee_operands), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]), crate::Printer::signature_text(ssa.cfg().interners(), &ins, &self.results))
+        format!(" {}({}){} : {}", p.value(self.callee), p.values(&self.callee_operands), p.attr_dict(ssa.ctx(), &self.attrs, &[]), crate::Printer::signature_text(ssa.ctx(), &ins, &self.results))
     }
 }

@@ -43,7 +43,7 @@ pub struct BranchWeights;
 
 impl ContextConstraint<(&Option<Attr>,)> for BranchWeights {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (weights,): (&Option<Attr>,)) -> Result<(), VerifyMsg> {
-        let Some(w) = weights.and_then(|a| Const::ints_of(ssa.cfg().interners(), a)) else { return Ok(()) };
+        let Some(w) = weights.and_then(|a| Const::ints_of(ssa.ctx(), a)) else { return Ok(()) };
         if w.is_empty() {
             return Ok(());
         }

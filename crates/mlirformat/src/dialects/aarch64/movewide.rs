@@ -80,7 +80,7 @@ impl Form {
     /// 读入后登记寄存器
     fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rd: Gpr, read: impl FnOnce(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> (ValueId, Option<u32>) {
         let rd_in = if self.keeps() {
-            let ty = rd.ty(ssa.cfg().interners());
+            let ty = rd.ty(ssa.ctx());
             read(ssa, rd.unit(R31::Zr), ty)
         } else {
             ValueId::default()

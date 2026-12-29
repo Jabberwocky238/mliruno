@@ -29,7 +29,7 @@ impl<'a> IRParse<'a> for LandingpadOp {
             operand.push(v);
         }
         let mut attrs: Vec<(Sym, Attr)> = p.opt_dict()?;
-        attrs.retain(|&(n, _)| ssa.cfg().interners().sym_str(n) != "cleanup");
+        attrs.retain(|&(n, _)| ssa.ctx().sym_str(n) != "cleanup");
         p.expect(":")?;
         let res = p.ty()?;
         Ok(LandingpadOp { operand, cleanup, res, attrs })
@@ -41,16 +41,16 @@ impl IRPrint for LandingpadOp {
         let mut out = String::from(if self.cleanup { " cleanup " } else { " " });
         for &v in &self.operand {
             let t = ssa.value(v).ty();
-            let filter = crate::Body::of_ty(ssa.cfg().interners(), t, "llvm.array").is_some();
-            out.push_str(&alloc::format!("({} {} : {}) ", if filter { "filter" } else { "catch" }, p.value(v), Printer::type_text(ssa.cfg().interners(), t)));
+            let filter = crate::Body::of_ty(ssa.ctx(), t, "llvm.array").is_some();
+            out.push_str(&alloc::format!("({} {} : {}) ", if filter { "filter" } else { "catch" }, p.value(v), Printer::type_text(ssa.ctx(), t)));
         }
-        let dict = p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]);
+        let dict = p.attr_dict(ssa.ctx(), &self.attrs, &[]);
         // attr-dict 自带前导空格；子句后已有空格
         out.push_str(dict.trim_start());
         if !dict.is_empty() {
             out.push(' ');
         }
-        out.push_str(&alloc::format!(": {}", Printer::type_text(ssa.cfg().interners(), self.res)));
+        out.push_str(&alloc::format!(": {}", Printer::type_text(ssa.ctx(), self.res)));
         out
     }
 }

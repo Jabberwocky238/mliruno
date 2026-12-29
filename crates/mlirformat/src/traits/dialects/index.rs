@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Interners, Ty};
+use mlircontext::{Context, Ty};
 
 use crate::{Constraint, Printer};
 
@@ -11,11 +11,11 @@ use crate::{Constraint, Printer};
 pub struct IndexCastPair;
 
 impl Constraint<(Ty, Ty)> for IndexCastPair {
-    fn check(itn: &Interners, (input, output): (Ty, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (input, output): (Ty, Ty)) -> Result<(), String> {
         let src = input;
         if (src == Ty::INDEX) != (output == Ty::INDEX) {
             return Ok(());
         }
-        Err(format!("operand type '{src}' and result type '{output}' are cast incompatible", src = Printer::type_text(itn, src), output = Printer::type_text(itn, output)))
+        Err(format!("operand type '{src}' and result type '{output}' are cast incompatible", src = Printer::type_text(ctx, src), output = Printer::type_text(ctx, output)))
     }
 }

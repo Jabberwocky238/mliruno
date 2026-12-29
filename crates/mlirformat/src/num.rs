@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{Attr, AttrData, FloatKind, Interners, Signedness, Ty, TypeData};
+use mlircontext::{Attr, AttrData, FloatKind, Context, Signedness, Ty, TypeData};
 
 use crate::{Const, Scalar, Shaped};
 
@@ -536,27 +536,27 @@ impl ApInt {
 /// 与属性互转
 impl ApInt {
     /// 整数属性 `a` 按类型 `ty`（整数 / `index`，位宽取自它）读出的值；`a` 不是整数、`ty` 不是整数类型时为 `None`
-    pub fn of_attr(itn: &Interners, a: Attr, ty: Ty) -> Option<Self> {
-        let (w, _) = Shaped::int_width_of(ty, itn)?;
-        Self::of_data(itn.attr_data(a), w)
+    pub fn of_attr(ctx: &Context, a: Attr, ty: Ty) -> Option<Self> {
+        let (w, _) = Shaped::int_width_of(ty, ctx)?;
+        Self::of_data(ctx.attr_data(a), w)
     }
 
     /// 按属性自带的类型读出的值（`5 : i32` 按 `i32`，`true` / `false` 按 `i1`）；没有自带的类型为 `None`
-    pub fn own(itn: &Interners, a: Attr) -> Option<Self> {
-        Self::of_attr(itn, a, itn.attr_data(a).own_type()?)
+    pub fn own(ctx: &Context, a: Attr) -> Option<Self> {
+        Self::of_attr(ctx, a, ctx.attr_data(a).own_type()?)
     }
 
     /// 稠密数组（`array<i32: 1, 2>`）各元素按元素类型读出的值；不是稠密数组、元素不是整数为 `None`
-    pub fn list(itn: &Interners, a: Attr) -> Option<Vec<Self>> {
-        let AttrData::DenseArray { elem, values } = itn.attr_data(a) else { return None };
-        let (w, _) = Shaped::int_width_of(*elem, itn)?;
+    pub fn list(ctx: &Context, a: Attr) -> Option<Vec<Self>> {
+        let AttrData::DenseArray { elem, values } = ctx.attr_data(a) else { return None };
+        let (w, _) = Shaped::int_width_of(*elem, ctx)?;
         Some(values.iter().map(|&v| Self::new(w, i128::from(v))).collect())
     }
 
     /// 类型为 `ty` 的整数常量属性（`i1` 为 `true` / `false`）
     #[inline]
-    pub fn attr(self, itn: &Interners, ty: Ty) -> Attr {
-        Scalar::Int(self).into_attr(itn, ty)
+    pub fn attr(self, ctx: &Context, ty: Ty) -> Attr {
+        Scalar::Int(self).into_attr(ctx, ty)
     }
 
     /// 整数内容截成 `w` 位；不是整数为 `None`
@@ -570,8 +570,8 @@ impl ApInt {
     }
 
     /// 类型为 `ty` 的整数内容：无符号类型存无符号值，其余存有符号值
-    pub(crate) fn to_data(self, itn: &Interners, ty: Ty) -> AttrData {
-        let (w, sign) = Shaped::int_width_of(ty, itn).unwrap_or((Self::NARROW, Signedness::Signless));
+    pub(crate) fn to_data(self, ctx: &Context, ty: Ty) -> AttrData {
+        let (w, sign) = Shaped::int_width_of(ty, ctx).unwrap_or((Self::NARROW, Signedness::Signless));
         let unsigned = sign == Signedness::Unsigned;
         if w <= Self::NARROW && !unsigned {
             return AttrData::int(self.signed(), Some(ty));
@@ -603,9 +603,9 @@ impl ApInt {
     }
 
     /// 整数内容的十进制写法，不带类型；不是 [`AttrData::Int`] / [`AttrData::WideInt`] 为 `None`
-    pub(crate) fn text(itn: &Interners, a: &AttrData) -> Option<String> {
+    pub(crate) fn text(ctx: &Context, a: &AttrData) -> Option<String> {
         if let Some(v) = Self::wide_value(a) {
-            let unsigned = a.own_type().and_then(|t| Shaped::int_width_of(t, itn)).is_some_and(|(_, s)| s == Signedness::Unsigned);
+            let unsigned = a.own_type().and_then(|t| Shaped::int_width_of(t, ctx)).is_some_and(|(_, s)| s == Signedness::Unsigned);
             // 无符号类型的 128 位值按位存进来时也写成无符号数
             return Some(if unsigned && i64::try_from(v).is_err() { format!("{}", v as u128) } else { format!("{v}") });
         }
@@ -1326,9 +1326,9 @@ impl ApFloat {
 /// 与属性互转
 impl ApFloat {
     /// 数值属性 `a` 按浮点类型 `ty` 读出的值（整数按数值换成浮点，别的浮点格式舍入过来）；读不出为 `None`
-    pub fn of_attr(itn: &Interners, a: Attr, ty: Ty) -> Option<Self> {
-        let TypeData::Float(kind) = *itn.ty_data(ty) else { return None };
-        match itn.attr_data(a) {
+    pub fn of_attr(ctx: &Context, a: Attr, ty: Ty) -> Option<Self> {
+        let TypeData::Float(kind) = *ctx.ty_data(ty) else { return None };
+        match ctx.attr_data(a) {
             &AttrData::Float { kind: k, bits, .. } if !WideFloat::wide(k) => {
                 let f = Self { kind: k, bits: bits[0] };
                 if k == kind { Some(f) } else { Self::from_f64(kind, f.to_f64()) }
@@ -1339,16 +1339,16 @@ impl ApFloat {
     }
 
     /// 稠密数组各元素按元素类型读出的浮点值；不是稠密数组、元素不是浮点为 `None`
-    pub fn list(itn: &Interners, a: Attr) -> Option<Vec<Self>> {
-        let AttrData::DenseArray { elem, values } = itn.attr_data(a) else { return None };
-        let TypeData::Float(kind) = *itn.ty_data(*elem) else { return None };
+    pub fn list(ctx: &Context, a: Attr) -> Option<Vec<Self>> {
+        let AttrData::DenseArray { elem, values } = ctx.attr_data(a) else { return None };
+        let TypeData::Float(kind) = *ctx.ty_data(*elem) else { return None };
         Some(values.iter().map(|&v| Self { kind, bits: v as u64 }).collect())
     }
 
     /// 类型为 `ty` 的浮点常量属性
     #[inline]
-    pub fn attr(self, itn: &Interners, ty: Ty) -> Attr {
-        Scalar::Float(self).into_attr(itn, ty)
+    pub fn attr(self, ctx: &Context, ty: Ty) -> Attr {
+        Scalar::Float(self).into_attr(ctx, ty)
     }
 
     /// 格式为 `kind`、位型为 `bits` 的浮点内容的写法，不带类型
@@ -1371,10 +1371,10 @@ impl ApFloat {
 impl Const {
     /// 整数列表：`[1, 2]`（放得进 `i64` 的整数属性的数组）或稠密数组 `array<i64: 1, 2>`（`i1` 的 `true` 为 1）；
     /// 任一元素读不出时整体为 `None`
-    pub fn ints_of(itn: &Interners, a: Attr) -> Option<Vec<i64>> {
-        match itn.attr_data(a) {
-            AttrData::Array(xs) => xs.iter().map(|&x| itn.attr_data(x).as_i64()).collect(),
-            AttrData::DenseArray { elem, values } => Shaped::int_width_of(*elem, itn).map(|_| values.to_vec()),
+    pub fn ints_of(ctx: &Context, a: Attr) -> Option<Vec<i64>> {
+        match ctx.attr_data(a) {
+            AttrData::Array(xs) => xs.iter().map(|&x| ctx.attr_data(x).as_i64()).collect(),
+            AttrData::DenseArray { elem, values } => Shaped::int_width_of(*elem, ctx).map(|_| values.to_vec()),
             _ => None,
         }
     }
@@ -1586,7 +1586,7 @@ impl ApFloat {
 mod tests {
     use alloc::boxed::Box;
 
-    use mlircontext::{AttrData, FloatKind, Interners, Signedness, Ty, TypeData};
+    use mlircontext::{AttrData, FloatKind, Context, Signedness, Ty, TypeData};
 
     use super::{ApFloat, ApInt};
 
@@ -1601,8 +1601,8 @@ mod tests {
     /// 整数存进属性再读出：值与写法都不变，无符号类型存无符号值；同一个值只有一种存法
     #[test]
     fn ints_through_attrs() {
-        let itn = Interners::default();
-        let int = |signedness, width| itn.ty(TypeData::Integer { signedness, width });
+        let ctx = Context::new();
+        let int = |signedness, width| ctx.ty(TypeData::Integer { signedness, width });
         let (i, ui) = (Signedness::Signless, Signedness::Unsigned);
         let cases = [
             (int(i, 8), ApInt::new(8, 255), "-1"),
@@ -1617,17 +1617,17 @@ mod tests {
             (int(ui, 256), ApInt::all_ones(256), "115792089237316195423570985008687907853269984665640564039457584007913129639935"),
         ];
         for (ty, v, text) in cases {
-            let a = v.attr(&itn, ty);
-            assert_eq!(ApInt::of_attr(&itn, a, ty), Some(v), "{text}");
-            assert_eq!(ApInt::own(&itn, a), Some(v), "{text}");
-            assert_eq!(ApInt::text(&itn, itn.attr_data(a)).as_deref(), Some(text));
+            let a = v.attr(&ctx, ty);
+            assert_eq!(ApInt::of_attr(&ctx, a, ty), Some(v), "{text}");
+            assert_eq!(ApInt::own(&ctx, a), Some(v), "{text}");
+            assert_eq!(ApInt::text(&ctx, ctx.attr_data(a)).as_deref(), Some(text));
         }
-        assert_eq!(*itn.attr_data(ApInt::new(256, 5).attr(&itn, int(i, 256))), AttrData::Int { value: 5, ty: Some(int(i, 256)) });
+        assert_eq!(*ctx.attr_data(ApInt::new(256, 5).attr(&ctx, int(i, 256))), AttrData::Int { value: 5, ty: Some(int(i, 256)) });
         let max = AttrData::WideInt { words: Box::from([u64::MAX, u64::MAX, 0]), ty: Some(int(ui, 128)) };
-        assert_eq!(*itn.attr_data(ApInt::all_ones(128).attr(&itn, int(ui, 128))), max);
+        assert_eq!(*ctx.attr_data(ApInt::all_ones(128).attr(&ctx, int(ui, 128))), max);
         // 浮点类型读不出整数，整数类型读不出字符串
-        assert_eq!(ApInt::of_attr(&itn, ApInt::new(8, 1).attr(&itn, Ty::I8), Ty::F32), None);
-        assert_eq!(ApInt::text(&itn, &AttrData::Unit), None);
+        assert_eq!(ApInt::of_attr(&ctx, ApInt::new(8, 1).attr(&ctx, Ty::I8), Ty::F32), None);
+        assert_eq!(ApInt::text(&ctx, &AttrData::Unit), None);
     }
 
     /// 浮点的写法：能还原就用 6 位有效数字，否则全精度，无穷与 NaN 写位型

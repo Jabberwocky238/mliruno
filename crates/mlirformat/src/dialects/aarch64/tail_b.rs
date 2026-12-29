@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, StaticSingleAssignment, Traits, ValueId};
+use mlircontext::{Context, Op, Operation, StaticSingleAssignment, Traits, ValueId};
 
 use super::branch::{BRANCH26, encode_offset};
 use super::implicit::Implicit;
@@ -37,21 +37,21 @@ impl Op for TailB {
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        let mut s = Operation::new(itn.sym(OP));
-        s.set_attrs(self.callee.attrs(itn));
-        Implicit::state(s, &self.implicit_uses, &[], itn)
+    fn to_op(&self, ctx: &Context) -> Operation {
+        let mut s = Operation::new(ctx.sym(OP));
+        s.set_attrs(self.callee.attrs(ctx));
+        Implicit::state(s, &self.implicit_uses, &[], ctx)
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        if itn.sym_str(op.name()) != OP || !op.successors().is_empty() {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        if ctx.sym_str(op.name()) != OP || !op.successors().is_empty() {
             return None;
         }
-        let Implicit { uses, defs } = Implicit::from_op(op, itn, 0, 0)?;
+        let Implicit { uses, defs } = Implicit::from_op(op, ctx, 0, 0)?;
         if !defs.is_empty() {
             return None;
         }
-        let callee = PcRel::from_attrs(op, itn).ok()?;
+        let callee = PcRel::from_attrs(op, ctx).ok()?;
         Some(Self { callee, implicit_uses: uses })
     }
 }

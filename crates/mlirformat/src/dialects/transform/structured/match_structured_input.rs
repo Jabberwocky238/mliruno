@@ -23,7 +23,7 @@ pub struct MatchStructuredInputOp {
 impl<'a> IRParse<'a> for MatchStructuredInputOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.match.structured.input", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.match.structured.input", false);
         let v = p.value(ssa)?;
         f.operand(v);
         f.match_dims(p, "raw_position_list")?;
@@ -39,10 +39,9 @@ impl<'a> IRParse<'a> for MatchStructuredInputOp {
 impl IRPrint for MatchStructuredInputOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
-        let dims = syntax::show_dims(itn, self.raw_position_list, self.is_inverted, self.is_all);
-        let d = syntax::dict::<Self>(p, itn, &s, &["raw_position_list", "is_inverted", "is_all"], &[], false);
-        format!(" {}{dims}{d} : {}", p.value(self.operand_handle), syntax::show_semi(itn, ssa.value(self.operand_handle).ty(), self.result.as_slice()))
+        let s = self.to_op(ctx);
+        let dims = syntax::show_dims(ctx, self.raw_position_list, self.is_inverted, self.is_all);
+        let d = syntax::dict::<Self>(p, ctx, &s, &["raw_position_list", "is_inverted", "is_all"], &[], false);
+        format!(" {}{dims}{d} : {}", p.value(self.operand_handle), syntax::show_semi(ctx, ssa.value(self.operand_handle).ty(), self.result.as_slice()))
     }
 }

@@ -35,8 +35,8 @@ impl<'a> IRParse<'a> for AliasOp {
         let ty = p.ty()?;
         let initializer = p.region(ctx, ssa)?;
         let mut op = AliasOp {
-            alias_type: ssa.cfg().interners().attr(AttrData::Type(ty)),
-            sym_name: Body::str_attr(ssa.cfg().interners(), &name),
+            alias_type: ssa.ctx().attr(AttrData::Type(ty)),
+            sym_name: Body::str_attr(ssa.ctx(), &name),
             linkage: c.linkage,
             thread_local_: c.thread_local,
             unnamed_addr: Some(c.unnamed_addr),
@@ -44,7 +44,7 @@ impl<'a> IRParse<'a> for AliasOp {
             initializer,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.ctx(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -53,13 +53,13 @@ impl<'a> IRParse<'a> for AliasOp {
 
 impl IRPrint for AliasOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let common = print_common(ssa.cfg().interners(), self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
+        let common = print_common(ssa.ctx(), self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
         let mut out = String::from(" ");
-        out.push_str(&common.unwrap_or_else(|| alloc::format!("{} ", Printer::attr_text(ssa.cfg().interners(), self.linkage))));
-        let name = Body::str(ssa.cfg().interners(), self.sym_name).map_or_else(|| Printer::attr_text(ssa.cfg().interners(), self.sym_name), String::from);
+        out.push_str(&common.unwrap_or_else(|| alloc::format!("{} ", Printer::attr_text(ssa.ctx(), self.linkage))));
+        let name = Body::str(ssa.ctx(), self.sym_name).map_or_else(|| Printer::attr_text(ssa.ctx(), self.sym_name), String::from);
         out.push_str(&Printer::symbol_text(&name));
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.__attrs_with_props(ssa.cfg().interners(), &["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]), &[]));
-        let ty = Printer::attr_text(ssa.cfg().interners(), self.alias_type);
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]), &[]));
+        let ty = Printer::attr_text(ssa.ctx(), self.alias_type);
         out.push_str(&alloc::format!(" : {ty} "));
         out.push_str(&p.region(ctx, ssa, self.initializer, false));
         out
@@ -69,17 +69,17 @@ impl IRPrint for AliasOp {
 /// 符号：链接属性取 `linkage` 字段
 impl crate::Symbol for AliasOp {
     #[inline]
-    fn name<'s>(&'s self, itn: &'s mlircontext::Interners) -> &'s str {
-        Body::str(itn, self.sym_name).unwrap_or("")
+    fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
+        Body::str(ctx, self.sym_name).unwrap_or("")
     }
 
     #[inline]
-    fn visibility(&self, _: &mlircontext::Interners) -> crate::SymbolVisibility {
+    fn visibility(&self, _: &mlircontext::Context) -> crate::SymbolVisibility {
         crate::SymbolVisibility::Public
     }
 
     #[inline]
-    fn linkage(&self, itn: &mlircontext::Interners) -> crate::Linkage {
-        LlvmTy::dialect_word(itn, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+    fn linkage(&self, ctx: &mlircontext::Context) -> crate::Linkage {
+        LlvmTy::dialect_word(ctx, self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
     }
 }

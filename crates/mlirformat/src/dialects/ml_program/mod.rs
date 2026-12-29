@@ -2,7 +2,7 @@
 //! 注册哪些 op 由使用者负责：`MlProgramDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Context, Interners, RegionId, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
 use crate::ir::Args;
@@ -38,8 +38,8 @@ impl MlProgramDialect {
 }
 
 /// `!ml_program.token`
-fn token_type(itn: &Interners) -> Ty {
-    Body::ty(itn, "ml_program.token", "")
+fn token_type(ctx: &Context) -> Ty {
+    Body::ty(ctx, "ml_program.token", "")
 }
 
 /// `custom<SymbolVisibility>`：必须写 `public` / `private` / `nested` 之一
@@ -66,7 +66,7 @@ fn parse_ordering<'a>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, '
         p.values(ssa)?
     };
     for &v in &consume {
-        let t = token_type(ssa.cfg().interners());
+        let t = token_type(ssa.ctx());
         p.typed(ssa, v, t);
     }
     p.expect("->")?;
@@ -75,7 +75,7 @@ fn parse_ordering<'a>(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, '
     Ok((consume, Some(produce)))
 }
 
-fn print_ordering(itn: &Interners, p: &Printer<'_>, consume: &[ValueId], produce: Option<Ty>) -> String {
+fn print_ordering(ctx: &Context, p: &Printer<'_>, consume: &[ValueId], produce: Option<Ty>) -> String {
     if consume.is_empty() && produce.is_none() {
         return String::new();
     }
@@ -86,7 +86,7 @@ fn print_ordering(itn: &Interners, p: &Printer<'_>, consume: &[ValueId], produce
         out.push_str(&p.values(consume));
     }
     if let Some(t) = produce {
-        out.push_str(&format!(" -> {t}", t = Printer::type_text(itn, t)));
+        out.push_str(&format!(" -> {t}", t = Printer::type_text(ctx, t)));
     }
     out.push(')');
     out

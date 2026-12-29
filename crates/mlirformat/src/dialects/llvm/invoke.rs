@@ -54,7 +54,7 @@ impl<'a> IRParse<'a> for InvokeOp {
             return p.err("expected 'unwind'");
         }
         let (unwind_dest, unwind_dest_operands) = p.successor_typed_args(ssa)?;
-        let var_callee_type = parse_vararg(ssa.cfg().interners(), p)?;
+        let var_callee_type = parse_vararg(ssa.ctx(), p)?;
         let bundles = parse_bundles(p, ssa)?;
         let dict = p.opt_dict()?;
         let (result, arg_attrs, res_attrs) = parse_call_sig(p, ssa, fnptr, &args)?;
@@ -75,7 +75,7 @@ impl<'a> IRParse<'a> for InvokeOp {
             result,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.ctx(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -87,19 +87,19 @@ impl IRPrint for InvokeOp {
         let fnptr = if self.callee.is_none() { self.callee_operands.first().copied() } else { None };
         let args = &self.callee_operands[usize::from(fnptr.is_some())..];
         let callee = match (&self.callee, fnptr) {
-            (Some(c), _) => Printer::attr_text(ssa.cfg().interners(), *c),
+            (Some(c), _) => Printer::attr_text(ssa.ctx(), *c),
             (None, Some(f)) => p.value(f),
             (None, None) => String::new(),
         };
         alloc::format!(
             " {}{callee}({}) to {} unwind {}{}{}{}{}",
-            print_call_keywords(ssa.cfg().interners(), self.c_conv, None),
+            print_call_keywords(ssa.ctx(), self.c_conv, None),
             p.values(args),
             p.successor_typed_args(ssa, self.normal_dest, &self.normal_dest_operands),
             p.successor_typed_args(ssa, self.unwind_dest, &self.unwind_dest_operands),
-            print_vararg(ssa.cfg().interners(), self.var_callee_type),
+            print_vararg(ssa.ctx(), self.var_callee_type),
             print_bundles(p, ssa, &self.op_bundle_operands, self.op_bundle_sizes, self.op_bundle_tags),
-            p.attr_dict(ssa.cfg().interners(), &self.__attrs_with_props(ssa.cfg().interners(), &INVOKE_ELIDED), &[]),
+            p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &INVOKE_ELIDED), &[]),
             print_call_sig(ssa, fnptr, args, &self.result, self.arg_attrs, self.res_attrs),
         )
     }

@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, Interners, OpId, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Context, OpId, StaticSingleAssignment, Ty, ValueId};
 
 use crate::{Body, ContextConstraint, Printer, StructParams, VerifyMsg};
 use crate::traits::LlvmTy;
@@ -16,11 +16,11 @@ pub struct Return;
 
 impl ContextConstraint<(&Vec<ValueId>,)> for Return {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (arg,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let Some(f) = ssa.op(op).ancestors().find_map(|o| ssa.op(o).get::<crate::dialects::llvm::LLVMFuncOp>()) else { return Ok(()) };
-        let AttrData::Type(ft) = itn.attr_data(f.function_type) else { return Ok(()) };
-        let Some(ret) = func_result(itn, *ft) else { return Ok(()) };
-        let void = Body::name_ty(itn, ret) == Some("llvm.void");
+        let AttrData::Type(ft) = ctx.attr_data(f.function_type) else { return Ok(()) };
+        let Some(ret) = func_result(ctx, *ft) else { return Ok(()) };
+        let void = Body::name_ty(ctx, ret) == Some("llvm.void");
         match (void, arg.first()) {
             (true, None) => Ok(()),
             (true, Some(_)) => Err(String::from("expected no operands").into()),
@@ -32,14 +32,14 @@ impl ContextConstraint<(&Vec<ValueId>,)> for Return {
 }
 
 /// `!llvm.func<ret (args)>` 的返回类型
-fn func_result(itn: &Interners, ft: Ty) -> Option<Ty> {
-    let body = LlvmTy::type_body(itn, ft, "llvm.func")?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+fn func_result(ctx: &Context, ft: Ty) -> Option<Ty> {
+    let body = LlvmTy::type_body(ctx, ft, "llvm.func")?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
     let mut depth = 0i32;
     for (i, c) in body.char_indices() {
         match c {
             '<' | '[' | '{' => depth += 1,
             '>' | ']' | '}' => depth -= 1,
-            '(' if depth == 0 => return LlvmTy::nested_type(itn, body[..i].trim()),
+            '(' if depth == 0 => return LlvmTy::nested_type(ctx, body[..i].trim()),
             '(' => depth += 1,
             ')' => depth -= 1,
             _ => {}
@@ -71,17 +71,17 @@ pub struct ModuleFlags;
 impl ContextConstraint<(&Attr,)> for ModuleFlags {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (flags,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
         at_module_level(ssa, op)?;
-        let itn = ssa.cfg().interners();
-        let Some(xs) = Body::array(itn, *flags) else { return Ok(()) };
+        let ctx = ssa.ctx();
+        let Some(xs) = Body::array(ctx, *flags) else { return Ok(()) };
         let mut seen: Vec<String> = Vec::new();
         for &f in xs {
             // 实现 ModuleFlagAttrInterface 的属性：#llvm.mlir.module_flag，以及 rocdl 的两种 OOB 模式（行为固定为 max）
-            let (behavior, key) = if let Some(inner) = LlvmTy::dialect_word(itn, f, "llvm.mlir.module_flag") {
+            let (behavior, key) = if let Some(inner) = LlvmTy::dialect_word(ctx, f, "llvm.mlir.module_flag") {
                 let mut parts = inner.splitn(3, ',').map(str::trim);
                 (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim_matches('"'))
-            } else if LlvmTy::dialect_word(itn, f, "rocdl.buffer_oob_mode_flag").is_some() {
+            } else if LlvmTy::dialect_word(ctx, f, "rocdl.buffer_oob_mode_flag").is_some() {
                 ("max", "amdgpu.buffer.oob.mode")
-            } else if LlvmTy::dialect_word(itn, f, "rocdl.tbuffer_oob_mode_flag").is_some() {
+            } else if LlvmTy::dialect_word(ctx, f, "rocdl.tbuffer_oob_mode_flag").is_some() {
                 ("max", "amdgpu.tbuffer.oob.mode")
             } else {
                 return Err(String::from("expected a module flag attribute").into());
@@ -112,7 +112,7 @@ impl ContextConstraint<(&Vec<ValueId>, &bool)> for Landingpad {
             return Err(VerifyMsg::plain("landingpad instruction expects at least one clause or cleanup attribute"));
         }
         for (i, &v) in operands.iter().enumerate() {
-            if Body::name_ty(ssa.cfg().interners(), ssa.value(v).ty()) == Some("llvm.array") {
+            if Body::name_ty(ssa.ctx(), ssa.value(v).ty()) == Some("llvm.array") {
                 continue;
             }
             let def = ssa.value(v).defining_op();
@@ -138,7 +138,7 @@ pub struct Func;
 
 impl ContextConstraint<(&Option<Attr>, &bool, &bool, &bool)> for Func {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (linkage, no_inline, always_inline, optimize_none): (&Option<Attr>, &bool, &bool, &bool)) -> Result<(), crate::VerifyMsg> {
-        let l = linkage.and_then(|a| LlvmTy::dialect_word(ssa.cfg().interners(), a, "llvm.linkage")).unwrap_or("external");
+        let l = linkage.and_then(|a| LlvmTy::dialect_word(ssa.ctx(), a, "llvm.linkage")).unwrap_or("external");
         if l == "common" {
             return Err(String::from("functions cannot have 'common' linkage").into());
         }
@@ -176,8 +176,8 @@ impl ContextConstraint<(&Option<Attr>, &bool, &bool, &bool)> for Func {
 /// 所在模块的数据布局里地址空间 0 指针的下标位宽（`!llvm.ptr` 的 `dense<[大小, abi, pref(, 下标)]>`）；缺省 64
 fn ptr_index_bits(ssa: &StaticSingleAssignment<'_>, op: OpId) -> u32 {
     let Some(m) = ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<crate::dialects::builtin::ModuleOp>()) else { return 64 };
-    let Some(spec) = ssa.op(m).data().attr(ssa.cfg().interners(), "dlti.dl_spec") else { return 64 };
-    let text = Printer::attr_text(ssa.cfg().interners(), spec);
+    let Some(spec) = ssa.op(m).data().attr(ssa.ctx(), "dlti.dl_spec") else { return 64 };
+    let text = Printer::attr_text(ssa.ctx(), spec);
     // 两种写法：`#dlti.dl_entry<!llvm.ptr, dense<[..]>>` 与 `#dlti.dl_spec<!llvm.ptr = dense<[..]>>`（地址空间 0，即后面不跟 `<`）
     let Some(i) = text.match_indices("!llvm.ptr").map(|(i, _)| i + "!llvm.ptr".len()).find(|&i| text[i..].trim_start().starts_with([',', '='])) else { return 64 };
     let Some(j) = text[i..].find("dense<[") else { return 64 };
@@ -191,20 +191,20 @@ pub struct PtrToAddr;
 
 impl ContextConstraint<(Ty,)> for PtrToAddr {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (res,): (Ty,)) -> Result<(), crate::VerifyMsg> {
-        let itn = ssa.cfg().interners();
-        let Some(w) = LlvmTy::int_width(itn, LlvmTy::elem_of(itn, res)) else { return Ok(()) };
+        let ctx = ssa.ctx();
+        let Some(w) = LlvmTy::int_width(ctx, LlvmTy::elem_of(ctx, res)) else { return Ok(()) };
         let bits = ptr_index_bits(ssa, op);
-        if w == bits { Ok(()) } else { Err(format!("bit-width of integer result type '{}' must match the pointer bitwidth ({bits}) specified in the datalayout", Printer::type_text(itn, LlvmTy::elem_of(itn, res))).into()) }
+        if w == bits { Ok(()) } else { Err(format!("bit-width of integer result type '{}' must match the pointer bitwidth ({bits}) specified in the datalayout", Printer::type_text(ctx, LlvmTy::elem_of(ctx, res))).into()) }
     }
 }
 
 /// `#llvm.blockaddress<function = @f, tag = <id = n>>` 里的函数名与标签号
-fn block_addr(itn: &Interners, a: Attr) -> Option<(&str, &str)> {
-    let f = crate::Cursor::parse_attr(itn, a.struct_param(itn, "function")?).ok()?;
-    let AttrData::SymbolRef(path) = itn.attr_data(f) else { return None };
+fn block_addr(ctx: &Context, a: Attr) -> Option<(&str, &str)> {
+    let f = crate::Cursor::parse_attr(ctx, a.struct_param(ctx, "function")?).ok()?;
+    let AttrData::SymbolRef(path) = ctx.attr_data(f) else { return None };
     let [f] = **path else { return None };
-    let id = a.struct_nested_param(itn, "tag", "id")?;
-    Some((itn.sym_str(f), id))
+    let id = a.struct_nested_param(ctx, "tag", "id")?;
+    Some((ctx.sym_str(f), id))
 }
 
 /// `llvm.blockaddress`：引用的函数里有同号的 `llvm.blocktag`
@@ -213,14 +213,14 @@ pub struct BlockAddress;
 impl ContextConstraint<(&Attr,)> for BlockAddress {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (a,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
         let missing = || String::from("expects an existing block label target in the referenced function");
-        let itn = ssa.cfg().interners();
-        let Some((f, id)) = block_addr(itn, *a) else { return Err(missing().into()) };
+        let ctx = ssa.ctx();
+        let Some((f, id)) = block_addr(ctx, *a) else { return Err(missing().into()) };
         let func = ssa.block(ssa.cfg().top()).ops().flat_map(|t| ssa.op(t).preorder()).find(|&o| {
-            ssa.op(o).get::<crate::dialects::llvm::LLVMFuncOp>().is_some_and(|g| Body::str(itn, g.sym_name) == Some(f))
+            ssa.op(o).get::<crate::dialects::llvm::LLVMFuncOp>().is_some_and(|g| Body::str(ctx, g.sym_name) == Some(f))
         });
         let Some(func) = func else { return Err(missing().into()) };
         let found = ssa.op(func).preorder().any(|o| {
-            ssa.op(o).get::<crate::dialects::llvm::BlockTagOp>().is_some_and(|t| Printer::attr_text(itn, t.tag).split("id = ").nth(1).and_then(|x| x.split('>').next()).map(str::trim) == Some(id))
+            ssa.op(o).get::<crate::dialects::llvm::BlockTagOp>().is_some_and(|t| Printer::attr_text(ctx, t.tag).split("id = ").nth(1).and_then(|x| x.split('>').next()).map(str::trim) == Some(id))
         });
         if found { Ok(()) } else { Err(missing().into()) }
     }

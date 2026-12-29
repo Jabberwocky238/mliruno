@@ -8,7 +8,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, Context, Interners, OpId, Operation, StaticSingleAssignment, Sym, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, Context, OpId, Operation, StaticSingleAssignment, Sym, Ty, TypeData, ValueId};
 
 use crate::{Cursor, ParseError, Printer, VerifyMsg};
 
@@ -76,12 +76,12 @@ pub trait IRVerify {
     }
 
     /// 经 [`Self::PROPS`] 做 property 转换检查（`None` 为不用查）
-    fn ir_props(op: &Operation, itn: &Interners) -> Result<(), String>
+    fn ir_props(op: &Operation, ctx: &Context) -> Result<(), String>
     where
         Self: Sized,
     {
         match Self::PROPS {
-            Some(f) => f(op, itn),
+            Some(f) => f(op, ctx),
             None => Ok(()),
         }
     }
@@ -90,7 +90,7 @@ pub trait IRVerify {
 /// [`IRVerify::VERIFY`] 钩子
 pub type VerifyFn<T> = fn(&T, &Context, &StaticSingleAssignment<'_>, OpId) -> Result<(), VerifyMsg>;
 /// [`IRVerify::PROPS`] 钩子（不取结构体：在转成结构体之前就要查）
-pub type PropsFn = fn(&Operation, &Interners) -> Result<(), String>;
+pub type PropsFn = fn(&Operation, &Context) -> Result<(), String>;
 
 // ---- 函数类 op 的签名 ----
 
@@ -170,17 +170,17 @@ impl Args {
     }
 
     /// 每个参数 / 结果的属性字典：全为空时为 `None`，否则 `[{..}, {}, ..]`
-    pub(crate) fn per_value(itn: &Interners, dicts: Vec<Vec<(Sym, Attr)>>) -> Option<Attr> {
+    pub(crate) fn per_value(ctx: &Context, dicts: Vec<Vec<(Sym, Attr)>>) -> Option<Attr> {
         if dicts.iter().all(Vec::is_empty) {
             return None;
         }
-        Some(itn.attr(AttrData::Array(dicts.into_iter().map(|d| itn.attr(AttrData::Dict(d.into()))).collect())))
+        Some(ctx.attr(AttrData::Array(dicts.into_iter().map(|d| ctx.attr(AttrData::Dict(d.into()))).collect())))
     }
 
     /// [`Args::per_value`] 的第 `i` 个字典（没有为空）
-    pub(crate) fn dict_at<'t>(itn: &'t Interners, a: &Option<Attr>, i: usize) -> &'t [(Sym, Attr)] {
-        match a.map(|a| itn.attr_data(a)) {
-            Some(AttrData::Array(xs)) => match xs.get(i).map(|&x| itn.attr_data(x)) {
+    pub(crate) fn dict_at<'t>(ctx: &'t Context, a: &Option<Attr>, i: usize) -> &'t [(Sym, Attr)] {
+        match a.map(|a| ctx.attr_data(a)) {
+            Some(AttrData::Array(xs)) => match xs.get(i).map(|&x| ctx.attr_data(x)) {
                 Some(AttrData::Dict(d)) => d,
                 _ => &[],
             },
@@ -189,23 +189,23 @@ impl Args {
     }
 
     /// ` {a = 1}`，空字典为空串
-    pub(crate) fn dict_text(itn: &Interners, d: &[(Sym, Attr)]) -> String {
+    pub(crate) fn dict_text(ctx: &Context, d: &[(Sym, Attr)]) -> String {
         if d.is_empty() {
             return String::new();
         }
-        let parts: Vec<String> = d.iter().map(|&(n, a)| Printer::named_text(itn, n, a)).collect();
+        let parts: Vec<String> = d.iter().map(|&(n, a)| Printer::named_text(ctx, n, a)).collect();
         format!(" {{{}}}", parts.join(", "))
     }
 
     /// `(%arg0: t {attrs}, ..)`（有入口块时）或 `(t {attrs}, ..)`
     pub(crate) fn print(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, entry: Option<BlockId>, inputs: &[Ty], arg_attrs: &Option<Attr>) -> String {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let args: Vec<String> = inputs
             .iter()
             .enumerate()
             .map(|(i, &t)| {
-                let t = Printer::type_text(itn, t);
-                let d = Args::dict_text(itn, Args::dict_at(itn, arg_attrs, i));
+                let t = Printer::type_text(ctx, t);
+                let d = Args::dict_text(ctx, Args::dict_at(ctx, arg_attrs, i));
                 match entry.and_then(|b| ssa.block(b).args().get(i).copied()) {
                     // 带函数体时参数属性按 region 参数打印：mlir-opt 不统计其中的别名
                     Some(v) => format!("{}: {t}{}{}", p.value(v), p.unvisited(&d), p.arg_loc(ssa, v)),
@@ -217,13 +217,13 @@ impl Args {
     }
 
     /// ` -> t` / ` -> (t {attrs}, ..)`；没有结果为空串
-    pub(crate) fn print_results(itn: &Interners, results: &[Ty], res_attrs: &Option<Attr>) -> String {
-        let any_attrs = (0..results.len()).any(|i| !Args::dict_at(itn, res_attrs, i).is_empty());
+    pub(crate) fn print_results(ctx: &Context, results: &[Ty], res_attrs: &Option<Attr>) -> String {
+        let any_attrs = (0..results.len()).any(|i| !Args::dict_at(ctx, res_attrs, i).is_empty());
         match results {
             [] => String::new(),
-            [t] if !any_attrs && !matches!(itn.ty_data(*t), TypeData::Function { .. }) => format!(" -> {}", Printer::type_text(itn, *t)),
+            [t] if !any_attrs && !matches!(ctx.ty_data(*t), TypeData::Function { .. }) => format!(" -> {}", Printer::type_text(ctx, *t)),
             ts => {
-                let parts: Vec<String> = ts.iter().enumerate().map(|(i, t)| format!("{}{}", Printer::type_text(itn, *t), Args::dict_text(itn, Args::dict_at(itn, res_attrs, i)))).collect();
+                let parts: Vec<String> = ts.iter().enumerate().map(|(i, t)| format!("{}{}", Printer::type_text(ctx, *t), Args::dict_text(ctx, Args::dict_at(ctx, res_attrs, i)))).collect();
                 format!(" -> ({})", parts.join(", "))
             }
         }

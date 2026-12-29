@@ -94,14 +94,14 @@ impl Form {
     /// 读入后登记寄存器：读数据（存数）、Rn、Rm，写 Rt（取数）
     fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rt: Gpr, rn: Gpr, rm: Gpr, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> (Fields, Option<u32>) {
         let data = if self.store {
-            let ty = rt.ty(ssa.cfg().interners());
+            let ty = rt.ty(ssa.ctx());
             read(ssa, rt.unit(R31::Zr), ty)
         } else {
             ValueId::default()
         };
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = read(ssa, rn.unit(R31::Sp), ty);
-        let ty = rm.ty(ssa.cfg().interners());
+        let ty = rm.ty(ssa.ctx());
         let m = read(ssa, rm.unit(R31::Zr), ty);
         let def = if self.store { None } else { rt.def_unit(R31::Zr) };
         let f = Fields {

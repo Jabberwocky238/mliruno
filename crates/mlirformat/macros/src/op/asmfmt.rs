@@ -50,7 +50,7 @@ pub fn track(s: &Schema) -> TokenStream {
             Role::Operand { var: Some(r) } if f.arity == Arity::One && s.by_ident(r).is_none() => {
                 let l = reg_local(f);
                 out.extend(quote! {
-                    let __t = #root::Reg::ty(#l, ssa.cfg().interners());
+                    let __t = #root::Reg::ty(#l, ssa.ctx());
                     __op.#id = p.read_reg(ssa, #root::Reg::unit(&#l), __t);
                 });
             }
@@ -60,7 +60,7 @@ pub fn track(s: &Schema) -> TokenStream {
                 out.extend(quote! {
                     if #root::ImpliesReg::implies_reg(&__op.#w) {
                         let __d = <#r as ::core::default::Default>::default();
-                        let __t = #root::Reg::ty(__d, ssa.cfg().interners());
+                        let __t = #root::Reg::ty(__d, ssa.ctx());
                         __op.#id = ::core::option::Option::Some(p.read_reg(ssa, #root::Reg::unit(&__d), __t));
                     }
                 });
@@ -208,7 +208,7 @@ impl Gen<'_> {
                     } else {
                         // 非 bool 锚点同 format：属性不取缺省值时才写出这一组
                         let sp = super::spec(root, f);
-                        quote!(if <#ty as #root::PropValue>::present(&self.#id, ssa.cfg().interners(), &#sp) { #body })
+                        quote!(if <#ty as #root::PropValue>::present(&self.#id, ssa.ctx(), &#sp) { #body })
                     }
                 }
                 _ => return Err((self.err)("asmfmt 只能有字面量、`$f` 与可选组".into())),

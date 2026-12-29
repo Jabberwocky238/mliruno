@@ -133,7 +133,7 @@ impl Form {
 
     /// 读入后登记寄存器：读 Rn，写 Rd（与标志）
     fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rd: Gpr, rn: Gpr, read: impl FnOnce(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, mut def: impl FnMut(Option<u32>)) -> ValueId {
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let v = read(ssa, rn.unit(R31::Zr), ty);
         def(rd.def_unit(self.rd31()));
         if self.flags() {

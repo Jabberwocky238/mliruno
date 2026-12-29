@@ -6,7 +6,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, Interners, Slot, Ty};
+use mlircontext::{Attr, AttrData, Context, Slot, Ty};
 
 use crate::{ApInt, AsmCursor, AsmValue, Cursor, McBits, ParseError, PrintError, PropValue};
 
@@ -36,19 +36,19 @@ macro_rules! int_value {
         }
 
         impl PropValue for $t {
-            fn from_attr(itn: &Interners, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+            fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
                 let Some(a) = a else { return Ok(0) };
-                if !matches!(itn.attr_data(a), AttrData::Int { .. } | AttrData::WideInt { .. }) {
+                if !matches!(ctx.attr_data(a), AttrData::Int { .. } | AttrData::WideInt { .. }) {
                     return Err(());
                 }
                 // 按自带类型（不带类型时按 i64）读，再按本类型的符号取值
-                let i = ApInt::own(itn, a).or_else(|| ApInt::of_attr(itn, a, Ty::I64)).ok_or(())?;
+                let i = ApInt::own(ctx, a).or_else(|| ApInt::of_attr(ctx, a, Ty::I64)).ok_or(())?;
                 <$t>::try_from(if $signed { i.signed() } else { i.unsigned() as i128 }).map_err(|_| ())
             }
 
-            fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
+            fn to_attr(&self, ctx: &Context, spec: &Slot) -> Option<Attr> {
                 // 带上类型（缺省 i64，同读入不带类型的数）：打印后再读回来是同一个属性
-                Some(itn.attr(AttrData::int(*self as i128, Some(spec.int_type(itn).unwrap_or(Ty::I64)))))
+                Some(ctx.attr(AttrData::int(*self as i128, Some(spec.int_type(ctx).unwrap_or(Ty::I64)))))
             }
 
             fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
@@ -58,15 +58,15 @@ macro_rules! int_value {
                 <$t>::try_from(v).or_else(|_| p.err(format!("{v} 超出 {} 的范围", stringify!($t))))
             }
 
-            fn print(&self, _: &Interners, _: &Slot) -> String {
+            fn print(&self, _: &Context, _: &Slot) -> String {
                 format!("{self}")
             }
 
-            fn present(&self, _: &Interners, _: &Slot) -> bool {
+            fn present(&self, _: &Context, _: &Slot) -> bool {
                 *self != 0
             }
 
-            fn absent(_: &Interners, _: &Slot) -> Self {
+            fn absent(_: &Context, _: &Slot) -> Self {
                 0
             }
 
@@ -95,12 +95,12 @@ macro_rules! ranged {
         }
 
         impl<$($g)*> PropValue for $t {
-            fn from_attr(itn: &Interners, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
-                Self::new(<$int as PropValue>::from_attr(itn, a, spec)?.into()).ok_or(())
+            fn from_attr(ctx: &Context, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
+                Self::new(<$int as PropValue>::from_attr(ctx, a, spec)?.into()).ok_or(())
             }
 
-            fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
-                self.0.to_attr(itn, spec)
+            fn to_attr(&self, ctx: &Context, spec: &Slot) -> Option<Attr> {
+                self.0.to_attr(ctx, spec)
             }
 
             fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -108,15 +108,15 @@ macro_rules! ranged {
                 Self::new(v.into()).map_or_else(|| p.err(Self::bad(v.into())), Ok)
             }
 
-            fn print(&self, itn: &Interners, spec: &Slot) -> String {
-                self.0.print(itn, spec)
+            fn print(&self, ctx: &Context, spec: &Slot) -> String {
+                self.0.print(ctx, spec)
             }
 
-            fn present(&self, itn: &Interners, spec: &Slot) -> bool {
-                self.0.present(itn, spec)
+            fn present(&self, ctx: &Context, spec: &Slot) -> bool {
+                self.0.present(ctx, spec)
             }
 
-            fn absent(_: &Interners, _: &Slot) -> Self {
+            fn absent(_: &Context, _: &Slot) -> Self {
                 Self($absent)
             }
 

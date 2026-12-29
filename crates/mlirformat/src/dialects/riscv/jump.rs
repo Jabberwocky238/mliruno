@@ -121,7 +121,7 @@ impl Form {
                 let a = asm_gpr(p)?;
                 p.expect(",")?;
                 f.cond = u8::from(m == "c.bnez");
-                let ty = a.ty(ssa.cfg().interners());
+                let ty = a.ty(ssa.ctx());
                 f.rs1 = p.read_reg(ssa, a.unit(), ty);
             }
             Kind::Bcond => {
@@ -138,9 +138,9 @@ impl Form {
                     }
                 };
                 f.cond = cond;
-                let ty = rs1.ty(ssa.cfg().interners());
+                let ty = rs1.ty(ssa.ctx());
                 f.rs1 = p.read_reg(ssa, rs1.unit(), ty);
-                let ty = rs2.ty(ssa.cfg().interners());
+                let ty = rs2.ty(ssa.ctx());
                 f.rs2 = p.read_reg(ssa, rs2.unit(), ty);
             }
             _ => return p.err(format!("不是 {}", self.op)),
@@ -193,7 +193,7 @@ impl Form {
             } else {
                 f.cond = ((w >> 13) & 1) as u8;
                 let rs1 = Gpr::x(((w >> 7) & 7) as u8 + 8);
-                let ty = rs1.ty(ssa.cfg().interners());
+                let ty = rs1.ty(ssa.ctx());
                 f.rs1 = p.read_reg(ssa, rs1.unit(), ty);
                 rvc::gather(L_B, w, true)
             };
@@ -218,9 +218,9 @@ impl Form {
         p.advance(4);
         if self.conditional() {
             let (rs1, rs2) = (rs1_of(w), rs2_of(w));
-            let ty = rs1.ty(ssa.cfg().interners());
+            let ty = rs1.ty(ssa.ctx());
             f.rs1 = p.read_reg(ssa, rs1.unit(), ty);
-            let ty = rs2.ty(ssa.cfg().interners());
+            let ty = rs2.ty(ssa.ctx());
             f.rs2 = p.read_reg(ssa, rs2.unit(), ty);
         }
         f.dest = p.target(ssa, off)?;

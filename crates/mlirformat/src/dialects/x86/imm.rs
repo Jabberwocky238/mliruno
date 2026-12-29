@@ -56,7 +56,7 @@ impl MCPrint for ImmOp {
 /// 在块 `block` 末尾建一个值为 `value` 的 `i32` 立即数伪 op，给出它的结果（指令随后插在它后面）
 pub(super) fn make_i32(ssa: &mut StaticSingleAssignment<'_>, block: mlircontext::BlockId, value: i64) -> ValueId {
     let op = ImmOp { value, res: Ty::I32, ..ImmOp::default() };
-    let id = ssa.create(op.to_op(ssa.cfg().interners()));
+    let id = ssa.create(op.to_op(ssa.ctx()));
     ssa.op_mut(id).insert(At::End(block));
     ssa.op(id).results()[0]
 }

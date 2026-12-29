@@ -2,7 +2,7 @@
 
 use alloc::{format, string::String};
 
-use mlircontext::{Interners, Signedness, Ty, TypeData};
+use mlircontext::{Context, Signedness, Ty, TypeData};
 
 use super::type_constraint::TypeConstraint;
 
@@ -10,8 +10,8 @@ use super::type_constraint::TypeConstraint;
 pub struct I<const W: u32>;
 
 impl<const W: u32> TypeConstraint for I<W> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Signless, width } if *width == W)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Integer { signedness: Signedness::Signless, width } if *width == W)
     }
 
     fn summary() -> String {
@@ -30,8 +30,8 @@ pub type I128 = I<128>;
 pub struct SI<const W: u32>;
 
 impl<const W: u32> TypeConstraint for SI<W> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Signed, width } if *width == W)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Integer { signedness: Signedness::Signed, width } if *width == W)
     }
 
     fn summary() -> String {
@@ -43,8 +43,8 @@ impl<const W: u32> TypeConstraint for SI<W> {
 pub struct UI<const W: u32>;
 
 impl<const W: u32> TypeConstraint for UI<W> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Unsigned, width } if *width == W)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Integer { signedness: Signedness::Unsigned, width } if *width == W)
     }
 
     fn summary() -> String {
@@ -56,8 +56,8 @@ impl<const W: u32> TypeConstraint for UI<W> {
 pub struct AnyI<const W: u32>;
 
 impl<const W: u32> TypeConstraint for AnyI<W> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Integer { width, .. } if *width == W)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Integer { width, .. } if *width == W)
     }
 
     fn summary() -> String {
@@ -69,8 +69,8 @@ impl<const W: u32> TypeConstraint for AnyI<W> {
 pub struct AnyInteger;
 
 impl TypeConstraint for AnyInteger {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Integer { .. })
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Integer { .. })
     }
 
     fn summary() -> String {
@@ -82,8 +82,8 @@ impl TypeConstraint for AnyInteger {
 pub struct AnySignlessInteger;
 
 impl TypeConstraint for AnySignlessInteger {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        signless(itn, ty, true)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        signless(ctx, ty, true)
     }
 
     fn summary() -> String {
@@ -95,8 +95,8 @@ impl TypeConstraint for AnySignlessInteger {
 pub struct AnySignedInteger;
 
 impl TypeConstraint for AnySignedInteger {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Signed, .. })
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Integer { signedness: Signedness::Signed, .. })
     }
 
     fn summary() -> String {
@@ -108,8 +108,8 @@ impl TypeConstraint for AnySignedInteger {
 pub struct AnyUnsignedInteger;
 
 impl TypeConstraint for AnyUnsignedInteger {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Integer { signedness: Signedness::Unsigned, .. })
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Integer { signedness: Signedness::Unsigned, .. })
     }
 
     fn summary() -> String {
@@ -121,7 +121,7 @@ impl TypeConstraint for AnyUnsignedInteger {
 pub struct Index;
 
 impl TypeConstraint for Index {
-    fn holds(_: &Interners, ty: Ty) -> bool {
+    fn holds(_: &Context, ty: Ty) -> bool {
         ty == Ty::INDEX
     }
 
@@ -134,8 +134,8 @@ impl TypeConstraint for Index {
 pub struct AnySignlessIntegerOrIndex;
 
 impl TypeConstraint for AnySignlessIntegerOrIndex {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        signless(itn, ty, true) || ty == Ty::INDEX
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        signless(ctx, ty, true) || ty == Ty::INDEX
     }
 
     fn summary() -> String {
@@ -144,6 +144,6 @@ impl TypeConstraint for AnySignlessIntegerOrIndex {
 }
 
 /// 无符号性的整数；`zero` 时也要 `i0`
-pub(super) fn signless(itn: &Interners, t: Ty, zero: bool) -> bool {
-    matches!(itn.ty_data(t), TypeData::Integer { signedness: Signedness::Signless, width } if zero || *width != 0)
+pub(super) fn signless(ctx: &Context, t: Ty, zero: bool) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Integer { signedness: Signedness::Signless, width } if zero || *width != 0)
 }

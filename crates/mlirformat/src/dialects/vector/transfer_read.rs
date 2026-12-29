@@ -37,8 +37,8 @@ impl<'a> IRParse<'a> for TransferReadOp {
         let vector = p.ty()?;
         op.vector = vector;
         let mask_ty;
-        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, ssa.cfg().interners(), &mut op.attrs, base_ty, vector)?;
-        let padding_ty = crate::Shaped::elem_of(base_ty, ssa.cfg().interners());
+        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, ssa.ctx(), &mut op.attrs, base_ty, vector)?;
+        let padding_ty = crate::Shaped::elem_of(base_ty, ssa.ctx());
         p.typed(ssa, op.base, base_ty);
         for v in &op.indices {
             p.typed(ssa, *v, Ty::INDEX);
@@ -58,8 +58,8 @@ impl IRPrint for TransferReadOp {
         for v in &self.mask {
             out.push_str(&format!(", {}", p.value(*v)));
         }
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &super::transfer::shown(&self.attrs, self.permutation_map, self.in_bounds, ssa.cfg().interners(), base_ty, vector), &["operandSegmentSizes"]));
-        out.push_str(&format!(" : {}", Printer::types_text(ssa.cfg().interners(), [base_ty, vector])));
+        out.push_str(&p.attr_dict(ssa.ctx(), &super::transfer::shown(&self.attrs, self.permutation_map, self.in_bounds, ssa.ctx(), base_ty, vector), &["operandSegmentSizes"]));
+        out.push_str(&format!(" : {}", Printer::types_text(ssa.ctx(), [base_ty, vector])));
         out
     }
 }

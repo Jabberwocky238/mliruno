@@ -15,7 +15,7 @@ use crate::traits::{SparseTy, Stt};
 /// 值由 `arith.constant` 定义时的整数（上游 `getConstantIntValue`）
 fn const_int(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
     let c = ssa.value(v).defining::<arith::Constant>()?;
-    ssa.cfg().interners().attr_data(c.value).as_i64()
+    ssa.ctx().attr_data(c.value).as_i64()
 }
 
 /// `sparse_tensor.lvl`（`LvlOp::verify`）
@@ -23,7 +23,7 @@ pub struct Lvl;
 
 impl ContextConstraint<(&ValueId, &ValueId)> for Lvl {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (source, index): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
-        let (Some(l), Some(stt)) = (const_int(ssa, *index), Stt::of(ssa.cfg().interners(), ssa.value(*source).ty())) else { return Ok(()) };
+        let (Some(l), Some(stt)) = (const_int(ssa, *index), Stt::of(ssa.ctx(), ssa.value(*source).ty())) else { return Ok(()) };
         if l as u64 >= stt.lvl_rank() as u64 {
             return Err(VerifyMsg::plain(String::from("Level index exceeds the rank of the input sparse tensor")));
         }
@@ -127,8 +127,8 @@ pub struct PushBack;
 
 impl ContextConstraint<(&ValueId, &ValueId, &Option<ValueId>)> for PushBack {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (in_buffer, value, n): (&ValueId, &ValueId, &Option<ValueId>)) -> Result<(), crate::VerifyMsg> {
-        let itn = ssa.cfg().interners();
-        if SparseTy::memref_elem(itn, ssa.value(*in_buffer).ty()).is_some_and(|e| e != ssa.value(*value).ty()) {
+        let ctx = ssa.ctx();
+        if SparseTy::memref_elem(ctx, ssa.value(*in_buffer).ty()).is_some_and(|e| e != ssa.value(*value).ty()) {
             return Err(String::from("failed to verify that value type matches element type of inBuffer").into());
         }
         if n.and_then(|n| const_int(ssa, n)).is_some_and(|n| n < 1) {
@@ -143,12 +143,12 @@ pub struct Foreach;
 
 impl ContextConstraint<(&ValueId, &Vec<ValueId>, &Option<Attr>, &RegionId, &Vec<Ty>)> for Foreach {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (tensor, init, order, region, results): (&ValueId, &Vec<ValueId>, &Option<Attr>, &RegionId, &Vec<Ty>)) -> Result<(), crate::VerifyMsg> {
-        let itn = ssa.cfg().interners();
-        let Some(t) = Stt::of(itn, ssa.value(*tensor).ty()) else { return Ok(()) };
+        let ctx = ssa.ctx();
+        let Some(t) = Stt::of(ctx, ssa.value(*tensor).ty()) else { return Ok(()) };
         let Some(&b) = ssa.region(*region).blocks().first() else { return Ok(()) };
         let args = ssa.block(b).args();
         let rank = t.dim_rank();
-        if let Some(m) = order.and_then(|a| AffineMap::of(a, itn)) {
+        if let Some(m) = order.and_then(|a| AffineMap::of(a, ctx)) {
             if m.dims as usize != t.lvl_rank() {
                 return Err(VerifyMsg::plain(String::from("Level traverse order does not match tensor's level rank")));
             }
@@ -172,7 +172,7 @@ impl ContextConstraint<(&ValueId, &Vec<ValueId>, &Option<Attr>, &RegionId, &Vec<
         }
         let value_ty = ssa.value(args[rank]).ty();
         if value_ty != t.elem {
-            return Err(VerifyMsg::plain(format!("Unmatched element type between input tensor and block argument, expected:{}, got: {value_ty}", Printer::type_text(itn, t.elem), value_ty = Printer::type_text(itn, value_ty))));
+            return Err(VerifyMsg::plain(format!("Unmatched element type between input tensor and block argument, expected:{}, got: {value_ty}", Printer::type_text(ctx, t.elem), value_ty = Printer::type_text(ctx, value_ty))));
         }
         Ok(())
     }
@@ -183,8 +183,8 @@ pub struct Sort;
 
 impl ContextConstraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attr, &Option<Attr>)> for Sort {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (n, xy, ys, perm, ny): (&ValueId, &ValueId, &Vec<ValueId>, &Attr, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
-        let itn = ssa.cfg().interners();
-        let Some(m) = AffineMap::of(*perm, itn) else { return Ok(()) };
+        let ctx = ssa.ctx();
+        let Some(m) = AffineMap::of(*perm, ctx) else { return Ok(()) };
         let nx = m.dims as i64;
         if nx < 1 {
             return Err(VerifyMsg::plain(format!("Expected rank(perm_map) > 1, got {nx}")));
@@ -200,13 +200,13 @@ impl ContextConstraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attr, &Option<Attr>)
         }
         let Some(n) = const_int(ssa, *n) else { return Ok(()) };
         let check = |v: ValueId, min: i64, msg: &str| -> Result<(), crate::VerifyMsg> {
-            let sh = Shaped::dims_of(ssa.value(v).ty(), itn).and_then(|d| d.first().copied()).unwrap_or(Shaped::DYNAMIC);
+            let sh = Shaped::dims_of(ssa.value(v).ty(), ctx).and_then(|d| d.first().copied()).unwrap_or(Shaped::DYNAMIC);
             if sh != Shaped::DYNAMIC && sh < min {
                 return Err(VerifyMsg::plain(format!("{msg} got {sh} < {min}")));
             }
             Ok(())
         };
-        let ny = ny.and_then(|a| itn.attr_data(a).as_i64()).unwrap_or(0);
+        let ny = ny.and_then(|a| ctx.attr_data(a).as_i64()).unwrap_or(0);
         check(*xy, n * (nx + ny), "Expected dimension(xy) >= n * (rank(perm_map) + ny)")?;
         for y in ys {
             check(*y, n, "Expected dimension(y) >= n")?;

@@ -83,12 +83,12 @@ impl<'a> AsmParse<'a> for Extr {
             return p.err("lsb 超出位宽");
         }
         p.end_line()?;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         let mv = if m == "ror" {
             n
         } else {
-            let ty = rm.ty(ssa.cfg().interners());
+            let ty = rm.ty(ssa.ctx());
             p.read_reg(ssa, rm.unit(R31::Zr), ty)
         };
         p.def_reg(rd.def_unit(R31::Zr));
@@ -132,9 +132,9 @@ impl<'a> MCParse<'a> for Extr {
             return p.err(e);
         }
         p.advance(4);
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
-        let ty = rm.ty(ssa.cfg().interners());
+        let ty = rm.ty(ssa.ctx());
         let mv = p.read_reg(ssa, rm.unit(R31::Zr), ty);
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Self { rn: n, rm: mv, ..t })

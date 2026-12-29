@@ -27,7 +27,7 @@ pub struct TileUsingForOp {
 impl<'a> IRParse<'a> for TileUsingForOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.tile_using_for", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.tile_using_for", false);
         let target = p.value(ssa)?;
         if !p.eat_kw("tile_sizes") {
             return p.err("expected `tile_sizes`");
@@ -48,13 +48,12 @@ impl IRPrint for TileUsingForOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
-        let sizes = syntax::show_index_list(p, &self.dynamic_sizes, syntax::ints(itn, self.static_sizes), &syntax::bools(itn, self.scalable_sizes));
+        let s = self.to_op(ctx);
+        let sizes = syntax::show_index_list(p, &self.dynamic_sizes, syntax::ints(ctx, self.static_sizes), &syntax::bools(ctx, self.scalable_sizes));
         let mut out = format!(" {} tile_sizes {sizes}", p.value(self.target));
-        out.push_str(&syntax::show_opt_ints(itn, "interchange", self.interchange));
-        out.push_str(&syntax::show_opt_alignments(itn, self.inner_tile_alignments));
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_sizes", "scalable_sizes", "interchange", "inner_tile_alignments"], &[], false));
+        out.push_str(&syntax::show_opt_ints(ctx, "interchange", self.interchange));
+        out.push_str(&syntax::show_opt_alignments(ctx, self.inner_tile_alignments));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["static_sizes", "scalable_sizes", "interchange", "inner_tile_alignments"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

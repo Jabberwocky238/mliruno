@@ -2,24 +2,24 @@
 
 use alloc::format;
 
-use mlircontext::{Attr, AttrData, Interners, StaticSingleAssignment, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Context, StaticSingleAssignment, Sym, Ty, ValueId};
 
 use super::reg::{Eflags, Gpr, Size};
 use crate::{AsmCursor, ParseError, PrintError, Reg};
 
 /// 整数属性
-pub(super) fn int(itn: &Interners, name: &str, v: i64) -> (Sym, Attr) {
-    (itn.sym(name), itn.attr(AttrData::int(v.into(), Some(Ty::I64))))
+pub(super) fn int(ctx: &Context, name: &str, v: i64) -> (Sym, Attr) {
+    (ctx.sym(name), ctx.attr(AttrData::int(v.into(), Some(Ty::I64))))
 }
 
 /// 开关属性（只在为真时写）
-pub(super) fn flag(itn: &Interners, name: &str) -> (Sym, Attr) {
-    (itn.sym(name), Attr::UNIT)
+pub(super) fn flag(ctx: &Context, name: &str) -> (Sym, Attr) {
+    (ctx.sym(name), Attr::UNIT)
 }
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
+    Gpr::from_type(ssa.ctx(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
 }
 
 /// 按 `size` 读值 `v` 的通用寄存器：编号取自值的类型，读的位宽由 op 决定
@@ -29,7 +29,7 @@ pub(super) fn gpr_read(ssa: &StaticSingleAssignment<'_>, v: ValueId, size: Size,
 
 /// 值 `v` 须是条件标志
 pub(super) fn check_flags(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<(), PrintError> {
-    Eflags::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map(|_| ()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !x86.eflags")))
+    Eflags::from_type(ssa.ctx(), ssa.value(v).ty()).map(|_| ()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !x86.eflags")))
 }
 
 /// 物理编号；虚拟寄存器报错

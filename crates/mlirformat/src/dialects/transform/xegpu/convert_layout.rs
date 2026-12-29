@@ -40,7 +40,7 @@ pub struct ConvertLayoutOp {
 impl<'a> IRParse<'a> for ConvertLayoutOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.xegpu.convert_layout", true);
+        let mut f = syntax::Form::new(p.ctx(), "transform.xegpu.convert_layout", true);
         let target = p.value(ssa)?;
         let mut groups: [Vec<ValueId>; 6] = Default::default();
         let mut k = 0;
@@ -78,8 +78,7 @@ impl<'a> IRParse<'a> for ConvertLayoutOp {
 impl IRPrint for ConvertLayoutOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = format!(" {}", p.value(self.target));
         let parts = [
             ("input_sg_layout", &self.input_sg_layout, &self.static_input_sg_layout),
@@ -91,15 +90,15 @@ impl IRPrint for ConvertLayoutOp {
         ];
         for (k, (kw, vs, a)) in parts.iter().enumerate() {
             if a.is_some() || k % 3 != 2 {
-                out.push_str(&format!(" {kw} = {}", syntax::show_list(p, itn, vs, **a)));
+                out.push_str(&format!(" {kw} = {}", syntax::show_list(p, ctx, vs, **a)));
             }
             if k == 2 {
-                out.push_str(&syntax::show_opt_ints(itn, "input_order", self.input_order));
+                out.push_str(&syntax::show_opt_ints(ctx, "input_order", self.input_order));
             }
         }
-        out.push_str(&syntax::show_opt_ints(itn, "target_order", self.target_order));
+        out.push_str(&syntax::show_opt_ints(ctx, "target_order", self.target_order));
         let elided = ["static_input_sg_layout", "static_input_sg_data", "static_input_inst_data", "static_target_sg_layout", "static_target_sg_data", "static_target_inst_data", "input_order", "target_order"];
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &elided, &[], false));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &elided, &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

@@ -50,9 +50,9 @@ impl Push {
 
     /// 读到寄存器 `r` 之后：读源与 rsp、登记写入
     fn read<'a>(r: Gpr, ssa: &mut StaticSingleAssignment<'_>, p: &mut impl Track) -> Self {
-        let ty = r.ty(ssa.cfg().interners());
+        let ty = r.ty(ssa.ctx());
         let src = p.read_reg(ssa, r.unit(), ty);
-        let ty = SP.ty(ssa.cfg().interners());
+        let ty = SP.ty(ssa.ctx());
         let rsp = p.read_reg(ssa, SP.unit(), ty);
         p.def_reg(Some(SP.unit()));
         Self { src, rsp, sp: SP, ..Self::default() }

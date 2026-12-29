@@ -12,7 +12,7 @@
 //!
 //! 行为注册表：键（完整 op 名，或方言名）→ 实现。每种行为一个实例，如 `EffectsTable = Table<dyn effects::Handler>`。
 //!
-//! 用到时才算、只算一次的值，不加锁：并发时各算各的，先挂上的算数，输家释放自己那份（同驻留表建块的做法）。
+//! 用到时才算、只算一次的值，不加锁：并发时各算各的，先挂上的算数，输家释放自己那份。
 //! 注册表随 [`Dialects`](crate::Dialects) 走、可以跨线程共用，所以不能用 `core::cell::OnceCell`。
 //!
 //! 便利宏 `dialect!(Scf)`：给出注册了该方言全部 op 的方言值。
@@ -40,7 +40,7 @@ use core::sync::atomic::Ordering::{AcqRel, Acquire};
 use std::collections::HashMap;
 
 use functable::{FnSet, FnSetOf, FnTable, Local};
-use mlircontext::{At, Context, IdMap, Interners, Op, OpId, Operation, Slot, StaticSingleAssignment, TraitNameType, Traits, Ty, TypeData, ValueId};
+use mlircontext::{At, Context, IdMap, Op, OpId, Operation, Slot, StaticSingleAssignment, TraitNameType, Traits, Ty, TypeData, ValueId};
 use smallvec::SmallVec;
 
 use crate::{Access, AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, MemAccess, MemItem, ParseError, PrintError, Printer, PropsFn, VerifyMsg};
@@ -67,12 +67,12 @@ pub struct IrFns {
     /// 结构体给出的、第 `region` 个 region 入口块参数遮蔽的值（[`IRPrint::SHADOW_ARGS`]）
     shadow_args: Option<fn(&Operation, &StaticSingleAssignment<'_>, usize) -> Vec<ValueId>>,
     /// `op` 能否转成结构体（只检查，不重建状态）
-    accepts: fn(&Operation, &Interners) -> bool,
+    accepts: fn(&Operation, &Context) -> bool,
     /// 把（临时拼出的）`op` 经结构体读一遍再写回：补齐缺省属性、整理分组；转不成结构体时为 `None`
     /// （能否转成结构体即 `restate(..).is_some()`）
-    pub restate: fn(&Operation, &Interners) -> Option<Operation>,
+    pub restate: fn(&Operation, &Context) -> Option<Operation>,
     /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等），按需构造
-    pub default_state: fn(&Interners) -> Operation,
+    pub default_state: fn(&Context) -> Operation,
     /// op 自己的约束（[`IRVerify::VERIFY`]）；转不成结构体时报属性或类型不合法。没有约束的 op 为 `None`（不实例化包装，
     /// 经 [`OpRecord::verify`] 只查能否转成结构体）
     verify: Option<fn(&Context, &StaticSingleAssignment<'_>, OpId) -> Result<(), VerifyMsg>>,
@@ -93,54 +93,53 @@ impl FnSet for IrFns {
 impl IrFns {
     fn parse_op<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Operation, ParseError> {
         let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
-        Ok(t.to_op(ssa.cfg().interners()))
+        Ok(t.to_op(ssa.ctx()))
     }
 
     fn print_op<T: for<'b> OpUNO<'b>>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> Option<String> {
         let f = <T as IRPrint>::PRINT?;
-        T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ctx, ssa, p))
+        T::from_op(op, ssa.ctx()).map(|t| f(&t, ctx, ssa, p))
     }
 
     fn result_names_of<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
         let Some(f) = <T as IRPrint>::RESULT_NAMES else { return Vec::new() };
-        T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa)).unwrap_or_default()
+        T::from_op(op, ssa.ctx()).map(|t| f(&t, ssa)).unwrap_or_default()
     }
 
     fn arg_names_of<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<Option<String>> {
         let Some(f) = <T as IRPrint>::ARG_NAMES else { return Vec::new() };
-        T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
+        T::from_op(op, ssa.ctx()).map(|t| f(&t, ssa, region)).unwrap_or_default()
     }
 
     fn shadow_args_of<T: for<'b> OpUNO<'b>>(op: &Operation, ssa: &StaticSingleAssignment<'_>, region: usize) -> Vec<ValueId> {
         let Some(f) = <T as IRPrint>::SHADOW_ARGS else { return Vec::new() };
-        T::from_op(op, ssa.cfg().interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
+        T::from_op(op, ssa.ctx()).map(|t| f(&t, ssa, region)).unwrap_or_default()
     }
 
-    fn accepts_op<T: for<'b> OpUNO<'b>>(op: &Operation, itn: &Interners) -> bool {
-        T::from_op(op, itn).is_some()
+    fn accepts_op<T: for<'b> OpUNO<'b>>(op: &Operation, ctx: &Context) -> bool {
+        T::from_op(op, ctx).is_some()
     }
 
-    fn restate_op<T: for<'b> OpUNO<'b>>(op: &Operation, itn: &Interners) -> Option<Operation> {
-        T::from_op(op, itn).map(|t| t.to_op(itn))
+    fn restate_op<T: for<'b> OpUNO<'b>>(op: &Operation, ctx: &Context) -> Option<Operation> {
+        T::from_op(op, ctx).map(|t| t.to_op(ctx))
     }
 
-    fn default_state_of<T: for<'b> OpUNO<'b>>(itn: &Interners) -> Operation {
-        T::default().to_op(itn)
+    fn default_state_of<T: for<'b> OpUNO<'b>>(ctx: &Context) -> Operation {
+        T::default().to_op(ctx)
     }
 
     fn verify_op<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), VerifyMsg> {
-        let itn = ssa.cfg().interners();
         let o = ssa.op(op).data();
-        T::from_op(o, itn).ok_or_else(|| IrFns::invalid(itn, o))?.ir_verify(ctx, ssa, op)
+        T::from_op(o, ctx).ok_or_else(|| IrFns::invalid(ctx, o))?.ir_verify(ctx, ssa, op)
     }
 
     /// 转不成结构体时 `verify` 的报错
-    fn invalid(itn: &Interners, op: &Operation) -> VerifyMsg {
-        VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", itn.sym_str(op.name())))
+    fn invalid(ctx: &Context, op: &Operation) -> VerifyMsg {
+        VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", ctx.sym_str(op.name())))
     }
 
     fn mem_access_of<T: for<'b> OpUNO<'b>>(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Access>> {
-        T::from_op(ssa.op(op).data(), ssa.cfg().interners())?.mem_access(ssa, op)
+        T::from_op(ssa.op(op).data(), ssa.ctx())?.mem_access(ssa, op)
     }
 }
 
@@ -180,18 +179,17 @@ impl FnSet for AsmFns {
 
 impl AsmFns {
     /// `op` 转不成结构体：IR 不合法
-    fn invalid(itn: &Interners, op: &Operation) -> PrintError {
-        PrintError::new(alloc::format!("`{}` 的属性或类型不合法", itn.sym_str(op.name())))
+    fn invalid(ctx: &Context, op: &Operation) -> PrintError {
+        PrintError::new(alloc::format!("`{}` 的属性或类型不合法", ctx.sym_str(op.name())))
     }
 
     fn parse_op<'a, T: Op + for<'b> AsmParse<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Operation, ParseError> {
         let t = <T as AsmParse<'a>>::asm_parse(ctx, ssa, p)?;
-        Ok(t.to_op(ssa.cfg().interners()))
+        Ok(t.to_op(ssa.ctx()))
     }
 
     fn print_op<T: Op + AsmPrint>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        let itn = ssa.cfg().interners();
-        T::from_op(op, itn).ok_or_else(|| AsmFns::invalid(itn, op))?.asm_print(ctx, ssa, p)
+        T::from_op(op, ctx).ok_or_else(|| AsmFns::invalid(ctx, op))?.asm_print(ctx, ssa, p)
     }
 }
 
@@ -217,12 +215,11 @@ impl FnSet for McFns {
 impl McFns {
     fn parse_op<'a, T: Op + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Operation, ParseError> {
         let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
-        Ok(t.to_op(ssa.cfg().interners()))
+        Ok(t.to_op(ssa.ctx()))
     }
 
     fn print_op<T: Op + MCPrint>(op: &Operation, ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        let itn = ssa.cfg().interners();
-        T::from_op(op, itn).ok_or_else(|| AsmFns::invalid(itn, op))?.mc_print(ctx, ssa, out)
+        T::from_op(op, ctx).ok_or_else(|| AsmFns::invalid(ctx, op))?.mc_print(ctx, ssa, out)
     }
 }
 
@@ -281,8 +278,8 @@ impl OpRecord {
     }
 
     /// 原始 `op` 能否转成此 op 结构体
-    pub fn accepts(&self, op: &Operation, itn: &Interners) -> bool {
-        (self.ir.accepts)(op, itn)
+    pub fn accepts(&self, op: &Operation, ctx: &Context) -> bool {
+        (self.ir.accepts)(op, ctx)
     }
 
     /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
@@ -290,8 +287,8 @@ impl OpRecord {
         if let Some(f) = self.ir.verify {
             return f(ctx, ssa, op);
         }
-        let (itn, o) = (ssa.cfg().interners(), ssa.op(op).data());
-        if self.accepts(o, itn) { Ok(()) } else { Err(IrFns::invalid(itn, o)) }
+        let (ctx, o) = (ssa.ctx(), ssa.op(op).data());
+        if self.accepts(o, ctx) { Ok(()) } else { Err(IrFns::invalid(ctx, o)) }
     }
 
     /// op 声明的访存事实（[`MemAccess`]）：`traits(..)` 里声明的照数据直接从 op 读（不必建结构体），手写的经结构体，
@@ -315,8 +312,8 @@ impl OpRecord {
     }
 
     /// 读入通用格式时的 property 转换检查（[`IRVerify::PROPS`]；不用查的为 `Ok`）
-    pub fn props(&self, op: &Operation, itn: &Interners) -> Result<(), String> {
-        self.ir.props.map_or(Ok(()), |f| f(op, itn))
+    pub fn props(&self, op: &Operation, ctx: &Context) -> Result<(), String> {
+        self.ir.props.map_or(Ok(()), |f| f(op, ctx))
     }
 
     /// custom 形式的打印（[`IRPrint::PRINT`]）；没有钩子或 `op` 转不成结构体时为 `None`（写通用格式）
@@ -789,28 +786,28 @@ impl Dialects {
     }
 
     /// 值的类型是缓冲区：内建的（[`Access::is_buffer`]），或某个方言登记的（[`Dialect::buffer_types`]）
-    pub fn is_buffer(&self, itn: &Interners, t: Ty) -> bool {
-        Access::is_buffer(itn, t) || matches!(itn.ty_data(t), TypeData::Extended { name, .. } if self.buffers.contains(&itn.sym_str(*name)))
+    pub fn is_buffer(&self, ctx: &Context, t: Ty) -> bool {
+        Access::is_buffer(ctx, t) || matches!(ctx.ty_data(t), TypeData::Extended { name, .. } if self.buffers.contains(&ctx.sym_str(*name)))
     }
 
     /// 把已登记的每个 op 的 trait 记进 `ctx` 的位图表（按 op 编号）：之后 `ctx.has_trait(op, Traits::X)` 可查
     pub fn declare_traits(&self, ctx: &mut Context) {
         for (k, e) in (0u32..).zip(&self.ops) {
             ctx.declare_op(k, e.ir.traits);
-            // properties 只存值，名字按编号从驻留表登记的槽位表取
-            ctx.interners().declare_slots(k, e.ir.slots, e.ir.segs);
+            // properties 只存值，名字按编号从 `ctx` 里登记的槽位表取
+            ctx.declare_slots(k, e.ir.slots, e.ir.segs);
         }
     }
 
     /// 在 `at` 处新建 op `t`（登记的 op 编号按名字查好），返回它。不经 `Rewriter` 改 IR 的 pass（分配后的机器方言 pass 等）建 op 用
     pub fn create_op<T: Op>(&self, ssa: &mut StaticSingleAssignment<'_>, t: &T, at: At) -> OpId {
-        let op = t.to_op(ssa.cfg().interners());
+        let op = t.to_op(ssa.ctx());
         self.create_state(ssa, op, at)
     }
 
     /// 同 [`Dialects::create_op`]，op 由状态给出（带着完整名字；常量物化等只拿到状态时）
     pub fn create_state(&self, ssa: &mut StaticSingleAssignment<'_>, mut st: Operation, at: At) -> OpId {
-        self.stamp(ssa.cfg().interners(), &mut st);
+        self.stamp(ssa.ctx(), &mut st);
         let op = ssa.create(st);
         ssa.op_mut(op).insert(at);
         op
@@ -841,22 +838,22 @@ impl Dialects {
 
     /// 按名字给 `op` 填上编号（没注册的为 `None`），并登记这个编号的 property 名：`op` 只存 property 的值，名字按编号取，
     /// 不登记就打印不出、按名字查不到。建 op 之前都要经这里（登记过的只是查一次表）
-    pub(crate) fn stamp(&self, itn: &Interners, op: &mut Operation) {
-        let kind = self.kind_of(itn.sym_str(op.name()));
-        self.stamp_as(itn, op, kind);
+    pub(crate) fn stamp(&self, ctx: &Context, op: &mut Operation) {
+        let kind = self.kind_of(ctx.sym_str(op.name()));
+        self.stamp_as(ctx, op, kind);
     }
 
     /// 同 [`stamp`](Self::stamp)，编号已知
-    pub(crate) fn stamp_as(&self, itn: &Interners, op: &mut Operation, kind: Option<u32>) {
+    pub(crate) fn stamp_as(&self, ctx: &Context, op: &mut Operation, kind: Option<u32>) {
         if let Some((k, r)) = kind.and_then(|k| Some((k, self.op(k)?))) {
-            itn.declare_slots(k, r.slots, r.segs);
+            ctx.declare_slots(k, r.slots, r.segs);
         }
         op.set_kind(kind);
     }
 
     /// `op` 的编号：优先用它记下的编号（名字核对一致才用），否则按名字查
-    pub fn kind_of_op(&self, itn: &Interners, op: &Operation) -> Option<u32> {
-        let name = itn.sym_str(op.name());
+    pub fn kind_of_op(&self, ctx: &Context, op: &Operation) -> Option<u32> {
+        let name = ctx.sym_str(op.name());
         match op.kind() {
             Some(k) if self.op(k).is_some_and(|r| Dialects::split_name(name) == Some((r.dialect, r.name))) => Some(k),
             _ => self.kind_of(name),
@@ -869,8 +866,8 @@ impl Dialects {
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         for o in ops {
             let data = ssa.op(o).data();
-            if self.kind_of_op(ssa.cfg().interners(), data) != data.kind() {
-                ssa.op_mut(o).edit(|d, itn| self.stamp(itn, d));
+            if self.kind_of_op(ssa.ctx(), data) != data.kind() {
+                ssa.op_mut(o).edit(|d, ctx| self.stamp(ctx, d));
             }
         }
     }
@@ -881,15 +878,15 @@ impl Dialects {
     }
 
     /// `op` 的记录
-    pub fn entry(&self, itn: &Interners, op: &Operation) -> Option<&'static OpRecord> {
-        self.op(self.kind_of_op(itn, op)?)
+    pub fn entry(&self, ctx: &Context, op: &Operation) -> Option<&'static OpRecord> {
+        self.op(self.kind_of_op(ctx, op)?)
     }
 
     /// 校验 `root` 及其内部各 op 自己的约束（[`IRVerify`]，经记录按名字调到），报第一个不满足的 op 与消息；
     /// 跨 op 的全局约束（支配、符号引用）不在这里
     pub fn verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Result<(), (OpId, VerifyMsg)> {
         for op in ssa.op(root).preorder() {
-            if let Some(r) = self.entry(ssa.cfg().interners(), ssa.op(op).data()) {
+            if let Some(r) = self.entry(ssa.ctx(), ssa.op(op).data()) {
                 r.verify(ctx, ssa, op).map_err(|m| (op, m))?;
             }
         }
@@ -903,8 +900,7 @@ impl Dialects {
         if ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
             return Some(Vec::new());
         }
-        let itn = ssa.cfg().interners();
-        let own = self.entry(itn, data).and_then(|r| r.mem_access(ssa, op, &|t| self.is_buffer(itn, t)));
+        let own = self.entry(ctx, data).and_then(|r| r.mem_access(ssa, op, &|t| self.is_buffer(ctx, t)));
         if !ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return own;
         }
@@ -929,8 +925,7 @@ impl Dialects {
         if ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return None;
         }
-        let itn = ssa.cfg().interners();
-        self.entry(itn, data)?.dead_if_unused(ssa, op, &|t| self.is_buffer(itn, t))
+        self.entry(ctx, data)?.dead_if_unused(ssa, op, &|t| self.is_buffer(ctx, t))
     }
 
     /// 编号 `kind` 的汇编读写

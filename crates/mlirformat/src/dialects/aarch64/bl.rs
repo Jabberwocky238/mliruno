@@ -15,7 +15,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, StaticSingleAssignment, ValueId};
+use mlircontext::{Context, Op, Operation, StaticSingleAssignment, ValueId};
 
 use super::branch::{CALL26, decode_offset, encode_offset};
 use super::implicit::Implicit;
@@ -43,24 +43,24 @@ impl Op for Bl {
     const NAME: &str = "bl";
     const DIALECT: &str = "aarch64";
 
-    fn to_op(&self, itn: &Interners) -> Operation {
+    fn to_op(&self, ctx: &Context) -> Operation {
         let s = {
-            let mut s = Operation::new(itn.sym(OP));
-            s.set_attrs(self.callee.attrs(itn));
-            s.with_result(LR.ty(itn))
+            let mut s = Operation::new(ctx.sym(OP));
+            s.set_attrs(self.callee.attrs(ctx));
+            s.with_result(LR.ty(ctx))
         };
-        Implicit::state(s, &self.implicit_uses, &self.implicit_defs, itn)
+        Implicit::state(s, &self.implicit_uses, &self.implicit_defs, ctx)
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        if itn.sym_str(op.name()) != OP || !op.successors().is_empty() {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        if ctx.sym_str(op.name()) != OP || !op.successors().is_empty() {
             return None;
         }
-        let Implicit { uses, defs } = Implicit::from_op(op, itn, 0, 1)?;
-        if op.result_types().first().map(|&t| Gpr::from_type(itn, t)) != Some(Ok(LR)) || op.result_type_group(0).len() != 1 {
+        let Implicit { uses, defs } = Implicit::from_op(op, ctx, 0, 1)?;
+        if op.result_types().first().map(|&t| Gpr::from_type(ctx, t)) != Some(Ok(LR)) || op.result_type_group(0).len() != 1 {
             return None;
         }
-        let callee = PcRel::from_attrs(op, itn).ok()?;
+        let callee = PcRel::from_attrs(op, ctx).ok()?;
         Some(Self { callee, implicit_uses: uses, implicit_defs: defs })
     }
 }
@@ -70,7 +70,7 @@ impl<'a> IRParse<'a> for Bl {
         let callee = PcRel::ir_parse(p)?;
         let uses = Implicit::ir_parse_uses(ssa, p)?;
         let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &uses, 1)?;
-        if Gpr::from_type(ssa.cfg().interners(), fixed[0]) != Ok(LR) {
+        if Gpr::from_type(ssa.ctx(), fixed[0]) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
         Ok(Self { callee, implicit_uses: uses, implicit_defs: defs })

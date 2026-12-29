@@ -48,9 +48,9 @@ impl MaskCompressOp {
         if self.constant_src.is_some() {
             return Err(PrintError::new(format!("{OP}: 常量 passthru（constant_src）写不成指令")));
         }
-        let (d, dn) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
+        let (d, dn) = vreg_ty(ssa.ctx(), self.dst, OP)?;
         let Some(&(_, m, w, opcode)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {
-            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 / i32 / i64 元素类型", Printer::type_text(ssa.cfg().interners(), self.dst))));
+            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 / i32 / i64 元素类型", Printer::type_text(ssa.ctx(), self.dst))));
         };
         let (a, an) = vreg_of(ssa, self.a, OP)?;
         if a.width != d.width {
@@ -80,12 +80,12 @@ impl<'a> AsmParse<'a> for MaskCompressOp {
         p.expect(",")?;
         let a = asm_vreg(p, Some(d.width))?.of(Some(elem));
         p.end_line()?;
-        let dst = d.ty(ssa.cfg().interners());
+        let dst = d.ty(ssa.ctx());
         let src = if z { alloc::vec::Vec::new() } else { alloc::vec![p.read_reg(ssa, d.unit(), dst)] };
         let kr = Kreg { num: Some(k) };
-        let ty = kr.ty(ssa.cfg().interners());
+        let ty = kr.ty(ssa.ctx());
         let k = p.read_reg(ssa, kr.unit(), ty);
-        let ty = a.ty(ssa.cfg().interners());
+        let ty = a.ty(ssa.ctx());
         let a = p.read_reg(ssa, a.unit(), ty);
         p.def_reg(Some(d.unit()));
         Ok(Self { k, a, src, dst, ..Self::default() })
@@ -95,7 +95,7 @@ impl<'a> AsmParse<'a> for MaskCompressOp {
 impl AsmPrint for MaskCompressOp {
     fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (r, m) = self.raw(ssa)?;
-        let (d, _) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
+        let (d, _) = vreg_ty(ssa.ctx(), self.dst, OP)?;
         let Rm::Reg(dn) = r.rm else { unreachable!() };
         let name = |n: u8| Vreg::new(d.width, n).asm_name().unwrap_or_default();
         Ok(format!("{m} {}{}, {}", name(dn), mask_text(r.aaa, r.z), name(r.reg)))
@@ -118,12 +118,12 @@ impl<'a> MCParse<'a> for MaskCompressOp {
         p.advance(n);
         let d = Vreg::new(width, dn).of(Some(elem));
         let a = Vreg::new(width, r.reg).of(Some(elem));
-        let dst = d.ty(ssa.cfg().interners());
+        let dst = d.ty(ssa.ctx());
         let src = if r.z { alloc::vec::Vec::new() } else { alloc::vec![p.read_reg(ssa, d.unit(), dst)] };
         let kr = Kreg { num: Some(r.aaa) };
-        let ty = kr.ty(ssa.cfg().interners());
+        let ty = kr.ty(ssa.ctx());
         let k = p.read_reg(ssa, kr.unit(), ty);
-        let ty = a.ty(ssa.cfg().interners());
+        let ty = a.ty(ssa.ctx());
         let a = p.read_reg(ssa, a.unit(), ty);
         p.def_reg(Some(d.unit()));
         Ok(Self { k, a, src, dst, ..Self::default() })

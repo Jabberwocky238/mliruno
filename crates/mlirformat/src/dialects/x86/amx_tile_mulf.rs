@@ -57,10 +57,10 @@ const fn form(mnemonic: &'static str, pp: u8, elem: Elem) -> VForm {
 impl TileMulFOp {
     /// 按 `lhs` 的元素类型选指令
     fn form(&self, ssa: &StaticSingleAssignment<'_>) -> Result<&'static VForm, PrintError> {
-        match Tmm::from_type(ssa.cfg().interners(), ssa.value(self.lhs).ty()).ok().and_then(|t| t.elem) {
+        match Tmm::from_type(ssa.ctx(), ssa.value(self.lhs).ty()).ok().and_then(|t| t.elem) {
             Some(Elem::Bf16) => Ok(&FORMS[0]),
             Some(Elem::F16) => Ok(&FORMS[1]),
-            _ => Err(PrintError::new(format!("x86.amx.tile_mulf: lhs 的类型 {} 不是带 bf16 / f16 元素类型的 tile 寄存器", Printer::type_text(ssa.cfg().interners(), ssa.value(self.lhs).ty())))),
+            _ => Err(PrintError::new(format!("x86.amx.tile_mulf: lhs 的类型 {} 不是带 bf16 / f16 元素类型的 tile 寄存器", Printer::type_text(ssa.ctx(), ssa.value(self.lhs).ty())))),
         }
     }
 

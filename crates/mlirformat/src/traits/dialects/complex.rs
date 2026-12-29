@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, Interners, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Context, Ty, TypeData};
 
 use crate::{Constraint, Printer};
 use crate::shaped::Shaped;
@@ -12,13 +12,13 @@ use crate::shaped::Shaped;
 pub struct ComplexConstant;
 
 impl Constraint<(&Attr, Ty)> for ComplexConstant {
-    fn check(itn: &Interners, (value, complex): (&Attr, Ty)) -> Result<(), String> {
-        let AttrData::Array(xs) = itn.attr_data(*value) else { return Ok(()) };
+    fn check(ctx: &Context, (value, complex): (&Attr, Ty)) -> Result<(), String> {
+        let AttrData::Array(xs) = ctx.attr_data(*value) else { return Ok(()) };
         if xs.len() != 2 {
             return Err(String::from("requires 'value' to be a complex constant, represented as array of two values"));
         }
         // 元素属性的类型；没写类型的整数是 i64、浮点是 f64
-        let ty_of = |a: Attr| match itn.attr_data(a) {
+        let ty_of = |a: Attr| match ctx.attr_data(a) {
             AttrData::Int { ty, .. } | AttrData::WideInt { ty, .. } => Some(ty.unwrap_or(Ty::I64)),
             AttrData::Float { ty, .. } => Some(ty.unwrap_or(Ty::F64)),
             _ => None,
@@ -26,9 +26,9 @@ impl Constraint<(&Attr, Ty)> for ComplexConstant {
         let (Some(re), Some(im)) = (ty_of(xs[0]), ty_of(xs[1])) else {
             return Err(String::from("requires attribute's elements to be float or integer attributes"));
         };
-        let TypeData::Complex(elem) = itn.ty_data(complex) else { return Ok(()) };
+        let TypeData::Complex(elem) = ctx.ty_data(complex) else { return Ok(()) };
         if *elem != re || *elem != im {
-            return Err(format!("requires attribute's element types ('{re}', '{im}') to match the element type of the op's return type ('{}')", Printer::type_text(itn, *elem), re = Printer::type_text(itn, re), im = Printer::type_text(itn, im)));
+            return Err(format!("requires attribute's element types ('{re}', '{im}') to match the element type of the op's return type ('{}')", Printer::type_text(ctx, *elem), re = Printer::type_text(ctx, re), im = Printer::type_text(ctx, im)));
         }
         Ok(())
     }
@@ -38,13 +38,13 @@ impl Constraint<(&Attr, Ty)> for ComplexConstant {
 pub struct ComplexBitcast;
 
 impl Constraint<(Ty, Ty)> for ComplexBitcast {
-    fn check(itn: &Interners, (operand, result): (Ty, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (operand, result): (Ty, Ty)) -> Result<(), String> {
         let src = operand;
         if src == result {
             return Ok(());
         }
-        let int_or_float = |t: Ty| matches!(itn.ty_data(t), TypeData::Integer { .. } | TypeData::Float(_));
-        let is_complex = |t: Ty| matches!(itn.ty_data(t), TypeData::Complex(_));
+        let int_or_float = |t: Ty| matches!(ctx.ty_data(t), TypeData::Integer { .. } | TypeData::Float(_));
+        let is_complex = |t: Ty| matches!(ctx.ty_data(t), TypeData::Complex(_));
         if !int_or_float(src) && !is_complex(src) {
             return Err(String::from("operand must be int/float/complex"));
         }
@@ -55,8 +55,8 @@ impl Constraint<(Ty, Ty)> for ComplexBitcast {
             return Err(String::from("requires that either input or output has a complex type"));
         }
         let (c, scalar) = if is_complex(result) { (result, src) } else { (src, result) };
-        let TypeData::Complex(elem) = itn.ty_data(c) else { return Ok(()) };
-        if Shaped::bit_width_of(*elem, itn).map(|w| w * 2) != Shaped::bit_width_of(scalar, itn) {
+        let TypeData::Complex(elem) = ctx.ty_data(c) else { return Ok(()) };
+        if Shaped::bit_width_of(*elem, ctx).map(|w| w * 2) != Shaped::bit_width_of(scalar, ctx) {
             return Err(String::from("casting bitwidths do not match"));
         }
         Ok(())

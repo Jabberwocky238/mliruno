@@ -25,7 +25,7 @@ impl<'a> IRParse<'a> for MinOp {
 
 impl IRPrint for MinOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        show_mapped(p, itn, self.map, &self.operands) + &p.attr_dict(itn, &self.attrs, &[])
+        let ctx = ssa.ctx();
+        show_mapped(p, ctx, self.map, &self.operands) + &p.attr_dict(ctx, &self.attrs, &[])
     }
 }

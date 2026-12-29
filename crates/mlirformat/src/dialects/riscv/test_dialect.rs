@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, Context, ControlFlowGraph, Op, RegionId, StaticSingleAssignment, TypeData};
+use mlircontext::{At, Context, ControlFlowGraph, Fork, Op, RegionId, StaticSingleAssignment, TypeData};
 
 use super::*;
 use crate::dialects::func::{FuncDialect, FuncOp};
@@ -53,11 +53,11 @@ fn in_func(ssa: &mut StaticSingleAssignment<'_>, fill: impl Fn(&mut StaticSingle
     let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty()).collect();
     let func = FuncOp {
         sym_name: "f".into(),
-        function_type: ssa.cfg().interners().ty(TypeData::Function { inputs, results: Box::default() }),
+        function_type: ssa.ctx().ty(TypeData::Function { inputs, results: Box::default() }),
         ..FuncOp::default()
     };
     let top = ssa.cfg().top();
-    let op = ssa.create(func.to_op(ssa.cfg().interners()));
+    let op = ssa.create(func.to_op(ssa.ctx()));
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).regions()[0];
     fill(ssa, r);
@@ -534,7 +534,7 @@ fn implicit_operands() {
         implicit_defs: alloc::vec![AnyReg::X(Gpr::x(10)), AnyReg::F(Fpr::f(10))],
         ..Call::default()
     };
-    let c = ssa.create(call.to_op(ssa.cfg().interners()));
+    let c = ssa.create(call.to_op(ssa.ctx()));
     ssa.op_mut(c).insert(At::Before(ops[1]));
     let new = ssa.op(c).results()[0];
     ssa.value_mut(ssa.op(ops[1]).results()[0]).replace_all_uses(new);
@@ -543,7 +543,7 @@ fn implicit_operands() {
     // ret 读调用返回的 a0
     let ret = ssa.op(ops[2]).get::<Jr>().unwrap();
     let ret = Jr { implicit_uses: alloc::vec![ssa.op(c).results()[1]], ..ret };
-    let j = ssa.create(ret.to_op(ssa.cfg().interners()));
+    let j = ssa.create(ret.to_op(ssa.ctx()));
     ssa.op_mut(j).insert(At::Before(ops[2]));
     ssa.op_mut(ops[2]).erase();
     assert_eq!(ssa.op(j).get::<Jr>().as_ref(), Some(&ret));

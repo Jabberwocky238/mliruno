@@ -47,7 +47,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
                     let __s: usize = __g[..#k].iter().map(|&x| x as usize).sum();
                     (__s, __s + __g[#k] as usize)
                 } else {
-                    o.groups(ssa.cfg().interners(), #root::Part::Successors, <#ident as #root::Op>::SLOTS, "")?[#k]
+                    o.groups(ssa.ctx(), #root::Part::Successors, <#ident as #root::Op>::SLOTS, "")?[#k]
                 };
             }
         };
@@ -61,7 +61,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
             #[inline]
             pub fn #fname<'s>(ssa: &'s #root::StaticSingleAssignment<'_>, op: #root::OpId) -> ::core::option::Option<#ret> {
                 let o = ssa.op(op).data();
-                if ssa.cfg().interners().sym_str(o.name()) != #name {
+                if ssa.ctx().sym_str(o.name()) != #name {
                     return ::core::option::Option::None;
                 }
                 #range

@@ -1,6 +1,6 @@
 //! 冒烟测试：建 op、按类型取回、方言前缀索引、custom 形式经结构体读写。
 
-use mlircontext::{At, Context, ControlFlowGraph, Interners, Op, Operation, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{At, Context, ControlFlowGraph, Op, Operation, StaticSingleAssignment, Ty, ValueId};
 use mlirformat::{Cursor, Dialect, Dialects, IRParse, IRPrint, OpTable, ParseError, Printer};
 
 /// `test.add %a, %b : t`
@@ -15,12 +15,12 @@ impl Op for AddOp {
     const NAME: &str = "add";
     const DIALECT: &str = "test";
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        Operation::new(itn.sym("test.add")).with_operand(self.lhs).with_operand(self.rhs).with_result(self.ty)
+    fn to_op(&self, ctx: &Context) -> Operation {
+        Operation::new(ctx.sym("test.add")).with_operand(self.lhs).with_operand(self.rhs).with_result(self.ty)
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        match (itn.sym_str(op.name()), op.operands(), op.result_types()) {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        match (ctx.sym_str(op.name()), op.operands(), op.result_types()) {
             ("test.add", [lhs, rhs], [ty]) => Some(AddOp { lhs: *lhs, rhs: *rhs, ty: *ty }),
             _ => None,
         }
@@ -45,7 +45,7 @@ impl mlirformat::MemAccess for AddOp {}
 
 impl IRPrint for AddOp {
     fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        format!(" {}, {} : {}", p.value(self.lhs), p.value(self.rhs), Printer::type_text(ssa.cfg().interners(), self.ty))
+        format!(" {}, {} : {}", p.value(self.lhs), p.value(self.rhs), Printer::type_text(ssa.ctx(), self.ty))
     }
 }
 
@@ -59,12 +59,12 @@ impl Op for ArgOp {
     const NAME: &str = "arg";
     const DIALECT: &str = "test";
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        Operation::new(itn.sym("test.arg")).with_result(self.ty)
+    fn to_op(&self, ctx: &Context) -> Operation {
+        Operation::new(ctx.sym("test.arg")).with_result(self.ty)
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        match (itn.sym_str(op.name()), op.operands(), op.result_types()) {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        match (ctx.sym_str(op.name()), op.operands(), op.result_types()) {
             ("test.arg", [], [ty]) => Some(ArgOp { ty: *ty }),
             _ => None,
         }
@@ -83,7 +83,7 @@ impl mlirformat::MemAccess for ArgOp {}
 
 impl IRPrint for ArgOp {
     fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &Printer<'_>) -> String {
-        format!(" : {}", Printer::type_text(ssa.cfg().interners(), self.ty))
+        format!(" : {}", Printer::type_text(ssa.ctx(), self.ty))
     }
 }
 
@@ -117,12 +117,12 @@ fn dialects() -> Dialects {
 fn create_and_get() {
     let mut cfg = ControlFlowGraph::new(&Context::new());
     let mut ir = StaticSingleAssignment::new(&mut cfg);
-    let itn = ir.cfg().interners().clone();
+    let ctx = ir.ctx().clone();
     let top = ir.cfg().top();
-    let c = ir.create(ArgOp { ty: Ty::I32 }.to_op(&itn));
+    let c = ir.create(ArgOp { ty: Ty::I32 }.to_op(&ctx));
     ir.op_mut(c).insert(At::End(top));
     let v = ir.op(c).results()[0];
-    let add = ir.create(AddOp { lhs: v, rhs: v, ty: Ty::I32 }.to_op(&itn));
+    let add = ir.create(AddOp { lhs: v, rhs: v, ty: Ty::I32 }.to_op(&ctx));
     ir.op_mut(add).insert(At::End(top));
 
     assert!(ir.op(add).is::<AddOp>());

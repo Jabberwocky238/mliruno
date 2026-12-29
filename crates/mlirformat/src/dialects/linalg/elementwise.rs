@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Interners};
+use mlircontext::{Attr, Context};
 
 /// `linalg.elementwise kind=#linalg.elementwise_kind<exp> [indexing_maps = [..]] {attrs} ins(..) outs(..) [-> t]`
 ///
@@ -29,8 +29,8 @@ const BINARY: [&str; 10] = ["add", "sub", "mul", "div", "div_unsigned", "max_sig
 
 impl Elementwise {
     /// `#linalg.elementwise_kind<exp>` 里的名字
-    fn kind_name(itn: &Interners, kind: Attr) -> Option<&str> {
-        Body::of(itn, kind, "linalg.elementwise_kind")?.strip_prefix('<')?.strip_suffix('>')
+    fn kind_name(ctx: &Context, kind: Attr) -> Option<&str> {
+        Body::of(ctx, kind, "linalg.elementwise_kind")?.strip_prefix('<')?.strip_suffix('>')
     }
 
     /// kind 的元数（不认识为 `None`）
@@ -59,7 +59,7 @@ impl<'a> IRParse<'a> for Elementwise {
         }
         p.expect("=")?;
         let kind = p.attr()?;
-        let Some(name) = Self::kind_name(p.interners(), kind).map(String::from) else { return p.err("expected ElementwiseKind attribute") };
+        let Some(name) = Self::kind_name(p.ctx(), kind).map(String::from) else { return p.err("expected ElementwiseKind attribute") };
         let Some(arity) = Self::arity(&name) else { return p.err(format!("unknown elementwise kind `{name}`")) };
         let n = parse_named(p, ssa)?;
         let types = n.operand_types();
@@ -67,8 +67,8 @@ impl<'a> IRParse<'a> for Elementwise {
             p.ws();
             return p.err(format!("Elementwise regionBuilder expects {} args, got {}", arity + 1, types.len()));
         }
-        let rank = n.outputs_ty.last().and_then(|&t| Shaped::dims_of(t, ssa.cfg().interners())).map_or(0, |d| d.len() as u32);
-        let maps = n.maps.unwrap_or_else(|| maps_attr(ssa.cfg().interners(), &Self::default_maps(arity + 1, rank)));
+        let rank = n.outputs_ty.last().and_then(|&t| Shaped::dims_of(t, ssa.ctx())).map_or(0, |d| d.len() as u32);
+        let maps = n.maps.unwrap_or_else(|| maps_attr(ssa.ctx(), &Self::default_maps(arity + 1, rank)));
         let mut b = RegionBuilder::new(p, ssa, &types);
         let v = match arity {
             1 => {
@@ -91,11 +91,11 @@ impl<'a> IRParse<'a> for Elementwise {
 
 impl IRPrint for Elementwise {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let n = self.inputs.len() + self.outputs.len();
-        let rank = self.outputs.last().and_then(|&v| Shaped::dims_of(ssa.value(v).ty(), itn)).map_or(0, |d| d.len() as u32);
-        let maps = self.indexing_maps.filter(|&m| !is_default_maps(itn, m, &Self::default_maps(n, rank)));
-        format!(" kind={}{}", Printer::attr_text(itn, self.kind), print_named(p, ssa, maps, &[], &self.attrs, &self.inputs, &self.outputs, &self.result_tensors))
+        let rank = self.outputs.last().and_then(|&v| Shaped::dims_of(ssa.value(v).ty(), ctx)).map_or(0, |d| d.len() as u32);
+        let maps = self.indexing_maps.filter(|&m| !is_default_maps(ctx, m, &Self::default_maps(n, rank)));
+        format!(" kind={}{}", Printer::attr_text(ctx, self.kind), print_named(p, ssa, maps, &[], &self.attrs, &self.inputs, &self.outputs, &self.result_tensors))
     }
 }
 
@@ -105,7 +105,7 @@ impl NamedStructured for Elementwise {
         NamedParts {
             inputs: &self.inputs,
             outputs: &self.outputs,
-            maps: self.indexing_maps.and_then(|a| NamedParts::maps_of(ssa.cfg().interners(), a)),
+            maps: self.indexing_maps.and_then(|a| NamedParts::maps_of(ssa.ctx(), a)),
             region: self.region,
             result_tensors: &self.result_tensors,
         }

@@ -40,10 +40,10 @@ impl<'a> IRParse<'a> for FuncOp {
         let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
         Ok(FuncOp {
             sym_name,
-            function_type: ssa.cfg().interners().ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
+            function_type: ssa.ctx().ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
             sym_visibility,
-            arg_attrs: Args::per_value(ssa.cfg().interners(), args.attrs),
-            res_attrs: Args::per_value(ssa.cfg().interners(), out_attrs),
+            arg_attrs: Args::per_value(ssa.ctx(), args.attrs),
+            res_attrs: Args::per_value(ssa.ctx(), out_attrs),
             body,
             attrs,
         })
@@ -52,7 +52,7 @@ impl<'a> IRParse<'a> for FuncOp {
 
 impl IRPrint for FuncOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let (inputs, results) = match ssa.cfg().interners().ty_data(self.function_type) {
+        let (inputs, results) = match ssa.ctx().ty_data(self.function_type) {
             TypeData::Function { inputs, results } => (&inputs[..], &results[..]),
             _ => (&[][..], &[][..]),
         };
@@ -64,8 +64,8 @@ impl IRPrint for FuncOp {
         out.push_str(&Printer::symbol_text(&self.sym_name));
         let entry = ssa.region(self.body).blocks().first().copied();
         out.push_str(&Args::print(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&Args::print_results(ssa.cfg().interners(), results, &self.res_attrs));
-        out.push_str(&p.attributes(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&Args::print_results(ssa.ctx(), results, &self.res_attrs));
+        out.push_str(&p.attributes(ssa.ctx(), &self.attrs, &[]));
         if entry.is_some() {
             out.push(' ');
             out.push_str(&p.region(ctx, ssa, self.body, false));

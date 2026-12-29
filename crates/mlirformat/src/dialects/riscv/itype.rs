@@ -99,7 +99,7 @@ impl Form {
             }
         };
         p.end_line()?;
-        let ty = rs1.ty(ssa.cfg().interners());
+        let ty = rs1.ty(ssa.ctx());
         let v = p.read_reg(ssa, rs1.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok(Fields { rs1: v, rd, imm, pair })
@@ -128,7 +128,7 @@ impl Form {
         }
         p.advance(4);
         let (rd, rs1, imm) = (rd_of(w), rs1_of(w), Lo12::Imm(imm_i(w)));
-        let ty = rs1.ty(ssa.cfg().interners());
+        let ty = rs1.ty(ssa.ctx());
         let v = p.read_reg(ssa, rs1.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok(Fields { rs1: v, rd, imm, pair: None })

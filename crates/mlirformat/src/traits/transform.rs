@@ -2,14 +2,14 @@
 
 use alloc::string::String;
 
-use mlircontext::{Interners, Ty, TypeData};
+use mlircontext::{Context, Ty, TypeData};
 
 use super::type_constraint::TypeConstraint;
 
 /// 类型的名字（`transform.any_op` 等），不是方言类型时为空
-fn name(itn: &Interners, ty: Ty) -> &str {
-    match itn.ty_data(ty) {
-        TypeData::Extended { name, .. } => itn.sym_str(*name),
+fn name(ctx: &Context, ty: Ty) -> &str {
+    match ctx.ty_data(ty) {
+        TypeData::Extended { name, .. } => ctx.sym_str(*name),
         _ => "",
     }
 }
@@ -18,8 +18,8 @@ fn name(itn: &Interners, ty: Ty) -> &str {
 pub struct TransformHandleTypeInterface;
 
 impl TypeConstraint for TransformHandleTypeInterface {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(name(itn, ty), "transform.any_op" | "transform.op" | "transform.normalized_op")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(name(ctx, ty), "transform.any_op" | "transform.op" | "transform.normalized_op")
     }
 
     fn summary() -> String {
@@ -31,8 +31,8 @@ impl TypeConstraint for TransformHandleTypeInterface {
 pub struct TransformParamTypeInterface;
 
 impl TypeConstraint for TransformParamTypeInterface {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(name(itn, ty), "transform.any_param" | "transform.param" | "transform.affine_map" | "transform.type")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(name(ctx, ty), "transform.any_param" | "transform.param" | "transform.affine_map" | "transform.type")
     }
 
     fn summary() -> String {
@@ -44,8 +44,8 @@ impl TypeConstraint for TransformParamTypeInterface {
 pub struct TransformValueHandleTypeInterface;
 
 impl TypeConstraint for TransformValueHandleTypeInterface {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        name(itn, ty) == "transform.any_value"
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        name(ctx, ty) == "transform.any_value"
     }
 
     fn summary() -> String {

@@ -41,7 +41,7 @@ impl<'a> IRParse<'a> for IndexSwitch {
             p.close_region(ssa, r, "scf.yield");
             op.case_regions.push(r);
         }
-        op.cases = ssa.cfg().interners().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() });
+        op.cases = ssa.ctx().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() });
         p.expect_lit("default")?;
         op.default_region = p.region(ctx, ssa)?;
         p.close_region(ssa, op.default_region, "scf.yield");
@@ -53,12 +53,12 @@ impl<'a> IRParse<'a> for IndexSwitch {
 impl IRPrint for IndexSwitch {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}", p.value(self.arg));
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &[]));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.cfg().interners(), self.results.iter().copied())));
+            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.ctx(), self.results.iter().copied())));
         }
         out.push(' ');
-        let values = Const::ints_of(ssa.cfg().interners(), self.cases).unwrap_or_default();
+        let values = Const::ints_of(ssa.ctx(), self.cases).unwrap_or_default();
         for (v, r) in values.iter().zip(&self.case_regions) {
             out.push_str(&p.newline(0));
             out.push_str(&format!("case {v} "));

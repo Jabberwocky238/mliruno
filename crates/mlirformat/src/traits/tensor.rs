@@ -3,7 +3,7 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Interners, ShapedKind, Ty};
+use mlircontext::{Context, ShapedKind, Ty};
 
 use super::type_constraint::{AnyType, TypeConstraint};
 use super::shaped::container;
@@ -13,8 +13,8 @@ use crate::Body;
 pub struct TensorOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for TensorOf<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Tensor, |_| true)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Tensor, |_| true)
     }
 
     fn summary() -> String {
@@ -26,8 +26,8 @@ impl<T: TypeConstraint> TypeConstraint for TensorOf<T> {
 pub struct RankedTensorOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for RankedTensorOf<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Tensor, |s| s.shape.is_some())
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Tensor, |s| s.shape.is_some())
     }
 
     fn summary() -> String {
@@ -42,8 +42,8 @@ pub type AnyTensor = TensorOf<AnyType>;
 pub struct TensorRankOf<T, const R: usize>(PhantomData<T>);
 
 impl<T: TypeConstraint, const R: usize> TypeConstraint for TensorRankOf<T, R> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Tensor, |s| s.rank() == Some(R))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Tensor, |s| s.rank() == Some(R))
     }
 
     fn summary() -> String {
@@ -57,8 +57,8 @@ pub type AnyRankedTensor = RankedTensorOf<AnyType>;
 pub struct AnyUnrankedTensor;
 
 impl TypeConstraint for AnyUnrankedTensor {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<AnyType>(itn, ty, ShapedKind::Tensor, |s| s.shape.is_none())
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<AnyType>(ctx, ty, ShapedKind::Tensor, |s| s.shape.is_none())
     }
 
     fn summary() -> String {
@@ -70,8 +70,8 @@ impl TypeConstraint for AnyUnrankedTensor {
 pub struct AnyNon0RankedTensor;
 
 impl TypeConstraint for AnyNon0RankedTensor {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<AnyType>(itn, ty, ShapedKind::Tensor, |s| s.rank().is_some_and(|r| r >= 1))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<AnyType>(ctx, ty, ShapedKind::Tensor, |s| s.rank().is_some_and(|r| r >= 1))
     }
 
     fn summary() -> String {
@@ -83,8 +83,8 @@ impl TypeConstraint for AnyNon0RankedTensor {
 pub struct AnyNon0RankedOrUnrankedTensor;
 
 impl TypeConstraint for AnyNon0RankedOrUnrankedTensor {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        AnyUnrankedTensor::holds(itn, ty) || AnyNon0RankedTensor::holds(itn, ty)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        AnyUnrankedTensor::holds(ctx, ty) || AnyNon0RankedTensor::holds(ctx, ty)
     }
 
     fn summary() -> String {
@@ -96,8 +96,8 @@ impl TypeConstraint for AnyNon0RankedOrUnrankedTensor {
 pub struct StaticShapeTensorOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for StaticShapeTensorOf<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Tensor, |s| s.is_static())
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Tensor, |s| s.is_static())
     }
 
     fn summary() -> String {
@@ -112,8 +112,8 @@ pub type AnyStaticShapeTensor = StaticShapeTensorOf<AnyType>;
 pub struct AnySparseTensor;
 
 impl TypeConstraint for AnySparseTensor {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<AnyType>(itn, ty, ShapedKind::Tensor, |s| s.shape.is_some() && s.extras.first().is_some_and(|&a| Body::name(itn, a) == Some("sparse_tensor.encoding")))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<AnyType>(ctx, ty, ShapedKind::Tensor, |s| s.shape.is_some() && s.extras.first().is_some_and(|&a| Body::name(ctx, a) == Some("sparse_tensor.encoding")))
     }
 
     fn summary() -> String {

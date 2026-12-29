@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, AttrData, Interners};
+use mlircontext::{Attr, AttrData, Context};
 
 use crate::dialects::transform::syntax;
 
@@ -21,7 +21,7 @@ pub struct ApplyRegisteredPassOp {
 impl<'a> IRParse<'a> for ApplyRegisteredPassOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.apply_registered_pass", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.apply_registered_pass", false);
         let name = p.attr()?;
         f.attr("pass_name", name);
         let mut dynamic = Vec::new();
@@ -35,14 +35,13 @@ impl<'a> IRParse<'a> for ApplyRegisteredPassOp {
                 p.ws();
                 let key = if p.peek() == Some(b'"') { p.string()? } else { String::from(p.ident()?) };
                 // 同通用格式的字典：能写成裸标识符的名字不带引号
-                let key = p.interners().sym(&if is_bare(&key) { key } else { Printer::quoted(&key) });
+                let key = p.ctx().sym(&if is_bare(&key) { key } else { Printer::quoted(&key) });
                 p.expect("=")?;
                 let v = option_value(p, ssa, &mut dynamic)?;
                 Ok((key, v))
             })?;
-            let itn = p.interners();
-            entries.sort_by_key(|a| itn.sym_str(a.0).trim_matches('"'));
-            f.attr("options", itn.attr(AttrData::Dict(entries.into())));
+            entries.sort_by_key(|a| ctx.sym_str(a.0).trim_matches('"'));
+            f.attr("options", ctx.attr(AttrData::Dict(entries.into())));
         }
         if !p.eat_kw("to") {
             return p.err("expected `to`");
@@ -59,17 +58,16 @@ impl<'a> IRParse<'a> for ApplyRegisteredPassOp {
 impl IRPrint for ApplyRegisteredPassOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
-        let mut out = format!(" {}", Printer::attr_text(itn, self.pass_name));
-        if let Some(AttrData::Dict(d)) = self.options.map(|a| itn.attr_data(a))
+        let s = self.to_op(ctx);
+        let mut out = format!(" {}", Printer::attr_text(ctx, self.pass_name));
+        if let Some(AttrData::Dict(d)) = self.options.map(|a| ctx.attr_data(a))
             && !d.is_empty()
         {
-            let parts: Vec<String> = d.iter().map(|&(n, a)| format!("{} = {}", key_text(itn.sym_str(n)), show_option(p, itn, a, &self.dynamic_options))).collect();
+            let parts: Vec<String> = d.iter().map(|&(n, a)| format!("{} = {}", key_text(ctx.sym_str(n)), show_option(p, ctx, a, &self.dynamic_options))).collect();
             out.push_str(&format!(" with options = {{{}}}", parts.join(", ")));
         }
         out.push_str(&format!(" to {}", p.value(self.target)));
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["pass_name", "options"], &[], false));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["pass_name", "options"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }
@@ -79,32 +77,32 @@ impl IRPrint for ApplyRegisteredPassOp {
 fn option_value(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, dynamic: &mut Vec<ValueId>) -> Result<Attr, ParseError> {
     if p.eat("[") {
         let items = p.list("]", |p| option_value(p, ssa, dynamic))?;
-        return Ok(p.interners().attr(AttrData::Array(items.into())));
+        return Ok(p.ctx().attr(AttrData::Array(items.into())));
     }
     if p.at(b'%') {
         dynamic.push(p.value(ssa)?);
-        return Ok(Body::attr(p.interners(), "transform.param_operand", &format!("<index = {} : i64>", dynamic.len() - 1)));
+        return Ok(Body::attr(p.ctx(), "transform.param_operand", &format!("<index = {} : i64>", dynamic.len() - 1)));
     }
     p.attr()
 }
 
 /// `#transform.param_operand<index = N : i64>` 的 N
-fn param_index(itn: &Interners, a: Attr) -> Option<usize> {
-    let body = Body::of(itn, a, "transform.param_operand")?;
+fn param_index(ctx: &Context, a: Attr) -> Option<usize> {
+    let body = Body::of(ctx, a, "transform.param_operand")?;
     body.trim_start_matches("<index = ").split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
-fn show_option(p: &Printer<'_>, itn: &Interners, a: Attr, dynamic: &[ValueId]) -> String {
-    if let Some(k) = param_index(itn, a)
+fn show_option(p: &Printer<'_>, ctx: &Context, a: Attr, dynamic: &[ValueId]) -> String {
+    if let Some(k) = param_index(ctx, a)
         && let Some(v) = dynamic.get(k)
     {
         return p.value(*v);
     }
-    if let Some(items) = Body::array(itn, a) {
-        let parts: Vec<String> = items.iter().map(|&i| show_option(p, itn, i, dynamic)).collect();
+    if let Some(items) = Body::array(ctx, a) {
+        let parts: Vec<String> = items.iter().map(|&i| show_option(p, ctx, i, dynamic)).collect();
         return format!("[{}]", parts.join(", "));
     }
-    Printer::attr_text(itn, a)
+    Printer::attr_text(ctx, a)
 }
 
 fn is_bare(k: &str) -> bool {

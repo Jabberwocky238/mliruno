@@ -22,7 +22,7 @@ pub struct ContinuousTileSizesOp {
 impl<'a> IRParse<'a> for ContinuousTileSizesOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.continuous_tile_sizes", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.continuous_tile_sizes", false);
         let v = p.value(ssa)?;
         f.operand(v);
         f.read_dict(p)?;
@@ -40,10 +40,9 @@ impl IRPrint for ContinuousTileSizesOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
-        let d = syntax::dict::<Self>(p, itn, &s, &[], &[], false);
-        format!(" {}{d} : ({}) -> {}", p.value(self.target), Printer::type_text(itn, ssa.value(self.target).ty()), Printer::type_text(itn, s.result_types()[0]))
+        let s = self.to_op(ctx);
+        let d = syntax::dict::<Self>(p, ctx, &s, &[], &[], false);
+        format!(" {}{d} : ({}) -> {}", p.value(self.target), Printer::type_text(ctx, ssa.value(self.target).ty()), Printer::type_text(ctx, s.result_types()[0]))
     }
 }
 

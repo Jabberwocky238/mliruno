@@ -23,7 +23,7 @@ impl<'a> IRParse<'a> for GenericAtomicRMWOp {
         op.indices = p.list("]", |p| p.value(ssa))?;
         p.expect(":")?;
         let memref_ty = p.ty()?;
-        op.result = crate::Shaped::elem_of(memref_ty, ssa.cfg().interners());
+        op.result = crate::Shaped::elem_of(memref_ty, ssa.ctx());
         p.typed(ssa, op.memref, memref_ty);
         for v in &op.indices {
             p.typed(ssa, *v, Ty::INDEX);
@@ -36,9 +36,9 @@ impl<'a> IRParse<'a> for GenericAtomicRMWOp {
 
 impl IRPrint for GenericAtomicRMWOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let mut out = format!(" {}[{}] : {} ", p.value(self.memref), p.values(&self.indices), Printer::type_text(ssa.cfg().interners(), ssa.value(self.memref).ty()));
+        let mut out = format!(" {}[{}] : {} ", p.value(self.memref), p.values(&self.indices), Printer::type_text(ssa.ctx(), ssa.value(self.memref).ty()));
         out.push_str(&p.region(ctx, ssa, self.atomic_body, true));
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &[]));
         out
     }
 }

@@ -5,7 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Interners, Op, Operation, StaticSingleAssignment, Traits, ValueId};
+use mlircontext::{BlockId, Context, Op, Operation, StaticSingleAssignment, Traits, ValueId};
 
 use super::branch::{Fields, Form, Kind};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError};
@@ -47,12 +47,12 @@ impl Op for Tbz {
 
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR, Traits::NO_MEMORY_EFFECT];
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        FORM.state(&self.fields(), itn)
+    fn to_op(&self, ctx: &Context) -> Operation {
+        FORM.state(&self.fields(), ctx)
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        FORM.from_op(op, itn).map(Self::from)
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        FORM.from_op(op, ctx).map(Self::from)
     }
 }
 

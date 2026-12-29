@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, AttrData, Interners};
+use mlircontext::{Attr, AttrData, Context};
 
 use crate::{Const, Shaped};
 
@@ -19,8 +19,8 @@ pub struct GridOp {
 
 impl GridOp {
     /// 网格各维的大小（动态为 `Shaped::DYNAMIC`）
-    pub fn dims(&self, itn: &Interners) -> Vec<i64> {
-        Const::ints_of(itn, self.shape).unwrap_or_default()
+    pub fn dims(&self, ctx: &Context) -> Vec<i64> {
+        Const::ints_of(ctx, self.shape).unwrap_or_default()
     }
 }
 
@@ -51,31 +51,31 @@ impl<'a> IRParse<'a> for GridOp {
         }
         p.expect(")")?;
         let attrs = p.opt_dict()?;
-        let shape = p.interners().attr(AttrData::DenseArray { elem: Ty::I64, values: dims.into() });
+        let shape = p.ctx().attr(AttrData::DenseArray { elem: Ty::I64, values: dims.into() });
         Ok(GridOp { sym_name, shape, attrs })
     }
 }
 
 impl IRPrint for GridOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let dims: Vec<String> = self.dims(ssa.cfg().interners()).iter().map(|&d| if d == Shaped::DYNAMIC { String::from("?") } else { alloc::format!("{d}") }).collect();
-        alloc::format!(" {}(shape = {}){}", crate::Printer::symbol_text(&self.sym_name), dims.join("x"), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]))
+        let dims: Vec<String> = self.dims(ssa.ctx()).iter().map(|&d| if d == Shaped::DYNAMIC { String::from("?") } else { alloc::format!("{d}") }).collect();
+        alloc::format!(" {}(shape = {}){}", crate::Printer::symbol_text(&self.sym_name), dims.join("x"), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }
 
 impl crate::Symbol for GridOp {
     #[inline]
-    fn name<'s>(&'s self, _: &'s mlircontext::Interners) -> &'s str {
+    fn name<'s>(&'s self, _: &'s mlircontext::Context) -> &'s str {
         &self.sym_name
     }
 
     #[inline]
-    fn visibility(&self, _: &mlircontext::Interners) -> crate::SymbolVisibility {
+    fn visibility(&self, _: &mlircontext::Context) -> crate::SymbolVisibility {
         crate::SymbolVisibility::Public
     }
 
     #[inline]
-    fn linkage(&self, _: &mlircontext::Interners) -> crate::Linkage {
+    fn linkage(&self, _: &mlircontext::Context) -> crate::Linkage {
         crate::Linkage::External
     }
 }

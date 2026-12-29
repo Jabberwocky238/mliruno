@@ -36,10 +36,9 @@ pub struct NamedSequence;
 
 impl ContextConstraint<(Ty, &RegionId)> for NamedSequence {
     fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (function_type, body): (Ty, &RegionId)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
         if let Some(p) = ssa.op(op).parent_op()
             && ssa.op(p).name() == "builtin.module"
-            && ssa.op(p).data().prop_or_attr(itn, "transform.with_named_sequence").is_none()
+            && ssa.op(p).data().prop_or_attr(ctx, "transform.with_named_sequence").is_none()
         {
             return Err(String::from("expects the parent symbol table to have the 'transform.with_named_sequence' attribute"));
         }
@@ -59,7 +58,7 @@ impl ContextConstraint<(Ty, &RegionId)> for NamedSequence {
         if ssa.op(term).name() != "transform.yield" {
             return Err(String::from("expected 'transform.yield' as terminator"));
         }
-        let TypeData::Function { results, .. } = itn.ty_data(function_type) else { return Ok(()) };
+        let TypeData::Function { results, .. } = ctx.ty_data(function_type) else { return Ok(()) };
         let operands = ssa.op(term).operands();
         if operands.len() != results.len() {
             return Err(String::from("expected terminator to have as many operands as the parent op has results"));
@@ -67,7 +66,7 @@ impl ContextConstraint<(Ty, &RegionId)> for NamedSequence {
         for (i, (&v, &r)) in operands.iter().zip(results.iter()).enumerate() {
             let t = ssa.value(v).ty();
             if t != r {
-                return Err(format!("the type of the terminator operand #{i} must match the type of the corresponding parent op result ({t} vs {r})", t = Printer::type_text(itn, t), r = Printer::type_text(itn, r)));
+                return Err(format!("the type of the terminator operand #{i} must match the type of the corresponding parent op result ({t} vs {r})", t = Printer::type_text(ctx, t), r = Printer::type_text(ctx, r)));
             }
         }
         Ok(())

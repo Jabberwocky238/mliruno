@@ -63,9 +63,8 @@ impl IRPrint for ExpressionOp {
         let mut out = String::from(" ");
         out.push_str(&p.values(&self.defs));
         // 同上游 print：不写 noinline
-        let itn = ssa.cfg().interners();
-        let inputs = Printer::types_text(itn, self.defs.iter().map(|&v| ssa.value(v).ty()));
-        out.push_str(&format!(" : ({inputs}) -> {} ", Printer::type_text(itn, self.result)));
+        let inputs = Printer::types_text(ctx, self.defs.iter().map(|&v| ssa.value(v).ty()));
+        out.push_str(&format!(" : ({inputs}) -> {} ", Printer::type_text(ctx, self.result)));
         out.push_str(&p.region(ctx, ssa, self.region, !self.unique_defs()));
         out
     }

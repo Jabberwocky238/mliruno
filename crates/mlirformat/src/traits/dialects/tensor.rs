@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Interners, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, Context, ShapedKind, Ty, TypeData};
 
 use crate::{Const, Constraint, Printer};
 use crate::shaped::Shaped;
@@ -15,48 +15,48 @@ pub(crate) struct TensorTy;
 
 impl TensorTy {
     /// 有秩 tensor 的各维（动态为 `Shaped::DYNAMIC`）
-    pub(crate) fn dims(itn: &Interners, ty: Ty) -> Option<Vec<i64>> {
-        Shaped::tensor(ty, itn)?;
-        Shaped::dims_of(ty, itn)
+    pub(crate) fn dims(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
+        Shaped::tensor(ty, ctx)?;
+        Shaped::dims_of(ty, ctx)
     }
 
-    pub(crate) fn statics(itn: &Interners, a: Attr) -> Vec<i64> {
-        Const::ints_of(itn, a).unwrap_or_default()
+    pub(crate) fn statics(ctx: &Context, a: Attr) -> Vec<i64> {
+        Const::ints_of(ctx, a).unwrap_or_default()
     }
 
     /// 建有秩 tensor 类型：各维、元素、其它附加（编码）
-    pub(crate) fn tensor(itn: &Interners, shape: &[i64], elem: Ty, extras: &[Attr]) -> Ty {
+    pub(crate) fn tensor(ctx: &Context, shape: &[i64], elem: Ty, extras: &[Attr]) -> Ty {
         let shape = shape.iter().map(|&n| Shaped::dim(n)).collect();
-        itn.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(shape), elem, extras: extras.into() })
+        ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(shape), elem, extras: extras.into() })
     }
 
-    pub(crate) fn encoding(itn: &Interners, ty: Ty) -> &[Attr] {
-        Shaped::of(ty, itn).map(|s| s.extras).unwrap_or_default()
+    pub(crate) fn encoding(ctx: &Context, ty: Ty) -> &[Attr] {
+        Shaped::of(ty, ctx).map(|s| s.extras).unwrap_or_default()
     }
 
     /// 切片的公共部分：`whole` 按静态大小推出切片类型、与 `part` 比较，再查越界
-    pub(crate) fn slice(itn: &Interners, whole: Ty, part: Ty, so: Attr, ss: Attr, st: Attr) -> Result<(), String> {
-        let Some(wd) = TensorTy::dims(itn, whole) else { return Ok(()) };
-        let sizes = TensorTy::statics(itn, ss);
-        let expected = TensorTy::tensor(itn, &sizes, Shaped::elem_of(whole, itn), TensorTy::encoding(itn, whole));
-        TensorTy::slice_type(itn, expected, part)?;
-        in_bounds_slice(&wd, &TensorTy::statics(itn, so), &sizes, &TensorTy::statics(itn, st))
+    pub(crate) fn slice(ctx: &Context, whole: Ty, part: Ty, so: Attr, ss: Attr, st: Attr) -> Result<(), String> {
+        let Some(wd) = TensorTy::dims(ctx, whole) else { return Ok(()) };
+        let sizes = TensorTy::statics(ctx, ss);
+        let expected = TensorTy::tensor(ctx, &sizes, Shaped::elem_of(whole, ctx), TensorTy::encoding(ctx, whole));
+        TensorTy::slice_type(ctx, expected, part)?;
+        in_bounds_slice(&wd, &TensorTy::statics(ctx, so), &sizes, &TensorTy::statics(ctx, st))
     }
 
     /// 上游 `produceSliceErrorMsg`：`candidate` 是 `expected` 本身或其降秩
-    pub(crate) fn slice_type(itn: &Interners, expected: Ty, candidate: Ty) -> Result<(), String> {
+    pub(crate) fn slice_type(ctx: &Context, expected: Ty, candidate: Ty) -> Result<(), String> {
         if expected == candidate {
             return Ok(());
         }
-        let (Some(ed), Some(cd)) = (TensorTy::dims(itn, expected), TensorTy::dims(itn, candidate)) else { return Ok(()) };
+        let (Some(ed), Some(cd)) = (TensorTy::dims(ctx, expected), TensorTy::dims(ctx, candidate)) else { return Ok(()) };
         if cd.len() > ed.len() {
             return Err(String::from("expected rank to be smaller or equal to the other rank. "));
         }
         if rank_reduction_mask(&ed, &cd).is_none() {
-            return Err(format!("expected type to be '{expected}' or a rank-reduced version. (size mismatch) ", expected = Printer::type_text(itn, expected)));
+            return Err(format!("expected type to be '{expected}' or a rank-reduced version. (size mismatch) ", expected = Printer::type_text(ctx, expected)));
         }
-        if Shaped::elem_of(expected, itn) != Shaped::elem_of(candidate, itn) {
-            return Err(format!("expected element type to be '{}'", Printer::type_text(itn, Shaped::elem_of(expected, itn))));
+        if Shaped::elem_of(expected, ctx) != Shaped::elem_of(candidate, ctx) {
+            return Err(format!("expected element type to be '{}'", Printer::type_text(ctx, Shaped::elem_of(expected, ctx))));
         }
         Ok(())
     }
@@ -66,8 +66,8 @@ impl TensorTy {
 pub struct ExtractIndices;
 
 impl Constraint<(Ty, &[Ty])> for ExtractIndices {
-    fn check(itn: &Interners, (t, indices): (Ty, &[Ty])) -> Result<(), String> {
-        match TensorTy::dims(itn, t) {
+    fn check(ctx: &Context, (t, indices): (Ty, &[Ty])) -> Result<(), String> {
+        match TensorTy::dims(ctx, t) {
             Some(d) if d.len() != indices.len() => Err(String::from("incorrect number of indices for extract_element")),
             _ => Ok(()),
         }
@@ -78,8 +78,8 @@ impl Constraint<(Ty, &[Ty])> for ExtractIndices {
 pub struct InsertIndices;
 
 impl Constraint<(Ty, &[Ty])> for InsertIndices {
-    fn check(itn: &Interners, (t, indices): (Ty, &[Ty])) -> Result<(), String> {
-        match TensorTy::dims(itn, t) {
+    fn check(ctx: &Context, (t, indices): (Ty, &[Ty])) -> Result<(), String> {
+        match TensorTy::dims(ctx, t) {
             Some(d) if d.len() != indices.len() => Err(String::from("incorrect number of indices")),
             _ => Ok(()),
         }
@@ -90,16 +90,16 @@ impl Constraint<(Ty, &[Ty])> for InsertIndices {
 pub struct TensorCastCompatible;
 
 impl Constraint<(Ty, Ty)> for TensorCastCompatible {
-    fn check(itn: &Interners, (source, dest): (Ty, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (source, dest): (Ty, Ty)) -> Result<(), String> {
         let src = source;
-        let compatible = match (TensorTy::dims(itn, src), TensorTy::dims(itn, dest)) {
+        let compatible = match (TensorTy::dims(ctx, src), TensorTy::dims(ctx, dest)) {
             (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p == q || *p == Shaped::DYNAMIC || *q == Shaped::DYNAMIC),
             _ => true,
         };
-        if Shaped::elem_of(src, itn) == Shaped::elem_of(dest, itn) && compatible {
+        if Shaped::elem_of(src, ctx) == Shaped::elem_of(dest, ctx) && compatible {
             return Ok(());
         }
-        Err(format!("operand type '{src}' and result type '{dest}' are cast incompatible", src = Printer::type_text(itn, src), dest = Printer::type_text(itn, dest)))
+        Err(format!("operand type '{src}' and result type '{dest}' are cast incompatible", src = Printer::type_text(ctx, src), dest = Printer::type_text(ctx, dest)))
     }
 }
 
@@ -107,17 +107,17 @@ impl Constraint<(Ty, Ty)> for TensorCastCompatible {
 pub struct TensorBitcastCompatible;
 
 impl Constraint<(Ty, Ty)> for TensorBitcastCompatible {
-    fn check(itn: &Interners, (source, dest): (Ty, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (source, dest): (Ty, Ty)) -> Result<(), String> {
         let src = source;
-        let same_width = Shaped::bit_width_of(src, itn).is_some() && Shaped::bit_width_of(src, itn) == Shaped::bit_width_of(dest, itn);
-        let compatible = match (TensorTy::dims(itn, src), TensorTy::dims(itn, dest)) {
+        let same_width = Shaped::bit_width_of(src, ctx).is_some() && Shaped::bit_width_of(src, ctx) == Shaped::bit_width_of(dest, ctx);
+        let compatible = match (TensorTy::dims(ctx, src), TensorTy::dims(ctx, dest)) {
             (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p == q || *p == Shaped::DYNAMIC || *q == Shaped::DYNAMIC),
             _ => true,
         };
         if same_width && compatible {
             return Ok(());
         }
-        Err(format!("operand type '{src}' and result type '{dest}' are cast incompatible", src = Printer::type_text(itn, src), dest = Printer::type_text(itn, dest)))
+        Err(format!("operand type '{src}' and result type '{dest}' are cast incompatible", src = Printer::type_text(ctx, src), dest = Printer::type_text(ctx, dest)))
     }
 }
 
@@ -125,9 +125,9 @@ impl Constraint<(Ty, Ty)> for TensorBitcastCompatible {
 pub struct FromElementsTypes;
 
 impl Constraint<(&[Ty], Ty)> for FromElementsTypes {
-    fn check(itn: &Interners, (elements, result): (&[Ty], Ty)) -> Result<(), String> {
-        let Some(n) = TensorTy::dims(itn, result).filter(|d| d.iter().all(|x| *x >= 0)).map(|d| d.iter().product::<i64>()) else { return Ok(()) };
-        let elem = Shaped::elem_of(result, itn);
+    fn check(ctx: &Context, (elements, result): (&[Ty], Ty)) -> Result<(), String> {
+        let Some(n) = TensorTy::dims(ctx, result).filter(|d| d.iter().all(|x| *x >= 0)).map(|d| d.iter().product::<i64>()) else { return Ok(()) };
+        let elem = Shaped::elem_of(result, ctx);
         if usize::try_from(n).ok() == Some(elements.len()) && elements.iter().all(|v| *v == elem) {
             return Ok(());
         }
@@ -139,22 +139,22 @@ impl Constraint<(&[Ty], Ty)> for FromElementsTypes {
 pub struct Concat;
 
 impl Constraint<(&[Ty], &Attr, Ty)> for Concat {
-    fn check(itn: &Interners, (inputs, dim, result): (&[Ty], &Attr, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (inputs, dim, result): (&[Ty], &Attr, Ty)) -> Result<(), String> {
         if inputs.is_empty() {
             return Err(String::from("requires at least one input"));
         }
-        let Some(rd) = TensorTy::dims(itn, result) else { return Ok(()) };
+        let Some(rd) = TensorTy::dims(ctx, result) else { return Ok(()) };
         let ins: Vec<(Ty, Vec<i64>)> = inputs.iter().filter_map(|v| {
             let t = *v;
-            Some((t, TensorTy::dims(itn, t)?))
+            Some((t, TensorTy::dims(ctx, t)?))
         }).collect();
         if ins.iter().any(|(_, d)| d.len() != rd.len()) {
             return Err(String::from("rank of concatenated inputs must match result rank"));
         }
-        if ins.iter().any(|(t, _)| Shaped::elem_of(*t, itn) != Shaped::elem_of(result, itn)) {
+        if ins.iter().any(|(t, _)| Shaped::elem_of(*t, ctx) != Shaped::elem_of(result, ctx)) {
             return Err(String::from("inputs and result element type must match"));
         }
-        let dim = itn.attr_data(*dim).as_i64().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX);
+        let dim = ctx.attr_data(*dim).as_i64().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX);
         if dim >= rd.len() {
             return Err(String::from("concatenation dim must be less than the tensor rank"));
         }
@@ -176,8 +176,8 @@ impl Constraint<(&[Ty], &Attr, Ty)> for Concat {
         }
         sizes[dim] = ins.iter().try_fold(0i64, |acc, (_, d)| (d[dim] != Shaped::DYNAMIC).then(|| acc + d[dim])).unwrap_or(Shaped::DYNAMIC);
         if sizes.iter().zip(&rd).any(|(i, r)| *i != Shaped::DYNAMIC && *r != Shaped::DYNAMIC && i != r) {
-            let inferred = TensorTy::tensor(itn, &sizes, Shaped::elem_of(ins[0].0, itn), &[]);
-            return Err(format!("result type '{result}'does not match inferred shape '{inferred}' static sizes", result = Printer::type_text(itn, result), inferred = Printer::type_text(itn, inferred)));
+            let inferred = TensorTy::tensor(ctx, &sizes, Shaped::elem_of(ins[0].0, ctx), &[]);
+            return Err(format!("result type '{result}'does not match inferred shape '{inferred}' static sizes", result = Printer::type_text(ctx, result), inferred = Printer::type_text(ctx, inferred)));
         }
         Ok(())
     }
@@ -187,15 +187,15 @@ impl Constraint<(&[Ty], &Attr, Ty)> for Concat {
 pub struct TensorReshape;
 
 impl Constraint<(Ty, Ty, Ty)> for TensorReshape {
-    fn check(itn: &Interners, (source, shape, result): (Ty, Ty, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (source, shape, result): (Ty, Ty, Ty)) -> Result<(), String> {
         let src = source;
-        if Shaped::elem_of(src, itn) != Shaped::elem_of(result, itn) {
+        if Shaped::elem_of(src, ctx) != Shaped::elem_of(result, ctx) {
             return Err(String::from("element types of source and destination tensor types should be the same"));
         }
-        let len = Shaped::dims_of(shape, itn).and_then(|d| d.first().copied());
-        let Some(rd) = TensorTy::dims(itn, result) else { return Ok(()) };
+        let len = Shaped::dims_of(shape, ctx).and_then(|d| d.first().copied());
+        let Some(rd) = TensorTy::dims(ctx, result) else { return Ok(()) };
         let elements = |d: &[i64]| (!d.contains(&Shaped::DYNAMIC)).then(|| d.iter().product::<i64>());
-        if let (Some(sd), Some(re)) = (TensorTy::dims(itn, src), elements(&rd)) {
+        if let (Some(sd), Some(re)) = (TensorTy::dims(ctx, src), elements(&rd)) {
             if elements(&sd).is_some_and(|se| se != re) {
                 return Err(String::from("source and destination tensor should have the same number of elements"));
             }
@@ -209,10 +209,10 @@ impl Constraint<(Ty, Ty, Ty)> for TensorReshape {
 }
 
 /// tensor 的 `verifyTensorReshapeOp`：`expanded` / `collapsed` 两边的类型与 reassociation
-fn reshape_like(itn: &Interners, expanded: Ty, collapsed: Ty, groups: &[Vec<i64>]) -> Result<(), String> {
-    let (Some(ed), Some(cd)) = (TensorTy::dims(itn, expanded), TensorTy::dims(itn, collapsed)) else { return Ok(()) };
+fn reshape_like(ctx: &Context, expanded: Ty, collapsed: Ty, groups: &[Vec<i64>]) -> Result<(), String> {
+    let (Some(ed), Some(cd)) = (TensorTy::dims(ctx, expanded), TensorTy::dims(ctx, collapsed)) else { return Ok(()) };
     if ed.len() < cd.len() {
-        return Err(format!("expected the expanded type, '{expanded}' to have a higher (or same) rank than the collapsed type, '{collapsed}'.", expanded = Printer::type_text(itn, expanded), collapsed = Printer::type_text(itn, collapsed)));
+        return Err(format!("expected the expanded type, '{expanded}' to have a higher (or same) rank than the collapsed type, '{collapsed}'.", expanded = Printer::type_text(ctx, expanded), collapsed = Printer::type_text(ctx, collapsed)));
     }
     if cd.len() != groups.len() {
         return Err(format!("expected collapsed rank ({}) to equal the number of reassociation maps ({}).", cd.len(), groups.len()));
@@ -256,9 +256,9 @@ fn reshape_like(itn: &Interners, expanded: Ty, collapsed: Ty, groups: &[Vec<i64>
         start += g.len();
         if band.contains(&Shaped::DYNAMIC) { Shaped::DYNAMIC } else { band.iter().product() }
     }).collect();
-    let expected = TensorTy::tensor(itn, &shape, Shaped::elem_of(expanded, itn), TensorTy::encoding(itn, expanded));
-    if TensorTy::dims(itn, expected) != TensorTy::dims(itn, collapsed) || Shaped::elem_of(expected, itn) != Shaped::elem_of(collapsed, itn) {
-        return Err(format!("expected collapsed type to be '{expected}', but got '{collapsed}'", expected = Printer::type_text(itn, expected), collapsed = Printer::type_text(itn, collapsed)));
+    let expected = TensorTy::tensor(ctx, &shape, Shaped::elem_of(expanded, ctx), TensorTy::encoding(ctx, expanded));
+    if TensorTy::dims(ctx, expected) != TensorTy::dims(ctx, collapsed) || Shaped::elem_of(expected, ctx) != Shaped::elem_of(collapsed, ctx) {
+        return Err(format!("expected collapsed type to be '{expected}', but got '{collapsed}'", expected = Printer::type_text(ctx, expected), collapsed = Printer::type_text(ctx, collapsed)));
     }
     Ok(())
 }
@@ -267,9 +267,9 @@ fn reshape_like(itn: &Interners, expanded: Ty, collapsed: Ty, groups: &[Vec<i64>
 pub struct TensorExpandShape;
 
 impl Constraint<(Ty, &[Ty], &Attr, &Attr, Ty)> for TensorExpandShape {
-    fn check(itn: &Interners, (src, output_shape, reassoc, static_shape, result): (Ty, &[Ty], &Attr, &Attr, Ty)) -> Result<(), String> {
-        let Some(rd) = TensorTy::dims(itn, result) else { return Ok(()) };
-        let st = TensorTy::statics(itn, *static_shape);
+    fn check(ctx: &Context, (src, output_shape, reassoc, static_shape, result): (Ty, &[Ty], &Attr, &Attr, Ty)) -> Result<(), String> {
+        let Some(rd) = TensorTy::dims(ctx, result) else { return Ok(()) };
+        let st = TensorTy::statics(ctx, *static_shape);
         if st.len() != rd.len() {
             return Err(format!("expected number of static shape dims to be equal to the output rank ({}) but found {} inputs instead", rd.len(), st.len()));
         }
@@ -284,7 +284,7 @@ impl Constraint<(Ty, &[Ty], &Attr, &Attr, Ty)> for TensorExpandShape {
         if let Some(pos) = rd.iter().zip(&st).position(|(r, s)| *r != Shaped::DYNAMIC && r != s) {
             return Err(format!("invalid output shape provided at pos {pos}"));
         }
-        reshape_like(itn, result, src, &reassociation(itn, *reassoc))
+        reshape_like(ctx, result, src, &reassociation(ctx, *reassoc))
     }
 }
 
@@ -292,12 +292,12 @@ impl Constraint<(Ty, &[Ty], &Attr, &Attr, Ty)> for TensorExpandShape {
 pub struct TensorCollapseShape;
 
 impl Constraint<(Ty, &Attr, Ty)> for TensorCollapseShape {
-    fn check(itn: &Interners, (src, reassoc, result): (Ty, &Attr, Ty)) -> Result<(), String> {
-        let groups = reassociation(itn, *reassoc);
+    fn check(ctx: &Context, (src, reassoc, result): (Ty, &Attr, Ty)) -> Result<(), String> {
+        let groups = reassociation(ctx, *reassoc);
         if groups.iter().any(Vec::is_empty) {
             return Err(String::from("reassociation indices must not be empty"));
         }
-        reshape_like(itn, src, result, &groups)
+        reshape_like(ctx, src, result, &groups)
     }
 }
 
@@ -305,8 +305,8 @@ impl Constraint<(Ty, &Attr, Ty)> for TensorCollapseShape {
 pub struct TensorExtractSlice;
 
 impl Constraint<(Ty, &Attr, &Attr, &Attr, Ty)> for TensorExtractSlice {
-    fn check(itn: &Interners, (source, so, ss, st, result): (Ty, &Attr, &Attr, &Attr, Ty)) -> Result<(), String> {
-        TensorTy::slice(itn, source, result, *so, *ss, *st)
+    fn check(ctx: &Context, (source, so, ss, st, result): (Ty, &Attr, &Attr, &Attr, Ty)) -> Result<(), String> {
+        TensorTy::slice(ctx, source, result, *so, *ss, *st)
     }
 }
 
@@ -314,8 +314,8 @@ impl Constraint<(Ty, &Attr, &Attr, &Attr, Ty)> for TensorExtractSlice {
 pub struct TensorInsertSlice;
 
 impl Constraint<(Ty, Ty, &Attr, &Attr, &Attr)> for TensorInsertSlice {
-    fn check(itn: &Interners, (source, dest, so, ss, st): (Ty, Ty, &Attr, &Attr, &Attr)) -> Result<(), String> {
-        TensorTy::slice(itn, dest, source, *so, *ss, *st)
+    fn check(ctx: &Context, (source, dest, so, ss, st): (Ty, Ty, &Attr, &Attr, &Attr)) -> Result<(), String> {
+        TensorTy::slice(ctx, dest, source, *so, *ss, *st)
     }
 }
 
@@ -323,17 +323,17 @@ impl Constraint<(Ty, Ty, &Attr, &Attr, &Attr)> for TensorInsertSlice {
 pub struct TensorPad;
 
 impl Constraint<(Ty, &Attr, &Attr, Ty)> for TensorPad {
-    fn check(itn: &Interners, (source, low, high, result): (Ty, &Attr, &Attr, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (source, low, high, result): (Ty, &Attr, &Attr, Ty)) -> Result<(), String> {
         let src = source;
-        let (Some(sd), Some(rd)) = (TensorTy::dims(itn, src), TensorTy::dims(itn, result)) else { return Ok(()) };
-        let (lo, hi) = (TensorTy::statics(itn, *low), TensorTy::statics(itn, *high));
+        let (Some(sd), Some(rd)) = (TensorTy::dims(ctx, src), TensorTy::dims(ctx, result)) else { return Ok(()) };
+        let (lo, hi) = (TensorTy::statics(ctx, *low), TensorTy::statics(ctx, *high));
         if lo.len() != sd.len() || hi.len() != sd.len() {
-            return Err(format!("failed to infer expectedType from sourceType '{src}', specified resultType is '{result}'", src = Printer::type_text(itn, src), result = Printer::type_text(itn, result)));
+            return Err(format!("failed to infer expectedType from sourceType '{src}', specified resultType is '{result}'", src = Printer::type_text(ctx, src), result = Printer::type_text(ctx, result)));
         }
         let inferred: Vec<i64> = (0..sd.len()).map(|i| if sd[i] == Shaped::DYNAMIC || lo[i] == Shaped::DYNAMIC || hi[i] == Shaped::DYNAMIC { Shaped::DYNAMIC } else { sd[i] + lo[i] + hi[i] }).collect();
-        let expected = TensorTy::tensor(itn, &inferred, Shaped::elem_of(src, itn), &[]);
+        let expected = TensorTy::tensor(ctx, &inferred, Shaped::elem_of(src, ctx), &[]);
         if rd.len() != inferred.len() || rd.iter().zip(&inferred).any(|(r, e)| r != e && *e != Shaped::DYNAMIC) {
-            return Err(format!("specified type '{result}' does not match the inferred type '{expected}'", result = Printer::type_text(itn, result), expected = Printer::type_text(itn, expected)));
+            return Err(format!("specified type '{result}' does not match the inferred type '{expected}'", result = Printer::type_text(ctx, result), expected = Printer::type_text(ctx, expected)));
         }
         Ok(())
     }
@@ -365,8 +365,8 @@ fn gather_dims(dims_: &[i64], indices: &[i64], rank: usize, what: &str, of: &str
 }
 
 /// 上游 `GatherOp::inferResultType`：indices 去掉末维，再接 `source` 各维（被收集的维为 1，或降秩时去掉）
-fn gather_type(itn: &Interners, source: Ty, indices: &[i64], dims_: &[i64], reduced: bool) -> Ty {
-    let sd = TensorTy::dims(itn, source).unwrap_or_default();
+fn gather_type(ctx: &Context, source: Ty, indices: &[i64], dims_: &[i64], reduced: bool) -> Ty {
+    let sd = TensorTy::dims(ctx, source).unwrap_or_default();
     let mut shape: Vec<i64> = indices[..indices.len().saturating_sub(1)].to_vec();
     for (i, &n) in sd.iter().enumerate() {
         if dims_.contains(&(i as i64)) {
@@ -377,21 +377,21 @@ fn gather_type(itn: &Interners, source: Ty, indices: &[i64], dims_: &[i64], redu
             shape.push(n);
         }
     }
-    TensorTy::tensor(itn, &shape, Shaped::elem_of(source, itn), TensorTy::encoding(itn, source))
+    TensorTy::tensor(ctx, &shape, Shaped::elem_of(source, ctx), TensorTy::encoding(ctx, source))
 }
 
 /// `tensor.gather`：`GatherOp::verify`
 pub struct TensorGather;
 
 impl Constraint<(Ty, Ty, &Attr, Ty)> for TensorGather {
-    fn check(itn: &Interners, (source, indices, gd, result): (Ty, Ty, &Attr, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (source, indices, gd, result): (Ty, Ty, &Attr, Ty)) -> Result<(), String> {
         let src = source;
-        let (Some(sd), Some(id)) = (TensorTy::dims(itn, src), TensorTy::dims(itn, indices)) else { return Ok(()) };
-        let gd = TensorTy::statics(itn, *gd);
+        let (Some(sd), Some(id)) = (TensorTy::dims(ctx, src), TensorTy::dims(ctx, indices)) else { return Ok(()) };
+        let gd = TensorTy::statics(ctx, *gd);
         gather_dims(&gd, &id, sd.len(), "gather", "source")?;
-        let (full, reduced) = (gather_type(itn, src, &id, &gd, false), gather_type(itn, src, &id, &gd, true));
+        let (full, reduced) = (gather_type(ctx, src, &id, &gd, false), gather_type(ctx, src, &id, &gd, true));
         if result != full && result != reduced {
-            return Err(format!("result type mismatch: expected '{full}' or its rank-reduced variant '{reduced}' (got: '{result}')", result = Printer::type_text(itn, result), full = Printer::type_text(itn, full), reduced = Printer::type_text(itn, reduced)));
+            return Err(format!("result type mismatch: expected '{full}' or its rank-reduced variant '{reduced}' (got: '{result}')", result = Printer::type_text(ctx, result), full = Printer::type_text(ctx, full), reduced = Printer::type_text(ctx, reduced)));
         }
         Ok(())
     }
@@ -401,18 +401,18 @@ impl Constraint<(Ty, Ty, &Attr, Ty)> for TensorGather {
 pub struct TensorScatter;
 
 impl Constraint<(Ty, Ty, Ty, &Attr, &bool)> for TensorScatter {
-    fn check(itn: &Interners, (source, dest, indices, sd_attr, unique): (Ty, Ty, Ty, &Attr, &bool)) -> Result<(), String> {
+    fn check(ctx: &Context, (source, dest, indices, sd_attr, unique): (Ty, Ty, Ty, &Attr, &bool)) -> Result<(), String> {
         let dst = dest;
-        let (Some(dd), Some(id)) = (TensorTy::dims(itn, dst), TensorTy::dims(itn, indices)) else { return Ok(()) };
-        let sdims = TensorTy::statics(itn, *sd_attr);
+        let (Some(dd), Some(id)) = (TensorTy::dims(ctx, dst), TensorTy::dims(ctx, indices)) else { return Ok(()) };
+        let sdims = TensorTy::statics(ctx, *sd_attr);
         gather_dims(&sdims, &id, dd.len(), "scatter", "dest")?;
         if !*unique {
             return Err(String::from("requires 'unique' attribute to be set"));
         }
         let src = source;
-        let (full, reduced) = (gather_type(itn, dst, &id, &sdims, false), gather_type(itn, dst, &id, &sdims, true));
+        let (full, reduced) = (gather_type(ctx, dst, &id, &sdims, false), gather_type(ctx, dst, &id, &sdims, true));
         if src != full && src != reduced {
-            return Err(format!("source type mismatch: expected '{full}' or its rank-reduced variant '{reduced}' (got: '{src}')", src = Printer::type_text(itn, src), full = Printer::type_text(itn, full), reduced = Printer::type_text(itn, reduced)));
+            return Err(format!("source type mismatch: expected '{full}' or its rank-reduced variant '{reduced}' (got: '{src}')", src = Printer::type_text(ctx, src), full = Printer::type_text(ctx, full), reduced = Printer::type_text(ctx, reduced)));
         }
         Ok(())
     }

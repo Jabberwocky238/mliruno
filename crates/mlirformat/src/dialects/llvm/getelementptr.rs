@@ -95,13 +95,13 @@ impl<'a> IRParse<'a> for GEPOp {
         let mut op = GEPOp {
             base,
             dynamic_indices,
-            raw_constant_indices: position_attr(ssa.cfg().interners(), &raw, 32),
-            elem_type: ssa.cfg().interners().attr(AttrData::Type(elem)),
-            no_wrap_flags: Some(crate::Body::int_attr(ssa.cfg().interners(), bits, Ty::I32)),
+            raw_constant_indices: position_attr(ssa.ctx(), &raw, 32),
+            elem_type: ssa.ctx().attr(AttrData::Type(elem)),
+            no_wrap_flags: Some(crate::Body::int_attr(ssa.ctx(), bits, Ty::I32)),
             res,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), attrs) {
+        if let Err(e) = op.__absorb_attrs(ssa.ctx(), attrs) {
             return p.err(e);
         }
         Ok(op)
@@ -110,23 +110,23 @@ impl<'a> IRParse<'a> for GEPOp {
 
 impl IRPrint for GEPOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let bits = self.no_wrap_flags.and_then(|a| ssa.cfg().interners().attr_data(a).as_i64()).unwrap_or(0);
+        let bits = self.no_wrap_flags.and_then(|a| ssa.ctx().attr_data(a).as_i64()).unwrap_or(0);
         let flags = gep_flags_text(bits);
         let mut dynamic = self.dynamic_indices.iter();
-        let indices: Vec<String> = position_of(ssa.cfg().interners(), self.raw_constant_indices)
+        let indices: Vec<String> = position_of(ssa.ctx(), self.raw_constant_indices)
             .iter()
             .map(|&i| if i == DYNAMIC_INDEX { dynamic.next().map_or_else(String::new, |v| p.value(*v)) } else { alloc::format!("{i}") })
             .collect();
         let ins: Vec<Ty> = core::iter::once(self.base).chain(self.dynamic_indices.iter().copied()).map(|v| ssa.value(v).ty()).collect();
-        let elem = Printer::attr_text(ssa.cfg().interners(), self.elem_type);
+        let elem = Printer::attr_text(ssa.ctx(), self.elem_type);
         alloc::format!(
             " {}{}{}[{}]{} : {}, {elem}",
             flags,
             if flags.is_empty() { "" } else { " " },
             p.value(self.base),
             indices.join(", "),
-            p.attr_dict(ssa.cfg().interners(), &self.__attrs_with_props(ssa.cfg().interners(), &["elem_type", "noWrapFlags", "rawConstantIndices"]), &[]),
-            crate::Printer::signature_text(ssa.cfg().interners(), &ins, &[self.res]),
+            p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["elem_type", "noWrapFlags", "rawConstantIndices"]), &[]),
+            crate::Printer::signature_text(ssa.ctx(), &ins, &[self.res]),
         )
     }
 }

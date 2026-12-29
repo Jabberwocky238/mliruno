@@ -3,7 +3,7 @@
 //! 用 arith 的 op 结构体建 op（`Default` 加字段，`state()` 写回，缺省属性随之带上）。
 //! `#[mlir::linalg_named]` 把 `body = ".."` 在编译期翻译成对这里各方法的调用。
 
-use mlircontext::{Attr, BlockId, Interners, RegionId, ShapedKind, StaticSingleAssignment, Sym, Ty, TypeData, ValueId};
+use mlircontext::{Attr, BlockId, Context, RegionId, ShapedKind, StaticSingleAssignment, Sym, Ty, TypeData, ValueId};
 
 use crate::dialects::{arith, complex, math};
 use crate::{Body, Cursor, Scalar, Shaped};
@@ -19,8 +19,8 @@ pub struct RegionBuilder {
 }
 
 /// 操作数的元素类型：memref / tensor 取元素，其余为它本身
-fn element(itn: &Interners, t: Ty) -> Ty {
-    match Shaped::of(t, itn) {
+fn element(ctx: &Context, t: Ty) -> Ty {
+    match Shaped::of(t, ctx) {
         Some(s) if s.kind != ShapedKind::Vector => s.elem,
         _ => t,
     }
@@ -58,8 +58,8 @@ fn width(t: &TypeData) -> u32 {
 }
 
 /// 类型为 `ty` 的常量：按类型读出字面量再写回（规范写法，同上游建出的常量）
-fn literal(itn: &Interners, lit: &str, ty: Ty) -> Option<Attr> {
-    Some(Scalar::parse(itn, lit, ty)?.into_attr(itn, ty))
+fn literal(ctx: &Context, lit: &str, ty: Ty) -> Option<Attr> {
+    Some(Scalar::parse(ctx, lit, ty)?.into_attr(ctx, ty))
 }
 
 impl RegionBuilder {
@@ -70,7 +70,7 @@ impl RegionBuilder {
         let args = operands
             .iter()
             .map(|&t| {
-                let e = element(ssa.cfg().interners(), t);
+                let e = element(ssa.ctx(), t);
                 (ssa.block_mut(block).add_arg(e, None), e)
             })
             .collect();
@@ -94,8 +94,8 @@ impl RegionBuilder {
             return (input, from);
         }
         let b = self.block;
-        let (out, itn) = (to, ssa.cfg().interners().clone());
-        let made = match (itn.ty_data(from), itn.ty_data(to)) {
+        let (out, ctx) = (to, ssa.ctx().clone());
+        let made = match (ctx.ty_data(from), ctx.ty_data(to)) {
             (f, TypeData::Integer { .. }) if float(f) && unsigned => p.emit(ssa, b, &arith::FPToUI { input, out, ..Default::default() }),
             (f, TypeData::Integer { .. }) if float(f) => p.emit(ssa, b, &arith::FPToSI { input, out, ..Default::default() }),
             (TypeData::Index, TypeData::Integer { .. }) | (TypeData::Integer { .. }, TypeData::Index) => p.emit(ssa, b, &arith::IndexCast { input, out, ..Default::default() }),
@@ -116,7 +116,7 @@ impl RegionBuilder {
     pub fn binary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, name: &str, l: Typed, r: Typed) -> Typed {
         let (lhs, rhs, result) = (l.0, r.0, l.1);
         let b = self.block;
-        let data = ssa.cfg().interners().ty_data(result);
+        let data = ssa.ctx().ty_data(result);
         let (f, c, is_i1) = (float(data), complex(data), i1(data));
         let rh = result;
         let made = match name {
@@ -181,7 +181,7 @@ impl RegionBuilder {
             "negf" => p.emit(ssa, b, &arith::NegF { operand, result: rh, ..Default::default() }),
             "square" => return self.binary(p, ssa, "mul", x, x),
             "reciprocal" => {
-                let Some(value) = literal(ssa.cfg().interners(), "1.000000e+00", result) else { return x };
+                let Some(value) = literal(ssa.ctx(), "1.000000e+00", result) else { return x };
                 let Some(c) = p.emit(ssa, b, &arith::Constant { value, result: rh, ..Default::default() }) else { return x };
                 return self.binary(p, ssa, "div", (c, result), x);
             }
@@ -207,14 +207,14 @@ impl RegionBuilder {
 
     /// `linalg.index dim`（MLIR opdsl 的 `index(D.x)`）
     pub fn index<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, dim: i64) -> Typed {
-        let dim = Body::int_attr(ssa.cfg().interners(), dim, Ty::I64);
+        let dim = Body::int_attr(ssa.ctx(), dim, Ty::I64);
         let v = p.emit(ssa, self.block, &super::IndexOp { dim, result: Ty::INDEX, ..Default::default() });
         (v.unwrap_or_else(|| self.args[0].0), Ty::INDEX)
     }
 
     /// 常量（MLIR opdsl 的 `const(..)`）：`lit` 是属性的数字文本，类型为 `ty`
     pub fn constant<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, lit: &str, ty: Ty) -> Typed {
-        let Some(value) = literal(ssa.cfg().interners(), lit, ty) else { return (self.args[0].0, ty) };
+        let Some(value) = literal(ssa.ctx(), lit, ty) else { return (self.args[0].0, ty) };
         let v = p.emit(ssa, self.block, &arith::Constant { value, result: ty, ..Default::default() });
         (v.unwrap_or_else(|| self.args[0].0), ty)
     }

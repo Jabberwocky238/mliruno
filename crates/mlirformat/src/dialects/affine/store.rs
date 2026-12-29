@@ -25,7 +25,7 @@ impl<'a> IRParse<'a> for StoreOp {
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let memref_ty = p.ty()?;
-        let value_ty = Shaped::elem_of(memref_ty, ssa.cfg().interners());
+        let value_ty = Shaped::elem_of(memref_ty, ssa.ctx());
         p.typed(ssa, memref, memref_ty);
         p.typed(ssa, value, value_ty);
         Ok(StoreOp { value, memref, indices, map, attrs })
@@ -34,8 +34,8 @@ impl<'a> IRParse<'a> for StoreOp {
 
 impl IRPrint for StoreOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let access = show_access(p, itn, self.map, &self.indices);
-        format!(" {}, {}{access}{} : {}", p.value(self.value), p.value(self.memref), p.attr_dict(itn, &self.attrs, &[]), Printer::type_text(itn, ssa.value(self.memref).ty()))
+        let ctx = ssa.ctx();
+        let access = show_access(p, ctx, self.map, &self.indices);
+        format!(" {}, {}{access}{} : {}", p.value(self.value), p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]), Printer::type_text(ctx, ssa.value(self.memref).ty()))
     }
 }

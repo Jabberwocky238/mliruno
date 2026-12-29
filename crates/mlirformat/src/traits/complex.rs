@@ -3,7 +3,7 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Interners, Ty, TypeData};
+use mlircontext::{Context, Ty, TypeData};
 
 use super::type_constraint::TypeConstraint;
 
@@ -11,8 +11,8 @@ use super::type_constraint::TypeConstraint;
 pub struct AnyComplex;
 
 impl TypeConstraint for AnyComplex {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Complex(_))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Complex(_))
     }
 
     fn summary() -> String {
@@ -24,8 +24,8 @@ impl TypeConstraint for AnyComplex {
 pub struct Complex<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for Complex<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(itn.ty_data(ty), TypeData::Complex(e) if T::holds(itn, *e))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Complex(e) if T::holds(ctx, *e))
     }
 
     fn summary() -> String {

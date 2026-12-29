@@ -6,34 +6,34 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Interners, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Context, Ty, TypeData};
 
 use crate::{Body, Const, Constraint, Printer};
 
 /// 整数数组（`array<i64: ..>` 或 `[1, 2]`）
-fn ints(itn: &Interners, a: Attr) -> Vec<i64> {
-    Const::ints_of(itn, a).unwrap_or_default()
+fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
+    Const::ints_of(ctx, a).unwrap_or_default()
 }
 
-fn opt_ints(itn: &Interners, a: &Option<Attr>) -> Vec<i64> {
-    a.map(|a| ints(itn, a)).unwrap_or_default()
+fn opt_ints(ctx: &Context, a: &Option<Attr>) -> Vec<i64> {
+    a.map(|a| ints(ctx, a)).unwrap_or_default()
 }
 
 /// 数组属性的元素个数（`[..]`）
-fn array_len(itn: &Interners, a: Attr) -> usize {
-    match itn.attr_data(a) {
+fn array_len(ctx: &Context, a: Attr) -> usize {
+    match ctx.attr_data(a) {
         AttrData::Array(v) => v.len(),
-        _ => ints(itn, a).len(),
+        _ => ints(ctx, a).len(),
     }
 }
 
 /// 字符串属性的值
-fn text<'t>(itn: &'t Interners, a: &Option<Attr>) -> Option<&'t str> {
-    Body::str(itn, (*a)?)
+fn text<'t>(ctx: &'t Context, a: &Option<Attr>) -> Option<&'t str> {
+    Body::str(ctx, (*a)?)
 }
 
-fn on(itn: &Interners, a: &Option<Attr>) -> bool {
-    a.is_some_and(|x| itn.attr_data(x).as_bool() != Some(false))
+fn on(ctx: &Context, a: &Option<Attr>) -> bool {
+    a.is_some_and(|x| ctx.attr_data(x).as_bool() != Some(false))
 }
 
 /// 上游 `isPermutationVector`
@@ -67,8 +67,8 @@ fn match_dims(raw: &[i64], inverted: bool, all: bool) -> Result<(), String> {
 }
 
 /// 上游 `verifyInnerTileAlignments`
-fn inner_tile_alignments(itn: &Interners, a: &Option<Attr>) -> Result<(), String> {
-    for x in opt_ints(itn, a) {
+fn inner_tile_alignments(ctx: &Context, a: &Option<Attr>) -> Result<(), String> {
+    for x in opt_ints(ctx, a) {
         if !(0..=2).contains(&x) {
             return Err(format!("expected inner_tile_alignments entries to be one of 0 (Unknown), 1 (Multiple) or 2 (Equal), but got {x}"));
         }
@@ -80,8 +80,8 @@ fn inner_tile_alignments(itn: &Interners, a: &Option<Attr>) -> Result<(), String
 pub struct MatchDims;
 
 impl Constraint<(&Attr, &bool, &bool)> for MatchDims {
-    fn check(itn: &Interners, (raw, inverted, all): (&Attr, &bool, &bool)) -> Result<(), String> {
-        match_dims(&ints(itn, *raw), *inverted, *all)
+    fn check(ctx: &Context, (raw, inverted, all): (&Attr, &bool, &bool)) -> Result<(), String> {
+        match_dims(&ints(ctx, *raw), *inverted, *all)
     }
 }
 
@@ -89,11 +89,11 @@ impl Constraint<(&Attr, &bool, &bool)> for MatchDims {
 pub struct MatchStructuredDim;
 
 impl Constraint<(&Attr, &bool, &bool, &bool, &bool)> for MatchStructuredDim {
-    fn check(itn: &Interners, (raw, inverted, all, parallel, reduction): (&Attr, &bool, &bool, &bool, &bool)) -> Result<(), String> {
+    fn check(ctx: &Context, (raw, inverted, all, parallel, reduction): (&Attr, &bool, &bool, &bool, &bool)) -> Result<(), String> {
         if *parallel && *reduction {
             return Err(String::from("cannot request the same dimension to be both parallel and reduction"));
         }
-        match_dims(&ints(itn, *raw), *inverted, *all)
+        match_dims(&ints(ctx, *raw), *inverted, *all)
     }
 }
 
@@ -101,11 +101,11 @@ impl Constraint<(&Attr, &bool, &bool, &bool, &bool)> for MatchStructuredDim {
 pub struct MatchStructuredOperand;
 
 impl Constraint<(&Attr, &bool, &bool, &bool, &bool, Option<Ty>)> for MatchStructuredOperand {
-    fn check(itn: &Interners, (raw, inverted, all, perm, projected, result): (&Attr, &bool, &bool, &bool, &bool, Option<Ty>)) -> Result<(), String> {
+    fn check(ctx: &Context, (raw, inverted, all, perm, projected, result): (&Attr, &bool, &bool, &bool, &bool, Option<Ty>)) -> Result<(), String> {
         if *perm && *projected {
             return Err(String::from("permutation and projected_permutation are mutually exclusive"));
         }
-        let raw = ints(itn, *raw);
+        let raw = ints(ctx, *raw);
         if raw.len() > 1 && result.is_some() {
             return Err(String::from("cannot bind multiple inputs/inits to the same value"));
         }
@@ -114,14 +114,14 @@ impl Constraint<(&Attr, &bool, &bool, &bool, &bool, Option<Ty>)> for MatchStruct
 }
 
 /// 是否句柄类型（`TransformHandleTypeInterface`：`!transform.any_op` / `!transform.op<..>` / `!transform.normalized_op`）
-fn is_handle(itn: &Interners, t: Ty) -> bool {
-    matches!(Body::name_ty(itn, t), Some("transform.any_op" | "transform.op" | "transform.normalized_op"))
+fn is_handle(ctx: &Context, t: Ty) -> bool {
+    matches!(Body::name_ty(ctx, t), Some("transform.any_op" | "transform.op" | "transform.normalized_op"))
 }
 
 /// transform 接口类别（句柄 / 参数 / 值句柄）
-fn interface(itn: &Interners, t: Ty) -> u8 {
-    match itn.ty_data(t) {
-        TypeData::Extended { name, .. } => match itn.sym_str(*name) {
+fn interface(ctx: &Context, t: Ty) -> u8 {
+    match ctx.ty_data(t) {
+        TypeData::Extended { name, .. } => match ctx.sym_str(*name) {
             "transform.any_op" | "transform.op" | "transform.normalized_op" => 1,
             "transform.any_param" | "transform.param" | "transform.affine_map" | "transform.type" => 2,
             "transform.any_value" => 3,
@@ -135,8 +135,8 @@ fn interface(itn: &Interners, t: Ty) -> u8 {
 pub struct MatchStructuredResult;
 
 impl Constraint<(&bool, &bool, Ty)> for MatchStructuredResult {
-    fn check(itn: &Interners, (any, single, result): (&bool, &bool, Ty)) -> Result<(), String> {
-        if (*any || *single) ^ is_handle(itn, result) {
+    fn check(ctx: &Context, (any, single, result): (&bool, &bool, Ty)) -> Result<(), String> {
+        if (*any || *single) ^ is_handle(ctx, result) {
             return Err(String::from("expects either the any/single keyword or the type value handle result type"));
         }
         if *any && *single {
@@ -150,12 +150,12 @@ impl Constraint<(&bool, &bool, Ty)> for MatchStructuredResult {
 pub struct MatchStructuredBody;
 
 impl Constraint<(&Option<Attr>, &bool, &bool, &Option<Attr>)> for MatchStructuredBody {
-    fn check(itn: &Interners, (reduction, passthrough, elementwise, contraction): (&Option<Attr>, &bool, &bool, &Option<Attr>)) -> Result<(), String> {
+    fn check(ctx: &Context, (reduction, passthrough, elementwise, contraction): (&Option<Attr>, &bool, &bool, &Option<Attr>)) -> Result<(), String> {
         let n = usize::from(reduction.is_some()) + usize::from(*passthrough) + usize::from(*elementwise) + usize::from(contraction.is_some());
         if n > 1 {
             return Err(String::from("only one of {\"reduction_position\", \"passthrough\", \"elementwise\", \"contraction\"} is allowed"));
         }
-        if contraction.is_some_and(|c| array_len(itn, c) != 2) {
+        if contraction.is_some_and(|c| array_len(ctx, c) != 2) {
             return Err(String::from("expects contraction to contain two elements"));
         }
         Ok(())
@@ -166,8 +166,8 @@ impl Constraint<(&Option<Attr>, &bool, &bool, &Option<Attr>)> for MatchStructure
 pub struct Interchange;
 
 impl Constraint<(&Option<Attr>,)> for Interchange {
-    fn check(itn: &Interners, (perm,): (&Option<Attr>,)) -> Result<(), String> {
-        let v = opt_ints(itn, perm);
+    fn check(ctx: &Context, (perm,): (&Option<Attr>,)) -> Result<(), String> {
+        let v = opt_ints(ctx, perm);
         if !is_permutation(&v) {
             return Err(format!("expects iterator_interchange to be a permutation, found {}", show(&v)));
         }
@@ -179,8 +179,8 @@ impl Constraint<(&Option<Attr>,)> for Interchange {
 pub struct HoistPadTranspose;
 
 impl Constraint<(&Option<Attr>,)> for HoistPadTranspose {
-    fn check(itn: &Interners, (perm,): (&Option<Attr>,)) -> Result<(), String> {
-        let v = opt_ints(itn, perm);
+    fn check(ctx: &Context, (perm,): (&Option<Attr>,)) -> Result<(), String> {
+        let v = opt_ints(ctx, perm);
         if !is_permutation(&v) {
             return Err(format!("expects transpose to be a permutation, found {}", show(&v)));
         }
@@ -192,7 +192,7 @@ impl Constraint<(&Option<Attr>,)> for HoistPadTranspose {
 pub struct SameResultTypes;
 
 impl Constraint<(Ty, Ty)> for SameResultTypes {
-    fn check(_: &Interners, (a, b): (Ty, Ty)) -> Result<(), String> {
+    fn check(_: &Context, (a, b): (Ty, Ty)) -> Result<(), String> {
         if a != b {
             return Err(String::from("expects all results type to be the same"));
         }
@@ -204,7 +204,7 @@ impl Constraint<(Ty, Ty)> for SameResultTypes {
 pub struct MultiTileSizes;
 
 impl Constraint<(Ty, Ty, Ty)> for MultiTileSizes {
-    fn check(_: &Interners, (low, high, split): (Ty, Ty, Ty)) -> Result<(), String> {
+    fn check(_: &Context, (low, high, split): (Ty, Ty, Ty)) -> Result<(), String> {
         if low != high || low != split {
             return Err(String::from("expects all results type to be the same"));
         }
@@ -216,14 +216,14 @@ impl Constraint<(Ty, Ty, Ty)> for MultiTileSizes {
 pub struct PackGreedily;
 
 impl Constraint<(&[Ty], &Attr, &Attr, &Attr)> for PackGreedily {
-    fn check(itn: &Interners, (dynamic, statics, next_multiple, order): (&[Ty], &Attr, &Attr, &Attr)) -> Result<(), String> {
-        if !is_permutation(&ints(itn, *order)) {
+    fn check(ctx: &Context, (dynamic, statics, next_multiple, order): (&[Ty], &Attr, &Attr, &Attr)) -> Result<(), String> {
+        if !is_permutation(&ints(ctx, *order)) {
             return Err(String::from("matmul_inner_dims_order is not a valid permutation"));
         }
-        let nmo = ints(itn, *next_multiple);
+        let nmo = ints(ctx, *next_multiple);
         if !nmo.is_empty() {
             let mut dyn_it = dynamic.iter();
-            for (s, n) in ints(itn, *statics).iter().zip(&nmo) {
+            for (s, n) in ints(ctx, *statics).iter().zip(&nmo) {
                 // 动态的大小（kDynamic）不是静态 0
                 let is_static_zero = if *s == i64::MIN {
                     let _ = dyn_it.next();
@@ -244,8 +244,8 @@ impl Constraint<(&[Ty], &Attr, &Attr, &Attr)> for PackGreedily {
 pub struct PackTranspose;
 
 impl Constraint<(&Option<Attr>, &Option<Attr>)> for PackTranspose {
-    fn check(itn: &Interners, (outer, inner): (&Option<Attr>, &Option<Attr>)) -> Result<(), String> {
-        let (o, i) = (opt_ints(itn, outer), opt_ints(itn, inner));
+    fn check(ctx: &Context, (outer, inner): (&Option<Attr>, &Option<Attr>)) -> Result<(), String> {
+        let (o, i) = (opt_ints(ctx, outer), opt_ints(ctx, inner));
         if !is_permutation(&i) {
             return Err(String::from("inner_perm is not a valid permutation"));
         }
@@ -263,27 +263,27 @@ impl Constraint<(&Option<Attr>, &Option<Attr>)> for PackTranspose {
 pub struct TransformPad;
 
 impl Constraint<(&Option<Attr>, &[Ty], &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for TransformPad {
-    fn check(itn: &Interners, (dims, dynamic, statics, nofold, transposes, copy_back): (&Option<Attr>, &[Ty], &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), String> {
-        let nf = opt_ints(itn, nofold);
+    fn check(ctx: &Context, (dims, dynamic, statics, nofold, transposes, copy_back): (&Option<Attr>, &[Ty], &Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), String> {
+        let nf = opt_ints(ctx, nofold);
         if nf.iter().any(|&x| x != 0 && x != 1) {
-            return Err(format!("expects nofold_flags to contain booleans (0/1), found {}", nofold.map(|a| Printer::attr_text(itn, a)).unwrap_or_default()));
+            return Err(format!("expects nofold_flags to contain booleans (0/1), found {}", nofold.map(|a| Printer::attr_text(ctx, a)).unwrap_or_default()));
         }
-        let pd = opt_ints(itn, dims);
+        let pd = opt_ints(ctx, dims);
         if pd.iter().any(|&x| x < 0) {
-            return Err(format!("expects padding_dimensions to contain positive integers, found {}", dims.map(|a| Printer::attr_text(itn, a)).unwrap_or_default()));
+            return Err(format!("expects padding_dimensions to contain positive integers, found {}", dims.map(|a| Printer::attr_text(ctx, a)).unwrap_or_default()));
         }
-        let multiples = opt_ints(itn, statics).len().max(dynamic.len());
+        let multiples = opt_ints(ctx, statics).len().max(dynamic.len());
         if multiples != 0 && multiples != pd.len() {
             return Err(String::from("expects as many multiples as padding_dimensions"));
         }
-        if let Some(ts) = transposes.and_then(|a| Body::array(itn, a)) {
+        if let Some(ts) = transposes.and_then(|a| Body::array(ctx, a)) {
             for &t in ts {
-                if !is_permutation(&ints(itn, t)) {
-                    return Err(format!("expects transpose_paddings to be a permutation, found {}", Printer::attr_text(itn, t)));
+                if !is_permutation(&ints(ctx, t)) {
+                    return Err(format!("expects transpose_paddings to be a permutation, found {}", Printer::attr_text(ctx, t)));
                 }
             }
         }
-        if let Some(op) = text(itn, copy_back)
+        if let Some(op) = text(ctx, copy_back)
             && !matches!(op, "bufferization.materialize_in_destination" | "linalg.copy" | "none")
         {
             return Err(String::from("invalid copy_back_op"));
@@ -296,8 +296,8 @@ impl Constraint<(&Option<Attr>, &[Ty], &Option<Attr>, &Option<Attr>, &Option<Att
 pub struct Split;
 
 impl Constraint<(Option<Ty>, &Attr)> for Split {
-    fn check(itn: &Interners, (dynamic, statics): (Option<Ty>, &Attr)) -> Result<(), String> {
-        let st = itn.attr_data(*statics).as_i64().unwrap_or(i64::MIN) != i64::MIN;
+    fn check(ctx: &Context, (dynamic, statics): (Option<Ty>, &Attr)) -> Result<(), String> {
+        let st = ctx.attr_data(*statics).as_i64().unwrap_or(i64::MIN) != i64::MIN;
         if st ^ dynamic.is_none() {
             return Err(String::from("expects either a dynamic or a static split point to be provided"));
         }
@@ -309,10 +309,10 @@ impl Constraint<(Option<Ty>, &Attr)> for Split {
 pub struct TileUsingFor;
 
 impl Constraint<(&[Ty], &Option<Attr>, &Option<Attr>, &Option<Attr>, &[Ty])> for TileUsingFor {
-    fn check(itn: &Interners, (dynamic, statics, scalable, alignments, loops): (&[Ty], &Option<Attr>, &Option<Attr>, &Option<Attr>, &[Ty])) -> Result<(), String> {
-        let st = opt_ints(itn, statics);
+    fn check(ctx: &Context, (dynamic, statics, scalable, alignments, loops): (&[Ty], &Option<Attr>, &Option<Attr>, &Option<Attr>, &[Ty])) -> Result<(), String> {
+        let st = opt_ints(ctx, statics);
         let sizes = if st.is_empty() { dynamic.len() } else { st.len() };
-        let sc = opt_ints(itn, scalable).len();
+        let sc = opt_ints(ctx, scalable).len();
         if sizes != sc {
             return Err(format!("expected same number of sizes ({sizes}) and scalable sizes ({sc})"));
         }
@@ -320,7 +320,7 @@ impl Constraint<(&[Ty], &Option<Attr>, &Option<Attr>, &Option<Attr>, &[Ty])> for
         if loops.len() != expected {
             return Err(format!("expected number of loops to tile ({expected}) to match number of `loops` results ({})", loops.len()));
         }
-        inner_tile_alignments(itn, alignments)
+        inner_tile_alignments(ctx, alignments)
     }
 }
 
@@ -328,8 +328,8 @@ impl Constraint<(&[Ty], &Option<Attr>, &Option<Attr>, &Option<Attr>, &[Ty])> for
 pub struct Vectorize;
 
 impl Constraint<(&Option<Attr>, &Option<Attr>)> for Vectorize {
-    fn check(itn: &Interners, (statics, scalable): (&Option<Attr>, &Option<Attr>)) -> Result<(), String> {
-        let (a, b) = (opt_ints(itn, statics).len(), opt_ints(itn, scalable).len());
+    fn check(ctx: &Context, (statics, scalable): (&Option<Attr>, &Option<Attr>)) -> Result<(), String> {
+        let (a, b) = (opt_ints(ctx, statics).len(), opt_ints(ctx, scalable).len());
         if a != b {
             return Err(format!("expected same number of vector sizes ({a}) and scalable sizes ({b})"));
         }
@@ -341,8 +341,8 @@ impl Constraint<(&Option<Attr>, &Option<Attr>)> for Vectorize {
 pub struct InnerTileAlignments;
 
 impl Constraint<(&Option<Attr>,)> for InnerTileAlignments {
-    fn check(itn: &Interners, (a,): (&Option<Attr>,)) -> Result<(), String> {
-        inner_tile_alignments(itn, a)
+    fn check(ctx: &Context, (a,): (&Option<Attr>,)) -> Result<(), String> {
+        inner_tile_alignments(ctx, a)
     }
 }
 
@@ -350,12 +350,12 @@ impl Constraint<(&Option<Attr>,)> for InnerTileAlignments {
 pub struct BufferizeToAllocation;
 
 impl Constraint<(&Option<Attr>, &Option<Attr>)> for BufferizeToAllocation {
-    fn check(itn: &Interners, (memcpy, alloc): (&Option<Attr>, &Option<Attr>)) -> Result<(), String> {
-        let memcpy = text(itn, memcpy).unwrap_or("bufferization.materialize_in_destination");
+    fn check(ctx: &Context, (memcpy, alloc): (&Option<Attr>, &Option<Attr>)) -> Result<(), String> {
+        let memcpy = text(ctx, memcpy).unwrap_or("bufferization.materialize_in_destination");
         if !matches!(memcpy, "bufferization.materialize_in_destination" | "memref.copy" | "linalg.copy") {
             return Err(String::from("unsupported memcpy op"));
         }
-        let alloc = text(itn, alloc).unwrap_or("memref.alloc");
+        let alloc = text(ctx, alloc).unwrap_or("memref.alloc");
         if !matches!(alloc, "memref.alloc" | "memref.alloca") {
             return Err(String::from("unsupported alloc op"));
         }
@@ -367,15 +367,15 @@ impl Constraint<(&Option<Attr>, &Option<Attr>)> for BufferizeToAllocation {
 pub struct OneShotBufferize;
 
 impl Constraint<(&Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> for OneShotBufferize {
-    fn check(itn: &Interners, (memcpy, print_conflicts, dump_alias_sets, test_only): (&Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), String> {
-        let memcpy = text(itn, memcpy).unwrap_or("memref.copy");
+    fn check(ctx: &Context, (memcpy, print_conflicts, dump_alias_sets, test_only): (&Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)) -> Result<(), String> {
+        let memcpy = text(ctx, memcpy).unwrap_or("memref.copy");
         if !matches!(memcpy, "memref.copy" | "linalg.copy") {
             return Err(String::from("unsupported memcpy op"));
         }
-        if on(itn, print_conflicts) && !on(itn, test_only) {
+        if on(ctx, print_conflicts) && !on(ctx, test_only) {
             return Err(String::from("'print_conflicts' requires 'test_analysis_only'"));
         }
-        if on(itn, dump_alias_sets) && !on(itn, test_only) {
+        if on(ctx, dump_alias_sets) && !on(ctx, test_only) {
             return Err(String::from("'dump_alias_sets' requires 'test_analysis_only'"));
         }
         Ok(())
@@ -386,8 +386,8 @@ impl Constraint<(&Option<Attr>, &Option<Attr>, &Option<Attr>, &Option<Attr>)> fo
 pub struct SimplifyBoundedAffineOps;
 
 impl Constraint<(&[Ty], &Attr, &Attr)> for SimplifyBoundedAffineOps {
-    fn check(itn: &Interners, (bounded, lower, upper): (&[Ty], &Attr, &Attr)) -> Result<(), String> {
-        let (n, l, u) = (bounded.len(), array_len(itn, *lower), array_len(itn, *upper));
+    fn check(ctx: &Context, (bounded, lower, upper): (&[Ty], &Attr, &Attr)) -> Result<(), String> {
+        let (n, l, u) = (bounded.len(), array_len(ctx, *lower), array_len(ctx, *upper));
         if l != n {
             return Err(format!("incorrect number of lower bounds, expected {n} but found {l}"));
         }
@@ -402,8 +402,8 @@ impl Constraint<(&[Ty], &Attr, &Attr)> for SimplifyBoundedAffineOps {
 pub struct SuperVectorize;
 
 impl Constraint<(&Attr, &Option<Attr>)> for SuperVectorize {
-    fn check(itn: &Interners, (sizes, pattern): (&Attr, &Option<Attr>)) -> Result<(), String> {
-        if pattern.is_some_and(|p| array_len(itn, p) != array_len(itn, *sizes)) {
+    fn check(ctx: &Context, (sizes, pattern): (&Attr, &Option<Attr>)) -> Result<(), String> {
+        if pattern.is_some_and(|p| array_len(ctx, p) != array_len(ctx, *sizes)) {
             return Err(String::from("fastest varying pattern specified with different size than the vector size"));
         }
         Ok(())
@@ -414,8 +414,8 @@ impl Constraint<(&Attr, &Option<Attr>)> for SuperVectorize {
 pub struct GridDims;
 
 impl Constraint<(&Option<Attr>,)> for GridDims {
-    fn check(itn: &Interners, (dims,): (&Option<Attr>,)) -> Result<(), String> {
-        let n = opt_ints(itn, dims).len();
+    fn check(ctx: &Context, (dims,): (&Option<Attr>,)) -> Result<(), String> {
+        let n = opt_ints(ctx, dims).len();
         if n != 0 && n != 3 {
             return Err(String::from("transform requires empty or size-3 grid_dims"));
         }
@@ -427,8 +427,8 @@ impl Constraint<(&Option<Attr>,)> for GridDims {
 pub struct Knob;
 
 impl Constraint<(&Attr, &Option<Attr>)> for Knob {
-    fn check(itn: &Interners, (options, selected): (&Attr, &Option<Attr>)) -> Result<(), String> {
-        if let (Some(s), Some(opts)) = (selected, Body::array(itn, *options))
+    fn check(ctx: &Context, (options, selected): (&Attr, &Option<Attr>)) -> Result<(), String> {
+        if let (Some(s), Some(opts)) = (selected, Body::array(ctx, *options))
             && !opts.contains(s)
         {
             return Err(String::from("provided `selected` attribute is not an element of `options` array of attributes"));
@@ -441,8 +441,8 @@ impl Constraint<(&Attr, &Option<Attr>)> for Knob {
 pub struct ForeachMatch;
 
 impl Constraint<(&Attr, &Attr)> for ForeachMatch {
-    fn check(itn: &Interners, (matchers, actions): (&Attr, &Attr)) -> Result<(), String> {
-        let (m, a) = (array_len(itn, *matchers), array_len(itn, *actions));
+    fn check(ctx: &Context, (matchers, actions): (&Attr, &Attr)) -> Result<(), String> {
+        let (m, a) = (array_len(ctx, *matchers), array_len(ctx, *actions));
         if m != a {
             return Err(String::from("expected the same number of matchers and actions"));
         }
@@ -457,14 +457,14 @@ impl Constraint<(&Attr, &Attr)> for ForeachMatch {
 pub struct SplitHandle;
 
 impl Constraint<(Ty, &Option<Attr>, &[Ty])> for SplitHandle {
-    fn check(itn: &Interners, (handle, overflow, results): (Ty, &Option<Attr>, &[Ty])) -> Result<(), String> {
-        if let Some(o) = overflow.and_then(|a| itn.attr_data(a).as_i64())
+    fn check(ctx: &Context, (handle, overflow, results): (Ty, &Option<Attr>, &[Ty])) -> Result<(), String> {
+        if let Some(o) = overflow.and_then(|a| ctx.attr_data(a).as_i64())
             && !(o >= 0 && (o as usize) < results.len())
         {
             return Err(String::from("overflow_result is not a valid result index"));
         }
-        let h = interface(itn, handle);
-        if results.iter().any(|r| interface(itn, *r) != h) {
+        let h = interface(ctx, handle);
+        if results.iter().any(|r| interface(ctx, *r) != h) {
             return Err(String::from("expects result types to implement the same transform interface as the operand type"));
         }
         Ok(())
@@ -475,10 +475,10 @@ impl Constraint<(Ty, &Option<Attr>, &[Ty])> for SplitHandle {
 pub struct NumAssociations;
 
 impl Constraint<(Ty,)> for NumAssociations {
-    fn check(itn: &Interners, (num,): (Ty,)) -> Result<(), String> {
-        match Body::name_ty(itn, num) {
+    fn check(ctx: &Context, (num,): (Ty,)) -> Result<(), String> {
+        match Body::name_ty(ctx, num) {
             Some("transform.param") => {
-                let inner = Body::text_ty(itn, num).unwrap_or_default().trim().trim_start_matches('<').trim_end_matches('>').trim();
+                let inner = Body::text_ty(ctx, num).unwrap_or_default().trim().trim_start_matches('<').trim_end_matches('>').trim();
                 if inner != "i64" {
                     return Err(format!("expected the type of the parameter attribute ('i64') to match the parameter type ('{inner}')"));
                 }
@@ -496,10 +496,10 @@ impl Constraint<(Ty,)> for NumAssociations {
 pub struct ApplyRegisteredPass;
 
 impl Constraint<(&Option<Attr>, &[Ty])> for ApplyRegisteredPass {
-    fn check(itn: &Interners, (options, dynamic): (&Option<Attr>, &[Ty])) -> Result<(), String> {
+    fn check(ctx: &Context, (options, dynamic): (&Option<Attr>, &[Ty])) -> Result<(), String> {
         let n = dynamic.len();
         let mut used = alloc::vec![false; n];
-        let t = options.map(|a| Printer::attr_text(itn, a)).unwrap_or_default();
+        let t = options.map(|a| Printer::attr_text(ctx, a)).unwrap_or_default();
         let mut at = 0;
         while let Some(i) = t[at..].find("#transform.param_operand") {
             let i = at + i;
@@ -523,8 +523,8 @@ impl Constraint<(&Option<Attr>, &[Ty])> for ApplyRegisteredPass {
 }
 
 /// `!transform.op<"名字">` 是否就是这个 op 名（上游 `Transform_ConcreteOpType<名字>`）
-fn concrete(itn: &Interners, ty: Ty, name: &str) -> bool {
-    Body::of_ty(itn, ty, "transform.op").is_some_and(|b| b.trim().trim_start_matches('<').trim_end_matches('>').trim().trim_matches('"') == name)
+fn concrete(ctx: &Context, ty: Ty, name: &str) -> bool {
+    Body::of_ty(ctx, ty, "transform.op").is_some_and(|b| b.trim().trim_start_matches('<').trim_end_matches('>').trim().trim_matches('"') == name)
 }
 
 /// ODS `Transform_ConcreteOpType<"linalg.pack">`
@@ -532,8 +532,8 @@ fn concrete(itn: &Interners, ty: Ty, name: &str) -> bool {
 pub struct Transform_LinalgPackOp;
 
 impl crate::TypeConstraint for Transform_LinalgPackOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "linalg.pack")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "linalg.pack")
     }
     fn summary() -> String {
         String::from("Transform IR handle to linalg.pack operations")
@@ -545,8 +545,8 @@ impl crate::TypeConstraint for Transform_LinalgPackOp {
 pub struct Transform_TensorPadOp;
 
 impl crate::TypeConstraint for Transform_TensorPadOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "tensor.pad")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "tensor.pad")
     }
     fn summary() -> String {
         String::from("Transform IR handle to tensor.pad operations")
@@ -558,8 +558,8 @@ impl crate::TypeConstraint for Transform_TensorPadOp {
 pub struct Transform_TensorExpandShapeOp;
 
 impl crate::TypeConstraint for Transform_TensorExpandShapeOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "tensor.expand_shape")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "tensor.expand_shape")
     }
     fn summary() -> String {
         String::from("Transform IR handle to tensor.expand_shape operations")
@@ -571,8 +571,8 @@ impl crate::TypeConstraint for Transform_TensorExpandShapeOp {
 pub struct Transform_LinalgTransposeOp;
 
 impl crate::TypeConstraint for Transform_LinalgTransposeOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "linalg.transpose")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "linalg.transpose")
     }
     fn summary() -> String {
         String::from("Transform IR handle to linalg.transpose operations")
@@ -584,8 +584,8 @@ impl crate::TypeConstraint for Transform_LinalgTransposeOp {
 pub struct Transform_LinalgUnpackOp;
 
 impl crate::TypeConstraint for Transform_LinalgUnpackOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "linalg.unpack")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "linalg.unpack")
     }
     fn summary() -> String {
         String::from("Transform IR handle to linalg.unpack operations")
@@ -597,8 +597,8 @@ impl crate::TypeConstraint for Transform_LinalgUnpackOp {
 pub struct Transform_TensorEmptyOp;
 
 impl crate::TypeConstraint for Transform_TensorEmptyOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "tensor.empty")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "tensor.empty")
     }
     fn summary() -> String {
         String::from("Transform IR handle to tensor.empty operations")
@@ -610,8 +610,8 @@ impl crate::TypeConstraint for Transform_TensorEmptyOp {
 pub struct Transform_TensorCollapseShapeOp;
 
 impl crate::TypeConstraint for Transform_TensorCollapseShapeOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "tensor.collapse_shape")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "tensor.collapse_shape")
     }
     fn summary() -> String {
         String::from("Transform IR handle to tensor.collapse_shape operations")
@@ -623,8 +623,8 @@ impl crate::TypeConstraint for Transform_TensorCollapseShapeOp {
 pub struct Transform_TensorExtractSliceOp;
 
 impl crate::TypeConstraint for Transform_TensorExtractSliceOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "tensor.extract_slice")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "tensor.extract_slice")
     }
     fn summary() -> String {
         String::from("Transform IR handle to tensor.extract_slice operations")
@@ -636,8 +636,8 @@ impl crate::TypeConstraint for Transform_TensorExtractSliceOp {
 pub struct Transform_LinalgCopyOp;
 
 impl crate::TypeConstraint for Transform_LinalgCopyOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "linalg.copy")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "linalg.copy")
     }
     fn summary() -> String {
         String::from("Transform IR handle to linalg.copy operations")
@@ -649,8 +649,8 @@ impl crate::TypeConstraint for Transform_LinalgCopyOp {
 pub struct Transform_BufferizationAllocTensorOp;
 
 impl crate::TypeConstraint for Transform_BufferizationAllocTensorOp {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        concrete(itn, ty, "bufferization.alloc_tensor")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        concrete(ctx, ty, "bufferization.alloc_tensor")
     }
     fn summary() -> String {
         String::from("Transform IR handle to bufferization.alloc_tensor operations")
@@ -662,8 +662,8 @@ impl crate::TypeConstraint for Transform_BufferizationAllocTensorOp {
 pub struct Transform_AnyHandleType;
 
 impl crate::TypeConstraint for Transform_AnyHandleType {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        matches!(interface(itn, ty), 1 | 3)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        matches!(interface(ctx, ty), 1 | 3)
     }
     fn summary() -> String {
         String::from("any transform handle")
@@ -675,8 +675,8 @@ impl crate::TypeConstraint for Transform_AnyHandleType {
 pub struct Transform_AnyHandleOrParam;
 
 impl crate::TypeConstraint for Transform_AnyHandleOrParam {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        interface(itn, ty) != 0
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        interface(ctx, ty) != 0
     }
     fn summary() -> String {
         String::from("any transform handle or parameter")

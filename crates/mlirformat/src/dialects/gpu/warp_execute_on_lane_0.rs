@@ -28,7 +28,7 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
         p.expect("[")?;
         let size: i64 = p.number()?;
         p.expect("]")?;
-        f.warp_size = Body::int_attr(ssa.cfg().interners(), size, Ty::I64);
+        f.warp_size = Body::int_attr(ssa.ctx(), size, Ty::I64);
         if p.eat_kw("args") {
             p.expect("(")?;
             f.args = p.values(ssa)?;
@@ -54,17 +54,16 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
 
 impl IRPrint for WarpExecuteOnLane0Op {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let size = match itn.attr_data(self.warp_size) {
-            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(itn, self.warp_size),
-            _ => Printer::attr_text(itn, self.warp_size),
+        let size = match ctx.attr_data(self.warp_size) {
+            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(ctx, self.warp_size),
+            _ => Printer::attr_text(ctx, self.warp_size),
         };
         let mut out = format!("({})[{size}]", p.value(self.laneid));
         if !self.args.is_empty() {
-            out.push_str(&format!(" args({} : {})", p.values(&self.args), Printer::types_text(itn, self.args.iter().map(|v| ssa.value(*v).ty()))));
+            out.push_str(&format!(" args({} : {})", p.values(&self.args), Printer::types_text(ctx, self.args.iter().map(|v| ssa.value(*v).ty()))));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> ({})", Printer::types_text(itn, self.results.iter().copied())));
+            out.push_str(&format!(" -> ({})", Printer::types_text(ctx, self.results.iter().copied())));
         }
         out.push(' ');
         if self.results.is_empty() {
@@ -72,7 +71,7 @@ impl IRPrint for WarpExecuteOnLane0Op {
         } else {
             out.push_str(&p.region(ctx, ssa, self.warp_region, true));
         }
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
         out
     }
 }

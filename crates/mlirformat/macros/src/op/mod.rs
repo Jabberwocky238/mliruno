@@ -157,7 +157,7 @@ pub enum Infer {
     El(Ident),
     /// `tensor = x`：`x` 是张量类型时结果就是它，否则没有结果（目标风格 op 的结果）
     Tensor(Ident),
-    /// `map(x, f)`：`f(itn, x)`，`f: fn(&Interners, Ty) -> Ty`（MLIR 的 `TypesMatchWith` 带变换）
+    /// `map(x, f)`：`f(ctx, x)`，`f: fn(&Context, Ty) -> Ty`（MLIR 的 `TypesMatchWith` 带变换）
     Map(Ident, syn::Path),
 }
 
@@ -620,8 +620,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let (props_fn, props_hook) = match &props {
         Some(props) => (
             quote! {
-                fn __ir_props(op: &#root::Operation, itn: &#root::Interners) -> ::core::result::Result<(), ::std::string::String> {
-                    let _ = itn;
+                fn __ir_props(op: &#root::Operation, ctx: &#root::Context) -> ::core::result::Result<(), ::std::string::String> {
+                    let _ = ctx;
                     #props
                 }
             },
@@ -676,7 +676,7 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
             }
         } else {
             // 组数编译期已知：定长数组，不分配
-            quote!(let #ranges = #root::OpField::groups_of::<#n>(op, itn, #root::Part::#part, <Self as #root::Op>::SLOTS, #seg)?;)
+            quote!(let #ranges = #root::OpField::groups_of::<#n>(op, ctx, #root::Part::#part, <Self as #root::Op>::SLOTS, #seg)?;)
         };
         let inits = fs
             .iter()
@@ -686,10 +686,10 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 // 单个字段的位置：都是单个时就是 k，否则取分组区间的起点
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
-                    ("results", Arity::One) if f.reg => quote!(<#ty as #root::Reg>::from_type(itn, #list[#at]).ok()?),
+                    ("results", Arity::One) if f.reg => quote!(<#ty as #root::Reg>::from_type(ctx, #list[#at]).ok()?),
                     ("results", Arity::Optional | Arity::Variadic) if f.reg => {
                         let inner = arity_of(ty).1;
-                        let each = quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| <#inner as #root::Reg>::from_type(itn, t).ok()));
+                        let each = quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| <#inner as #root::Reg>::from_type(ctx, t).ok()));
                         if f.arity == Arity::Optional { quote!(match #each.next() { ::core::option::Option::Some(r) => ::core::option::Option::Some(r?), ::core::option::Option::None => ::core::option::Option::None }) } else { quote!(#each.collect::<::core::option::Option<_>>()?) }
                     }
                     (_, Arity::One) => quote!(#list[#at]),
@@ -713,7 +713,7 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
             let Role::Prop { name, .. } = &f.role else { unreachable!() };
             prop_names.push(name.clone());
-            quote!(#id: <#ty as #root::PropValue>::from_attr(itn, __props[#k], &#sp).ok()?)
+            quote!(#id: <#ty as #root::PropValue>::from_attr(ctx, __props[#k], &#sp).ok()?)
         })
         .collect();
     // properties 按槽位次序存值：第 k 个就在第 k 位；可丢弃属性只扫一遍，与字段同名的只在 property 缺席时补上，其余留在 `attrs`
@@ -729,7 +729,7 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
             }
             let mut __attrs = ::std::vec::Vec::new();
             for &(__n, __v) in op.attrs() {
-                let __k = match itn.sym_str(__n) {
+                let __k = match ctx.sym_str(__n) {
                     #(#prop_names => #ks,)*
                     _ => {
                         __attrs.push((__n, __v));
@@ -745,8 +745,8 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
     // 每个 op 只留一份：注册表的各包装（accepts / restate / verify / print …）与 `get::<T>()` 都转调它，不各内联一份（编译时间，X 节 47–49）
     Ok(quote! {
             #[inline(never)]
-            fn from_op(op: &#root::Operation, itn: &#root::Interners) -> ::core::option::Option<Self> {
-                if itn.sym_str(op.name()) != #op {
+            fn from_op(op: &#root::Operation, ctx: &#root::Context) -> ::core::option::Option<Self> {
+                if ctx.sym_str(op.name()) != #op {
                     return ::core::option::Option::None;
                 }
                 #props_scan
@@ -777,15 +777,15 @@ fn hand_written(s: &Schema) -> TokenStream {
         let Role::Prop { name, .. } = &f.role else { unreachable!() };
         arms.push(quote! {
             #name => {
-                self.#id = <#ty as #root::PropValue>::from_attr(itn, ::core::option::Option::Some(__v), &#sp).map_err(|()| ::std::format!("bad attribute `{}`", #name))?;
+                self.#id = <#ty as #root::PropValue>::from_attr(ctx, ::core::option::Option::Some(__v), &#sp).map_err(|()| ::std::format!("bad attribute `{}`", #name))?;
             }
         });
         pushes.push(quote! {
             if !elided.contains(&#name)
-                && <#ty as #root::PropValue>::present(&self.#id, itn, &#sp)
-                && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, itn, &#sp)
+                && <#ty as #root::PropValue>::present(&self.#id, ctx, &#sp)
+                && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, ctx, &#sp)
             {
-                __all.push((itn.sym(#name), a));
+                __all.push((ctx.sym(#name), a));
             }
         });
     }
@@ -793,9 +793,9 @@ fn hand_written(s: &Schema) -> TokenStream {
         impl #ident {
             /// 读到的 attr-dict：名字是 property 的落到对应字段，其余追加到 `self.attrs`
             #[doc(hidden)]
-            pub fn __absorb_attrs(&mut self, itn: &#root::Interners, attrs: ::std::vec::Vec<(#root::Sym, #root::Attr)>) -> ::core::result::Result<(), ::std::string::String> {
+            pub fn __absorb_attrs(&mut self, ctx: &#root::Context, attrs: ::std::vec::Vec<(#root::Sym, #root::Attr)>) -> ::core::result::Result<(), ::std::string::String> {
                 for (__n, __v) in attrs {
-                    match itn.sym_str(__n) {
+                    match ctx.sym_str(__n) {
                         #(#arms)*
                         _ => self.attrs.push((__n, __v)),
                     }
@@ -805,11 +805,11 @@ fn hand_written(s: &Schema) -> TokenStream {
 
             /// 要写进 attr-dict 的属性：`self.attrs` 加上不在 `elided` 里、取值不是缺省值的 property，按名字排序
             #[doc(hidden)]
-            pub fn __attrs_with_props(&self, itn: &#root::Interners, elided: &[&str]) -> ::std::vec::Vec<(#root::Sym, #root::Attr)> {
+            pub fn __attrs_with_props(&self, ctx: &#root::Context, elided: &[&str]) -> ::std::vec::Vec<(#root::Sym, #root::Attr)> {
                 let _ = elided;
                 let mut __all = self.attrs.clone();
                 #(#pushes)*
-                #root::Printer::sort_by_name(itn, &mut __all);
+                #root::Printer::sort_by_name(ctx, &mut __all);
                 __all
             }
         }
@@ -875,8 +875,8 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             ("region", Arity::One) => quote!(.with_region()),
             ("region", Arity::Optional) => quote!(.with_regions(usize::from(self.#id.is_some()))),
             ("region", Arity::Variadic) => quote!(.with_regions(self.#id.len())),
-            (_, Arity::One) if f.reg => quote!(.#one(#root::Reg::ty(self.#id, itn))),
-            (_, _) if f.reg => quote!(.#many(self.#id.iter().map(|&r| #root::Reg::ty(r, itn)))),
+            (_, Arity::One) if f.reg => quote!(.#one(#root::Reg::ty(self.#id, ctx))),
+            (_, _) if f.reg => quote!(.#many(self.#id.iter().map(|&r| #root::Reg::ty(r, ctx)))),
             (_, Arity::One) => quote!(.#one(self.#id)),
             (_, Arity::Optional) => quote!(.#many(self.#id)),
             (_, Arity::Variadic) => quote!(.#many(self.#id.iter().copied())),
@@ -906,7 +906,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
                 Arity::Variadic => quote!(self.#id.len() as i64),
             }
         });
-        quote!(.with_prop(::core::option::Option::Some(itn.attr(#root::AttrData::DenseArray { elem: #root::Ty::I32, values: ::std::boxed::Box::new([#(#sizes),*]) }))))
+        quote!(.with_prop(::core::option::Option::Some(ctx.attr(#root::AttrData::DenseArray { elem: #root::Ty::I32, values: ::std::boxed::Box::new([#(#sizes),*]) }))))
     };
     let op_segs = segs(seg_flags[0], &|r| matches!(r, Role::Operand { .. }));
     let [op_has, res_has] = seg_flags;
@@ -915,7 +915,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
         .props()
         .map(|f| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
-            quote!(.with_prop(<#ty as #root::PropValue>::to_attr(&self.#id, itn, &#sp)))
+            quote!(.with_prop(<#ty as #root::PropValue>::to_attr(&self.#id, ctx, &#sp)))
         })
         .collect();
     let slots = slots(s);
@@ -934,9 +934,9 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             const DEFAULT_DIALECT: &str = #default_dialect;
             const TRAITS: &[&str] = &[#(#root::Traits::#traits),*];
 
-            fn to_op(&self, itn: &#root::Interners) -> #root::Operation {
+            fn to_op(&self, ctx: &#root::Context) -> #root::Operation {
                 // properties 按槽位次序、分段属性在末尾（同 `Op::SEGMENTS`）
-                let mut op = #root::Operation::new(itn.sym(#op)) #(#groups)* #(#props)* #op_segs #res_segs;
+                let mut op = #root::Operation::new(ctx.sym(#op)) #(#groups)* #(#props)* #op_segs #res_segs;
                 op.set_attrs(self.attrs.clone());
                 op
             }

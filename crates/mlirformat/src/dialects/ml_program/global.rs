@@ -31,8 +31,8 @@ impl<'a> IRParse<'a> for GlobalOp {
             let a = p.attr()?;
             p.expect(")")?;
             // 同 MLIR：dense 初值按元素值打印（splat、浮点 APFloat 写法）
-            let itn = p.interners();
-            Some(Const::of(itn, a).map_or(a, |c| c.into_attr(itn)))
+            let ctx = p.ctx();
+            Some(Const::of(ctx, a).map_or(a, |c| c.into_attr(ctx)))
         } else {
             None
         };
@@ -51,9 +51,9 @@ impl IRPrint for GlobalOp {
         }
         out.push_str(&format!(" {}", crate::Printer::symbol_text(&self.sym_name)));
         if let Some(a) = self.value {
-            out.push_str(&format!("({})", Printer::attr_text(ssa.cfg().interners(), a)));
+            out.push_str(&format!("({})", Printer::attr_text(ssa.ctx(), a)));
         }
-        out.push_str(&format!(" : {}{}", crate::Printer::type_text(ssa.cfg().interners(), self.type_), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[])));
+        out.push_str(&format!(" : {}{}", crate::Printer::type_text(ssa.ctx(), self.type_), p.attr_dict(ssa.ctx(), &self.attrs, &[])));
         out
     }
 }
@@ -61,17 +61,17 @@ impl IRPrint for GlobalOp {
 /// 符号：`private` 的全局量按 `internal`，否则 `external`
 impl crate::Symbol for GlobalOp {
     #[inline]
-    fn name<'s>(&'s self, _: &'s mlircontext::Interners) -> &'s str {
+    fn name<'s>(&'s self, _: &'s mlircontext::Context) -> &'s str {
         &self.sym_name
     }
 
     #[inline]
-    fn visibility(&self, _: &mlircontext::Interners) -> crate::SymbolVisibility {
+    fn visibility(&self, _: &mlircontext::Context) -> crate::SymbolVisibility {
         crate::SymbolVisibility::from_word(self.sym_visibility.as_deref())
     }
 
     #[inline]
-    fn linkage(&self, itn: &mlircontext::Interners) -> crate::Linkage {
-        if self.visibility(itn) == crate::SymbolVisibility::Private { crate::Linkage::Internal } else { crate::Linkage::External }
+    fn linkage(&self, ctx: &mlircontext::Context) -> crate::Linkage {
+        if self.visibility(ctx) == crate::SymbolVisibility::Private { crate::Linkage::Internal } else { crate::Linkage::External }
     }
 }

@@ -57,7 +57,7 @@ impl<'a> IRParse<'a> for FillRng2d {
 impl NamedStructured for FillRng2d {
     /// 三个标量输入的 map 为空，输出为恒等
     fn parts(&self, ssa: &StaticSingleAssignment<'_>) -> NamedParts<'_> {
-        let rank = self.outputs.first().and_then(|&o| Shaped::dims_of(ssa.value(o).ty(), ssa.cfg().interners())).map_or(2, |d| d.len() as u32);
+        let rank = self.outputs.first().and_then(|&o| Shaped::dims_of(ssa.value(o).ty(), ssa.ctx())).map_or(2, |d| d.len() as u32);
         let empty = AffineMap { dims: rank, syms: 0, results: Vec::new() };
         let mut maps = vec![empty; self.inputs.len()];
         maps.extend(self.outputs.iter().map(|_| AffineMap::identity(rank)));

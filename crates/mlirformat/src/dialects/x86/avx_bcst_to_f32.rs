@@ -53,10 +53,10 @@ const fn form(mnemonic: &'static str, pp: u8, elem: Elem) -> VForm {
 impl BcstToPackedF32Op {
     /// 按地址寄存器带的元素类型选指令
     fn form(&self, ssa: &StaticSingleAssignment<'_>) -> Result<&'static VForm, PrintError> {
-        match ptr_elem(ssa.cfg().interners(), ssa.value(self.a).ty()) {
+        match ptr_elem(ssa.ctx(), ssa.value(self.a).ty()) {
             Some(Elem::Bf16) => Ok(&FORMS[0]),
             Some(Elem::F16) => Ok(&FORMS[1]),
-            _ => Err(PrintError::new(format!("x86.avx.bcst_to_f32.packed: 地址 {} 没带 bf16 / f16 元素类型", Printer::type_text(ssa.cfg().interners(), ssa.value(self.a).ty())))),
+            _ => Err(PrintError::new(format!("x86.avx.bcst_to_f32.packed: 地址 {} 没带 bf16 / f16 元素类型", Printer::type_text(ssa.ctx(), ssa.value(self.a).ty())))),
         }
     }
 

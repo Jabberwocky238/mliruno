@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Interners, ShapedKind, Ty};
+use mlircontext::{Context, ShapedKind, Ty};
 
 use super::type_constraint::TypeConstraint;
 use super::integer::signless;
@@ -13,8 +13,8 @@ use crate::shaped::Shaped;
 pub struct BoolLike;
 
 impl TypeConstraint for BoolLike {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        like(itn, ty, |t| t == Ty::I1)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        like(ctx, ty, |t| t == Ty::I1)
     }
 
     fn summary() -> String {
@@ -26,8 +26,8 @@ impl TypeConstraint for BoolLike {
 pub struct FloatLike;
 
 impl TypeConstraint for FloatLike {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        like(itn, ty, |t| float(itn, t))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        like(ctx, ty, |t| float(ctx, t))
     }
 
     fn summary() -> String {
@@ -39,8 +39,8 @@ impl TypeConstraint for FloatLike {
 pub struct SignlessIntegerOrIndexLike;
 
 impl TypeConstraint for SignlessIntegerOrIndexLike {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        like(itn, ty, |t| signless(itn, t, true) || t == Ty::INDEX)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        like(ctx, ty, |t| signless(ctx, t, true) || t == Ty::INDEX)
     }
 
     fn summary() -> String {
@@ -52,8 +52,8 @@ impl TypeConstraint for SignlessIntegerOrIndexLike {
 pub struct NonZeroSignlessIntegerOrIndexLike;
 
 impl TypeConstraint for NonZeroSignlessIntegerOrIndexLike {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        like(itn, ty, |t| non_zero_or_index(itn, t))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        like(ctx, ty, |t| non_zero_or_index(ctx, t))
     }
 
     fn summary() -> String {
@@ -65,8 +65,8 @@ impl TypeConstraint for NonZeroSignlessIntegerOrIndexLike {
 pub struct SignlessFixedWidthIntegerLike;
 
 impl TypeConstraint for SignlessFixedWidthIntegerLike {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        like(itn, ty, |t| signless(itn, t, false))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        like(ctx, ty, |t| signless(ctx, t, false))
     }
 
     fn summary() -> String {
@@ -78,8 +78,8 @@ impl TypeConstraint for SignlessFixedWidthIntegerLike {
 pub struct IndexCastLike;
 
 impl TypeConstraint for IndexCastLike {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        like(itn, ty, |t| non_zero_or_index(itn, t)) || memref_of(itn, ty, |t| non_zero_or_index(itn, t))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        like(ctx, ty, |t| non_zero_or_index(ctx, t)) || memref_of(ctx, ty, |t| non_zero_or_index(ctx, t))
     }
 
     fn summary() -> String {
@@ -91,9 +91,9 @@ impl TypeConstraint for IndexCastLike {
 pub struct BitcastLike;
 
 impl TypeConstraint for BitcastLike {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        let scalar = |t: Ty| signless(itn, t, false) || float(itn, t);
-        like(itn, ty, scalar) || memref_of(itn, ty, scalar)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        let scalar = |t: Ty| signless(ctx, t, false) || float(ctx, t);
+        like(ctx, ty, scalar) || memref_of(ctx, ty, scalar)
     }
 
     fn summary() -> String {
@@ -102,18 +102,18 @@ impl TypeConstraint for BitcastLike {
 }
 
 /// 标量本身满足 `scalar`，或是元素满足 `scalar` 的 vector / tensor
-fn like(itn: &Interners, ty: Ty, scalar: impl Fn(Ty) -> bool) -> bool {
-    match Shaped::of(ty, itn) {
+fn like(ctx: &Context, ty: Ty, scalar: impl Fn(Ty) -> bool) -> bool {
+    match Shaped::of(ty, ctx) {
         Some(s) => s.kind != ShapedKind::MemRef && scalar(s.elem),
         None => scalar(ty),
     }
 }
 
 /// 元素满足 `scalar` 的 memref
-fn memref_of(itn: &Interners, ty: Ty, scalar: impl Fn(Ty) -> bool) -> bool {
-    Shaped::of(ty, itn).is_some_and(|s| s.kind == ShapedKind::MemRef && scalar(s.elem))
+fn memref_of(ctx: &Context, ty: Ty, scalar: impl Fn(Ty) -> bool) -> bool {
+    Shaped::of(ty, ctx).is_some_and(|s| s.kind == ShapedKind::MemRef && scalar(s.elem))
 }
 
-fn non_zero_or_index(itn: &Interners, t: Ty) -> bool {
-    signless(itn, t, false) || t == Ty::INDEX
+fn non_zero_or_index(ctx: &Context, t: Ty) -> bool {
+    signless(ctx, t, false) || t == Ty::INDEX
 }

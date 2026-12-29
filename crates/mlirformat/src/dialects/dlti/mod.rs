@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Interners, Ty};
+use mlircontext::{Attr, Context, Ty};
 
 use crate::{Body, Cursor};
 
@@ -15,8 +15,8 @@ pub struct DlSpec<'s> {
 
 impl<'s> DlSpec<'s> {
     /// 属性是 `#dlti.dl_spec<..>` 时读出各项（键、值的写法）
-    pub fn of(a: Attr, itn: &'s Interners) -> Option<Self> {
-        let mut rest = Body::of(itn, a, "dlti.dl_spec")?.strip_prefix('<')?.strip_suffix('>')?.trim();
+    pub fn of(a: Attr, ctx: &'s Context) -> Option<Self> {
+        let mut rest = Body::of(ctx, a, "dlti.dl_spec")?.strip_prefix('<')?.strip_suffix('>')?.trim();
         let mut entries = Vec::new();
         while !rest.is_empty() {
             let (item, after) = Body::split_top(rest).unwrap_or((rest, ""));
@@ -34,14 +34,14 @@ impl<'s> DlSpec<'s> {
     }
 
     /// 字符串键 `"key"` 的值
-    pub fn string_entry(&self, itn: &Interners, key: &str) -> Option<Attr> {
+    pub fn string_entry(&self, ctx: &Context, key: &str) -> Option<Attr> {
         let (_, v) = self.entries.iter().find(|(k, _)| k.strip_prefix('"').and_then(|k| k.strip_suffix('"')) == Some(key))?;
-        Cursor::parse_attr(itn, v).ok()
+        Cursor::parse_attr(ctx, v).ok()
     }
 
     /// 类型键 `ty` 的值（键按类型比，不比写法）
-    pub fn type_entry(&self, itn: &Interners, ty: Ty) -> Option<Attr> {
-        let (_, v) = self.entries.iter().find(|(k, _)| !k.starts_with('"') && Cursor::parse_type(itn, k).is_ok_and(|t| t == ty))?;
-        Cursor::parse_attr(itn, v).ok()
+    pub fn type_entry(&self, ctx: &Context, ty: Ty) -> Option<Attr> {
+        let (_, v) = self.entries.iter().find(|(k, _)| !k.starts_with('"') && Cursor::parse_type(ctx, k).is_ok_and(|t| t == ty))?;
+        Cursor::parse_attr(ctx, v).ok()
     }
 }

@@ -28,16 +28,16 @@ impl<'a> IRParse<'a> for InsertValueOp {
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let ty = p.ty()?;
-        let Some(elem) = LlvmTy::element_type(ssa.cfg().interners(), ty, &pos) else { return p.err("invalid position for the aggregate type") };
+        let Some(elem) = LlvmTy::element_type(ssa.ctx(), ty, &pos) else { return p.err("invalid position for the aggregate type") };
         p.typed(ssa, container, ty);
         p.typed(ssa, value, elem);
-        Ok(InsertValueOp { container, value, position: position_attr(ssa.cfg().interners(), &pos, 64), res: ty, attrs })
+        Ok(InsertValueOp { container, value, position: position_attr(ssa.ctx(), &pos, 64), res: ty, attrs })
     }
 }
 
 impl IRPrint for InsertValueOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         // 末尾的空格同 MLIR：custom<..> 什么也不打印，但前面照样留了空格
-        alloc::format!(" {}, {}{}{} : {} ", p.value(self.value), p.value(self.container), print_position(ssa.cfg().interners(), self.position), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]), Printer::type_text(ssa.cfg().interners(), ssa.value(self.container).ty()))
+        alloc::format!(" {}, {}{}{} : {} ", p.value(self.value), p.value(self.container), print_position(ssa.ctx(), self.position), p.attr_dict(ssa.ctx(), &self.attrs, &[]), Printer::type_text(ssa.ctx(), ssa.value(self.container).ty()))
     }
 }

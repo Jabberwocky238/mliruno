@@ -22,8 +22,8 @@ impl<'a> IRParse<'a> for RuntimeLoadOp {
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let ty = p.ty_stripped("!async.value")?;
-        let itn = ssa.cfg().interners();
-        let Some(result) = AsyncTy::unwrapped(itn, ty) else { return p.err("expected !async.value type") };
+        let ctx = ssa.ctx();
+        let Some(result) = AsyncTy::unwrapped(ctx, ty) else { return p.err("expected !async.value type") };
         p.typed(ssa, storage, ty);
         Ok(RuntimeLoadOp { storage, result, attrs })
     }
@@ -31,6 +31,6 @@ impl<'a> IRParse<'a> for RuntimeLoadOp {
 
 impl IRPrint for RuntimeLoadOp {
     fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        alloc::format!(" {}{} : {}", p.value(self.storage), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]), Printer::type_stripped(ssa.cfg().interners(), ssa.value(self.storage).ty(), "!async.value"))
+        alloc::format!(" {}{} : {}", p.value(self.storage), p.attr_dict(ssa.ctx(), &self.attrs, &[]), Printer::type_stripped(ssa.ctx(), ssa.value(self.storage).ty(), "!async.value"))
     }
 }

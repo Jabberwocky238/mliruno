@@ -63,9 +63,9 @@ impl<'a> IRParse<'a> for MmaSpOp {
         p.typed(ssa, op.sparse_metadata, Ty::I32);
         p.typed(ssa, op.sparsity_selector, Ty::I32);
         // 单元属性没有值，按名字看在不在
-        op.ordered_metadata = attrs.iter().position(|&(n, _)| ssa.cfg().interners().sym_str(n) == "orderedMetadata").map(|i| attrs.remove(i)).is_some();
-        let itn = ssa.cfg().interners();
-        let mut take = |name: &str| MmaOp::take(itn, &mut attrs, name);
+        op.ordered_metadata = attrs.iter().position(|&(n, _)| ssa.ctx().sym_str(n) == "orderedMetadata").map(|i| attrs.remove(i)).is_some();
+        let ctx = ssa.ctx();
+        let mut take = |name: &str| MmaOp::take(ctx, &mut attrs, name);
         let Some(shape) = take("shape") else { return p.err("nvvm.mma.sp.sync needs `shape`") };
         op.shape = shape;
         op.int_overflow_behavior = take("intOverflowBehavior");
@@ -74,8 +74,8 @@ impl<'a> IRParse<'a> for MmaSpOp {
         for (i, name) in ["multiplicandAPtxType", "multiplicandBPtxType"].into_iter().enumerate() {
             let v = match take(name) {
                 Some(v) => v,
-                None => match MmaOp::infer_mma_type(&Printer::type_text(itn, types[i]), false) {
-                    Some(w) => MmaOp::mma_type_attr(itn, w),
+                None => match MmaOp::infer_mma_type(&Printer::type_text(ctx, types[i]), false) {
+                    Some(w) => MmaOp::mma_type_attr(ctx, w),
                     None => return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred")),
                 },
             };
@@ -85,7 +85,7 @@ impl<'a> IRParse<'a> for MmaSpOp {
                 op.multiplicand_b_ptx_type = Some(v);
             }
         }
-        attrs.retain(|&(n, _)| itn.sym_str(n) != "operandSegmentSizes");
+        attrs.retain(|&(n, _)| ctx.sym_str(n) != "operandSegmentSizes");
         op.attrs = attrs;
         (op.operand_a, op.operand_b, op.operand_c) = (a, b, c);
         Ok(op)
@@ -94,8 +94,8 @@ impl<'a> IRParse<'a> for MmaSpOp {
 
 impl IRPrint for MmaSpOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(itn, ssa.value(*v).ty()));
+        let ctx = ssa.ctx();
+        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(ctx, ssa.value(*v).ty()));
         let mut out = String::new();
         for (name, vs) in [("A", &self.operand_a), ("B", &self.operand_b), ("C", &self.operand_c)] {
             out.push_str(&MmaOp::print_frag(p, name, vs));
@@ -103,7 +103,7 @@ impl IRPrint for MmaSpOp {
         out.push_str(&MmaOp::print_frag(p, "sparseMetadata", &[self.sparse_metadata]));
         out.push_str(&MmaOp::print_frag(p, "selector", &[self.sparsity_selector]));
         let mut all = self.attrs.clone();
-        let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (itn.sym(name), a)));
+        let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (ctx.sym(name), a)));
         put("shape", Some(self.shape));
         put("intOverflowBehavior", self.int_overflow_behavior);
         put("kind", self.kind);
@@ -115,10 +115,10 @@ impl IRPrint for MmaSpOp {
         if !inferable(&self.operand_b) {
             put("multiplicandBPtxType", self.multiplicand_b_ptx_type);
         }
-        all.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
-        out.push_str(&p.attr_dict(itn, &all, &["operandSegmentSizes"]));
+        all.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
+        out.push_str(&p.attr_dict(ctx, &all, &["operandSegmentSizes"]));
         let tys: Vec<String> = [&self.operand_a, &self.operand_b, &self.operand_c].iter().map(|vs| first_ty(vs).unwrap_or_default()).collect();
-        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(itn, self.res)));
+        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(ctx, self.res)));
         out
     }
 }

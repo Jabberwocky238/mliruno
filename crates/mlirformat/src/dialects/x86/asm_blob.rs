@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Context, Interners, Ty, ValueId};
+use mlircontext::{Attr, Context, Ty, ValueId};
 
 use crate::{Body, mlir};
 
@@ -43,17 +43,17 @@ impl crate::MemAccess for AsmBlob {
 
 impl AsmBlob {
     /// 字节 `b` 存成 `code`
-    pub fn code_attr(itn: &Interners, b: &[u8]) -> Attr {
+    pub fn code_attr(ctx: &Context, b: &[u8]) -> Attr {
         let mut s = String::with_capacity(2 * b.len());
         for x in b {
             s.push_str(&format!("{x:02x}"));
         }
-        Body::str_attr(itn, &s)
+        Body::str_attr(ctx, &s)
     }
 
     /// `code` 里的字节
-    fn bytes(&self, itn: &Interners) -> Result<Vec<u8>, crate::PrintError> {
-        let Some(s) = Body::str(itn, self.code) else { return Err(crate::PrintError::new("x86.asm_blob：code 不是字符串")) };
+    fn bytes(&self, ctx: &Context) -> Result<Vec<u8>, crate::PrintError> {
+        let Some(s) = Body::str(ctx, self.code) else { return Err(crate::PrintError::new("x86.asm_blob：code 不是字符串")) };
         if s.len() % 2 != 0 {
             return Err(crate::PrintError::new("x86.asm_blob：code 的十六进制位数是奇数"));
         }
@@ -72,7 +72,7 @@ impl<'a> crate::AsmParse<'a> for AsmBlob {
 
 impl crate::AsmPrint for AsmBlob {
     fn asm_print(&self, _ctx: &Context, ssa: &mlircontext::StaticSingleAssignment<'_>, _p: &crate::AsmPrinter) -> Result<String, crate::PrintError> {
-        let b = self.bytes(ssa.cfg().interners())?;
+        let b = self.bytes(ssa.ctx())?;
         let lines: Vec<String> = b.chunks(16).map(|w| format!(".byte {}", w.iter().map(|x| format!("0x{x:02x}")).collect::<Vec<_>>().join(", "))).collect();
         Ok(lines.join("\n"))
     }
@@ -88,7 +88,7 @@ impl<'a> crate::MCParse<'a> for AsmBlob {
 
 impl crate::MCPrint for AsmBlob {
     fn mc_print(&self, _ctx: &Context, ssa: &mlircontext::StaticSingleAssignment<'_>, out: &mut crate::McOut) -> Result<(), crate::PrintError> {
-        out.bytes(&self.bytes(ssa.cfg().interners())?);
+        out.bytes(&self.bytes(ssa.ctx())?);
         Ok(())
     }
 }

@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Interners, Sym};
+use mlircontext::{Attr, AttrData, Context, Sym};
 
 use super::common::{asm_int, int};
 use crate::{AsmCursor, Cursor, ParseError, Printer, PropValue};
@@ -32,10 +32,10 @@ impl Symbol {
         }
     }
 
-    pub(super) fn attrs(&self, itn: &Interners) -> Vec<(Sym, Attr)> {
-        let mut a = alloc::vec![(itn.sym("symbol"), itn.attr(AttrData::SymbolRef(Box::from([itn.sym(&self.name)]))))];
+    pub(super) fn attrs(&self, ctx: &Context) -> Vec<(Sym, Attr)> {
+        let mut a = alloc::vec![(ctx.sym("symbol"), ctx.attr(AttrData::SymbolRef(Box::from([ctx.sym(&self.name)]))))];
         if self.addend != 0 {
-            a.push(int(itn, "addend", self.addend));
+            a.push(int(ctx, "addend", self.addend));
         }
         a
     }
@@ -82,10 +82,10 @@ impl Default for PcRel {
 }
 
 impl PcRel {
-    fn attrs(&self, itn: &Interners) -> Vec<(Sym, Attr)> {
+    fn attrs(&self, ctx: &Context) -> Vec<(Sym, Attr)> {
         match self {
-            Self::Symbol(s) => s.attrs(itn),
-            Self::Offset(o) => alloc::vec![int(itn, "offset", *o)],
+            Self::Symbol(s) => s.attrs(ctx),
+            Self::Offset(o) => alloc::vec![int(ctx, "offset", *o)],
         }
     }
 
@@ -112,40 +112,40 @@ impl PcRel {
 
 /// 调用目标作属性 `target`（通用格式里是字典）：`target = {symbol = @foo, addend = 8}` 或 `target = {offset = 16}`
 impl PropValue for PcRel {
-    fn from_attr(itn: &Interners, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
-        let Some(AttrData::Dict(es)) = a.map(|a| itn.attr_data(a)) else { return Err(()) };
+    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        let Some(AttrData::Dict(es)) = a.map(|a| ctx.attr_data(a)) else { return Err(()) };
         // 没有值的项（unit）当作没写
-        let get = |n: &str| es.iter().find(|e| itn.sym_str(e.0) == n).filter(|e| e.1 != Attr::UNIT).map(|e| itn.attr_data(e.1));
+        let get = |n: &str| es.iter().find(|e| ctx.sym_str(e.0) == n).filter(|e| e.1 != Attr::UNIT).map(|e| ctx.attr_data(e.1));
         let num = |a: Option<&AttrData>| a.map_or(Ok(0), |a| a.as_i64().ok_or(()));
-        if es.iter().any(|e| !matches!(itn.sym_str(e.0), "symbol" | "addend" | "offset")) {
+        if es.iter().any(|e| !matches!(ctx.sym_str(e.0), "symbol" | "addend" | "offset")) {
             return Err(());
         }
         match (get("symbol"), get("offset")) {
-            (Some(AttrData::SymbolRef(s)), None) if s.len() == 1 => Ok(Self::Symbol(Symbol { name: itn.sym_str(s[0]).to_string(), addend: num(get("addend"))? })),
+            (Some(AttrData::SymbolRef(s)), None) if s.len() == 1 => Ok(Self::Symbol(Symbol { name: ctx.sym_str(s[0]).to_string(), addend: num(get("addend"))? })),
             (None, Some(o)) if get("addend").is_none() => Ok(Self::Offset(num(Some(o))?)),
             _ => Err(()),
         }
     }
 
-    fn to_attr(&self, itn: &Interners, _: &Slot) -> Option<Attr> {
-        Some(itn.attr(AttrData::Dict(self.attrs(itn).into())))
+    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
+        Some(ctx.attr(AttrData::Dict(self.attrs(ctx).into())))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let at = p.pos();
         let a = p.attr()?;
-        Self::from_attr(p.interners(), Some(a), spec).or_else(|()| Err(ParseError::new(at, "调用目标应为 {symbol = @f[, addend = n]} 或 {offset = n}")))
+        Self::from_attr(p.ctx(), Some(a), spec).or_else(|()| Err(ParseError::new(at, "调用目标应为 {symbol = @f[, addend = n]} 或 {offset = n}")))
     }
 
-    fn print(&self, itn: &Interners, spec: &Slot) -> String {
-        self.to_attr(itn, spec).map(|a| Printer::attr_text(itn, a)).unwrap_or_default()
+    fn print(&self, ctx: &Context, spec: &Slot) -> String {
+        self.to_attr(ctx, spec).map(|a| Printer::attr_text(ctx, a)).unwrap_or_default()
     }
 
-    fn present(&self, _: &Interners, _: &Slot) -> bool {
+    fn present(&self, _: &Context, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Interners, _: &Slot) -> Self {
+    fn absent(_: &Context, _: &Slot) -> Self {
         Self::default()
     }
 

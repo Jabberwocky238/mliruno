@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attr, Interners, Ty};
+use mlircontext::{Attr, Context, Ty};
 
 use crate::{Body, Constraint};
 use crate::shaped::Shaped;
@@ -13,8 +13,8 @@ use crate::shaped::Shaped;
 pub struct SameBufferElementType;
 
 impl Constraint<(Ty, Ty)> for SameBufferElementType {
-    fn check(itn: &Interners, (send, recv): (Ty, Ty)) -> Result<(), String> {
-        let (Some(a), Some(b)) = (Shaped::memref(send, itn), Shaped::memref(recv, itn)) else { return Ok(()) };
+    fn check(ctx: &Context, (send, recv): (Ty, Ty)) -> Result<(), String> {
+        let (Some(a), Some(b)) = (Shaped::memref(send, ctx), Shaped::memref(recv, ctx)) else { return Ok(()) };
         if a.elem != b.elem {
             return Err(String::from("sendbuf and recvbuf must have the same element type"));
         }
@@ -23,8 +23,8 @@ impl Constraint<(Ty, Ty)> for SameBufferElementType {
 }
 
 /// 类型是 `!mpi.<name>`
-fn is_mpi(itn: &Interners, ty: Ty, name: &str) -> bool {
-    Body::name_ty(itn, ty).and_then(|n| n.strip_prefix("mpi.")) == Some(name)
+fn is_mpi(ctx: &Context, ty: Ty, name: &str) -> bool {
+    Body::name_ty(ctx, ty).and_then(|n| n.strip_prefix("mpi.")) == Some(name)
 }
 
 /// `MPI_Comm`：`!mpi.comm`
@@ -32,8 +32,8 @@ fn is_mpi(itn: &Interners, ty: Ty, name: &str) -> bool {
 pub struct MPI_Comm;
 
 impl crate::TypeConstraint for MPI_Comm {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        is_mpi(itn, ty, "comm")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        is_mpi(ctx, ty, "comm")
     }
 
     fn summary() -> String {
@@ -46,8 +46,8 @@ impl crate::TypeConstraint for MPI_Comm {
 pub struct MPI_Retval;
 
 impl crate::TypeConstraint for MPI_Retval {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        is_mpi(itn, ty, "retval")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        is_mpi(ctx, ty, "retval")
     }
 
     fn summary() -> String {
@@ -60,8 +60,8 @@ impl crate::TypeConstraint for MPI_Retval {
 pub struct MPI_Request;
 
 impl crate::TypeConstraint for MPI_Request {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        is_mpi(itn, ty, "request")
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        is_mpi(ctx, ty, "request")
     }
 
     fn summary() -> String {
@@ -74,8 +74,8 @@ impl crate::TypeConstraint for MPI_Request {
 pub struct MPI_ErrorClassAttr;
 
 impl crate::AttrConstraint for MPI_ErrorClassAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        Body::name(itn, a) == Some("mpi.errclass")
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        Body::name(ctx, a) == Some("mpi.errclass")
     }
 
     fn summary() -> String {

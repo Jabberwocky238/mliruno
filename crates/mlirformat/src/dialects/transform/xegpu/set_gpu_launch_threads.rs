@@ -19,7 +19,7 @@ pub struct SetGPULaunchThreadsOp {
 impl<'a> IRParse<'a> for SetGPULaunchThreadsOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.xegpu.set_gpu_launch_threads", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.xegpu.set_gpu_launch_threads", false);
         let target = p.value(ssa)?;
         if !p.eat_kw("threads") {
             return p.err("expected `threads`");
@@ -37,9 +37,8 @@ impl<'a> IRParse<'a> for SetGPULaunchThreadsOp {
 impl IRPrint for SetGPULaunchThreadsOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
-        let d = syntax::dict::<Self>(p, itn, &s, &["static_threads"], &[], false);
-        format!(" {} threads = {}{d}{}", p.value(self.target), syntax::show_list(p, itn, &self.threads, self.static_threads), syntax::show_operand_types(ssa, &s))
+        let s = self.to_op(ctx);
+        let d = syntax::dict::<Self>(p, ctx, &s, &["static_threads"], &[], false);
+        format!(" {} threads = {}{d}{}", p.value(self.target), syntax::show_list(p, ctx, &self.threads, self.static_threads), syntax::show_operand_types(ssa, &s))
     }
 }

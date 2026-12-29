@@ -6,7 +6,7 @@
 //! 读 SSA 形式时把每个值换成 `d<i>` / `s<j>`、拼成仿射映射的文字再交给 [`AffineMap::parse`]，
 //! 化简规则与读 `affine_map<..>` 时完全相同。
 
-use mlircontext::{Attr, AttrData, AttrTrait, Interners, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, StaticSingleAssignment, Ty, ValueId};
 
 use crate::{AffineExpr, AffineMap, Cursor, ParseError, Printer};
 
@@ -151,8 +151,8 @@ pub(super) fn show_exprs(p: &Printer<'_>, map: &AffineMap, operands: &[ValueId])
 }
 
 /// 属性里的仿射映射；不是时为空映射
-pub(super) fn map_of(itn: &Interners, a: Attr) -> AffineMap {
-    AffineMap::of(a, itn).unwrap_or(AffineMap { dims: 0, syms: 0, results: Vec::new() })
+pub(super) fn map_of(ctx: &Context, a: Attr) -> AffineMap {
+    AffineMap::of(a, ctx).unwrap_or(AffineMap { dims: 0, syms: 0, results: Vec::new() })
 }
 
 /// `(%d, ..)[%s, ..]`：维度与可选的符号操作数（MLIR 的 `parseDimAndSymbolList`）；返回操作数与维数
@@ -185,10 +185,10 @@ pub(super) fn read_bound<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssig
         let v = p.value(ssa)?;
         p.typed(ssa, v, Ty::INDEX);
         let map = AffineMap { dims: 0, syms: 1, results: vec![AffineExpr::Sym(0)] };
-        return Ok((map.attr(p.interners()), vec![v]));
+        return Ok((map.attr(p.ctx()), vec![v]));
     }
     let a = p.attr()?;
-    if let Some(map) = AffineMap::of(a, p.interners()) {
+    if let Some(map) = AffineMap::of(a, p.ctx()) {
         let (operands, dims) = read_call(p, ssa)?;
         if map.dims as usize != dims || (map.dims + map.syms) as usize != operands.len() {
             return p.err("affine.for: operand count and affine map dim / symbol count must match");
@@ -196,10 +196,10 @@ pub(super) fn read_bound<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssig
         if map.results.len() > 1 && !prefixed {
             return p.err(format!("affine.for: a bound map with multiple results requires `{kw}`"));
         }
-        return Ok((map.attr(p.interners()), operands));
+        return Ok((map.attr(p.ctx()), operands));
     }
-    match *p.interners().attr_data(a) {
-        AttrData::Int { value, .. } => Ok((AffineMap::constant(value).attr(p.interners()), Vec::new())),
+    match *p.ctx().attr_data(a) {
+        AttrData::Int { value, .. } => Ok((AffineMap::constant(value).attr(p.ctx()), Vec::new())),
         AttrData::WideInt { .. } => p.err("affine.for: an integer bound"),
         _ => p.err("expected valid affine map representation for loop bounds"),
     }
@@ -207,8 +207,8 @@ pub(super) fn read_bound<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssig
 
 /// `affine.for` 的一个界的写法（MLIR 的 `printBound`）：常量映射写整数，单符号恒等映射写操作数，
 /// 其余写映射与操作数（多结果时加 `kw`）
-pub(super) fn show_bound(p: &Printer<'_>, itn: &Interners, map: Attr, operands: &[ValueId], kw: &str) -> String {
-    let m = map_of(itn, map);
+pub(super) fn show_bound(p: &Printer<'_>, ctx: &Context, map: Attr, operands: &[ValueId], kw: &str) -> String {
+    let m = map_of(ctx, map);
     if let [e] = &m.results[..] {
         match (e, m.dims, m.syms) {
             (AffineExpr::Const(c), 0, 0) => return format!("{c}"),
@@ -217,13 +217,13 @@ pub(super) fn show_bound(p: &Printer<'_>, itn: &Interners, map: Attr, operands: 
         }
     }
     let prefix = if m.results.len() > 1 { format!("{kw} ") } else { String::new() };
-    format!("{prefix}{}{}", Printer::attr_text(itn, map), show_call(p, operands, m.dims as usize))
+    format!("{prefix}{}{}", Printer::attr_text(ctx, map), show_call(p, operands, m.dims as usize))
 }
 
 /// `-> t` / `-> (t, u)`（MLIR 的 `printOptionalArrowTypeList`：单个非函数类型不加括号）；没有类型时为空串
-pub(super) fn show_arrow(itn: &Interners, types: &[Ty]) -> String {
+pub(super) fn show_arrow(ctx: &Context, types: &[Ty]) -> String {
     match types {
         [] => String::new(),
-        ts => format!(" -> {}", Printer::results_text(itn, ts)),
+        ts => format!(" -> {}", Printer::results_text(ctx, ts)),
     }
 }

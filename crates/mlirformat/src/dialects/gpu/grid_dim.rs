@@ -19,5 +19,5 @@ pub struct GridDimOp {
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`、加维度（`%grid_dim_x`）
 fn names(op: &GridDimOp, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-    index_names("gpu.grid_dim", ssa.cfg().interners(), op.dimension)
+    index_names("gpu.grid_dim", ssa.ctx(), op.dimension)
 }

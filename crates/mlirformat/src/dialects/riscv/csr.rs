@@ -509,13 +509,13 @@ impl Csr {
 
 /// 存 12 位编号
 impl crate::PropValue for Csr {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
-        let v = <u16 as crate::PropValue>::from_attr(itn, a, spec)?;
+    fn from_attr(ctx: &mlircontext::Context, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        let v = <u16 as crate::PropValue>::from_attr(ctx, a, spec)?;
         if v < 4096 { Ok(Self(v)) } else { Err(()) }
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, _: &mlircontext::Slot) -> Option<mlircontext::Attr> {
-        Some(itn.attr(mlircontext::AttrData::int(i128::from(self.0), None)))
+    fn to_attr(&self, ctx: &mlircontext::Context, _: &mlircontext::Slot) -> Option<mlircontext::Attr> {
+        Some(ctx.attr(mlircontext::AttrData::int(i128::from(self.0), None)))
     }
 
     fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
@@ -523,15 +523,15 @@ impl crate::PropValue for Csr {
         if v < 4096 { Ok(Self(v)) } else { p.err(format!("CSR 编号 {v} 超出 12 位")) }
     }
 
-    fn print(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> String {
+    fn print(&self, _: &mlircontext::Context, _: &mlircontext::Slot) -> String {
         format!("{}", self.0)
     }
 
-    fn present(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> bool {
+    fn present(&self, _: &mlircontext::Context, _: &mlircontext::Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Interners, _: &mlircontext::Slot) -> Self {
+    fn absent(_: &mlircontext::Context, _: &mlircontext::Slot) -> Self {
         Self::default()
     }
 

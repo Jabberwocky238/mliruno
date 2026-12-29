@@ -23,6 +23,6 @@ impl<'a> IRParse<'a> for InParallelOp {
 
 impl IRPrint for InParallelOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        format!(" {}{}", p.region(ctx, ssa, self.region, false), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]))
+        format!(" {}{}", p.region(ctx, ssa, self.region, false), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }

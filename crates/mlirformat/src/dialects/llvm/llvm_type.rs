@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Ty};
+use mlircontext::{Context, Ty};
 
 use crate::{Body, Printer};
 use crate::traits::LlvmTy;
@@ -17,14 +17,14 @@ pub struct LlvmPtr {
 }
 
 /// 名为 `want` 的方言类型的尖括号正文（没写为空串）；不是这种类型为 `None`
-fn body<'t>(t: Ty, want: &str, itn: &'t Interners) -> Option<&'t str> {
-    Body::of_ty(itn, t, want).map(str::trim)
+fn body<'t>(t: Ty, want: &str, ctx: &'t Context) -> Option<&'t str> {
+    Body::of_ty(ctx, t, want).map(str::trim)
 }
 
 impl LlvmPtr {
     /// 不是指针为 `None`
-    pub fn of(t: Ty, itn: &Interners) -> Option<Self> {
-        let space = body(t, "llvm.ptr", itn)?.strip_prefix('<').and_then(|b| b.strip_suffix('>')?.trim().parse().ok()).unwrap_or(0);
+    pub fn of(t: Ty, ctx: &Context) -> Option<Self> {
+        let space = body(t, "llvm.ptr", ctx)?.strip_prefix('<').and_then(|b| b.strip_suffix('>')?.trim().parse().ok()).unwrap_or(0);
         Some(Self { space })
     }
 }
@@ -48,10 +48,10 @@ pub struct LlvmArray {
 
 impl LlvmArray {
     /// 按结构建类型（元素是 llvm 类型时照 llvm 类型体的写法省略 `!llvm.` 前缀）
-    pub fn ty(&self, itn: &Interners) -> Ty {
-        let e = Printer::type_text(itn, self.elem);
+    pub fn ty(&self, ctx: &Context) -> Ty {
+        let e = Printer::type_text(ctx, self.elem);
         let e = e.strip_prefix("!llvm.").unwrap_or(&e);
-        crate::Cursor::parse_type(itn, &alloc::format!("!llvm.array<{} x {e}>", self.len)).unwrap_or(Ty::NONE)
+        crate::Cursor::parse_type(ctx, &alloc::format!("!llvm.array<{} x {e}>", self.len)).unwrap_or(Ty::NONE)
     }
 }
 
@@ -64,14 +64,14 @@ pub struct LlvmFunc {
 
 impl LlvmFunc {
     /// 按结构建类型
-    pub fn ty(&self, itn: &Interners) -> Ty {
-        super::common::llvm_func_type(itn, &self.inputs, self.result, self.variadic)
+    pub fn ty(&self, ctx: &Context) -> Ty {
+        super::common::llvm_func_type(ctx, &self.inputs, self.result, self.variadic)
     }
 }
 
 impl LlvmStruct {
     /// 按结构建 `!llvm.struct<..>`（字段里的 llvm 类型照 llvm 类型体的写法省略 `!llvm.` 前缀）
-    pub fn ty(&self, itn: &Interners) -> Ty {
+    pub fn ty(&self, ctx: &Context) -> Ty {
         let mut body = String::new();
         if let Some(n) = &self.name {
             body.push('"');
@@ -89,7 +89,7 @@ impl LlvmStruct {
                 let fs: Vec<String> = fs
                     .iter()
                     .map(|t| {
-                        let s = Printer::type_text(itn, *t);
+                        let s = Printer::type_text(ctx, *t);
                         String::from(s.strip_prefix("!llvm.").unwrap_or(&s))
                     })
                     .collect();
@@ -100,30 +100,30 @@ impl LlvmStruct {
             None if self.opaque => body.push_str(", opaque"),
             None => {}
         }
-        crate::Cursor::parse_type(itn, &alloc::format!("!llvm.struct<{body}>")).unwrap_or(Ty::NONE)
+        crate::Cursor::parse_type(ctx, &alloc::format!("!llvm.struct<{body}>")).unwrap_or(Ty::NONE)
     }
 }
 
 impl LlvmArray {
     /// `!llvm.array<N x T>`；不是数组为 `None`
-    pub fn of(t: Ty, itn: &Interners) -> Option<Self> {
-        let (len, elem) = body(t, "llvm.array", itn)?.strip_prefix('<')?.strip_suffix('>')?.split_once('x')?;
-        Some(Self { len: len.trim().parse().ok()?, elem: LlvmTy::nested_type(itn, elem.trim())? })
+    pub fn of(t: Ty, ctx: &Context) -> Option<Self> {
+        let (len, elem) = body(t, "llvm.array", ctx)?.strip_prefix('<')?.strip_suffix('>')?.split_once('x')?;
+        Some(Self { len: len.trim().parse().ok()?, elem: LlvmTy::nested_type(ctx, elem.trim())? })
     }
 }
 
 impl LlvmFunc {
     /// `!llvm.func<R (T, ..)>`；不是函数类型为 `None`
-    pub fn of(t: Ty, itn: &Interners) -> Option<Self> {
-        let (inputs, result, variadic) = super::common::llvm_func_parts(itn, t)?;
+    pub fn of(t: Ty, ctx: &Context) -> Option<Self> {
+        let (inputs, result, variadic) = super::common::llvm_func_parts(ctx, t)?;
         Some(Self { inputs, result, variadic })
     }
 }
 
 impl LlvmStruct {
     /// `!llvm.struct<..>`；不是结构体为 `None`
-    pub fn of(t: Ty, itn: &Interners) -> Option<Self> {
-        let body = body(t, "llvm.struct", itn)?;
+    pub fn of(t: Ty, ctx: &Context) -> Option<Self> {
+        let body = body(t, "llvm.struct", ctx)?;
         let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body).trim();
         let (name, rest) = match body.strip_prefix('"') {
             Some(r) => {
@@ -138,7 +138,7 @@ impl LlvmStruct {
             None => (false, rest),
         };
         let fields = match rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
-            Some(fs) => Some(LlvmTy::split_top(fs).into_iter().map(|f| LlvmTy::nested_type(itn, f)).collect::<Option<Vec<_>>>()?),
+            Some(fs) => Some(LlvmTy::split_top(fs).into_iter().map(|f| LlvmTy::nested_type(ctx, f)).collect::<Option<Vec<_>>>()?),
             None => None,
         };
         Some(LlvmStruct { name, packed, opaque: fields.is_none() && rest == "opaque", fields })

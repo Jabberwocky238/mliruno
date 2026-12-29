@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use mlircontext::{Attr, AttrData, AttrTrait, Interners};
+use mlircontext::{Attr, AttrData, AttrTrait, Context};
 
 use crate::{Body, Shaped};
 
@@ -1154,12 +1154,12 @@ impl AffineMap {
 
     /// 作 vector transfer 的置换映射时，`in_bounds`（`[true, false, ..]`）里有可能越界的维：结果不是常量（广播维总在界内）、
     /// 对应项又没写 `true`（缺项按 `false`）。同 MLIR `VectorTransferOpInterface::hasOutOfBoundsDim`
-    pub fn has_out_of_bounds_dim(&self, itn: &Interners, in_bounds: Attr) -> bool {
-        let b: &[Attr] = match itn.attr_data(in_bounds) {
+    pub fn has_out_of_bounds_dim(&self, ctx: &Context, in_bounds: Attr) -> bool {
+        let b: &[Attr] = match ctx.attr_data(in_bounds) {
             AttrData::Array(xs) => xs,
             _ => &[],
         };
-        self.results.iter().enumerate().any(|(i, e)| !matches!(e, Const(_)) && !b.get(i).is_some_and(|&x| *itn.attr_data(x) == AttrData::Bool(true)))
+        self.results.iter().enumerate().any(|(i, e)| !matches!(e, Const(_)) && !b.get(i).is_some_and(|&x| *ctx.attr_data(x) == AttrData::Bool(true)))
     }
 
     /// 写法 `(d0)[s0] -> (d0 + s0)`，可带尖括号；读不出、不是仿射的为 `None`
@@ -1250,8 +1250,8 @@ pub struct StridedLayout {
 
 impl AffineMap {
     /// 映射属性 `a` 的操作数个数（维度加符号）；不是映射为 0
-    pub(crate) fn inputs_of(itn: &Interners, a: Attr) -> usize {
-        AffineMap::of(a, itn).map_or(0, |m| (m.dims + m.syms) as usize)
+    pub(crate) fn inputs_of(ctx: &Context, a: Attr) -> usize {
+        AffineMap::of(a, ctx).map_or(0, |m| (m.dims + m.syms) as usize)
     }
 }
 
@@ -1260,12 +1260,12 @@ impl AttrTrait for AffineMap {
     const DIALECT: &str = "builtin";
     const NAME: &str = "affine_map";
 
-    fn from_attr(a: &AttrData, itn: &Interners) -> Option<Self> {
-        AffineMap::parse(Body::builtin_in(itn, a, Self::NAME)?)
+    fn from_attr(a: &AttrData, ctx: &Context) -> Option<Self> {
+        AffineMap::parse(Body::builtin_in(ctx, a, Self::NAME)?)
     }
 
-    fn to_attr(&self, itn: &Interners) -> AttrData {
-        AttrData::Builtin { name: itn.sym(Self::NAME), body: itn.sym(&format!("<{self}>")), ty: None }
+    fn to_attr(&self, ctx: &Context) -> AttrData {
+        AttrData::Builtin { name: ctx.sym(Self::NAME), body: ctx.sym(&format!("<{self}>")), ty: None }
     }
 }
 
@@ -1274,12 +1274,12 @@ impl AttrTrait for AffineSet {
     const DIALECT: &str = "builtin";
     const NAME: &str = "affine_set";
 
-    fn from_attr(a: &AttrData, itn: &Interners) -> Option<Self> {
-        AffineSet::parse(Body::builtin_in(itn, a, Self::NAME)?)
+    fn from_attr(a: &AttrData, ctx: &Context) -> Option<Self> {
+        AffineSet::parse(Body::builtin_in(ctx, a, Self::NAME)?)
     }
 
-    fn to_attr(&self, itn: &Interners) -> AttrData {
-        AttrData::Builtin { name: itn.sym(Self::NAME), body: itn.sym(&format!("<{self}>")), ty: None }
+    fn to_attr(&self, ctx: &Context) -> AttrData {
+        AttrData::Builtin { name: ctx.sym(Self::NAME), body: ctx.sym(&format!("<{self}>")), ty: None }
     }
 }
 
@@ -1288,8 +1288,8 @@ impl AttrTrait for StridedLayout {
     const DIALECT: &str = "builtin";
     const NAME: &str = "strided";
 
-    fn from_attr(a: &AttrData, itn: &Interners) -> Option<Self> {
-        let inner = Body::builtin_in(itn, a, Self::NAME)?.trim().strip_prefix('<')?.strip_suffix('>')?;
+    fn from_attr(a: &AttrData, ctx: &Context) -> Option<Self> {
+        let inner = Body::builtin_in(ctx, a, Self::NAME)?.trim().strip_prefix('<')?.strip_suffix('>')?;
         let (list, rest) = inner.split_once(']')?;
         let num = |t: &str| if t.trim() == "?" { Some(Shaped::DYNAMIC) } else { t.trim().parse().ok() };
         let strides = list.trim_start().strip_prefix('[')?.split(',').filter(|t| !t.trim().is_empty()).map(num).collect::<Option<_>>()?;
@@ -1300,11 +1300,11 @@ impl AttrTrait for StridedLayout {
         Some(Self { strides, offset })
     }
 
-    fn to_attr(&self, itn: &Interners) -> AttrData {
+    fn to_attr(&self, ctx: &Context) -> AttrData {
         let num = |n: i64| if n == Shaped::DYNAMIC { String::from("?") } else { format!("{n}") };
         let list = self.strides.iter().map(|&n| num(n)).collect::<Vec<_>>().join(", ");
         let body = if self.offset == 0 { format!("<[{list}]>") } else { format!("<[{list}], offset: {}>", num(self.offset)) };
-        AttrData::Builtin { name: itn.sym(Self::NAME), body: itn.sym(&body), ty: None }
+        AttrData::Builtin { name: ctx.sym(Self::NAME), body: ctx.sym(&body), ty: None }
     }
 }
 
@@ -1312,7 +1312,7 @@ impl AttrTrait for StridedLayout {
 mod tests {
     use alloc::format;
 
-    use mlircontext::{AttrTrait, Interners};
+    use mlircontext::{AttrTrait, Context};
 
     use super::{AffineMap, AffineSet, StridedLayout};
     use crate::{Body, Shaped};
@@ -1351,14 +1351,14 @@ mod tests {
     /// 经属性互转；名字不同的读不出
     #[test]
     fn attrs() {
-        let itn = Interners::default();
-        let m = AffineMap::identity(2).attr(&itn);
-        assert_eq!(Body::builtin(&itn, m, "affine_map"), Some("<(d0, d1) -> (d0, d1)>"));
-        assert_eq!(AffineMap::of(m, &itn), Some(AffineMap::identity(2)));
-        assert_eq!(AffineSet::of(m, &itn), None);
-        let s = StridedLayout::of(Body::builtin_attr(&itn, "strided", "<[?,1], offset:?>", None), &itn).unwrap();
+        let ctx = Context::new();
+        let m = AffineMap::identity(2).attr(&ctx);
+        assert_eq!(Body::builtin(&ctx, m, "affine_map"), Some("<(d0, d1) -> (d0, d1)>"));
+        assert_eq!(AffineMap::of(m, &ctx), Some(AffineMap::identity(2)));
+        assert_eq!(AffineSet::of(m, &ctx), None);
+        let s = StridedLayout::of(Body::builtin_attr(&ctx, "strided", "<[?,1], offset:?>", None), &ctx).unwrap();
         assert_eq!(s, StridedLayout { strides: [Shaped::DYNAMIC, 1].into(), offset: Shaped::DYNAMIC });
-        assert_eq!(Body::builtin(&itn, s.attr(&itn), "strided"), Some("<[?, 1], offset: ?>"));
-        assert_eq!(StridedLayout::of(m, &itn), None);
+        assert_eq!(Body::builtin(&ctx, s.attr(&ctx), "strided"), Some("<[?, 1], offset: ?>"));
+        assert_eq!(StridedLayout::of(m, &ctx), None);
     }
 }

@@ -62,7 +62,7 @@ impl Form {
             return p.err("移位量超出位宽");
         };
         p.end_line()?;
-        let ty = rs1.ty(ssa.cfg().interners());
+        let ty = rs1.ty(ssa.ctx());
         let v = p.read_reg(ssa, rs1.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v, rd, shamt))
@@ -80,7 +80,7 @@ impl Form {
         }
         p.advance(4);
         let (rd, rs1, shamt) = (rd_of(w), rs1_of(w), ((w >> 20) & u32::from(self.limit() - 1)) as u8);
-        let ty = rs1.ty(ssa.cfg().interners());
+        let ty = rs1.ty(ssa.ctx());
         let v = p.read_reg(ssa, rs1.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v, rd, shamt))

@@ -75,7 +75,7 @@ impl Form {
             return p.err(e);
         }
         p.end_line()?;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Fields { rn: n, rd })
@@ -97,7 +97,7 @@ impl Form {
         p.advance(4);
         let reg = |n: u32| Gpr { wide, num: Some((n & 0x1F) as u8) };
         let (rd, rn) = (reg(word), reg(word >> 5));
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         p.def_reg(rd.def_unit(R31::Zr));
         Ok(Fields { rn: n, rd })

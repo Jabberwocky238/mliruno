@@ -29,7 +29,7 @@ pub struct FuseOp {
 impl<'a> IRParse<'a> for FuseOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.fuse", true);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.fuse", true);
         let target = p.value(ssa)?;
         let (mut packed, mut sizes, mut inter) = (None, Vec::new(), Vec::new());
         loop {
@@ -57,17 +57,16 @@ impl IRPrint for FuseOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = format!(" {}", p.value(self.target));
         if self.packed_tile_sizes.is_some() || self.static_tile_sizes.is_some() {
-            out.push_str(&format!(" tile_sizes {}", syntax::show_packed(p, self.packed_tile_sizes, &self.tile_sizes, syntax::ints(itn, self.static_tile_sizes))));
+            out.push_str(&format!(" tile_sizes {}", syntax::show_packed(p, self.packed_tile_sizes, &self.tile_sizes, syntax::ints(ctx, self.static_tile_sizes))));
         }
         if self.static_tile_interchange.is_some() {
-            out.push_str(&format!(" interchange {}", syntax::show_list(p, itn, &self.tile_interchange, self.static_tile_interchange)));
+            out.push_str(&format!(" interchange {}", syntax::show_list(p, ctx, &self.tile_interchange, self.static_tile_interchange)));
         }
-        out.push_str(&syntax::show_opt_alignments(itn, self.inner_tile_alignments));
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_tile_sizes", "static_tile_interchange", "inner_tile_alignments"], &[], false));
+        out.push_str(&syntax::show_opt_alignments(ctx, self.inner_tile_alignments));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["static_tile_sizes", "static_tile_interchange", "inner_tile_alignments"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

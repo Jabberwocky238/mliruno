@@ -27,6 +27,6 @@ impl<'a> IRParse<'a> for CommSplitOp {
 impl IRPrint for CommSplitOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ops: Vec<String> = [self.comm, self.color, self.key].iter().map(|&v| p.value(v)).collect();
-        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]), "", print_results(ssa, &self.retval, self.newcomm))
+        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(ssa.ctx(), &self.attrs, &[]), "", print_results(ssa, &self.retval, self.newcomm))
     }
 }

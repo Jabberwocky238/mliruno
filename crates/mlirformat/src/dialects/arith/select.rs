@@ -35,12 +35,12 @@ impl<'a> IRParse<'a> for Select {
 impl IRPrint for Select {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}, {}, {}", p.value(self.condition), p.value(self.true_value), p.value(self.false_value));
-        let itn = ssa.cfg().interners();
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
-        let result = Printer::type_text(itn, self.result);
+        let ctx = ssa.ctx();
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
+        let result = Printer::type_text(ctx, self.result);
         match ssa.value(self.condition).ty() {
             Ty::I1 => out.push_str(&format!(" : {result}")),
-            c => out.push_str(&format!(" : {}, {result}", Printer::type_text(itn, c))),
+            c => out.push_str(&format!(" : {}, {result}", Printer::type_text(ctx, c))),
         }
         out
     }

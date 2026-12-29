@@ -2,7 +2,7 @@
 
 use alloc::format;
 
-use mlircontext::Interners;
+use mlircontext::Context;
 
 use crate::{Constraint, VerifyMsg};
 
@@ -17,7 +17,7 @@ impl BranchCond {
 }
 
 impl Constraint<(&u8,)> for BranchCond {
-    fn check(_: &Interners, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
         if Self::valid((*cond).into()).is_some() { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
     }
 }
@@ -26,7 +26,7 @@ impl Constraint<(&u8,)> for BranchCond {
 pub(crate) struct ZeroCond;
 
 impl Constraint<(&u8,)> for ZeroCond {
-    fn check(_: &Interners, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
         if *cond < 2 { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
     }
 }

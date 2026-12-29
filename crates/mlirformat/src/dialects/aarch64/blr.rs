@@ -6,7 +6,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, StaticSingleAssignment, ValueId};
+use mlircontext::{Context, Op, Operation, StaticSingleAssignment, ValueId};
 
 use super::branch_reg::{Fields, Form};
 use super::implicit::Implicit;
@@ -45,17 +45,17 @@ impl Op for Blr {
     const NAME: &str = "blr";
     const DIALECT: &str = "aarch64";
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        Implicit::state(FORM.state(&self.fields(), itn), &self.implicit_uses, &self.implicit_defs, itn)
+    fn to_op(&self, ctx: &Context) -> Operation {
+        Implicit::state(FORM.state(&self.fields(), ctx), &self.implicit_uses, &self.implicit_defs, ctx)
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        if itn.sym_str(op.name()) != FORM.op || !op.successors().is_empty() {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        if ctx.sym_str(op.name()) != FORM.op || !op.successors().is_empty() {
             return None;
         }
-        let Implicit { uses, defs } = Implicit::from_op(op, itn, 1, 1)?;
+        let Implicit { uses, defs } = Implicit::from_op(op, ctx, 1, 1)?;
         let (&[rn], &[lr]) = (op.operand_group(0), op.result_type_group(0)) else { return None };
-        if Gpr::from_type(itn, lr) != Ok(LR) {
+        if Gpr::from_type(ctx, lr) != Ok(LR) {
             return None;
         }
         Some(Self { rn, implicit_uses: uses, implicit_defs: defs })
@@ -68,7 +68,7 @@ impl<'a> IRParse<'a> for Blr {
         let uses = Implicit::ir_parse_uses(ssa, p)?;
         let all: Vec<ValueId> = core::iter::once(rn).chain(uses.iter().copied()).collect();
         let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &all, 1)?;
-        if Gpr::from_type(ssa.cfg().interners(), fixed[0]) != Ok(LR) {
+        if Gpr::from_type(ssa.ctx(), fixed[0]) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
         Ok(Self { rn, implicit_uses: uses, implicit_defs: defs })

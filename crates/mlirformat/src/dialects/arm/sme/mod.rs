@@ -2,7 +2,7 @@
 //! 属性：`#arm.sme.layout<horizontal|vertical>`、`#arm.sme.kind<add|sub>`、`#arm.sme.type_size<byte|half|word|double>`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attr, Interners, Ty, TypeData, ValueId};
+use mlircontext::{Attr, Context, Ty, TypeData, ValueId};
 
 #[allow(unused_imports)]
 use crate::mlir;
@@ -13,13 +13,13 @@ use alloc::boxed::Box;
 use mlircontext::{Dim, ShapedKind};
 
 /// 外积的瓦片类型：`vector<[n]xT>` → `vector<[n]x[n]xT>`（上游 `outerproduct` 的结果 / `acc` 类型）
-fn square_tile(itn: &Interners, lhs: Ty) -> Ty {
-    let Some(s) = crate::Shaped::of(lhs, itn) else { return lhs };
+fn square_tile(ctx: &Context, lhs: Ty) -> Ty {
+    let Some(s) = crate::Shaped::of(lhs, ctx) else { return lhs };
     let n = match s.shape {
         Some([Dim::Static(n) | Dim::Scalable(n), ..]) => *n,
         _ => 0,
     };
-    itn.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Scalable(n), Dim::Scalable(n)])), elem: s.elem, extras: Box::default() })
+    ctx.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Scalable(n), Dim::Scalable(n)])), elem: s.elem, extras: Box::default() })
 }
 
 mod copy_tile;

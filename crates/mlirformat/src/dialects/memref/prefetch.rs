@@ -49,9 +49,9 @@ impl<'a> IRParse<'a> for PrefetchOp {
         op.attrs = p.opt_dict()?;
         p.expect(":")?;
         let memref_ty = p.ty()?;
-        let itn = ssa.cfg().interners();
-        (op.is_write, op.is_data_cache) = (itn.attr(AttrData::Bool(write)), itn.attr(AttrData::Bool(data)));
-        op.locality_hint = itn.attr(AttrData::int(i128::from(n), Some(Ty::I32)));
+        let ctx = ssa.ctx();
+        (op.is_write, op.is_data_cache) = (ctx.attr(AttrData::Bool(write)), ctx.attr(AttrData::Bool(data)));
+        op.locality_hint = ctx.attr(AttrData::int(i128::from(n), Some(Ty::I32)));
         p.typed(ssa, op.memref, memref_ty);
         for v in &op.indices {
             p.typed(ssa, *v, Ty::INDEX);
@@ -62,12 +62,12 @@ impl<'a> IRParse<'a> for PrefetchOp {
 
 impl IRPrint for PrefetchOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let locality = match itn.attr_data(self.locality_hint) {
-            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(itn, self.locality_hint),
-            _ => Printer::attr_text(itn, self.locality_hint),
+        let ctx = ssa.ctx();
+        let locality = match ctx.attr_data(self.locality_hint) {
+            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(ctx, self.locality_hint),
+            _ => Printer::attr_text(ctx, self.locality_hint),
         };
-        let on = |a: Attr| matches!(itn.attr_data(a), AttrData::Bool(true));
+        let on = |a: Attr| matches!(ctx.attr_data(a), AttrData::Bool(true));
         let mut out = format!(
             " {}[{}], {}, locality<{locality}>, {}",
             p.value(self.memref),
@@ -75,8 +75,8 @@ impl IRPrint for PrefetchOp {
             if on(self.is_write) { "write" } else { "read" },
             if on(self.is_data_cache) { "data" } else { "instr" }
         );
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
-        out.push_str(&format!(" : {}", Printer::type_text(itn, ssa.value(self.memref).ty())));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
+        out.push_str(&format!(" : {}", Printer::type_text(ctx, ssa.value(self.memref).ty())));
         out
     }
 }

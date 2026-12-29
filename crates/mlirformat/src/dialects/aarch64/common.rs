@@ -12,7 +12,7 @@ use crate::{AsmCursor, Cases, ParseError, PrintError, Reg};
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
+    Gpr::from_type(ssa.ctx(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
 }
 
 /// 物理编号；虚拟寄存器报错
@@ -38,7 +38,7 @@ pub(super) fn asm_gpr(p: &mut AsmCursor<'_>, r31: R31) -> Result<Gpr, ParseError
 
 /// 值 `v` 的浮点 / SIMD 寄存器，按 `size` 读（编号取自值的类型，宽度由 op 决定）
 pub(super) fn fpr_read(ssa: &StaticSingleAssignment<'_>, v: ValueId, size: FpSize, op: &str) -> Result<Fpr, PrintError> {
-    Fpr::from_type(ssa.cfg().interners(), ssa.value(v).ty())
+    Fpr::from_type(ssa.ctx(), ssa.value(v).ty())
         .map(|r| Fpr { size, num: r.num })
         .map_err(|()| PrintError::new(format!("{op}: 操作数不是浮点 / SIMD 寄存器")))
 }
@@ -115,7 +115,7 @@ pub(super) fn asm_imm_width(p: &mut AsmCursor<'_>, wide: bool) -> Result<u64, Pa
 
 /// 值 `v` 的访存数据寄存器，按 `kind` 读（编号取自值的类型，种类须一致，宽度由 op 决定）
 pub(super) fn data_read(ssa: &StaticSingleAssignment<'_>, v: ValueId, kind: DataKind, op: &str) -> Result<DataReg, PrintError> {
-    let r = DataReg::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
+    let r = DataReg::from_type(ssa.ctx(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
     if r.kind().is_fp() != kind.is_fp() {
         return Err(PrintError::new(format!("{op}: 数据寄存器的种类（通用 / 浮点）与 op 不符")));
     }
@@ -253,12 +253,12 @@ impl crate::McBits for Cond {
 }
 
 impl crate::PropValue for Cond {
-    fn from_attr(itn: &mlircontext::Interners, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
-        <u8 as crate::PropValue>::from_attr(itn, a, spec).and_then(|c| if c < 16 { Ok(Self(c)) } else { Err(()) })
+    fn from_attr(ctx: &mlircontext::Context, a: Option<mlircontext::Attr>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        <u8 as crate::PropValue>::from_attr(ctx, a, spec).and_then(|c| if c < 16 { Ok(Self(c)) } else { Err(()) })
     }
 
-    fn to_attr(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> Option<mlircontext::Attr> {
-        <u8 as crate::PropValue>::to_attr(&self.0, itn, spec)
+    fn to_attr(&self, ctx: &mlircontext::Context, spec: &mlircontext::Slot) -> Option<mlircontext::Attr> {
+        <u8 as crate::PropValue>::to_attr(&self.0, ctx, spec)
     }
 
     fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
@@ -266,15 +266,15 @@ impl crate::PropValue for Cond {
         if c < 16 { Ok(Self(c)) } else { p.err("条件应在 0..16") }
     }
 
-    fn print(&self, itn: &mlircontext::Interners, spec: &mlircontext::Slot) -> String {
-        <u8 as crate::PropValue>::print(&self.0, itn, spec)
+    fn print(&self, ctx: &mlircontext::Context, spec: &mlircontext::Slot) -> String {
+        <u8 as crate::PropValue>::print(&self.0, ctx, spec)
     }
 
-    fn present(&self, _: &mlircontext::Interners, _: &mlircontext::Slot) -> bool {
+    fn present(&self, _: &mlircontext::Context, _: &mlircontext::Slot) -> bool {
         true
     }
 
-    fn absent(_: &mlircontext::Interners, _: &mlircontext::Slot) -> Self {
+    fn absent(_: &mlircontext::Context, _: &mlircontext::Slot) -> Self {
         Self(0)
     }
 
@@ -290,7 +290,7 @@ pub(super) fn cond_name(c: u8) -> &'static str {
 
 /// 读条件标志的当前值（作为 operand）
 pub(super) fn read_nzcv(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> ValueId {
-    let ty = super::reg::Nzcv.ty(ssa.cfg().interners());
+    let ty = super::reg::Nzcv.ty(ssa.ctx());
     read(ssa, super::reg::NZCV_UNIT, ty)
 }
 

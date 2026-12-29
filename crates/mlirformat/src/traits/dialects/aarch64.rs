@@ -3,7 +3,7 @@
 use alloc::string::String;
 use core::marker::PhantomData;
 
-use mlircontext::Interners;
+use mlircontext::Context;
 
 use crate::dialects::aarch64::{Gpr, Lo12};
 use crate::{Constraint, VerifyMsg};
@@ -27,7 +27,7 @@ impl AddImmRange {
 }
 
 impl Constraint<(&Lo12, &bool)> for AddImmRange {
-    fn check(_: &Interners, (imm, lsl12): (&Lo12, &bool)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (imm, lsl12): (&Lo12, &bool)) -> Result<(), VerifyMsg> {
         Self::ok(imm, *lsl12).map_err(|e| String::from(e).into())
     }
 }
@@ -42,7 +42,7 @@ impl Imm12Range {
 }
 
 impl Constraint<(&u16,)> for Imm12Range {
-    fn check(_: &Interners, (imm12,): (&u16,)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (imm12,): (&u16,)) -> Result<(), VerifyMsg> {
         Self::ok(*imm12).map_err(|e| String::from(e).into())
     }
 }
@@ -57,7 +57,7 @@ impl ExtRange {
 }
 
 impl Constraint<(&u8, &u8)> for ExtRange {
-    fn check(_: &Interners, (option, amount): (&u8, &u8)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (option, amount): (&u8, &u8)) -> Result<(), VerifyMsg> {
         Self::ok(*option, *amount).map_err(|e| String::from(e).into())
     }
 }
@@ -72,7 +72,7 @@ impl HwRange {
 }
 
 impl Constraint<(&u8, &Gpr)> for HwRange {
-    fn check(_: &Interners, (hw, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (hw, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*hw, *rd).map_err(|e| String::from(e).into())
     }
 }
@@ -87,7 +87,7 @@ impl BitMask {
 }
 
 impl Constraint<(&u64, &Gpr)> for BitMask {
-    fn check(_: &Interners, (imm, rd): (&u64, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (imm, rd): (&u64, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*imm, *rd).map_err(|e| String::from(e).into())
     }
 }
@@ -108,7 +108,7 @@ impl RotateRange {
 }
 
 impl Constraint<(&u8, &u8, &Gpr)> for RotateRange {
-    fn check(_: &Interners, (shift, amount, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (shift, amount, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*shift, *amount, *rd).map_err(|e| String::from(e).into())
     }
 }
@@ -128,7 +128,7 @@ impl FieldRange {
 }
 
 impl Constraint<(&u8, &u8, &Gpr)> for FieldRange {
-    fn check(_: &Interners, (immr, imms, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (immr, imms, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*immr, *imms, *rd).map_err(|e| String::from(e).into())
     }
 }
@@ -143,7 +143,7 @@ impl LsbRange {
 }
 
 impl Constraint<(&u8, &Gpr)> for LsbRange {
-    fn check(_: &Interners, (lsb, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (lsb, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*lsb, *rd).map_err(|e| String::from(e).into())
     }
 }
@@ -164,7 +164,7 @@ impl ShiftRange {
 }
 
 impl Constraint<(&u8, &u8, &Gpr)> for ShiftRange {
-    fn check(_: &Interners, (shift, amount, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, (shift, amount, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*shift, *amount, *rd).map_err(|e| String::from(e).into())
     }
 }
@@ -179,7 +179,7 @@ pub(crate) trait Checked {
 pub(crate) struct Encodable<T>(PhantomData<T>);
 
 impl<T: Checked> Constraint<&T> for Encodable<T> {
-    fn check(_: &Interners, op: &T) -> Result<(), VerifyMsg> {
+    fn check(_: &Context, op: &T) -> Result<(), VerifyMsg> {
         op.checked().map_err(Into::into)
     }
 }

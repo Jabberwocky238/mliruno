@@ -14,7 +14,6 @@ pub struct DynamicSharedMemory;
 
 impl ContextConstraint<(Ty,)> for DynamicSharedMemory {
     fn check(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (ty,): (Ty,)) -> Result<(), crate::VerifyMsg> {
-        let itn = ssa.cfg().interners();
         let mut at = ssa.op(op).parent_op();
         let mut in_table = false;
         while let Some(p) = at {
@@ -27,8 +26,8 @@ impl ContextConstraint<(Ty,)> for DynamicSharedMemory {
         if !in_table {
             return Err(String::from("must be inside an op with symbol table").into());
         }
-        let Some(m) = Shaped::memref(ty, itn) else { return Ok(()) };
-        if !m.memory_space(itn).is_some_and(|s| Printer::attr_text(itn, s).contains("workgroup")) {
+        let Some(m) = Shaped::memref(ty, ctx) else { return Ok(()) };
+        if !m.memory_space(ctx).is_some_and(|s| Printer::attr_text(ctx, s).contains("workgroup")) {
             return Err(String::from("address space must be address_space<workgroup>").into());
         }
         if m.shape.is_some_and(|d| d.iter().all(|x| !matches!(x, mlircontext::Dim::Dynamic))) {
@@ -44,14 +43,14 @@ pub struct GpuReturn;
 impl ContextConstraint<(&Vec<ValueId>,)> for GpuReturn {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<crate::dialects::gpu::Func>()) else { return Ok(()) };
-        let itn = ssa.cfg().interners();
-        let TypeData::Function { results, .. } = itn.ty_data(f.function_type) else { return Ok(()) };
+        let ctx = ssa.ctx();
+        let TypeData::Function { results, .. } = ctx.ty_data(f.function_type) else { return Ok(()) };
         if results.len() != operands.len() {
             return Err(format!("expected {} result operands", results.len()).into());
         }
         for (i, (&t, &v)) in results.iter().zip(operands).enumerate() {
             if ssa.value(v).ty() != t {
-                return Err(format!("unexpected type `{}' for operand #{i}", Printer::type_text(itn, ssa.value(v).ty())).into());
+                return Err(format!("unexpected type `{}' for operand #{i}", Printer::type_text(ctx, ssa.value(v).ty())).into());
             }
         }
         Ok(())

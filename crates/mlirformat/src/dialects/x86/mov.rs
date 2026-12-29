@@ -153,7 +153,7 @@ pub(super) trait MovInsn: Op + Default {
                         if s.size != d.size {
                             return p.err("寄存器位宽不一致");
                         }
-                        let ty = s.ty(ssa.cfg().interners());
+                        let ty = s.ty(ssa.ctx());
                         src = p.read_reg(ssa, s.unit(), ty);
                     }
                     Shape::RI => {
@@ -201,7 +201,7 @@ pub(super) trait MovInsn: Op + Default {
                     if ptr.is_some_and(|z| z != s.size) {
                         return p.err("内存宽度与寄存器不一致");
                     }
-                    let ty = s.ty(ssa.cfg().interners());
+                    let ty = s.ty(ssa.ctx());
                     src = p.read_reg(ssa, s.unit(), ty);
                     size = s.size;
                 } else {
@@ -219,7 +219,7 @@ pub(super) trait MovInsn: Op + Default {
             && form.merges()
             && d.size.partial()
         {
-            let ty = d.ty(ssa.cfg().interners());
+            let ty = d.ty(ssa.ctx());
             old = Some(p.read_reg(ssa, d.unit(), ty));
         }
         if let Err(e) = form.check(form.width(rd, size), old.is_some(), imm) {
@@ -289,7 +289,7 @@ pub(super) trait MovInsn: Op + Default {
         let (mut src, mut old, mut mem, mut imm, mut rd, mut size) = (ValueId::default(), None, Mem::default(), 0, Gpr::default(), Size::default());
         let read = |ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>, n: u8| {
             let g = Gpr::new(width, n);
-            let ty = g.ty(ssa.cfg().interners());
+            let ty = g.ty(ssa.ctx());
             p.read_reg(ssa, g.unit(), ty)
         };
         let dst = match (form.shape, d.ops.as_slice()) {

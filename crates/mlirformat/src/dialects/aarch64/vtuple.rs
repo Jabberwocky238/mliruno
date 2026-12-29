@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Ty};
+use mlircontext::{Context, Ty};
 
 use super::reg::{FP_UNIT, reg_parts, reg_ty};
 use super::vreg::{arrangement, parse_arrangement, VSize};
@@ -46,20 +46,20 @@ impl<const N: u8> VRegN<N> {
 }
 
 impl<const N: u8> Reg for VRegN<N> {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        let (name, num) = reg_parts(itn, t)?;
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        let (name, num) = reg_parts(ctx, t)?;
         let (q, size) = Self::strip_prefix(name).and_then(parse_arrangement).ok_or(())?;
         Ok(Self { q, size, num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
+    fn ty(self, ctx: &Context) -> Ty {
         // 下标：个数，再是元素宽度与 Q 位
         const NAMES: [[&str; 8]; 3] = [
             ["aarch64.v2x8b", "aarch64.v2x16b", "aarch64.v2x4h", "aarch64.v2x8h", "aarch64.v2x2s", "aarch64.v2x4s", "aarch64.v2x1d", "aarch64.v2x2d"],
             ["aarch64.v3x8b", "aarch64.v3x16b", "aarch64.v3x4h", "aarch64.v3x8h", "aarch64.v3x2s", "aarch64.v3x4s", "aarch64.v3x1d", "aarch64.v3x2d"],
             ["aarch64.v4x8b", "aarch64.v4x16b", "aarch64.v4x4h", "aarch64.v4x8h", "aarch64.v4x2s", "aarch64.v4x4s", "aarch64.v4x1d", "aarch64.v4x2d"],
         ];
-        reg_ty(itn, NAMES[usize::from(N) - 2][2 * self.size as usize + usize::from(self.q)], self.num)
+        reg_ty(ctx, NAMES[usize::from(N) - 2][2 * self.size as usize + usize::from(self.q)], self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -129,12 +129,12 @@ impl<const N: u8> VTableN<N> {
 }
 
 impl<const N: u8> Reg for VTableN<N> {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        VRegN::<N>::from_type(itn, t).map(|r| Self { num: r.num })
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        VRegN::<N>::from_type(ctx, t).map(|r| Self { num: r.num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        self.regs().ty(itn)
+    fn ty(self, ctx: &Context) -> Ty {
+        self.regs().ty(ctx)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -180,20 +180,20 @@ impl VRegList {
 }
 
 impl Reg for VRegList {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        let r2 = VReg2::from_type(itn, t).map(|r| (2, r.q, r.size, r.num));
-        let r3 = VReg3::from_type(itn, t).map(|r| (3, r.q, r.size, r.num));
-        let r4 = VReg4::from_type(itn, t).map(|r| (4, r.q, r.size, r.num));
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        let r2 = VReg2::from_type(ctx, t).map(|r| (2, r.q, r.size, r.num));
+        let r3 = VReg3::from_type(ctx, t).map(|r| (3, r.q, r.size, r.num));
+        let r4 = VReg4::from_type(ctx, t).map(|r| (4, r.q, r.size, r.num));
         let (n, q, size, num) = r2.or(r3).or(r4)?;
         Ok(Self { n, q, size, num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
+    fn ty(self, ctx: &Context) -> Ty {
         let (n, r) = self.fixed();
         match n {
-            3 => VReg3 { q: r.q, size: r.size, num: r.num }.ty(itn),
-            4 => VReg4 { q: r.q, size: r.size, num: r.num }.ty(itn),
-            _ => r.ty(itn),
+            3 => VReg3 { q: r.q, size: r.size, num: r.num }.ty(ctx),
+            4 => VReg4 { q: r.q, size: r.size, num: r.num }.ty(ctx),
+            _ => r.ty(ctx),
         }
     }
 
@@ -246,10 +246,10 @@ mod tests {
         assert_eq!(VReg2::from_asm("{v1.16b, v2.8b}"), None);
         assert_eq!(VReg2::from_asm("{v1.16b, v2.16b, v3.16b}"), None);
         // 类型往返
-        let itn = Interners::default();
-        let ty = VReg4 { q: false, size: VSize::H, num: Some(5) }.ty(&itn);
-        assert_eq!(VReg4::from_type(&itn, ty), Ok(VReg4 { q: false, size: VSize::H, num: Some(5) }));
-        assert!(VReg2::from_type(&itn, ty).is_err());
+        let ctx = Context::new();
+        let ty = VReg4 { q: false, size: VSize::H, num: Some(5) }.ty(&ctx);
+        assert_eq!(VReg4::from_type(&ctx, ty), Ok(VReg4 { q: false, size: VSize::H, num: Some(5) }));
+        assert!(VReg2::from_type(&ctx, ty).is_err());
     }
 
     /// 不拼字符串的前缀匹配：N 对、紧跟 x 才认，余下部分原样交给排列解析

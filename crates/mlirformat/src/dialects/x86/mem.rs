@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Interners, StaticSingleAssignment, Sym, ValueId};
+use mlircontext::{Attr, AttrData, Context, StaticSingleAssignment, Sym, ValueId};
 
 use super::common::{asm_gpr, asm_int, flag, gpr_of, int, phys};
 use super::enc::MemPhys;
@@ -311,7 +311,7 @@ impl Mem {
     pub(super) fn phys(&self, ssa: &StaticSingleAssignment<'_>, op: &str) -> Result<MemPhys, PrintError> {
         let reg = |v: Option<ValueId>| -> Result<Option<u8>, PrintError> { v.map(|v| gpr_of(ssa, v, op).and_then(|g| phys(g, op))).transpose() };
         // VSIB：变址是向量寄存器
-        let vidx = self.index.and_then(|v| Vreg::from_type(ssa.cfg().interners(), ssa.value(v).ty()).ok());
+        let vidx = self.index.and_then(|v| Vreg::from_type(ssa.ctx(), ssa.value(v).ty()).ok());
         let index = match vidx {
             Some(v) => Some(v.num.ok_or_else(|| PrintError::new(format!("{op}: 向量变址还是虚拟寄存器")))?),
             None => reg(self.index)?,
@@ -346,7 +346,7 @@ impl Mem {
         let mut reg = |n: Option<u8>| {
             n.map(|n| {
                 let g = if m.a16 { Gpr::new(Size::W, n) } else if m.a32 { Gpr::new(Size::D, n) } else { Gpr::q(n) };
-                let ty = g.ty(ssa.cfg().interners());
+                let ty = g.ty(ssa.ctx());
                 Track::read_reg(p, ssa, g.unit(), ty)
             })
         };
@@ -354,7 +354,7 @@ impl Mem {
         let index = match vsib_width(m.vsib) {
             Some(w) => m.index.map(|n| {
                 let v = Vreg::new(w, n);
-                let ty = v.ty(ssa.cfg().interners());
+                let ty = v.ty(ssa.ctx());
                 Track::read_reg(p, ssa, v.unit(), ty)
             }),
             None => reg(m.index),
@@ -362,7 +362,7 @@ impl Mem {
         // 寄存器的当前值可能是别的位宽写的：32 位寻址记下来
         let gpr = base.is_some() || (index.is_some() && m.vsib == 0) || m.sib || m.rip;
         // 64 位寻址只在按值的类型会推成 32 / 16 位（值全是 32 位或全是 16 位寄存器）时记
-        let sizes: Vec<Size> = [base, if m.vsib == 0 { index } else { None }].into_iter().flatten().filter_map(|v| Gpr::from_type(ssa.cfg().interners(), ssa.value(v).ty()).ok().map(|g| g.size)).collect();
+        let sizes: Vec<Size> = [base, if m.vsib == 0 { index } else { None }].into_iter().flatten().filter_map(|v| Gpr::from_type(ssa.ctx(), ssa.value(v).ty()).ok().map(|g| g.size)).collect();
         let narrow = |z: Size| !sizes.is_empty() && sizes.iter().all(|s| *s == z);
         let a64 = !m.a32 && !m.a16 && (narrow(Size::D) || narrow(Size::W));
         Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib, seg: m.seg, a32: m.a32 && gpr, a16: m.a16 && gpr, a64 }
@@ -434,48 +434,48 @@ impl Mem {
 }
 
 impl Addr {
-    fn entries(&self, itn: &Interners) -> Vec<(Sym, Attr)> {
+    fn entries(&self, ctx: &Context) -> Vec<(Sym, Attr)> {
         let mut a = Vec::new();
         if self.scale != 1 {
-            a.push(int(itn, "scale", self.scale.into()));
+            a.push(int(ctx, "scale", self.scale.into()));
         }
         match &self.disp {
             Disp::Imm(0) => {}
-            Disp::Imm(v) => a.push(int(itn, "disp", *v)),
-            Disp::Symbol(s) => a.extend(s.attrs(itn)),
+            Disp::Imm(v) => a.push(int(ctx, "disp", *v)),
+            Disp::Symbol(s) => a.extend(s.attrs(ctx)),
         }
         if self.rip {
-            a.push(flag(itn, "rip"));
+            a.push(flag(ctx, "rip"));
         }
         if self.disp_len != 0 {
-            a.push(int(itn, "disp_len", self.disp_len.into()));
+            a.push(int(ctx, "disp_len", self.disp_len.into()));
         }
         if self.sib {
-            a.push(flag(itn, "sib"));
+            a.push(flag(ctx, "sib"));
         }
         if let Some(s) = self.seg {
-            a.push(int(itn, "seg", s.into()));
+            a.push(int(ctx, "seg", s.into()));
         }
         if self.a16 {
-            a.push(flag(itn, "a16"));
+            a.push(flag(ctx, "a16"));
         }
         if self.a32 {
-            a.push(flag(itn, "a32"));
+            a.push(flag(ctx, "a32"));
         }
         if self.a64 {
-            a.push(flag(itn, "a64"));
+            a.push(flag(ctx, "a64"));
         }
         a
     }
 
-    fn from_entries(itn: &Interners, es: &[(Sym, Attr)]) -> Result<Self, ()> {
+    fn from_entries(ctx: &Context, es: &[(Sym, Attr)]) -> Result<Self, ()> {
         let mut a = Self::default();
-        let num = |v: Attr| itn.attr_data(v).as_i64().ok_or(());
-        let on = |v: Attr| matches!(itn.attr_data(v), AttrData::Unit | AttrData::Bool(true));
+        let num = |v: Attr| ctx.attr_data(v).as_i64().ok_or(());
+        let on = |v: Attr| matches!(ctx.attr_data(v), AttrData::Unit | AttrData::Bool(true));
         let mut symbol: Option<super::symbol::Symbol> = None;
         let mut addend = 0;
         for &(name, v) in es {
-            match itn.sym_str(name) {
+            match ctx.sym_str(name) {
                 "scale" => a.scale = valid_scale(num(v)?).ok_or(())?,
                 "disp" => a.disp = Disp::Imm(num(v)?),
                 "addend" => addend = num(v)?,
@@ -486,8 +486,8 @@ impl Addr {
                 "a16" => a.a16 = on(v),
                 "a64" => a.a64 = on(v),
                 "sib" => a.sib = on(v),
-                "symbol" => match itn.attr_data(v) {
-                    AttrData::SymbolRef(s) if s.len() == 1 => symbol = Some(super::symbol::Symbol { name: String::from(itn.sym_str(s[0])), addend: 0 }),
+                "symbol" => match ctx.attr_data(v) {
+                    AttrData::SymbolRef(s) if s.len() == 1 => symbol = Some(super::symbol::Symbol { name: String::from(ctx.sym_str(s[0])), addend: 0 }),
                     _ => return Err(()),
                 },
                 _ => return Err(()),
@@ -505,38 +505,38 @@ impl Addr {
 }
 
 impl PropValue for Addr {
-    fn from_attr(itn: &Interners, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
-        match a.map(|a| itn.attr_data(a)) {
+    fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
+        match a.map(|a| ctx.attr_data(a)) {
             None => Ok(Self::default()),
-            Some(AttrData::Dict(es)) => Self::from_entries(itn, es),
+            Some(AttrData::Dict(es)) => Self::from_entries(ctx, es),
             Some(_) => Err(()),
         }
     }
 
-    fn to_attr(&self, itn: &Interners, _: &Slot) -> Option<Attr> {
-        let es = self.entries(itn);
-        (!es.is_empty()).then(|| itn.attr(AttrData::Dict(es.into())))
+    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
+        let es = self.entries(ctx);
+        (!es.is_empty()).then(|| ctx.attr(AttrData::Dict(es.into())))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
         let at = p.pos();
         let a = p.attr()?;
-        let itn = p.interners();
-        match itn.attr_data(a) {
-            AttrData::Dict(es) => Self::from_entries(itn, es).or_else(|()| Err(ParseError::new(at, "x86 内存操作数属性不合法"))),
+        let ctx = p.ctx();
+        match ctx.attr_data(a) {
+            AttrData::Dict(es) => Self::from_entries(ctx, es).or_else(|()| Err(ParseError::new(at, "x86 内存操作数属性不合法"))),
             _ => Err(ParseError::new(at, "应为字典")),
         }
     }
 
-    fn print(&self, itn: &Interners, spec: &Slot) -> String {
-        self.to_attr(itn, spec).map_or_else(|| String::from("{}"), |a| Printer::attr_text(itn, a))
+    fn print(&self, ctx: &Context, spec: &Slot) -> String {
+        self.to_attr(ctx, spec).map_or_else(|| String::from("{}"), |a| Printer::attr_text(ctx, a))
     }
 
-    fn present(&self, _: &Interners, _: &Slot) -> bool {
+    fn present(&self, _: &Context, _: &Slot) -> bool {
         *self != Self::default()
     }
 
-    fn absent(_: &Interners, _: &Slot) -> Self {
+    fn absent(_: &Context, _: &Slot) -> Self {
         Self::default()
     }
 
@@ -559,9 +559,9 @@ mod addr_tests {
             Addr { rip: true, disp: Disp::Symbol(crate::dialects::x86::symbol::Symbol { name: alloc::string::String::from("foo"), addend: 8 }), ..Addr::default() },
             Addr { disp_len: 4, sib: true, ..Addr::default() },
         ] {
-            let itn = Interners::default();
-            let attr = a.to_attr(&itn, &spec);
-            assert_eq!(Addr::from_attr(&itn, attr, &spec), Ok(a));
+            let ctx = Context::new();
+            let attr = a.to_attr(&ctx, &spec);
+            assert_eq!(Addr::from_attr(&ctx, attr, &spec), Ok(a));
         }
     }
 }

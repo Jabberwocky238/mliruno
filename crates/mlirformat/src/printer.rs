@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use functable::{Executor, MultiThreadExecutor};
-use mlircontext::{Attr, BlockId, Context, Def, Id, IdMap, IdSet, Interners, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
+use mlircontext::{Attr, BlockId, Context, Def, Id, IdMap, IdSet, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 use smallvec::SmallVec;
 use crate::{Dialects, Location};
 
@@ -678,7 +678,7 @@ impl Printer<'_> {
             return (Vec::new(), Vec::new());
         }
         let o = ssa.op(op).data();
-        dialects.entry(ssa.cfg().interners(), o).map(|e| (e.arg_names(o, ssa, i), e.shadow_args(o, ssa, i))).unwrap_or_default()
+        dialects.entry(ssa.ctx(), o).map(|e| (e.arg_names(o, ssa, i), e.shadow_args(o, ssa, i))).unwrap_or_default()
     }
 }
 
@@ -775,7 +775,7 @@ impl Names {
 
     /// 给 `r` 的块、块参数、op 结果编号
     fn region(&mut self, dialects: &Dialects, ssa: &StaticSingleAssignment<'_>, r: RegionId, generic: bool, (arg_names, shadow): &EntryNames) {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let blocks = ssa.region(r).blocks();
         let mut preds: IdMap<BlockId, Vec<usize>> = IdMap::default();
         for (k, b) in blocks.iter().enumerate() {
@@ -789,7 +789,7 @@ impl Names {
                     continue;
                 }
                 let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
-                let from_loc = if self.nameloc { ssa.block(*b).arg_loc(j).and_then(|l| Printer::name_loc(itn.sym_str(l))) } else { None };
+                let from_loc = if self.nameloc { ssa.block(*b).arg_loc(j).and_then(|l| Printer::name_loc(ctx.sym_str(l))) } else { None };
                 let name = if let Some(n) = from_loc {
                     self.text(Printer::sanitize(n))
                 } else if let Some(own) = own {
@@ -825,15 +825,15 @@ impl Names {
 
     /// 给 `op` 的结果命名：custom 形式下用结构体给出的名字（`getAsmResultNames`），否则第一个结果编号、其余同组
     fn op(&mut self, dialects: &Dialects, ssa: &StaticSingleAssignment<'_>, op: OpId, generic: bool) {
-        let (itn, o) = (ssa.cfg().interners(), ssa.op(op).data());
+        let (ctx, o) = (ssa.ctx(), ssa.op(op).data());
         let results = o.results();
         let n = results.len();
         if n == 0 {
             return;
         }
-        let mut own = if generic { Vec::new() } else { dialects.entry(itn, o).map(|e| e.result_names(o, ssa)).unwrap_or_default() };
+        let mut own = if generic { Vec::new() } else { dialects.entry(ctx, o).map(|e| e.result_names(o, ssa)).unwrap_or_default() };
         // 位置里的名字顶替 op 给的名字；op 没给名字时用作第一个结果的名字（MLIR `numberValuesInOp`）
-        if let Some(n) = if self.nameloc { o.loc().and_then(|l| Printer::name_loc(itn.sym_str(l))) } else { None } {
+        if let Some(n) = if self.nameloc { o.loc().and_then(|l| Printer::name_loc(ctx.sym_str(l))) } else { None } {
             if own.iter().all(Option::is_none) {
                 own = vec![Some(String::from(n))];
             } else {
@@ -941,8 +941,8 @@ impl<'p> Printer<'p> {
 
     /// 省掉方言前缀的类型（MLIR 的 `printStrippedAttrOrType`）：`!llvm.ptr<3>` 写成 `<3>`；
     /// 去掉前缀后什么都不剩（或不是这个前缀）时写完整类型
-    pub fn type_stripped(itn: &Interners, t: Ty, prefix: &str) -> String {
-        let s = Printer::type_text(itn, t);
+    pub fn type_stripped(ctx: &Context, t: Ty, prefix: &str) -> String {
+        let s = Printer::type_text(ctx, t);
         match s.strip_prefix(prefix) {
             Some(rest) if rest.starts_with('<') => String::from(rest),
             _ => s,
@@ -1020,7 +1020,7 @@ impl<'p> Printer<'p> {
         if vs.is_empty() {
             return self.label(b);
         }
-        format!("{}({} : {})", self.label(b), self.values(vs), Printer::types_text(ssa.cfg().interners(), vs.iter().map(|v| ssa.value(*v).ty())))
+        format!("{}({} : {})", self.label(b), self.values(vs), Printer::types_text(ssa.ctx(), vs.iter().map(|v| ssa.value(*v).ty())))
     }
 
     /// 块的标签：`^bb1`
@@ -1033,13 +1033,13 @@ impl<'p> Printer<'p> {
     }
 
     /// 属性字典 ` {a = 1, b}`（去掉 `elided` 中的名字；没有剩余则为空串）
-    pub fn attr_dict(&self, itn: &Interners, attrs: &[(Sym, Attr)], elided: &[&str]) -> String {
-        let mut kept = attrs.iter().map(|&(n, a)| (itn.sym_str(n), a)).filter(|(n, _)| !elided.contains(n)).peekable();
+    pub fn attr_dict(&self, ctx: &Context, attrs: &[(Sym, Attr)], elided: &[&str]) -> String {
+        let mut kept = attrs.iter().map(|&(n, a)| (ctx.sym_str(n), a)).filter(|(n, _)| !elided.contains(n)).peekable();
         if kept.peek().is_none() {
             return String::new();
         }
         let mut out = String::from(" {");
-        Printer::write_named(&mut out, itn, kept);
+        Printer::write_named(&mut out, ctx, kept);
         out.push('}');
         out
     }
@@ -1054,16 +1054,15 @@ impl<'p> Printer<'p> {
     }
 
     /// 同 [`attr_dict`](Self::attr_dict)，前面带 ` attributes`
-    pub fn attributes(&self, itn: &Interners, attrs: &[(Sym, Attr)], elided: &[&str]) -> String {
-        let d = self.attr_dict(itn, attrs, elided);
+    pub fn attributes(&self, ctx: &Context, attrs: &[(Sym, Attr)], elided: &[&str]) -> String {
+        let d = self.attr_dict(ctx, attrs, elided);
         if d.is_empty() { d } else { format!(" attributes{d}") }
     }
 
     /// 换行、缩进一层后写 `(%a: t, ..) { .. }`：入口块参数写在 region 之前（如 linalg.map / reduce 的长形式）
     pub fn region_with_signature(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, r: RegionId) -> String {
         let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
-        let itn = ssa.cfg().interners();
-        let args: Vec<String> = ssa.region(r).blocks().first().map(|b| ssa.block(*b).args().iter().map(|a| format!("{}: {}", self.value(*a), Printer::type_text(itn, ssa.value(*a).ty()))).collect()).unwrap_or_default();
+        let args: Vec<String> = ssa.region(r).blocks().first().map(|b| ssa.block(*b).args().iter().map(|a| format!("{}: {}", self.value(*a), Printer::type_text(ctx, ssa.value(*a).ty()))).collect()).unwrap_or_default();
         let mut out = String::from("\n");
         self.pad(&mut out, self.indent + 2);
         out.push_str(&format!("({}) ", args.join(", ")));
@@ -1108,7 +1107,7 @@ impl<'p> Printer<'p> {
                     let parts: Vec<String> = args
                         .iter()
                         .map(|a| {
-                            format!("{}: {}{}", self.value(*a), Printer::type_text(ssa.cfg().interners(), ssa.value(*a).ty()), self.arg_loc(ssa, *a))
+                            format!("{}: {}{}", self.value(*a), Printer::type_text(ssa.ctx(), ssa.value(*a).ty()), self.arg_loc(ssa, *a))
                         })
                         .collect();
                     let _ = write!(out, "({})", parts.join(", "));
@@ -1210,7 +1209,7 @@ impl<'p> Printer<'p> {
     /// `op` 的位置：写了 `loc(..)` 的照写；读入的按源文件算 `"名字":行:列`；其余 `unknown`
     fn op_loc(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut String) {
         if let Some(l) = ssa.op(op).data().loc() {
-            out.push_str(ssa.cfg().interners().sym_str(l));
+            out.push_str(ssa.ctx().sym_str(l));
             return;
         }
         match (self.loc.file, ssa.op(op).source_offset()) {
@@ -1232,7 +1231,7 @@ impl<'p> Printer<'p> {
             Def::Arg(b, i) => ssa.block(b).arg_loc(i as usize),
             _ => None,
         };
-        format!(" loc({})", loc.map_or("unknown", |l| ssa.cfg().interners().sym_str(l)))
+        format!(" loc({})", loc.map_or("unknown", |l| ssa.ctx().sym_str(l)))
     }
 
     /// 一个 op 本身（不含缩进、结果名与换行），如 `vector.mask` 在 `{ .. }` 里就地写出被遮罩的 op
@@ -1245,7 +1244,7 @@ impl<'p> Printer<'p> {
     /// 同 [`op_inline`](Self::op_inline)，直接写进 `out`
     fn op_inline_into(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut String) {
         let o = ssa.op(op).data();
-        let entry = if self.generic { None } else { self.dialects.entry(ssa.cfg().interners(), o).filter(|e| !self.dialects.writes_generic(e, o, ssa)) };
+        let entry = if self.generic { None } else { self.dialects.entry(ssa.ctx(), o).filter(|e| !self.dialects.writes_generic(e, o, ssa)) };
         let custom = entry.and_then(|e| {
             let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
             e.print(o, ctx, ssa, &inner).map(|body| (e, body))
@@ -1269,8 +1268,8 @@ impl<'p> Printer<'p> {
 
     /// 通用格式：`"name"(operands)[succ] <{props}> (regions) {attrs} : (types) -> types`
     fn generic_body(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut String) {
-        let (itn, o) = (ssa.cfg().interners(), ssa.op(op).data());
-        let _ = write!(out, "\"{}\"({})", itn.sym_str(o.name()), self.values(o.operands()));
+        let o = ssa.op(op).data();
+        let _ = write!(out, "\"{}\"({})", ctx.sym_str(o.name()), self.values(o.operands()));
         if !o.successors().is_empty() {
             let succ: Vec<String> = o.successors().iter().map(|b| self.label(*b)).collect();
             let _ = write!(out, "[{}]", succ.join(", "));
@@ -1279,11 +1278,11 @@ impl<'p> Printer<'p> {
         // 最后全部属性（properties 与可丢弃属性合并、按名字排序）；所以这里写出的属性与类型不计入，
         // 末尾按这个顺序补记一遍
         // properties 按名字有序（同 MLIR 的属性字典）
-        let mut props: Vec<(&str, Attr)> = o.prop_list(itn).collect();
+        let mut props: Vec<(&str, Attr)> = o.prop_list(ctx).collect();
         props.sort_by(|a, b| a.0.cmp(b.0));
         if !props.is_empty() {
             let _ = write!(out, " {UNVISITED_START}<{{");
-            Printer::write_named(out, itn, props.iter().copied());
+            Printer::write_named(out, ctx, props.iter().copied());
             let _ = write!(out, "}}>{UNVISITED_END}");
         }
         if !o.regions().is_empty() {
@@ -1300,21 +1299,21 @@ impl<'p> Printer<'p> {
         }
         if !o.attrs().is_empty() {
             let _ = write!(out, " {UNVISITED_START}{{");
-            Printer::write_named(out, itn, o.attr_list(itn));
+            Printer::write_named(out, ctx, o.attr_list(ctx));
             let _ = write!(out, "}}{UNVISITED_END}");
         }
         let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value(*v).ty()).collect();
         let results: Vec<_> = o.results().iter().map(|v| ssa.value(*v).ty()).collect();
-        let _ = write!(out, " : {UNVISITED_START}{}{UNVISITED_END}", Printer::signature_text(itn, &inputs, &results));
-        let mut all: Vec<(&str, Attr)> = o.attr_list(itn).collect();
+        let _ = write!(out, " : {UNVISITED_START}{}{UNVISITED_END}", Printer::signature_text(ctx, &inputs, &results));
+        let mut all: Vec<(&str, Attr)> = o.attr_list(ctx).collect();
         all.extend(props);
         all.sort_by(|a, b| a.0.cmp(b.0));
-        let spaced = |ts: &[Ty]| ts.iter().map(|&t| Printer::type_text(itn, t)).collect::<Vec<_>>().join(" ");
+        let spaced = |ts: &[Ty]| ts.iter().map(|&t| Printer::type_text(ctx, t)).collect::<Vec<_>>().join(" ");
         let _ = write!(out, "{VISIT_ONLY_START}{} {}", spaced(&inputs), spaced(&results));
         for (_, v) in all {
             if v != Attr::UNIT {
                 out.push_str(" = ");
-                Printer::write_attr(out, itn, v);
+                Printer::write_attr(out, ctx, v);
             }
         }
         out.push(VISIT_ONLY_END);

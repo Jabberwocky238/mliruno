@@ -11,7 +11,7 @@ use crate::{AsmCursor, ParseError, PrintError};
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::from_ty(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !riscv.x")))
+    Gpr::from_ty(ssa.ctx(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !riscv.x")))
 }
 
 /// 物理编号；虚拟寄存器报错
@@ -26,7 +26,7 @@ pub(super) fn name(g: Gpr, op: &str) -> Result<&'static str, PrintError> {
 
 /// 值 `v` 的 `R` 类寄存器（取自它的类型）
 pub(super) fn reg_of<R: Reg>(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<R, PrintError> {
-    R::from_ty(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !{}", R::TYPE)))
+    R::from_ty(ssa.ctx(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !{}", R::TYPE)))
 }
 
 /// `R` 类寄存器的物理编号；虚拟寄存器报错

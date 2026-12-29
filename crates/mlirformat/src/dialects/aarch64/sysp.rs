@@ -88,7 +88,7 @@ impl<'a> AsmParse<'a> for Sysp {
         p.end_line()?;
         let mut s = Self { sysop, ..Self::default() };
         s.read_pair(t, &mut |g| {
-            let ty = g.ty(ssa.cfg().interners());
+            let ty = g.ty(ssa.ctx());
             p.read_reg(ssa, g.unit(R31::Zr), ty)
         });
         Ok(s)
@@ -119,7 +119,7 @@ impl<'a> MCParse<'a> for Sysp {
         p.advance(4);
         let mut s = Self { sysop: (word >> 5 & 0x3FFF) as u16, ..Self::default() };
         s.read_pair(t, &mut |g| {
-            let ty = g.ty(ssa.cfg().interners());
+            let ty = g.ty(ssa.ctx());
             p.read_reg(ssa, g.unit(R31::Zr), ty)
         });
         Ok(s)

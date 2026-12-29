@@ -23,14 +23,14 @@ impl<'a> IRParse<'a> for GlobalLoadGraphOp {
         p.expect(":")?;
         let result = p.ty()?;
         let attrs = p.opt_dict()?;
-        Ok(GlobalLoadGraphOp { global, consume_tokens, result, produce_token: produce.unwrap_or_else(|| token_type(ssa.cfg().interners())), attrs })
+        Ok(GlobalLoadGraphOp { global, consume_tokens, result, produce_token: produce.unwrap_or_else(|| token_type(ssa.ctx())), attrs })
     }
 }
 
 impl IRPrint for GlobalLoadGraphOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let ordering = print_ordering(ssa.cfg().interners(), p, &self.consume_tokens, Some(self.produce_token));
-        format!(" {}{ordering} : {}{}", Printer::attr_text(ssa.cfg().interners(), self.global), Printer::type_text(itn, self.result), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]))
+        let ctx = ssa.ctx();
+        let ordering = print_ordering(ssa.ctx(), p, &self.consume_tokens, Some(self.produce_token));
+        format!(" {}{ordering} : {}{}", Printer::attr_text(ssa.ctx(), self.global), Printer::type_text(ctx, self.result), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }

@@ -4,28 +4,28 @@ use alloc::format;
 use alloc::boxed::Box;
 use alloc::string::String;
 
-use mlircontext::{Dim, Interners, Ty, TypeData};
+use mlircontext::{Dim, Context, Ty, TypeData};
 
 use crate::{Constraint, TypeConstraint};
 use crate::shaped::Shaped;
 
 /// vector 的各维（含可伸缩标记）与元素类型
-fn vector(itn: &Interners, ty: Ty) -> Option<(&[Dim], Ty)> {
-    let s = Shaped::vector(ty, itn)?;
+fn vector(ctx: &Context, ty: Ty) -> Option<(&[Dim], Ty)> {
+    let s = Shaped::vector(ty, ctx)?;
     Some((s.shape?, s.elem))
 }
 
 /// 一维可伸缩 i1 vector，基数在 `ns` 中
-fn pred_of(itn: &Interners, ty: Ty, ns: &[i64]) -> bool {
-    vector(itn, ty).is_some_and(|(d, e)| matches!(d, [Dim::Scalable(n)] if ns.contains(n)) && e == Ty::I1)
+fn pred_of(ctx: &Context, ty: Ty, ns: &[i64]) -> bool {
+    vector(ctx, ty).is_some_and(|(d, e)| matches!(d, [Dim::Scalable(n)] if ns.contains(n)) && e == Ty::I1)
 }
 
 /// `SvePredicate`（ArmSVE.td 的那个，summary 与 ArmSME.td 的不同）：`vector<[1|2|4|8|16]xi1>`
 pub struct SvePredicate;
 
 impl TypeConstraint for SvePredicate {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        pred_of(itn, ty, &[16, 8, 4, 2, 1])
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        pred_of(ctx, ty, &[16, 8, 4, 2, 1])
     }
 
     fn summary() -> String {
@@ -34,8 +34,8 @@ impl TypeConstraint for SvePredicate {
 }
 
 /// 秩至少为 1、只有末维可伸缩且基数在 `ns` 中的 i1 vector（上游 `VectorWithTrailingDimScalableOfSizeAndType<ns, [I1]>`）
-fn trailing_mask(itn: &Interners, ty: Ty, ns: &[i64]) -> bool {
-    vector(itn, ty).is_some_and(|(d, e)| match d.split_last() {
+fn trailing_mask(ctx: &Context, ty: Ty, ns: &[i64]) -> bool {
+    vector(ctx, ty).is_some_and(|(d, e)| match d.split_last() {
         Some((Dim::Scalable(n), rest)) => ns.contains(n) && !rest.iter().any(|x| matches!(x, Dim::Scalable(_))) && e == Ty::I1,
         _ => false,
     })
@@ -45,8 +45,8 @@ fn trailing_mask(itn: &Interners, ty: Ty, ns: &[i64]) -> bool {
 pub struct SVBoolMask;
 
 impl TypeConstraint for SVBoolMask {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        trailing_mask(itn, ty, &[16])
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        trailing_mask(ctx, ty, &[16])
     }
 
     fn summary() -> String {
@@ -58,8 +58,8 @@ impl TypeConstraint for SVBoolMask {
 pub struct SVEPredicateMask;
 
 impl TypeConstraint for SVEPredicateMask {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        trailing_mask(itn, ty, &[16, 8, 4, 2, 1])
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        trailing_mask(ctx, ty, &[16, 8, 4, 2, 1])
     }
 
     fn summary() -> String {
@@ -71,12 +71,12 @@ impl TypeConstraint for SVEPredicateMask {
 pub struct SveVector;
 
 impl TypeConstraint for SveVector {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
+    fn holds(ctx: &Context, ty: Ty) -> bool {
         use mlircontext::FloatKind as K;
-        vector(itn, ty).is_some_and(|(d, e)| match d {
-            [Dim::Scalable(2)] => e == Ty::I64 || *itn.ty_data(e) == TypeData::Float(K::F64),
-            [Dim::Scalable(4)] => e == Ty::I32 || *itn.ty_data(e) == TypeData::Float(K::F32),
-            [Dim::Scalable(8)] => e == Ty::I16 || matches!(itn.ty_data(e), TypeData::Float(K::F16 | K::BF16)),
+        vector(ctx, ty).is_some_and(|(d, e)| match d {
+            [Dim::Scalable(2)] => e == Ty::I64 || *ctx.ty_data(e) == TypeData::Float(K::F64),
+            [Dim::Scalable(4)] => e == Ty::I32 || *ctx.ty_data(e) == TypeData::Float(K::F32),
+            [Dim::Scalable(8)] => e == Ty::I16 || matches!(ctx.ty_data(e), TypeData::Float(K::F16 | K::BF16)),
             [Dim::Scalable(16)] => e == Ty::I8,
             _ => false,
         })
@@ -92,17 +92,17 @@ fn fail(what: &str) -> Result<(), String> {
 }
 
 /// 形状同 `ty`、元素换成 i1
-fn with_i1(itn: &Interners, ty: Ty) -> Option<Ty> {
-    let s = Shaped::of(ty, itn)?;
-    Some(itn.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem: Ty::I1, extras: Box::default() }))
+fn with_i1(ctx: &Context, ty: Ty) -> Option<Ty> {
+    let s = Shaped::of(ty, ctx)?;
+    Some(ctx.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem: Ty::I1, extras: Box::default() }))
 }
 
 /// 带掩码的算术（`masked.*`）：`mask` 是 `src1` 的形状换成 i1 元素
 pub struct MaskMatchesOperands;
 
 impl Constraint<(Ty, Ty)> for MaskMatchesOperands {
-    fn check(itn: &Interners, (mask, src1): (Ty, Ty)) -> Result<(), String> {
-        if with_i1(itn, src1) == Some(mask) {
+    fn check(ctx: &Context, (mask, src1): (Ty, Ty)) -> Result<(), String> {
+        if with_i1(ctx, src1) == Some(mask) {
             return Ok(());
         }
         fail("mask has i1 element type and same shape as operands")
@@ -114,20 +114,20 @@ pub struct ToSvbool;
 
 impl ToSvbool {
     /// svbool：末维换成 `[16]`（可伸缩）的同形谓词（上游 `convert_to_svbool` / `convert_from_svbool` 的类型变换）
-    pub(crate) fn svbool(itn: &Interners, t: Ty) -> Ty {
-        let mut data = itn.ty_data(t).clone();
+    pub(crate) fn svbool(ctx: &Context, t: Ty) -> Ty {
+        let mut data = ctx.ty_data(t).clone();
         if let TypeData::Shaped { shape: Some(dims), .. } = &mut data
             && let Some(last) = dims.last_mut()
         {
             *last = Dim::Scalable(16);
         }
-        itn.ty(data)
+        ctx.ty(data)
     }
 }
 
 impl Constraint<(Ty, Ty)> for ToSvbool {
-    fn check(itn: &Interners, (source, result): (Ty, Ty)) -> Result<(), String> {
-        if ToSvbool::svbool(itn, source) == result {
+    fn check(ctx: &Context, (source, result): (Ty, Ty)) -> Result<(), String> {
+        if ToSvbool::svbool(ctx, source) == result {
             return Ok(());
         }
         fail("expected corresponding svbool type widened to [16]xi1")
@@ -138,8 +138,8 @@ impl Constraint<(Ty, Ty)> for ToSvbool {
 pub struct FromSvbool;
 
 impl Constraint<(Ty, Ty)> for FromSvbool {
-    fn check(itn: &Interners, (source, result): (Ty, Ty)) -> Result<(), String> {
-        if ToSvbool::svbool(itn, result) == source {
+    fn check(ctx: &Context, (source, result): (Ty, Ty)) -> Result<(), String> {
+        if ToSvbool::svbool(ctx, result) == source {
             return Ok(());
         }
         fail("expected corresponding svbool type widened to [16]xi1")

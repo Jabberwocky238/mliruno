@@ -3,7 +3,7 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Interners, ShapedKind, Ty};
+use mlircontext::{Context, ShapedKind, Ty};
 
 use super::type_constraint::{AnyType, AnyTypeOf, TypeConstraint};
 use super::shaped::container;
@@ -13,8 +13,8 @@ use crate::shaped::Shaped;
 pub struct MemRefOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for MemRefOf<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::MemRef, |s| s.shape.is_some())
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::MemRef, |s| s.shape.is_some())
     }
 
     fn summary() -> String {
@@ -29,8 +29,8 @@ pub type AnyMemRef = MemRefOf<AnyType>;
 pub struct MemRefRankOf<T, const R: usize>(PhantomData<T>);
 
 impl<T: TypeConstraint, const R: usize> TypeConstraint for MemRefRankOf<T, R> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::MemRef, |s| s.rank() == Some(R))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::MemRef, |s| s.rank() == Some(R))
     }
 
     fn summary() -> String {
@@ -42,8 +42,8 @@ impl<T: TypeConstraint, const R: usize> TypeConstraint for MemRefRankOf<T, R> {
 pub struct AnyUnrankedMemRef;
 
 impl TypeConstraint for AnyUnrankedMemRef {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<AnyType>(itn, ty, ShapedKind::MemRef, |s| s.shape.is_none())
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<AnyType>(ctx, ty, ShapedKind::MemRef, |s| s.shape.is_none())
     }
 
     fn summary() -> String {
@@ -55,8 +55,8 @@ impl TypeConstraint for AnyUnrankedMemRef {
 pub struct AnyRankedOrUnrankedMemRef;
 
 impl TypeConstraint for AnyRankedOrUnrankedMemRef {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<AnyType>(itn, ty, ShapedKind::MemRef, |_| true)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<AnyType>(ctx, ty, ShapedKind::MemRef, |_| true)
     }
 
     fn summary() -> String {
@@ -68,8 +68,8 @@ impl TypeConstraint for AnyRankedOrUnrankedMemRef {
 pub struct AnyNon0RankedMemRef;
 
 impl TypeConstraint for AnyNon0RankedMemRef {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<AnyType>(itn, ty, ShapedKind::MemRef, |s| s.rank().is_some_and(|r| r >= 1))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<AnyType>(ctx, ty, ShapedKind::MemRef, |s| s.rank().is_some_and(|r| r >= 1))
     }
 
     fn summary() -> String {
@@ -84,8 +84,8 @@ pub type AnyNon0RankedOrUnrankedMemRef = AnyTypeOf<(AnyUnrankedMemRef, AnyNon0Ra
 pub struct StaticShapeMemRefOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for StaticShapeMemRefOf<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::MemRef, |s| s.is_static())
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::MemRef, |s| s.is_static())
     }
 
     fn summary() -> String {
@@ -97,16 +97,16 @@ impl<T: TypeConstraint> TypeConstraint for StaticShapeMemRefOf<T> {
 pub type AnyStaticShapeMemRef = StaticShapeMemRefOf<AnyType>;
 
 /// 有秩、布局可写成步长与偏移的 memref（上游 `isStrided()`）
-fn strided(itn: &Interners, ty: Ty) -> bool {
-    Shaped::memref(ty, itn).is_some_and(|m| m.strides_and_offset(itn).is_some())
+fn strided(ctx: &Context, ty: Ty) -> bool {
+    Shaped::memref(ty, ctx).is_some_and(|m| m.strides_and_offset(ctx).is_some())
 }
 
 /// `AnyStridedMemRef`
 pub struct AnyStridedMemRef;
 
 impl TypeConstraint for AnyStridedMemRef {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        strided(itn, ty)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        strided(ctx, ty)
     }
 
     fn summary() -> String {
@@ -118,8 +118,8 @@ impl TypeConstraint for AnyStridedMemRef {
 pub struct AnyStridedMemRefOfRank<const R: usize>;
 
 impl<const R: usize> TypeConstraint for AnyStridedMemRefOfRank<R> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        strided(itn, ty) && Shaped::of(ty, itn).and_then(|s| s.rank()) == Some(R)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        strided(ctx, ty) && Shaped::of(ty, ctx).and_then(|s| s.rank()) == Some(R)
     }
 
     fn summary() -> String {

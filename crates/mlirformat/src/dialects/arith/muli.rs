@@ -23,7 +23,7 @@ fn names(op: &MulI, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
     }
     let constant = |v: ValueId| {
         let c = ssa.op(ssa.value(v).defining_op()?).get::<Constant>()?;
-        c.as_i64(ssa.cfg().interners())
+        c.as_i64(ssa.ctx())
     };
     let vscale = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<crate::dialects::vector::VectorScaleOp>());
     let base = match (constant(op.lhs), constant(op.rhs)) {

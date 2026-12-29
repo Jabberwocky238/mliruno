@@ -9,8 +9,8 @@ use crate::traits::ShapeTy;
 
 /// 有操作数能带错误值（`!shape.size` / `!shape.shape` / `!shape.value_shape`，上游 `isErrorPropagationPossible`）
 fn error_propagation_possible(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
-    let itn = ssa.cfg().interners();
-    ssa.op(op).operands().iter().any(|&v| ["size", "shape", "value_shape"].iter().any(|n| ShapeTy::is_shape_type(itn, ssa.value(v).ty(), n)))
+    let ctx = ssa.ctx();
+    ssa.op(op).operands().iter().any(|&v| ["size", "shape", "value_shape"].iter().any(|n| ShapeTy::is_shape_type(ctx, ssa.value(v).ty(), n)))
 }
 
 /// `SizeOrIndex(result)`：有操作数能带错误值时结果须是 `!shape.size`（上游 `verifySizeOrIndexOp`）
@@ -18,8 +18,8 @@ pub struct SizeOrIndex;
 
 impl ContextConstraint<(Ty,)> for SizeOrIndex {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (result,): (Ty,)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
-        if error_propagation_possible(ssa, op) && !ShapeTy::is_shape_type(itn, result, "size") {
+        let ctx = ssa.ctx();
+        if error_propagation_possible(ssa, op) && !ShapeTy::is_shape_type(ctx, result, "size") {
             return Err(String::from("if at least one of the operands can hold error values then the result must be of type `size` to propagate them"));
         }
         Ok(())
@@ -31,8 +31,8 @@ pub struct ShapeOrExtentTensor;
 
 impl ContextConstraint<(Ty,)> for ShapeOrExtentTensor {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (result,): (Ty,)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
-        if error_propagation_possible(ssa, op) && !ShapeTy::is_shape_type(itn, result, "shape") {
+        let ctx = ssa.ctx();
+        if error_propagation_possible(ssa, op) && !ShapeTy::is_shape_type(ctx, result, "shape") {
             return Err(String::from("if at least one of the operands can hold error values then the result must be of type `shape` to propagate them"));
         }
         Ok(())

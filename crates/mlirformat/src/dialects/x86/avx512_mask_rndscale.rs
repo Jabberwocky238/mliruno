@@ -56,9 +56,9 @@ const NO_EXC: i64 = 8;
 
 impl MaskRndScaleOp {
     fn raw(&self, ssa: &StaticSingleAssignment<'_>) -> Result<(Raw, &'static str), PrintError> {
-        let (d, dn) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
+        let (d, dn) = vreg_ty(ssa.ctx(), self.dst, OP)?;
         let Some(&(_, m, w, opcode)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {
-            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 元素类型", Printer::type_text(ssa.cfg().interners(), self.dst))));
+            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 元素类型", Printer::type_text(ssa.ctx(), self.dst))));
         };
         if vreg_of(ssa, self.src, OP)?.1 != dn {
             return Err(PrintError::new(format!("{OP}: src 须与结果同一寄存器（合并）")));
@@ -80,16 +80,16 @@ impl MaskRndScaleOp {
 
     /// 读到的物理编号建成 op：`src`、`k`、`a` 读寄存器，`imm`、`rounding` 建立即数伪 op
     fn build(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, block: mlircontext::BlockId, d: Vreg, a: Vreg, k: u8, imm: u8, sae: bool) -> Self {
-        let ty = d.ty(ssa.cfg().interners());
+        let ty = d.ty(ssa.ctx());
         let src = read(ssa, d.unit(), ty);
         let kr = Kreg { num: Some(k) };
-        let ty = kr.ty(ssa.cfg().interners());
+        let ty = kr.ty(ssa.ctx());
         let k = read(ssa, kr.unit(), ty);
-        let ty = a.ty(ssa.cfg().interners());
+        let ty = a.ty(ssa.ctx());
         let a = read(ssa, a.unit(), ty);
         let imm = make_i32(ssa, block, i64::from(imm));
         let rounding = make_i32(ssa, block, if sae { NO_EXC } else { CUR_DIRECTION });
-        Self { src, k, a, imm, rounding, dst: d.ty(ssa.cfg().interners()), ..Self::default() }
+        Self { src, k, a, imm, rounding, dst: d.ty(ssa.ctx()), ..Self::default() }
     }
 }
 
@@ -126,7 +126,7 @@ impl<'a> AsmParse<'a> for MaskRndScaleOp {
 impl AsmPrint for MaskRndScaleOp {
     fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (r, m) = self.raw(ssa)?;
-        let (d, dn) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
+        let (d, dn) = vreg_ty(ssa.ctx(), self.dst, OP)?;
         let Rm::Reg(an) = r.rm else { unreachable!() };
         let name = |n: u8| Vreg::new(d.width, n).asm_name().unwrap_or_default();
         let sae = if r.b { "{sae}, " } else { "" };

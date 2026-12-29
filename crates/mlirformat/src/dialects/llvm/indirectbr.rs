@@ -40,14 +40,14 @@ impl<'a> IRParse<'a> for IndirectBrOp {
             p.expect("]")?;
         }
         let attrs = p.opt_dict()?;
-        Ok(IndirectBrOp { addr, succ_operands, indbr_operand_segments: position_attr(ssa.cfg().interners(), &segments, 32), successors, attrs })
+        Ok(IndirectBrOp { addr, succ_operands, indbr_operand_segments: position_attr(ssa.ctx(), &segments, 32), successors, attrs })
     }
 }
 
 impl IRPrint for IndirectBrOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let mut out = alloc::format!(" {} : {}, [", p.value(self.addr), Printer::type_text(ssa.cfg().interners(), ssa.value(self.addr).ty()));
-        let sizes = position_of(ssa.cfg().interners(), self.indbr_operand_segments);
+        let mut out = alloc::format!(" {} : {}, [", p.value(self.addr), Printer::type_text(ssa.ctx(), ssa.value(self.addr).ty()));
+        let sizes = position_of(ssa.ctx(), self.indbr_operand_segments);
         let mut at = 0;
         for (i, b) in self.successors.iter().enumerate() {
             let n = sizes.get(i).copied().unwrap_or(0) as usize;
@@ -62,7 +62,7 @@ impl IRPrint for IndirectBrOp {
             out.push_str(&p.newline(0));
         }
         out.push(']');
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &[]));
         out
     }
 }

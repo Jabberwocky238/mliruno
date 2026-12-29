@@ -31,8 +31,8 @@ impl<'a> IRParse<'a> for VectorLoadOp {
 
 impl IRPrint for VectorLoadOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let access = show_access(p, itn, self.map, &self.indices);
-        format!(" {}{access}{} : {}, {}", p.value(self.memref), p.attr_dict(itn, &self.attrs, &[]), Printer::type_text(itn, ssa.value(self.memref).ty()), Printer::type_text(itn, self.result))
+        let ctx = ssa.ctx();
+        let access = show_access(p, ctx, self.map, &self.indices);
+        format!(" {}{access}{} : {}, {}", p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]), Printer::type_text(ctx, ssa.value(self.memref).ty()), Printer::type_text(ctx, self.result))
     }
 }

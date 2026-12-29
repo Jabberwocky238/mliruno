@@ -74,12 +74,12 @@ impl Form {
 
     /// 读入后登记寄存器：读 Rn、Rm、Ra，写 Rd
     fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rd: Gpr, rn: Gpr, rm: Gpr, ra: Option<Gpr>, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> (Fields, Option<u32>) {
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = read(ssa, rn.unit(R31::Zr), ty);
-        let ty = rm.ty(ssa.cfg().interners());
+        let ty = rm.ty(ssa.ctx());
         let m = read(ssa, rm.unit(R31::Zr), ty);
         let a = ra.map_or_else(ValueId::default, |ra| {
-            let ty = ra.ty(ssa.cfg().interners());
+            let ty = ra.ty(ssa.ctx());
             read(ssa, ra.unit(R31::Zr), ty)
         });
         (Fields { rn: n, rm: m, ra: a, rd }, rd.def_unit(R31::Zr))

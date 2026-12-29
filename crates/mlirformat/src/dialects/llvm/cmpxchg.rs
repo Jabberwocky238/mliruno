@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Interners};
+use mlircontext::{Attr, Context};
 
 #[mlir::op(
     "llvm.cmpxchg",
@@ -27,8 +27,8 @@ pub struct AtomicCmpXchgOp {
 }
 
 /// 结果类型 `!llvm.struct<(T, i1)>`（MLIR `getValAndBoolStructType`）：`T` 是 `val` 的类型
-fn cmpxchg_result(itn: &Interners, t: Ty) -> Ty {
-    super::LlvmStruct { name: None, packed: false, opaque: false, fields: Some(alloc::vec![t, Ty::I1]) }.ty(itn)
+fn cmpxchg_result(ctx: &Context, t: Ty) -> Ty {
+    super::LlvmStruct { name: None, packed: false, opaque: false, fields: Some(alloc::vec![t, Ty::I1]) }.ty(ctx)
 }
 
 /// 结果类型由 `val` 推出（custom 形式里不写），generic / custom 读写都同 mlir-opt

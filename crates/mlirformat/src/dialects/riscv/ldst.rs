@@ -84,12 +84,12 @@ impl Form {
     fn build<R: Reg>(&self, ssa: &mut StaticSingleAssignment<'_>, read: &mut dyn FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, data: R, base: Gpr, (offset, pair): (Lo12, Option<ValueId>)) -> Fields<R> {
         let mut f = Fields { offset, pair, ..Fields::default() };
         if self.store {
-            let ty = data.ty(ssa.cfg().interners());
+            let ty = data.ty(ssa.ctx());
             f.data = read(ssa, data.unit(), ty);
-            let ty = base.ty(ssa.cfg().interners());
+            let ty = base.ty(ssa.ctx());
             f.rs1 = read(ssa, base.unit(), ty);
         } else {
-            let ty = base.ty(ssa.cfg().interners());
+            let ty = base.ty(ssa.ctx());
             f.rs1 = read(ssa, base.unit(), ty);
             f.rd = data;
         }

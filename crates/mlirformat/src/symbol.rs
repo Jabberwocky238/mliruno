@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 
-use mlircontext::{Context, IdMap, Interners, Op, OpId, StaticSingleAssignment, Traits};
+use mlircontext::{Context, IdMap, Op, OpId, StaticSingleAssignment, Traits};
 
 use crate::dialects::{builtin, func, gpu, llvm, memref, ml_program, tosa, transform};
 use crate::{Entry, Table, Typed, mlir};
@@ -17,20 +17,20 @@ use crate::{Entry, Table, Typed, mlir};
 /// 符号 op：符号名、符号表里的可见性、链接属性。由 op 结构体从自己的字段返回，不按属性名在 `Operation` 上查
 pub trait Symbol {
     /// 符号名（`sym_name`）；匿名的（如不带名字的 `builtin.module`）为空串
-    fn name<'s>(&'s self, itn: &'s Interners) -> &'s str;
+    fn name<'s>(&'s self, ctx: &'s Context) -> &'s str;
 
     /// 符号表里的可见性（`sym_visibility`）
-    fn visibility(&self, itn: &Interners) -> SymbolVisibility;
+    fn visibility(&self, ctx: &Context) -> SymbolVisibility;
 
     /// 链接属性：llvm 方言取自己的 `linkage`，其余按各自语义给缺省值
-    fn linkage(&self, itn: &Interners) -> Linkage;
+    fn linkage(&self, ctx: &Context) -> Linkage;
 
     /// 直接从 `op` 读符号名；不是这种 op 时为 `None`。属性多的 op 改写它，不必转出整个结构体
     fn name_at(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<String>
     where
         Self: Sized + Op,
     {
-        ssa.op(op).get::<Self>().map(|t| String::from(t.name(ssa.cfg().interners())))
+        ssa.op(op).get::<Self>().map(|t| String::from(t.name(ssa.ctx())))
     }
 
     /// 直接从 `op` 读链接属性，同 [`Self::name_at`]
@@ -38,7 +38,7 @@ pub trait Symbol {
     where
         Self: Sized + Op,
     {
-        ssa.op(op).get::<Self>().map(|t| t.linkage(ssa.cfg().interners()))
+        ssa.op(op).get::<Self>().map(|t| t.linkage(ssa.ctx()))
     }
 }
 
@@ -137,7 +137,7 @@ impl<T: Symbol + Op> SymbolOp for Typed<T> {
 
     #[inline]
     fn visibility(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<SymbolVisibility> {
-        ssa.op(op).get::<T>().map(|t| t.visibility(ssa.cfg().interners()))
+        ssa.op(op).get::<T>().map(|t| t.visibility(ssa.ctx()))
     }
 
     #[inline]

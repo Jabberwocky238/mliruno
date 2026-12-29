@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Ty};
+use mlircontext::{Context, Ty};
 
 use crate::{Body, Cursor};
 
@@ -18,8 +18,8 @@ pub struct MmaMatrix {
 
 impl MmaMatrix {
     /// 类型是 `!gpu.mma_matrix` 时读出来；写法不认识时为 `None`
-    pub fn of(ty: Ty, itn: &Interners) -> Option<Self> {
-        let (head, op) = Body::split_top(Body::of_ty(itn, ty, "gpu.mma_matrix")?.strip_prefix('<')?.strip_suffix('>')?)?;
+    pub fn of(ty: Ty, ctx: &Context) -> Option<Self> {
+        let (head, op) = Body::split_top(Body::of_ty(ctx, ty, "gpu.mma_matrix")?.strip_prefix('<')?.strip_suffix('>')?)?;
         let mut shape = Vec::new();
         let mut s = head.trim();
         loop {
@@ -30,7 +30,7 @@ impl MmaMatrix {
             shape.push(s[..n].parse().ok()?);
             s = &s[n + 1..];
         }
-        let elem = Cursor::parse_type(itn, s).ok()?;
+        let elem = Cursor::parse_type(ctx, s).ok()?;
         let operand = String::from(op.trim().strip_prefix('"')?.strip_suffix('"')?);
         Some(Self { shape, elem, operand })
     }

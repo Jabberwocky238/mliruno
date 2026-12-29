@@ -54,7 +54,7 @@ pub use mlirformat_macros as mlir;
 // 宏（mlirformat-macros）生成的代码要用的 mlircontext 的项，经本 crate 二次导出：生成代码只写 `::mlirformat::..`，
 // 不直接写 `::mlircontext` / `::mliruno`（用户 12-16）。只列宏实际用到的
 #[doc(hidden)]
-pub use mlircontext::{Attr, AttrData, BlockId, Context, Interners, Op, OpId, Operation, Part, RegionId, Slot, SlotArity, StaticSingleAssignment, Sym, Traits, Ty, ValueId};
+pub use mlircontext::{Attr, AttrData, BlockId, Context, Op, OpId, Operation, Part, RegionId, Slot, SlotArity, StaticSingleAssignment, Sym, Traits, Ty, ValueId};
 #[doc(hidden)]
 pub use prop::OpField;
 pub use printer::{PrintFlags, Printer};

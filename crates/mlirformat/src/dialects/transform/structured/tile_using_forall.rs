@@ -27,7 +27,7 @@ pub struct TileUsingForallOp {
 impl<'a> IRParse<'a> for TileUsingForallOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.tile_using_forall", true);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.tile_using_forall", true);
         let target = p.value(ssa)?;
         let (mut pn, mut n, mut pt, mut t) = (None, Vec::new(), None, Vec::new());
         loop {
@@ -64,19 +64,18 @@ impl IRPrint for TileUsingForallOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = format!(" {}", p.value(self.target));
         if self.packed_num_threads.is_some() || self.static_num_threads.is_some() {
-            out.push_str(&format!(" num_threads {}", syntax::show_packed(p, self.packed_num_threads, &self.num_threads, syntax::ints(itn, self.static_num_threads))));
+            out.push_str(&format!(" num_threads {}", syntax::show_packed(p, self.packed_num_threads, &self.num_threads, syntax::ints(ctx, self.static_num_threads))));
         }
         if self.packed_tile_sizes.is_some() || self.static_tile_sizes.is_some() {
-            out.push_str(&format!(" tile_sizes {}", syntax::show_packed(p, self.packed_tile_sizes, &self.tile_sizes, syntax::ints(itn, self.static_tile_sizes))));
+            out.push_str(&format!(" tile_sizes {}", syntax::show_packed(p, self.packed_tile_sizes, &self.tile_sizes, syntax::ints(ctx, self.static_tile_sizes))));
         }
         if let Some(m) = self.mapping {
-            out.push_str(&format!("(mapping = {})", Printer::attr_text(itn, m)));
+            out.push_str(&format!("(mapping = {})", Printer::attr_text(ctx, m)));
         }
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_num_threads", "static_tile_sizes", "mapping"], &[], false));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["static_num_threads", "static_tile_sizes", "mapping"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

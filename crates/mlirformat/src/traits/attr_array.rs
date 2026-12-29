@@ -3,7 +3,7 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Attr, AttrData, Interners, Signedness};
+use mlircontext::{Attr, AttrData, Context, Signedness};
 
 use super::attr_constraint::AttrConstraint;
 use super::attr_scalar::{AffineMapAttr, BoolAttr, DictionaryAttr, FlatSymbolRefAttr, StrAttr, SymbolRefAttr, TypeAttr, int_of};
@@ -12,8 +12,8 @@ use super::attr_scalar::{AffineMapAttr, BoolAttr, DictionaryAttr, FlatSymbolRefA
 pub struct ArrayAttr;
 
 impl AttrConstraint for ArrayAttr {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Array(_))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Array(_))
     }
 
     fn summary() -> String {
@@ -26,12 +26,12 @@ pub struct IntArrayAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for IntArrayAttr<W> {
     /// 存储类 `ArrayAttr`
-    fn kind_holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Array(_))
+    fn kind_holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Array(_))
     }
 
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Array(xs) if xs.iter().all(|&x| int_of(itn, x, Signedness::Signless, W)))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Array(xs) if xs.iter().all(|&x| int_of(ctx, x, Signedness::Signless, W)))
     }
 
     fn summary() -> String {
@@ -46,8 +46,8 @@ pub type I64ArrayAttr = IntArrayAttr<64>;
 pub struct DenseIntArrayAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for DenseIntArrayAttr<W> {
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::DenseArray { elem, .. } if itn.ty_data(*elem).is_int(W))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::DenseArray { elem, .. } if ctx.ty_data(*elem).is_int(W))
     }
 
     fn summary() -> String {
@@ -66,12 +66,12 @@ pub struct TypedArrayAttr<E, const N: u8>(PhantomData<E>);
 
 impl<E: AttrConstraint, const N: u8> AttrConstraint for TypedArrayAttr<E, N> {
     /// 存储类 `ArrayAttr`
-    fn kind_holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Array(_))
+    fn kind_holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Array(_))
     }
 
-    fn holds(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Array(xs) if xs.iter().all(|&x| E::holds(itn, x)))
+    fn holds(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Array(xs) if xs.iter().all(|&x| E::holds(ctx, x)))
     }
 
     fn summary() -> String {

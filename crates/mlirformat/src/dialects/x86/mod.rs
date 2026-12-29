@@ -90,25 +90,25 @@ mod test_util;
 
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, Interners, Ty, TypeData};
+use mlircontext::{Dim, Context, Ty, TypeData};
 
 use crate::{Dialect, OpTable};
 
 /// 上游向量 op 分配寄存器之后（操作数或结果是向量 / 掩码 / tile 寄存器）写不成 custom 形式。`x86.asm_blob` 的 custom 形式
 /// 本来就写寄存器类型，照写
 fn reg_form(op: &mlircontext::Operation, ssa: &mlircontext::StaticSingleAssignment<'_>) -> bool {
-    let itn = ssa.cfg().interners();
-    let reg = op.result_types().iter().any(|&t| vreg::is_reg(itn, t)) || op.operands().iter().any(|&v| vreg::is_reg(itn, ssa.value(v).ty()));
-    reg && <AsmBlob as mlircontext::Op>::from_op(op, itn).is_none()
+    let ctx = ssa.ctx();
+    let reg = op.result_types().iter().any(|&t| vreg::is_reg(ctx, t)) || op.operands().iter().any(|&v| vreg::is_reg(ctx, ssa.value(v).ty()));
+    reg && <AsmBlob as mlircontext::Op>::from_op(op, ctx).is_none()
 }
 
 /// 位数等于向量 `t` 首维长度的整数（`vector<16xf32>` → `i16`），上游 x86 方言掩码 / 立即数的类型
-fn lane_bits(itn: &Interners, t: Ty) -> Ty {
-    let width = match crate::Shaped::of(t, itn).and_then(|s| s.shape) {
+fn lane_bits(ctx: &Context, t: Ty) -> Ty {
+    let width = match crate::Shaped::of(t, ctx).and_then(|s| s.shape) {
         Some([Dim::Static(n), ..]) => *n as u32,
         _ => 0,
     };
-    itn.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width })
+    ctx.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width })
 }
 
 pub use amx_tile_load::TileLoadOp;

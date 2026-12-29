@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Interners, Ty, TypeData};
+use mlircontext::{Context, Ty, TypeData};
 
 use crate::{Body, Constraint, Cursor, Printer};
 use crate::traits::type_constraint;
@@ -13,32 +13,32 @@ pub(crate) struct AsyncTy;
 
 impl AsyncTy {
     /// `!async.value<T>` 的 `T`
-    pub(crate) fn unwrapped(itn: &Interners, t: Ty) -> Option<Ty> {
-        let body = Body::of_ty(itn, t, "async.value").filter(|b| !b.is_empty())?.trim();
+    pub(crate) fn unwrapped(ctx: &Context, t: Ty) -> Option<Ty> {
+        let body = Body::of_ty(ctx, t, "async.value").filter(|b| !b.is_empty())?.trim();
         let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
-        Some(Cursor::fixed_type(itn, inner))
+        Some(Cursor::fixed_type(ctx, inner))
     }
 
     /// 名为 `name` 的方言类型（`!async.token` 等）
-    pub(crate) fn is_ext(itn: &Interners, t: Ty, name: &str) -> bool {
-        Body::name_ty(itn, t) == Some(name)
+    pub(crate) fn is_ext(ctx: &Context, t: Ty, name: &str) -> bool {
+        Body::name_ty(ctx, t) == Some(name)
     }
 
-    pub(crate) fn is_token(itn: &Interners, t: Ty) -> bool {
-        AsyncTy::is_ext(itn, t, "async.token")
+    pub(crate) fn is_token(ctx: &Context, t: Ty) -> bool {
+        AsyncTy::is_ext(ctx, t, "async.token")
     }
 
     /// 函数类型的结果；不是函数类型为空
-    pub(crate) fn function_results(itn: &Interners, t: Ty) -> &[Ty] {
-        match itn.ty_data(t) {
+    pub(crate) fn function_results(ctx: &Context, t: Ty) -> &[Ty] {
+        match ctx.ty_data(t) {
             TypeData::Function { results, .. } => results,
             _ => &[],
         }
     }
 }
 
-fn is_value(itn: &Interners, t: Ty) -> bool {
-    AsyncTy::is_ext(itn, t, "async.value")
+fn is_value(ctx: &Context, t: Ty) -> bool {
+    AsyncTy::is_ext(ctx, t, "async.value")
 }
 
 /// `async.await`：操作数是 `!async.token` 或 `!async.value`（ODS 类型约束），等 token 时没有结果，
@@ -46,17 +46,17 @@ fn is_value(itn: &Interners, t: Ty) -> bool {
 pub struct Await;
 
 impl Constraint<(Ty, Option<Ty>)> for Await {
-    fn check(itn: &Interners, (operand, result): (Ty, Option<Ty>)) -> Result<(), String> {
+    fn check(ctx: &Context, (operand, result): (Ty, Option<Ty>)) -> Result<(), String> {
         let arg = operand;
-        if !AsyncTy::is_token(itn, arg) && !is_value(itn, arg) {
-            return Err(format!("operand #0 must be async value type or async token type, but got '{arg}'", arg = Printer::type_text(itn, arg)));
+        if !AsyncTy::is_token(ctx, arg) && !is_value(ctx, arg) {
+            return Err(format!("operand #0 must be async value type or async token type, but got '{arg}'", arg = Printer::type_text(ctx, arg)));
         }
-        if AsyncTy::is_token(itn, arg) && result.is_some() {
+        if AsyncTy::is_token(ctx, arg) && result.is_some() {
             return Err(String::from("awaiting on a token must have empty result"));
         }
-        if let (Some(want), Some(got)) = (AsyncTy::unwrapped(itn, arg), result) {
+        if let (Some(want), Some(got)) = (AsyncTy::unwrapped(ctx, arg), result) {
             if got != want {
-                return Err(format!("result type '{got}' does not match async value type '{want}'", got = Printer::type_text(itn, got), want = Printer::type_text(itn, want)));
+                return Err(format!("result type '{got}' does not match async value type '{want}'", got = Printer::type_text(ctx, got), want = Printer::type_text(ctx, want)));
             }
         }
         Ok(())
@@ -67,16 +67,16 @@ impl Constraint<(Ty, Option<Ty>)> for Await {
 pub struct AsyncFunc;
 
 impl Constraint<(Ty,)> for AsyncFunc {
-    fn check(itn: &Interners, (ty,): (Ty,)) -> Result<(), String> {
-        let results = AsyncTy::function_results(itn, ty);
+    fn check(ctx: &Context, (ty,): (Ty,)) -> Result<(), String> {
+        let results = AsyncTy::function_results(ctx, ty);
         if results.is_empty() {
             return Err(String::from("result is expected to be at least of size 1, but got 0"));
         }
         for (i, &t) in results.iter().enumerate() {
-            if !AsyncTy::is_token(itn, t) && !is_value(itn, t) {
-                return Err(format!("result type must be async value type or async token type, but got '{}'", Printer::type_text(itn, t)));
+            if !AsyncTy::is_token(ctx, t) && !is_value(ctx, t) {
+                return Err(format!("result type must be async value type or async token type, but got '{}'", Printer::type_text(ctx, t)));
             }
-            if AsyncTy::is_token(itn, t) && i != 0 {
+            if AsyncTy::is_token(ctx, t) && i != 0 {
                 return Err(format!(" results' (optional) async token type is expected to appear as the 1st return value, but got {}", i + 1));
             }
         }
@@ -88,42 +88,42 @@ type_constraint!(
     #[doc = "`Async_TokenType`：`!async.token`"]
     Async_TokenType,
     "async token type",
-    |itn, ty| AsyncTy::is_ext(itn, ty, "async.token")
+    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.token")
 );
 
 type_constraint!(
     #[doc = "`Async_ValueType`：`!async.value`"]
     Async_ValueType,
     "async value type",
-    |itn, ty| AsyncTy::is_ext(itn, ty, "async.value")
+    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.value")
 );
 
 type_constraint!(
     #[doc = "`Async_GroupType`：`!async.group`"]
     Async_GroupType,
     "async group type",
-    |itn, ty| AsyncTy::is_ext(itn, ty, "async.group")
+    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.group")
 );
 
 type_constraint!(
     #[doc = "`Async_CoroIdType`：`!async.coro.id`"]
     Async_CoroIdType,
     "switched-resume coroutine identifier",
-    |itn, ty| AsyncTy::is_ext(itn, ty, "async.coro.id")
+    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.coro.id")
 );
 
 type_constraint!(
     #[doc = "`Async_CoroHandleType`：`!async.coro.handle`"]
     Async_CoroHandleType,
     "coroutine handle",
-    |itn, ty| AsyncTy::is_ext(itn, ty, "async.coro.handle")
+    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.coro.handle")
 );
 
 type_constraint!(
     #[doc = "`Async_CoroStateType`：`!async.coro.state`"]
     Async_CoroStateType,
     "saved coroutine state",
-    |itn, ty| AsyncTy::is_ext(itn, ty, "async.coro.state")
+    |ctx, ty| AsyncTy::is_ext(ctx, ty, "async.coro.state")
 );
 
 /// `Async_AnyValueOrTokenType`
@@ -140,7 +140,7 @@ pub struct ValueOfStorage;
 impl crate::TypesMatchWith for ValueOfStorage {
     const SUMMARY: &'static str = "type of 'value' matches element type of 'storage'";
 
-    fn transform(itn: &Interners, from: Ty) -> Option<Ty> {
-        AsyncTy::unwrapped(itn, from)
+    fn transform(ctx: &Context, from: Ty) -> Option<Ty> {
+        AsyncTy::unwrapped(ctx, from)
     }
 }

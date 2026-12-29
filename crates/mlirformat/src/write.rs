@@ -1,4 +1,4 @@
-//! 属性、类型、字符串的写法：从句柄直接写成文字，内容取自驻留表。
+//! 属性、类型、字符串的写法：从句柄直接写成文字，内容取自 [`Context`](mlircontext::Context)。
 
 use alloc::borrow::Cow;
 use alloc::format;
@@ -6,30 +6,30 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use mlircontext::{Attr, AttrData, Dim, Interners, ShapedKind, Sym, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Dim, Context, ShapedKind, Sym, Ty, TypeData};
 use crate::{ApFloat, ApInt, Body, Cursor, Printer, Scalar};
 
 // ---- 属性 ----
 
 impl Printer<'_> {
     /// 属性 `a` 的写法，带自己的类型
-    pub fn attr_text(itn: &Interners, a: Attr) -> String {
+    pub fn attr_text(ctx: &Context, a: Attr) -> String {
         let mut out = String::new();
-        Printer::write_attr(&mut out, itn, a);
+        Printer::write_attr(&mut out, ctx, a);
         out
     }
 
     /// 同 [`attr_text`](Self::attr_text)，不写最外层自带的 `: type`
-    pub fn attr_untyped(itn: &Interners, a: Attr) -> String {
+    pub fn attr_untyped(ctx: &Context, a: Attr) -> String {
         let mut out = String::new();
-        Printer::write_untyped(&mut out, itn, a);
+        Printer::write_untyped(&mut out, ctx, a);
         out
     }
 
     /// 带名字的属性：`x = v`，单元属性只写 `x`
-    pub fn named_text(itn: &Interners, n: Sym, a: Attr) -> String {
+    pub fn named_text(ctx: &Context, n: Sym, a: Attr) -> String {
         let mut out = String::new();
-        Printer::write_named(&mut out, itn, [(itn.sym_str(n), a)]);
+        Printer::write_named(&mut out, ctx, [(ctx.sym_str(n), a)]);
         out
     }
 
@@ -45,7 +45,7 @@ impl Printer<'_> {
 
 impl Printer<'_> {
     /// `a = v, b`：以 `, ` 分隔的带名字的属性
-    pub(crate) fn write_named<'x>(out: &mut String, itn: &Interners, items: impl IntoIterator<Item = (&'x str, Attr)>) {
+    pub(crate) fn write_named<'x>(out: &mut String, ctx: &Context, items: impl IntoIterator<Item = (&'x str, Attr)>) {
         for (i, (n, a)) in items.into_iter().enumerate() {
             if i > 0 {
                 out.push_str(", ");
@@ -53,33 +53,33 @@ impl Printer<'_> {
             out.push_str(n);
             if a != Attr::UNIT {
                 out.push_str(" = ");
-                Printer::write_attr(out, itn, a);
+                Printer::write_attr(out, ctx, a);
             }
         }
     }
 
-    pub(crate) fn write_attr(out: &mut String, itn: &Interners, a: Attr) {
-        Printer::write_untyped(out, itn, a);
-        let data = itn.attr_data(a);
+    pub(crate) fn write_attr(out: &mut String, ctx: &Context, a: Attr) {
+        Printer::write_untyped(out, ctx, a);
+        let data = ctx.attr_data(a);
         // `true` / `false` 不写 `i1`
         if !matches!(data, AttrData::Bool(_))
             && let Some(t) = data.own_type()
         {
             out.push_str(" : ");
-            Printer::write_type(out, itn, t);
+            Printer::write_type(out, ctx, t);
         }
     }
 
-    pub(crate) fn write_untyped(out: &mut String, itn: &Interners, a: Attr) {
-        let data = itn.attr_data(a);
+    pub(crate) fn write_untyped(out: &mut String, ctx: &Context, a: Attr) {
+        let data = ctx.attr_data(a);
         match data {
             AttrData::Unit => out.push_str("unit"),
             AttrData::Bool(b) => _ = write!(out, "{b}"),
             AttrData::Int { value, .. } => _ = write!(out, "{value}"),
-            AttrData::WideInt { .. } => out.push_str(&ApInt::text(itn, data).unwrap_or_default()),
+            AttrData::WideInt { .. } => out.push_str(&ApInt::text(ctx, data).unwrap_or_default()),
             AttrData::Float { kind, bits, .. } => out.push_str(&ApFloat::text(*kind, *bits)),
-            AttrData::Str { text, .. } => Printer::write_quoted(out, itn.sym_str(*text)),
-            AttrData::Type(t) => Printer::write_type(out, itn, *t),
+            AttrData::Str { text, .. } => Printer::write_quoted(out, ctx.sym_str(*text)),
+            AttrData::Type(t) => Printer::write_type(out, ctx, *t),
             AttrData::Array(xs) => {
                 out.push('[');
                 for (i, &x) in xs.iter().enumerate() {
@@ -87,54 +87,54 @@ impl Printer<'_> {
                         out.push_str(", ");
                     }
                     // 同 MLIR：数组元素里 i64 整数、f64 浮点不写类型
-                    match itn.attr_data(x) {
-                        AttrData::Int { ty: Some(Ty::I64), .. } | AttrData::WideInt { ty: Some(Ty::I64), .. } | AttrData::Float { ty: Some(Ty::F64), .. } => Printer::write_untyped(out, itn, x),
-                        _ => Printer::write_attr(out, itn, x),
+                    match ctx.attr_data(x) {
+                        AttrData::Int { ty: Some(Ty::I64), .. } | AttrData::WideInt { ty: Some(Ty::I64), .. } | AttrData::Float { ty: Some(Ty::F64), .. } => Printer::write_untyped(out, ctx, x),
+                        _ => Printer::write_attr(out, ctx, x),
                     }
                 }
                 out.push(']');
             }
             AttrData::Dict(xs) => {
                 out.push('{');
-                Printer::write_named(out, itn, xs.iter().map(|&(n, v)| (itn.sym_str(n), v)));
+                Printer::write_named(out, ctx, xs.iter().map(|&(n, v)| (ctx.sym_str(n), v)));
                 out.push('}');
             }
             AttrData::SymbolRef(path) => {
                 for (i, &s) in path.iter().enumerate() {
                     out.push_str(if i > 0 { "::@" } else { "@" });
-                    let name = itn.sym_str(s);
+                    let name = ctx.sym_str(s);
                     // 能不加引号读回来的不加
                     if !name.is_empty() && name.bytes().all(Cursor::is_suffix) { out.push_str(name) } else { Printer::write_quoted(out, name) }
                 }
             }
             AttrData::DenseArray { elem, values } => {
                 out.push_str("array<");
-                Printer::write_type(out, itn, *elem);
+                Printer::write_type(out, ctx, *elem);
                 for (i, &v) in values.iter().enumerate() {
                     out.push_str(if i > 0 { ", " } else { ": " });
-                    out.push_str(&Scalar::dense_elem(itn, *elem, v));
+                    out.push_str(&Scalar::dense_elem(ctx, *elem, v));
                 }
                 out.push('>');
             }
             AttrData::Builtin { name, body, .. } => {
-                out.push_str(itn.sym_str(*name));
-                out.push_str(itn.sym_str(*body));
+                out.push_str(ctx.sym_str(*name));
+                out.push_str(ctx.sym_str(*body));
             }
             AttrData::Extended { name, params, .. } => {
                 out.push('#');
-                out.push_str(itn.sym_str(*name));
-                Printer::write_params(out, itn, params);
+                out.push_str(ctx.sym_str(*name));
+                Printer::write_params(out, ctx, params);
             }
         }
     }
 
     /// 方言属性、方言类型名字后面的部分：恰有一项不带类型的字符串时它就是正文原文，否则写 `<参数, ..>`；没有参数不写
-    pub(crate) fn write_params(out: &mut String, itn: &Interners, params: &[Attr]) {
+    pub(crate) fn write_params(out: &mut String, ctx: &Context, params: &[Attr]) {
         match params {
             [] => return,
             [p] => {
-                if let AttrData::Str { text, ty: None } = itn.attr_data(*p) {
-                    out.push_str(itn.sym_str(*text));
+                if let AttrData::Str { text, ty: None } = ctx.attr_data(*p) {
+                    out.push_str(ctx.sym_str(*text));
                     return;
                 }
             }
@@ -142,7 +142,7 @@ impl Printer<'_> {
         }
         for (i, &p) in params.iter().enumerate() {
             out.push_str(if i > 0 { ", " } else { "<" });
-            Printer::write_attr(out, itn, p);
+            Printer::write_attr(out, ctx, p);
         }
         out.push('>');
     }
@@ -230,64 +230,64 @@ impl Printer<'_> {
 
 impl Printer<'_> {
     /// 类型 `t` 的写法
-    pub fn type_text(itn: &Interners, t: Ty) -> String {
+    pub fn type_text(ctx: &Context, t: Ty) -> String {
         let mut out = String::new();
-        Printer::write_type(&mut out, itn, t);
+        Printer::write_type(&mut out, ctx, t);
         out
     }
 
     /// 以 `, ` 分隔的各类型
-    pub fn types_text(itn: &Interners, ts: impl IntoIterator<Item = Ty>) -> String {
+    pub fn types_text(ctx: &Context, ts: impl IntoIterator<Item = Ty>) -> String {
         let mut out = String::new();
-        Printer::write_types(&mut out, itn, ts);
+        Printer::write_types(&mut out, ctx, ts);
         out
     }
 
     /// 结果类型：恰有一个且不是函数类型时不加括号，其余 `(A, B)`
-    pub fn results_text(itn: &Interners, results: &[Ty]) -> String {
+    pub fn results_text(ctx: &Context, results: &[Ty]) -> String {
         let mut out = String::new();
-        Printer::write_results(&mut out, itn, results);
+        Printer::write_results(&mut out, ctx, results);
         out
     }
 
     /// 函数类型 `(A, B) -> C`：恰有一个结果且它不是函数类型时不加括号
-    pub fn signature_text(itn: &Interners, inputs: &[Ty], results: &[Ty]) -> String {
+    pub fn signature_text(ctx: &Context, inputs: &[Ty], results: &[Ty]) -> String {
         let mut out = String::new();
-        Printer::write_signature(&mut out, itn, inputs, results);
+        Printer::write_signature(&mut out, ctx, inputs, results);
         out
     }
 }
 
 impl Printer<'_> {
-    fn write_types(out: &mut String, itn: &Interners, ts: impl IntoIterator<Item = Ty>) {
+    fn write_types(out: &mut String, ctx: &Context, ts: impl IntoIterator<Item = Ty>) {
         for (i, t) in ts.into_iter().enumerate() {
             if i > 0 {
                 out.push_str(", ");
             }
-            Printer::write_type(out, itn, t);
+            Printer::write_type(out, ctx, t);
         }
     }
 
-    fn write_signature(out: &mut String, itn: &Interners, inputs: &[Ty], results: &[Ty]) {
+    fn write_signature(out: &mut String, ctx: &Context, inputs: &[Ty], results: &[Ty]) {
         out.push('(');
-        Printer::write_types(out, itn, inputs.iter().copied());
+        Printer::write_types(out, ctx, inputs.iter().copied());
         out.push_str(") -> ");
-        Printer::write_results(out, itn, results);
+        Printer::write_results(out, ctx, results);
     }
 
-    fn write_results(out: &mut String, itn: &Interners, results: &[Ty]) {
+    fn write_results(out: &mut String, ctx: &Context, results: &[Ty]) {
         match results {
-            [t] if !matches!(itn.ty_data(*t), TypeData::Function { .. }) => Printer::write_type(out, itn, *t),
+            [t] if !matches!(ctx.ty_data(*t), TypeData::Function { .. }) => Printer::write_type(out, ctx, *t),
             ts => {
                 out.push('(');
-                Printer::write_types(out, itn, ts.iter().copied());
+                Printer::write_types(out, ctx, ts.iter().copied());
                 out.push(')');
             }
         }
     }
 
-    pub(crate) fn write_type(out: &mut String, itn: &Interners, t: Ty) {
-        match itn.ty_data(t) {
+    pub(crate) fn write_type(out: &mut String, ctx: &Context, t: Ty) {
+        match ctx.ty_data(t) {
             TypeData::Integer { signedness, width } => _ = write!(out, "{signedness}{width}"),
             TypeData::Float(k) => _ = write!(out, "{k}"),
             TypeData::Index => out.push_str("index"),
@@ -295,15 +295,15 @@ impl Printer<'_> {
             TypeData::Token => out.push_str("token"),
             TypeData::Complex(t) => {
                 out.push_str("complex<");
-                Printer::write_type(out, itn, *t);
+                Printer::write_type(out, ctx, *t);
                 out.push('>');
             }
             TypeData::Tuple(ts) => {
                 out.push_str("tuple<");
-                Printer::write_types(out, itn, ts.iter().copied());
+                Printer::write_types(out, ctx, ts.iter().copied());
                 out.push('>');
             }
-            TypeData::Function { inputs, results } => Printer::write_signature(out, itn, inputs, results),
+            TypeData::Function { inputs, results } => Printer::write_signature(out, ctx, inputs, results),
             TypeData::Shaped { kind, shape, elem, extras } => {
                 _ = write!(out, "{kind}<");
                 match shape {
@@ -318,38 +318,38 @@ impl Printer<'_> {
                         }
                     }
                 }
-                Printer::write_type(out, itn, *elem);
-                Printer::write_extras(out, itn, *kind, extras);
+                Printer::write_type(out, ctx, *elem);
+                Printer::write_extras(out, ctx, *kind, extras);
                 out.push('>');
             }
             TypeData::Extended { name, params } => {
                 out.push('!');
-                out.push_str(itn.sym_str(*name));
-                Printer::write_params(out, itn, params);
+                out.push_str(ctx.sym_str(*name));
+                Printer::write_params(out, ctx, params);
             }
         }
     }
 
     /// 布局、内存空间、编码，写法同 MLIR：memref 不写恒等布局与内存空间 0，内存空间的整数不带 `i64`；tensor 的整数编码要带
-    fn write_extras(out: &mut String, itn: &Interners, kind: ShapedKind, extras: &[Attr]) {
+    fn write_extras(out: &mut String, ctx: &Context, kind: ShapedKind, extras: &[Attr]) {
         let memref = kind == ShapedKind::MemRef;
         for &a in extras {
-            let data = itn.attr_data(a);
-            if memref && (matches!(data, AttrData::Int { value: 0, ty: None | Some(Ty::I64) }) || Body::is_identity_map(itn, a)) {
+            let data = ctx.attr_data(a);
+            if memref && (matches!(data, AttrData::Int { value: 0, ty: None | Some(Ty::I64) }) || Body::is_identity_map(ctx, a)) {
                 continue;
             }
             out.push_str(", ");
             match data {
-                AttrData::Int { ty: None | Some(Ty::I64), .. } | AttrData::WideInt { ty: None | Some(Ty::I64), .. } if memref => Printer::write_untyped(out, itn, a),
+                AttrData::Int { ty: None | Some(Ty::I64), .. } | AttrData::WideInt { ty: None | Some(Ty::I64), .. } if memref => Printer::write_untyped(out, ctx, a),
                 AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. } => {
-                    Printer::write_untyped(out, itn, a);
+                    Printer::write_untyped(out, ctx, a);
                     out.push_str(" : i64");
                 }
-                AttrData::Builtin { name, body, ty: None } if memref && itn.sym_str(*name) == "strided" => {
+                AttrData::Builtin { name, body, ty: None } if memref && ctx.sym_str(*name) == "strided" => {
                     out.push_str("strided");
-                    out.push_str(&Printer::strided_body(itn.sym_str(*body)));
+                    out.push_str(&Printer::strided_body(ctx.sym_str(*body)));
                 }
-                _ => Printer::write_attr(out, itn, a),
+                _ => Printer::write_attr(out, ctx, a),
             }
         }
     }
@@ -375,23 +375,23 @@ mod tests {
     /// 写出的文字读回来是同一个句柄；MLIR 省掉类型的地方照省
     #[test]
     fn canonical_attrs() {
-        let itn = Interners::default();
-        let attr = |s: &str| crate::Cursor::parse_attr(&itn, s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        let ctx = Context::new();
+        let attr = |s: &str| crate::Cursor::parse_attr(&ctx, s).unwrap_or_else(|e| panic!("{s}: {e}"));
         for s in [
             "unit", "true", "-5 : i64", "7 : index", "18446744073709551615 : ui64", "170141183460469231731687303715884105728 : ui128", "1.500000e+00 : f64", "0x7FC00000 : f32",
             "\"a\" : i32", "[1, 2.000000e+00, 3 : i32, true, unit]", "{a, b = 1 : i64}", "@a::@b", r#"@a::@"x y\22""#, "array<i32>", "array<i1: true, false>", "array<f32: 1.000000e+00>",
             "dense<1> : tensor<4xi32>", "affine_map<(d0) -> (d0)>", "#llvm.cconv<fastcc>", "#ub.poison", "tensor<4xf32>",
         ] {
             let a = attr(s);
-            assert_eq!(Printer::attr_text(&itn, a), s);
-            assert_eq!(attr(&Printer::attr_text(&itn, a)), a);
+            assert_eq!(Printer::attr_text(&ctx, a), s);
+            assert_eq!(attr(&Printer::attr_text(&ctx, a)), a);
         }
         for (s, want) in [("5", "5 : i64"), ("{a = unit}", "{a}"), ("[1 : i64]", "[1]"), ("1 : i1", "true"), (r#"@"a"::@"b\n""#, r#"@a::@"b\0A""#), (r#"@"""#, r#"@"""#)] {
-            assert_eq!(Printer::attr_text(&itn, attr(s)), want);
+            assert_eq!(Printer::attr_text(&ctx, attr(s)), want);
         }
-        assert_eq!(Printer::attr_untyped(&itn, attr("5 : i32")), "5");
-        assert_eq!((Printer::named_text(&itn, itn.sym("x"), Attr::UNIT), Printer::named_text(&itn, itn.sym("x"), attr("5"))), ("x".into(), "x = 5 : i64".into()));
-        assert!(crate::Cursor::parse_attr(&itn, "[1").is_err() && crate::Cursor::parse_attr(&itn, "array<i32: x>").is_err());
+        assert_eq!(Printer::attr_untyped(&ctx, attr("5 : i32")), "5");
+        assert_eq!((Printer::named_text(&ctx, ctx.sym("x"), Attr::UNIT), Printer::named_text(&ctx, ctx.sym("x"), attr("5"))), ("x".into(), "x = 5 : i64".into()));
+        assert!(crate::Cursor::parse_attr(&ctx, "[1").is_err() && crate::Cursor::parse_attr(&ctx, "array<i32: x>").is_err());
     }
 
     /// 转义：存展开后的内容，写回同样的字节；同样的内容是同一个属性；非法 UTF-8 的字节不丢，也不与原文里的字符相混
@@ -412,32 +412,32 @@ mod tests {
             // 写出的再读回来内容不变
             assert_eq!(Printer::unescape(want.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap()), content, "{raw}");
         }
-        let itn = Interners::default();
-        assert_eq!(crate::Cursor::parse_attr(&itn, r#""\0A""#), crate::Cursor::parse_attr(&itn, r#""\n""#));
-        assert_ne!(crate::Cursor::parse_attr(&itn, r#""\0A""#), crate::Cursor::parse_attr(&itn, r#""n""#));
+        let ctx = Context::new();
+        assert_eq!(crate::Cursor::parse_attr(&ctx, r#""\0A""#), crate::Cursor::parse_attr(&ctx, r#""\n""#));
+        assert_ne!(crate::Cursor::parse_attr(&ctx, r#""\0A""#), crate::Cursor::parse_attr(&ctx, r#""n""#));
     }
 
     /// 写出的文字读回来是同一个句柄；MLIR 省掉的（恒等布局、内存空间 0、偏移 0）与要补的（编码的 `i64`）按它的写法
     #[test]
     fn canonical_types() {
-        let itn = Interners::default();
-        let ty = |s: &str| crate::Cursor::parse_type(&itn, s).unwrap();
+        let ctx = Context::new();
+        let ty = |s: &str| crate::Cursor::parse_type(&ctx, s).unwrap();
         for s in [
             "si8", "ui16", "f8E4M3FN", "none", "complex<f32>", "tuple<i32, tuple<>>", "vector<2x[4]xf32>", "tensor<*xf32>", "tensor<?x3xindex>",
             "memref<4xf32, strided<[?], offset: ?>, 3>", "memref<2x2xf32, affine_map<(d0, d1) -> (d1, d0)>>", "!llvm.ptr<3>", "!llvm.struct<(i32, ptr)>",
             "() -> ()", "(i32, f32) -> i1", "(i32) -> (i1, i2)", "(i32) -> (() -> i1)",
         ] {
             let t = ty(s);
-            assert_eq!(Printer::type_text(&itn, t), s);
-            assert_eq!(ty(&Printer::type_text(&itn, t)), t);
+            assert_eq!(Printer::type_text(&ctx, t), s);
+            assert_eq!(ty(&Printer::type_text(&ctx, t)), t);
         }
         for (s, want) in [
             ("memref<4xf32, affine_map<(d0) -> (d0)>, 0>", "memref<4xf32>"),
             ("memref<4xf32, strided<[2], offset: 0>>", "memref<4xf32, strided<[2]>>"),
             ("tensor<4xf32, 1>", "tensor<4xf32, 1 : i64>"),
         ] {
-            assert_eq!(Printer::type_text(&itn, ty(s)), want);
+            assert_eq!(Printer::type_text(&ctx, ty(s)), want);
         }
-        assert_eq!((Printer::results_text(&itn, &[]), Printer::results_text(&itn, &[Ty::I1]), Printer::results_text(&itn, &[ty("() -> i1")])), ("()".into(), "i1".into(), "(() -> i1)".into()));
+        assert_eq!((Printer::results_text(&ctx, &[]), Printer::results_text(&ctx, &[Ty::I1]), Printer::results_text(&ctx, &[ty("() -> i1")])), ("()".into(), "i1".into(), "(() -> i1)".into()));
     }
 }

@@ -23,7 +23,7 @@ pub struct SplitOp {
 impl<'a> IRParse<'a> for SplitOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.split", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.split", false);
         let target = p.value(ssa)?;
         if !p.eat_kw("after") {
             return p.err("expected `after`");
@@ -31,9 +31,9 @@ impl<'a> IRParse<'a> for SplitOp {
         let dynamic = if p.at(b'%') { Some(p.value(ssa)?) } else { None };
         if dynamic.is_none() {
             let n = syntax::signed(p)?;
-            f.attr("static_chunk_sizes", Body::int_attr(p.interners(), n, Ty::I64));
+            f.attr("static_chunk_sizes", Body::int_attr(p.ctx(), n, Ty::I64));
         } else {
-            f.attr("static_chunk_sizes", Body::int_attr(p.interners(), i64::MIN, Ty::I64));
+            f.attr("static_chunk_sizes", Body::int_attr(p.ctx(), i64::MIN, Ty::I64));
         }
         f.read_dict(p)?;
         p.expect(":")?;
@@ -54,16 +54,15 @@ impl<'a> IRParse<'a> for SplitOp {
 impl IRPrint for SplitOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
-        let chunk = match (self.dynamic_chunk_sizes, itn.attr_data(self.static_chunk_sizes).as_i64()) {
+        let s = self.to_op(ctx);
+        let chunk = match (self.dynamic_chunk_sizes, ctx.attr_data(self.static_chunk_sizes).as_i64()) {
             (Some(v), _) => p.value(v),
             (None, n) => format!("{}", n.unwrap_or(0)),
         };
-        let mut out = format!(" {} after {chunk} {}", p.value(self.target), syntax::dict::<Self>(p, itn, &s, &["static_chunk_sizes"], &[], false));
-        out.push_str(&format!(" : {}", Printer::type_text(itn, ssa.value(self.target).ty())));
+        let mut out = format!(" {} after {chunk} {}", p.value(self.target), syntax::dict::<Self>(p, ctx, &s, &["static_chunk_sizes"], &[], false));
+        out.push_str(&format!(" : {}", Printer::type_text(ctx, ssa.value(self.target).ty())));
         if let Some(v) = self.dynamic_chunk_sizes {
-            out.push_str(&format!(", {}", Printer::type_text(itn, ssa.value(v).ty())));
+            out.push_str(&format!(", {}", Printer::type_text(ctx, ssa.value(v).ty())));
         }
         out
     }

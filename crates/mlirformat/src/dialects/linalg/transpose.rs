@@ -34,7 +34,7 @@ impl<'a> IRParse<'a> for Transpose {
         let mut op = Transpose {
             input: *input,
             init: *init,
-            permutation: ssa.cfg().interners().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }),
+            permutation: ssa.ctx().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }),
             result: tensor_results(ssa, &outs_ty),
             ..Default::default()
         };
@@ -50,14 +50,14 @@ impl IRPrint for Transpose {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let values = match itn.attr_data(self.permutation) {
+        let ctx = ssa.ctx();
+        let values = match ctx.attr_data(self.permutation) {
             AttrData::DenseArray { values, .. } => values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "),
             _ => String::new(),
         };
         let mut out = print_named(p, ssa, None, &[], &[], &[self.input], &[self.init], &[]);
         out.push_str(&format!(" permutation = [{values}] "));
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
         out
     }
 }
@@ -71,7 +71,7 @@ impl Transpose {
 /// generalize 用：输入的 map 是置换的逆，输出恒等（MLIR `TransposeOp::getIndexingMaps`）
 impl NamedStructured for Transpose {
     fn parts(&self, ssa: &StaticSingleAssignment<'_>) -> NamedParts<'_> {
-        let perm = Const::ints_of(ssa.cfg().interners(), self.permutation).unwrap_or_default();
+        let perm = Const::ints_of(ssa.ctx(), self.permutation).unwrap_or_default();
         let rank = perm.len() as u32;
         let mut results = vec![AffineExpr::Dim(0); perm.len()];
         for (i, &p) in perm.iter().enumerate() {

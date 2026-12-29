@@ -24,7 +24,7 @@ pub struct ExecuteOp {
 
 impl<'a> IRParse<'a> for ExecuteOp {
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = Cursor::fixed_type(ssa.cfg().interners(), "!async.token");
+        let token = Cursor::fixed_type(ssa.ctx(), "!async.token");
         let mut dependencies = Vec::new();
         p.ws();
         if p.eat("[") {
@@ -52,7 +52,7 @@ impl<'a> IRParse<'a> for ExecuteOp {
                 let name = p.value_name()?;
                 p.expect(":")?;
                 let ty = p.ty()?;
-                let inner = AsyncTy::unwrapped(ssa.cfg().interners(), ty).unwrap_or(ty);
+                let inner = AsyncTy::unwrapped(ssa.ctx(), ty).unwrap_or(ty);
                 p.typed(ssa, v, ty);
                 body_operands.push(v);
                 args.push((name, inner, None));
@@ -88,17 +88,17 @@ impl IRPrint for ExecuteOp {
                 .body_operands
                 .iter()
                 .enumerate()
-                .map(|(i, &v)| alloc::format!("{} as {}: {}", p.value(v), args.get(i).map(|&a| p.value(a)).unwrap_or_default(), Printer::type_text(ssa.cfg().interners(), ssa.value(v).ty())))
+                .map(|(i, &v)| alloc::format!("{} as {}: {}", p.value(v), args.get(i).map(|&a| p.value(a)).unwrap_or_default(), Printer::type_text(ssa.ctx(), ssa.value(v).ty())))
                 .collect();
             out.push_str(&alloc::format!(" ({})", items.join(", ")));
         }
-        let body_results = Printer::types_text(ssa.cfg().interners(), self.body_results.iter().copied());
+        let body_results = Printer::types_text(ssa.ctx(), self.body_results.iter().copied());
         match self.body_results.len() {
             0 => {}
             1 => out.push_str(&alloc::format!(" -> {body_results}")),
             _ => out.push_str(&alloc::format!(" -> ({body_results})")),
         }
-        out.push_str(&p.attributes(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&p.attributes(ssa.ctx(), &self.attrs, &[]));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.body_region, false));
         out

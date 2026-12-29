@@ -13,7 +13,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, BlockId, Context, Op, OpId, RegionId, StaticSingleAssignment, Traits};
+use mlircontext::{At, BlockId, Context, Fork, Op, OpId, RegionId, StaticSingleAssignment, Traits};
 
 use crate::reg::Flow;
 use crate::{Dialects, ParseError, PrintError, Reg};
@@ -209,7 +209,7 @@ impl Dialects {
             let mc = self.mc(kind).expect("判定表只收有机器码读写的 op");
             match (mc.parse)(ctx, ssa, p) {
                 Ok(mut state) => {
-                    self.stamp_as(ssa.cfg().interners(), &mut state, Some(kind));
+                    self.stamp_as(ssa.ctx(), &mut state, Some(kind));
                     let op = ssa.create(state);
                     ssa.op_mut(op).insert(At::End(p.flow.block()));
                     p.commit(ssa, op);
@@ -223,7 +223,7 @@ impl Dialects {
     }
 
     fn ends_block(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
-        self.entry(ssa.cfg().interners(), ssa.op(op).data()).is_some_and(|e| e.traits.contains(&Traits::IS_TERMINATOR))
+        self.entry(ssa.ctx(), ssa.op(op).data()).is_some_and(|e| e.traits.contains(&Traits::IS_TERMINATOR))
     }
 }
 
@@ -313,7 +313,7 @@ impl Dialects {
             let mut falls = None;
             for op in ssa.block(b).ops() {
                 let o = ssa.op(op).data();
-                let kind = self.kind_of_op(ssa.cfg().interners(), o);
+                let kind = self.kind_of_op(ssa.ctx(), o);
                 let mc = kind.and_then(|k| self.mc(k)).ok_or_else(|| PrintError::new(format!("`{}` 没有机器码形式", ssa.op(op).name())))?;
                 out.begin(op);
                 (mc.print)(o, ctx, ssa, &mut out)?;

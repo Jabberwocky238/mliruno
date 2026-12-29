@@ -44,13 +44,13 @@ impl IRPrint for While {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let entry = ssa.region(self.before).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = super::print_assignments(p, " ", &entry, &self.inits);
-        out.push_str(&format!(" : ({}) -> ", crate::Printer::types_text(ssa.cfg().interners(), self.inits.iter().map(|v| ssa.value(*v).ty()))));
-        out.push_str(&format!("{}", crate::Printer::results_text(ssa.cfg().interners(), &self.results)));
+        out.push_str(&format!(" : ({}) -> ", crate::Printer::types_text(ssa.ctx(), self.inits.iter().map(|v| ssa.value(*v).ty()))));
+        out.push_str(&format!("{}", crate::Printer::results_text(ssa.ctx(), &self.results)));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.before, false));
         out.push_str(" do ");
         out.push_str(&p.region(ctx, ssa, self.after, true));
-        out.push_str(&p.attributes(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&p.attributes(ssa.ctx(), &self.attrs, &[]));
         out
     }
 }

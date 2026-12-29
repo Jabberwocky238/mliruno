@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Interners, StaticSingleAssignment, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Context, StaticSingleAssignment, Sym, Ty, ValueId};
 
 use super::{UnnamedAddr, Visibility};
 use crate::{Body, Cases, Cursor, ParseError, Printer};
@@ -23,18 +23,18 @@ pub(super) struct Common {
 }
 
 /// 方言属性 `#<dialect><<word>>`，如 `#llvm.linkage<external>`
-pub(super) fn dialect_attr(itn: &Interners, dialect: &str, word: &str) -> Attr {
-    Body::attr(itn, dialect, &alloc::format!("<{word}>"))
+pub(super) fn dialect_attr(ctx: &Context, dialect: &str, word: &str) -> Attr {
+    Body::attr(ctx, dialect, &alloc::format!("<{word}>"))
 }
 
 /// 字符串属性写成 `"..."`；不是字符串的照属性写
-pub(super) fn str_text(itn: &Interners, a: Attr) -> String {
-    Body::str(itn, a).map_or_else(|| Printer::attr_text(itn, a), Printer::quoted)
+pub(super) fn str_text(ctx: &Context, a: Attr) -> String {
+    Body::str(ctx, a).map_or_else(|| Printer::attr_text(ctx, a), Printer::quoted)
 }
 
 /// 读 `linkage? visibility? thread_local? unnamed_addr? constant?`（顺序同 MLIR：链接属性只能在最前）
 pub(super) fn parse_common(p: &mut Cursor<'_, '_>, constant: bool) -> Result<Common, ParseError> {
-    let mut c = Common { linkage: dialect_attr(p.interners(), "llvm.linkage", "external"), visibility: Visibility::Default, thread_local: false, unnamed_addr: UnnamedAddr::None, constant: false };
+    let mut c = Common { linkage: dialect_attr(p.ctx(), "llvm.linkage", "external"), visibility: Visibility::Default, thread_local: false, unnamed_addr: UnnamedAddr::None, constant: false };
     let mut first = true;
     loop {
         p.ws();
@@ -47,7 +47,7 @@ pub(super) fn parse_common(p: &mut Cursor<'_, '_>, constant: bool) -> Result<Com
             break;
         };
         if first && LINKAGES.contains(&word) {
-            c.linkage = dialect_attr(p.interners(), "llvm.linkage", word);
+            c.linkage = dialect_attr(p.ctx(), "llvm.linkage", word);
         } else if let Some(v) = Visibility::from_word(word).filter(|&v| v != Visibility::Default) {
             c.visibility = v;
         } else if word == "thread_local" {
@@ -66,8 +66,8 @@ pub(super) fn parse_common(p: &mut Cursor<'_, '_>, constant: bool) -> Result<Com
 }
 
 /// 写 [`parse_common`] 读的部分（不含 `constant`），每项后带一个空格；链接属性不是 `#llvm.linkage<..>` 时为 `None`
-pub(super) fn print_common(itn: &Interners, linkage: Attr, visibility: Visibility, thread_local: bool, unnamed_addr: UnnamedAddr) -> Option<String> {
-    let mut out = String::from(LlvmTy::dialect_word(itn, linkage, "llvm.linkage")?);
+pub(super) fn print_common(ctx: &Context, linkage: Attr, visibility: Visibility, thread_local: bool, unnamed_addr: UnnamedAddr) -> Option<String> {
+    let mut out = String::from(LlvmTy::dialect_word(ctx, linkage, "llvm.linkage")?);
     out.push(' ');
     for (on, word) in [(visibility != Visibility::Default, visibility.word()), (thread_local, "thread_local"), (unnamed_addr != UnnamedAddr::None, unnamed_addr.word())] {
         if on {
@@ -84,16 +84,16 @@ pub(super) fn str_len(text: &str) -> usize {
 }
 
 /// 从属性列表里取出名为 `name` 的一项（其余留在原处）；没有值的写法取出后为 `None`
-pub(super) fn take(itn: &Interners, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> Option<Attr> {
-    let i = attrs.iter().position(|&(n, _)| itn.sym_str(n) == name)?;
+pub(super) fn take(ctx: &Context, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> Option<Attr> {
+    let i = attrs.iter().position(|&(n, _)| ctx.sym_str(n) == name)?;
     Some(attrs.remove(i).1).filter(|&a| a != Attr::UNIT)
 }
 
 /// 把 `(名字, 值)` 并进属性列表并按名字排序（打印 attr-dict 前把放在 property 里的项放回去）
-pub(super) fn with_props(itn: &Interners, attrs: &[(Sym, Attr)], props: &[(&str, Option<Attr>)]) -> Vec<(Sym, Attr)> {
+pub(super) fn with_props(ctx: &Context, attrs: &[(Sym, Attr)], props: &[(&str, Option<Attr>)]) -> Vec<(Sym, Attr)> {
     let mut all = attrs.to_vec();
-    all.extend(props.iter().filter_map(|&(n, v)| Some((itn.sym(n), v?))));
-    all.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
+    all.extend(props.iter().filter_map(|&(n, v)| Some((ctx.sym(n), v?))));
+    all.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
     all
 }
 
@@ -109,13 +109,13 @@ pub(super) fn parse_cmp(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_,
     let ty = p.ty()?;
     p.typed(ssa, lhs, ty);
     p.typed(ssa, rhs, ty);
-    Ok((pred, lhs, rhs, attrs, crate::Shaped::i1_like(ty, ssa.cfg().interners())))
+    Ok((pred, lhs, rhs, attrs, crate::Shaped::i1_like(ty, ssa.ctx())))
 }
 
 /// 比较 op 的 ` "pred" %lhs, %rhs attr-dict : type`（`attrs` 已含要写出的 property）
 pub(super) fn print_cmp(ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>, pred: &str, lhs: ValueId, rhs: ValueId, attrs: &[(Sym, Attr)]) -> String {
-    let itn = ssa.cfg().interners();
-    alloc::format!(" \"{pred}\" {}, {}{} : {}", p.value(lhs), p.value(rhs), p.attr_dict(itn, attrs, &[]), Printer::type_text(itn, ssa.value(lhs).ty()))
+    let ctx = ssa.ctx();
+    alloc::format!(" \"{pred}\" {}, {}{} : {}", p.value(lhs), p.value(rhs), p.attr_dict(ctx, attrs, &[]), Printer::type_text(ctx, ssa.value(lhs).ty()))
 }
 
 /// `[i, j, ..]`（`llvm.extractvalue` / `llvm.insertvalue` 的位置、`llvm.shufflevector` 的 mask）
@@ -129,21 +129,21 @@ pub(super) fn parse_position(p: &mut Cursor<'_, '_>) -> Result<Vec<i64>, ParseEr
 }
 
 /// 位置属性 `array<iN: ..>`
-pub(super) fn position_attr(itn: &Interners, pos: &[i64], width: u32) -> Attr {
-    itn.attr(AttrData::DenseArray { elem: itn.int(width), values: pos.into() })
+pub(super) fn position_attr(ctx: &Context, pos: &[i64], width: u32) -> Attr {
+    ctx.attr(AttrData::DenseArray { elem: ctx.int(width), values: pos.into() })
 }
 
 /// 位置属性里的下标
-pub(super) fn position_of(itn: &Interners, a: Attr) -> &[i64] {
-    match itn.attr_data(a) {
+pub(super) fn position_of(ctx: &Context, a: Attr) -> &[i64] {
+    match ctx.attr_data(a) {
         AttrData::DenseArray { values, .. } => values,
         _ => &[],
     }
 }
 
 /// 打印位置 `[i, j, ..]`
-pub(super) fn print_position(itn: &Interners, a: Attr) -> String {
-    let pos: Vec<String> = position_of(itn, a).iter().map(|i| alloc::format!("{i}")).collect();
+pub(super) fn print_position(ctx: &Context, a: Attr) -> String {
+    let pos: Vec<String> = position_of(ctx, a).iter().map(|i| alloc::format!("{i}")).collect();
     alloc::format!("[{}]", pos.join(", "))
 }
 
@@ -157,16 +157,16 @@ pub(super) fn parse_call_keywords(p: &mut Cursor<'_, '_>, tail: bool) -> Result<
     if p.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
         let w = p.ident()?;
         if tail && TAIL_CALL_KINDS.contains(&w) {
-            kind = Some(dialect_attr(p.interners(), "llvm.tailcallkind", w));
+            kind = Some(dialect_attr(p.ctx(), "llvm.tailcallkind", w));
         } else {
-            cconv = Some(dialect_attr(p.interners(), "llvm.cconv", w));
+            cconv = Some(dialect_attr(p.ctx(), "llvm.cconv", w));
             p.ws();
             if tail && p.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
                 let w = p.ident()?;
                 if !TAIL_CALL_KINDS.contains(&w) {
                     return p.err(alloc::format!("unknown tail call kind '{w}'"));
                 }
-                kind = Some(dialect_attr(p.interners(), "llvm.tailcallkind", w));
+                kind = Some(dialect_attr(p.ctx(), "llvm.tailcallkind", w));
             }
         }
     }
@@ -174,13 +174,13 @@ pub(super) fn parse_call_keywords(p: &mut Cursor<'_, '_>, tail: bool) -> Result<
 }
 
 /// 调用前的 `cconv tailcallkind `（取缺省值的不写）
-pub(super) fn print_call_keywords(itn: &Interners, cconv: Option<Attr>, kind: Option<Attr>) -> String {
+pub(super) fn print_call_keywords(ctx: &Context, cconv: Option<Attr>, kind: Option<Attr>) -> String {
     let mut out = String::new();
-    if let Some(w) = cconv.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.cconv")).filter(|w| *w != "ccc") {
+    if let Some(w) = cconv.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.cconv")).filter(|w| *w != "ccc") {
         out.push_str(w);
         out.push(' ');
     }
-    if let Some(w) = kind.and_then(|a| LlvmTy::dialect_word(itn, a, "llvm.tailcallkind")).filter(|w| *w != "none") {
+    if let Some(w) = kind.and_then(|a| LlvmTy::dialect_word(ctx, a, "llvm.tailcallkind")).filter(|w| *w != "none") {
         out.push_str(w);
         out.push(' ');
     }
@@ -194,14 +194,14 @@ pub(super) fn parse_callee<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAss
         return Ok((Some(p.value(ssa)?), None));
     }
     let a = p.attr()?;
-    match p.interners().attr_data(a) {
+    match p.ctx().attr_data(a) {
         AttrData::SymbolRef(_) => Ok((None, Some(a))),
         _ => p.err("expected a symbol reference or a function pointer"),
     }
 }
 
 /// 可选的 `vararg(type)`
-pub(super) fn parse_vararg(itn: &Interners, p: &mut Cursor<'_, '_>) -> Result<Option<Attr>, ParseError> {
+pub(super) fn parse_vararg(ctx: &Context, p: &mut Cursor<'_, '_>) -> Result<Option<Attr>, ParseError> {
     if !p.eat_kw("vararg") {
         return Ok(None);
     }
@@ -209,13 +209,13 @@ pub(super) fn parse_vararg(itn: &Interners, p: &mut Cursor<'_, '_>) -> Result<Op
     let t = p.ty()?;
     p.expect(")")?;
     // 类型体按 MLIR 的写法规范化（`!llvm.struct<..>` 在里面写成 `struct<..>`）
-    let t = llvm_func_parts(itn, t).map_or(t, |(ins, res, va)| llvm_func_type(itn, &ins, res, va));
-    Ok(Some(itn.attr(AttrData::Type(t))))
+    let t = llvm_func_parts(ctx, t).map_or(t, |(ins, res, va)| llvm_func_type(ctx, &ins, res, va));
+    Ok(Some(ctx.attr(AttrData::Type(t))))
 }
 
 /// ` vararg(type)`（没有为空串）
-pub(super) fn print_vararg(itn: &Interners, v: Option<Attr>) -> String {
-    v.map_or_else(String::new, |a| alloc::format!(" vararg({})", Printer::attr_text(itn, a)))
+pub(super) fn print_vararg(ctx: &Context, v: Option<Attr>) -> String {
+    v.map_or_else(String::new, |a| alloc::format!(" vararg({})", Printer::attr_text(ctx, a)))
 }
 
 /// 读到的 operand bundle：平铺的操作数、各 bundle 的操作数个数（`array<i32: ..>`）、标签（`["tag", ..]`，没有 bundle 时没有）
@@ -249,26 +249,26 @@ pub(super) fn parse_bundles<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAs
                 operands.extend(vs);
             }
             sizes.push(n as i64);
-            tags.push(Body::str_attr(p.interners(), &tag));
+            tags.push(Body::str_attr(p.ctx(), &tag));
             if !p.eat(",") {
                 break;
             }
         }
         p.expect("]")?;
     }
-    let itn = p.interners();
-    let tags = (!tags.is_empty()).then(|| itn.attr(AttrData::Array(tags.into())));
-    Ok(Bundles { operands, sizes: position_attr(itn, &sizes, 32), tags })
+    let ctx = p.ctx();
+    let tags = (!tags.is_empty()).then(|| ctx.attr(AttrData::Array(tags.into())));
+    Ok(Bundles { operands, sizes: position_attr(ctx, &sizes, 32), tags })
 }
 
 /// ` ["tag"(%a : t), ..]`（没有 bundle 为空串）
 pub(super) fn print_bundles(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, operands: &[ValueId], sizes: Attr, tags: Option<Attr>) -> String {
-    let itn = ssa.cfg().interners();
-    let sizes = position_of(itn, sizes);
+    let ctx = ssa.ctx();
+    let sizes = position_of(ctx, sizes);
     if sizes.is_empty() {
         return String::new();
     }
-    let tags = tags.and_then(|a| Body::array(itn, a)).unwrap_or(&[]);
+    let tags = tags.and_then(|a| Body::array(ctx, a)).unwrap_or(&[]);
     let mut at = 0;
     let parts: Vec<String> = sizes
         .iter()
@@ -276,11 +276,11 @@ pub(super) fn print_bundles(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, o
         .map(|(i, &n)| {
             let vs = &operands[at..at + n as usize];
             at += n as usize;
-            let tag = tags.get(i).map_or_else(|| String::from("\"\""), |&a| str_text(itn, a));
+            let tag = tags.get(i).map_or_else(|| String::from("\"\""), |&a| str_text(ctx, a));
             if vs.is_empty() {
                 return alloc::format!("{tag}()");
             }
-            alloc::format!("{tag}({} : {})", p.values(vs), Printer::types_text(itn, vs.iter().map(|v| ssa.value(*v).ty())))
+            alloc::format!("{tag}({} : {})", p.values(vs), Printer::types_text(ctx, vs.iter().map(|v| ssa.value(*v).ty())))
         })
         .collect();
     alloc::format!(" [{}]", parts.join(", "))
@@ -306,29 +306,29 @@ pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleA
     for (v, t) in args.iter().zip(&a.types) {
         p.typed(ssa, *v, *t);
     }
-    let itn = p.interners();
-    Ok((results, crate::ir::Args::per_value(itn, a.attrs), crate::ir::Args::per_value(itn, res_attrs)))
+    let ctx = p.ctx();
+    Ok((results, crate::ir::Args::per_value(ctx, a.attrs), crate::ir::Args::per_value(ctx, res_attrs)))
 }
 
 /// ` : (fnptr-type, )?(args {attrs}) -> results`（没有结果写 `-> ()`）
 pub(super) fn print_call_sig(ssa: &StaticSingleAssignment<'_>, fnptr: Option<ValueId>, args: &[ValueId], results: &[Ty], arg_attrs: Option<Attr>, res_attrs: Option<Attr>) -> String {
-    let itn = ssa.cfg().interners();
-    let ty = |v: ValueId| Printer::type_text(itn, ssa.value(v).ty());
+    let ctx = ssa.ctx();
+    let ty = |v: ValueId| Printer::type_text(ctx, ssa.value(v).ty());
     let mut out = String::from(" : ");
     if let Some(f) = fnptr {
         out.push_str(&alloc::format!("{}, ", ty(f)));
     }
-    let ins: Vec<String> = args.iter().enumerate().map(|(i, &v)| alloc::format!("{}{}", ty(v), crate::ir::Args::dict_text(itn, crate::ir::Args::dict_at(itn, &arg_attrs, i)))).collect();
+    let ins: Vec<String> = args.iter().enumerate().map(|(i, &v)| alloc::format!("{}{}", ty(v), crate::ir::Args::dict_text(ctx, crate::ir::Args::dict_at(ctx, &arg_attrs, i)))).collect();
     out.push_str(&alloc::format!("({})", ins.join(", ")));
-    let rs = crate::ir::Args::print_results(itn, results, &res_attrs);
+    let rs = crate::ir::Args::print_results(ctx, results, &res_attrs);
     out.push_str(if rs.is_empty() { " -> ()" } else { &rs });
     out
 }
 
 /// `!llvm.func<ret (args, ...)>`：结果为空时 `void`；元素类型按 llvm 类型体的写法去掉 `!llvm.` 前缀
-pub(super) fn llvm_func_type(itn: &Interners, inputs: &[Ty], result: Option<Ty>, variadic: bool) -> Ty {
+pub(super) fn llvm_func_type(ctx: &Context, inputs: &[Ty], result: Option<Ty>, variadic: bool) -> Ty {
     let short = |t: Ty| {
-        let s = Printer::type_text(itn, t);
+        let s = Printer::type_text(ctx, t);
         String::from(s.strip_prefix("!llvm.").unwrap_or(&s))
     };
     let mut args: Vec<String> = inputs.iter().copied().map(short).collect();
@@ -337,12 +337,12 @@ pub(super) fn llvm_func_type(itn: &Interners, inputs: &[Ty], result: Option<Ty>,
     }
     let ret = result.map_or_else(|| String::from("void"), short);
     let body = alloc::format!("<{ret} ({})>", args.join(", "));
-    Body::ty(itn, "llvm.func", &body)
+    Body::ty(ctx, "llvm.func", &body)
 }
 
 /// [`llvm_func_type`] 的反面：参数类型、结果类型（`void` 为 `None`）、是否变参；不是 `!llvm.func` 时为 `None`
-pub(super) fn llvm_func_parts(itn: &Interners, ty: Ty) -> Option<(Vec<Ty>, Option<Ty>, bool)> {
-    let body = Body::of_ty(itn, ty, "llvm.func")?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+pub(super) fn llvm_func_parts(ctx: &Context, ty: Ty) -> Option<(Vec<Ty>, Option<Ty>, bool)> {
+    let body = Body::of_ty(ctx, ty, "llvm.func")?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
     // 结果类型与参数表之间：最外层的 ` (`
     let (mut depth, mut split) = (0i32, None);
     for (i, c) in body.char_indices() {
@@ -362,10 +362,10 @@ pub(super) fn llvm_func_parts(itn: &Interners, ty: Ty) -> Option<(Vec<Ty>, Optio
         if a == "..." {
             variadic = true;
         } else {
-            inputs.push(LlvmTy::nested_type(itn, a)?);
+            inputs.push(LlvmTy::nested_type(ctx, a)?);
         }
     }
-    let result = if ret == "void" { None } else { Some(LlvmTy::nested_type(itn, ret)?) };
+    let result = if ret == "void" { None } else { Some(LlvmTy::nested_type(ctx, ret)?) };
     Some((inputs, result, variadic))
 }
 
@@ -379,7 +379,7 @@ pub(super) struct FuncKeywords {
 
 /// 读 [`FuncKeywords`]（MLIR `LLVMFuncOp::parse` 的顺序：链接、可见性、unnamed_addr、调用约定，各自可省）
 pub(super) fn parse_func_keywords(p: &mut Cursor<'_, '_>) -> Result<FuncKeywords, ParseError> {
-    let mut k = FuncKeywords { linkage: dialect_attr(p.interners(), "llvm.linkage", "external"), visibility: Visibility::Default, unnamed_addr: UnnamedAddr::None, cconv: dialect_attr(p.interners(), "llvm.cconv", "ccc") };
+    let mut k = FuncKeywords { linkage: dialect_attr(p.ctx(), "llvm.linkage", "external"), visibility: Visibility::Default, unnamed_addr: UnnamedAddr::None, cconv: dialect_attr(p.ctx(), "llvm.cconv", "ccc") };
     let mut stage = 0;
     loop {
         p.ws();
@@ -388,7 +388,7 @@ pub(super) fn parse_func_keywords(p: &mut Cursor<'_, '_>) -> Result<FuncKeywords
         }
         let word = p.ident()?;
         if stage < 1 && LINKAGES.contains(&word) {
-            k.linkage = dialect_attr(p.interners(), "llvm.linkage", word);
+            k.linkage = dialect_attr(p.ctx(), "llvm.linkage", word);
             stage = 1;
         } else if stage < 2 && let Some(v) = Visibility::from_word(word) {
             k.visibility = v;
@@ -397,7 +397,7 @@ pub(super) fn parse_func_keywords(p: &mut Cursor<'_, '_>) -> Result<FuncKeywords
             k.unnamed_addr = u;
             stage = 3;
         } else if stage < 4 {
-            k.cconv = dialect_attr(p.interners(), "llvm.cconv", word);
+            k.cconv = dialect_attr(p.ctx(), "llvm.cconv", word);
             stage = 4;
         } else {
             return p.err(alloc::format!("unexpected `{word}`"));

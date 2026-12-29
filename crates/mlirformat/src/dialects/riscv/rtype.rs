@@ -75,9 +75,9 @@ impl Form {
             }
         };
         p.end_line()?;
-        let ty = rs1.ty(ssa.cfg().interners());
+        let ty = rs1.ty(ssa.ctx());
         let v1 = p.read_reg(ssa, rs1.unit(), ty);
-        let ty = rs2.ty(ssa.cfg().interners());
+        let ty = rs2.ty(ssa.ctx());
         let v2 = p.read_reg(ssa, rs2.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v1, v2, rd))
@@ -102,9 +102,9 @@ impl Form {
         }
         p.advance(4);
         let (rd, rs1, rs2) = (rd_of(w), rs1_of(w), rs2_of(w));
-        let ty = rs1.ty(ssa.cfg().interners());
+        let ty = rs1.ty(ssa.ctx());
         let v1 = p.read_reg(ssa, rs1.unit(), ty);
-        let ty = rs2.ty(ssa.cfg().interners());
+        let ty = rs2.ty(ssa.ctx());
         let v2 = p.read_reg(ssa, rs2.unit(), ty);
         p.def_reg(rd.def_unit());
         Ok((v1, v2, rd))

@@ -104,7 +104,7 @@ fn print_attributions(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &st
     if args.is_empty() {
         return String::new();
     }
-    let parts: Vec<String> = args.iter().map(|v| format!("{} : {}", p.value(*v), Printer::type_text(ssa.cfg().interners(), ssa.value(*v).ty()))).collect();
+    let parts: Vec<String> = args.iter().map(|v| format!("{} : {}", p.value(*v), Printer::type_text(ssa.ctx(), ssa.value(*v).ty()))).collect();
     format!(" {kw}({})", parts.join(", "))
 }
 
@@ -121,7 +121,7 @@ fn parse_wrapped(p: &mut Cursor<'_, '_>, kw: &str) -> Result<Option<Attr>, Parse
 
 impl<'a> IRParse<'a> for LaunchOp {
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = crate::Cursor::fixed_type(ssa.cfg().interners(), "!gpu.async.token");
+        let token = crate::Cursor::fixed_type(ssa.ctx(), "!gpu.async.token");
         let mut f = LaunchOp::default();
         if p.eat_kw("async") {
             f.async_token = Some(token);
@@ -160,7 +160,7 @@ impl<'a> IRParse<'a> for LaunchOp {
         let mut args: Vec<EntryArg> = names.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
         let workgroup = parse_attributions(p, "workgroup")?;
         let private = parse_attributions(p, "private")?;
-        f.workgroup_attributions = (!workgroup.is_empty()).then(|| Body::int_attr(ssa.cfg().interners(), workgroup.len() as i64, Ty::I64));
+        f.workgroup_attributions = (!workgroup.is_empty()).then(|| Body::int_attr(ssa.ctx(), workgroup.len() as i64, Ty::I64));
         args.extend(workgroup);
         args.extend(private);
         f.body = p.region_with_entry(ctx, ssa, args)?;
@@ -196,22 +196,22 @@ impl IRPrint for LaunchOp {
             out.push_str(&format!(" dynamic_shared_memory_size {}", p.value(*s)));
         }
         if let Some(m) = self.module {
-            out.push_str(&format!(" module({})", Printer::attr_text(ssa.cfg().interners(), m)));
+            out.push_str(&format!(" module({})", Printer::attr_text(ssa.ctx(), m)));
         }
         if let Some(f) = self.function {
-            out.push_str(&format!(" function({})", Printer::attr_text(ssa.cfg().interners(), f)));
+            out.push_str(&format!(" function({})", Printer::attr_text(ssa.ctx(), f)));
         }
         if self.cooperative {
             out.push_str(" cooperative");
         }
-        let workgroups = self.workgroup_attributions.and_then(|a| ssa.cfg().interners().attr_data(a).as_i64()).and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
+        let workgroups = self.workgroup_attributions.and_then(|a| ssa.ctx().attr_data(a).as_i64()).and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
         let extra = &args[config..];
         let (workgroup, private) = extra.split_at(workgroups.min(extra.len()));
         out.push_str(&print_attributions(p, ssa, "workgroup", workgroup));
         out.push_str(&print_attributions(p, ssa, "private", private));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.body, false));
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &[]));
         out
     }
 }

@@ -18,7 +18,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AttrData, BlockId, Interners, Operation, Part, StaticSingleAssignment, ValueId};
+use mlircontext::{AttrData, BlockId, Context, Operation, Part, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_cond, asm_gpr, cond_name, gpr_read, name, phys, read_nzcv};
 use super::reg::{Gpr, Nzcv, R31};
@@ -237,10 +237,10 @@ impl Form {
         }
     }
 
-    pub(super) fn state(&self, f: &Fields, itn: &Interners) -> Operation {
-        let mut s = Operation::new(itn.sym(self.op));
+    pub(super) fn state(&self, f: &Fields, ctx: &Context) -> Operation {
+        let mut s = Operation::new(ctx.sym(self.op));
         if let Some((k, v)) = self.attr(f) {
-            s.push_attr(itn.sym(k), itn.attr(AttrData::int(v, None)));
+            s.push_attr(ctx.sym(k), ctx.attr(AttrData::int(v, None)));
         }
         if self.has_source() {
             s = s.with_operand(self.source(f));
@@ -252,8 +252,8 @@ impl Form {
         s
     }
 
-    pub(super) fn from_op(&self, op: &Operation, itn: &Interners) -> Option<Fields> {
-        if itn.sym_str(op.name()) != self.op || !op.result_types().is_empty() {
+    pub(super) fn from_op(&self, op: &Operation, ctx: &Context) -> Option<Fields> {
+        if ctx.sym_str(op.name()) != self.op || !op.result_types().is_empty() {
             return None;
         }
         let n = if self.conditional() { 2 } else { 1 };
@@ -273,7 +273,7 @@ impl Form {
             f.fall_args = op.operand_group(src + 1).to_vec();
         }
         if let Some((k, _)) = self.attr(&f) {
-            self.set_attr(&mut f, op.int_attr(itn, k)?.into()).ok()?;
+            self.set_attr(&mut f, op.int_attr(ctx, k)?.into()).ok()?;
         }
         Some(f)
     }
@@ -348,7 +348,7 @@ impl Form {
         out.push_str(" :");
         for (i, v) in values.iter().enumerate() {
             out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&Printer::type_text(ssa.cfg().interners(), ssa.value(*v).ty()));
+            out.push_str(&Printer::type_text(ssa.ctx(), ssa.value(*v).ty()));
         }
         out.push_str(" -> ()");
         out
@@ -383,7 +383,7 @@ impl Form {
                     return p.err("测试位超出寄存器宽度");
                 }
                 f.bit = bit as u8;
-                let ty = rt.ty(ssa.cfg().interners());
+                let ty = rt.ty(ssa.ctx());
                 f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
             }
             _ => return p.err(format!("不是 {}", self.op)),
@@ -401,7 +401,7 @@ impl Form {
         Ok(match self.kind {
             Kind::Fallthrough => String::new(),
             Kind::BCond => {
-                Nzcv::from_type(ssa.cfg().interners(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
+                Nzcv::from_type(ssa.ctx(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 format!("b.{} {}", cond_name(f.cond), to()?)
             }
             Kind::Tbz(nz) => format!("{} {}, #{}, {}", if nz { "tbnz" } else { "tbz" }, name(self.tested(f, ssa)?, R31::Zr, self.op)?, f.bit, to()?),
@@ -428,7 +428,7 @@ impl Form {
             Kind::Tbz(_) => {
                 f.bit = ((word >> 31) << 5 | (word >> 19 & 31)) as u8;
                 let rt = Gpr { wide: f.bit >= 32, num: Some((word & 31) as u8) };
-                let ty = rt.ty(ssa.cfg().interners());
+                let ty = rt.ty(ssa.ctx());
                 f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
                 decode_offset(word >> 5 & 0x3FFF, 14)
             }
@@ -449,7 +449,7 @@ impl Form {
                 return Ok(());
             }
             Kind::BCond => {
-                Nzcv::from_type(ssa.cfg().interners(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
+                Nzcv::from_type(ssa.ctx(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 (bits | u32::from(f.cond), COND_BR19)
             }
             Kind::Tbz(_) => {

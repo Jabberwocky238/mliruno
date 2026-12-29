@@ -77,12 +77,12 @@ impl Form {
     /// 读入后登记寄存器：读 Rd 旧值（BFM）与 Rn，写 Rd
     fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rd: Gpr, rn: Gpr, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> (ValueId, ValueId, Option<u32>) {
         let rd_in = if self.keeps() {
-            let ty = rd.ty(ssa.cfg().interners());
+            let ty = rd.ty(ssa.ctx());
             read(ssa, rd.unit(R31::Zr), ty)
         } else {
             ValueId::default()
         };
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let rn = read(ssa, rn.unit(R31::Zr), ty);
         (rd_in, rn, rd.def_unit(R31::Zr))
     }

@@ -10,7 +10,7 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, Context, Interners, Op, Operation, StaticSingleAssignment};
+use mlircontext::{Attr, AttrData, Context, Op, Operation, StaticSingleAssignment};
 
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError};
 
@@ -29,19 +29,19 @@ impl Op for LandingPad {
     const NAME: &str = "landing_pad";
     const DIALECT: &str = "x86";
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        let personality = itn.attr(AttrData::SymbolRef(Box::from([itn.sym(&self.personality)])));
-        let s = Operation::new(itn.sym(OP)).with_attr(itn.sym("personality"), personality);
-        if self.catch_all { s.with_attr(itn.sym("catch_all"), Attr::UNIT) } else { s }
+    fn to_op(&self, ctx: &Context) -> Operation {
+        let personality = ctx.attr(AttrData::SymbolRef(Box::from([ctx.sym(&self.personality)])));
+        let s = Operation::new(ctx.sym(OP)).with_attr(ctx.sym("personality"), personality);
+        if self.catch_all { s.with_attr(ctx.sym("catch_all"), Attr::UNIT) } else { s }
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        if itn.sym_str(op.name()) != OP || !op.operands().is_empty() || !op.successors().is_empty() || !op.result_types().is_empty() {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        if ctx.sym_str(op.name()) != OP || !op.operands().is_empty() || !op.successors().is_empty() || !op.result_types().is_empty() {
             return None;
         }
-        let AttrData::SymbolRef(s) = itn.attr_data(op.attr(itn, "personality")?) else { return None };
+        let AttrData::SymbolRef(s) = ctx.attr_data(op.attr(ctx, "personality")?) else { return None };
         let [name] = **s else { return None };
-        Some(Self { personality: String::from(itn.sym_str(name)), catch_all: op.attr(itn, "catch_all").is_some() })
+        Some(Self { personality: String::from(ctx.sym_str(name)), catch_all: op.attr(ctx, "catch_all").is_some() })
     }
 }
 

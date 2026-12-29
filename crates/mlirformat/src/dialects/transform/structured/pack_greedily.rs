@@ -24,7 +24,7 @@ pub struct PackGreedilyOp {
 impl<'a> IRParse<'a> for PackGreedilyOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.pack_greedily", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.pack_greedily", false);
         let target = p.value(ssa)?;
         let mut sizes = Vec::new();
         if p.eat_kw("matmul_packed_sizes") {
@@ -53,20 +53,19 @@ impl<'a> IRParse<'a> for PackGreedilyOp {
 impl IRPrint for PackGreedilyOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = format!(" {}", p.value(self.target));
-        let packed = syntax::ints(itn, Some(self.static_matmul_packed_sizes));
-        let order = syntax::ints(itn, Some(self.matmul_inner_dims_order));
-        let padded = syntax::ints(itn, Some(self.matmul_padded_sizes_next_multiple_of));
+        let packed = syntax::ints(ctx, Some(self.static_matmul_packed_sizes));
+        let order = syntax::ints(ctx, Some(self.matmul_inner_dims_order));
+        let padded = syntax::ints(ctx, Some(self.matmul_padded_sizes_next_multiple_of));
         if !packed.is_empty() || !order.is_empty() || !padded.is_empty() {
             out.push_str(&format!(" matmul_packed_sizes = {}", syntax::show_index_list(p, &self.matmul_packed_sizes, packed, &[])));
             if !padded.is_empty() {
-                out.push_str(&format!(" matmul_padded_sizes_next_multiple_of = {}", syntax::show_ints(itn, self.matmul_padded_sizes_next_multiple_of)));
+                out.push_str(&format!(" matmul_padded_sizes_next_multiple_of = {}", syntax::show_ints(ctx, self.matmul_padded_sizes_next_multiple_of)));
             }
-            out.push_str(&format!(" matmul_inner_dims_order = {}", syntax::show_ints(itn, self.matmul_inner_dims_order)));
+            out.push_str(&format!(" matmul_inner_dims_order = {}", syntax::show_ints(ctx, self.matmul_inner_dims_order)));
         }
-        let d = syntax::dict::<Self>(p, itn, &s, &["static_matmul_packed_sizes", "matmul_padded_sizes_next_multiple_of", "matmul_inner_dims_order"], &[], false);
+        let d = syntax::dict::<Self>(p, ctx, &s, &["static_matmul_packed_sizes", "matmul_padded_sizes_next_multiple_of", "matmul_inner_dims_order"], &[], false);
         out.push_str(&d);
         out.push_str(&syntax::show_fn(ssa, &s));
         out

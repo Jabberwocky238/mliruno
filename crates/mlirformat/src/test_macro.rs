@@ -5,7 +5,7 @@
 //!   （`#[dtype(reg = .., when = ..)]`）。
 //! - `AffineMap` / `AffineSet`：解析、打印、与属性互转。
 
-use mlircontext::{Attr, AttrData, AttrTrait, Context, ControlFlowGraph, Interners, Op, OpId, Part, SlotArity, StaticSingleAssignment, Traits, Ty, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, ControlFlowGraph, Op, OpId, Part, SlotArity, StaticSingleAssignment, Traits, Ty, ValueId};
 
 use crate::dialects::aarch64::Gpr;
 use crate::dialects::riscv::Gpr as RvGpr;
@@ -302,13 +302,13 @@ fn mcfmt_64_bit() {
 
 #[test]
 fn affine_map_round_trips() {
-    let itn = Interners::default();
+    let ctx = Context::new();
     for text in ["(d0, d1, d2) -> (d0, d2)", "(d0, d1)[s0] -> (d0 + s0, d1 * 4, d1 floordiv 2, d0 mod 3)", "() -> (0)"] {
         let m = AffineMap::parse(text).unwrap();
         assert_eq!(format!("{m}"), text);
-        let a = m.attr(&itn);
-        assert_eq!(Printer::attr_text(&itn, a), format!("affine_map<{text}>"));
-        assert_eq!(AffineMap::of(a, &itn), Some(m));
+        let a = m.attr(&ctx);
+        assert_eq!(Printer::attr_text(&ctx, a), format!("affine_map<{text}>"));
+        assert_eq!(AffineMap::of(a, &ctx), Some(m));
     }
 }
 
@@ -317,8 +317,8 @@ fn affine_set_round_trips() {
     let text = "(d0)[s0] : (d0 - s0 >= 0, d0 - 10 == 0)";
     let s = AffineSet::parse(text).unwrap();
     assert_eq!(format!("{s}"), text);
-    let itn = Interners::default();
-    assert_eq!(AffineSet::of(s.attr(&itn), &itn), Some(s));
+    let ctx = Context::new();
+    assert_eq!(AffineSet::of(s.attr(&ctx), &ctx), Some(s));
 }
 
 /// 写错的、不是仿射的都读不出
@@ -358,7 +358,7 @@ fn field_readers_read_the_field() {
         ungroup_operands(&mut ir, ops[3]);
     }
     assert_eq!((AddI::lhs_of(&ir, ops[5]), AddI::rhs_of(&ir, ops[5])), (Some(v[4]), Some(v[4])));
-    assert_eq!(AddI::overflow_flags_of(&ir, ops[5]).map(|a| Printer::attr_text(ir.cfg().interners(), a)).as_deref(), Some("#t.overflow<nsw>"));
+    assert_eq!(AddI::overflow_flags_of(&ir, ops[5]).map(|a| Printer::attr_text(ir.ctx(), a)).as_deref(), Some("#t.overflow<nsw>"));
     assert_eq!(Ret::operands_of(&ir, ops[6]), Some(&v[2..4]));
 }
 
@@ -383,41 +383,40 @@ fn op_to_operation_and_back() {
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let v: Vec<ValueId> = (0..3).map(|_| ssa.forward(Ty::I32)).collect();
-    let itn = ctx.interners();
-    let two = Two { a: vec![v[0]], b: vec![v[1], v[2]], mode: None, tag: "x\"y".into(), attrs: vec![(itn.sym("foo"), Attr::UNIT)] };
-    let mut op = two.to_op(itn);
-    let sizes = itn.attr(AttrData::DenseArray { elem: Ty::I32, values: Box::new([1, 2]) });
-    assert_eq!(op.named::<Two>(itn).map(|(n, _)| n).collect::<Vec<_>>(), ["mode", "tag", "operandSegmentSizes", "foo"]);
+    let two = Two { a: vec![v[0]], b: vec![v[1], v[2]], mode: None, tag: "x\"y".into(), attrs: vec![(ctx.sym("foo"), Attr::UNIT)] };
+    let mut op = two.to_op(&ctx);
+    let sizes = ctx.attr(AttrData::DenseArray { elem: Ty::I32, values: Box::new([1, 2]) });
+    assert_eq!(op.named::<Two>(&ctx).map(|(n, _)| n).collect::<Vec<_>>(), ["mode", "tag", "operandSegmentSizes", "foo"]);
     assert_eq!(op.prop_at(2), Some(sizes));
     // 缺省值写成属性，读回时就是它
     let mode = op.prop_at(0);
-    assert_eq!(mode.map(|a| Printer::attr_text(itn, a)).as_deref(), Some("#t<mode fast>"));
+    assert_eq!(mode.map(|a| Printer::attr_text(&ctx, a)).as_deref(), Some("#t<mode fast>"));
     let whole = Two { mode, ..two };
-    assert_eq!(Two::from_op(&op, itn), Some(whole.clone()));
-    itn.declare_slots(0, Two::SLOTS, Two::SEGMENTS);
+    assert_eq!(Two::from_op(&op, &ctx), Some(whole.clone()));
+    ctx.declare_slots(0, Two::SLOTS, Two::SEGMENTS);
     op.set_kind(Some(0));
     op.set_group_sizes(Part::Operands, [3]);
-    assert_eq!(Two::from_op(&op, itn), Some(whole));
+    assert_eq!(Two::from_op(&op, &ctx), Some(whole));
     // 反例：分段之和对不上、属性的种类不对、别的 op
     let mut bad = op.clone();
-    bad.props_mut()[2] = Some(itn.attr(AttrData::DenseArray { elem: Ty::I32, values: Box::new([1, 1]) }));
-    assert_eq!(Two::from_op(&bad, itn), None);
+    bad.props_mut()[2] = Some(ctx.attr(AttrData::DenseArray { elem: Ty::I32, values: Box::new([1, 1]) }));
+    assert_eq!(Two::from_op(&bad, &ctx), None);
     op.props_mut()[1] = Some(Attr::UNIT);
-    assert_eq!(Two::from_op(&op, itn), None);
-    assert!(Neg::from_op(&op, itn).is_none());
+    assert_eq!(Two::from_op(&op, &ctx), None);
+    assert!(Neg::from_op(&op, &ctx).is_none());
 }
 
 /// 与缺省值相等的属性不算出现；带类型的、名字不同的、没写的不是它
 #[test]
 fn default_values_are_not_present() {
-    let itn = Interners::default();
-    let attr = |text| crate::Cursor::parse_attr(&itn, text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    let ctx = Context::new();
+    let attr = |text| crate::Cursor::parse_attr(&ctx, text).unwrap_or_else(|e| panic!("{text}: {e}"));
     let (flags, mode) = (&AddI::SLOTS[2], &Two::SLOTS[2]);
     for (slot, same, others) in [(flags, "#t.overflow<none>", ["#t.overflow<nsw>", "#u.overflow<none>", "#t.overflow<none> : i32"]), (mode, "#t<mode fast>", ["#t<mode slow>", "#t<fast>", "1 : i32"])] {
-        assert_eq!(<Attr as PropValue>::absent(&itn, slot), attr(same));
-        assert!(!attr(same).present(&itn, slot), "{same}");
+        assert_eq!(<Attr as PropValue>::absent(&ctx, slot), attr(same));
+        assert!(!attr(same).present(&ctx, slot), "{same}");
         for o in others {
-            assert!(attr(o).present(&itn, slot), "{o}");
+            assert!(attr(o).present(&ctx, slot), "{o}");
         }
     }
 }

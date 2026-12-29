@@ -7,7 +7,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Interners, Ty};
+use mlircontext::{Context, Ty};
 
 use crate::Body;
 
@@ -51,8 +51,8 @@ pub(super) trait Reg: Copy + Default + Eq + core::fmt::Debug {
     /// 汇编名；虚拟寄存器返回 `None`
     fn asm_name(&self) -> Option<&'static str>;
     fn from_asm(s: &str) -> Option<Self>;
-    fn ty(self, itn: &Interners) -> Ty;
-    fn from_ty(itn: &Interners, t: Ty) -> Result<Self, ()>;
+    fn ty(self, ctx: &Context) -> Ty;
+    fn from_ty(ctx: &Context, t: Ty) -> Result<Self, ()>;
 }
 
 /// 通用寄存器：编号（`None` 为尚未分配的虚拟寄存器）。
@@ -112,8 +112,8 @@ impl Gpr {
 }
 
 /// `!<name>` 或 `!<name><n>` 的编号
-fn num_of(itn: &Interners, t: Ty, name: &str) -> Result<Option<u8>, ()> {
-    let b = Body::of_ty(itn, t, name).ok_or(())?;
+fn num_of(ctx: &Context, t: Ty, name: &str) -> Result<Option<u8>, ()> {
+    let b = Body::of_ty(ctx, t, name).ok_or(())?;
     if b.is_empty() {
         return Ok(None);
     }
@@ -127,12 +127,12 @@ const NUMS: [&str; 32] = [
 ];
 
 /// 编号为 `num` 的 `!<name>` 类型
-fn type_of(itn: &Interners, name: &str, num: Option<u8>) -> Ty {
+fn type_of(ctx: &Context, name: &str, num: Option<u8>) -> Ty {
     match num {
-        None => Body::ty(itn, name, ""),
+        None => Body::ty(ctx, name, ""),
         Some(n) => match NUMS.get(usize::from(n)) {
-            Some(b) => Body::ty(itn, name, b),
-            None => Body::ty(itn, name, &alloc::format!("<{n}>")),
+            Some(b) => Body::ty(ctx, name, b),
+            None => Body::ty(ctx, name, &alloc::format!("<{n}>")),
         },
     }
 }
@@ -164,12 +164,12 @@ impl Reg for Gpr {
         Gpr::from_asm(s)
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        type_of(itn, X, self.num)
+    fn ty(self, ctx: &Context) -> Ty {
+        type_of(ctx, X, self.num)
     }
 
-    fn from_ty(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        num_of(itn, t, X).map(|num| Self { num })
+    fn from_ty(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        num_of(ctx, t, X).map(|num| Self { num })
     }
 }
 
@@ -230,23 +230,23 @@ impl Reg for Fpr {
         (n <= 31).then_some(Self::f(n))
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        type_of(itn, F, self.num)
+    fn ty(self, ctx: &Context) -> Ty {
+        type_of(ctx, F, self.num)
     }
 
-    fn from_ty(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        num_of(itn, t, F).map(|num| Self { num })
+    fn from_ty(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        num_of(ctx, t, F).map(|num| Self { num })
     }
 }
 
 /// op 宏 `asmfmt` / `mcfmt` 用的寄存器 trait（SPEC 6.8.1）
 impl crate::Reg for Gpr {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Reg::from_ty(itn, t)
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Reg::from_ty(ctx, t)
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Reg::ty(self, itn)
+    fn ty(self, ctx: &Context) -> Ty {
+        Reg::ty(self, ctx)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -275,12 +275,12 @@ impl crate::Reg for Gpr {
 }
 
 impl crate::Reg for Fpr {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Reg::from_ty(itn, t)
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Reg::from_ty(ctx, t)
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Reg::ty(self, itn)
+    fn ty(self, ctx: &Context) -> Ty {
+        Reg::ty(self, ctx)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -314,12 +314,12 @@ impl crate::Reg for Fpr {
 pub struct Frm;
 
 impl crate::Reg for Frm {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Body::of_ty(itn, t, FRM).map(|_| Self).ok_or(())
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Body::of_ty(ctx, t, FRM).map(|_| Self).ok_or(())
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Body::ty(itn, FRM, "")
+    fn ty(self, ctx: &Context) -> Ty {
+        Body::ty(ctx, FRM, "")
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -352,12 +352,12 @@ impl crate::Reg for Frm {
 pub struct Ra;
 
 impl crate::Reg for Ra {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        if Gpr::from_ty(itn, t)? == Gpr::RA { Ok(Self) } else { Err(()) }
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        if Gpr::from_ty(ctx, t)? == Gpr::RA { Ok(Self) } else { Err(()) }
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Reg::ty(Gpr::RA, itn)
+    fn ty(self, ctx: &Context) -> Ty {
+        Reg::ty(Gpr::RA, ctx)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -393,14 +393,14 @@ impl Default for AnyReg {
 
 /// 隐式写的结果类型：只收物理寄存器
 impl crate::Reg for AnyReg {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Gpr::from_ty(itn, t).map(Self::X).or_else(|()| Fpr::from_ty(itn, t).map(Self::F)).ok().filter(|r| crate::Reg::num(r).is_some()).ok_or(())
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Gpr::from_ty(ctx, t).map(Self::X).or_else(|()| Fpr::from_ty(ctx, t).map(Self::F)).ok().filter(|r| crate::Reg::num(r).is_some()).ok_or(())
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
+    fn ty(self, ctx: &Context) -> Ty {
         match self {
-            Self::X(g) => Reg::ty(g, itn),
-            Self::F(f) => Reg::ty(f, itn),
+            Self::X(g) => Reg::ty(g, ctx),
+            Self::F(f) => Reg::ty(f, ctx),
         }
     }
 
@@ -461,18 +461,18 @@ mod tests {
 
     #[test]
     fn types() {
-        let itn = Interners::default();
-        let text = |t| crate::Printer::type_text(&itn, t);
-        let t = Gpr::x(5).ty(&itn);
+        let ctx = Context::new();
+        let text = |t| crate::Printer::type_text(&ctx, t);
+        let t = Gpr::x(5).ty(&ctx);
         assert_eq!(text(t), "!riscv.x<5>");
-        assert_eq!(Gpr::from_ty(&itn, t), Ok(Gpr::x(5)));
-        let v = Gpr::default().ty(&itn);
+        assert_eq!(Gpr::from_ty(&ctx, t), Ok(Gpr::x(5)));
+        let v = Gpr::default().ty(&ctx);
         assert_eq!(text(v), "!riscv.x");
-        assert_eq!(Gpr::from_ty(&itn, v), Ok(Gpr::default()));
-        let f = Fpr::f(10).ty(&itn);
+        assert_eq!(Gpr::from_ty(&ctx, v), Ok(Gpr::default()));
+        let f = Fpr::f(10).ty(&ctx);
         assert_eq!(text(f), "!riscv.f<10>");
-        assert_eq!(Fpr::from_ty(&itn, f), Ok(Fpr::f(10)));
-        assert_eq!(Gpr::from_ty(&itn, f), Err(()));
+        assert_eq!(Fpr::from_ty(&ctx, f), Ok(Fpr::f(10)));
+        assert_eq!(Gpr::from_ty(&ctx, f), Err(()));
     }
 
     #[test]

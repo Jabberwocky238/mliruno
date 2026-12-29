@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Interners};
+use mlircontext::{Attr, Context};
 
 use crate::Body;
 
@@ -86,9 +86,9 @@ pub enum DistributeLayout {
 
 impl DistributeLayout {
     /// 属性是 `#xegpu.layout` / `#xegpu.slice` 时读出来
-    pub fn of(a: Attr, itn: &Interners) -> Option<Self> {
-        let name = Body::name(itn, a).filter(|n| matches!(*n, "xegpu.layout" | "xegpu.slice"))?;
-        Self::parse(&format!("#{name}{}", Body::text(itn, a)?))
+    pub fn of(a: Attr, ctx: &Context) -> Option<Self> {
+        let name = Body::name(ctx, a).filter(|n| matches!(*n, "xegpu.layout" | "xegpu.slice"))?;
+        Self::parse(&format!("#{name}{}", Body::text(ctx, a)?))
     }
 
     /// 读写法 `#xegpu.layout<..>` / `#xegpu.slice<..>`（类型正文里出现的也是这种写法）
@@ -115,10 +115,10 @@ impl DistributeLayout {
     }
 
     /// 写成属性
-    pub fn attr(&self, itn: &Interners) -> Attr {
+    pub fn attr(&self, ctx: &Context) -> Attr {
         let text = self.text();
         let name_end = text.find('<').unwrap_or(text.len());
-        Body::attr(itn, &text[1..name_end], &text[name_end..])
+        Body::attr(ctx, &text[1..name_end], &text[name_end..])
     }
 
     /// 根布局（上游 `SliceAttr::flatten().getParent()`）

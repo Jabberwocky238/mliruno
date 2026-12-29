@@ -56,16 +56,16 @@ impl Form {
 
     fn sources(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<(Gpr, Gpr), PrintError> {
         let (rn, rm) = (gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, f.rd.wide, self.op)?);
-        Nzcv::from_type(ssa.cfg().interners(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 第三个操作数不是 !aarch64.nzcv", self.op)))?;
+        Nzcv::from_type(ssa.ctx(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 第三个操作数不是 !aarch64.nzcv", self.op)))?;
         Self::check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         Ok((rn, rm))
     }
 
     /// 读入后登记寄存器：读 Rn、Rm、标志，写 Rd
     fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rd: Gpr, rn: Gpr, rm: Gpr, cond: u8, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> (Fields, Option<u32>) {
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = read(ssa, rn.unit(R31::Zr), ty);
-        let ty = rm.ty(ssa.cfg().interners());
+        let ty = rm.ty(ssa.ctx());
         let m = read(ssa, rm.unit(R31::Zr), ty);
         let flags = read_nzcv(ssa, &mut read);
         (Fields { rn: n, rm: m, flags, rd, cond }, rd.def_unit(R31::Zr))

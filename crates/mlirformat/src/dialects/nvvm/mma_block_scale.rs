@@ -77,16 +77,16 @@ impl<'a> IRParse<'a> for MmaBlockScaleOp {
         for (v, t) in [(*sa, Ty::I32), (*ba, Ty::I16), (*ta, Ty::I16), (*sb, Ty::I32), (*bb, Ty::I16), (*tb, Ty::I16)] {
             p.typed(ssa, v, t);
         }
-        let itn = ssa.cfg().interners();
-        let mut take = |name: &str| MmaOp::take(itn, &mut attrs, name);
+        let ctx = ssa.ctx();
+        let mut take = |name: &str| MmaOp::take(ctx, &mut attrs, name);
         let (Some(shape), Some(vec_size), Some(format), Some(kind)) = (take("shape"), take("scaleVecSize"), take("blockScaleFormat"), take("kind")) else {
             return p.err("nvvm.mma.block_scale needs `shape`, `scaleVecSize`, `blockScaleFormat` and `kind`");
         };
         (op.shape, op.scale_vec_size, op.block_scale_format, op.kind) = (shape, vec_size, format, kind);
         // 没写时按乘数推断（上游 `inferAndSetMultiplicandTypes`），推不出就不设
-        op.multiplicand_a_ptx_type = take("multiplicandAPtxType").or_else(|| MmaOp::infer_mma_type(&Printer::type_text(itn, types[0]), false).map(|w| MmaOp::mma_type_attr(itn, w)));
-        op.multiplicand_b_ptx_type = take("multiplicandBPtxType").or_else(|| MmaOp::infer_mma_type(&Printer::type_text(itn, types[1]), false).map(|w| MmaOp::mma_type_attr(itn, w)));
-        attrs.retain(|&(n, _)| itn.sym_str(n) != "operandSegmentSizes");
+        op.multiplicand_a_ptx_type = take("multiplicandAPtxType").or_else(|| MmaOp::infer_mma_type(&Printer::type_text(ctx, types[0]), false).map(|w| MmaOp::mma_type_attr(ctx, w)));
+        op.multiplicand_b_ptx_type = take("multiplicandBPtxType").or_else(|| MmaOp::infer_mma_type(&Printer::type_text(ctx, types[1]), false).map(|w| MmaOp::mma_type_attr(ctx, w)));
+        attrs.retain(|&(n, _)| ctx.sym_str(n) != "operandSegmentSizes");
         op.attrs = attrs;
         (op.operand_a, op.operand_b, op.operand_c) = (a, b, c);
         Ok(op)
@@ -95,8 +95,8 @@ impl<'a> IRParse<'a> for MmaBlockScaleOp {
 
 impl IRPrint for MmaBlockScaleOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(itn, ssa.value(*v).ty()));
+        let ctx = ssa.ctx();
+        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(ctx, ssa.value(*v).ty()));
         let mut out = String::new();
         for (name, vs) in [("A", &self.operand_a), ("B", &self.operand_b), ("C", &self.operand_c)] {
             out.push_str(&MmaOp::print_frag(p, name, vs));
@@ -104,7 +104,7 @@ impl IRPrint for MmaBlockScaleOp {
         out.push_str(&MmaOp::print_frag(p, "scaleA", &[self.scale_a_data, self.byte_id_a, self.thread_id_a]));
         out.push_str(&MmaOp::print_frag(p, "scaleB", &[self.scale_b_data, self.byte_id_b, self.thread_id_b]));
         let mut all = self.attrs.clone();
-        let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (itn.sym(name), a)));
+        let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (ctx.sym(name), a)));
         put("shape", Some(self.shape));
         put("scaleVecSize", Some(self.scale_vec_size));
         put("blockScaleFormat", Some(self.block_scale_format));
@@ -116,10 +116,10 @@ impl IRPrint for MmaBlockScaleOp {
         if !inferable(&self.operand_b) {
             put("multiplicandBPtxType", self.multiplicand_b_ptx_type);
         }
-        all.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
-        out.push_str(&p.attr_dict(itn, &all, &["operandSegmentSizes"]));
+        all.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
+        out.push_str(&p.attr_dict(ctx, &all, &["operandSegmentSizes"]));
         let tys: Vec<String> = [&self.operand_a, &self.operand_b, &self.operand_c].iter().map(|vs| first_ty(vs).unwrap_or_default()).collect();
-        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(itn, self.res)));
+        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(ctx, self.res)));
         out
     }
 }

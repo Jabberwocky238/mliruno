@@ -4,39 +4,39 @@ use alloc::format;
 use alloc::boxed::Box;
 use alloc::string::String;
 
-use mlircontext::{Dim, Interners, ShapedKind, Ty, TypeData};
+use mlircontext::{Dim, Context, ShapedKind, Ty, TypeData};
 
 use crate::{Constraint, TypeConstraint};
 use crate::shaped::Shaped;
 
 /// 一维或二维、各维都可伸缩的 vector：（各维基数，元素类型）
-fn scalable(itn: &Interners, ty: Ty) -> Option<(alloc::vec::Vec<i64>, Ty)> {
-    let s = Shaped::vector(ty, itn)?;
+fn scalable(ctx: &Context, ty: Ty) -> Option<(alloc::vec::Vec<i64>, Ty)> {
+    let s = Shaped::vector(ty, ctx)?;
     let dims = s.shape?.iter().map(|d| if let Dim::Scalable(n) = d { Some(*n) } else { None }).collect::<Option<_>>()?;
     Some((dims, s.elem))
 }
 
 /// 各维都可伸缩的 vector
-fn scalable_vector(itn: &Interners, dims: &[i64], elem: Ty) -> Ty {
-    itn.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(dims.iter().map(|&n| Dim::Scalable(n)).collect()), elem, extras: Box::default() })
+fn scalable_vector(ctx: &Context, dims: &[i64], elem: Ty) -> Ty {
+    ctx.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(dims.iter().map(|&n| Dim::Scalable(n)).collect()), elem, extras: Box::default() })
 }
 
 /// 元素类型的位宽（整数、浮点）
-fn bits(itn: &Interners, t: Ty) -> Option<u32> {
-    Shaped::bit_width_of(t, itn)
+fn bits(ctx: &Context, t: Ty) -> Option<u32> {
+    Shaped::bit_width_of(t, ctx)
 }
 
 /// SVE / SME 允许的元素类型：i8 / i16 / i32 / i64 / i128 / f16 / bf16 / f32 / f64
-fn sve_elem(itn: &Interners, t: Ty) -> bool {
-    matches!(itn.ty_data(t), TypeData::Integer { width: 8 | 16 | 32 | 64 | 128, signedness: mlircontext::Signedness::Signless }) || matches!(itn.ty_data(t), TypeData::Float(k) if matches!(k, mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64))
+fn sve_elem(ctx: &Context, t: Ty) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Integer { width: 8 | 16 | 32 | 64 | 128, signedness: mlircontext::Signedness::Signless }) || matches!(ctx.ty_data(t), TypeData::Float(k) if matches!(k, mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64))
 }
 
 /// `SMETile`：`vector<[N]x[N]xT>`，N × 位宽 = 128（i8 16、i16 / f16 / bf16 8、i32 / f32 4、i64 / f64 2、i128 1）
 pub struct SMETile;
 
 impl TypeConstraint for SMETile {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        scalable(itn, ty).is_some_and(|(d, e)| d.len() == 2 && d[0] == d[1] && sve_elem(itn, e) && bits(itn, e).is_some_and(|b| i64::from(b) * d[0] == 128))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        scalable(ctx, ty).is_some_and(|(d, e)| d.len() == 2 && d[0] == d[1] && sve_elem(ctx, e) && bits(ctx, e).is_some_and(|b| i64::from(b) * d[0] == 128))
     }
 
     fn summary() -> String {
@@ -48,8 +48,8 @@ impl TypeConstraint for SMETile {
 pub struct SmeSveVector;
 
 impl TypeConstraint for SmeSveVector {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        scalable(itn, ty).is_some_and(|(d, e)| d.len() == 1 && matches!(d[0], 16 | 8 | 4 | 2 | 1) && sve_elem(itn, e))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        scalable(ctx, ty).is_some_and(|(d, e)| d.len() == 1 && matches!(d[0], 16 | 8 | 4 | 2 | 1) && sve_elem(ctx, e))
     }
 
     fn summary() -> String {
@@ -61,8 +61,8 @@ impl TypeConstraint for SmeSveVector {
 pub struct SmeSvePredicate;
 
 impl TypeConstraint for SmeSvePredicate {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        scalable(itn, ty).is_some_and(|(d, e)| d.len() == 1 && matches!(d[0], 16 | 8 | 4 | 2 | 1) && e == Ty::I1)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        scalable(ctx, ty).is_some_and(|(d, e)| d.len() == 1 && matches!(d[0], 16 | 8 | 4 | 2 | 1) && e == Ty::I1)
     }
 
     fn summary() -> String {
@@ -72,16 +72,16 @@ impl TypeConstraint for SmeSvePredicate {
 
 /// 宽化外积的输入：一维可伸缩、基数 `n`、元素满足 `elem` 的 vector（上游 `ScalableVectorOfRankAndLengthAndType<[1], [n], [..]>`，
 /// summary 照上游的拼法：" of ranks 1" 紧接 "scalable vector of .. values"，再接 " of length n"）
-fn sve_in(itn: &Interners, ty: Ty, n: i64, elem: impl Fn(Ty) -> bool) -> bool {
-    scalable(itn, ty).is_some_and(|(d, e)| d == [n] && elem(e))
+fn sve_in(ctx: &Context, ty: Ty, n: i64, elem: impl Fn(Ty) -> bool) -> bool {
+    scalable(ctx, ty).is_some_and(|(d, e)| d == [n] && elem(e))
 }
 
 /// `ScalableVectorOfRankAndLengthAndType<[1], [8], [F16, BF16]>`
 pub struct SveF16BF16x8;
 
 impl TypeConstraint for SveF16BF16x8 {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        sve_in(itn, ty, 8, |e| matches!(itn.ty_data(e), TypeData::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16)))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        sve_in(ctx, ty, 8, |e| matches!(ctx.ty_data(e), TypeData::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16)))
     }
 
     fn summary() -> String {
@@ -93,8 +93,8 @@ impl TypeConstraint for SveF16BF16x8 {
 pub struct SveI16x8;
 
 impl TypeConstraint for SveI16x8 {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        sve_in(itn, ty, 8, |e| e == Ty::I16)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        sve_in(ctx, ty, 8, |e| e == Ty::I16)
     }
 
     fn summary() -> String {
@@ -106,8 +106,8 @@ impl TypeConstraint for SveI16x8 {
 pub struct SveI8x16;
 
 impl TypeConstraint for SveI8x16 {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        sve_in(itn, ty, 16, |e| e == Ty::I8)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        sve_in(ctx, ty, 16, |e| e == Ty::I8)
     }
 
     fn summary() -> String {
@@ -116,16 +116,16 @@ impl TypeConstraint for SveI8x16 {
 }
 
 /// `SMETileType<elem, [n, n], "vector<[n]x[n]xT>">`：summary 是描述接 " of <元素> values"
-fn tile_of(itn: &Interners, ty: Ty, n: i64, elem: Ty) -> bool {
-    scalable(itn, ty).is_some_and(|(d, e)| d == [n, n] && e == elem)
+fn tile_of(ctx: &Context, ty: Ty, n: i64, elem: Ty) -> bool {
+    scalable(ctx, ty).is_some_and(|(d, e)| d == [n, n] && e == elem)
 }
 
 /// `nxnxv4f32`
 pub struct Tile4xF32;
 
 impl TypeConstraint for Tile4xF32 {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        tile_of(itn, ty, 4, Ty::F32)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        tile_of(ctx, ty, 4, Ty::F32)
     }
 
     fn summary() -> String {
@@ -137,8 +137,8 @@ impl TypeConstraint for Tile4xF32 {
 pub struct Tile4xI32;
 
 impl TypeConstraint for Tile4xI32 {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        tile_of(itn, ty, 4, Ty::I32)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        tile_of(ctx, ty, 4, Ty::I32)
     }
 
     fn summary() -> String {
@@ -150,8 +150,8 @@ impl TypeConstraint for Tile4xI32 {
 pub struct Tile2xI64;
 
 impl TypeConstraint for Tile2xI64 {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        tile_of(itn, ty, 2, Ty::I64)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        tile_of(ctx, ty, 2, Ty::I64)
     }
 
     fn summary() -> String {
@@ -164,15 +164,15 @@ fn fail(what: &str) -> Result<(), String> {
 }
 
 /// `vec` 的类型换成 i1 元素
-fn with_i1(itn: &Interners, ty: Ty) -> Option<Ty> {
-    let s = Shaped::of(ty, itn)?;
-    Some(itn.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem: Ty::I1, extras: Box::default() }))
+fn with_i1(ctx: &Context, ty: Ty) -> Option<Ty> {
+    let s = Shaped::of(ty, ctx)?;
+    Some(ctx.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Box::from), elem: Ty::I1, extras: Box::default() }))
 }
 
 /// `HasMatchingMaskTypeConstraint<vector, mask>`：有掩码时，它是 `vector` 的形状换成 i1 元素
-fn mask_matches(itn: &Interners, vector: Ty, mask: Option<Ty>, names: (&str, &str)) -> Result<(), String> {
+fn mask_matches(ctx: &Context, vector: Ty, mask: Option<Ty>, names: (&str, &str)) -> Result<(), String> {
     let Some(m) = mask else { return Ok(()) };
-    if with_i1(itn, vector) == Some(m) {
+    if with_i1(ctx, vector) == Some(m) {
         return Ok(());
     }
     fail(&format!("{} has i1 element type and same shape as {}", names.1, names.0))
@@ -182,9 +182,9 @@ fn mask_matches(itn: &Interners, vector: Ty, mask: Option<Ty>, names: (&str, &st
 pub struct OuterProductMasks;
 
 impl Constraint<(Ty, Ty, Option<Ty>, Option<Ty>)> for OuterProductMasks {
-    fn check(itn: &Interners, (lhs, rhs, lm, rm): (Ty, Ty, Option<Ty>, Option<Ty>)) -> Result<(), String> {
-        mask_matches(itn, lhs, lm, ("lhs", "lhsMask"))?;
-        mask_matches(itn, rhs, rm, ("rhs", "rhsMask"))?;
+    fn check(ctx: &Context, (lhs, rhs, lm, rm): (Ty, Ty, Option<Ty>, Option<Ty>)) -> Result<(), String> {
+        mask_matches(ctx, lhs, lm, ("lhs", "lhsMask"))?;
+        mask_matches(ctx, rhs, rm, ("rhs", "rhsMask"))?;
         if lm.is_some() != rm.is_some() {
             return fail("both `lhsMask` and `rhsMask` should be provided or neither");
         }
@@ -196,10 +196,10 @@ impl Constraint<(Ty, Ty, Option<Ty>, Option<Ty>)> for OuterProductMasks {
 pub struct OuterProductTile;
 
 impl Constraint<(Ty, Option<Ty>, Ty)> for OuterProductTile {
-    fn check(itn: &Interners, (lhs, acc, result): (Ty, Option<Ty>, Ty)) -> Result<(), String> {
-        let Some((d, e)) = scalable(itn, lhs) else { return Ok(()) };
+    fn check(ctx: &Context, (lhs, acc, result): (Ty, Option<Ty>, Ty)) -> Result<(), String> {
+        let Some((d, e)) = scalable(ctx, lhs) else { return Ok(()) };
         let Some(&n) = d.first() else { return Ok(()) };
-        let want = scalable_vector(itn, &[n, n], e);
+        let want = scalable_vector(ctx, &[n, n], e);
         if result != want {
             return fail("resulttype is derived from `lhs` and `rhs`");
         }
@@ -211,11 +211,11 @@ impl Constraint<(Ty, Option<Ty>, Ty)> for OuterProductTile {
 }
 
 /// 宽化外积：累加器类型同结果；结果元素位宽 = 输入元素位宽 × `n`
-fn widening(itn: &Interners, lhs: Ty, acc: Option<Ty>, result: Ty, n: u32) -> Result<(), String> {
+fn widening(ctx: &Context, lhs: Ty, acc: Option<Ty>, result: Ty, n: u32) -> Result<(), String> {
     if acc.is_some_and(|a| a != result) {
         return fail("`result` and `acc` have the same type");
     }
-    let (Some(tb), Some(ib)) = (bits(itn, Shaped::elem_of(result, itn)), bits(itn, Shaped::elem_of(lhs, itn))) else { return Ok(()) };
+    let (Some(tb), Some(ib)) = (bits(ctx, Shaped::elem_of(result, ctx)), bits(ctx, Shaped::elem_of(lhs, ctx))) else { return Ok(()) };
     if tb != ib * n {
         return fail(&format!("tile element size equals input element size * {n}"));
     }
@@ -226,8 +226,8 @@ fn widening(itn: &Interners, lhs: Ty, acc: Option<Ty>, result: Ty, n: u32) -> Re
 pub struct Widening2Way;
 
 impl Constraint<(Ty, Option<Ty>, Ty)> for Widening2Way {
-    fn check(itn: &Interners, (lhs, acc, result): (Ty, Option<Ty>, Ty)) -> Result<(), String> {
-        widening(itn, lhs, acc, result, 2)
+    fn check(ctx: &Context, (lhs, acc, result): (Ty, Option<Ty>, Ty)) -> Result<(), String> {
+        widening(ctx, lhs, acc, result, 2)
     }
 }
 
@@ -235,8 +235,8 @@ impl Constraint<(Ty, Option<Ty>, Ty)> for Widening2Way {
 pub struct Widening4Way;
 
 impl Constraint<(Ty, Option<Ty>, Ty)> for Widening4Way {
-    fn check(itn: &Interners, (lhs, acc, result): (Ty, Option<Ty>, Ty)) -> Result<(), String> {
-        widening(itn, lhs, acc, result, 4)
+    fn check(ctx: &Context, (lhs, acc, result): (Ty, Option<Ty>, Ty)) -> Result<(), String> {
+        widening(ctx, lhs, acc, result, 4)
     }
 }
 
@@ -244,11 +244,11 @@ impl Constraint<(Ty, Option<Ty>, Ty)> for Widening4Way {
 pub struct TileLoad;
 
 impl Constraint<(Option<Ty>, Option<Ty>, Ty)> for TileLoad {
-    fn check(itn: &Interners, (padding, mask, result): (Option<Ty>, Option<Ty>, Ty)) -> Result<(), String> {
-        if padding.is_some_and(|p| p != Shaped::elem_of(result, itn)) {
+    fn check(ctx: &Context, (padding, mask, result): (Option<Ty>, Option<Ty>, Ty)) -> Result<(), String> {
+        if padding.is_some_and(|p| p != Shaped::elem_of(result, ctx)) {
             return fail("padding type matches element type of result");
         }
-        mask_matches(itn, result, mask, ("result", "mask"))?;
+        mask_matches(ctx, result, mask, ("result", "mask"))?;
         if padding.is_some() != mask.is_some() {
             return fail("both `padding` and `mask` should be provided or neither");
         }
@@ -260,20 +260,20 @@ impl Constraint<(Option<Ty>, Option<Ty>, Ty)> for TileLoad {
 pub struct TileStore;
 
 impl Constraint<(Ty, Option<Ty>)> for TileStore {
-    fn check(itn: &Interners, (value, mask): (Ty, Option<Ty>)) -> Result<(), String> {
-        mask_matches(itn, value, mask, ("valueToStore", "mask"))
+    fn check(ctx: &Context, (value, mask): (Ty, Option<Ty>)) -> Result<(), String> {
+        mask_matches(ctx, value, mask, ("valueToStore", "mask"))
     }
 }
 
 /// tile 去掉第 0 维（一个切片），元素换成 `elem`（`None` 为原元素）
-fn slice_of(itn: &Interners, tile: Ty, elem: Option<Ty>) -> Option<Ty> {
-    let (d, e) = scalable(itn, tile)?;
-    Some(scalable_vector(itn, d.get(1..)?, elem.unwrap_or(e)))
+fn slice_of(ctx: &Context, tile: Ty, elem: Option<Ty>) -> Option<Ty> {
+    let (d, e) = scalable(ctx, tile)?;
+    Some(scalable_vector(ctx, d.get(1..)?, elem.unwrap_or(e)))
 }
 
 /// `TileSliceMaskConstraint<tile, "mask">`：掩码是 tile 的一个切片换成 i1 元素；`name` 是说明里 tile 的名字
-fn tile_slice_mask(itn: &Interners, tile: Ty, mask: Ty, name: &str) -> Result<(), String> {
-    if slice_of(itn, tile, Some(Ty::I1)) == Some(mask) {
+fn tile_slice_mask(ctx: &Context, tile: Ty, mask: Ty, name: &str) -> Result<(), String> {
+    if slice_of(ctx, tile, Some(Ty::I1)) == Some(mask) {
         return Ok(());
     }
     fail(&format!("`mask` has i1 element type and the shape is a slice of `{name}`"))
@@ -283,8 +283,8 @@ fn tile_slice_mask(itn: &Interners, tile: Ty, mask: Ty, name: &str) -> Result<()
 pub struct LoadSliceMask;
 
 impl Constraint<(Ty, Ty)> for LoadSliceMask {
-    fn check(itn: &Interners, (tile, mask): (Ty, Ty)) -> Result<(), String> {
-        tile_slice_mask(itn, tile, mask, "result")
+    fn check(ctx: &Context, (tile, mask): (Ty, Ty)) -> Result<(), String> {
+        tile_slice_mask(ctx, tile, mask, "result")
     }
 }
 
@@ -292,8 +292,8 @@ impl Constraint<(Ty, Ty)> for LoadSliceMask {
 pub struct StoreSliceMask;
 
 impl Constraint<(Ty, Ty)> for StoreSliceMask {
-    fn check(itn: &Interners, (tile, mask): (Ty, Ty)) -> Result<(), String> {
-        tile_slice_mask(itn, tile, mask, "tile")
+    fn check(ctx: &Context, (tile, mask): (Ty, Ty)) -> Result<(), String> {
+        tile_slice_mask(ctx, tile, mask, "tile")
     }
 }
 
@@ -301,8 +301,8 @@ impl Constraint<(Ty, Ty)> for StoreSliceMask {
 pub struct SmeInsertSlice;
 
 impl Constraint<(Ty, Ty)> for SmeInsertSlice {
-    fn check(itn: &Interners, (tile, vector): (Ty, Ty)) -> Result<(), String> {
-        if slice_of(itn, tile, None) == Some(vector) {
+    fn check(ctx: &Context, (tile, vector): (Ty, Ty)) -> Result<(), String> {
+        if slice_of(ctx, tile, None) == Some(vector) {
             return Ok(());
         }
         fail("type of 'vector' matches type of 'tile' slice")
@@ -313,8 +313,8 @@ impl Constraint<(Ty, Ty)> for SmeInsertSlice {
 pub struct SmeExtractSlice;
 
 impl Constraint<(Ty, Ty)> for SmeExtractSlice {
-    fn check(itn: &Interners, (tile, result): (Ty, Ty)) -> Result<(), String> {
-        if slice_of(itn, tile, None) == Some(result) {
+    fn check(ctx: &Context, (tile, result): (Ty, Ty)) -> Result<(), String> {
+        if slice_of(ctx, tile, None) == Some(result) {
             return Ok(());
         }
         fail("type of 'result' matches type of 'tile' slice")

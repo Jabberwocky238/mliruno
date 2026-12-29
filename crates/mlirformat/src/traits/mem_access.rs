@@ -20,7 +20,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Interners, OpId, Operation, Part, Slot, SlotArity, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Attr, Context, OpId, Operation, Part, Slot, SlotArity, StaticSingleAssignment, Ty, ValueId};
 use smallvec::SmallVec;
 
 use crate::{Body, PropValue};
@@ -63,8 +63,8 @@ pub enum AccessSize {
 
 impl AccessSize {
     /// 整数属性给出的字节数
-    pub fn of_attr(itn: &Interners, a: Attr) -> Self {
-        Self::Fixed(itn.attr_data(a).as_i64().and_then(|v| v.try_into().ok()))
+    pub fn of_attr(ctx: &Context, a: Attr) -> Self {
+        Self::Fixed(ctx.attr_data(a).as_i64().and_then(|v| v.try_into().ok()))
     }
 }
 
@@ -123,8 +123,8 @@ impl Access {
     }
 
     /// 值的类型是内建的缓冲区（memref、unranked memref、`!llvm.ptr`；方言另登记的见 `Dialects::is_buffer`）：单参数的 `Reads(x)` / `Writes(x)` / `Frees(x)` 只对它们算
-    pub fn is_buffer(itn: &Interners, t: Ty) -> bool {
-        Shaped::memref(t, itn).is_some() || Body::name_ty(itn, t) == Some("llvm.ptr")
+    pub fn is_buffer(ctx: &Context, t: Ty) -> bool {
+        Shaped::memref(t, ctx).is_some() || Body::name_ty(ctx, t) == Some("llvm.ptr")
     }
 
     /// 读缺省内存（可以和别的同样的读合并）
@@ -295,7 +295,7 @@ impl MemItem {
     /// op 的分组或属性读不出（不合槽位表）为 `None`
     pub fn accesses(items: &[MemItem], slots: &[Slot], ssa: &StaticSingleAssignment<'_>, op: OpId, buffer: &dyn Fn(Ty) -> bool) -> Option<Vec<Access>> {
         let f = Fields::new(slots, ssa, op)?;
-        let (itn, slot, raw) = (f.itn, |k| f.slot(k), |k| f.raw(k));
+        let (ctx, slot, raw) = (f.ctx, |k| f.slot(k), |k| f.raw(k));
         let (cond, operands, result) = (|k| f.cond(k), |k| f.operands(k), |k| f.result(k));
         if f.groups.is_none() && f.data.operands().len() != slots.iter().filter(|s| is_op(s)).count() {
             return None;
@@ -310,8 +310,8 @@ impl MemItem {
         };
         let (scopes, noalias) = match first(MemItem::AliasScopes(&[])) {
             Some(&[a, b]) => (
-                <Option<Attr> as PropValue>::from_attr(itn, raw(a), slot(a)).ok()?,
-                <Option<Attr> as PropValue>::from_attr(itn, raw(b), slot(b)).ok()?,
+                <Option<Attr> as PropValue>::from_attr(ctx, raw(a), slot(a)).ok()?,
+                <Option<Attr> as PropValue>::from_attr(ctx, raw(b), slot(b)).ok()?,
             ),
             _ => (None, None),
         };
@@ -331,7 +331,7 @@ impl MemItem {
                 }
                 let &[addr, what] = a else { return None };
                 let size = match (bytes, slot(what).part) {
-                    (true, None) => AccessSize::of_attr(itn, <Attr as PropValue>::from_attr(itn, raw(what), slot(what)).ok()?),
+                    (true, None) => AccessSize::of_attr(ctx, <Attr as PropValue>::from_attr(ctx, raw(what), slot(what)).ok()?),
                     (true, _) => AccessSize::Bytes(*operands(what).first()?),
                     (false, Some(Part::Results)) => AccessSize::Type(ssa.value(result(what)).ty()),
                     (false, _) => AccessSize::Type(ssa.value(*operands(what).first()?).ty()),
@@ -377,7 +377,7 @@ fn is_op(s: &Slot) -> bool {
 /// 按槽位表读一个 op 的字段（槽都按序号指定）
 struct Fields<'s> {
     slots: &'s [Slot],
-    itn: &'s Interners,
+    ctx: &'s Context,
     data: &'s Operation,
     /// 各 operand 组的起止；都是单个时为 `None`，第几个就在第几位
     groups: Option<SmallVec<[(usize, usize); 8]>>,
@@ -386,10 +386,10 @@ struct Fields<'s> {
 impl<'s> Fields<'s> {
     /// 分组合不上槽位表为 `None`
     fn new(slots: &'s [Slot], ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> Option<Self> {
-        let (itn, data) = (ssa.cfg().interners(), ssa.op(op).data());
+        let (ctx, data) = (ssa.ctx(), ssa.op(op).data());
         let single = slots.iter().filter(|s| is_op(s)).all(|s| s.arity == SlotArity::One);
-        let groups = if single { None } else { Some(data.groups(itn, Part::Operands, slots, "operandSegmentSizes")?) };
-        Some(Self { slots, itn, data, groups })
+        let groups = if single { None } else { Some(data.groups(ctx, Part::Operands, slots, "operandSegmentSizes")?) };
+        Some(Self { slots, ctx, data, groups })
     }
 
     fn slot(&self, k: u8) -> &'s Slot {
@@ -397,17 +397,17 @@ impl<'s> Fields<'s> {
     }
 
     fn raw(&self, k: u8) -> Option<Attr> {
-        self.data.prop_or_attr(self.itn, self.slot(k).name)
+        self.data.prop_or_attr(self.ctx, self.slot(k).name)
     }
 
     /// 条件字段"成立"：按字段类型读出的值（`bool` 为真、`Option` 为 `Some`、`Attr` 为 `i1` 真）
     fn cond(&self, k: u8) -> Option<bool> {
         let (s, raw) = (self.slot(k), self.raw(k));
         Some(match (s.rust, s.arity) {
-            ("bool", _) => <bool as PropValue>::from_attr(self.itn, raw, s).ok()?,
-            ("Attr", SlotArity::Optional) => <Option<Attr> as PropValue>::from_attr(self.itn, raw, s).ok()?.is_some(),
+            ("bool", _) => <bool as PropValue>::from_attr(self.ctx, raw, s).ok()?,
+            ("Attr", SlotArity::Optional) => <Option<Attr> as PropValue>::from_attr(self.ctx, raw, s).ok()?.is_some(),
             (_, SlotArity::Optional) => raw.is_some(),
-            _ => is_set(self.itn, <Attr as PropValue>::from_attr(self.itn, raw, s).ok()?),
+            _ => is_set(self.ctx, <Attr as PropValue>::from_attr(self.ctx, raw, s).ok()?),
         })
     }
 
@@ -473,6 +473,6 @@ const fn str_eq(a: &str, b: &str) -> bool {
 }
 
 /// `Ordered(..)` 等条件里 `Attr` 字段的"成立"：`i1` 属性为 `true`，整数非零，别的属性有就算
-fn is_set(itn: &Interners, a: Attr) -> bool {
-    itn.attr_data(a).as_bool() != Some(false)
+fn is_set(ctx: &Context, a: Attr) -> bool {
+    ctx.attr_data(a).as_bool() != Some(false)
 }

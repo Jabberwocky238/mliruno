@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, StaticSingleAssignment, ValueId};
+use mlircontext::{Context, Operation, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
@@ -50,9 +50,9 @@ impl Form {
         self.opc == 1
     }
 
-    pub(super) fn state(&self, f: &Fields, itn: &Interners) -> Operation {
-        let s = Operation::new(itn.sym(self.op)).with_operand(f.rn);
-        if self.links() { s.with_result(LR.ty(itn)) } else { s }
+    pub(super) fn state(&self, f: &Fields, ctx: &Context) -> Operation {
+        let s = Operation::new(ctx.sym(self.op)).with_operand(f.rn);
+        if self.links() { s.with_result(LR.ty(ctx)) } else { s }
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -65,7 +65,7 @@ impl Form {
             return p.err("跳转地址必须是 x 寄存器");
         }
         p.end_line()?;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let rn = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         if self.links() {
             p.def_reg(Some(30));
@@ -88,7 +88,7 @@ impl Form {
         }
         p.advance(4);
         let rn = Gpr { wide: true, num: Some((word >> 5 & 31) as u8) };
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let rn = p.read_reg(ssa, rn.unit(R31::Zr), ty);
         if self.links() {
             p.def_reg(Some(30));

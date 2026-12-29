@@ -56,9 +56,9 @@ const WIDTHS: [VecWidth; 3] = [VecWidth::X, VecWidth::Y, VecWidth::Z];
 
 impl MaskScaleFOp {
     fn raw(&self, ssa: &StaticSingleAssignment<'_>) -> Result<(Raw, &'static str), PrintError> {
-        let (d, dn) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
+        let (d, dn) = vreg_ty(ssa.ctx(), self.dst, OP)?;
         let Some(&(_, m, w)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {
-            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 元素类型", Printer::type_text(ssa.cfg().interners(), self.dst))));
+            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 元素类型", Printer::type_text(ssa.ctx(), self.dst))));
         };
         if vreg_of(ssa, self.src, OP)?.1 != dn {
             return Err(PrintError::new(format!("{OP}: src 须与结果同一寄存器（合并）")));
@@ -79,17 +79,17 @@ impl MaskScaleFOp {
 
     /// 读到的物理编号建成 op：`src`、`a`、`b`、`k` 读寄存器，`rounding` 建立即数伪 op
     fn build(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, block: mlircontext::BlockId, d: Vreg, a: Vreg, b: Vreg, k: u8, rc: Option<u8>) -> Self {
-        let ty = d.ty(ssa.cfg().interners());
+        let ty = d.ty(ssa.ctx());
         let src = read(ssa, d.unit(), ty);
-        let ty = a.ty(ssa.cfg().interners());
+        let ty = a.ty(ssa.ctx());
         let a = read(ssa, a.unit(), ty);
-        let ty = b.ty(ssa.cfg().interners());
+        let ty = b.ty(ssa.ctx());
         let b = read(ssa, b.unit(), ty);
         let kr = Kreg { num: Some(k) };
-        let ty = kr.ty(ssa.cfg().interners());
+        let ty = kr.ty(ssa.ctx());
         let k = read(ssa, kr.unit(), ty);
         let rounding = make_i32(ssa, block, rc.map_or(CUR_DIRECTION, |r| 8 + i64::from(r)));
-        Self { src, a, b, k, rounding, dst: d.ty(ssa.cfg().interners()), ..Self::default() }
+        Self { src, a, b, k, rounding, dst: d.ty(ssa.ctx()), ..Self::default() }
     }
 }
 
@@ -131,7 +131,7 @@ impl<'a> AsmParse<'a> for MaskScaleFOp {
 impl AsmPrint for MaskScaleFOp {
     fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (r, m) = self.raw(ssa)?;
-        let (d, dn) = vreg_ty(ssa.cfg().interners(), self.dst, OP)?;
+        let (d, dn) = vreg_ty(ssa.ctx(), self.dst, OP)?;
         let Rm::Reg(bn) = r.rm else { unreachable!() };
         let name = |n: u8| Vreg::new(d.width, n).asm_name().unwrap_or_default();
         let rc = if r.b { format!(", {{{}}}", ROUNDING[usize::from(r.l & 3)]) } else { String::new() };

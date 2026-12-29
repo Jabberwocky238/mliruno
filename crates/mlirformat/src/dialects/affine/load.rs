@@ -24,14 +24,14 @@ impl<'a> IRParse<'a> for LoadOp {
         p.expect(":")?;
         let memref_ty = p.ty()?;
         p.typed(ssa, memref, memref_ty);
-        let result = Shaped::elem_of(memref_ty, ssa.cfg().interners());
+        let result = Shaped::elem_of(memref_ty, ssa.ctx());
         Ok(LoadOp { memref, indices, map, result, attrs })
     }
 }
 
 impl IRPrint for LoadOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        format!(" {}{}{} : {}", p.value(self.memref), show_access(p, itn, self.map, &self.indices), p.attr_dict(itn, &self.attrs, &[]), Printer::type_text(itn, ssa.value(self.memref).ty()))
+        let ctx = ssa.ctx();
+        format!(" {}{}{} : {}", p.value(self.memref), show_access(p, ctx, self.map, &self.indices), p.attr_dict(ctx, &self.attrs, &[]), Printer::type_text(ctx, ssa.value(self.memref).ty()))
     }
 }

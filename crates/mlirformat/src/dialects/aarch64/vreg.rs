@@ -13,7 +13,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Interners, Ty};
+use mlircontext::{Context, Ty};
 
 use super::reg::{FP_UNIT, FpSize, Fpr, reg_parts, reg_ty};
 use crate::{McBits, Reg};
@@ -90,7 +90,7 @@ pub(super) fn parse_arrangement(s: &str) -> Option<(bool, VSize)> {
 }
 
 /// 类型 `!aarch64.v<排列>`（可带编号）
-fn vtype(itn: &Interners, q: bool, size: VSize, num: Option<u8>) -> Ty {
+fn vtype(ctx: &Context, q: bool, size: VSize, num: Option<u8>) -> Ty {
     let name = match (q, size) {
         (false, VSize::B) => "aarch64.v8b",
         (true, VSize::B) => "aarch64.v16b",
@@ -101,13 +101,13 @@ fn vtype(itn: &Interners, q: bool, size: VSize, num: Option<u8>) -> Ty {
         (false, VSize::D) => "aarch64.v1d",
         (true, VSize::D) => "aarch64.v2d",
     };
-    reg_ty(itn, name, num)
+    reg_ty(ctx, name, num)
 }
 
 /// 类型里的（排列, 编号）：`!aarch64.v<排列>` 带排列；别的浮点 / SIMD 寄存器类型（`q`、`d` …）排列为 `None`，由 op 定
-fn of_type(itn: &Interners, t: Ty) -> Result<(Option<(bool, VSize)>, Option<u8>), ()> {
-    let f = Fpr::from_type(itn, t)?;
-    let arr = reg_parts(itn, t)?.0.strip_prefix("aarch64.v").and_then(parse_arrangement);
+fn of_type(ctx: &Context, t: Ty) -> Result<(Option<(bool, VSize)>, Option<u8>), ()> {
+    let f = Fpr::from_type(ctx, t)?;
+    let arr = reg_parts(ctx, t)?.0.strip_prefix("aarch64.v").and_then(parse_arrangement);
     Ok((arr, f.num))
 }
 
@@ -144,14 +144,14 @@ impl VReg {
 }
 
 impl Reg for VReg {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        let (arr, num) = of_type(itn, t)?;
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        let (arr, num) = of_type(ctx, t)?;
         let (q, size) = arr.unwrap_or((true, VSize::B));
         Ok(Self { q, size, num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        vtype(itn, self.q, self.size, self.num)
+    fn ty(self, ctx: &Context) -> Ty {
+        vtype(ctx, self.q, self.size, self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -201,14 +201,14 @@ impl VRegF {
 }
 
 impl Reg for VRegF {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        let (arr, num) = of_type(itn, t)?;
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        let (arr, num) = of_type(ctx, t)?;
         let (q, size) = arr.filter(|(_, z)| matches!(z, VSize::S | VSize::D)).unwrap_or((true, VSize::S));
         Ok(Self { q, sz: size == VSize::D, num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        vtype(itn, self.q, self.size(), self.num)
+    fn ty(self, ctx: &Context) -> Ty {
+        vtype(ctx, self.q, self.size(), self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -253,13 +253,13 @@ impl VBytes {
 }
 
 impl Reg for VBytes {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        let (arr, num) = of_type(itn, t)?;
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        let (arr, num) = of_type(ctx, t)?;
         Ok(Self { q: arr.is_none_or(|(q, _)| q), num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        vtype(itn, self.q, VSize::B, self.num)
+    fn ty(self, ctx: &Context) -> Ty {
+        vtype(ctx, self.q, VSize::B, self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -295,12 +295,12 @@ pub struct VTable {
 }
 
 impl Reg for VTable {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        of_type(itn, t).map(|(_, num)| Self { num })
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        of_type(ctx, t).map(|(_, num)| Self { num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        vtype(itn, true, VSize::B, self.num)
+    fn ty(self, ctx: &Context) -> Ty {
+        vtype(ctx, true, VSize::B, self.num)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -340,12 +340,12 @@ impl<const Q: bool> VOne<Q> {
 }
 
 impl<const Q: bool> Reg for VOne<Q> {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Fpr::from_type(itn, t).map(|f| Self { num: f.num })
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Fpr::from_type(ctx, t).map(|f| Self { num: f.num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.ty(itn)
+    fn ty(self, ctx: &Context) -> Ty {
+        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.ty(ctx)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -405,12 +405,12 @@ impl<const Q: bool, const S: u8> VArr<Q, S> {
 }
 
 impl<const Q: bool, const S: u8> Reg for VArr<Q, S> {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Fpr::from_type(itn, t).map(|f| Self { num: f.num })
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Fpr::from_type(ctx, t).map(|f| Self { num: f.num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.ty(itn)
+    fn ty(self, ctx: &Context) -> Ty {
+        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.ty(ctx)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -461,12 +461,12 @@ impl<const S: u8> VLane<S> {
 }
 
 impl<const S: u8> Reg for VLane<S> {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Fpr::from_type(itn, t).map(|f| Self { num: f.num })
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Fpr::from_type(ctx, t).map(|f| Self { num: f.num })
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Fpr { size: FpSize::Q, num: self.num }.ty(itn)
+    fn ty(self, ctx: &Context) -> Ty {
+        Fpr { size: FpSize::Q, num: self.num }.ty(ctx)
     }
 
     fn asm_name(&self) -> Option<String> {

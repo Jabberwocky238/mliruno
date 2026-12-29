@@ -198,7 +198,7 @@ impl Form {
         };
         p.end_line()?;
         if let Some((rs, off)) = base {
-            let ty = rs.ty(ssa.cfg().interners());
+            let ty = rs.ty(ssa.ctx());
             f.rs1 = p.read_reg(ssa, rs.unit(), ty);
             (f.offset, f.pair) = off;
         }
@@ -295,7 +295,7 @@ impl Form {
             f.target = PcRel::Offset(dec_j(w));
         } else {
             let rs = rs1_of(w);
-            let ty = rs.ty(ssa.cfg().interners());
+            let ty = rs.ty(ssa.ctx());
             f.rs1 = p.read_reg(ssa, rs.unit(), ty);
             f.offset = Lo12::Imm(imm_i(w));
         }

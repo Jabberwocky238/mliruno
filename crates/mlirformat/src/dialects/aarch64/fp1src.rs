@@ -119,7 +119,7 @@ impl Form {
         }
         let mut f = Fields { rd, from: rn.size, round, ..Fields::default() };
         self.check(&f).or_else(|e| p.err(e))?;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         f.rn = p.read_reg(ssa, rn.unit(), ty);
         p.def_reg(Some(rd.unit()));
         Ok(f)
@@ -152,7 +152,7 @@ impl Form {
         }
         p.advance(4);
         let rn = Fpr::new(from, (word >> 5 & 0x1F) as u8);
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         f.rn = p.read_reg(ssa, rn.unit(), ty);
         p.def_reg(Some(rd.unit()));
         Ok(f)

@@ -3,7 +3,7 @@
 use alloc::{format, string::String};
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, Interners, ShapedKind, Ty};
+use mlircontext::{Dim, Context, ShapedKind, Ty};
 
 use super::type_constraint::{AnyType, TypeConstraint};
 use super::shaped::container;
@@ -26,8 +26,8 @@ fn elements(s: &Shaped<'_>) -> Option<i64> {
 pub struct VectorOfNonZeroRankOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for VectorOfNonZeroRankOf<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Vector, |s| s.rank().is_some_and(|r| r > 0))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Vector, |s| s.rank().is_some_and(|r| r > 0))
     }
 
     fn summary() -> String {
@@ -39,8 +39,8 @@ impl<T: TypeConstraint> TypeConstraint for VectorOfNonZeroRankOf<T> {
 pub struct VectorOfAnyRankOf<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for VectorOfAnyRankOf<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Vector, |_| true)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Vector, |_| true)
     }
 
     fn summary() -> String {
@@ -52,8 +52,8 @@ impl<T: TypeConstraint> TypeConstraint for VectorOfAnyRankOf<T> {
 pub struct FixedVectorOfAnyRank<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for FixedVectorOfAnyRank<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Vector, fixed)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Vector, fixed)
     }
 
     fn summary() -> String {
@@ -75,8 +75,8 @@ fn lengths(ns: &[i64]) -> String {
 pub struct VectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
 
 impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for VectorOfLengthAndType<N, T, N2, N3, N4> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Vector, |s| s.rank().is_some_and(|r| r > 0) && length_in(s, &[N, N2, N3, N4]))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Vector, |s| s.rank().is_some_and(|r| r > 0) && length_in(s, &[N, N2, N3, N4]))
     }
 
     fn summary() -> String {
@@ -88,8 +88,8 @@ impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i6
 pub struct FixedVectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
 
 impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for FixedVectorOfLengthAndType<N, T, N2, N3, N4> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Vector, |s| fixed(s) && length_in(s, &[N, N2, N3, N4]))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Vector, |s| fixed(s) && length_in(s, &[N, N2, N3, N4]))
     }
 
     fn summary() -> String {
@@ -106,8 +106,8 @@ fn scalable_any(s: &Shaped<'_>) -> bool {
 pub struct ScalableVectorOfAnyRank<T>(PhantomData<T>);
 
 impl<T: TypeConstraint> TypeConstraint for ScalableVectorOfAnyRank<T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Vector, scalable_any)
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Vector, scalable_any)
     }
 
     fn summary() -> String {
@@ -119,8 +119,8 @@ impl<T: TypeConstraint> TypeConstraint for ScalableVectorOfAnyRank<T> {
 pub struct ScalableVectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
 
 impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for ScalableVectorOfLengthAndType<N, T, N2, N3, N4> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Vector, |s| scalable_any(s) && length_in(s, &[N, N2, N3, N4]))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Vector, |s| scalable_any(s) && length_in(s, &[N, N2, N3, N4]))
     }
 
     fn summary() -> String {
@@ -132,8 +132,8 @@ impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i6
 pub struct VectorOfRankAndType<const R: usize, T>(PhantomData<T>);
 
 impl<const R: usize, T: TypeConstraint> TypeConstraint for VectorOfRankAndType<R, T> {
-    fn holds(itn: &Interners, ty: Ty) -> bool {
-        container::<T>(itn, ty, ShapedKind::Vector, |s| R > 0 && s.rank() == Some(R))
+    fn holds(ctx: &Context, ty: Ty) -> bool {
+        container::<T>(ctx, ty, ShapedKind::Vector, |s| R > 0 && s.rank() == Some(R))
     }
 
     fn summary() -> String {

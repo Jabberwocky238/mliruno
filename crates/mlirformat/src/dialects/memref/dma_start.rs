@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Interners;
+use mlircontext::Context;
 
 /// `memref.dma_start %src[%i, ..], %dst[%j, ..], %num, %tag[%k, ..][, %stride, %per_stride] {attrs} : src, dst, tag`
 ///
@@ -13,8 +13,8 @@ pub struct DmaStartOp {
     pub operands: Vec<ValueId>,
 }
 
-fn rank(itn: &Interners, t: Ty) -> usize {
-    crate::Shaped::of(t, itn).and_then(|s| s.rank()).unwrap_or(0)
+fn rank(ctx: &Context, t: Ty) -> usize {
+    crate::Shaped::of(t, ctx).and_then(|s| s.rank()).unwrap_or(0)
 }
 
 impl<'a> IRParse<'a> for DmaStartOp {
@@ -68,13 +68,13 @@ impl<'a> IRParse<'a> for DmaStartOp {
 impl IRPrint for DmaStartOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let vs = &self.operands;
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let ty = |i: usize| vs.get(i).map(|v| ssa.value(*v).ty()).unwrap_or_default();
-        let src_rank = rank(itn, ty(0));
+        let src_rank = rank(ctx, ty(0));
         let dst = 1 + src_rank;
-        let dst_rank = rank(itn, ty(dst));
+        let dst_rank = rank(ctx, ty(dst));
         let tag = dst + 1 + dst_rank + 1;
-        let tag_rank = rank(itn, ty(tag));
+        let tag_rank = rank(ctx, ty(tag));
         let end = (tag + 1 + tag_rank).min(vs.len());
         let at = |a: usize, b: usize| p.values(vs.get(a..b).unwrap_or(&[]));
         // 操作数个数不对（未经校验的非法 op）时缺的位置留空，不越界
@@ -92,8 +92,8 @@ impl IRPrint for DmaStartOp {
         if vs.len() > end {
             out.push_str(&format!(", {}", at(end, vs.len())));
         }
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
-        out.push_str(&format!(" : {}", Printer::types_text(itn, [ty(0), ty(dst), ty(tag)])));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
+        out.push_str(&format!(" : {}", Printer::types_text(ctx, [ty(0), ty(dst), ty(tag)])));
         out
     }
 }

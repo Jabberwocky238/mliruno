@@ -185,9 +185,9 @@ impl Form {
         p.end_line()?;
         f.option = option;
         f.shift = shift;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         f.rn = p.read_reg(ssa, rn.unit(R31::Sp), ty);
-        let ty = rm.ty(ssa.cfg().interners());
+        let ty = rm.ty(ssa.ctx());
         f.rm = p.read_reg(ssa, rm.unit(R31::Zr), ty);
         Ok(f)
     }
@@ -215,7 +215,7 @@ impl Form {
         f.offset = off;
         self.check(&f).or_else(|e| p.err(e))?;
         p.end_line()?;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         f.rn = p.read_reg(ssa, rn.unit(R31::Sp), ty);
         Ok(f)
     }
@@ -262,11 +262,11 @@ impl Form {
         }
         p.advance(4);
         let rn = Gpr { wide: true, num: Some((word >> 5 & 31) as u8) };
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         f.rn = p.read_reg(ssa, rn.unit(R31::Sp), ty);
         if self.mode == Mode::Reg {
             let rm = Gpr { wide: f.option & 1 == 1, num: Some((word >> 16 & 31) as u8) };
-            let ty = rm.ty(ssa.cfg().interners());
+            let ty = rm.ty(ssa.ctx());
             f.rm = p.read_reg(ssa, rm.unit(R31::Zr), ty);
         }
         Ok(f)

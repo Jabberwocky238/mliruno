@@ -34,9 +34,9 @@ impl<'a> IRParse<'a> for VectorStoreOp {
 
 impl IRPrint for VectorStoreOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let access = show_access(p, itn, self.map, &self.indices);
-        let (m, v) = (Printer::type_text(itn, ssa.value(self.memref).ty()), Printer::type_text(itn, ssa.value(self.value).ty()));
-        format!(" {}, {}{access}{} : {m}, {v}", p.value(self.value), p.value(self.memref), p.attr_dict(itn, &self.attrs, &[]))
+        let ctx = ssa.ctx();
+        let access = show_access(p, ctx, self.map, &self.indices);
+        let (m, v) = (Printer::type_text(ctx, ssa.value(self.memref).ty()), Printer::type_text(ctx, ssa.value(self.value).ty()));
+        format!(" {}, {}{access}{} : {m}, {v}", p.value(self.value), p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]))
     }
 }

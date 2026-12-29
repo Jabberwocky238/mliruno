@@ -78,7 +78,7 @@ pub use vector::{
     ScalableVectorOfLengthAndType, VectorOfRankAndType, AnyVectorOfNonZeroRank, AnyVectorOfAnyRank,
 };
 
-use mlircontext::Interners;
+use mlircontext::Context;
 
 use crate::VerifyMsg;
 
@@ -88,5 +88,5 @@ use crate::VerifyMsg;
 /// 实现者是零大小的标记结构体：通用的放这里，只一个方言用的放该方言；`A` 是参数的元组，由编译器核对。
 /// 报错的文字不带 op 名：返回 `Result<(), String>`（同 `emitOpError`）或 `Result<(), VerifyMsg>`（要 `emitError` 时），宏统一转成 [`VerifyMsg`]
 pub trait Constraint<A> {
-    fn check(itn: &Interners, args: A) -> Result<(), impl Into<VerifyMsg>>;
+    fn check(ctx: &Context, args: A) -> Result<(), impl Into<VerifyMsg>>;
 }

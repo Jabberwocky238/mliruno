@@ -21,7 +21,7 @@ impl<'a> IRParse<'a> for AwaitOp {
         let operand = p.value(ssa)?;
         p.expect(":")?;
         let ty = p.ty()?;
-        let result = AsyncTy::unwrapped(ssa.cfg().interners(), ty);
+        let result = AsyncTy::unwrapped(ssa.ctx(), ty);
         p.typed(ssa, operand, ty);
         p.ws();
         let attrs = p.opt_dict()?;
@@ -31,6 +31,6 @@ impl<'a> IRParse<'a> for AwaitOp {
 
 impl IRPrint for AwaitOp {
     fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        alloc::format!(" {} : {}{}", p.value(self.operand), Printer::type_text(ssa.cfg().interners(), ssa.value(self.operand).ty()), p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]))
+        alloc::format!(" {} : {}{}", p.value(self.operand), Printer::type_text(ssa.ctx(), ssa.value(self.operand).ty()), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }

@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, AttrTrait, Dim, FloatKind, Interners, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrData, AttrTrait, Dim, FloatKind, Context, ShapedKind, Ty, TypeData};
 use crate::{AffineMap, ApFloat, Const, Scalar};
 
 /// 正文的读写，都是关联函数
@@ -17,105 +17,105 @@ pub struct Body;
 
 impl Body {
     /// 参数里的正文；没有参数为 `""`
-    fn read<'t>(itn: &'t Interners, params: &[Attr]) -> Option<&'t str> {
+    fn read<'t>(ctx: &'t Context, params: &[Attr]) -> Option<&'t str> {
         match params {
             [] => Some(""),
-            &[p] => Self::str(itn, p),
+            &[p] => Self::str(ctx, p),
             _ => None,
         }
     }
 
     /// 正文 `body` 存成的参数
-    fn params(itn: &Interners, body: &str) -> Box<[Attr]> {
-        if body.is_empty() { Box::default() } else { Box::from([Self::str_attr(itn, body)]) }
+    fn params(ctx: &Context, body: &str) -> Box<[Attr]> {
+        if body.is_empty() { Box::default() } else { Box::from([Self::str_attr(ctx, body)]) }
     }
 
     /// 名为 `name`（带方言前缀，不带 `#`）的方言属性的正文，含 `<` `>`；没写正文为 `""`，不是它为 `None`
-    pub fn of<'t>(itn: &'t Interners, a: Attr, name: &str) -> Option<&'t str> {
-        Self::text(itn, a).filter(|_| Self::name(itn, a) == Some(name))
+    pub fn of<'t>(ctx: &'t Context, a: Attr, name: &str) -> Option<&'t str> {
+        Self::text(ctx, a).filter(|_| Self::name(ctx, a) == Some(name))
     }
 
     /// 名为 `name`（带方言前缀，不带 `!`）的方言类型的正文，同 [`Self::of`]
-    pub fn of_ty<'t>(itn: &'t Interners, t: Ty, name: &str) -> Option<&'t str> {
-        match itn.ty_data(t) {
-            TypeData::Extended { name: n, params } if itn.sym_str(*n) == name => Self::read(itn, params),
+    pub fn of_ty<'t>(ctx: &'t Context, t: Ty, name: &str) -> Option<&'t str> {
+        match ctx.ty_data(t) {
+            TypeData::Extended { name: n, params } if ctx.sym_str(*n) == name => Self::read(ctx, params),
             _ => None,
         }
     }
 
     /// 方言属性的名字，带方言前缀
-    pub fn name(itn: &Interners, a: Attr) -> Option<&str> {
-        match itn.attr_data(a) {
-            AttrData::Extended { name, .. } => Some(itn.sym_str(*name)),
+    pub fn name(ctx: &Context, a: Attr) -> Option<&str> {
+        match ctx.attr_data(a) {
+            AttrData::Extended { name, .. } => Some(ctx.sym_str(*name)),
             _ => None,
         }
     }
 
     /// 方言属性的正文，不管名字
-    pub fn text(itn: &Interners, a: Attr) -> Option<&str> {
-        match itn.attr_data(a) {
-            AttrData::Extended { params, .. } => Self::read(itn, params),
+    pub fn text(ctx: &Context, a: Attr) -> Option<&str> {
+        match ctx.attr_data(a) {
+            AttrData::Extended { params, .. } => Self::read(ctx, params),
             _ => None,
         }
     }
 
     /// 方言类型的正文，不管名字
-    pub fn text_ty(itn: &Interners, t: Ty) -> Option<&str> {
-        match itn.ty_data(t) {
-            TypeData::Extended { params, .. } => Self::read(itn, params),
+    pub fn text_ty(ctx: &Context, t: Ty) -> Option<&str> {
+        match ctx.ty_data(t) {
+            TypeData::Extended { params, .. } => Self::read(ctx, params),
             _ => None,
         }
     }
 
     /// 名为 `name` 的内建属性的正文，含 `<` `>`
-    pub fn builtin<'t>(itn: &'t Interners, a: Attr, name: &str) -> Option<&'t str> {
-        Self::builtin_in(itn, itn.attr_data(a), name)
+    pub fn builtin<'t>(ctx: &'t Context, a: Attr, name: &str) -> Option<&'t str> {
+        Self::builtin_in(ctx, ctx.attr_data(a), name)
     }
 
     /// 同 [`Self::builtin`]，从属性的内容读
-    pub(crate) fn builtin_in<'t>(itn: &'t Interners, a: &AttrData, name: &str) -> Option<&'t str> {
+    pub(crate) fn builtin_in<'t>(ctx: &'t Context, a: &AttrData, name: &str) -> Option<&'t str> {
         match a {
-            AttrData::Builtin { name: n, body, .. } if itn.sym_str(*n) == name => Some(itn.sym_str(*body)),
+            AttrData::Builtin { name: n, body, .. } if ctx.sym_str(*n) == name => Some(ctx.sym_str(*body)),
             _ => None,
         }
     }
 
     /// 建方言属性；`body` 含 `<` `>`，为 `""` 时没有正文
-    pub fn attr(itn: &Interners, name: &str, body: &str) -> Attr {
-        itn.attr(AttrData::Extended { name: itn.sym(name), params: Self::params(itn, body), ty: None })
+    pub fn attr(ctx: &Context, name: &str, body: &str) -> Attr {
+        ctx.attr(AttrData::Extended { name: ctx.sym(name), params: Self::params(ctx, body), ty: None })
     }
 
     /// 建方言类型，同 [`Self::attr`]
-    pub fn ty(itn: &Interners, name: &str, body: &str) -> Ty {
-        itn.ty(TypeData::Extended { name: itn.sym(name), params: Self::params(itn, body) })
+    pub fn ty(ctx: &Context, name: &str, body: &str) -> Ty {
+        ctx.ty(TypeData::Extended { name: ctx.sym(name), params: Self::params(ctx, body) })
     }
 
     /// 建内建属性；`body` 含 `<` `>`
-    pub fn builtin_attr(itn: &Interners, name: &str, body: &str, ty: Option<Ty>) -> Attr {
-        itn.attr(AttrData::Builtin { name: itn.sym(name), body: itn.sym(body), ty })
+    pub fn builtin_attr(ctx: &Context, name: &str, body: &str, ty: Option<Ty>) -> Attr {
+        ctx.attr(AttrData::Builtin { name: ctx.sym(name), body: ctx.sym(body), ty })
     }
 
     /// 字符串属性的内容
-    pub fn str(itn: &Interners, a: Attr) -> Option<&str> {
-        match itn.attr_data(a) {
-            AttrData::Str { text, .. } => Some(itn.sym_str(*text)),
+    pub fn str(ctx: &Context, a: Attr) -> Option<&str> {
+        match ctx.attr_data(a) {
+            AttrData::Str { text, .. } => Some(ctx.sym_str(*text)),
             _ => None,
         }
     }
 
     /// 内容为 `s` 的字符串属性
-    pub fn str_attr(itn: &Interners, s: &str) -> Attr {
-        itn.attr(AttrData::Str { text: itn.sym(s), ty: None })
+    pub fn str_attr(ctx: &Context, s: &str) -> Attr {
+        ctx.attr(AttrData::Str { text: ctx.sym(s), ty: None })
     }
 
     /// 类型为 `ty` 的整数属性（`i1` 也存成整数，不是 `true` / `false`）
-    pub fn int_attr(itn: &Interners, v: i64, ty: Ty) -> Attr {
-        itn.attr(AttrData::Int { value: v, ty: Some(ty) })
+    pub fn int_attr(ctx: &Context, v: i64, ty: Ty) -> Attr {
+        ctx.attr(AttrData::Int { value: v, ty: Some(ty) })
     }
 
     /// 数组属性的各元素
-    pub fn array(itn: &Interners, a: Attr) -> Option<&[Attr]> {
-        match itn.attr_data(a) {
+    pub fn array(ctx: &Context, a: Attr) -> Option<&[Attr]> {
+        match ctx.attr_data(a) {
             AttrData::Array(xs) => Some(xs),
             _ => None,
         }
@@ -123,12 +123,12 @@ impl Body {
 
     /// 换成类型 `ty`（`None` 为去掉类型）。整数、浮点按新类型换算（`1.5` 换成 `f32`、整数换成 `i1` 得 `true` / `false`），
     /// 按新类型读不出时只换类型；不带类型的属性原样
-    pub fn retyped(itn: &Interners, a: Attr, ty: Option<Ty>) -> Attr {
-        let mut data = itn.attr_data(a).clone();
+    pub fn retyped(ctx: &Context, a: Attr, ty: Option<Ty>) -> Attr {
+        let mut data = ctx.attr_data(a).clone();
         if let Some(t) = ty
-            && let Some(v) = Scalar::of_data(itn, &data, t)
+            && let Some(v) = Scalar::of_data(ctx, &data, t)
         {
-            return v.into_attr(itn, t);
+            return v.into_attr(ctx, t);
         }
         match &mut data {
             AttrData::Int { ty: own, .. }
@@ -139,17 +139,17 @@ impl Body {
             | AttrData::Extended { ty: own, .. } => *own = ty,
             _ => return a,
         }
-        itn.attr(data)
+        ctx.attr(data)
     }
 
     /// 布局属性：`strided<..>`、`affine_map<..>`
-    pub fn is_layout(itn: &Interners, a: Attr) -> bool {
-        matches!(itn.attr_data(a), AttrData::Builtin { name, .. } if matches!(itn.sym_str(*name), "strided" | "affine_map"))
+    pub fn is_layout(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Builtin { name, .. } if matches!(ctx.sym_str(*name), "strided" | "affine_map"))
     }
 
     /// 恒等的 `affine_map<..>`
-    pub fn is_identity_map(itn: &Interners, a: Attr) -> bool {
-        AffineMap::of(a, itn).is_some_and(|m| m.is_identity())
+    pub fn is_identity_map(ctx: &Context, a: Attr) -> bool {
+        AffineMap::of(a, ctx).is_some_and(|m| m.is_identity())
     }
 }
 
@@ -158,16 +158,16 @@ impl Body {
 /// `struct(params)` 写法的方言属性的查询，实现在 [`Attr`] 上
 pub trait StructParams {
     /// 各项（键，值的写法）；不是方言属性为 `None`
-    fn struct_params(self, itn: &Interners) -> Option<Vec<(&str, &str)>>;
+    fn struct_params(self, ctx: &Context) -> Option<Vec<(&str, &str)>>;
 
     /// 某一项的值的写法（如 `#llvm.memory_effects<.., argMem = read>` 的 `argMem` 为 `read`）
-    fn struct_param<'i>(self, itn: &'i Interners, key: &str) -> Option<&'i str>;
+    fn struct_param<'i>(self, ctx: &'i Context, key: &str) -> Option<&'i str>;
 
     /// 有一项满足 `pred`（键，值的写法）；值是嵌套属性（`#名字<..>` 或省略名字的 `<..>`）时也往里找
-    fn struct_any_param(self, itn: &Interners, pred: &dyn Fn(&str, &str) -> bool) -> bool;
+    fn struct_any_param(self, ctx: &Context, pred: &dyn Fn(&str, &str) -> bool) -> bool;
 
     /// 值是嵌套属性的项 `key` 里的项 `inner`（如 `#llvm.blockaddress<.., tag = <id = 1>>` 的 tag 里的 id 为 `1`）
-    fn struct_nested_param<'i>(self, itn: &'i Interners, key: &str, inner: &str) -> Option<&'i str>;
+    fn struct_nested_param<'i>(self, ctx: &'i Context, key: &str, inner: &str) -> Option<&'i str>;
 }
 
 impl Body {
@@ -197,26 +197,26 @@ impl Body {
     }
 
     /// 方言属性的正文，不含尖括号
-    fn inner(itn: &Interners, a: Attr) -> Option<&str> {
-        Body::text(itn, a)?.strip_prefix('<')?.strip_suffix('>')
+    fn inner(ctx: &Context, a: Attr) -> Option<&str> {
+        Body::text(ctx, a)?.strip_prefix('<')?.strip_suffix('>')
     }
 }
 
 impl StructParams for Attr {
-    fn struct_params(self, itn: &Interners) -> Option<Vec<(&str, &str)>> {
-        Body::inner(itn, self).map(Body::items)
+    fn struct_params(self, ctx: &Context) -> Option<Vec<(&str, &str)>> {
+        Body::inner(ctx, self).map(Body::items)
     }
 
-    fn struct_param<'i>(self, itn: &'i Interners, key: &str) -> Option<&'i str> {
-        self.struct_params(itn)?.into_iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    fn struct_param<'i>(self, ctx: &'i Context, key: &str) -> Option<&'i str> {
+        self.struct_params(ctx)?.into_iter().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
 
-    fn struct_any_param(self, itn: &Interners, pred: &dyn Fn(&str, &str) -> bool) -> bool {
-        Body::inner(itn, self).is_some_and(|b| Body::any_in(b, pred))
+    fn struct_any_param(self, ctx: &Context, pred: &dyn Fn(&str, &str) -> bool) -> bool {
+        Body::inner(ctx, self).is_some_and(|b| Body::any_in(b, pred))
     }
 
-    fn struct_nested_param<'i>(self, itn: &'i Interners, key: &str, inner: &str) -> Option<&'i str> {
-        let v = self.struct_param(itn, key)?;
+    fn struct_nested_param<'i>(self, ctx: &'i Context, key: &str, inner: &str) -> Option<&'i str> {
+        let v = self.struct_param(ctx, key)?;
         Body::items(Body::nested(v)?).into_iter().find(|(k, _)| *k == inner).map(|(_, v)| v)
     }
 }
@@ -224,12 +224,12 @@ impl StructParams for Attr {
 /// fastmath 属性的查询，实现在 [`Attr`] 上
 pub trait FastMathFlags {
     /// 含标志 `flag`（`nnan`、`contract` 等；写成 `fast` 时都含）；不是 fastmath 属性为假
-    fn fastmath_flag(self, itn: &Interners, flag: &str) -> bool;
+    fn fastmath_flag(self, ctx: &Context, flag: &str) -> bool;
 }
 
 impl FastMathFlags for Attr {
-    fn fastmath_flag(self, itn: &Interners, flag: &str) -> bool {
-        let Some(body) = Body::of(itn, self, "arith.fastmath").or_else(|| Body::of(itn, self, "llvm.fastmath")) else { return false };
+    fn fastmath_flag(self, ctx: &Context, flag: &str) -> bool {
+        let Some(body) = Body::of(ctx, self, "arith.fastmath").or_else(|| Body::of(ctx, self, "llvm.fastmath")) else { return false };
         let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>'));
         inner.is_some_and(|b| b.split(',').map(str::trim).any(|f| f == flag || f == "fast"))
     }
@@ -328,17 +328,17 @@ impl Body {
     }
 
     /// 名为 `name`、不带类型的方言属性的正文（没写正文为空串）
-    pub(crate) fn untyped<'i>(itn: &'i Interners, a: Attr, name: &str) -> Option<&'i str> {
-        match itn.attr_data(a) {
-            AttrData::Extended { ty: None, .. } => Body::of(itn, a, name),
+    pub(crate) fn untyped<'i>(ctx: &'i Context, a: Attr, name: &str) -> Option<&'i str> {
+        match ctx.attr_data(a) {
+            AttrData::Extended { ty: None, .. } => Body::of(ctx, a, name),
             _ => None,
         }
     }
 
     /// 方言类型 `!方言.名字<..>` 的名字（带方言前缀）；不是方言类型为 `None`
-    pub(crate) fn name_ty(itn: &Interners, t: Ty) -> Option<&str> {
-        match itn.ty_data(t) {
-            TypeData::Extended { name, .. } => Some(itn.sym_str(*name)),
+    pub(crate) fn name_ty(ctx: &Context, t: Ty) -> Option<&str> {
+        match ctx.ty_data(t) {
+            TypeData::Extended { name, .. } => Some(ctx.sym_str(*name)),
             _ => None,
         }
     }
@@ -349,7 +349,7 @@ impl Body {
 impl Body {
     /// `sparse<下标, 取值>` 的取值部分按元素类型规整（同 dense：浮点用 APFloat 写法、相同的合成 splat）；
     /// 取值不是一层列表或标量时不动
-    pub(crate) fn sparse_values(itn: &Interners, body: &str, ty: Ty) -> Option<String> {
+    pub(crate) fn sparse_values(ctx: &Context, body: &str, ty: Ty) -> Option<String> {
         let inner = body.strip_prefix('<')?.strip_suffix('>')?;
         // 下标与取值之间的顶层逗号
         let mut depth = 0i32;
@@ -372,9 +372,9 @@ impl Body {
             Some(_) => return None,
             None => 1,
         };
-        let dense_ty = itn.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(Box::from([Dim::Static(n as i64)])), elem: itn.elem(ty), extras: Box::default() });
-        let dense = Const::of(itn, Body::builtin_attr(itn, "dense", &format!("<{values}>"), Some(dense_ty)))?.into_attr(itn);
-        let v = Body::builtin(itn, dense, "dense")?.strip_prefix('<')?.strip_suffix('>')?;
+        let dense_ty = ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(Box::from([Dim::Static(n as i64)])), elem: ctx.elem(ty), extras: Box::default() });
+        let dense = Const::of(ctx, Body::builtin_attr(ctx, "dense", &format!("<{values}>"), Some(dense_ty)))?.into_attr(ctx);
+        let v = Body::builtin(ctx, dense, "dense")?.strip_prefix('<')?.strip_suffix('>')?;
         let out = format!("<{indices}, {v}>");
         (out != body).then_some(out)
     }
@@ -580,43 +580,43 @@ impl Body {
 
 #[cfg(test)]
 mod tests {
-    use mlircontext::{Attr, AttrData, Interners, Ty};
+    use mlircontext::{Attr, AttrData, Context, Ty};
 
     use super::Body;
 
     #[test]
     fn dialect_bodies() {
-        let itn = Interners::default();
-        let (a, bare) = (Body::attr(&itn, "gpu.kind", "<\"a\\n\", 1>"), Body::attr(&itn, "gpu.kind", ""));
-        assert_eq!((Body::of(&itn, a, "gpu.kind"), Body::name(&itn, a)), (Some("<\"a\\n\", 1>"), Some("gpu.kind")));
-        assert_eq!((Body::of(&itn, bare, "gpu.kind"), Body::text(&itn, bare)), (Some(""), Some("")));
-        assert_eq!((Body::of(&itn, a, "gpu.other"), Body::text(&itn, Attr::UNIT), Body::builtin(&itn, a, "gpu.kind")), (None, None, None));
-        let t = Body::ty(&itn, "llvm.ptr", "<3>");
-        assert_eq!((Body::of_ty(&itn, t, "llvm.ptr"), Body::text_ty(&itn, t)), (Some("<3>"), Some("<3>")));
-        assert_eq!((Body::of_ty(&itn, t, "llvm.array"), Body::text_ty(&itn, Ty::I32)), (None, None));
+        let ctx = Context::new();
+        let (a, bare) = (Body::attr(&ctx, "gpu.kind", "<\"a\\n\", 1>"), Body::attr(&ctx, "gpu.kind", ""));
+        assert_eq!((Body::of(&ctx, a, "gpu.kind"), Body::name(&ctx, a)), (Some("<\"a\\n\", 1>"), Some("gpu.kind")));
+        assert_eq!((Body::of(&ctx, bare, "gpu.kind"), Body::text(&ctx, bare)), (Some(""), Some("")));
+        assert_eq!((Body::of(&ctx, a, "gpu.other"), Body::text(&ctx, Attr::UNIT), Body::builtin(&ctx, a, "gpu.kind")), (None, None, None));
+        let t = Body::ty(&ctx, "llvm.ptr", "<3>");
+        assert_eq!((Body::of_ty(&ctx, t, "llvm.ptr"), Body::text_ty(&ctx, t)), (Some("<3>"), Some("<3>")));
+        assert_eq!((Body::of_ty(&ctx, t, "llvm.array"), Body::text_ty(&ctx, Ty::I32)), (None, None));
     }
 
     #[test]
     fn retyping() {
-        let itn = Interners::default();
-        let bare = itn.attr(AttrData::int(255, None));
-        assert_eq!(Body::retyped(&itn, bare, Some(Ty::I8)), Body::int_attr(&itn, -1, Ty::I8));
-        assert_eq!(Body::retyped(&itn, bare, Some(Ty::I1)), itn.attr(AttrData::Bool(true)));
-        assert_eq!(Body::retyped(&itn, Body::int_attr(&itn, 255, Ty::I32), None), bare);
+        let ctx = Context::new();
+        let bare = ctx.attr(AttrData::int(255, None));
+        assert_eq!(Body::retyped(&ctx, bare, Some(Ty::I8)), Body::int_attr(&ctx, -1, Ty::I8));
+        assert_eq!(Body::retyped(&ctx, bare, Some(Ty::I1)), ctx.attr(AttrData::Bool(true)));
+        assert_eq!(Body::retyped(&ctx, Body::int_attr(&ctx, 255, Ty::I32), None), bare);
         // 读不成的只换类型；没有类型的原样
-        assert_eq!(Body::retyped(&itn, bare, Some(Ty::NONE)), Body::int_attr(&itn, 255, Ty::NONE));
-        assert_eq!(Body::retyped(&itn, Attr::UNIT, Some(Ty::I8)), Attr::UNIT);
+        assert_eq!(Body::retyped(&ctx, bare, Some(Ty::NONE)), Body::int_attr(&ctx, 255, Ty::NONE));
+        assert_eq!(Body::retyped(&ctx, Attr::UNIT, Some(Ty::I8)), Attr::UNIT);
     }
 
     #[test]
     fn layouts() {
-        let itn = Interners::default();
-        let map = |body| Body::builtin_attr(&itn, "affine_map", body, None);
+        let ctx = Context::new();
+        let map = |body| Body::builtin_attr(&ctx, "affine_map", body, None);
         let (id, swap) = (map("<(d0, d1) -> (d0, d1)>"), map("<(d0, d1) -> (d1, d0)>"));
-        assert!(Body::is_layout(&itn, id) && Body::is_identity_map(&itn, id));
-        assert!(Body::is_layout(&itn, swap) && !Body::is_identity_map(&itn, swap));
-        let strided = Body::builtin_attr(&itn, "strided", "<[1]>", None);
-        assert!(Body::is_layout(&itn, strided) && !Body::is_identity_map(&itn, strided));
-        assert!(!Body::is_layout(&itn, Attr::UNIT));
+        assert!(Body::is_layout(&ctx, id) && Body::is_identity_map(&ctx, id));
+        assert!(Body::is_layout(&ctx, swap) && !Body::is_identity_map(&ctx, swap));
+        let strided = Body::builtin_attr(&ctx, "strided", "<[1]>", None);
+        assert!(Body::is_layout(&ctx, strided) && !Body::is_identity_map(&ctx, strided));
+        assert!(!Body::is_layout(&ctx, Attr::UNIT));
     }
 }

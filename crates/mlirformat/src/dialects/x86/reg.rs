@@ -8,7 +8,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attr, Interners, Ty};
+use mlircontext::{Attr, Context, Ty};
 
 use crate::{Body, Cursor, ParseError, PropValue, Reg};
 use mlircontext::Slot;
@@ -174,12 +174,12 @@ impl Gpr {
 
 impl Reg for Gpr {
     /// `!x86.r64`、`!x86.r64<3>`；作地址时可带被指向元素的类型（`!x86.r64<3, bf16>`，见 `vreg::ptr_elem`），这里不管它
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        [Size::B, Size::W, Size::D, Size::Q].into_iter().find_map(|size| super::vreg::reg_params(itn, t, size.type_name(), 32).ok().map(|(num, _)| Self { size, num })).ok_or(())
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        [Size::B, Size::W, Size::D, Size::Q].into_iter().find_map(|size| super::vreg::reg_params(ctx, t, size.type_name(), 32).ok().map(|(num, _)| Self { size, num })).ok_or(())
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        super::vreg::reg_type(itn, self.size.type_name(), self.num, None)
+    fn ty(self, ctx: &Context) -> Ty {
+        super::vreg::reg_type(ctx, self.size.type_name(), self.num, None)
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -209,12 +209,12 @@ impl Reg for Gpr {
 
 /// 操作位宽作属性（没有结果寄存器的 op，如 `cmp`、写内存）：通用格式里是位数 `size = 64`
 impl PropValue for Size {
-    fn from_attr(itn: &Interners, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
-        Self::from_bits(<i64 as PropValue>::from_attr(itn, a, spec)?).ok_or(())
+    fn from_attr(ctx: &Context, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
+        Self::from_bits(<i64 as PropValue>::from_attr(ctx, a, spec)?).ok_or(())
     }
 
-    fn to_attr(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
-        i64::from(self.bits()).to_attr(itn, spec)
+    fn to_attr(&self, ctx: &Context, spec: &Slot) -> Option<Attr> {
+        i64::from(self.bits()).to_attr(ctx, spec)
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -222,15 +222,15 @@ impl PropValue for Size {
         Self::from_bits(v).map_or_else(|| p.err(format!("位宽 {v} 应为 8 / 16 / 32 / 64")), Ok)
     }
 
-    fn print(&self, _: &Interners, _: &Slot) -> String {
+    fn print(&self, _: &Context, _: &Slot) -> String {
         format!("{}", self.bits())
     }
 
-    fn present(&self, _: &Interners, _: &Slot) -> bool {
+    fn present(&self, _: &Context, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &Interners, _: &Slot) -> Self {
+    fn absent(_: &Context, _: &Slot) -> Self {
         Self::Q
     }
 
@@ -244,12 +244,12 @@ impl PropValue for Size {
 pub struct Eflags;
 
 impl Reg for Eflags {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Body::of_ty(itn, t, EFLAGS).filter(|b| b.is_empty()).map(|_| Self).ok_or(())
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Body::of_ty(ctx, t, EFLAGS).filter(|b| b.is_empty()).map(|_| Self).ok_or(())
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Body::ty(itn, EFLAGS, "")
+    fn ty(self, ctx: &Context) -> Ty {
+        Body::ty(ctx, EFLAGS, "")
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -282,12 +282,12 @@ impl Reg for Eflags {
 pub struct X87;
 
 impl Reg for X87 {
-    fn from_type(itn: &Interners, t: Ty) -> Result<Self, ()> {
-        Body::of_ty(itn, t, X87_STATE).filter(|b| b.is_empty()).map(|_| Self).ok_or(())
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        Body::of_ty(ctx, t, X87_STATE).filter(|b| b.is_empty()).map(|_| Self).ok_or(())
     }
 
-    fn ty(self, itn: &Interners) -> Ty {
-        Body::ty(itn, X87_STATE, "")
+    fn ty(self, ctx: &Context) -> Ty {
+        Body::ty(ctx, X87_STATE, "")
     }
 
     fn asm_name(&self) -> Option<String> {
@@ -329,13 +329,13 @@ mod tests {
 
     #[test]
     fn types() {
-        let itn = Interners::default();
-        let t = Gpr::new(Size::D, 5).ty(&itn);
-        assert_eq!(crate::Printer::type_text(&itn, t), "!x86.r32<5>");
-        assert_eq!(Gpr::from_type(&itn, t), Ok(Gpr::new(Size::D, 5)));
-        let f = Eflags.ty(&itn);
-        assert_eq!(crate::Printer::type_text(&itn, f), "!x86.eflags");
-        assert_eq!(Eflags::from_type(&itn, f), Ok(Eflags));
+        let ctx = Context::new();
+        let t = Gpr::new(Size::D, 5).ty(&ctx);
+        assert_eq!(crate::Printer::type_text(&ctx, t), "!x86.r32<5>");
+        assert_eq!(Gpr::from_type(&ctx, t), Ok(Gpr::new(Size::D, 5)));
+        let f = Eflags.ty(&ctx);
+        assert_eq!(crate::Printer::type_text(&ctx, f), "!x86.eflags");
+        assert_eq!(Eflags::from_type(&ctx, f), Ok(Eflags));
         assert_eq!(Size::D.signed(0xFFFF_FFFF), -1);
         assert_eq!(Size::W.unsigned(-1), 0xFFFF);
     }

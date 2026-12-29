@@ -159,9 +159,9 @@ mod tests {
         let ctx = Context::new();
         let mut cfg = ControlFlowGraph::new(&ctx);
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        let h_ty = crate::dialects::aarch64::reg::Gpr::x(BrTable::INDEX).ty(ssa.cfg().interners());
+        let h_ty = crate::dialects::aarch64::reg::Gpr::x(BrTable::INDEX).ty(ssa.ctx());
         let index = ssa.forward(h_ty);
-        let h_ty = crate::dialects::aarch64::reg::Gpr::x(BrTable::SCRATCH).ty(ssa.cfg().interners());
+        let h_ty = crate::dialects::aarch64::reg::Gpr::x(BrTable::SCRATCH).ty(ssa.ctx());
         let scratch = ssa.forward(h_ty);
         let b = ssa.create_block();
         let mut out = McOut::new();

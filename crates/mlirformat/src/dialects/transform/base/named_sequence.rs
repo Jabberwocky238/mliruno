@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Interners, TypeData};
+use mlircontext::{Attr, Context, TypeData};
 
 use crate::ir::Args;
 
@@ -38,13 +38,12 @@ impl<'a> IRParse<'a> for NamedSequenceOp {
         let attrs = p.opt_attributes()?;
         p.ws();
         let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
-        let itn = ssa.cfg().interners();
         Ok(NamedSequenceOp {
             sym_name,
-            function_type: itn.ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
+            function_type: ctx.ty(TypeData::Function { inputs: args.types.into(), results: results.into() }),
             sym_visibility,
-            arg_attrs: Args::per_value(itn, args.attrs),
-            res_attrs: Args::per_value(itn, out_attrs),
+            arg_attrs: Args::per_value(ctx, args.attrs),
+            res_attrs: Args::per_value(ctx, out_attrs),
             body,
             attrs,
         })
@@ -53,8 +52,7 @@ impl<'a> IRParse<'a> for NamedSequenceOp {
 
 impl IRPrint for NamedSequenceOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let (inputs, results) = match itn.ty_data(self.function_type) {
+        let (inputs, results) = match ctx.ty_data(self.function_type) {
             TypeData::Function { inputs, results } => (&inputs[..], &results[..]),
             _ => (&[][..], &[][..]),
         };
@@ -66,8 +64,8 @@ impl IRPrint for NamedSequenceOp {
         out.push_str(&Printer::symbol_text(&self.sym_name));
         let entry = ssa.region(self.body).blocks().first().copied();
         out.push_str(&Args::print(p, ssa, entry, inputs, &self.arg_attrs));
-        out.push_str(&Args::print_results(itn, results, &self.res_attrs));
-        out.push_str(&p.attributes(itn, &self.attrs, &[]));
+        out.push_str(&Args::print_results(ctx, results, &self.res_attrs));
+        out.push_str(&p.attributes(ctx, &self.attrs, &[]));
         if entry.is_some() {
             out.push(' ');
             out.push_str(&p.region(ctx, ssa, self.body, false));
@@ -79,17 +77,17 @@ impl IRPrint for NamedSequenceOp {
 /// 符号：没有链接属性，按 `external`
 impl crate::Symbol for NamedSequenceOp {
     #[inline]
-    fn name<'s>(&'s self, _: &'s Interners) -> &'s str {
+    fn name<'s>(&'s self, _: &'s Context) -> &'s str {
         &self.sym_name
     }
 
     #[inline]
-    fn visibility(&self, _: &Interners) -> crate::SymbolVisibility {
+    fn visibility(&self, _: &Context) -> crate::SymbolVisibility {
         crate::SymbolVisibility::from_word(self.sym_visibility.as_deref())
     }
 
     #[inline]
-    fn linkage(&self, _: &Interners) -> crate::Linkage {
+    fn linkage(&self, _: &Context) -> crate::Linkage {
         crate::Linkage::External
     }
 }

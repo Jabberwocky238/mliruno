@@ -47,7 +47,7 @@ impl Form {
     /// 取数：（Rt，基址，回写的基址，偏移）
     pub(super) fn parse_load<'a, R: Reg>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(R, ValueId, GprXSp, Off9), ParseError> {
         let (rt, rn, offset) = self.parse::<R>(p)?;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let base = p.read_reg(ssa, rn.unit(), ty);
         p.def_reg(rt.def_unit());
         p.def_reg(rn.def_unit());
@@ -57,9 +57,9 @@ impl Form {
     /// 存数：（数据，基址，回写的基址，偏移）
     pub(super) fn parse_store<'a, R: Reg>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, GprXSp, Off9), ParseError> {
         let (rt, rn, offset) = self.parse::<R>(p)?;
-        let ty = rt.ty(ssa.cfg().interners());
+        let ty = rt.ty(ssa.ctx());
         let data = p.read_reg(ssa, rt.unit(), ty);
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let base = p.read_reg(ssa, rn.unit(), ty);
         p.def_reg(rn.def_unit());
         Ok((data, base, rn, offset))

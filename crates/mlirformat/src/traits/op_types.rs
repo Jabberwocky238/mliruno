@@ -3,13 +3,13 @@
 
 use alloc::{string::String, vec::Vec};
 
-use mlircontext::{Dim, Interners, Ty};
+use mlircontext::{Dim, Context, Ty};
 
 use crate::shaped::Shaped;
 
 /// 一个 op 的操作数类型与结果类型（按位置平铺）
 pub struct OpTypes<'t> {
-    pub itn: &'t Interners,
+    pub ctx: &'t Context,
     pub operands: Vec<Ty>,
     pub results: Vec<Ty>,
 }
@@ -29,7 +29,7 @@ impl OpTypes<'_> {
 
     /// `SameOperandsShape`
     pub fn same_operands_shape(&self) -> Result<(), String> {
-        if !Self::compatible_shapes(self.itn, self.operands.iter().copied()) {
+        if !Self::compatible_shapes(self.ctx, self.operands.iter().copied()) {
             return Err(String::from("requires the same shape for all operands"));
         }
         Ok(())
@@ -37,7 +37,7 @@ impl OpTypes<'_> {
 
     /// `SameOperandsAndResultShape`
     pub fn same_operands_and_result_shape(&self) -> Result<(), String> {
-        if !Self::compatible_shapes(self.itn, self.all()) {
+        if !Self::compatible_shapes(self.ctx, self.all()) {
             return Err(String::from("requires the same shape for all operands and results"));
         }
         Ok(())
@@ -45,7 +45,7 @@ impl OpTypes<'_> {
 
     /// `SameOperandsElementType`
     pub fn same_operands_element_type(&self) -> Result<(), String> {
-        if !Self::same_elements(self.itn, self.operands.iter().copied()) {
+        if !Self::same_elements(self.ctx, self.operands.iter().copied()) {
             return Err(String::from("requires the same element type for all operands"));
         }
         Ok(())
@@ -53,7 +53,7 @@ impl OpTypes<'_> {
 
     /// `SameOperandsAndResultElementType`
     pub fn same_operands_and_result_element_type(&self) -> Result<(), String> {
-        if !Self::same_elements(self.itn, self.all()) {
+        if !Self::same_elements(self.ctx, self.all()) {
             return Err(String::from("requires the same element type for all operands and results"));
         }
         Ok(())
@@ -61,15 +61,15 @@ impl OpTypes<'_> {
 
     /// `SameOperandsAndResultType`：元素类型相同、形状相容
     pub fn same_operands_and_result_type(&self) -> Result<(), String> {
-        if !(Self::same_elements(self.itn, self.all()) && Self::compatible_shapes(self.itn, self.all())) {
+        if !(Self::same_elements(self.ctx, self.all()) && Self::compatible_shapes(self.ctx, self.all())) {
             return Err(String::from("requires the same type for all operands and results"));
         }
         Ok(())
     }
 
     /// 上游 `verifyCompatibleShapes`：都不是带形状的类型；或都带形状、秩相同（无秩的不比），每一维上静态的大小都相同
-    pub fn compatible_shapes(itn: &Interners, types: impl Iterator<Item = Ty>) -> bool {
-        let shapes: Vec<Option<Option<&[Dim]>>> = types.map(|t| Shaped::of(t, itn).map(|s| s.shape)).collect();
+    pub fn compatible_shapes(ctx: &Context, types: impl Iterator<Item = Ty>) -> bool {
+        let shapes: Vec<Option<Option<&[Dim]>>> = types.map(|t| Shaped::of(t, ctx).map(|s| s.shape)).collect();
         if shapes.iter().all(Option::is_none) {
             return true;
         }
@@ -87,15 +87,15 @@ impl OpTypes<'_> {
         })
     }
 
-    fn same_elements(itn: &Interners, types: impl Iterator<Item = Ty>) -> bool {
-        let elems: Vec<Ty> = types.map(|t| Shaped::elem_of(t, itn)).collect();
+    fn same_elements(ctx: &Context, types: impl Iterator<Item = Ty>) -> bool {
+        let elems: Vec<Ty> = types.map(|t| Shaped::elem_of(t, ctx)).collect();
         elems.windows(2).all(|w| w[0] == w[1])
     }
 
     /// 上游 `verifyElementwise`：有非标量操作数就要有非标量结果（反之亦然），非标量的都要同形状
     pub fn elementwise(&self) -> Result<(), String> {
         let (operands, results) = (&self.operands[..], &self.results[..]);
-        let vector_or_tensor = |t: &Ty| Shaped::of(*t, self.itn).is_some_and(|s| s.kind != mlircontext::ShapedKind::MemRef);
+        let vector_or_tensor = |t: &Ty| Shaped::of(*t, self.ctx).is_some_and(|s| s.kind != mlircontext::ShapedKind::MemRef);
         let any_operand = operands.iter().any(vector_or_tensor);
         let any_result = results.iter().any(vector_or_tensor);
         if any_result && !any_operand {
@@ -111,8 +111,8 @@ impl OpTypes<'_> {
             return Err(String::from("if an operand is non-scalar, then all results must be non-scalar"));
         }
         let mapped: Vec<Ty> = operands.iter().chain(results).filter(|t| vector_or_tensor(t)).copied().collect();
-        let kind = |t: Ty| Shaped::of(t, self.itn).map(|s| s.kind);
-        if !mapped.iter().all(|t| kind(*t) == kind(mapped[0])) || !Self::compatible_shapes(self.itn, mapped.iter().copied()) {
+        let kind = |t: Ty| Shaped::of(t, self.ctx).map(|s| s.kind);
+        if !mapped.iter().all(|t| kind(*t) == kind(mapped[0])) || !Self::compatible_shapes(self.ctx, mapped.iter().copied()) {
             return Err(String::from("all non-scalar operands/results must have the same shape and base type"));
         }
         Ok(())

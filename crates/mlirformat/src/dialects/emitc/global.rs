@@ -23,7 +23,7 @@ impl<'a> IRParse<'a> for GlobalOp {
         p.ws();
         let sym_name = String::from(p.symbol_name()?);
         p.expect(":")?;
-        let (type_, initial_value) = parse_type_and_initial_value(ssa.cfg().interners(), p)?;
+        let (type_, initial_value) = parse_type_and_initial_value(ssa.ctx(), p)?;
         let attrs = p.opt_dict()?;
         Ok(GlobalOp { sym_name, type_, initial_value, extern_specifier, static_specifier, const_specifier, attrs })
     }
@@ -37,8 +37,8 @@ impl IRPrint for GlobalOp {
                 out.push_str(kw);
             }
         }
-        out.push_str(&format!(" {} : {}", Printer::symbol_text(&self.sym_name), print_type_and_initial_value(ssa.cfg().interners(), self.type_, self.initial_value)));
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&format!(" {} : {}", Printer::symbol_text(&self.sym_name), print_type_and_initial_value(ssa.ctx(), self.type_, self.initial_value)));
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &[]));
         out
     }
 }
@@ -46,17 +46,17 @@ impl IRPrint for GlobalOp {
 /// 符号：`static` 的全局量按 `internal`，否则 `external`
 impl crate::Symbol for GlobalOp {
     #[inline]
-    fn name<'s>(&'s self, _: &'s mlircontext::Interners) -> &'s str {
+    fn name<'s>(&'s self, _: &'s mlircontext::Context) -> &'s str {
         &self.sym_name
     }
 
     #[inline]
-    fn visibility(&self, _: &mlircontext::Interners) -> crate::SymbolVisibility {
+    fn visibility(&self, _: &mlircontext::Context) -> crate::SymbolVisibility {
         crate::SymbolVisibility::from_word(None)
     }
 
     #[inline]
-    fn linkage(&self, _: &mlircontext::Interners) -> crate::Linkage {
+    fn linkage(&self, _: &mlircontext::Context) -> crate::Linkage {
         if self.static_specifier { crate::Linkage::Internal } else { crate::Linkage::External }
     }
 }

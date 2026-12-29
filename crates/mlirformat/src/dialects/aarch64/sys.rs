@@ -60,7 +60,7 @@ impl<'a> AsmParse<'a> for Sys {
         }
         p.end_line()?;
         let rt = rt.unwrap_or(Gpr::x(31));
-        let ty = rt.ty(ssa.cfg().interners());
+        let ty = rt.ty(ssa.ctx());
         let v = p.read_reg(ssa, rt.unit(R31::Zr), ty);
         Ok(Self { sysop, rt: v, ..Self::default() })
     }

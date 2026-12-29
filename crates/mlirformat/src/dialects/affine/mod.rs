@@ -2,7 +2,7 @@
 //! （`%m[%i + 1, symbol(%n)]`），读写见 [`syntax`]。注册哪些 op 由使用者负责：
 //! `AffineDialect::default()` 后逐个 `register_op`。
 
-use mlircontext::{Attr, AttrTrait, Context, Interners, RegionId, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Attr, AttrTrait, Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 use crate::{AffineMap, Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
 
@@ -47,7 +47,7 @@ use crate::verifys::YieldParent;
 /// `#map(%d, ..)[%s, ..]`：映射属性与它的操作数；`check` 时维数须与映射一致（`affine.apply`）
 fn read_mapped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, check: bool) -> Result<(Attr, Vec<ValueId>), ParseError> {
     let a = p.attr()?;
-    let Some(map) = AffineMap::of(a, p.interners()) else { return p.err("expected an affine map") };
+    let Some(map) = AffineMap::of(a, p.ctx()) else { return p.err("expected an affine map") };
     let (operands, dims) = read_call(p, ssa)?;
     if check && (map.dims as usize != dims || (map.dims + map.syms) as usize != operands.len()) {
         return p.err("dimension or symbol index mismatch");
@@ -56,20 +56,20 @@ fn read_mapped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>,
 }
 
 /// ` #map(%d, ..)[%s, ..]`
-fn show_mapped(p: &Printer<'_>, itn: &Interners, map: Attr, operands: &[ValueId]) -> String {
-    format!(" {}{}", Printer::attr_text(itn, map), show_call(p, operands, map_of(itn, map).dims as usize))
+fn show_mapped(p: &Printer<'_>, ctx: &Context, map: Attr, operands: &[ValueId]) -> String {
+    format!(" {}{}", Printer::attr_text(ctx, map), show_call(p, operands, map_of(ctx, map).dims as usize))
 }
 
 /// `[%i + 1, symbol(%n)]`：读下标，得映射属性与操作数
 fn read_access<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>) -> Result<(Attr, Vec<ValueId>), ParseError> {
     p.expect("[")?;
     let (map, operands) = read_exprs(p, ssa, "]")?;
-    Ok((map.attr(p.interners()), operands))
+    Ok((map.attr(p.ctx()), operands))
 }
 
 /// `[%i + 1, symbol(%n)]`
-fn show_access(p: &Printer<'_>, itn: &Interners, map: Attr, operands: &[ValueId]) -> String {
-    format!("[{}]", show_exprs(p, &map_of(itn, map), operands))
+fn show_access(p: &Printer<'_>, ctx: &Context, map: Attr, operands: &[ValueId]) -> String {
+    format!("[{}]", show_exprs(p, &map_of(ctx, map), operands))
 }
 
 mod apply;

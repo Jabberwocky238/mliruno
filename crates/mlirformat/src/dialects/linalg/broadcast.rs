@@ -34,7 +34,7 @@ impl<'a> IRParse<'a> for Broadcast {
         let mut op = Broadcast {
             input: *input,
             init: *init,
-            dimensions: ssa.cfg().interners().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }),
+            dimensions: ssa.ctx().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }),
             result: tensor_results(ssa, &outs_ty),
             ..Default::default()
         };
@@ -50,14 +50,14 @@ impl IRPrint for Broadcast {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let values = match itn.attr_data(self.dimensions) {
+        let ctx = ssa.ctx();
+        let values = match ctx.attr_data(self.dimensions) {
             AttrData::DenseArray { values, .. } => values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "),
             _ => String::new(),
         };
         let mut out = print_named(p, ssa, None, &[], &[], &[self.input], &[self.init], &[]);
         out.push_str(&format!(" dimensions = [{values}] "));
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
         out
     }
 }
@@ -71,9 +71,9 @@ impl Broadcast {
 /// generalize 用：输入的 map 是去掉广播维的恒等，输出恒等（MLIR `BroadcastOp::getIndexingMaps`）
 impl NamedStructured for Broadcast {
     fn parts(&self, ssa: &StaticSingleAssignment<'_>) -> NamedParts<'_> {
-        let itn = ssa.cfg().interners();
-        let rank = Shaped::dims_of(ssa.value(self.init).ty(), itn).map_or(0, |d| d.len() as u32);
-        let dims = Const::ints_of(itn, self.dimensions).unwrap_or_default();
+        let ctx = ssa.ctx();
+        let rank = Shaped::dims_of(ssa.value(self.init).ty(), ctx).map_or(0, |d| d.len() as u32);
+        let dims = Const::ints_of(ctx, self.dimensions).unwrap_or_default();
         let input = AffineMap { dims: rank, syms: 0, results: (0..rank).filter(|d| !dims.contains(&i64::from(*d))).map(AffineExpr::Dim).collect() };
         let maps = Some(vec![input, AffineMap::identity(rank)]);
         NamedParts { inputs: core::slice::from_ref(&self.input), outputs: core::slice::from_ref(&self.init), maps, region: self.region, result_tensors: &self.result }

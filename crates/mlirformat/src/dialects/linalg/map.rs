@@ -44,7 +44,7 @@ impl IRPrint for Map {
         let short = short_payload(ssa, self.mapper, false);
         let mut out = short.map(|op| print_short(p, ssa, op)).unwrap_or_default();
         out.push_str(&print_named(p, ssa, None, &[], &[], &self.inputs, &[self.init], &[]));
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &[]));
         if short.is_none() {
             out.push_str(&p.region_with_signature(ctx, ssa, self.mapper));
         }

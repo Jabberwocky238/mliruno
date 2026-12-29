@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Dim, Interners, OpId, StaticSingleAssignment, Ty, ValueId};
+use mlircontext::{Context, Dim, OpId, StaticSingleAssignment, Ty, ValueId};
 
 use crate::{Const, ContextConstraint, Printer};
 use crate::shaped::Shaped;
@@ -13,9 +13,9 @@ use crate::traits::TosaTy;
 /// `tosa.const_shape` 定义的值：它的各个整数
 fn const_shape_values(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Vec<i64>> {
     let c = ssa.value(v).defining::<crate::dialects::tosa::ConstShapeOp>()?;
-    let itn = ssa.cfg().interners();
-    let k = Const::of(itn, c.values)?;
-    let n = Shaped::tensor(k.ty, itn)?.shape?.iter().map(Shaped::dim_len).product::<i64>();
+    let ctx = ssa.ctx();
+    let k = Const::of(ctx, c.values)?;
+    let n = Shaped::tensor(k.ty, ctx)?.shape?.iter().map(Shaped::dim_len).product::<i64>();
     (0..n as usize).map(|i| k.at(i).int().and_then(|x| x.as_i64())).collect()
 }
 
@@ -24,17 +24,17 @@ pub struct TileMultiples;
 
 impl ContextConstraint<(&ValueId, &ValueId, Ty)> for TileMultiples {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (input, multiples, output): (&ValueId, &ValueId, Ty)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let it = ssa.value(*input).ty();
-        TosaTy::same_elem(itn, it, output, "input", "output")?;
-        let Some(m) = TosaTy::shape_rank(itn, ssa.value(*multiples).ty()) else { return Ok(()) };
-        match (TosaTy::tensor_dims(itn, it), TosaTy::tensor_dims(itn, output)) {
+        TosaTy::same_elem(ctx, it, output, "input", "output")?;
+        let Some(m) = TosaTy::shape_rank(ctx, ssa.value(*multiples).ty()) else { return Ok(()) };
+        match (TosaTy::tensor_dims(ctx, it), TosaTy::tensor_dims(ctx, output)) {
             (Some(Some(i)), o) => {
                 if i.len() != m {
                     return Err(format!("expect 'multiples' to have rank {} but got {m}.", i.len()));
                 }
                 if let Some(Some(_)) = o {
-                    TosaTy::ranks_match(itn, it, output, "input", "output")?;
+                    TosaTy::ranks_match(ctx, it, output, "input", "output")?;
                 }
             }
             (_, Some(Some(o))) if o.len() != m => return Err(format!("expect 'multiples' array to have length {} but got {m}.", o.len())),
@@ -50,16 +50,16 @@ impl ContextConstraint<(&ValueId, &ValueId, Ty)> for TileMultiples {
 /// 值由 `tosa.const` 定义时的全部整数元素
 fn const_ints(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Vec<i64>> {
     let c = ssa.value(v).defining::<crate::dialects::tosa::ConstOp>()?;
-    let itn = ssa.cfg().interners();
-    let k = Const::of(itn, c.values)?;
-    let n = Shaped::tensor(k.ty, itn)?.shape?.iter().map(Shaped::dim_len).product::<i64>();
+    let ctx = ssa.ctx();
+    let k = Const::of(ctx, c.values)?;
+    let n = Shaped::tensor(k.ty, ctx)?.shape?.iter().map(Shaped::dim_len).product::<i64>();
     (0..n as usize).map(|i| k.at(i).int().and_then(|x| x.as_i64())).collect()
 }
 
 /// 上游 `getZeroPoint`：值由 `tosa.const` 定义时它的第 0 个元素；浮点为 0 时得 0，其余浮点得 -1（让检查报错）
 fn zero_point_value(ssa: &StaticSingleAssignment<'_>, zp: ValueId) -> Option<i64> {
     let c = ssa.value(zp).defining::<crate::dialects::tosa::ConstOp>()?;
-    let k = Const::of(ssa.cfg().interners(), c.values)?;
+    let k = Const::of(ssa.ctx(), c.values)?;
     let x = k.at(0);
     match x.float() {
         Some(f) => Some(if f.is_zero() { 0 } else { -1 }),
@@ -69,18 +69,18 @@ fn zero_point_value(ssa: &StaticSingleAssignment<'_>, zp: ValueId) -> Option<i64
 
 /// 上游 `verifyZeroPoint`（一般的 op）：零点不是 i8 时必须是 0
 fn zero_point(ssa: &StaticSingleAssignment<'_>, zp: ValueId, operand: &str) -> Result<(), String> {
-    let itn = ssa.cfg().interners();
+    let ctx = ssa.ctx();
     let Some(z) = zero_point_value(ssa, zp) else { return Ok(()) };
-    let et = Shaped::elem_of(ssa.value(zp).ty(), itn);
-    if !TosaTy::int_w(itn, et, 8) && z != 0 {
+    let et = Shaped::elem_of(ssa.value(zp).ty(), ctx);
+    if !TosaTy::int_w(ctx, et, 8) && z != 0 {
         return Err(format!("{} zero point must be zero for non-int8 integer types", operand.to_ascii_lowercase()));
     }
     Ok(())
 }
 
 /// 两个形状相容（上游 `verifyCompatibleShapes`）：都有秩时秩相同、各维相同或有一边动态
-fn compatible_shapes(itn: &Interners, a: Ty, b: Ty) -> bool {
-    match (TosaTy::tensor_dims(itn, a).flatten(), TosaTy::tensor_dims(itn, b).flatten()) {
+fn compatible_shapes(ctx: &Context, a: Ty, b: Ty) -> bool {
+    match (TosaTy::tensor_dims(ctx, a).flatten(), TosaTy::tensor_dims(ctx, b).flatten()) {
         (Some(x), Some(y)) => x.len() == y.len() && x.iter().zip(&y).all(|(p, q)| *p == Dim::Dynamic || *q == Dim::Dynamic || p == q),
         _ => true,
     }
@@ -91,20 +91,20 @@ pub struct NegateOperands;
 
 impl ContextConstraint<(&ValueId, &ValueId, &ValueId, Ty)> for NegateOperands {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (input, izp, ozp, output): (&ValueId, &ValueId, &ValueId, Ty)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let it = ssa.value(*input).ty();
-        TosaTy::same_elem(itn, it, output, "input", "output")?;
-        if !compatible_shapes(itn, it, output) {
+        TosaTy::same_elem(ctx, it, output, "input", "output")?;
+        if !compatible_shapes(ctx, it, output) {
             return Err(String::from("requires the same shape for input1 and output"));
         }
-        let e = |t: Ty| Shaped::elem_of(t, itn);
+        let e = |t: Ty| Shaped::elem_of(t, ctx);
         let (ie, ize) = (e(it), e(ssa.value(*izp).ty()));
         if ie != ize {
-            return Err(format!("expect both input1 and its zero point are the same element type, got {ie} and {ize}", ie = Printer::type_text(itn, ie), ize = Printer::type_text(itn, ize)));
+            return Err(format!("expect both input1 and its zero point are the same element type, got {ie} and {ize}", ie = Printer::type_text(ctx, ie), ize = Printer::type_text(ctx, ize)));
         }
         let (oe, oze) = (e(output), e(ssa.value(*ozp).ty()));
         if oe != oze {
-            return Err(format!("expect both output and its zero point are the same element type, got {oe} and {oze}", oe = Printer::type_text(itn, oe), oze = Printer::type_text(itn, oze)));
+            return Err(format!("expect both output and its zero point are the same element type, got {oe} and {oze}", oe = Printer::type_text(ctx, oe), oze = Printer::type_text(ctx, oze)));
         }
         zero_point(ssa, *izp, "Input1")?;
         zero_point(ssa, *ozp, "Output")
@@ -116,12 +116,12 @@ pub struct PadShape;
 
 impl ContextConstraint<(&ValueId, &ValueId, &ValueId, Ty)> for PadShape {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (input, padding, pad_const, output): (&ValueId, &ValueId, &ValueId, Ty)) -> Result<(), String> {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let it = ssa.value(*input).ty();
-        TosaTy::same_elem(itn, it, output, "input", "output")?;
-        TosaTy::same_elem(itn, ssa.value(*pad_const).ty(), output, "input", "output")?;
-        let (Some(Some(i)), Some(Some(o))) = (TosaTy::tensor_dims(itn, it), TosaTy::tensor_dims(itn, output)) else { return Ok(()) };
-        TosaTy::ranks_match(itn, it, output, "input", "output")?;
+        TosaTy::same_elem(ctx, it, output, "input", "output")?;
+        TosaTy::same_elem(ctx, ssa.value(*pad_const).ty(), output, "input", "output")?;
+        let (Some(Some(i)), Some(Some(o))) = (TosaTy::tensor_dims(ctx, it), TosaTy::tensor_dims(ctx, output)) else { return Ok(()) };
+        TosaTy::ranks_match(ctx, it, output, "input", "output")?;
         let Some(pads) = const_shape_values(ssa, *padding).or_else(|| const_ints(ssa, *padding)) else { return Ok(()) };
         let r = i.len();
         if pads.len() != r * 2 {

@@ -37,7 +37,7 @@ impl<'a> IRParse<'a> for CallIntrinsicOp {
         let mut op = CallIntrinsicOp {
             args,
             op_bundle_operands: bundles.operands,
-            intrin: crate::Body::str_attr(ssa.cfg().interners(), &intrin),
+            intrin: crate::Body::str_attr(ssa.ctx(), &intrin),
             op_bundle_sizes: bundles.sizes,
             op_bundle_tags: bundles.tags,
             arg_attrs,
@@ -45,7 +45,7 @@ impl<'a> IRParse<'a> for CallIntrinsicOp {
             results,
             ..Default::default()
         };
-        if let Err(e) = op.__absorb_attrs(ssa.cfg().interners(), dict) {
+        if let Err(e) = op.__absorb_attrs(ssa.ctx(), dict) {
             return p.err(e);
         }
         Ok(op)
@@ -54,12 +54,12 @@ impl<'a> IRParse<'a> for CallIntrinsicOp {
 
 impl IRPrint for CallIntrinsicOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let intrin = str_text(ssa.cfg().interners(), self.intrin);
+        let intrin = str_text(ssa.ctx(), self.intrin);
         alloc::format!(
             " {intrin}({}){}{}{}",
             p.values(&self.args),
             print_bundles(p, ssa, &self.op_bundle_operands, self.op_bundle_sizes, self.op_bundle_tags),
-            p.attr_dict(ssa.cfg().interners(), &self.__attrs_with_props(ssa.cfg().interners(), &["op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"]), &[]),
+            p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"]), &[]),
             print_call_sig(ssa, None, &self.args, &self.results, self.arg_attrs, self.res_attrs),
         )
     }

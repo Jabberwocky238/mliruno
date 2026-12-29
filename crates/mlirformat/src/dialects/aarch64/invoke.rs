@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Interners, Op, Operation, Part, StaticSingleAssignment, Traits, ValueId};
+use mlircontext::{BlockId, Context, Op, Operation, Part, StaticSingleAssignment, Traits, ValueId};
 
 use super::branch::CALL26;
 use super::common::phys;
@@ -53,23 +53,23 @@ impl Op for Invoke {
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        let mut s = Operation::new(itn.sym(OP));
+    fn to_op(&self, ctx: &Context) -> Operation {
+        let mut s = Operation::new(ctx.sym(OP));
         if self.rn.is_none() {
-            s.set_attrs(self.callee.attrs(itn));
+            s.set_attrs(self.callee.attrs(ctx));
         }
         s.with_operands(self.rn)
             .with_operands(self.implicit_uses.iter().copied())
             .with_operands(self.dest_args.iter().copied())
             .with_operands(self.unwind_args.iter().copied())
-            .with_result(LR.ty(itn))
-            .with_results(self.implicit_defs.iter().map(|&r| r.ty(itn)))
+            .with_result(LR.ty(ctx))
+            .with_results(self.implicit_defs.iter().map(|&r| r.ty(ctx)))
             .with_successor(self.dest)
             .with_successor(self.unwind)
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        if itn.sym_str(op.name()) != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 4 || op.group_sizes(Part::Results).len() != 2 {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        if ctx.sym_str(op.name()) != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 4 || op.group_sizes(Part::Results).len() != 2 {
             return None;
         }
         let rn = match op.operand_group(0) {
@@ -77,11 +77,11 @@ impl Op for Invoke {
             &[f] => Some(f),
             _ => return None,
         };
-        if op.result_types().first().map(|&t| Gpr::from_type(itn, t)) != Some(Ok(LR)) {
+        if op.result_types().first().map(|&t| Gpr::from_type(ctx, t)) != Some(Ok(LR)) {
             return None;
         }
-        let defs = op.result_type_group(1).iter().map(|&t| phys_reg(itn, t)).collect::<Option<Vec<_>>>()?;
-        let callee = if rn.is_some() { PcRel::default() } else { PcRel::from_attrs(op, itn).ok()? };
+        let defs = op.result_type_group(1).iter().map(|&t| phys_reg(ctx, t)).collect::<Option<Vec<_>>>()?;
+        let callee = if rn.is_some() { PcRel::default() } else { PcRel::from_attrs(op, ctx).ok()? };
         Some(Self {
             callee,
             rn,
@@ -131,10 +131,10 @@ impl<'a> IRParse<'a> for Invoke {
         p.expect("->")?;
         let results = p.types()?;
         let Some((lr, rest)) = results.split_first() else { return p.err("第一个结果必须是 !aarch64.x<30>") };
-        if Gpr::from_type(ssa.cfg().interners(), *lr) != Ok(LR) {
+        if Gpr::from_type(ssa.ctx(), *lr) != Ok(LR) {
             return p.err("第一个结果必须是 !aarch64.x<30>");
         }
-        let Some(defs) = rest.iter().map(|&t| phys_reg(ssa.cfg().interners(), t)).collect::<Option<Vec<_>>>() else {
+        let Some(defs) = rest.iter().map(|&t| phys_reg(ssa.ctx(), t)).collect::<Option<Vec<_>>>() else {
             return p.err("隐式写的结果须为物理寄存器");
         };
         Ok(Self { callee, rn, implicit_uses: uses, implicit_defs: defs, dest, dest_args, unwind, unwind_args })
@@ -151,10 +151,10 @@ impl IRPrint for Invoke {
             out.push_str(&format!(" implicit({})", p.values(&self.implicit_uses)));
         }
         out.push_str(&format!(" to {} unwind {}", p.successor_args(self.dest, &self.dest_args), p.successor_args(self.unwind, &self.unwind_args)));
-        let itn = ssa.cfg().interners();
-        let ts: Vec<String> = self.rn.iter().chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| Printer::type_text(itn, ssa.value(v).ty())).collect();
-        let mut rs = alloc::vec![Printer::type_text(itn, LR.ty(itn))];
-        rs.extend(self.implicit_defs.iter().map(|&r| Printer::type_text(itn, r.ty(itn))));
+        let ctx = ssa.ctx();
+        let ts: Vec<String> = self.rn.iter().chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| Printer::type_text(ctx, ssa.value(v).ty())).collect();
+        let mut rs = alloc::vec![Printer::type_text(ctx, LR.ty(ctx))];
+        rs.extend(self.implicit_defs.iter().map(|&r| Printer::type_text(ctx, r.ty(ctx))));
         if ts.is_empty() {
             out.push_str(&format!(" : -> {}", rs.join(", ")));
         } else {
@@ -166,7 +166,7 @@ impl IRPrint for Invoke {
 
 /// 函数指针的寄存器
 fn target_reg(ssa: &StaticSingleAssignment<'_>, f: ValueId) -> Result<Gpr, PrintError> {
-    Gpr::from_type(ssa.cfg().interners(), ssa.value(f).ty()).map_err(|()| PrintError::new(format!("{OP}: 函数指针不是通用寄存器")))
+    Gpr::from_type(ssa.ctx(), ssa.value(f).ty()).map_err(|()| PrintError::new(format!("{OP}: 函数指针不是通用寄存器")))
 }
 
 impl<'a> AsmParse<'a> for Invoke {

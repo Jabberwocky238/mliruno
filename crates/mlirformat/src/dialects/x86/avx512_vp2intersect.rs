@@ -47,12 +47,12 @@ impl Vp2IntersectOp {
     fn raw(&self, ssa: &StaticSingleAssignment<'_>) -> Result<(Raw, &'static str, VecWidth), PrintError> {
         let ((a, an), (b, bn)) = (vreg_of(ssa, self.a, OP)?, vreg_of(ssa, self.b, OP)?);
         let Some(&(_, m, w)) = FORMS.iter().find(|f| Some(f.0) == a.elem) else {
-            return Err(PrintError::new(format!("{OP}: 源 {} 没带 i32 / i64 元素类型", Printer::type_text(ssa.cfg().interners(), ssa.value(self.a).ty()))));
+            return Err(PrintError::new(format!("{OP}: 源 {} 没带 i32 / i64 元素类型", Printer::type_text(ssa.ctx(), ssa.value(self.a).ty()))));
         };
         if a.width != b.width {
             return Err(PrintError::new(format!("{OP}: 两个源宽度不同")));
         }
-        let (k1, k2) = (Kreg::from_type(ssa.cfg().interners(), self.k1).ok().and_then(|k| k.num), Kreg::from_type(ssa.cfg().interners(), self.k2).ok().and_then(|k| k.num));
+        let (k1, k2) = (Kreg::from_type(ssa.ctx(), self.k1).ok().and_then(|k| k.num), Kreg::from_type(ssa.ctx(), self.k2).ok().and_then(|k| k.num));
         let k = match (k1, k2) {
             (Some(k), Some(k2)) if k % 2 == 0 && k2 == k + 1 => k,
             _ => return Err(PrintError::new(format!("{OP}: 结果须是一对已分配的掩码寄存器 k(2n)、k(2n+1)"))),
@@ -62,14 +62,14 @@ impl Vp2IntersectOp {
 
     /// 读到的物理编号建成 op：两个源读寄存器，结果写 k(2n)、k(2n+1)
     fn build(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, def: &mut impl FnMut(Option<u32>), a: Vreg, b: Vreg, k: u8) -> Self {
-        let ty = a.ty(ssa.cfg().interners());
+        let ty = a.ty(ssa.ctx());
         let a = read(ssa, a.unit(), ty);
-        let ty = b.ty(ssa.cfg().interners());
+        let ty = b.ty(ssa.ctx());
         let b = read(ssa, b.unit(), ty);
         let (k1, k2) = (Kreg { num: Some(k) }, Kreg { num: Some(k + 1) });
         def(Some(k1.unit()));
         def(Some(k2.unit()));
-        Self { a, b, k1: k1.ty(ssa.cfg().interners()), k2: k2.ty(ssa.cfg().interners()), ..Self::default() }
+        Self { a, b, k1: k1.ty(ssa.ctx()), k2: k2.ty(ssa.ctx()), ..Self::default() }
     }
 }
 

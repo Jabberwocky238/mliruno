@@ -28,13 +28,13 @@ impl<'a> IRParse<'a> for ExecuteRegion {
 
 impl IRPrint for ExecuteRegion {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let mut out = crate::ir::Args::print_results(ssa.cfg().interners(), &self.result, &None);
+        let mut out = crate::ir::Args::print_results(ssa.ctx(), &self.result, &None);
         out.push(' ');
         if self.no_inline {
             out.push_str("no_inline ");
         }
         out.push_str(&p.region(ctx, ssa, self.region, false));
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &self.attrs, &["no_inline"]));
+        out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &["no_inline"]));
         out
     }
 }

@@ -82,7 +82,7 @@ impl<'a> AsmParse<'a> for AddTprel {
         if !rd.wide || !rn.wide {
             return p.err("只能是 x 寄存器");
         }
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let rnv = p.read_reg(ssa, rn.unit(R31::Sp), ty);
         p.def_reg(rd.def_unit(R31::Sp));
         Ok(Self { rn: rnv, rd, sym, hi, ..Self::default() })

@@ -13,7 +13,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AttrData, BlockId, Context, Interners, Op, Operation, Part, StaticSingleAssignment, Traits, Ty, ValueId};
+use mlircontext::{AttrData, BlockId, Context, Op, Operation, Part, StaticSingleAssignment, Traits, Ty, ValueId};
 
 use super::fixups::PLT32;
 use super::reg::Gpr;
@@ -47,10 +47,10 @@ impl Op for Invoke {
     const DIALECT: &str = "x86";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn to_op(&self, itn: &Interners) -> Operation {
-        let mut s = Operation::new(itn.sym(OP));
+    fn to_op(&self, ctx: &Context) -> Operation {
+        let mut s = Operation::new(ctx.sym(OP));
         if self.rn.is_none() {
-            s.push_attr(itn.sym("symbol"), itn.attr(AttrData::SymbolRef(Box::from([itn.sym(&self.callee)]))));
+            s.push_attr(ctx.sym("symbol"), ctx.attr(AttrData::SymbolRef(Box::from([ctx.sym(&self.callee)]))));
         }
         s = s
             .with_operands(self.rn)
@@ -66,8 +66,8 @@ impl Op for Invoke {
         s
     }
 
-    fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
-        if itn.sym_str(op.name()) != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 5 || op.group_sizes(Part::Results).len() != 1 {
+    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
+        if ctx.sym_str(op.name()) != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 5 || op.group_sizes(Part::Results).len() != 1 {
             return None;
         }
         let one = |g: usize| match op.operand_group(g) {
@@ -76,9 +76,9 @@ impl Op for Invoke {
             _ => None,
         };
         let (rn, rsp) = (one(0)?, one(1)?);
-        let callee = match (rn, op.attr(itn, "symbol").map(|a| itn.attr_data(a))) {
+        let callee = match (rn, op.attr(ctx, "symbol").map(|a| ctx.attr_data(a))) {
             (Some(_), _) => String::new(),
-            (None, Some(AttrData::SymbolRef(s))) if s.len() == 1 => String::from(itn.sym_str(s[0])),
+            (None, Some(AttrData::SymbolRef(s))) if s.len() == 1 => String::from(ctx.sym_str(s[0])),
             _ => return None,
         };
         Some(Self {
@@ -155,10 +155,10 @@ impl IRPrint for Invoke {
             out.push_str(&format!(" implicit({})", p.values(&self.implicit_uses)));
         }
         out.push_str(&format!(" to {} unwind {}", p.successor_args(self.dest, &self.dest_args), p.successor_args(self.unwind, &self.unwind_args)));
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let ts: Vec<String> =
-            self.rn.iter().chain(&self.rsp).chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| Printer::type_text(itn, ssa.value(v).ty())).collect();
-        let rs: Vec<String> = self.implicit_defs.iter().map(|&t| Printer::type_text(itn, t)).collect();
+            self.rn.iter().chain(&self.rsp).chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| Printer::type_text(ctx, ssa.value(v).ty())).collect();
+        let rs: Vec<String> = self.implicit_defs.iter().map(|&t| Printer::type_text(ctx, t)).collect();
         let rs = if rs.is_empty() { String::from("()") } else { rs.join(", ") };
         if ts.is_empty() {
             out.push_str(&format!(" : -> {rs}"));
@@ -171,7 +171,7 @@ impl IRPrint for Invoke {
 
 /// 函数指针的物理寄存器号
 fn target_reg(ssa: &StaticSingleAssignment<'_>, f: ValueId) -> Result<u8, PrintError> {
-    Gpr::from_type(ssa.cfg().interners(), ssa.value(f).ty()).ok().and_then(|g| g.num).filter(|&n| n < 16).ok_or_else(|| PrintError::new(format!("{OP}: 函数指针不是已分配的通用寄存器")))
+    Gpr::from_type(ssa.ctx(), ssa.value(f).ty()).ok().and_then(|g| g.num).filter(|&n| n < 16).ok_or_else(|| PrintError::new(format!("{OP}: 函数指针不是已分配的通用寄存器")))
 }
 
 impl<'a> AsmParse<'a> for Invoke {

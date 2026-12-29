@@ -70,7 +70,7 @@ impl<'a> AsmParse<'a> for LeaTpoff {
         if dst.size != Size::Q || base.size != Size::Q {
             return p.err("只能是 64 位寄存器");
         }
-        let ty = base.ty(ssa.cfg().interners());
+        let ty = base.ty(ssa.ctx());
         let b = p.read_reg(ssa, base.unit(), ty);
         p.def_reg(Some(dst.unit()));
         Ok(Self { base: b, target: PcRel::Symbol(sym), dst, ..Self::default() })

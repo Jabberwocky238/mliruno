@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Interners};
+use mlircontext::{Attr, Context};
 
 use crate::Const;
 
@@ -28,18 +28,18 @@ pub struct ShardingOp {
 
 impl ShardingOp {
     /// `split_axes` 的各组网格轴号（张量第 i 维切在哪些网格轴上）；读不出时为 `None`
-    pub fn axes(&self, itn: &Interners) -> Option<Vec<Vec<i64>>> {
-        crate::traits::Sharding::split_axes(itn, self.split_axes)
+    pub fn axes(&self, ctx: &Context) -> Option<Vec<Vec<i64>>> {
+        crate::traits::Sharding::split_axes(ctx, self.split_axes)
     }
 
     /// `static_halo_sizes` 的值（没有为空）
-    pub fn halo_sizes(&self, itn: &Interners) -> Vec<i64> {
-        self.static_halo_sizes.and_then(|a| Const::ints_of(itn, a)).unwrap_or_default()
+    pub fn halo_sizes(&self, ctx: &Context) -> Vec<i64> {
+        self.static_halo_sizes.and_then(|a| Const::ints_of(ctx, a)).unwrap_or_default()
     }
 
     /// `static_sharded_dims_offsets` 的值（没有为空）
-    pub fn sharded_dims_offsets(&self, itn: &Interners) -> Vec<i64> {
-        self.static_sharded_dims_offsets.and_then(|a| Const::ints_of(itn, a)).unwrap_or_default()
+    pub fn sharded_dims_offsets(&self, ctx: &Context) -> Vec<i64> {
+        self.static_sharded_dims_offsets.and_then(|a| Const::ints_of(ctx, a)).unwrap_or_default()
     }
 }
 

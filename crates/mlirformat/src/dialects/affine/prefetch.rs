@@ -47,20 +47,20 @@ impl<'a> IRParse<'a> for PrefetchOp {
         p.expect(":")?;
         let memref_ty = p.ty()?;
         p.typed(ssa, memref, memref_ty);
-        let itn = ssa.cfg().interners();
-        let flag = |b| itn.attr(AttrData::Bool(b));
-        Ok(PrefetchOp { memref, indices, is_write: flag(is_write), locality_hint: Body::int_attr(itn, hint, Ty::I32), is_data_cache: flag(is_data_cache), map, attrs })
+        let ctx = ssa.ctx();
+        let flag = |b| ctx.attr(AttrData::Bool(b));
+        Ok(PrefetchOp { memref, indices, is_write: flag(is_write), locality_hint: Body::int_attr(ctx, hint, Ty::I32), is_data_cache: flag(is_data_cache), map, attrs })
     }
 }
 
 impl IRPrint for PrefetchOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let access = show_access(p, itn, self.map, &self.indices);
-        let on = |a| *itn.attr_data(a) == AttrData::Bool(true);
+        let ctx = ssa.ctx();
+        let access = show_access(p, ctx, self.map, &self.indices);
+        let on = |a| *ctx.attr_data(a) == AttrData::Bool(true);
         let rw = if on(self.is_write) { "write" } else { "read" };
         let cache = if on(self.is_data_cache) { "data" } else { "instr" };
-        let hint = itn.attr_data(self.locality_hint).as_i64().map_or_else(|| Printer::attr_text(itn, self.locality_hint), |v| v.to_string());
-        format!(" {}{access}, {rw}, locality<{hint}>, {cache}{} : {}", p.value(self.memref), p.attr_dict(itn, &self.attrs, &[]), Printer::type_text(itn, ssa.value(self.memref).ty()))
+        let hint = ctx.attr_data(self.locality_hint).as_i64().map_or_else(|| Printer::attr_text(ctx, self.locality_hint), |v| v.to_string());
+        format!(" {}{access}, {rw}, locality<{hint}>, {cache}{} : {}", p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]), Printer::type_text(ctx, ssa.value(self.memref).ty()))
     }
 }

@@ -406,9 +406,9 @@ impl Gen<'_> {
             let f = self.field(n)?;
             let id = &f.ident;
             defs.push(match (f.reg, f.arity) {
-                (true, Arity::One) => quote!(#root::Reg::ty(self.#id, ssa.cfg().interners())),
+                (true, Arity::One) => quote!(#root::Reg::ty(self.#id, ssa.ctx())),
                 // 只在部分宽度才有的结果
-                (false, Arity::Optional) => quote!(self.#id.unwrap_or_else(|| #root::Reg::ty(reg::Gpr::default(), ssa.cfg().interners()))),
+                (false, Arity::Optional) => quote!(self.#id.unwrap_or_else(|| #root::Reg::ty(reg::Gpr::default(), ssa.ctx()))),
                 _ => return self.fail(format!("结果 `{n}` 须是寄存器类型或 `Option<Ty>`")),
             });
         }
@@ -434,7 +434,7 @@ impl Gen<'_> {
             let f = self.field(n)?;
             let id = &f.ident;
             out.extend(if f.reg {
-                quote!(op.#id = t.next().and_then(|x| #root::Reg::from_type(ssa.cfg().interners(), x).ok()).unwrap_or_default();)
+                quote!(op.#id = t.next().and_then(|x| #root::Reg::from_type(ssa.ctx(), x).ok()).unwrap_or_default();)
             } else {
                 quote!(op.#id = t.next();)
             });

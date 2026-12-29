@@ -27,14 +27,14 @@ impl<'a> IRParse<'a> for FCmpOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (pred, lhs, rhs, mut attrs, res) = parse_cmp(ssa, p)?;
         let Some(predicate) = FCmpPredicate::from_word(&pred) else { return p.err(alloc::format!("unknown fcmp predicate \"{pred}\"")) };
-        let fastmath_flags = take(ssa.cfg().interners(), &mut attrs, "fastmathFlags");
+        let fastmath_flags = take(ssa.ctx(), &mut attrs, "fastmathFlags");
         Ok(FCmpOp { lhs, rhs, predicate, fastmath_flags, res, attrs })
     }
 }
 
 impl IRPrint for FCmpOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let fmf = self.fastmath_flags.filter(|&a| LlvmTy::dialect_word(ssa.cfg().interners(), a, "llvm.fastmath") != Some("none"));
-        print_cmp(ssa, p, self.predicate.word(), self.lhs, self.rhs, &with_props(ssa.cfg().interners(), &self.attrs, &[("fastmathFlags", fmf)]))
+        let fmf = self.fastmath_flags.filter(|&a| LlvmTy::dialect_word(ssa.ctx(), a, "llvm.fastmath") != Some("none"));
+        print_cmp(ssa, p, self.predicate.word(), self.lhs, self.rhs, &with_props(ssa.ctx(), &self.attrs, &[("fastmathFlags", fmf)]))
     }
 }

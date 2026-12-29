@@ -29,7 +29,7 @@ impl<'s, 'c, 'd> Rvc<'s, 'c, 'd> {
 
     /// 值 `v` 就是寄存器 `r`
     pub(super) fn is(&self, v: ValueId, r: Gpr) -> bool {
-        Gpr::from_ty(self.ssa.cfg().interners(), self.ssa.value(v).ty()) == Ok(r)
+        Gpr::from_ty(self.ssa.ctx(), self.ssa.value(v).ty()) == Ok(r)
     }
 }
 

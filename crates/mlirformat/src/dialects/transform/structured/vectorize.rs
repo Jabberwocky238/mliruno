@@ -24,7 +24,7 @@ pub struct VectorizeOp {
 impl<'a> IRParse<'a> for VectorizeOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.vectorize", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.vectorize", false);
         let target = p.value(ssa)?;
         let mut sizes = Vec::new();
         if p.eat_kw("vector_sizes") {
@@ -41,14 +41,13 @@ impl<'a> IRParse<'a> for VectorizeOp {
 impl IRPrint for VectorizeOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = format!(" {}", p.value(self.target));
         if self.static_vector_sizes.is_some() {
-            let l = syntax::show_index_list(p, &self.vector_sizes, syntax::ints(itn, self.static_vector_sizes), &syntax::bools(itn, self.scalable_sizes));
+            let l = syntax::show_index_list(p, &self.vector_sizes, syntax::ints(ctx, self.static_vector_sizes), &syntax::bools(ctx, self.scalable_sizes));
             out.push_str(&format!(" vector_sizes {l}"));
         }
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_vector_sizes", "scalable_sizes"], &[], false));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["static_vector_sizes", "scalable_sizes"], &[], false));
         out.push_str(&syntax::show_operand_types(ssa, &s));
         out
     }

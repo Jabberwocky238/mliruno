@@ -3,14 +3,14 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, Interners, ShapedKind, Signedness, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Context, ShapedKind, Signedness, Ty, TypeData};
 
 use crate::{Constraint, OpTypes, Printer};
 use crate::shaped::Shaped;
 
 /// 转换类 op 的输入与输出类型（`CastOpInterface`）
 struct Cast<'t> {
-    itn: &'t Interners,
+    ctx: &'t Context,
     src: Ty,
     dst: Ty,
 }
@@ -26,21 +26,21 @@ enum Elem {
 impl<'t> Cast<'t> {
     /// 上游 `areValidCastInputsAndOutputs`：有秩 tensor 的编码相同，形状相容
     fn valid(&self) -> bool {
-        let encoding = |t| Shaped::of(t, self.itn).filter(|s| s.kind == ShapedKind::Tensor && s.shape.is_some()).map(|s| s.extras);
+        let encoding = |t| Shaped::of(t, self.ctx).filter(|s| s.kind == ShapedKind::Tensor && s.shape.is_some()).map(|s| s.extras);
         let same_encoding = match (encoding(self.src), encoding(self.dst)) {
             (Some(a), Some(b)) => a == b,
             _ => true,
         };
-        same_encoding && OpTypes::compatible_shapes(self.itn, [self.src, self.dst].into_iter())
+        same_encoding && OpTypes::compatible_shapes(self.ctx, [self.src, self.dst].into_iter())
     }
 
     /// 上游 `getTypeIfLike` / `getTypeIfLikeOrMemRef`：标量或 vector / tensor（`memref` 时也可以是 memref）的元素
     fn elem(&self, ty: Ty, memref: bool) -> Option<(Elem, Ty)> {
-        if Shaped::of(ty, self.itn).is_some_and(|s| s.kind == ShapedKind::MemRef && !memref) {
+        if Shaped::of(ty, self.ctx).is_some_and(|s| s.kind == ShapedKind::MemRef && !memref) {
             return None;
         }
-        let e = Shaped::elem_of(ty, self.itn);
-        let kind = match self.itn.ty_data(e) {
+        let e = Shaped::elem_of(ty, self.ctx);
+        let kind = match self.ctx.ty_data(e) {
             TypeData::Integer { .. } => Elem::Int,
             TypeData::Index => Elem::Index,
             TypeData::Float(_) => Elem::Float,
@@ -50,7 +50,7 @@ impl<'t> Cast<'t> {
     }
 
     fn bits(&self, t: Ty) -> u32 {
-        Shaped::bit_width_of(t, self.itn).unwrap_or(0)
+        Shaped::bit_width_of(t, self.ctx).unwrap_or(0)
     }
 
     /// 改变宽度的转换（`checkWidthChangeCast`）：元素同为 `kind`，`wider` 时结果更宽，否则更窄
@@ -73,14 +73,14 @@ impl<'t> Cast<'t> {
         if ok {
             return Ok(());
         }
-        Err(format!("operand type '{}' and result type '{}' are cast incompatible", Printer::type_text(self.itn, self.src), Printer::type_text(self.itn, self.dst)))
+        Err(format!("operand type '{}' and result type '{}' are cast incompatible", Printer::type_text(self.ctx, self.src), Printer::type_text(self.ctx, self.dst)))
     }
 
     /// 上游 `verifyExtOp` / `verifyTruncateOp`
     fn width_order(&self, wider: bool) -> Result<(), String> {
-        let (s, d) = (Shaped::elem_of(self.src, self.itn), Shaped::elem_of(self.dst, self.itn));
+        let (s, d) = (Shaped::elem_of(self.src, self.ctx), Shaped::elem_of(self.dst, self.ctx));
         let (ws, wd) = (self.bits(s), self.bits(d));
-        let text = |t| Printer::type_text(self.itn, t);
+        let text = |t| Printer::type_text(self.ctx, t);
         match wider {
             true if ws >= wd => Err(format!("result type '{}' must be wider than operand type '{}'", text(d), text(s))),
             false if ws <= wd => Err(format!("result type '{}' must be shorter than operand type '{}'", text(d), text(s))),
@@ -96,9 +96,9 @@ impl<'t> Cast<'t> {
 }
 
 /// `getI1SameShape`：vector / tensor 换成 i1 元素，其余为 i1
-fn i1_same_shape(itn: &Interners, ty: Ty) -> Ty {
-    match Shaped::of(ty, itn) {
-        Some(s) if s.kind != ShapedKind::MemRef => Shaped::with_elem(ty, Ty::I1, itn),
+fn i1_same_shape(ctx: &Context, ty: Ty) -> Ty {
+    match Shaped::of(ty, ctx) {
+        Some(s) if s.kind != ShapedKind::MemRef => Shaped::with_elem(ty, Ty::I1, ctx),
         _ => Ty::I1,
     }
 }
@@ -107,8 +107,8 @@ fn i1_same_shape(itn: &Interners, ty: Ty) -> Ty {
 pub struct IntWider;
 
 impl Constraint<(Ty, Ty)> for IntWider {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        Cast { itn, src: input, dst: out }.resize(Elem::Int, true)
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        Cast { ctx, src: input, dst: out }.resize(Elem::Int, true)
     }
 }
 
@@ -116,8 +116,8 @@ impl Constraint<(Ty, Ty)> for IntWider {
 pub struct IntNarrower;
 
 impl Constraint<(Ty, Ty)> for IntNarrower {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        Cast { itn, src: input, dst: out }.resize(Elem::Int, false)
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        Cast { ctx, src: input, dst: out }.resize(Elem::Int, false)
     }
 }
 
@@ -125,8 +125,8 @@ impl Constraint<(Ty, Ty)> for IntNarrower {
 pub struct FloatWider;
 
 impl Constraint<(Ty, Ty)> for FloatWider {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        Cast { itn, src: input, dst: out }.resize(Elem::Float, true)
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        Cast { ctx, src: input, dst: out }.resize(Elem::Float, true)
     }
 }
 
@@ -134,8 +134,8 @@ impl Constraint<(Ty, Ty)> for FloatWider {
 pub struct FloatNarrower;
 
 impl Constraint<(Ty, Ty)> for FloatNarrower {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        Cast { itn, src: input, dst: out }.resize(Elem::Float, false)
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        Cast { ctx, src: input, dst: out }.resize(Elem::Float, false)
     }
 }
 
@@ -143,8 +143,8 @@ impl Constraint<(Ty, Ty)> for FloatNarrower {
 pub struct IntToFloat;
 
 impl Constraint<(Ty, Ty)> for IntToFloat {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        let c = Cast { itn, src: input, dst: out };
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        let c = Cast { ctx, src: input, dst: out };
         c.compatible(c.int_float(Elem::Int, Elem::Float))
     }
 }
@@ -153,8 +153,8 @@ impl Constraint<(Ty, Ty)> for IntToFloat {
 pub struct FloatToInt;
 
 impl Constraint<(Ty, Ty)> for FloatToInt {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        let c = Cast { itn, src: input, dst: out };
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        let c = Cast { ctx, src: input, dst: out };
         c.compatible(c.int_float(Elem::Float, Elem::Int))
     }
 }
@@ -163,9 +163,9 @@ impl Constraint<(Ty, Ty)> for FloatToInt {
 pub struct IndexCastCompatible;
 
 impl Constraint<(Ty, Ty)> for IndexCastCompatible {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        let c = Cast { itn, src: input, dst: out };
-        let signless = |t| matches!(itn.ty_data(t), TypeData::Integer { signedness: Signedness::Signless, .. });
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        let c = Cast { ctx, src: input, dst: out };
+        let signless = |t| matches!(ctx.ty_data(t), TypeData::Integer { signedness: Signedness::Signless, .. });
         let ok = match (c.elem(c.src, true), c.elem(c.dst, true)) {
             (Some((ks, s)), Some((kd, d))) => c.valid() && ((ks == Elem::Index && signless(d)) || (signless(s) && kd == Elem::Index)),
             _ => false,
@@ -178,8 +178,8 @@ impl Constraint<(Ty, Ty)> for IndexCastCompatible {
 pub struct ArithBitcastCompatible;
 
 impl Constraint<(Ty, Ty)> for ArithBitcastCompatible {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        let c = Cast { itn, src: input, dst: out };
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        let c = Cast { ctx, src: input, dst: out };
         let ok = match (c.elem(c.src, true), c.elem(c.dst, true)) {
             (Some((ks, s)), Some((kd, d))) => c.valid() && ks != Elem::Index && kd != Elem::Index && c.bits(s) == c.bits(d),
             _ => false,
@@ -192,19 +192,19 @@ impl Constraint<(Ty, Ty)> for ArithBitcastCompatible {
 pub struct ConvertFCompatible;
 
 impl Constraint<(Ty, Ty)> for ConvertFCompatible {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        let c = Cast { itn, src: input, dst: out };
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        let c = Cast { ctx, src: input, dst: out };
         let ok = match (c.elem(c.src, false), c.elem(c.dst, false)) {
             (Some((Elem::Float, s)), Some((Elem::Float, d))) => c.valid() && s != d && c.bits(s) == c.bits(d),
             _ => false,
         };
         c.compatible(ok)?;
-        let (s, d) = (Shaped::elem_of(c.src, itn), Shaped::elem_of(c.dst, itn));
+        let (s, d) = (Shaped::elem_of(c.src, ctx), Shaped::elem_of(c.dst, ctx));
         if s == d {
-            return Err(format!("result element type '{}' must be different from operand element type '{}'", Printer::type_text(itn, d), Printer::type_text(itn, s)));
+            return Err(format!("result element type '{}' must be different from operand element type '{}'", Printer::type_text(ctx, d), Printer::type_text(ctx, s)));
         }
         if c.bits(s) != c.bits(d) {
-            return Err(format!("result element type '{}' must have the same bitwidth as operand element type '{}'", Printer::type_text(itn, d), Printer::type_text(itn, s)));
+            return Err(format!("result element type '{}' must have the same bitwidth as operand element type '{}'", Printer::type_text(ctx, d), Printer::type_text(ctx, s)));
         }
         Ok(())
     }
@@ -214,8 +214,8 @@ impl Constraint<(Ty, Ty)> for ConvertFCompatible {
 pub struct SameInputOutputTensorDims;
 
 impl Constraint<(Ty, Ty)> for SameInputOutputTensorDims {
-    fn check(itn: &Interners, (input, out): (Ty, Ty)) -> Result<(), String> {
-        let dims = |t| Shaped::of(t, itn).filter(|s| s.kind == ShapedKind::Tensor).and_then(|s| s.dims()).unwrap_or_default();
+    fn check(ctx: &Context, (input, out): (Ty, Ty)) -> Result<(), String> {
+        let dims = |t| Shaped::of(t, ctx).filter(|s| s.kind == ShapedKind::Tensor).and_then(|s| s.dims()).unwrap_or_default();
         if dims(input) != dims(out) {
             return Err(String::from("failed to verify that input and output have the same tensor dimensions"));
         }
@@ -227,8 +227,8 @@ impl Constraint<(Ty, Ty)> for SameInputOutputTensorDims {
 pub struct ResultI1SameShape;
 
 impl Constraint<(Ty, Ty)> for ResultI1SameShape {
-    fn check(itn: &Interners, (lhs, result): (Ty, Ty)) -> Result<(), String> {
-        if result != i1_same_shape(itn, lhs) {
+    fn check(ctx: &Context, (lhs, result): (Ty, Ty)) -> Result<(), String> {
+        if result != i1_same_shape(ctx, lhs) {
             return Err(String::from("failed to verify that result type has i1 element type and same shape as operands"));
         }
         Ok(())
@@ -239,15 +239,15 @@ impl Constraint<(Ty, Ty)> for ResultI1SameShape {
 pub struct SelectCondition;
 
 impl Constraint<(Ty, Ty)> for SelectCondition {
-    fn check(itn: &Interners, (condition, result): (Ty, Ty)) -> Result<(), String> {
+    fn check(ctx: &Context, (condition, result): (Ty, Ty)) -> Result<(), String> {
         if condition == Ty::I1 {
             return Ok(());
         }
-        if condition != i1_same_shape(itn, result) {
+        if condition != i1_same_shape(ctx, result) {
             return Err(String::from("failed to verify that condition is signless i1 or has matching shape"));
         }
-        if !Shaped::of(result, itn).is_some_and(|s| s.kind != ShapedKind::MemRef) {
-            return Err(format!("expected condition to be a signless i1, but got '{}'", Printer::type_text(itn, condition)));
+        if !Shaped::of(result, ctx).is_some_and(|s| s.kind != ShapedKind::MemRef) {
+            return Err(format!("expected condition to be a signless i1, but got '{}'", Printer::type_text(ctx, condition)));
         }
         Ok(())
     }
@@ -257,15 +257,15 @@ impl Constraint<(Ty, Ty)> for SelectCondition {
 pub struct ConstantType;
 
 impl Constraint<(&Attr, Ty)> for ConstantType {
-    fn check(itn: &Interners, (value, result): (&Attr, Ty)) -> Result<(), String> {
-        let ty = match itn.attr_data(*value) {
+    fn check(ctx: &Context, (value, result): (&Attr, Ty)) -> Result<(), String> {
+        let ty = match ctx.attr_data(*value) {
             AttrData::Int { ty, .. } | AttrData::WideInt { ty, .. } | AttrData::Float { ty, .. } | AttrData::Builtin { ty, .. } | AttrData::Extended { ty, .. } => *ty,
             _ => None,
         };
         if ty.is_some_and(|t| t != result) {
             return Err(String::from("failed to verify that all of {value, result} have same type"));
         }
-        if matches!(itn.ty_data(Shaped::elem_of(result, itn)), TypeData::Integer { signedness, .. } if *signedness != Signedness::Signless) {
+        if matches!(ctx.ty_data(Shaped::elem_of(result, ctx)), TypeData::Integer { signedness, .. } if *signedness != Signedness::Signless) {
             return Err(String::from("integer return type must be signless"));
         }
         Ok(())

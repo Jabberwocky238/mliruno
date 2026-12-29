@@ -24,7 +24,7 @@ pub struct ForeachMatchOp {
 impl<'a> IRParse<'a> for ForeachMatchOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.foreach_match", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.foreach_match", false);
         loop {
             if p.eat_kw("restrict_root") {
                 f.attr("restrict_root", Attr::UNIT);
@@ -51,8 +51,8 @@ impl<'a> IRParse<'a> for ForeachMatchOp {
                 break;
             }
         }
-        f.attr("matchers", p.interners().attr(AttrData::Array(matchers.into())));
-        f.attr("actions", p.interners().attr(AttrData::Array(actions.into())));
+        f.attr("matchers", p.ctx().attr(AttrData::Array(matchers.into())));
+        f.attr("actions", p.ctx().attr(AttrData::Array(actions.into())));
         f.operand(root);
         f.operands(&inputs);
         f.read_dict(p)?;
@@ -66,8 +66,7 @@ impl IRPrint for ForeachMatchOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = String::new();
         if self.restrict_root {
             out.push_str(" restrict_root");
@@ -80,10 +79,10 @@ impl IRPrint for ForeachMatchOp {
             out.push_str(&format!(", {}", p.value(*v)));
         }
         out.push(' ');
-        let (Some(ms), Some(acts)) = (Body::array(itn, self.matchers), Body::array(itn, self.actions)) else { return out };
-        let pairs: Vec<String> = ms.iter().zip(acts).map(|(&m, &a)| format!("{}{} -> {}", p.newline(4), Printer::attr_text(itn, m), Printer::attr_text(itn, a))).collect();
+        let (Some(ms), Some(acts)) = (Body::array(ctx, self.matchers), Body::array(ctx, self.actions)) else { return out };
+        let pairs: Vec<String> = ms.iter().zip(acts).map(|(&m, &a)| format!("{}{} -> {}", p.newline(4), Printer::attr_text(ctx, m), Printer::attr_text(ctx, a))).collect();
         out.push_str(&pairs.join(", "));
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["matchers", "actions", "restrict_root", "flatten_results"], &[], false));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["matchers", "actions", "restrict_root", "flatten_results"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }
@@ -99,8 +98,8 @@ impl ForeachMatchOp {
 fn symbol(p: &mut Cursor<'_, '_>) -> Result<Attr, ParseError> {
     p.ws();
     let name = p.symbol_name()?;
-    let itn = p.interners();
-    Ok(itn.attr(AttrData::SymbolRef(Box::from([itn.sym(&name)]))))
+    let ctx = p.ctx();
+    Ok(ctx.attr(AttrData::SymbolRef(Box::from([ctx.sym(&name)]))))
 }
 
 /// MLIR 的 `ForeachMatchOp::getAsmResultNames`

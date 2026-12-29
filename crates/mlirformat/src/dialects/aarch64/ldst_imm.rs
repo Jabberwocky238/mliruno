@@ -255,12 +255,12 @@ impl Form {
     /// 读入后登记寄存器：读数据（存数）与 Rn，写 Rt（取数）与回写的 Rn
     fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rt: DataReg, rn: Gpr, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId, mut def: impl FnMut(Option<u32>)) -> Fields {
         let data = if self.store {
-            let ty = rt.ty(ssa.cfg().interners());
+            let ty = rt.ty(ssa.ctx());
             read(ssa, rt.unit(), ty)
         } else {
             ValueId::default()
         };
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let n = read(ssa, rn.unit(R31::Sp), ty);
         if !self.store {
             def(rt.def_unit());

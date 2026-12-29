@@ -1,7 +1,7 @@
 //! 命名 op 共用的 custom 形式（MLIR 的 `parseNamedStructuredOp` / `printNamedStructuredOp`）：
 //! `[indexing_maps = [..]] {attrs} ins(%a, .. : t, ..) outs(%c, .. : t, ..) [-> t / (t, ..)]`。
 
-use mlircontext::{Attr, AttrData, AttrTrait, Context, Interners, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
 use crate::{AffineExpr, AffineMap, Body, Cursor, ParseError, Printer, Shaped};
 
@@ -19,8 +19,8 @@ pub struct Named {
 
 impl Named {
     /// 取出属性 `name`（命名 op 自己的 property，如 `cast`）；只写名字、没有值的取掉后为 `None`
-    pub fn take(&mut self, itn: &Interners, name: &str) -> Option<Attr> {
-        let at = self.attrs.iter().position(|a| itn.sym_str(a.0) == name)?;
+    pub fn take(&mut self, ctx: &Context, name: &str) -> Option<Attr> {
+        let at = self.attrs.iter().position(|a| ctx.sym_str(a.0) == name)?;
         Some(self.attrs.remove(at).1).filter(|a| *a != Attr::UNIT)
     }
 
@@ -76,26 +76,26 @@ fn print_operands(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &str, v
     if vs.is_empty() {
         return String::new();
     }
-    format!(" {kw}({} : {})", p.values(vs), Printer::types_text(ssa.cfg().interners(), vs.iter().map(|v| ssa.value(*v).ty())))
+    format!(" {kw}({} : {})", p.values(vs), Printer::types_text(ssa.ctx(), vs.iter().map(|v| ssa.value(*v).ty())))
 }
 
 /// 打印：`maps` 只在与缺省值不同时写出；`props` 是命名 op 自己写进 attr-dict 的 property（如 `cast`）
 pub fn print(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, maps: Option<Attr>, props: &[(Sym, Attr)], attrs: &[(Sym, Attr)], inputs: &[ValueId], outputs: &[ValueId], results: &[Ty]) -> String {
-    let itn = ssa.cfg().interners();
+    let ctx = ssa.ctx();
     let mut out = String::new();
     if let Some(m) = maps {
-        out.push_str(&format!(" indexing_maps = {}", Printer::attr_text(itn, m)));
+        out.push_str(&format!(" indexing_maps = {}", Printer::attr_text(ctx, m)));
     }
     // 校验时缓存的 maps 不打印（同 MLIR）
-    let mut all: Vec<(Sym, Attr)> = props.iter().chain(attrs).filter(|a| itn.sym_str(a.0) != "linalg.memoized_indexing_maps").copied().collect();
-    all.sort_by_key(|a| itn.sym_str(a.0));
-    out.push_str(&p.attr_dict(itn, &all, &[]));
+    let mut all: Vec<(Sym, Attr)> = props.iter().chain(attrs).filter(|a| ctx.sym_str(a.0) != "linalg.memoized_indexing_maps").copied().collect();
+    all.sort_by_key(|a| ctx.sym_str(a.0));
+    out.push_str(&p.attr_dict(ctx, &all, &[]));
     out.push_str(&print_operands(p, ssa, "ins", inputs));
     out.push_str(&print_operands(p, ssa, "outs", outputs));
     match results {
         [] => {}
-        [t] => out.push_str(&format!(" -> {}", Printer::type_text(itn, *t))),
-        ts => out.push_str(&format!(" -> ({})", Printer::types_text(itn, ts.iter().copied()))),
+        [t] => out.push_str(&format!(" -> {}", Printer::type_text(ctx, *t))),
+        ts => out.push_str(&format!(" -> ({})", Printer::types_text(ctx, ts.iter().copied()))),
     }
     out
 }
@@ -113,8 +113,8 @@ pub struct NamedParts<'s> {
 
 impl NamedParts<'_> {
     /// `[affine_map<..>, ..]` 属性里的 maps
-    pub fn maps_of(itn: &Interners, a: Attr) -> Option<Vec<AffineMap>> {
-        Body::array(itn, a)?.iter().map(|&x| AffineMap::of(x, itn)).collect()
+    pub fn maps_of(ctx: &Context, a: Attr) -> Option<Vec<AffineMap>> {
+        Body::array(ctx, a)?.iter().map(|&x| AffineMap::of(x, ctx)).collect()
     }
 }
 
@@ -124,30 +124,30 @@ pub trait NamedStructured {
 }
 
 /// `[affine_map<..>, ..]` 是否等于缺省的 `defaults`（按结构比较）
-pub fn is_default_maps(itn: &Interners, maps: Attr, defaults: &[AffineMap]) -> bool {
-    NamedParts::maps_of(itn, maps).is_some_and(|m| m == defaults)
+pub fn is_default_maps(ctx: &Context, maps: Attr, defaults: &[AffineMap]) -> bool {
+    NamedParts::maps_of(ctx, maps).is_some_and(|m| m == defaults)
 }
 
 /// 缺省 maps 的属性：`[affine_map<..>, ..]`
-pub fn maps_attr(itn: &Interners, defaults: &[AffineMap]) -> Attr {
-    itn.attr(AttrData::Array(defaults.iter().map(|m| m.attr(itn)).collect()))
+pub fn maps_attr(ctx: &Context, defaults: &[AffineMap]) -> Attr {
+    ctx.attr(AttrData::Array(defaults.iter().map(|m| m.attr(ctx)).collect()))
 }
 
 /// 缓存的 maps：符号代入 `syms` 后化简（没有符号的原样），结果不带符号
-pub fn memo_maps(itn: &Interners, maps: &[AffineMap], syms: &[AffineExpr]) -> Attr {
+pub fn memo_maps(ctx: &Context, maps: &[AffineMap], syms: &[AffineExpr]) -> Attr {
     let bound = maps.iter().map(|m| {
         if m.syms == 0 {
-            return m.attr(itn);
+            return m.attr(ctx);
         }
         let results = m.results.iter().map(|r| r.replace(&[], syms).simplify(m.dims, 0)).collect();
-        AffineMap { dims: m.dims, syms: 0, results }.attr(itn)
+        AffineMap { dims: m.dims, syms: 0, results }.attr(ctx)
     });
-    itn.attr(AttrData::Array(bound.collect()))
+    ctx.attr(AttrData::Array(bound.collect()))
 }
 
 /// `dense<..>` 整数属性的第 `i` 个值（`dense<3>` 为每个都是 3）；没有属性时为 1（strides / dilations 的缺省值）
-pub fn dense_at(itn: &Interners, a: Option<Attr>, i: usize) -> i64 {
-    let Some(body) = a.and_then(|a| Body::builtin(itn, a, "dense")) else { return 1 };
+pub fn dense_at(ctx: &Context, a: Option<Attr>, i: usize) -> i64 {
+    let Some(body) = a.and_then(|a| Body::builtin(ctx, a, "dense")) else { return 1 };
     let inner = body.trim_start_matches('<').trim_end_matches('>').trim();
     let item = match inner.strip_prefix('[') {
         Some(list) => list.trim_end_matches(']').split(',').nth(i).unwrap_or("1"),
@@ -158,7 +158,7 @@ pub fn dense_at(itn: &Interners, a: Option<Attr>, i: usize) -> i64 {
 
 /// 目标风格 op 的结果：`outs` 中张量类型的那些
 pub fn tensor_results(ssa: &StaticSingleAssignment<'_>, outs: &[Ty]) -> Vec<Ty> {
-    outs.iter().copied().filter(|&t| Shaped::tensor(t, ssa.cfg().interners()).is_some()).collect()
+    outs.iter().copied().filter(|&t| Shaped::tensor(t, ssa.ctx()).is_some()).collect()
 }
 
 /// 短形式 `{ arith.addf {attrs} }` 能否表示函数体 `r`：只有一个块，块里恰是“payload op + linalg.yield 它的结果”，
@@ -184,11 +184,11 @@ pub fn short_payload(ssa: &StaticSingleAssignment<'_>, r: RegionId, init_first: 
 /// ` { arith.addf {attrs} }`：payload 的属性中只省掉 `#arith.fastmath<none>`（同 MLIR 的 `printShortForm`；
 /// `#arith.overflow<none>` 照写）
 pub fn print_short(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, payload: OpId) -> String {
-    let (op, itn) = (ssa.op(payload).data(), ssa.cfg().interners());
-    let mut all: Vec<(Sym, Attr)> = op.prop_list(itn).filter(|&(_, v)| Printer::attr_text(itn, v) != "#arith.fastmath<none>").map(|(n, v)| (itn.sym(n), v)).collect();
+    let (op, ctx) = (ssa.op(payload).data(), ssa.ctx());
+    let mut all: Vec<(Sym, Attr)> = op.prop_list(ctx).filter(|&(_, v)| Printer::attr_text(ctx, v) != "#arith.fastmath<none>").map(|(n, v)| (ctx.sym(n), v)).collect();
     all.extend(op.attrs());
-    all.sort_by_key(|a| itn.sym_str(a.0));
-    format!(" {{ {}{} }}", itn.sym_str(op.name()), p.attr_dict(itn, &all, &[]))
+    all.sort_by_key(|a| ctx.sym_str(a.0));
+    format!(" {{ {}{} }}", ctx.sym_str(op.name()), p.attr_dict(ctx, &all, &[]))
 }
 
 /// 短形式 `{ name {attrs} }`；没有时为 `None`

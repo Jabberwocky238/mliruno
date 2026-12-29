@@ -27,8 +27,8 @@ impl ContextConstraint<()> for AttrSizedResultSegments {
 
 fn sizes(ssa: &StaticSingleAssignment<'_>, op: OpId, part: Part, attr: &str, what: &str) -> Result<(), String> {
     let n = ssa.op(op).data();
-    let itn = ssa.cfg().interners();
-    let Some(AttrData::DenseArray { values: vals, .. }) = n.prop_or_attr(itn, attr).map(|a| itn.attr_data(a)) else {
+    let ctx = ssa.ctx();
+    let Some(AttrData::DenseArray { values: vals, .. }) = n.prop_or_attr(ctx, attr).map(|a| ctx.attr_data(a)) else {
         return Err(format!("requires dense i32 array attribute '{attr}'"));
     };
     let groups = n.group_sizes(part).len();

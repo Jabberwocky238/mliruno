@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Interners, Ty, TypeData};
+use mlircontext::{Context, Ty, TypeData};
 
 use crate::Constraint;
 
@@ -10,8 +10,8 @@ use crate::Constraint;
 pub struct CalleeTypes;
 
 impl Constraint<(Ty, &[Ty], &[Ty])> for CalleeTypes {
-    fn check(itn: &Interners, (callee, args, results): (Ty, &[Ty], &[Ty])) -> Result<(), crate::VerifyMsg> {
-        let TypeData::Function { inputs, results: want } = itn.ty_data(callee) else { return Ok(()) };
+    fn check(ctx: &Context, (callee, args, results): (Ty, &[Ty], &[Ty])) -> Result<(), crate::VerifyMsg> {
+        let TypeData::Function { inputs, results: want } = ctx.ty_data(callee) else { return Ok(()) };
         if **inputs != *args {
             return Err(String::from("failed to verify that callee input types match argument types").into());
         }

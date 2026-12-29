@@ -8,7 +8,7 @@
 //! map 里的维、符号、层可以起任意名字，读入时换成 `d<i>` / `s<i>`；打印同上游 `print`：`<{ map = [s..](d..) -> (表达式 : 层类型, ..)`，
 //! 再只写非缺省的 `posWidth` / `crdWidth` / `explicitVal` / `implicitVal`。
 
-use mlircontext::{Interners, Ty};
+use mlircontext::{Context, Ty};
 
 use crate::{AffineExpr, AffineMap, Printer};
 
@@ -189,7 +189,7 @@ fn rename(expr: &str, dims: &[String], syms: &[String]) -> String {
 
 impl SparseEncoding {
     /// 读 `<{ .. }>` 正文；不合语法为 `None`
-    pub fn parse(itn: &Interners, body: &str) -> Option<Self> {
+    pub fn parse(ctx: &Context, body: &str) -> Option<Self> {
         let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim().strip_prefix('{')?.strip_suffix('}')?;
         let mut enc = SparseEncoding { dim_to_lvl: AffineMap { dims: 0, syms: 0, results: Vec::new() }, lvl_types: Vec::new(), dim_slices: Vec::new(), pos_width: 0, crd_width: 0, explicit_val: None, implicit_val: None };
         for item in split_top(inner, ',').into_iter().map(str::trim).filter(|s| !s.is_empty()) {
@@ -199,8 +199,8 @@ impl SparseEncoding {
                 "map" => enc.parse_map(value)?,
                 "posWidth" => enc.pos_width = value.parse().ok()?,
                 "crdWidth" => enc.crd_width = value.parse().ok()?,
-                "explicitVal" => enc.explicit_val = Some(Self::value_text(itn, value)),
-                "implicitVal" => enc.implicit_val = Some(Self::value_text(itn, value)),
+                "explicitVal" => enc.explicit_val = Some(Self::value_text(ctx, value)),
+                "implicitVal" => enc.implicit_val = Some(Self::value_text(ctx, value)),
                 _ => return None,
             }
         }
@@ -208,9 +208,9 @@ impl SparseEncoding {
     }
 
     /// 数值属性按属性的打印规整（`1.0 : f32` → `1.000000e+00 : f32`）；读不了时只规整空白
-    fn value_text(itn: &Interners, value: &str) -> String {
-        match crate::Cursor::parse_attr(itn, value) {
-            Ok(a) => Printer::attr_text(itn, a),
+    fn value_text(ctx: &Context, value: &str) -> String {
+        match crate::Cursor::parse_attr(ctx, value) {
+            Ok(a) => Printer::attr_text(ctx, a),
             Err(_) => value.split_whitespace().collect::<Vec<_>>().join(" "),
         }
     }
@@ -299,17 +299,17 @@ impl SparseEncoding {
     }
 
     /// 读入时规整：`#sparse_tensor.encoding` 的正文换成上游的打印形式；不是它或读不了为 `None`
-    pub fn normalize(itn: &Interners, name: &str, body: &str) -> Option<String> {
+    pub fn normalize(ctx: &Context, name: &str, body: &str) -> Option<String> {
         if name != "sparse_tensor.encoding" {
             return None;
         }
-        let out = Self::parse(itn, body)?.show();
+        let out = Self::parse(ctx, body)?.show();
         (out != body).then_some(out)
     }
 
     /// 正文里嵌着的各个 `#sparse_tensor.encoding<..>`（如 `!sparse_tensor.storage_specifier<#sparse_tensor.encoding<..>>`）
     /// 都换成规整形式；没有要换的为 `None`
-    pub fn normalize_nested(itn: &Interners, body: &str) -> Option<String> {
+    pub fn normalize_nested(ctx: &Context, body: &str) -> Option<String> {
         const KEY: &str = "#sparse_tensor.encoding";
         if !body.contains(KEY) {
             return None;
@@ -340,7 +340,7 @@ impl SparseEncoding {
             }
             let Some(end) = end else { break };
             let inner = &rest[..end];
-            match Self::parse(itn, inner) {
+            match Self::parse(ctx, inner) {
                 Some(e) => {
                     let n = e.show();
                     changed |= n != inner;
@@ -355,13 +355,13 @@ impl SparseEncoding {
     }
 
     /// 位置数组的元素类型（`posWidth` 为 0 时是 index）
-    pub fn pos_type(&self, itn: &Interners) -> Ty {
-        if self.pos_width == 0 { Ty::INDEX } else { itn.int(self.pos_width) }
+    pub fn pos_type(&self, ctx: &Context) -> Ty {
+        if self.pos_width == 0 { Ty::INDEX } else { ctx.int(self.pos_width) }
     }
 
     /// 坐标数组的元素类型（`crdWidth` 为 0 时是 index）
-    pub fn crd_type(&self, itn: &Interners) -> Ty {
-        if self.crd_width == 0 { Ty::INDEX } else { itn.int(self.crd_width) }
+    pub fn crd_type(&self, ctx: &Context) -> Ty {
+        if self.crd_width == 0 { Ty::INDEX } else { ctx.int(self.crd_width) }
     }
 
     /// 打头的 batch 层数
@@ -436,10 +436,10 @@ impl SparseEncoding {
 
 #[cfg(test)]
 mod tests {
-    use super::{Interners, SparseEncoding};
+    use super::{Context, SparseEncoding};
 
     fn norm(s: &str) -> String {
-        SparseEncoding::parse(&Interners::default(), s).expect("能读").show()
+        SparseEncoding::parse(&Context::new(), s).expect("能读").show()
     }
 
     #[test]

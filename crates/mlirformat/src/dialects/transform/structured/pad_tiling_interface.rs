@@ -24,7 +24,7 @@ pub struct PadTilingInterfaceOp {
 impl<'a> IRParse<'a> for PadTilingInterfaceOp {
     #[allow(unused_variables)]
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = syntax::Form::new(p.interners(), "transform.structured.pad_tiling_interface", false);
+        let mut f = syntax::Form::new(p.ctx(), "transform.structured.pad_tiling_interface", false);
         let target = p.value(ssa)?;
         if !p.eat_kw("to") {
             return p.err("expected `to`");
@@ -49,16 +49,15 @@ impl IRPrint for PadTilingInterfaceOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let s = self.to_op(itn);
+        let s = self.to_op(ctx);
         let mut out = format!(" {} to", p.value(self.target));
         if self.static_padding_sizes.is_some() {
-            out.push_str(&format!(" padding_sizes {}", syntax::show_list(p, itn, &self.padding_sizes, self.static_padding_sizes)));
+            out.push_str(&format!(" padding_sizes {}", syntax::show_list(p, ctx, &self.padding_sizes, self.static_padding_sizes)));
         }
         if self.pad_to_multiple_of {
             out.push_str(" pad_to_multiple_of");
         }
-        out.push_str(&syntax::dict::<Self>(p, itn, &s, &["static_padding_sizes", "pad_to_multiple_of"], &[("padding_values", "[]")], false));
+        out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["static_padding_sizes", "pad_to_multiple_of"], &[("padding_values", "[]")], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

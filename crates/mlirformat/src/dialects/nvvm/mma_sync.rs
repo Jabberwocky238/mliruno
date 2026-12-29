@@ -75,13 +75,13 @@ impl MmaOp {
         Self::infer_mma_type(first, accumulator)
     }
 
-    pub(super) fn mma_type_attr(itn: &Interners, word: &str) -> Attr {
-        crate::Body::attr(itn, "nvvm.mma_type", &format!("<{word}>"))
+    pub(super) fn mma_type_attr(ctx: &Context, word: &str) -> Attr {
+        crate::Body::attr(ctx, "nvvm.mma_type", &format!("<{word}>"))
     }
 
     /// 从属性列表里取出名为 `name` 的一项；没有值的写法取出后为 `None`
-    pub(super) fn take(itn: &Interners, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> Option<Attr> {
-        let i = attrs.iter().position(|&(n, _)| itn.sym_str(n) == name)?;
+    pub(super) fn take(ctx: &Context, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> Option<Attr> {
+        let i = attrs.iter().position(|&(n, _)| ctx.sym_str(n) == name)?;
         Some(attrs.remove(i).1).filter(|&a| a != Attr::UNIT)
     }
 }
@@ -145,8 +145,8 @@ impl<'a> IRParse<'a> for MmaOp {
         }
         p.expect("->")?;
         op.res = p.ty()?;
-        let itn = ssa.cfg().interners();
-        let mut take = |name: &str| Self::take(itn, &mut attrs, name);
+        let ctx = ssa.ctx();
+        let mut take = |name: &str| Self::take(ctx, &mut attrs, name);
         let shape = take("shape");
         let layout_a = take("layoutA");
         let layout_b = take("layoutB");
@@ -160,8 +160,8 @@ impl<'a> IRParse<'a> for MmaOp {
         for (i, name) in ["multiplicandAPtxType", "multiplicandBPtxType"].into_iter().enumerate() {
             let v = match take(name) {
                 Some(v) => Some(v),
-                None => match Self::infer_mma_type(&Printer::type_text(itn, types[i]), true) {
-                    Some(w) => Some(Self::mma_type_attr(itn, w)),
+                None => match Self::infer_mma_type(&Printer::type_text(ctx, types[i]), true) {
+                    Some(w) => Some(Self::mma_type_attr(ctx, w)),
                     None => return p.err(format!("attribute {name} is not provided explicitly and cannot be inferred")),
                 },
             };
@@ -171,7 +171,7 @@ impl<'a> IRParse<'a> for MmaOp {
                 op.multiplicand_b_ptx_type = v;
             }
         }
-        attrs.retain(|&(n, _)| itn.sym_str(n) != "operandSegmentSizes");
+        attrs.retain(|&(n, _)| ctx.sym_str(n) != "operandSegmentSizes");
         op.attrs = attrs;
         [op.operand_a, op.operand_b, op.operand_c] = frags;
         Ok(op)
@@ -181,14 +181,14 @@ impl<'a> IRParse<'a> for MmaOp {
 impl IRPrint for MmaOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let frags = [("A", &self.operand_a), ("B", &self.operand_b), ("C", &self.operand_c)];
-        let itn = ssa.cfg().interners();
-        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(itn, ssa.value(*v).ty()));
+        let ctx = ssa.ctx();
+        let first_ty = |vs: &Vec<ValueId>| vs.first().map(|v| Printer::type_text(ctx, ssa.value(*v).ty()));
         let mut out = String::new();
         for (name, vs) in frags {
             out.push_str(&format!(" {name}[{}] ", p.values(vs)));
         }
         let mut all = self.attrs.clone();
-        let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (itn.sym(name), a)));
+        let mut put = |name: &str, a: Option<Attr>| all.extend(a.map(|a| (ctx.sym(name), a)));
         put("shape", Some(self.shape));
         put("b1Op", self.b1_op);
         put("intOverflowBehavior", self.int_overflow_behavior);
@@ -202,10 +202,10 @@ impl IRPrint for MmaOp {
         if !inferable(&self.operand_b) {
             put("multiplicandBPtxType", self.multiplicand_b_ptx_type);
         }
-        all.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
-        out.push_str(&p.attr_dict(itn, &all, &["operandSegmentSizes"]));
+        all.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
+        out.push_str(&p.attr_dict(ctx, &all, &["operandSegmentSizes"]));
         let tys: Vec<String> = frags.iter().map(|(_, vs)| first_ty(vs).unwrap_or_default()).collect();
-        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(itn, self.res)));
+        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(ctx, self.res)));
         out
     }
 }

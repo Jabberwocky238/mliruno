@@ -62,16 +62,16 @@ impl<'a> IRParse<'a> for DmaStartOp {
 
 impl IRPrint for DmaStartOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let vs = &self.operands;
         let mut at = 0;
         let mut parts = Vec::new();
         let mut types = Vec::new();
         for map in [self.src_map, self.dst_map, self.tag_map] {
-            let n = AffineMap::inputs_of(itn, map);
+            let n = AffineMap::inputs_of(ctx, map);
             let (Some(m), Some(idx)) = (vs.get(at), vs.get(at + 1..at + 1 + n)) else { return String::from(" <<invalid affine.dma_start>>") };
-            parts.push(format!("{}{}", p.value(*m), show_access(p, itn, map, idx)));
-            types.push(Printer::type_text(itn, ssa.value(*m).ty()));
+            parts.push(format!("{}{}", p.value(*m), show_access(p, ctx, map, idx)));
+            types.push(Printer::type_text(ctx, ssa.value(*m).ty()));
             at += 1 + n;
         }
         let rest = vs.get(at..).unwrap_or(&[]);
@@ -84,9 +84,9 @@ impl crate::MemAccess for DmaStartOp {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
     fn mem_access(&self, ssa: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
-        let itn = ssa.cfg().interners();
-        let dst = 1 + AffineMap::inputs_of(itn, self.src_map);
-        let tag = dst + 1 + AffineMap::inputs_of(itn, self.dst_map);
+        let ctx = ssa.ctx();
+        let dst = 1 + AffineMap::inputs_of(ctx, self.src_map);
+        let tag = dst + 1 + AffineMap::inputs_of(ctx, self.dst_map);
         let (Some(&s), Some(&d), Some(&t)) = (self.operands.first(), self.operands.get(dst), self.operands.get(tag)) else { return None };
         let whole = || crate::AccessSize::Whole;
         Some(alloc::vec![crate::Access::read(s, whole()), crate::Access::write(d, whole()), crate::Access::read(t, whole())])

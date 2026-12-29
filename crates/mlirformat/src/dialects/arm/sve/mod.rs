@@ -1,7 +1,7 @@
 //! SVE（上游 `arm_sve`）：可伸缩向量（`vector<[4]xf32>`）与谓词掩码（`vector<[4]xi1>`）上的运算。
 
 #[allow(unused_imports)]
-use mlircontext::{Interners, Ty, TypeData, ValueId};
+use mlircontext::{Context, Ty, TypeData, ValueId};
 
 #[allow(unused_imports)]
 use crate::mlir;

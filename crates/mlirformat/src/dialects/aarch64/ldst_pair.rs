@@ -63,7 +63,7 @@ impl Form {
     /// 取数：（基址，偏移，Rt，Rt2，回写的基址）；偏移形式的最后一项不用
     pub(super) fn parse_load<'a, R: Reg, const S: i64>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(ValueId, PairOff<S>, R, R, GprXSp), ParseError> {
         let (rt, rt2, rn, offset) = self.parse::<R, S>(p, true)?;
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let base = p.read_reg(ssa, rn.unit(), ty);
         p.def_reg(rt.def_unit());
         p.def_reg(rt2.def_unit());
@@ -74,11 +74,11 @@ impl Form {
     /// 存数：（Rt，Rt2，基址，偏移，回写的基址）；偏移形式的最后一项不用
     pub(super) fn parse_store<'a, R: Reg, const S: i64>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, ValueId, PairOff<S>, GprXSp), ParseError> {
         let (rt, rt2, rn, offset) = self.parse::<R, S>(p, false)?;
-        let ty = rt.ty(ssa.cfg().interners());
+        let ty = rt.ty(ssa.ctx());
         let data = p.read_reg(ssa, rt.unit(), ty);
-        let ty = rt2.ty(ssa.cfg().interners());
+        let ty = rt2.ty(ssa.ctx());
         let data2 = p.read_reg(ssa, rt2.unit(), ty);
-        let ty = rn.ty(ssa.cfg().interners());
+        let ty = rn.ty(ssa.ctx());
         let base = p.read_reg(ssa, rn.unit(), ty);
         self.def_wb(p, rn);
         Ok((data, data2, base, offset, rn))
@@ -111,7 +111,7 @@ impl Form {
 
 /// 值 `v` 的寄存器，按 `R` 读
 pub(super) fn reg_read<R: Reg>(ssa: &StaticSingleAssignment<'_>, v: ValueId, op: &str) -> Result<R, PrintError> {
-    R::from_type(ssa.cfg().interners(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
+    R::from_type(ssa.ctx(), ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
 }
 
 /// 寄存器的汇编名；虚拟寄存器报错

@@ -129,7 +129,7 @@ impl crate::MemAccess for Csrrs {
 
     fn mem_access(&self, ssa: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         let mut out = alloc::vec![crate::Access::read_any(crate::AccessResource::Volatile)];
-        if Gpr::from_ty(ssa.cfg().interners(), ssa.value(self.rs1).ty()).ok() != Some(Gpr::ZERO) || self.frm.is_some() {
+        if Gpr::from_ty(ssa.ctx(), ssa.value(self.rs1).ty()).ok() != Some(Gpr::ZERO) || self.frm.is_some() {
             out.push(crate::Access::write_any(crate::AccessResource::Volatile));
         }
         Some(out)

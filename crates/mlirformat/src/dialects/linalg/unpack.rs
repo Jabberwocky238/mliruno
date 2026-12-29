@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, Interners};
+use mlircontext::{Attr, Context};
 
 /// `linalg.unpack %src [outer_dims_perm = [..]] inner_dims_pos = [..] inner_tiles = [..] into %dest {attrs} : t -> u`
 ///
@@ -35,13 +35,13 @@ fn dense(p: &mut Cursor<'_, '_>) -> Result<Attr, ParseError> {
         let n: u64 = p.number()?;
         Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
     })?;
-    Ok(p.interners().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }))
+    Ok(p.ctx().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }))
 }
 
-fn dense_text(itn: &Interners, a: Attr) -> String {
-    match itn.attr_data(a) {
+fn dense_text(ctx: &Context, a: Attr) -> String {
+    match ctx.attr_data(a) {
         AttrData::DenseArray { values, .. } => format!("[{}]", values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", ")),
-        _ => Printer::attr_text(itn, a),
+        _ => Printer::attr_text(ctx, a),
     }
 }
 
@@ -71,12 +71,12 @@ impl<'a> IRParse<'a> for UnPackOp {
         for v in &op.inner_tiles {
             p.typed(ssa, *v, Ty::INDEX);
         }
-        op.result = Some(dest_ty).filter(|t| Shaped::tensor(*t, ssa.cfg().interners()).is_some()).into_iter().collect();
-        let itn = p.interners();
-        let segments = itn.sym("operandSegmentSizes");
+        op.result = Some(dest_ty).filter(|t| Shaped::tensor(*t, ssa.ctx()).is_some()).into_iter().collect();
+        let ctx = p.ctx();
+        let segments = ctx.sym("operandSegmentSizes");
         if !op.attrs.iter().any(|a| a.0 == segments) {
-            op.attrs.push((segments, itn.attr(AttrData::DenseArray { elem: Ty::I32, values: Box::from([1, 1, 0, op.inner_tiles.len() as i64]) })));
-            op.attrs.sort_by_key(|a| itn.sym_str(a.0));
+            op.attrs.push((segments, ctx.attr(AttrData::DenseArray { elem: Ty::I32, values: Box::from([1, 1, 0, op.inner_tiles.len() as i64]) })));
+            op.attrs.sort_by_key(|a| ctx.sym_str(a.0));
         }
         Ok(op)
     }
@@ -86,16 +86,16 @@ impl IRPrint for UnPackOp {
     const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
 
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
+        let ctx = ssa.ctx();
         let mut out = format!(" {}", p.value(self.source));
         if let Some(perm) = self.outer_dims_perm {
-            out.push_str(&format!(" outer_dims_perm = {}", dense_text(itn, perm)));
+            out.push_str(&format!(" outer_dims_perm = {}", dense_text(ctx, perm)));
         }
-        out.push_str(&format!(" inner_dims_pos = {}", dense_text(itn, self.inner_dims_pos)));
-        out.push_str(&format!(" inner_tiles = {}", p.index_list(itn, &self.inner_tiles, self.static_inner_tiles, "[", "]")));
+        out.push_str(&format!(" inner_dims_pos = {}", dense_text(ctx, self.inner_dims_pos)));
+        out.push_str(&format!(" inner_tiles = {}", p.index_list(ctx, &self.inner_tiles, self.static_inner_tiles, "[", "]")));
         out.push_str(&format!(" into {}", p.value(self.dest)));
-        out.push_str(&p.attr_dict(itn, &self.attrs, &["operandSegmentSizes"]));
-        out.push_str(&format!(" : {} -> {}", Printer::type_text(itn, ssa.value(self.source).ty()), Printer::type_text(itn, ssa.value(self.dest).ty())));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &["operandSegmentSizes"]));
+        out.push_str(&format!(" : {} -> {}", Printer::type_text(ctx, ssa.value(self.source).ty()), Printer::type_text(ctx, ssa.value(self.dest).ty())));
         out
     }
 }

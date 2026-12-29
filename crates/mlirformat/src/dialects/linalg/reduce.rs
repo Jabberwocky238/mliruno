@@ -29,7 +29,7 @@ impl<'a> IRParse<'a> for Reduce {
             let n: u64 = p.number()?;
             Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
         })?;
-        let mut r = Reduce { dimensions: ssa.cfg().interners().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }), result: tensor_results(ssa, &inits_ty), ..Default::default() };
+        let mut r = Reduce { dimensions: ssa.ctx().attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }), result: tensor_results(ssa, &inits_ty), ..Default::default() };
         r.attrs = p.opt_dict()?;
         operands.extend(inits);
         operands_ty.extend(inits_ty);
@@ -53,17 +53,16 @@ impl IRPrint for Reduce {
     const ARG_NAMES: Option<crate::ArgNamesFn<Self>> = Some(Self::arg_names);
 
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
         let half = self.operands.len() / 2;
         let short = short_payload(ssa, self.combiner, true);
         let mut out = short.map(|op| print_short(p, ssa, op)).unwrap_or_default();
         out.push_str(&print_named(p, ssa, None, &[], &[], &self.operands[..half], &self.operands[half..], &[]));
-        let dims = match itn.attr_data(self.dimensions) {
+        let dims = match ctx.attr_data(self.dimensions) {
             AttrData::DenseArray { values, .. } => values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "),
             _ => String::new(),
         };
         out.push_str(&format!(" dimensions = [{dims}] "));
-        out.push_str(&p.attr_dict(itn, &self.attrs, &[]));
+        out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
         if short.is_none() {
             out.push_str(&p.region_with_signature(ctx, ssa, self.combiner));
         }

@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Attr, AttrData, Interners, TypeData};
+use mlircontext::{Attr, AttrData, Context, TypeData};
 
 use super::common::{position_attr, position_of, take, with_props};
 use crate::Body;
@@ -55,15 +55,15 @@ impl<'a> IRParse<'a> for SwitchOp {
             }
             p.expect("]")?;
         }
-        let case_values = if values.is_empty() { None } else { Some(case_values_attr(ssa.cfg().interners(), &values, ty)) };
+        let case_values = if values.is_empty() { None } else { Some(case_values_attr(ssa.ctx(), &values, ty)) };
         let mut attrs = p.opt_dict()?;
-        let branch_weights = take(ssa.cfg().interners(), &mut attrs, "branch_weights");
+        let branch_weights = take(ssa.ctx(), &mut attrs, "branch_weights");
         Ok(SwitchOp {
             value,
             default_operands,
             case_operands,
             case_values,
-            case_operand_segments: position_attr(ssa.cfg().interners(), &segments, 32),
+            case_operand_segments: position_attr(ssa.ctx(), &segments, 32),
             branch_weights,
             default_destination,
             case_destinations,
@@ -73,14 +73,14 @@ impl<'a> IRParse<'a> for SwitchOp {
 }
 
 /// 分支值 `dense<[..]> : vector<Nxt>`（同 MLIR：值按 `t` 的位宽截断，按有符号存）
-fn case_values_attr(itn: &Interners, values: &[i128], ty: Ty) -> Attr {
-    let w = match itn.ty_data(ty) {
+fn case_values_attr(ctx: &Context, values: &[i128], ty: Ty) -> Attr {
+    let w = match ctx.ty_data(ty) {
         TypeData::Integer { width, .. } => *width,
         _ => 64,
     };
     let stored: Vec<String> = values.iter().map(|&v| signed(v, w).to_string()).collect();
     let body = if stored.iter().all(|v| *v == stored[0]) { alloc::format!("<{}>", stored[0]) } else { alloc::format!("<[{}]>", stored.join(", ")) };
-    Body::builtin_attr(itn, "dense", &body, Some(itn.vector(&[values.len() as i64], ty)))
+    Body::builtin_attr(ctx, "dense", &body, Some(ctx.vector(&[values.len() as i64], ty)))
 }
 
 /// `v` 截断到 `w` 位后的有符号值
@@ -89,9 +89,9 @@ fn signed(v: i128, w: u32) -> i128 {
 }
 
 /// 各分支值（`dense<42>` 是 `n` 个 42）
-fn case_values(itn: &Interners, a: Option<Attr>, n: usize) -> Vec<String> {
-    let Some(AttrData::Builtin { body, .. }) = a.map(|a| itn.attr_data(a)) else { return Vec::new() };
-    let inner = itn.sym_str(*body).trim_start_matches('<').trim_end_matches('>').trim();
+fn case_values(ctx: &Context, a: Option<Attr>, n: usize) -> Vec<String> {
+    let Some(AttrData::Builtin { body, .. }) = a.map(|a| ctx.attr_data(a)) else { return Vec::new() };
+    let inner = ctx.sym_str(*body).trim_start_matches('<').trim_end_matches('>').trim();
     match inner.strip_prefix('[') {
         Some(list) => list.trim_end_matches(']').split(',').map(|v| String::from(v.trim())).collect(),
         None => alloc::vec![String::from(inner); n],
@@ -100,10 +100,10 @@ fn case_values(itn: &Interners, a: Option<Attr>, n: usize) -> Vec<String> {
 
 impl IRPrint for SwitchOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), Printer::type_text(ssa.cfg().interners(), ssa.value(self.value).ty()), p.successor_typed_args(ssa, self.default_destination, &self.default_operands));
+        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), Printer::type_text(ssa.ctx(), ssa.value(self.value).ty()), p.successor_typed_args(ssa, self.default_destination, &self.default_operands));
         out.push_str(&p.newline(0));
-        let sizes = position_of(ssa.cfg().interners(), self.case_operand_segments);
-        let values = case_values(ssa.cfg().interners(), self.case_values, self.case_destinations.len());
+        let sizes = position_of(ssa.ctx(), self.case_operand_segments);
+        let values = case_values(ssa.ctx(), self.case_values, self.case_destinations.len());
         let mut at = 0;
         for (i, b) in self.case_destinations.iter().enumerate() {
             let n = sizes.get(i).copied().unwrap_or(0) as usize;
@@ -119,8 +119,8 @@ impl IRPrint for SwitchOp {
             out.push_str(&p.newline(0));
         }
         out.push(']');
-        let dict = with_props(ssa.cfg().interners(), &self.attrs, &[("branch_weights", self.branch_weights)]);
-        out.push_str(&p.attr_dict(ssa.cfg().interners(), &dict, &["operandSegmentSizes"]));
+        let dict = with_props(ssa.ctx(), &self.attrs, &[("branch_weights", self.branch_weights)]);
+        out.push_str(&p.attr_dict(ssa.ctx(), &dict, &["operandSegmentSizes"]));
         out
     }
 }

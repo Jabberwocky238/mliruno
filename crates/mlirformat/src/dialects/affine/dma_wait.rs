@@ -32,11 +32,11 @@ impl<'a> IRParse<'a> for DmaWaitOp {
 
 impl IRPrint for DmaWaitOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let itn = ssa.cfg().interners();
-        let n = AffineMap::inputs_of(itn, self.tag_map);
+        let ctx = ssa.ctx();
+        let n = AffineMap::inputs_of(ctx, self.tag_map);
         let vs = &self.operands;
         let (Some(tag), Some(idx), Some(num)) = (vs.first(), vs.get(1..1 + n), vs.get(1 + n)) else { return String::from(" <<invalid affine.dma_wait>>") };
-        format!(" {}{}, {} : {}", p.value(*tag), show_access(p, itn, self.tag_map, idx), p.value(*num), Printer::type_text(itn, ssa.value(*tag).ty()))
+        format!(" {}{}, {} : {}", p.value(*tag), show_access(p, ctx, self.tag_map, idx), p.value(*num), Printer::type_text(ctx, ssa.value(*tag).ty()))
     }
 }
 
