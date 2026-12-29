@@ -9,23 +9,29 @@
 extern crate alloc;
 
 mod attr;
+mod cfg;
 mod context;
+mod dt;
 mod hash;
 mod id;
 mod interner;
 mod operation;
 mod slot;
+mod ssa;
 mod sym;
 mod traits;
 mod ty;
 
 pub use attr::{Attr, AttrData, AttrTrait};
+pub use cfg::{At, BlockRef, ControlFlowGraph, LendError, LendPlan, Loan, Mapping, OpRef, Preorder, RegionRef, Resource, Use};
 pub use context::{Context, Interners};
+pub use dt::DominatorTree;
 pub use hash::{IdHasher, IdMap, IdSet};
 pub use id::{BlockId, Id, OpId, RegionId, ValueId};
 pub use interner::Interner;
 pub use operation::{Ids, Op, Operation, Part};
 pub use slot::{KindSlots, Slot, SlotArity};
+pub use ssa::{Def, Mismatch, StaticSingleAssignment, ValueRef};
 pub use sym::Sym;
 pub use traits::{BitWide, TraitNameType, Traits};
 pub use ty::{Dim, FloatKind, ShapedKind, Signedness, Ty, TypeData, TypeTrait};

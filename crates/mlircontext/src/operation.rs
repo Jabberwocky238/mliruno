@@ -30,18 +30,18 @@ impl Part {
     }
 }
 
-/// op 的原始状态：没有类型可言。`SsaCfg` 中存放的就是它，建 op 时交给 `SsaCfg` 的也是它（`with_*` 各方法）；
+/// op 的原始状态：没有类型可言。`ControlFlowGraph` 中存放的就是它，建 op 时交上去的也是它（`with_*` 各方法）；
 /// 结构化的 op 结构体经 [`Op::from_op`] / [`Op::to_op`] 与它互转。
 ///
 /// operand / result / successor / region 各自平铺存放，分组大小另存（`sizes`）。
-/// 改动这些 id 要经 `SsaCfg`，才能维持 use-def。
+/// 改动这些 id 要经 `ControlFlowGraph` / `StaticSingleAssignment`，才能维持边与 use-def。
 #[derive(Debug, Clone, Default)]
 pub struct Operation {
     /// 完整 op 名（`dialect.op`）
     name: Sym,
     operands: Ids<ValueId>,
     results: Ids<ValueId>,
-    /// 各结果的类型（驻留句柄，与 `SsaCfg` 值表中的类型同步）；单结果的 op 不另外分配
+    /// 各结果的类型（驻留句柄，`StaticSingleAssignment` 也从这里读）；单结果的 op 不另外分配
     result_types: SmallVec<[Ty; 1]>,
     /// 后继、region 与可丢弃属性：多数 op 都没有，有时才分配
     extra: Option<Box<Extra>>,
@@ -333,7 +333,7 @@ impl Operation {
         &self.regions()[self.group_range(Part::Regions, g)]
     }
 
-    // ---- 底层改动：只给 SsaCfg 用，它负责同步 use-def ----
+    // ---- 底层改动：只给 ControlFlowGraph 与 StaticSingleAssignment 用，它们负责同步 ----
 
     #[inline]
     pub fn operands_mut(&mut self) -> &mut Ids<ValueId> {
@@ -473,7 +473,7 @@ impl Operation {
 /// 建 op：先 [`Operation::new`]，再逐组追加。各方法按 op 结构体的字段次序调，同一类的组依次相接。
 ///
 /// 这时还没有结果与 region 的 id：[`results`](Operation::results)、[`regions`](Operation::regions) 为空，只有结果类型与各组个数，
-/// 放进 `SsaCfg` 时才分配。
+/// 放进 `ControlFlowGraph` 时才分配。
 impl Operation {
     /// `part` 末尾添一组，有 `n` 个
     fn push_group(&mut self, part: Part, n: usize) {

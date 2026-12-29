@@ -6,6 +6,9 @@ The context layer of mliruno; depends on no other mliruno crate.
 
 - `Context`: a relative singleton passed explicitly to avoid rebuilding — never a global.
 - `Operation`: the raw, untyped state of an op, also used to build one (`with_*`).
+- `ControlFlowGraph`: the source of the IR: ops, blocks, regions, the edges between blocks, types.
+- `StaticSingleAssignment`: definitions and uses of values, derived from the graph it borrows; edits the graph and itself together.
+- `DominatorTree`: the dominator tree of a region, derived from the graph it borrows.
 - Interning: types, attributes and strings live once per `Context` and are referred to by 4-byte handles (`Ty`, `Attr`, `Sym`);
   the tables are lock-free and shared with every IR built from that context. Handles have no ordering on purpose.
 - Base traits: `Op`, `TypeTrait`, `AttrTrait`; trait-name constants in `Traits`.
