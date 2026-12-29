@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Attribute, BlockId, IdMap, OpId, RegionId, Str, Traits, Type, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, IdMap, OpId, RegionId, Str, Traits, Ty, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, SsaCfg};
@@ -59,7 +59,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
 }
 use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
-use super::vec_build::{int_const, splat};
+use super::vec_build::{int_const, splat, vector_ty};
 use crate::alias::{gep_offset, AliasResult, FuncAlias, LlvmLayout, P64};
 use crate::behaviors::{ISelTarget, ReduceKind, Reduction, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
@@ -811,12 +811,12 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         let Cls::Idx(i, c) = *self.cls.get(&v)? else { return None };
         let Role::Iv(Step::Int(s)) = self.roles[i] else { return None };
         let w = wv(b.ssa, v)?;
-        let ty = Type::int(w);
+        let ty = b.ssa.interners().int(w);
         let wrap = |x: i128| -> i64 { (((x as u128) << (128 - w)) as i128 >> (128 - w)) as i64 };
         let iv = vargs[i][0];
         let base = if c == 0 { iv } else {
-            let k = int_const(b, &ty, wrap(i128::from(c)), at);
-            b.value(&llvm::AddOp { lhs: iv, rhs: k, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+            let k = int_const(b, ty, wrap(i128::from(c)), at);
+            b.value(&llvm::AddOp { lhs: iv, rhs: k, res: ty, ..Default::default() }, at)
         };
         let (sub, l) = (self.sub(w), self.sub_lanes(w));
         let mut out = Vec::with_capacity((self.ic * sub) as usize);
@@ -826,18 +826,17 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                 if l == 1 {
                     let off = wrap(first * i128::from(s));
                     out.push(if off == 0 { base } else {
-                        let k = int_const(b, &ty, off, at);
-                        b.value(&llvm::AddOp { lhs: base, rhs: k, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+                        let k = int_const(b, ty, off, at);
+                        b.value(&llvm::AddOp { lhs: base, rhs: k, res: ty, ..Default::default() }, at)
                     });
                     continue;
                 }
-                let vt = vector_ty(&ty, l);
+                let vt = vector_ty(b.ssa.interners(), ty, l);
                 let lanes: Vec<String> = (0..l).map(|j| alloc::format!("{}", wrap((first + i128::from(j)) * i128::from(s)))).collect();
-                let value = Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", lanes.join(", "))), ty: Some(vt.clone()) };
-                let h_res = b.ssa.interners().legacy_ty(&vt);
-                let offs = b.value(&llvm::ConstantOp { value, res: h_res, ..Default::default() }, at);
-                let sp = splat(b, base, &vt, at);
-                out.push(b.value(&llvm::AddOp { lhs: sp, rhs: offs, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at));
+                let value = Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", lanes.join(", "))), ty: Some(b.ssa.interners().legacy_type(vt).clone()) };
+                let offs = b.value(&llvm::ConstantOp { value, res: vt, ..Default::default() }, at);
+                let sp = splat(b, base, vt, at);
+                out.push(b.value(&llvm::AddOp { lhs: sp, rhs: offs, res: vt, ..Default::default() }, at));
             }
         }
         Some(out)
@@ -1121,14 +1120,14 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             }
             out.push(b.ssa.op(copy).result(0));
         }
-        let vt = vector_ty(&Type::int(64), self.vf);
+        let vt = vector_ty(b.ssa.interners(), Ty::I64, self.vf);
         let mut vecs = Vec::with_capacity(self.ic as usize);
         for xs in out.chunks(self.vf as usize) {
             // 从全 0 起拼：第 0 道成 `fmov d, x`，不依赖寄存器的旧值
-            let h_res = b.ssa.interners().legacy_ty(&vt);
+            let h_res = vt;
             let mut v = b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, at);
             for (j, &value) in xs.iter().enumerate() {
-                let position = int_const(b, &Type::int(64), j as i64, at);
+                let position = int_const(b, Ty::I64, j as i64, at);
                 v = b.value(&llvm::InsertElementOp { vector: v, value, position, res: h_res, ..Default::default() }, at);
             }
             vecs.push(v);
@@ -1148,14 +1147,13 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         // 向量循环的块参数：归纳变量一个标量，归约 IC 个向量
         let mut vargs: Vec<Vec<ValueId>> = Vec::with_capacity(args.len());
         for (i, &a) in args.iter().enumerate() {
-            let ty = ssa.value(a).ty().clone();
-            let ty = mlircontext::IntoStatic::into_static(ty);
+            let ty = ssa.value(a).ty_id();
             let n = match self.roles[i] {
-                Role::Iv(_) | Role::Ord(..) => vec![{ let h_ty = ssa.interners().legacy_ty(&ty); ssa.block_mut(body).add_arg(h_ty, None) }],
+                Role::Iv(_) | Role::Ord(..) => vec![{ let h_ty = ty; ssa.block_mut(body).add_arg(h_ty, None) }],
                 Role::Red(..) => {
                     let w = lane_of(ssa, a).map_or(64, |(w, _)| w);
-                    let vt = vector_ty(&ty, self.sub_lanes(w));
-                    (0..ic * self.sub(w)).map(|_| { let h_ty = ssa.interners().legacy_ty(&vt); ssa.block_mut(body).add_arg(h_ty, None) }).collect()
+                    let vt = vector_ty(ssa.interners(), ty, self.sub_lanes(w));
+                    (0..ic * self.sub(w)).map(|_| { let h_ty = vt; ssa.block_mut(body).add_arg(h_ty, None) }).collect()
                 }
             };
             vargs.push(n);
@@ -1166,24 +1164,24 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         let mut go = self.enough(&mut b, self.init[self.exit.iv], k, ck);
         if !self.checks.is_empty() {
             let ok = self.no_overlap(&mut b, ck);
-            go = b.value(&llvm::AndOp { lhs: go, rhs: ok, res: mlircontext::Ty::I1, ..Default::default() }, ck);
+            go = b.value(&llvm::AndOp { lhs: go, rhs: ok, res: Ty::I1, ..Default::default() }, ck);
         }
         let mut entry = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             match self.roles[i] {
                 Role::Iv(_) | Role::Ord(..) => entry.push(self.init[i]),
                 Role::Red(kind, ..) => {
-                    let ty = cx.ctx().interners().legacy_type(b.ssa.value(a).ty_id());
+                    let ty = b.ssa.value(a).ty_id();
                     let w = wv(b.ssa, a).unwrap_or(64);
-                    let vt = vector_ty(ty, self.sub_lanes(w));
+                    let vt = vector_ty(b.ssa.interners(), ty, self.sub_lanes(w));
                     let id = identity(kind, w);
-                    let idv = splat_const(&mut b, ty, &vt, id, w, ck);
+                    let idv = splat_const(&mut b, ty, vt, id, w, ck);
                     // 第 0 套的第 0 道放原初值
                     let first = if self.vf == 1 {
                         self.init[i]
                     } else {
-                        let zero = int_const(&mut b, &Type::int(64), 0, ck);
-                        b.value(&llvm::InsertElementOp { vector: idv, value: self.init[i], position: zero, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, ck)
+                        let zero = int_const(&mut b, Ty::I64, 0, ck);
+                        b.value(&llvm::InsertElementOp { vector: idv, value: self.init[i], position: zero, res: vt, ..Default::default() }, ck)
                     };
                     entry.push(first);
                     for _ in 1..ic * self.sub(w) {
@@ -1223,7 +1221,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                     let n = match step {
                         Step::Int(s) => {
                             let ty_id = b.ssa.value(a).ty_id();
-                            let ty = cx.ctx().interners().legacy_type(b.ssa.value(a).ty_id());
+                            let ty = b.ssa.value(a).ty_id();
                             let c = int_const(&mut b, ty, s.wrapping_mul(k as i64), bt);
                             b.value(&llvm::AddOp { lhs: iv, rhs: c, res: ty_id, ..Default::default() }, bt)
                         }
@@ -1251,16 +1249,16 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                     // 按原来的圈序：第 q 套第 t 个子向量第 j 道是第 q·VF + t·L + j 圈
                     let mut acc = vargs[i][0];
                     let ty_id = b.ssa.value(a).ty_id();
-                    let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
+                    let ty = b.ssa.value(a).ty_id();
                     let w = lane_of(b.ssa, a).map_or(64, |(w, _)| w);
                     let (sub, l) = (self.sub(w), self.sub_lanes(w));
                     for (q, t) in (0..ic as usize).flat_map(|q| (0..sub as usize).map(move |t| (q, t))) {
                         let x = self.operand(&mut b, other, q, t, sub, &parts, &uni, bt);
                         for j in 0..l {
-                            let pos = int_const(&mut b, &Type::int(64), j as i64, bt);
+                            let pos = int_const(&mut b, Ty::I64, j as i64, bt);
                             let e = b.value(&llvm::ExtractElementOp { vector: x, position: pos, res: ty_id, ..Default::default() }, bt);
                             // 有序累加一步：照原来那条 fadd / fmul 建标量版（保留它的标志；累加器放左边，交换两边在 IEEE 下逐位相同）
-                            acc = self.widen.widen(b.ssa, o, &[acc, e], ty.clone(), bt).expect("有序归约的 op 在表里");
+                            acc = self.widen.widen(b.ssa, o, &[acc, e], ty, bt).expect("有序归约的 op 在表里");
                         }
                     }
                     back.push(acc);
@@ -1287,7 +1285,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                         acc = red_apply(&mut b, kind, acc, back[at_back + q], tt);
                     }
                     at_back += n;
-                    let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
+                    let ty = b.ssa.value(a).ty_id();
                     cont.push(reduce(&mut b, kind, acc, ty, tt));
                 }
             }
@@ -1318,7 +1316,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
     /// 运行时检查（在次数检查块里，用进入时的归纳变量）：各对读写在剩下最多 n 圈里碰到的字节区间不重叠。
     /// n 取到出口的距离 ÷ 步长再加 1（只会多算，检查更保守）
     fn no_overlap(&self, b: &mut Build<'_, '_>, at: At) -> ValueId {
-        let i64t = Type::int(64);
+        let i64t = Ty::I64;
         let Role::Iv(step) = self.roles[self.exit.iv] else { unreachable!("出口用的是归纳变量") };
         let s = match step {
             Step::Int(s) | Step::Ptr(s) => s,
@@ -1326,27 +1324,24 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         let x = self.init[self.exit.iv];
         let (xi, bi) = match step {
             Step::Ptr(_) => (
-                b.value(&llvm::PtrToIntOp { arg: x, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at),
-                b.value(&llvm::PtrToIntOp { arg: self.exit.bound, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at),
+                b.value(&llvm::PtrToIntOp { arg: x, res: i64t, ..Default::default() }, at),
+                b.value(&llvm::PtrToIntOp { arg: self.exit.bound, res: i64t, ..Default::default() }, at),
             ),
             Step::Int(_) => {
                 let w = wv(b.ssa, x).unwrap_or(64);
                 let (xi, bi) = (x, self.exit.bound);
                 if w < 64 {
-                    (b.value(&llvm::ZExtOp { arg: xi, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at), b.value(&llvm::ZExtOp { arg: bi, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at))
+                    (b.value(&llvm::ZExtOp { arg: xi, res: i64t, ..Default::default() }, at), b.value(&llvm::ZExtOp { arg: bi, res: i64t, ..Default::default() }, at))
                 } else {
                     (xi, bi)
                 }
             }
         };
-        let h_res = b.ssa.interners().legacy_ty(&i64t);
-        let d = if s > 0 { b.value(&llvm::SubOp { lhs: bi, rhs: xi, res: h_res, ..Default::default() }, at) } else { b.value(&llvm::SubOp { lhs: xi, rhs: bi, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at) };
-        let a = int_const(b, &i64t, s.unsigned_abs() as i64, at);
-        let h_res = b.ssa.interners().legacy_ty(&i64t);
-        let n = b.value(&llvm::UDivOp { lhs: d, rhs: a, res: h_res, ..Default::default() }, at);
-        let one = int_const(b, &i64t, 1, at);
-        let h_res = b.ssa.interners().legacy_ty(&i64t);
-        let n = b.value(&llvm::AddOp { lhs: n, rhs: one, res: h_res, ..Default::default() }, at);
+        let d = if s > 0 { b.value(&llvm::SubOp { lhs: bi, rhs: xi, res: i64t, ..Default::default() }, at) } else { b.value(&llvm::SubOp { lhs: xi, rhs: bi, res: i64t, ..Default::default() }, at) };
+        let a = int_const(b, i64t, s.unsigned_abs() as i64, at);
+        let n = b.value(&llvm::UDivOp { lhs: d, rhs: a, res: i64t, ..Default::default() }, at);
+        let one = int_const(b, i64t, 1, at);
+        let n = b.value(&llvm::AddOp { lhs: n, rhs: one, res: i64t, ..Default::default() }, at);
         let init: Vec<Vec<ValueId>> = self.init.iter().map(|&v| vec![v]).collect();
         let empty = IdMap::default();
         // 读写 `o` 的区间 [起点, 起点 + n·前进 + 宽)
@@ -1360,32 +1355,24 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             };
             let size = lane_of(b.ssa, val).map_or(1, |(w, _)| i64::from(w / 8));
             let p = self.part_addr(b, o, addr, size, 0, 0, &init, &empty, at)?;
-            let h_res = b.ssa.interners().legacy_ty(&i64t);
-            let lo = b.value(&llvm::PtrToIntOp { arg: p, res: h_res, ..Default::default() }, at);
-            let adv = int_const(b, &i64t, *self.advance.get(&o)?, at);
-            let h_res = b.ssa.interners().legacy_ty(&i64t);
-            let span = b.value(&llvm::MulOp { lhs: n, rhs: adv, res: h_res, ..Default::default() }, at);
-            let w = int_const(b, &i64t, size, at);
-            let h_res = b.ssa.interners().legacy_ty(&i64t);
-            let span = b.value(&llvm::AddOp { lhs: span, rhs: w, res: h_res, ..Default::default() }, at);
-            let h_res = b.ssa.interners().legacy_ty(&i64t);
-            let hi = b.value(&llvm::AddOp { lhs: lo, rhs: span, res: h_res, ..Default::default() }, at);
+            let lo = b.value(&llvm::PtrToIntOp { arg: p, res: i64t, ..Default::default() }, at);
+            let adv = int_const(b, i64t, *self.advance.get(&o)?, at);
+            let span = b.value(&llvm::MulOp { lhs: n, rhs: adv, res: i64t, ..Default::default() }, at);
+            let w = int_const(b, i64t, size, at);
+            let span = b.value(&llvm::AddOp { lhs: span, rhs: w, res: i64t, ..Default::default() }, at);
+            let hi = b.value(&llvm::AddOp { lhs: lo, rhs: span, res: i64t, ..Default::default() }, at);
             Some((lo, hi))
         };
-        let h_res = mlircontext::Ty::I1;
-        let mut ok = b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: h_res, ..Default::default() }, at);
+        let mut ok = b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Ty::I1, ..Default::default() }, at);
         for &(st, m) in &self.checks {
             let (Some((l1, h1)), Some((l2, h2))) = (range(b, st), range(b, m)) else {
                 // 算不出就当重叠（不进向量循环）
-                return b.value(&llvm::ConstantOp { value: Attribute::Bool(false), res: mlircontext::Ty::I1, ..Default::default() }, at);
+                return b.value(&llvm::ConstantOp { value: Attribute::Bool(false), res: Ty::I1, ..Default::default() }, at);
             };
-            let h_res = mlircontext::Ty::I1;
-            let c1 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h1, rhs: l2, res: h_res, ..Default::default() }, at);
-            let h_res = mlircontext::Ty::I1;
-            let c2 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h2, rhs: l1, res: h_res, ..Default::default() }, at);
-            let h_res = mlircontext::Ty::I1;
-            let apart = b.value(&llvm::OrOp { lhs: c1, rhs: c2, res: h_res, ..Default::default() }, at);
-            ok = b.value(&llvm::AndOp { lhs: ok, rhs: apart, res: mlircontext::Ty::I1, ..Default::default() }, at);
+            let c1 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h1, rhs: l2, res: Ty::I1, ..Default::default() }, at);
+            let c2 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h2, rhs: l1, res: Ty::I1, ..Default::default() }, at);
+            let apart = b.value(&llvm::OrOp { lhs: c1, rhs: c2, res: Ty::I1, ..Default::default() }, at);
+            ok = b.value(&llvm::AndOp { lhs: ok, rhs: apart, res: Ty::I1, ..Default::default() }, at);
         }
         ok
     }
@@ -1399,20 +1386,18 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             Step::Ptr(s) => (s, true),
         };
         let bound = self.exit.bound;
-        let i64t = Type::int(64);
+        let i64t = Ty::I64;
         let (xi, bi, ty) = if ptr {
-            let h_res = b.ssa.interners().legacy_ty(&i64t);
-            let xi = b.value(&llvm::PtrToIntOp { arg: x, res: h_res, ..Default::default() }, at);
-            let h_res = b.ssa.interners().legacy_ty(&i64t);
-            let bi = b.value(&llvm::PtrToIntOp { arg: bound, res: h_res, ..Default::default() }, at);
+            let xi = b.value(&llvm::PtrToIntOp { arg: x, res: i64t, ..Default::default() }, at);
+            let bi = b.value(&llvm::PtrToIntOp { arg: bound, res: i64t, ..Default::default() }, at);
             (xi, bi, i64t)
         } else {
-            (x, bound, mlircontext::IntoStatic::into_static(b.ssa.value(x).ty().clone()))
+            (x, bound, b.ssa.value(x).ty_id())
         };
         let a = s.unsigned_abs();
         // 无符号比较、朝出口走：折成和阈值比一次（同 LLVM 先算向量圈数）。c = a·(k-1)：
         // 递增 x <u B / x ≤u B：x 与 B − c 比（B < c 时做不满）；递减 x ≥u B / x >u B：x 与 B + c 比（回绕时做不满）
-        if let Some(w) = ty.scalar_int_width()
+        if let Some(w) = b.ssa.interners().legacy_type(ty).scalar_int_width()
             && let Some(c) = a.checked_mul(k - 1).filter(|&c| c <= ApInt::low_bits(u64::MAX, w))
         {
             let max = ApInt::low_bits(u64::MAX, w);
@@ -1420,47 +1405,43 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             let down = s < 0 && matches!(self.exit.pred, P::Uge | P::Ugt);
             let pred = self.exit.pred;
             if up || down {
-                let fals = || llvm::ConstantOp { value: Attribute::Bool(false), res: mlircontext::Ty::I1, ..Default::default() };
+                let fals = || llvm::ConstantOp { value: Attribute::Bool(false), res: Ty::I1, ..Default::default() };
                 let t = match b.ssa.const_u64(bi) {
                     Some(bc) if up => match bc.checked_sub(c) {
-                        Some(t) => Some(int_const(b, &ty, t as i64, at)),
+                        Some(t) => Some(int_const(b, ty, t as i64, at)),
                         None => return b.value(&fals(), at),
                     },
                     Some(bc) => match bc.checked_add(c).filter(|&t| t <= max) {
-                        Some(t) => Some(int_const(b, &ty, t as i64, at)),
+                        Some(t) => Some(int_const(b, ty, t as i64, at)),
                         None => return b.value(&fals(), at),
                     },
                     // B 是运行时的值：严格比较时用 select 兜住回绕（阈值循环不变，LICM 提出去）
                     None if pred == P::Ult => {
-                        let cc = int_const(b, &ty, c as i64, at);
-                        let h_res = mlircontext::Ty::I1;
-                        let ge = b.value(&llvm::ICmpOp { predicate: P::Uge, lhs: bi, rhs: cc, res: h_res, ..Default::default() }, at);
-                        let h_res = b.ssa.interners().legacy_ty(&ty);
-                        let sub = b.value(&llvm::SubOp { lhs: bi, rhs: cc, res: h_res, ..Default::default() }, at);
-                        let z = int_const(b, &ty, 0, at);
-                        Some(b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at))
+                        let cc = int_const(b, ty, c as i64, at);
+                        let ge = b.value(&llvm::ICmpOp { predicate: P::Uge, lhs: bi, rhs: cc, res: Ty::I1, ..Default::default() }, at);
+                        let sub = b.value(&llvm::SubOp { lhs: bi, rhs: cc, res: ty, ..Default::default() }, at);
+                        let z = int_const(b, ty, 0, at);
+                        Some(b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: ty, ..Default::default() }, at))
                     }
                     None if pred == P::Ugt => {
-                        let cc = int_const(b, &ty, c as i64, at);
-                        let h_res = b.ssa.interners().legacy_ty(&ty);
-                        let add = b.value(&llvm::AddOp { lhs: bi, rhs: cc, res: h_res, ..Default::default() }, at);
-                        let h_res = mlircontext::Ty::I1;
-                        let ovf = b.value(&llvm::ICmpOp { predicate: P::Ult, lhs: add, rhs: bi, res: h_res, ..Default::default() }, at);
-                        let m = int_const(b, &ty, max as i64, at);
-                        Some(b.value(&llvm::SelectOp { condition: ovf, true_value: m, false_value: add, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at))
+                        let cc = int_const(b, ty, c as i64, at);
+                        let add = b.value(&llvm::AddOp { lhs: bi, rhs: cc, res: ty, ..Default::default() }, at);
+                        let ovf = b.value(&llvm::ICmpOp { predicate: P::Ult, lhs: add, rhs: bi, res: Ty::I1, ..Default::default() }, at);
+                        let m = int_const(b, ty, max as i64, at);
+                        Some(b.value(&llvm::SelectOp { condition: ovf, true_value: m, false_value: add, res: ty, ..Default::default() }, at))
                     }
                     None => None,
                 };
                 if let Some(t) = t {
-                    return b.value(&llvm::ICmpOp { predicate: pred, lhs: xi, rhs: t, res: mlircontext::Ty::I1, ..Default::default() }, at);
+                    return b.value(&llvm::ICmpOp { predicate: pred, lhs: xi, rhs: t, res: Ty::I1, ..Default::default() }, at);
                 }
             }
         }
         // 离出口还有多远（按字节 / 按值）
         let d = if s > 0 {
-            b.value(&llvm::SubOp { lhs: bi, rhs: xi, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+            b.value(&llvm::SubOp { lhs: bi, rhs: xi, res: ty, ..Default::default() }, at)
         } else {
-            b.value(&llvm::SubOp { lhs: xi, rhs: bi, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+            b.value(&llvm::SubOp { lhs: xi, rhs: bi, res: ty, ..Default::default() }, at)
         };
         let pred = self.exit.pred;
         let (need, strict) = match pred {
@@ -1468,16 +1449,14 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             P::Ult | P::Slt | P::Ugt | P::Sgt => (a.wrapping_mul(k - 1), true),
             _ => (a.wrapping_mul(k - 1), false),
         };
-        let c = int_const(b, &ty, need as i64, at);
-        let h_res = mlircontext::Ty::I1;
-        let far = b.value(&llvm::ICmpOp { predicate: if strict { P::Ugt } else { P::Uge }, lhs: d, rhs: c, res: h_res, ..Default::default() }, at);
+        let c = int_const(b, ty, need as i64, at);
+        let far = b.value(&llvm::ICmpOp { predicate: if strict { P::Ugt } else { P::Uge }, lhs: d, rhs: c, res: Ty::I1, ..Default::default() }, at);
         if pred == P::Ne {
             return far;
         }
         // 还要保证 x 本身在出口这一侧之内（否则 d 是回绕出来的）
-        let h_res = mlircontext::Ty::I1;
-        let inside = b.value(&llvm::ICmpOp { predicate: pred, lhs: xi, rhs: bi, res: h_res, ..Default::default() }, at);
-        b.value(&llvm::AndOp { lhs: inside, rhs: far, res: mlircontext::Ty::I1, ..Default::default() }, at)
+        let inside = b.value(&llvm::ICmpOp { predicate: pred, lhs: xi, rhs: bi, res: Ty::I1, ..Default::default() }, at);
+        b.value(&llvm::AndOp { lhs: inside, rhs: far, res: Ty::I1, ..Default::default() }, at)
     }
 
     /// 道宽 `w` 的值每套拆成几个 128 位子向量（只交错时 1）
@@ -1502,9 +1481,9 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             return p[q * n + t];
         }
         let s = uni.get(&v).copied().unwrap_or(v);
-        let ty = b.ssa.value(s).ty();
-        let vt = vector_ty(ty, self.vf / sub);
-        splat(b, s, &vt, at)
+        let ty = b.ssa.value(s).ty_id();
+        let vt = vector_ty(b.ssa.interners(), ty, self.vf / sub);
+        splat(b, s, vt, at)
     }
 
     /// 子向量 `v`（`l` 道、道宽 `cw` 位）逐级取低半 / 高半再扩展一倍，到道宽 `to`：按道序给出各子向量
@@ -1513,18 +1492,18 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         if cw >= to {
             return vec![v];
         }
-        let et = Type::int(cw);
-        let wt = Type::int(cw * 2);
+        let et = b.ssa.interners().int(cw);
+        let wt = b.ssa.interners().int(cw * 2);
         let half = l / 2;
         let mut out = Vec::new();
         for h in 0..2 {
             let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..half).map(|k| (h * half + k) as i64).collect() };
-            let h_res = b.ssa.interners().legacy_ty(&vector_ty(&et, half));
+            let h_res = vector_ty(b.ssa.interners(), et, half);
             let part = b.value(&llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: h_res, ..Default::default() }, at);
             let x = if signed {
-                b.value(&llvm::SExtOp { arg: part, res: b.ssa.interners().legacy_ty(&vector_ty(&wt, half)), ..Default::default() }, at)
+                b.value(&llvm::SExtOp { arg: part, res: vector_ty(b.ssa.interners(), wt, half), ..Default::default() }, at)
             } else {
-                b.value(&llvm::ZExtOp { arg: part, res: b.ssa.interners().legacy_ty(&vector_ty(&wt, half)), ..Default::default() }, at)
+                b.value(&llvm::ZExtOp { arg: part, res: vector_ty(b.ssa.interners(), wt, half), ..Default::default() }, at)
             };
             out.extend(self.extend(b, x, half, cw * 2, to, signed, at));
         }
@@ -1576,12 +1555,12 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             return;
         }
         let ty_id = b.ssa.value(res).ty_id();
-        let ty = mlircontext::IntoStatic::into_static(b.ssa.value(res).ty().clone());
+        let ty = b.ssa.value(res).ty_id();
         let (w, _) = lane_of(b.ssa, res).unwrap_or((1, false));
         if let Some(ld) = b.ssa.op(o).get::<llvm::LoadOp>() {
             let size = i64::from(w / 8);
             let (sub, l) = (self.sub(w), self.sub_lanes(w));
-            let vt = vector_ty(&ty, l);
+            let vt = vector_ty(b.ssa.interners(), ty, l);
             let mut out = Vec::with_capacity(ic * sub as usize);
             if let Some(&k) = self.pairs.get(&o) {
                 // 成对的交错访问：第 q 套第 t 个子向量覆盖的 2L 个元素从组起点（本道地址退 k 个元素）连续读两个整向量，
@@ -1592,12 +1571,10 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                     for t in 0..sub as i64 {
                         let start = byte_gep(b, a0, t * l as i64 * step - k as i64 * size, at);
                         let hi = byte_gep(b, start, l as i64 * size, at);
-                        let h_res = b.ssa.interners().legacy_ty(&vt);
-                        let v0 = b.value(&llvm::LoadOp { addr: start, res: h_res, alignment: align(&ld.alignment, size), ..Default::default() }, at);
-                        let h_res = b.ssa.interners().legacy_ty(&vt);
-                        let v1 = b.value(&llvm::LoadOp { addr: hi, res: h_res, alignment: align(&ld.alignment, size), ..Default::default() }, at);
+                        let v0 = b.value(&llvm::LoadOp { addr: start, res: vt, alignment: align(&ld.alignment, size), ..Default::default() }, at);
+                        let v1 = b.value(&llvm::LoadOp { addr: hi, res: vt, alignment: align(&ld.alignment, size), ..Default::default() }, at);
                         let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..l).map(|j| (k + 2 * j) as i64).collect() };
-                        out.push(b.value(&llvm::ShuffleVectorOp { v1: v0, v2: v1, mask, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at));
+                        out.push(b.value(&llvm::ShuffleVectorOp { v1: v0, v2: v1, mask, res: vt, ..Default::default() }, at));
                     }
                 }
                 parts.insert(res, out);
@@ -1610,8 +1587,8 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                 let li = l as i64;
                 let total = (li - 1) * step + span;
                 let nch = (total + 15) / 16;
-                let byte_t = Type::int(8);
-                let b16 = vector_ty(&byte_t, 16);
+                let byte_t = Ty::I8;
+                let b16 = vector_ty(b.ssa.interners(), byte_t, 16);
                 let nb = (li * size) as u64;
                 for q in 0..ic as i64 {
                     let Some(a0) = self.part_addr(b, o, ld.addr, size, q, 0, vargs, uni, at) else { return };
@@ -1621,7 +1598,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                             .map(|c| {
                                 let off = if c == nch - 1 { total - 16 } else { c * 16 };
                                 let addr = byte_gep(b, gs, off, at);
-                                b.value(&llvm::LoadOp { addr, res: b.ssa.interners().legacy_ty(&b16), alignment: align(&ld.alignment, 1), ..Default::default() }, at)
+                                b.value(&llvm::LoadOp { addr, res: b16, alignment: align(&ld.alignment, 1), ..Default::default() }, at)
                             })
                             .collect();
                         // 本字段各字节的来源（块号, 块内下标）
@@ -1645,23 +1622,22 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                             // 不关心的道写 -1（不定）：写死成 0 时选指令把它当真要求，认不出整道搬运 / 插入，只能走 tbl
                             _ => -1,
                         }).collect();
-                        let h_res = b.ssa.interners().legacy_ty(&b16);
-                        let mut cur = b.value(&llvm::ShuffleVectorOp { v1: chunks[c0], v2: chunks[c1], mask: mk(first), res: h_res, ..Default::default() }, at);
+                        let mut cur = b.value(&llvm::ShuffleVectorOp { v1: chunks[c0], v2: chunks[c1], mask: mk(first), res: b16, ..Default::default() }, at);
                         for &c in used.iter().skip(2) {
                             let m: Vec<i64> = (0..16usize).map(|p| match src.get(p) {
                                 Some(&(cc, x)) if cc == c => 16 + x,
                                 _ if p < src.len() => p as i64,
                                 _ => -1,
                             }).collect();
-                            cur = b.value(&llvm::ShuffleVectorOp { v1: cur, v2: chunks[c], mask: mk(m), res: b.ssa.interners().legacy_ty(&b16), ..Default::default() }, at);
+                            cur = b.value(&llvm::ShuffleVectorOp { v1: cur, v2: chunks[c], mask: mk(m), res: b16, ..Default::default() }, at);
                         }
                         let bytes = if nb == 16 {
                             cur
                         } else {
-                            let bt = vector_ty(&byte_t, nb);
-                            b.value(&llvm::ShuffleVectorOp { v1: cur, v2: cur, mask: mk((0..nb as i64).collect()), res: b.ssa.interners().legacy_ty(&bt), ..Default::default() }, at)
+                            let bt = vector_ty(b.ssa.interners(), byte_t, nb);
+                            b.value(&llvm::ShuffleVectorOp { v1: cur, v2: cur, mask: mk((0..nb as i64).collect()), res: bt, ..Default::default() }, at)
                         };
-                        out.push(b.value(&llvm::BitcastOp { arg: bytes, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at));
+                        out.push(b.value(&llvm::BitcastOp { arg: bytes, res: vt, ..Default::default() }, at));
                     }
                 }
                 parts.insert(res, out);
@@ -1673,13 +1649,12 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                 for q in 0..ic as i64 {
                     let Some(a0) = self.part_addr(b, o, ld.addr, size, q, 0, vargs, uni, at) else { return };
                     for t in 0..sub as i64 {
-                        let h_res = b.ssa.interners().legacy_ty(&vt);
-                        let mut v = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
+                        let mut v = b.value(&llvm::PoisonOp { res: vt, ..Default::default() }, at);
                         for j in 0..l as i64 {
                             let addr = byte_gep(b, a0, (t * l as i64 + j) * step, at);
                             let x = b.value(&llvm::LoadOp { addr, res: ty_id, alignment: align(&ld.alignment, size), ..Default::default() }, at);
-                            let pos = int_const(b, &Type::int(64), j, at);
-                            v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at);
+                            let pos = int_const(b, Ty::I64, j, at);
+                            v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: vt, ..Default::default() }, at);
                         }
                         out.push(v);
                     }
@@ -1691,7 +1666,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                 for t in 0..sub as i64 {
                     let Some(addr) = self.part_addr(b, o, ld.addr, size, q, t, vargs, uni, at) else { return };
                     // 原来的读没写对齐时按元素的自然对齐写明（不写就是整向量的对齐，凭空多声称了对齐）
-                    out.push(b.value(&llvm::LoadOp { addr, res: b.ssa.interners().legacy_ty(&vt), alignment: align(&ld.alignment, size), ..Default::default() }, at));
+                    out.push(b.value(&llvm::LoadOp { addr, res: vt, alignment: align(&ld.alignment, size), ..Default::default() }, at));
                 }
             }
             parts.insert(res, out);
@@ -1721,7 +1696,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             let (narrow, wide) = (wi.min(w), wi.max(w));
             let (sn, ln) = (self.sub(narrow), self.sub_lanes(narrow));
             let (sw, lw) = (self.sub(wide), self.sub_lanes(wide));
-            let nt = mlircontext::IntoStatic::into_static(b.ssa.value(if ext { operands[0] } else { res }).ty().clone());
+            let nt = b.ssa.value(if ext { operands[0] } else { res }).ty_id();
             let mut out = Vec::new();
             for q in 0..ic {
                 if ext {
@@ -1729,9 +1704,9 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                         let x = self.operand(b, operands[0], q, t, sn, parts, uni, at);
                         for h in 0..ln / lw {
                             let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..lw).map(|k| (h * lw + k) as i64).collect() };
-                            let h_res = b.ssa.interners().legacy_ty(&vector_ty(&nt, lw));
+                            let h_res = vector_ty(b.ssa.interners(), nt, lw);
                             let part = b.value(&llvm::ShuffleVectorOp { v1: x, v2: x, mask, res: h_res, ..Default::default() }, at);
-                            out.push(self.widen.widen(b.ssa, o, &[part], vector_ty(&ty, lw), at).expect("分类时查过表"));
+                            out.push(self.widen.widen(b.ssa, o, &[part], vector_ty(b.ssa.interners(), ty, lw), at).expect("分类时查过表"));
                         }
                     }
                 } else {
@@ -1740,7 +1715,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                         let halves: Vec<ValueId> = (0..per)
                             .map(|h| {
                                 let x = self.operand(b, operands[0], q, t * per + h, sw, parts, uni, at);
-                                self.widen.widen(b.ssa, o, &[x], vector_ty(&nt, lw), at).expect("分类时查过表")
+                                self.widen.widen(b.ssa, o, &[x], vector_ty(b.ssa.interners(), nt, lw), at).expect("分类时查过表")
                             })
                             .collect();
                         let mut acc = halves[0];
@@ -1751,7 +1726,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                             if n != lw {
                                 break;
                             }
-                            acc = b.value(&llvm::ShuffleVectorOp { v1: acc, v2: x, mask, res: b.ssa.interners().legacy_ty(&vector_ty(&nt, n + lw)), ..Default::default() }, at);
+                            acc = b.value(&llvm::ShuffleVectorOp { v1: acc, v2: x, mask, res: vector_ty(b.ssa.interners(), nt, n + lw), ..Default::default() }, at);
                             n += lw;
                         }
                         out.push(acc);
@@ -1775,7 +1750,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                     for e in self.extend(b, x, li, wi, w, signed, at) {
                         out.push(if float {
                             // 同宽的整数转浮点：照原来那条 op 建，操作数换成扩展好的整数向量
-                            self.widen.widen(b.ssa, o, &[e], vector_ty(&ty, lo), at).expect("分类时查过表")
+                            self.widen.widen(b.ssa, o, &[e], vector_ty(b.ssa.interners(), ty, lo), at).expect("分类时查过表")
                         } else {
                             e
                         });
@@ -1788,12 +1763,12 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         // 同宽的逐元素 op（比较的结果、select 的条件跟着操作数的子向量数）
         let lane_w = if b.ssa.op(o).is::<llvm::ICmpOp>() || b.ssa.op(o).is::<llvm::FCmpOp>() { wi } else { w };
         let (sub, l) = (self.sub(lane_w), self.sub_lanes(lane_w));
-        let rt = vector_ty(&ty, l);
+        let rt = vector_ty(b.ssa.interners(), ty, l);
         let mut out = Vec::with_capacity(ic * sub as usize);
         for q in 0..ic {
             for t in 0..sub as usize {
                 let xs: Vec<ValueId> = operands.iter().map(|&x| self.operand(b, x, q, t, sub, parts, uni, at)).collect();
-                out.push(self.widen.widen(b.ssa, o, &xs, rt.clone(), at).expect("分类时查过表"));
+                out.push(self.widen.widen(b.ssa, o, &xs, rt, at).expect("分类时查过表"));
             }
         }
         parts.insert(res, out);
@@ -1838,12 +1813,12 @@ fn mixed_mul_to_signed<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg:
             if n * 2 > w || mw * 2 >= w {
                 continue;
             }
-            let half = Type::int(w / 2);
-            let full = Type::int(w);
+            let half = ssa.interners().int(w / 2);
+            let full = ssa.interners().int(w);
             let mut bld = Build::new(ssa, cx.dialects());
             let at = At::Before(o);
-            let z2 = bld.value(&llvm::ZExtOp { arg: b, res: bld.ssa.interners().legacy_ty(&half), ..Default::default() }, at);
-            let s2 = bld.value(&llvm::SExtOp { arg: z2, res: bld.ssa.interners().legacy_ty(&full), ..Default::default() }, at);
+            let z2 = bld.value(&llvm::ZExtOp { arg: b, res: half, ..Default::default() }, at);
+            let s2 = bld.value(&llvm::SExtOp { arg: z2, res: full, ..Default::default() }, at);
             ssa.op_mut(o).set_operand(k, s2);
             break;
         }
@@ -1864,12 +1839,12 @@ fn narrow_mul<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l:
         if n >= w || !T::vector_op(VecOp::MulWide { signed: false }, n / 2, false) {
             continue;
         }
-        let nt = Type::int(n);
+        let nt = ssa.interners().int(n);
         let mut bld = Build::new(ssa, cx.dialects());
         let at = At::Before(o);
-        let za = bld.value(&llvm::ZExtOp { arg: a, res: bld.ssa.interners().legacy_ty(&nt), ..Default::default() }, at);
-        let zb = bld.value(&llvm::ZExtOp { arg: b, res: bld.ssa.interners().legacy_ty(&nt), ..Default::default() }, at);
-        let p = bld.value(&llvm::MulOp { lhs: za, rhs: zb, res: bld.ssa.interners().legacy_ty(&nt), ..Default::default() }, at);
+        let za = bld.value(&llvm::ZExtOp { arg: a, res: nt, ..Default::default() }, at);
+        let zb = bld.value(&llvm::ZExtOp { arg: b, res: nt, ..Default::default() }, at);
+        let p = bld.value(&llvm::MulOp { lhs: za, rhs: zb, res: nt, ..Default::default() }, at);
         let res = ssa.op(o).result(0);
         let ty = ssa.value(res).ty_id();
         let wide = Build::new(ssa, cx.dialects()).value(&llvm::ZExtOp { arg: p, res: ty, ..Default::default() }, at);
@@ -1975,21 +1950,21 @@ fn red_apply(b: &mut Build<'_, '_>, kind: ReduceKind, acc: ValueId, x: ValueId, 
 }
 
 /// 向量 `v` 横向归约成 `ty` 型标量
-fn reduce(b: &mut Build<'_, '_>, kind: ReduceKind, v: ValueId, res: Type<'static>, at: At) -> ValueId {
+fn reduce(b: &mut Build<'_, '_>, kind: ReduceKind, v: ValueId, res: Ty, at: At) -> ValueId {
     // 只交错时累加器本来就是标量
     if crate::alias::fixed_vector(b.ssa.value(v).ty()).is_none() {
         return v;
     }
     match kind {
-        ReduceKind::Add => b.value(&llvm::VectorReduceAddOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::Mul => b.value(&llvm::VectorReduceMulOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::And => b.value(&llvm::VectorReduceAndOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::Or => b.value(&llvm::VectorReduceOrOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::Xor => b.value(&llvm::VectorReduceXorOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::SMax => b.value(&llvm::VectorReduceSMaxOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::SMin => b.value(&llvm::VectorReduceSMinOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::UMax => b.value(&llvm::VectorReduceUMaxOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::UMin => b.value(&llvm::VectorReduceUMinOp { in_: v, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
+        ReduceKind::Add => b.value(&llvm::VectorReduceAddOp { in_: v, res, ..Default::default() }, at),
+        ReduceKind::Mul => b.value(&llvm::VectorReduceMulOp { in_: v, res, ..Default::default() }, at),
+        ReduceKind::And => b.value(&llvm::VectorReduceAndOp { in_: v, res, ..Default::default() }, at),
+        ReduceKind::Or => b.value(&llvm::VectorReduceOrOp { in_: v, res, ..Default::default() }, at),
+        ReduceKind::Xor => b.value(&llvm::VectorReduceXorOp { in_: v, res, ..Default::default() }, at),
+        ReduceKind::SMax => b.value(&llvm::VectorReduceSMaxOp { in_: v, res, ..Default::default() }, at),
+        ReduceKind::SMin => b.value(&llvm::VectorReduceSMinOp { in_: v, res, ..Default::default() }, at),
+        ReduceKind::UMax => b.value(&llvm::VectorReduceUMaxOp { in_: v, res, ..Default::default() }, at),
+        ReduceKind::UMin => b.value(&llvm::VectorReduceUMinOp { in_: v, res, ..Default::default() }, at),
     }
 }
 
@@ -2006,18 +1981,10 @@ fn identity(kind: ReduceKind, w: u32) -> u64 {
     }
 }
 
-/// `vector<vf x t>`
-pub(super) fn vector_ty(t: &Type<'_>, vf: u64) -> Type<'static> {
-    if vf == 1 {
-        return mlircontext::IntoStatic::into_static(t.clone());
-    }
-    mlirformat::Cursor::fixed_type(&alloc::format!("vector<{vf}x{t}>"))
-}
-
 /// 各道都是 `c`（`w` 位）的 `vt` 向量：全 0 用 llvm.mlir.zero，否则铺满
-fn splat_const(b: &mut Build<'_, '_>, ty: &Type<'static>, vt: &Type<'static>, c: u64, w: u32, at: At) -> ValueId {
-    if c == 0 && crate::alias::fixed_vector(vt).is_some() {
-        return b.value(&llvm::ZeroOp { res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at);
+fn splat_const(b: &mut Build<'_, '_>, ty: Ty, vt: Ty, c: u64, w: u32, at: At) -> ValueId {
+    if c == 0 && crate::alias::fixed_vector(b.ssa.interners().legacy_type(vt)).is_some() {
+        return b.value(&llvm::ZeroOp { res: vt, ..Default::default() }, at);
     }
     let x = if w >= 64 { c as i64 } else { ((c << (64 - w)) as i64) >> (64 - w) };
     let s = int_const(b, ty, x, at);
@@ -2036,7 +2003,7 @@ fn byte_gep(b: &mut Build<'_, '_>, p: ValueId, d: i64, at: At) -> ValueId {
     if d == 0 {
         return p;
     }
-    let res = b.ssa.interners().legacy_ty(&b.ty(p));
+    let res = b.ssa.value(p).ty_id();
     b.value(
         &llvm::GEPOp {
             base: p,

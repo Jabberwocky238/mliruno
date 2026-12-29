@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use crate::trait_names::{known_bit, KNOWN_BITS};
 use fixedbitset::FixedBitSet;
 use crate::interned::TyEntry;
-use crate::{Attr, Attribute, IdMap, Interner, IntoStatic, KindSlots, NamedAttr, Operation, Slot, Str, Sym, Ty, Type, TypeData};
+use crate::{Attr, Attribute, Dim, IdMap, Interner, IntoStatic, KindSlots, NamedAttr, Operation, ShapedKind, Signedness, Slot, Str, Sym, Ty, Type, TypeData};
 
 /// 驻留表（类型、字符串；SPEC 12.24 T45）：[`Context`] 与它建出的各个 IR（及其 fork、借出的子 IR）共享同一份，
 /// 所以各处驻留出的句柄可以直接比较
@@ -45,6 +45,18 @@ impl Interners {
             return t;
         }
         Ty::at(self.types.intern_by(&data, |e, k| e.data == *k, || TyEntry { legacy: self.legacy_of(&data), data: data.clone() }))
+    }
+
+    /// 无符号约定的 `width` 位整数（`i32`）
+    #[inline]
+    pub fn int(&self, width: u32) -> Ty {
+        self.ty(TypeData::Integer { signedness: Signedness::Signless, width })
+    }
+
+    /// 定长向量 `vector<AxBx..xelem>`
+    pub fn vector(&self, dims: &[i64], elem: Ty) -> Ty {
+        let shape = Some(dims.iter().map(|&n| Dim::Static(n)).collect());
+        self.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape, elem, extras: Box::from([]) })
     }
 
     /// S4a 过渡（S4b 删）：由 `TypeData` 拼出旧结构化类型，作驻留表里的缓存
