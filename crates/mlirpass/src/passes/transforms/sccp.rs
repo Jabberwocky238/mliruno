@@ -24,7 +24,7 @@ use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type,
 use mlirformat::{At, Dialects, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::symbol_dce::attr_refs;
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::{Behaviors, BranchCx, Folded, Pass, PassCx, PassError, Point, Successor};
 
 /// 稀疏条件常量传播

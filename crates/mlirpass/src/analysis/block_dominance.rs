@@ -1,59 +1,33 @@
 //! 跨嵌套 region 的块支配关系（MLIR `DominanceInfo` 的块版本）：不同 region 的块先提到同一 region 里的祖先块再比；
-//! 同一 region 里按该 region 的支配树（`moremath::DomTree`）。
+//! 同一 region 里按该 region 的支配树（[`RegionDom`]）。
 
-use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use mlircontext::{BlockId, IdMap, RegionId};
 use mlirformat::SsaCfg;
 
-use moremath::DomTree;
-
-/// 一个 region 的支配树：块、块 → 序号、支配树
-struct Tree {
-    blocks: Vec<BlockId>,
-    index: IdMap<BlockId, usize>,
-    dom: DomTree,
-}
-
-impl Tree {
-    fn idx(&self, b: BlockId) -> Option<usize> {
-        self.index.get(&b).copied()
-    }
-}
+use super::RegionDom;
 
 /// 块支配关系的查询。各 region 的支配树第一次用到时建、之后复用（持有 `&SsaCfg`，存活期间 IR 不变）；原来每次查询都
 /// 重建整棵树、块序号还按线性查找，一次 O(块²)（编译速度）
-pub(super) struct BlockDominance<'r, 'a> {
+pub(crate) struct BlockDominance<'r, 'a> {
     ssa: &'r SsaCfg<'a>,
-    trees: RefCell<IdMap<RegionId, Tree>>,
+    trees: RefCell<IdMap<RegionId, RegionDom>>,
 }
 
 impl<'r, 'a> BlockDominance<'r, 'a> {
-    pub(super) fn new(ssa: &'r SsaCfg<'a>) -> Self {
+    pub(crate) fn new(ssa: &'r SsaCfg<'a>) -> Self {
         Self { ssa, trees: RefCell::new(IdMap::default()) }
     }
 }
 
 impl BlockDominance<'_, '_> {
-    /// 块的后继
-    fn succs(&self, b: BlockId) -> Vec<BlockId> {
-        self.ssa.block(b).ops().last().map(|t| self.ssa.op(t).successors().to_vec()).unwrap_or_default()
-    }
-
     /// 在 region 的支配树（块以序号表示）上算 `f`
-    fn with_tree<R>(&self, r: RegionId, f: impl FnOnce(&Tree) -> R) -> R {
+    fn with_tree<R>(&self, r: RegionId, f: impl FnOnce(&RegionDom) -> R) -> R {
         if let Some(t) = self.trees.borrow().get(&r) {
             return f(t);
         }
-        let blocks = self.ssa.region(r).blocks().to_vec();
-        let mut index = IdMap::default();
-        for (i, &b) in blocks.iter().enumerate() {
-            index.entry(b).or_insert(i);
-        }
-        let succs: Vec<Vec<usize>> = blocks.iter().map(|&x| self.succs(x).into_iter().filter_map(|y| index.get(&y).copied()).collect()).collect();
-        let dom = DomTree::new(&succs[..], 0);
-        let t = Tree { blocks, index, dom };
+        let t = RegionDom::new(self.ssa, r);
         let out = f(&t);
         self.trees.borrow_mut().insert(r, t);
         out
@@ -81,25 +55,25 @@ impl BlockDominance<'_, '_> {
         }
         let Some(r) = self.region(a) else { return false };
         self.with_tree(r, |t| {
-            let (Some(ia), Some(ib)) = (t.idx(a), t.idx(b)) else { return false };
-            t.dom.dominates(ia, ib)
+            let (Some(ia), Some(ib)) = (t.index(a), t.index(b)) else { return false };
+            t.tree.dominates(ia, ib)
         })
     }
 
     /// `a` 支配 `b`：`b` 提到 `a` 的 region 后被 `a` 支配（`b` 在 `a` 里的 op 之内也算）
-    pub(super) fn dominates(&self, a: BlockId, b: BlockId) -> bool {
+    pub(crate) fn dominates(&self, a: BlockId, b: BlockId) -> bool {
         let Some(r) = self.region(a) else { return false };
         self.lift(b, r).is_some_and(|b2| self.dominates_in_region(a, b2))
     }
 
     /// `a` 严格支配 `b`（`a != b`；`b` 嵌在 `a` 的 op 里也算）
-    pub(super) fn properly_dominates(&self, a: BlockId, b: BlockId) -> bool {
+    pub(crate) fn properly_dominates(&self, a: BlockId, b: BlockId) -> bool {
         a != b && self.dominates(a, b)
     }
 
     /// op `a` 严格支配 op `b`：`b` 提到 `a` 的块所在 region 后，同块时在 `a` 之后，或 `a` 包住 `b`，不同块时块支配
     /// （MLIR `DominanceInfo::properlyDominates(Operation*, Operation*)`，`enclosingOpOk`）
-    pub(super) fn op_properly_dominates(&self, a: mlircontext::OpId, b: mlircontext::OpId) -> bool {
+    pub(crate) fn op_properly_dominates(&self, a: mlircontext::OpId, b: mlircontext::OpId) -> bool {
         if a == b {
             return false;
         }
@@ -116,24 +90,24 @@ impl BlockDominance<'_, '_> {
     }
 
     /// op `a` 支配 op `b`（含相同）
-    pub(super) fn op_dominates(&self, a: mlircontext::OpId, b: mlircontext::OpId) -> bool {
+    pub(crate) fn op_dominates(&self, a: mlircontext::OpId, b: mlircontext::OpId) -> bool {
         a == b || self.op_properly_dominates(a, b)
     }
 
     /// 同 region 里不是入口块时的直接支配者
-    pub(super) fn idom(&self, b: BlockId) -> Option<BlockId> {
+    pub(crate) fn idom(&self, b: BlockId) -> Option<BlockId> {
         let r = self.region(b)?;
-        self.with_tree(r, |t| t.dom.idom(t.idx(b)?).map(|p| t.blocks[p]))
+        self.with_tree(r, |t| t.tree.idom(t.index(b)?).map(|p| t.blocks[p]))
     }
 
     /// 从所在 region 的入口块可达
-    pub(super) fn reachable(&self, b: BlockId) -> bool {
+    pub(crate) fn reachable(&self, b: BlockId) -> bool {
         let Some(r) = self.region(b) else { return false };
-        self.with_tree(r, |t| t.idx(b).is_some_and(|i| t.dom.reachable(i)))
+        self.with_tree(r, |t| t.index(b).is_some_and(|i| t.tree.reachable(i)))
     }
 
     /// 一组块的最近公共支配者（上游 `findNearestCommonDominator`：先提到同一 region）
-    pub(super) fn nearest_common(&self, blocks: &[BlockId]) -> Option<BlockId> {
+    pub(crate) fn nearest_common(&self, blocks: &[BlockId]) -> Option<BlockId> {
         let mut acc = *blocks.first()?;
         for &b in &blocks[1..] {
             acc = self.common_two(acc, b)?;
@@ -155,6 +129,6 @@ impl BlockDominance<'_, '_> {
             return Some(a2);
         }
         let r = self.region(a2)?;
-        self.with_tree(r, |t| t.dom.nearest_common(t.idx(a2)?, t.idx(b2)?).map(|c| t.blocks[c]))
+        self.with_tree(r, |t| t.tree.nearest_common(t.index(a2)?, t.index(b2)?).map(|c| t.blocks[c]))
     }
 }

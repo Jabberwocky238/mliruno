@@ -23,7 +23,8 @@ use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, has_attr, leaf_value, leaves, var_fixed};
+use crate::passes::conversions::llvm_lower::{NarrowExt, has_attr, leaf_value, leaves, var_fixed};
+use crate::layout::LlvmTy as Ty;
 use super::emit::{Class, Emit, R31, XV};
 use crate::{Rewriter, Rule, RuleTable};
 

@@ -582,12 +582,20 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?
 ```
 mlirpass/src/
   behaviors/<行为>/{mod.rs, <方言>.rs}      行为的定义、按方言的实现
-  alias/                                    别名层：访存查询、布局、地址模型（12.17.2）
+  layout/                                   类型的大小、对齐、字段偏移（behaviors、analysis 都用）
+  analysis/                                 分析：从 IR 算出事实供 pass 查询（7.3）；别名层在 analysis/alias/（12.17.2）
   passes/manager.rs                         PassManager
   passes/transforms/                        通用变换；调度、寄存器分配、分配后窥孔
   passes/conversions/<源>_to_<目标>         方言转换；选指令 llvm_to_{riscv,aarch64,x86}
   passes/dialects/<方言>/                   方言专属的 pass（llvm 中端优化在这里）
 ```
+
+### 7.3 分析（用户 2026-12-28 定）
+
+- `analysis/` 给出各种分析结构体：`RegionDom`、`BlockDominance`、`Cfg` / `Loop`、`BlockFreq`、`IntRanges`、`FuncAlias` 等。只读 IR，不改 IR。
+- **依赖单向**：`behaviors` ← `analysis` ← `passes`。`behaviors` 不引用 `analysis`，`analysis` 不引用 `passes`；按 op 不同的部分写成行为，分析只查行为表。
+- 几个 pass 都要的事实放这里，不各算一份；只有一个 pass 用、离开它没有意义的状态留在那个 pass 里。
+- 行为自己要用的留在 `behaviors`：副作用查询 `MemEffects`、改写驱动的支配缓存 `DomFacts`、缓冲化分析 `BufferAnalysis`、已知位 `KnownMap`。
 
 ## 8. mlirtarget
 
@@ -1022,9 +1030,9 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 #### 12.17.2 地址模型与别名层
 
-`mlirpass/src/alias/`，全仓库只此一份：
+`mlirpass/src/analysis/alias/`，全仓库只此一份：
 
-- 布局 `layout.rs`：trait `DataLayout`，实现 `LlvmLayout`（按指针宽度）与 `MlirDefaultLayout`（上游 `sroa` 用）。
+- 布局在 `mlirpass/src/layout/`：trait `DataLayout`，实现 `LlvmLayout`（按指针宽度）与 `MlirDefaultLayout`（上游 `sroa` 用）。
 - 地址分解、底层对象、用途遍历（`uses_of` / `root_alloca`）：看得穿 select 与块参数；偏移一律 `checked_*`，溢出即"不知道"。
 - 机器层地址 `machine.rs`：帧对象、全局量、加减立即数。
 - mliruno 专有 pass（`llvm-licm`、`gvn`、调度、向量化）读写之间问 `FuncAlias`；上游同名 pass 只读访存事实（12.3）。

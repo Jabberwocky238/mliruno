@@ -35,7 +35,7 @@ use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
-use crate::passes::dialects::{Cfg, loops};
+use crate::analysis::{Cfg, loops};
 use super::machine::Roles;
 use super::regalloc_prog::{Prog, Slot};
 use super::simplify_regions::erase_unreachable_blocks;

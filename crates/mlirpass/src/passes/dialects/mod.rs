@@ -30,7 +30,6 @@ pub use arm::{ArmSmeVectorLegalization, ArmSveLegalizeVectorStorage, ArmSmeOuter
 pub use nvgpu::NvgpuOptimizeSharedMemory;
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, Chipset};
 
-pub(crate) use llvm::{Cfg, loops};
 pub use llvm::{AddComdats, ConstantCopyElim, ConstraintElimination, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, DiScopeForLlvmFunc, LegalizeForExport, UseDefaultVisibility, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, RangeCheckSplit, LoopUnswitch, Reassociate, FunctionAttrs, JumpThreading, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};
 #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 pub use llvm::{LoopVectorize, SlpVectorize};

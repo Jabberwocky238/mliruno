@@ -19,8 +19,9 @@ use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::{At, Mapping, SsaCfg};
 
 use super::{Canonicalize, Sccp};
-use crate::behaviors::{ConstantIntRanges, IntRangeTable, IntRanges};
-use crate::alias::MemEffects;
+use crate::analysis::IntRanges;
+use crate::behaviors::{ConstantIntRanges, IntRangeTable};
+use crate::behaviors::MemEffects;
 use crate::{Behaviors, Pass, PassCx, PassError, RegionSimplify, Rewriter, RuleTable};
 
 /// 可达性 + 范围

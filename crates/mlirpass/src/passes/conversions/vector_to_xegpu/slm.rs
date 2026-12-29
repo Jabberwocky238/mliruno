@@ -8,7 +8,7 @@ use mlirformat::dialects::memref;
 use mlirformat::SsaCfg;
 
 use super::shared_memory;
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::PassCx;
 
 /// 换成地址空间 3：去掉原有的内存空间、追加 `3 : i64`

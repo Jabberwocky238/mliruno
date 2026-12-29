@@ -60,7 +60,8 @@ pub(super) use self::mem::frame_object;
 pub(super) use self::float::{MinMax, fcmp, fmin_max};
 pub(super) use self::int::{Bin, int_op, min_max_value};
 use super::instruction_select::{InstructionSelect, SelectTarget};
-use super::llvm_lower::{NarrowExt, Ty, leaves};
+use super::llvm_lower::{NarrowExt, leaves};
+use crate::layout::LlvmTy as Ty;
 use super::{Build, Split};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 

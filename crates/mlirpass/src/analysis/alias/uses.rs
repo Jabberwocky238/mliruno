@@ -8,8 +8,8 @@ use mlircontext::{Attribute, IdSet, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
-use super::layout::{gep_offset_of, DataLayout};
 use crate::consts::ConstQuery;
+use crate::layout::{gep_offset_of, DataLayout};
 
 /// 一处用处的用法
 #[derive(Debug, Clone)]

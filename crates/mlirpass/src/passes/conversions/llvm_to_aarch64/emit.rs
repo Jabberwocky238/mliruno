@@ -20,7 +20,7 @@ use super::ctrl::{Conv, emit_call};
 use mlirformat::dialects::llvm::{AtomicOrdering, ICmpPredicate};
 use mlirformat::dialects::aarch64::GprX;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::Ty;
+use crate::layout::LlvmTy as Ty;
 use crate::Rewriter;
 
 /// 一块里循环移位不少于这么多条时 ror 不折进按位运算（见 shifted_logic）

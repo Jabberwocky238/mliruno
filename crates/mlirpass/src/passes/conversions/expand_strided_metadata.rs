@@ -27,7 +27,7 @@ use super::{Build, Split};
 use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
 use crate::passes::memref_view::{Reassociation, StridedMetadata, SubViewParts};
 use crate::behaviors::ExtractStridedMetadataConstants;
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::{Behaviors, Canonicalize, Pass, PassCx, PassError, RuleTable};
 
 /// 展开 memref 的跨步元数据

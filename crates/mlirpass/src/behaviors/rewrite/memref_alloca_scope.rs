@@ -5,7 +5,7 @@
 //! - 体内与外层作用域之间隔着不是作用域的 op（都是各自块里终结符前的最后一个 op）时，把不依赖这些 op 内部值的
 //!   `alloca` 提到最外那个非作用域 op 之前。
 
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, RegionId, Traits, ValueId};

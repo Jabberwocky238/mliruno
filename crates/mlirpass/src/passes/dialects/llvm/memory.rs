@@ -23,7 +23,9 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
-use crate::alias::{self, LlvmLayout, PtrUse, UseKind, P64};
+use crate::analysis::{PtrUse, UseKind};
+use crate::layout::{LlvmLayout, P64};
+use crate::{analysis, layout};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 经它（或它派生的地址）的非易变的写：store、填充、作复制的目的（调用库函数且返回值有人用的不算）
@@ -38,7 +40,7 @@ impl<'a> Rule<'a> for WriteOnlyAlloca {
     type Root = llvm::AllocaOp;
 
     fn rewrite(&self, _: &llvm::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let uses = alias::uses_of(rw.ssa(), rw.ssa().op(op).result(0), &LlvmLayout::<P64>::new());
+        let uses = analysis::uses_of(rw.ssa(), rw.ssa().op(op).result(0), &LlvmLayout::<P64>::new());
         if !uses.iter().all(|u| is_write(u) || matches!(u.kind, UseKind::Lifetime | UseKind::Gep)) {
             return false;
         }
@@ -91,7 +93,7 @@ impl<'a> Rule<'a> for HeapWriteOnly {
         let ssa = rw.ssa();
         let [p] = ssa.op(op).results() else { return false };
         let p = *p;
-        let uses = alias::uses_of(ssa, p, &LlvmLayout::<P64>::new());
+        let uses = analysis::uses_of(ssa, p, &LlvmLayout::<P64>::new());
         // 和空指针比较的 icmp：（op，结果为真的谓词是 ne）
         let mut cmps: Vec<(OpId, bool)> = Vec::new();
         let mut frees: Vec<OpId> = Vec::new();
@@ -144,8 +146,8 @@ impl<'a> Rule<'a> for HeapWriteOnly {
 
 /// 源对象从没写过（只被复制、`lifetime`）
 fn never_written(ssa: &SsaCfg<'_>, src: ValueId) -> bool {
-    let Some(base) = alias::root_alloca(ssa, src) else { return false };
-    alias::uses_of(ssa, ssa.op(base).result(0), &LlvmLayout::<P64>::new())
+    let Some(base) = analysis::root_alloca(ssa, src) else { return false };
+    analysis::uses_of(ssa, ssa.op(base).result(0), &LlvmLayout::<P64>::new())
         .iter()
         .all(|u| matches!(u.kind, UseKind::Copy { dst: false, volatile: false, call: false, .. } | UseKind::Lifetime | UseKind::Gep))
 }
@@ -250,7 +252,7 @@ impl MemcpyForward {
         }
         let Some(blk) = ssa.op(op).parent_block() else { return false };
         // T 的用处：这次复制（源）、恰好一次写满它的复制（目的）、lifetime
-        let uses = alias::uses_of(ssa, t, &LlvmLayout::<P64>::new());
+        let uses = analysis::uses_of(ssa, t, &LlvmLayout::<P64>::new());
         let mut first: Option<OpId> = None;
         for u in &uses {
             if u.op == op {
@@ -277,7 +279,7 @@ impl MemcpyForward {
             return false;
         }
         let src = m1.1;
-        let src_root = alias::root_alloca(ssa, src);
+        let src_root = analysis::root_alloca(ssa, src);
         let guard = match root_of(ssa, src) {
             Root::Arg(a) if noalias_unescaped(ssa, a) => Some(Root::Arg(a)),
             Root::Alloca(a) if unescaped(ssa, ssa.op(a).result(0)) => Some(Root::Alloca(a)),
@@ -297,7 +299,7 @@ impl MemcpyForward {
                 let x = ssa.op(o);
                 let own_life = src_root.is_some()
                     && (x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>())
-                    && x.operands().first().is_some_and(|&p| alias::root_alloca(ssa, p) == src_root);
+                    && x.operands().first().is_some_and(|&p| analysis::root_alloca(ssa, p) == src_root);
                 if own_life {
                     drop_life.push(o);
                 } else if may_write(rw, o, src_root, guard.as_ref()) {
@@ -330,7 +332,7 @@ impl MemcpyForward {
                 let Some(mid) = between(&*f, i1, i2) else { return false };
                 mid
             } else {
-                let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
+                let Some(cfg) = crate::analysis::Cfg::new(ssa, r) else { return false };
                 let (Some(i1), Some(i2)) = (cfg.index(b1), cfg.index(blk)) else { return false };
                 if !cfg.dominates(i1, i2) {
                     return false;
@@ -349,7 +351,7 @@ impl MemcpyForward {
             rw.erase(o);
         }
         let ssa = rw.ssa();
-        let dst_root = alias::root_alloca(ssa, dst0);
+        let dst_root = analysis::root_alloca(ssa, dst0);
         let disjoint = matches!((dst_root, src_root), (Some(a), Some(b)) if a != b);
         let (dst, len, is_volatile) = (dst0, len0, mlircontext::IntoStatic::into_static(vol.clone()));
         if disjoint {
@@ -370,10 +372,10 @@ impl MemcpyForward {
 fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>, guard: Option<&Root>) -> bool {
     let ssa = rw.ssa();
     let x = ssa.op(o);
-    // 地址没逃逸的 alloca：只经它自己派生的地址访问，碰不到别的指针指向的内存（逃逸的判断同别名层 `alias::escapes`：
+    // 地址没逃逸的 alloca：只经它自己派生的地址访问，碰不到别的指针指向的内存（逃逸的判断同别名层 `analysis::escapes`：
     // 除了作读写的地址、gep 的基址以外的用处都算逃逸）
     let private = |a: OpId| {
-        alias::uses_of(ssa, ssa.op(a).result(0), &LlvmLayout::<P64>::new()).iter().all(|u| matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
+        analysis::uses_of(ssa, ssa.op(a).result(0), &LlvmLayout::<P64>::new()).iter().all(|u| matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
     };
     let other = |p: ValueId| {
         if let Some(g) = guard {
@@ -385,7 +387,7 @@ fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>, guard: Opti
                 _ => true,
             };
         }
-        match (src_root, alias::root_alloca(ssa, p)) {
+        match (src_root, analysis::root_alloca(ssa, p)) {
             (Some(s), Some(d)) => d != s,
             (None, Some(d)) => private(d),
             _ => false,
@@ -439,7 +441,7 @@ fn noalias_unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
     let mlirformat::Def::Arg(b, i) = ssa.value(a).def() else { return false };
     let Some(f) = ssa.block(b).parent().and_then(|r| ssa.region(r).parent()) else { return false };
     let Some(func) = ssa.op(f).get::<llvm::LLVMFuncOp>() else { return false };
-    if !alias::arg_has(func.arg_attrs.as_ref(), i as usize, "llvm.noalias") {
+    if !analysis::arg_has(func.arg_attrs.as_ref(), i as usize, "llvm.noalias") {
         return false;
     }
     unescaped(ssa, a)
@@ -447,7 +449,7 @@ fn noalias_unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
 
 /// 地址 `a` 不逃逸：派生出的用处只有读写的地址、gep 的基址、lifetime、不是调用的复制 / 填充
 fn unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
-    alias::uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().all(|u| {
+    analysis::uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().all(|u| {
         matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. })
     })
 }
@@ -578,7 +580,7 @@ impl<'a> Rule<'a> for SmallCopyCall {
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(&[dst, src, len]) = alias::libc_args(r, "memcpy").or_else(|| alias::libc_args(r, "memmove")) else { return false };
+        let Some(&[dst, src, len]) = analysis::libc_args(r, "memcpy").or_else(|| analysis::libc_args(r, "memmove")) else { return false };
         let Some(n) = small_len(ssa, len) else { return false };
         copy_once(rw, op, dst, src, n);
         let results = rw.ssa().op(op).results().to_vec();
@@ -611,7 +613,7 @@ impl<'a> Rule<'a> for SmallCompareCall {
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(&[a, b, len]) = alias::libc_args(r, "memcmp").or_else(|| alias::libc_args(r, "bcmp")) else { return false };
+        let Some(&[a, b, len]) = analysis::libc_args(r, "memcmp").or_else(|| analysis::libc_args(r, "bcmp")) else { return false };
         let Some(n) = ssa.const_u64(len).filter(|&n| (1..=SMALL_CMP).contains(&n)) else { return false };
         let &[res] = ssa.op(op).results() else { return false };
         // 用到结果的都是 `icmp eq / ne 结果, 0`：（op，谓词）
@@ -691,7 +693,7 @@ fn byte_leaf(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId, i64, u64)> 
     if l.res != mlircontext::Ty::I8 || l.volatile_ || l.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
         return None;
     }
-    let (base, off) = alias::decompose(ssa, l.addr);
+    let (base, off) = analysis::decompose(ssa, l.addr);
     Some((lop, base, off, s))
 }
 
@@ -733,7 +735,7 @@ fn writes_between(ssa: &SsaCfg<'_>, from: OpId, to: OpId, base: ValueId) -> bool
         on |= o == from;
         if on {
             if let Some(st) = ssa.op(o).get::<llvm::StoreOp>() {
-                let (sb, _) = alias::decompose(ssa, st.addr);
+                let (sb, _) = analysis::decompose(ssa, st.addr);
                 if sb != base && private_alloca(ssa, sb) && !st.volatile_ {
                     if o == to {
                         return false;
@@ -836,8 +838,8 @@ impl<'a> Rule<'a> for LoadFromCopy {
             return false;
         }
         let ssa = rw.ssa();
-        let Some(size) = alias::size_of(&LlvmLayout::<P64>::new(), rw.ssa().interners().legacy_type(r.res)) else { return false };
-        let (lb, lo) = alias::decompose(ssa, r.addr);
+        let Some(size) = layout::size_of(&LlvmLayout::<P64>::new(), rw.ssa().interners().legacy_type(r.res)) else { return false };
+        let (lb, lo) = analysis::decompose(ssa, r.addr);
         let mut at = ssa.op(op).prev();
         let mut between: Vec<OpId> = Vec::new();
         let mut found = None;
@@ -847,7 +849,7 @@ impl<'a> Rule<'a> for LoadFromCopy {
                 && m.is_volatile.as_bool() == Some(false)
                 && let Some(n) = ssa.const_u64(m.len)
             {
-                let (db, d_off) = alias::decompose(ssa, m.dst);
+                let (db, d_off) = analysis::decompose(ssa, m.dst);
                 let off = lo - d_off;
                 if db == lb && off >= 0 && (off as u64).checked_add(size).is_some_and(|e| e <= n) {
                     found = Some((m.src, m.dst, off));
@@ -859,11 +861,11 @@ impl<'a> Rule<'a> for LoadFromCopy {
         }
         let Some((src, dst, off)) = found else { return false };
         // 源与目的同一个基址（`memcpy(p ← p)` 之类）：换过去还是同一处，会反复改写
-        if alias::decompose(ssa, src).0 == lb {
+        if analysis::decompose(ssa, src).0 == lb {
             return false;
         }
         // 之间的 op 都改不到 S 与 D（根不是 alloca 时任何写都算）
-        let (sr, dr) = (alias::root_alloca(ssa, src), alias::root_alloca(ssa, dst));
+        let (sr, dr) = (analysis::root_alloca(ssa, src), analysis::root_alloca(ssa, dst));
         if between.iter().any(|&o| may_write(rw, o, sr, None) || may_write(rw, o, dr, None)) {
             return false;
         }
@@ -903,7 +905,7 @@ impl<'a> Rule<'a> for StoreForward {
             return false;
         }
         let n = (w / 8) as i64;
-        let (base, lo) = alias::decompose(ssa, r.addr);
+        let (base, lo) = analysis::decompose(ssa, r.addr);
         // 从读往前找：（字节偏移，宽度字节数，值）
         let mut parts: Vec<(i64, i64, ValueId)> = Vec::new();
         let mut covered = 0u64;
@@ -915,7 +917,7 @@ impl<'a> Rule<'a> for StoreForward {
             let x = ssa.op(o);
             if x.is::<llvm::StoreOp>() {
                 let &[value, addr] = x.operands() else { return false };
-                let (sb, so) = alias::decompose(ssa, addr);
+                let (sb, so) = analysis::decompose(ssa, addr);
                 let Some(k) = ssa.value(value).ty().int_width().map(|(k, _)| k).filter(|&k| k % 8 == 0 && k <= 64) else { return false };
                 if sb != base || x.get::<llvm::StoreOp>().is_none_or(|st| st.volatile_) {
                     return false;
@@ -974,18 +976,18 @@ impl<'a> Rule<'a> for StoreForward {
 /// 登记到 instcombine
 /// 地址拆成（基址, 动态下标的 x, 字节偏移）：先剥常量偏移的 gep，再认一个动态下标的 gep（下标是 `x + c` 时 c 折进偏移）
 fn split_addr(ssa: &SsaCfg<'_>, p: ValueId) -> (ValueId, Option<ValueId>, i64) {
-    let (b, off) = alias::decompose(ssa, p);
+    let (b, off) = analysis::decompose(ssa, p);
     let Some(g) = ssa.value(b).defining::<llvm::GEPOp>() else { return (b, None, off) };
     let (Some(&d), 1) = (g.dynamic_indices.first(), g.dynamic_indices.len()) else { return (b, None, off) };
     let size = match &g.elem_type {
-        Attribute::Type(t) => alias::size_of(&LlvmLayout::<P64>::new(), t),
+        Attribute::Type(t) => layout::size_of(&LlvmLayout::<P64>::new(), t),
         _ => None,
     };
     let (Some(size), Attribute::DenseArray { values, .. }) = (size, &g.raw_constant_indices) else { return (b, None, off) };
     if values.len() != 1 {
         return (b, None, off);
     }
-    let (gb, go) = alias::decompose(ssa, g.base);
+    let (gb, go) = analysis::decompose(ssa, g.base);
     let (x, c) = match ssa.value(d).defining::<llvm::AddOp>().and_then(|a| ssa.const_u64(a.rhs).map(|c| (a.lhs, c as i64))) {
         Some((x, c)) => (x, c),
         None => (d, 0),
@@ -1390,7 +1392,7 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
 /// 跨块转发时第一次（块 `i1`）与第二次（块 `i2`）之间的块：从 `i1` 往后走得到、又能往前走到 `i2` 的块。
 /// 两次复制在同一个环上也行，只看不再经过 `i1` 的路（走到 `i1` 记下但不再往下走）。`i1` 或 `i2`
 /// 自己落在其中（两块在经过中间块的环上）时为 `None`
-fn between<G: super::loops::Flow>(g: &G, i1: usize, i2: usize) -> Option<Vec<mlircontext::BlockId>> {
+fn between<G: crate::analysis::Flow>(g: &G, i1: usize, i2: usize) -> Option<Vec<mlircontext::BlockId>> {
     let stop = Some(i1);
     let reach = |start: &[usize], forward: bool| {
         let mut seen = alloc::vec![false; g.len()];

@@ -14,7 +14,7 @@ use mlircontext::OpId;
 use mlirformat::dialects::{builtin, tensor};
 use mlirformat::{At, Def, SsaCfg};
 
-use crate::passes::transforms::block_dominance::BlockDominance;
+use crate::analysis::BlockDominance;
 use crate::passes::transforms::move_definitions::DefinitionMover;
 use super::analyzer::Analyzer;
 use super::module::ModuleAnalysis;

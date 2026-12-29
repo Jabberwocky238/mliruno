@@ -29,7 +29,9 @@ use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
 use unoalloc::RegClass;
 
-use crate::alias::{AliasResult, FuncAlias, MemEffects, MemLoc, P64};
+use crate::analysis::{AliasResult, FuncAlias, MemLoc};
+use crate::behaviors::MemEffects;
+use crate::layout::P64;
 use super::machine::Roles;
 use crate::PassCx;
 

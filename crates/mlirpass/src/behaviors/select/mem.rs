@@ -10,7 +10,7 @@ use mlirformat::dialects::llvm;
 
 use super::{ISel, ISelTarget, Select, SelectRule};
 use crate::RuleTable;
-use crate::passes::LlvmTy as Ty;
+use crate::layout::LlvmTy as Ty;
 
 /// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
 const DYNAMIC: i64 = i32::MIN as i64;

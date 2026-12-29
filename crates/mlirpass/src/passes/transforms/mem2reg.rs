@@ -21,7 +21,7 @@ use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Type, ValueId};
 use mlirformat::{At, SsaCfg};
 
-use moremath::DomTree;
+use crate::analysis::RegionDom;
 use crate::behaviors::Access;
 use crate::{BranchTable, Pass, PassCx, PassError, PromoteTable};
 
@@ -99,23 +99,14 @@ struct RegionCfg {
 
 impl RegionCfg {
     fn new(ssa: &SsaCfg<'_>, region: RegionId) -> Self {
-        let blocks = ssa.region(region).blocks().to_vec();
-        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-        let succs: Vec<Vec<usize>> = blocks
-            .iter()
-            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
-            .collect();
-        let dom = DomTree::new(&succs[..], 0);
+        let g = RegionDom::new(ssa, region);
+        let dom = &g.tree;
         // 直接支配者按原来的约定：入口指向自己，不可达的为 None
-        let idom: Vec<Option<usize>> = (0..blocks.len()).map(|i| dom.reachable(i).then(|| dom.idom(i).unwrap_or(i))).collect();
-        let children: Vec<Vec<usize>> = (0..blocks.len()).map(|i| dom.children(i).to_vec()).collect();
-        let df = dom.frontiers(&succs[..]);
-        let mut preds = vec![Vec::new(); blocks.len()];
-        for (i, ss) in succs.iter().enumerate() {
-            for &s in ss {
-                preds[s].push(i);
-            }
-        }
+        let idom: Vec<Option<usize>> = (0..g.blocks.len()).map(|i| dom.reachable(i).then(|| dom.idom(i).unwrap_or(i))).collect();
+        let children: Vec<Vec<usize>> = (0..g.blocks.len()).map(|i| dom.children(i).to_vec()).collect();
+        let df = dom.frontiers(&g.succs[..]);
+        let preds = g.preds();
+        let RegionDom { blocks, index, .. } = g;
         Self { blocks, index, preds, idom, children, df }
     }
 }

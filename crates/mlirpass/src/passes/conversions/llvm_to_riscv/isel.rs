@@ -17,7 +17,7 @@ use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::Ty;
+use crate::layout::LlvmTy as Ty;
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, fits12};

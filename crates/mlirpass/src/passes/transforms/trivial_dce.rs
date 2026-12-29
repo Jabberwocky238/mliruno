@@ -13,7 +13,7 @@ use mlircontext::{IdSet, OpId};
 use mlirformat::SsaCfg;
 
 use super::simplify_regions::erase_unreachable_blocks;
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::{Pass, PassCx, PassError};
 
 /// 删除显然死的 op 与走不到的块

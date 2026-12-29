@@ -82,9 +82,16 @@ There is one source: the op definition. `traits(..)` takes `Reads(addr, value)`,
 `MemAccess` by hand. Passes ask the registry (`Dialects`), in this order: `NoMemoryEffect` → none; declared → those;
 `HasRecursiveMemoryEffects` → plus the nested ops; otherwise unknown, treated as "may touch anything".
 
-The alias layer (`mlirpass/src/alias/`) builds on it: one data layout, one way to split an address into base and offset, one
+The alias layer (`mlirpass/src/analysis/alias/`) builds on it: one data layout, one way to split an address into base and offset, one
 escape analysis, used by GVN, LICM, the scheduler and the vectorizers. Passes that share a name with an upstream MLIR pass
 (`cse`, `canonicalize`, `loop-invariant-code-motion`) keep upstream semantics; stronger versions are separate `llvm-*` passes.
+
+## Analyses
+
+`mlirpass/src/analysis/` holds the structs that compute facts from the IR for passes to query: dominator trees, natural
+loops, block frequency, integer ranges, aliasing. They only read the IR. Dependencies go one way:
+`behaviors` ← `analysis` ← `passes`. Whatever differs per op is a behavior, which an analysis looks up in a table instead of
+branching on the op.
 
 ## Optimization and code generation
 
@@ -113,7 +120,8 @@ pub trait Rule<'a>: Send + Sync {
 ```text
 mlirpass/src/
   behaviors/<behavior>/{mod.rs, <dialect>.rs}   definition, table, per-dialect impls
-  alias/                                        memory effects, data layout, addresses
+  layout/                                       size, alignment and field offsets of types
+  analysis/                                     dominance, loops, block frequency, integer ranges, aliasing
   passes/manager.rs                             PassManager
   passes/transforms/                            general transforms, scheduling, register allocation
   passes/conversions/<src>_to_<dst>.rs          e.g. arith_to_llvm, scf_to_cf, llvm_to_riscv

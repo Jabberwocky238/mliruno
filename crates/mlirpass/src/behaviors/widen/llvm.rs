@@ -1,6 +1,6 @@
 //! llvm 方言逐元素 op 的 [`Widen`] 实现：每个 op 自己说问目标的内容、自己建向量版。
 
-use mlircontext::{Op, OpId, Ty, Type, ValueId};
+use mlircontext::{Op, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
@@ -90,8 +90,9 @@ impl<'a> Widen<'a> for llvm::AddOp {
         int_res(ssa, op, VecOp::Add)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::AddOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::AddOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -104,8 +105,9 @@ impl<'a> Widen<'a> for llvm::SubOp {
         int_res(ssa, op, VecOp::Sub)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::SubOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::SubOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -114,8 +116,9 @@ impl<'a> Widen<'a> for llvm::MulOp {
         int_res(ssa, op, VecOp::Mul)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::MulOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::MulOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -139,8 +142,9 @@ impl<'a> Widen<'a> for llvm::UDivOp {
         udiv_const_lanes(ssa, op, self.rhs)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::UDivOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::UDivOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -149,8 +153,9 @@ impl<'a> Widen<'a> for llvm::URemOp {
         udiv_const_lanes(ssa, op, self.rhs)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::URemOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::URemOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -159,8 +164,9 @@ impl<'a> Widen<'a> for llvm::AndOp {
         int_res(ssa, op, VecOp::And)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::AndOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::AndOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -173,8 +179,9 @@ impl<'a> Widen<'a> for llvm::OrOp {
         int_res(ssa, op, VecOp::Or)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::OrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::OrOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -187,8 +194,9 @@ impl<'a> Widen<'a> for llvm::XOrOp {
         int_res(ssa, op, VecOp::Xor)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::XOrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::XOrOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -201,8 +209,9 @@ impl<'a> Widen<'a> for llvm::ShlOp {
         int_res(ssa, op, if ssa.const_int(self.rhs).is_some() { VecOp::Shl } else { VecOp::ShlVar })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::ShlOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::ShlOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -211,8 +220,9 @@ impl<'a> Widen<'a> for llvm::LShrOp {
         int_res(ssa, op, if ssa.const_int(self.rhs).is_some() { VecOp::LShr } else { VecOp::LShrVar })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::LShrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::LShrOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -221,8 +231,9 @@ impl<'a> Widen<'a> for llvm::AShrOp {
         int_res(ssa, op, if ssa.const_int(self.rhs).is_some() { VecOp::AShr } else { VecOp::AShrVar })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::AShrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::AShrOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -231,8 +242,9 @@ impl<'a> Widen<'a> for llvm::UMinOp {
         int_res(ssa, op, VecOp::UMin)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::UMinOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::UMinOp { a: xs[0], b: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -245,8 +257,9 @@ impl<'a> Widen<'a> for llvm::UMaxOp {
         int_res(ssa, op, VecOp::UMax)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::UMaxOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::UMaxOp { a: xs[0], b: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -259,8 +272,9 @@ impl<'a> Widen<'a> for llvm::SMinOp {
         int_res(ssa, op, VecOp::SMin)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::SMinOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::SMinOp { a: xs[0], b: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -273,8 +287,9 @@ impl<'a> Widen<'a> for llvm::SMaxOp {
         int_res(ssa, op, VecOp::SMax)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::SMaxOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::SMaxOp { a: xs[0], b: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -287,8 +302,9 @@ impl<'a> Widen<'a> for llvm::FAddOp {
         float_res(ssa, op, VecOp::FAdd)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FAddOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FAddOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -301,8 +317,9 @@ impl<'a> Widen<'a> for llvm::FSubOp {
         float_res(ssa, op, VecOp::FSub)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FSubOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FSubOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -311,8 +328,9 @@ impl<'a> Widen<'a> for llvm::FMulOp {
         float_res(ssa, op, VecOp::FMul)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FMulOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FMulOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -325,8 +343,9 @@ impl<'a> Widen<'a> for llvm::FDivOp {
         float_res(ssa, op, VecOp::FDiv)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FDivOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FDivOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -335,8 +354,9 @@ impl<'a> Widen<'a> for llvm::FNegOp {
         float_res(ssa, op, VecOp::FNeg)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FNegOp { operand: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FNegOp { operand: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -346,8 +366,9 @@ impl<'a> Widen<'a> for llvm::ICmpOp {
         Some(Lanes { op: VecOp::ICmp, lane: int_lane(ssa, self.lhs)?, float: false })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::ICmpOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::ICmpOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -357,8 +378,9 @@ impl<'a> Widen<'a> for llvm::FCmpOp {
         Some(Lanes { op: VecOp::FCmp, lane: float_lane(ssa, self.lhs)?, float: true })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FCmpOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FCmpOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -368,8 +390,9 @@ impl<'a> Widen<'a> for llvm::SelectOp {
         Some(Lanes { op: VecOp::Select, lane, float })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::SelectOp { condition: xs[0], true_value: xs[1], false_value: xs[2], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::SelectOp { condition: xs[0], true_value: xs[1], false_value: xs[2], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -379,8 +402,9 @@ impl<'a> Widen<'a> for llvm::ZExtOp {
         Some(Lanes { op: VecOp::ZExt, lane: int_lane(ssa, self.arg)?, float: false })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::ZExtOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::ZExtOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -389,8 +413,9 @@ impl<'a> Widen<'a> for llvm::SExtOp {
         Some(Lanes { op: VecOp::SExt, lane: int_lane(ssa, self.arg)?, float: false })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::SExtOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::SExtOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -400,8 +425,9 @@ impl<'a> Widen<'a> for llvm::TruncOp {
         int_res(ssa, op, VecOp::Trunc)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::TruncOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::TruncOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -411,8 +437,9 @@ impl<'a> Widen<'a> for llvm::UIToFPOp {
         float_res(ssa, op, VecOp::IToF { signed: false, from: int_lane(ssa, self.arg)? })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::UIToFPOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::UIToFPOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -421,8 +448,9 @@ impl<'a> Widen<'a> for llvm::SIToFPOp {
         float_res(ssa, op, VecOp::IToF { signed: true, from: int_lane(ssa, self.arg)? })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::SIToFPOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::SIToFPOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -433,8 +461,9 @@ impl<'a> Widen<'a> for llvm::FPToUIOp {
         Some(Lanes { op: VecOp::FToI { signed: false, to }, lane: float_lane(ssa, self.arg)?, float: true })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FPToUIOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FPToUIOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -444,8 +473,9 @@ impl<'a> Widen<'a> for llvm::FPToSIOp {
         Some(Lanes { op: VecOp::FToI { signed: true, to }, lane: float_lane(ssa, self.arg)?, float: true })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FPToSIOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FPToSIOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -454,8 +484,9 @@ impl<'a> Widen<'a> for llvm::ByteSwapOp {
         int_res(ssa, op, VecOp::ByteSwap)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::ByteSwapOp { in_: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::ByteSwapOp { in_: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -465,8 +496,9 @@ impl<'a> Widen<'a> for llvm::FPExtOp {
         Some(Lanes { op: VecOp::FPExt, lane: float_lane(ssa, self.arg)?, float: true })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FPExtOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FPExtOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }
 
@@ -476,7 +508,8 @@ impl<'a> Widen<'a> for llvm::FPTruncOp {
         float_res(ssa, op, VecOp::FPTrunc)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        put(ssa, &llvm::FPTruncOp { arg: xs[0], res, ..self.clone() }, at)
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let h_res = ssa.interners().legacy_ty(&res);
+        put(ssa, &llvm::FPTruncOp { arg: xs[0], res: h_res, ..self.clone() }, at)
     }
 }

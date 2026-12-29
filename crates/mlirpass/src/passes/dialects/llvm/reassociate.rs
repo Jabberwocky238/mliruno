@@ -20,7 +20,7 @@ use mlirformat::{At, Def, SsaCfg};
 
 use crate::passes::conversions::Build;
 
-use super::loops::Cfg;
+use crate::analysis::Cfg;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 

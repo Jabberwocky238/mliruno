@@ -29,7 +29,7 @@ use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
 use mlirformat::{At, Def, SsaCfg};
 
 use super::{BufferDeallocationSimplification, Canonicalize, CommonSubexpressionElimination, ExpandRealloc, LowerDeallocations};
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::{Behaviors, BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
 use mlirformat::{AccessKind, AccessResource};
 

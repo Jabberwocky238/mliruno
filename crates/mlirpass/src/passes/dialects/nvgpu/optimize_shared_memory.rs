@@ -11,7 +11,7 @@ use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, nvgpu, vector};
 use mlirformat::SsaCfg;
 
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 

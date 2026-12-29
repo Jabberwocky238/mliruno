@@ -8,7 +8,7 @@ mod llvm;
 use alloc::boxed::Box;
 use alloc::string::String;
 
-use mlircontext::{Op, OpId, Ty, ValueId};
+use mlircontext::{Op, OpId, Type, ValueId};
 use mlirformat::{At, SsaCfg};
 
 use super::{Entry, ReduceKind, Table, Typed, VecOp};
@@ -34,7 +34,7 @@ pub trait Widen<'a>: Op<'a> {
     fn lanes(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<Lanes>;
 
     /// 在 `at` 处建出本 op 的向量版：操作数依次换成 `xs`，结果类型换成 `res`；给出结果
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId;
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId;
 
     /// 本 op 作循环归约时的种类与两个操作数；不能作归约为 `None`（缺省）
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -45,7 +45,7 @@ pub trait Widen<'a>: Op<'a> {
 /// 表项：从 `SsaCfg` 取出具体 op 再调 [`Widen`]
 pub trait WidenHandler: Send + Sync {
     fn lanes(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Lanes>;
-    fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId>;
+    fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Type<'static>, at: At) -> Option<ValueId>;
     fn reduction(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)>;
 }
 
@@ -54,7 +54,7 @@ impl<T: for<'a> Widen<'a>> WidenHandler for Typed<T> {
         ssa.op(op).get::<T>()?.lanes(ssa, op)
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
+    fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Type<'static>, at: At) -> Option<ValueId> {
         let t = ssa.op(op).get::<T>()?;
         Some(t.widen(ssa, xs, res, at))
     }
@@ -106,7 +106,7 @@ impl WidenTable {
     }
 
     /// 见 [`Widen::widen`]；没登记为 `None`
-    pub(crate) fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
+    pub(crate) fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Type<'static>, at: At) -> Option<ValueId> {
         let name = String::from(&**ssa.op(op).data().name());
         self.ops.get(&name)?.widen(ssa, op, xs, res, at)
     }

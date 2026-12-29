@@ -12,8 +12,8 @@ use functable::MultiThreadExecutor;
 use mlircontext::{OpId, RegionId};
 use mlirformat::{At, SsaCfg};
 
-use super::block_dominance::BlockDominance;
-use crate::alias::MemEffects;
+use crate::analysis::BlockDominance;
+use crate::behaviors::MemEffects;
 use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// `control-flow-sink`

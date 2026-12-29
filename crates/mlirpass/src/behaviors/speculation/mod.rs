@@ -14,7 +14,7 @@ use mlircontext::{Attribute, Const, Context, MemRefType, Op, OpId, Traits, Value
 use mlirformat::{Dialects, SsaCfg};
 
 use super::{Behaviors, Entry, FoldTable, Table, Typed};
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 
 /// 能否推测执行（上游 `Speculation::Speculatability`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

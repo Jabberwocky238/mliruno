@@ -1142,7 +1142,7 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
         {
             return f.dominates(br.dest, here);
         }
-        let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
+        let Some(cfg) = crate::analysis::Cfg::new(ssa, r) else { return false };
         matches!((cfg.index(br.dest), cfg.index(here)), (Some(d), Some(h)) if cfg.dominates(d, h))
     };
     // 除法 / 取余不投机（同 LLVM：TTI 给 fdiv / sdiv / udiv / srem / urem / frem 的代价是 TCC_Expensive，超过 FoldTwoEntryPHINode /

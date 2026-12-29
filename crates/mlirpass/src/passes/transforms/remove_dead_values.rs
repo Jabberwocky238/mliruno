@@ -30,7 +30,7 @@ use mlirformat::{Dialects, SsaCfg};
 
 use super::sccp::Reach;
 use super::Sccp;
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::{Behaviors, BranchCx, Change, FoldOutcome, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 按活性分析删掉没用的值

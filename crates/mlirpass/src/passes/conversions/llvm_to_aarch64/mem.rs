@@ -18,7 +18,7 @@ use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::Ty;
+use crate::layout::LlvmTy as Ty;
 use super::emit::{Class, Emit, XV, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
 

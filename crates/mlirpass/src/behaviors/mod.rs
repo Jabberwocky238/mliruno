@@ -9,6 +9,7 @@ mod bits;
 mod branch;
 mod bufferize;
 mod combine;
+mod effects;
 mod fold;
 mod int_range;
 mod partition;
@@ -22,6 +23,7 @@ mod widen;
 
 pub use branch::{Branch, BranchTable};
 pub(crate) use bits::BitsTable;
+pub(crate) use effects::MemEffects;
 pub(crate) use bufferize::{ArgAttrs, MemRefCast, ViewTypes};
 pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
@@ -39,7 +41,8 @@ pub use select::{ReduceKind, VecOp};
 pub(crate) use select::{FRound, KnownBits, hi_zero, wide_result, cmpxchg_users, deliver_cmpxchg, fused_mul, branch, pass_args, jump, switch_prepare, switch_clusters, switch_compare, Case, split_root, logic_of, from_read, in_logic_tree, icmp, int_cond, IntCmp, int_compare, cond_branch_condition, Features, AsmReg, AsmTemplate, AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FISel, Funnel, ISel, ISelTarget, Ret, Test, FpWidth, register_ctrl, register_cf, field0_source, landing_info, register_atomic, register_mem, WEIGHTS, register_float, register_arith_float, register_int, register_arith, register_intr, register_rotate, saturating_cast, saturating_inner, splat_scalar, swap_bits, three_way_part, IntForm, Full, Word};
 #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 pub(crate) use select::register_overflow;
-pub use int_range::{CmpPred, ConstantIntRanges, InferIntRange, IntRangeTable, IntRanges};
+pub use int_range::{CmpPred, ConstantIntRanges, InferIntRange, IntRangeTable};
+pub(crate) use int_range::{sge, sgt, slt, ugt, ult};
 pub(crate) use mlirformat::{Entry, Table, Typed};
 
 /// 一个 pass 用到的全部行为表：由 pass 保存一份，外部扩展往里登记；改写时整份交给 [`Rewriter`]

@@ -8,7 +8,7 @@
 //! - 直接调用的实参，且被调函数对应的参数也不被捕获（已有 `llvm.nocapture`，或本轮之前推出的）。
 //!
 //! 别的用处（块参数、`select`、`ptrtoint`、返回、存进内存、间接调用、调用外部函数……）都算捕获。从全不捕获未知出发
-//! 反复推到不变（被调的先推出来，调用方下一轮接上；互相递归的保守算捕获）。别名层（`crate::alias`）据此判断：只传给
+//! 反复推到不变（被调的先推出来，调用方下一轮接上；互相递归的保守算捕获）。别名层（`crate::analysis`）据此判断：只传给
 //! 不捕获参数的 `alloca`，别的调用改不到它。
 
 use alloc::string::{String, ToString};
@@ -20,7 +20,7 @@ use mlircontext::{Attribute, NamedAttr, OpId, Str, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
-use crate::alias::is_llvm_ptr;
+use crate::layout::is_llvm_ptr;
 use crate::{Pass, PassCx, PassError};
 
 /// 参数属性名

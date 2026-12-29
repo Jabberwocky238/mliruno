@@ -28,7 +28,8 @@ use mlirformat::dialects::riscv::RiscvPsabi;
 
 use super::abi::{self, abi_classes, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, fits12, symbol_name, wide};
-use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, leaf_value, leaves, var_fixed};
+use crate::passes::conversions::llvm_lower::{NarrowExt, leaf_value, leaves, var_fixed};
+use crate::layout::LlvmTy as Ty;
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};

@@ -3,7 +3,7 @@
 //!
 //! 1. **冗余读**：沿支配树记下"某地址现在的值"——读过的（`llvm.load` 的结果）与写进去的（`llvm.store` 的值，写→读转发）；
 //!    再读同一地址、同一类型时直接用记下的值，删掉这次读。遇到可能写到该地址的 op 就忘掉它：
-//!    - 会不会改到由别名分析（`crate::alias`）判断：访存事实取 op 定义里声明的 `MemAccess`，没声明的取副作用；
+//!    - 会不会改到由别名分析（`crate::analysis`）判断：访存事实取 op 定义里声明的 `MemAccess`，没声明的取副作用；
 //!    - volatile / 原子的读写、调用、访存不明的 op 改到所有逃逸了的内存（没逃逸的 `alloca` 除外）。
 //!
 //!    跨块：块 B 的直接支配者为 D 时，从 D 末尾到 B 开头的各条路径上经过的块（不含 D，B 在环里时含 B 自己）里的写都要算进去。
@@ -29,10 +29,9 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{Access, At, SsaCfg};
 
 use crate::passes::conversions::{Build, case_values};
-use moremath::DomTree;
 use crate::passes::manager::{isolated_children, run_each};
-use super::loops::edge_operands;
-use crate::alias::{clobbers, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, P64};
+use crate::analysis::{clobbers, edge_operands, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, RegionDom};
+use crate::layout::{PtrWidth, P64};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
@@ -98,17 +97,12 @@ struct Func<'g, 'c, P> {
 
 impl<P: PtrWidth> Func<'_, '_, P> {
     fn region(&mut self, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId) {
-        let blocks = ssa.region(r).blocks().to_vec();
-        if blocks.is_empty() {
+        if ssa.region(r).blocks().is_empty() {
             return;
         }
-        self.bidx = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-        let bidx = &self.bidx;
-        let index = |b: BlockId| bidx.get(&b).copied();
-        let succs: Vec<Vec<usize>> = blocks
-            .iter()
-            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|&s| index(s)).collect()))
-            .collect();
+        let tree = RegionDom::new(ssa, r);
+        let (blocks, succs, dom) = (&tree.blocks, &tree.succs, &tree.tree);
+        self.bidx = tree.index.clone();
         let mut preds = vec![Vec::new(); blocks.len()];
         for (v, ss) in succs.iter().enumerate() {
             for &s in ss {
@@ -117,10 +111,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 }
             }
         }
-        let dom = DomTree::new(&succs[..], 0);
         let n = blocks.len();
-        let tidx = self.bidx.clone();
-        let tree = Tree { blocks: &blocks, idx: &tidx, dom: &dom };
 
         // 1. 分支条件传播
         for b in 0..n {
@@ -185,7 +176,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// 值就是最后那次 S 写的），也没有 `a` 的生存期标记；从 C 走不回 S 所在块（之后不会再写，捕获出去的指针看到的一直是这个值），
     /// 也走不到任何一个捕获点（含 C 自己）：地址交出去以后槽可能已经被别人改过，在后一个捕获点前补写会冲掉它。
     /// 动了 IR 为真
-    fn sink_store(&self, ssa: &mut SsaCfg<'_>, succs: &[Vec<usize>], preds: &[Vec<usize>], tree: &Tree<'_>, a: ValueId) -> bool {
+    fn sink_store(&self, ssa: &mut SsaCfg<'_>, succs: &[Vec<usize>], preds: &[Vec<usize>], tree: &RegionDom, a: ValueId) -> bool {
         let mut store: Option<(OpId, llvm::StoreOp)> = None;
         let mut caps: Vec<OpId> = Vec::new();
         let mut lifetimes: Vec<OpId> = Vec::new();
@@ -480,11 +471,11 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                         Some(g) if !in_chain(g.base) => {
                             let hargs = ssa.block(hb).args().to_vec();
                             let size = match &g.elem_type {
-                                Attribute::Type(t) => crate::alias::size_of(&crate::alias::LlvmLayout::<P>::new(), t),
+                                Attribute::Type(t) => crate::layout::size_of(&crate::layout::LlvmLayout::<P>::new(), t),
                                 _ => None,
                             };
                             let found = match (g.dynamic_indices.as_slice(), size) {
-                                ([idx], Some(sz)) => hargs.iter().enumerate().find_map(|(k, &a)| super::loops::offset_from(ssa, *idx, a).map(|c| (g.base, k, c, sz))),
+                                ([idx], Some(sz)) => hargs.iter().enumerate().find_map(|(k, &a)| crate::analysis::offset_from(ssa, *idx, a).map(|c| (g.base, k, c, sz))),
                                 _ => None,
                             };
                             let Some(t) = found else { continue };
@@ -522,12 +513,12 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                                 if let Some(g2) = ssa.value(a).defining::<llvm::GEPOp>()
                                     && g2.base == base
                                     && let [j] = g2.dynamic_indices.as_slice()
-                                    && matches!(&g2.elem_type, Attribute::Type(t) if crate::alias::size_of(&crate::alias::LlvmLayout::<P>::new(), t) == Some(sz))
-                                    && (super::loops::offset_from(ssa, *j, v) == Some(c) || super::loops::offset_from(ssa, v, *j) == Some(c.wrapping_neg()))
+                                    && matches!(&g2.elem_type, Attribute::Type(t) if crate::layout::size_of(&crate::layout::LlvmLayout::<P>::new(), t) == Some(sz))
+                                    && (crate::analysis::offset_from(ssa, *j, v) == Some(c) || crate::analysis::offset_from(ssa, v, *j) == Some(c.wrapping_neg()))
                                 {
                                     return true;
                                 }
-                                konst.is_some_and(|off| super::loops::ptr_offset(ssa, a, base) == Some(off))
+                                konst.is_some_and(|off| crate::analysis::ptr_offset(ssa, a, base) == Some(off))
                             };
                             let got = self.available_with(ssa, pb, &same, ssa.interners().legacy_type(l.res), (blocks, preds, hb), None);
                             if got.is_none() && reload > 0 && ssa.op(term).is::<llvm::BrOp>() && let Some(off) = konst {
@@ -605,7 +596,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     }
 
     /// 由 `from` 的终结符进入 `to`（`to` 只有这一个前驱）：把能确定的值换成常量
-    fn propagate(&mut self, ssa: &mut SsaCfg<'_>, tree: &Tree<'_>, from: usize, to: usize) {
+    fn propagate(&mut self, ssa: &mut SsaCfg<'_>, tree: &RegionDom, from: usize, to: usize) {
         let (pb, tb) = (tree.blocks[from], tree.blocks[to]);
         let Some(term) = ssa.block(pb).last_op() else { return };
         let mut facts: Vec<(ValueId, u64)> = Vec::new();
@@ -848,24 +839,6 @@ impl PhiMemo {
     }
 }
 
-/// 支配树，连同块与序号的对应
-struct Tree<'b> {
-    blocks: &'b [BlockId],
-    /// 块 → 序号（[`Func::bidx`]）
-    idx: &'b mlircontext::IdMap<BlockId, usize>,
-    dom: &'b DomTree,
-}
-
-impl Tree<'_> {
-    fn index(&self, b: BlockId) -> Option<usize> {
-        self.idx.get(&b).copied()
-    }
-
-    fn dominates(&self, a: usize, b: usize) -> bool {
-        self.dom.dominates(a, b)
-    }
-}
-
 /// 从 `d` 末尾到 `b` 开头的路径上经过的块（不含 `d`；`b` 在不经过 `d` 的环里时含 `b`）
 fn paths_between(preds: &[Vec<usize>], d: usize, b: usize) -> Vec<usize> {
     let mut seen = vec![false; preds.len()];
@@ -952,7 +925,7 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(GlobalValueNumbering::<crate::alias::P64>::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
@@ -982,7 +955,7 @@ llvm.func @f(%c: i1) {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(GlobalValueNumbering::<crate::alias::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert_eq!((got.matches("@g(%arg0)").count(), got.matches("call @g(").count()), (2, 3), "{got}");
     }
@@ -1018,7 +991,7 @@ llvm.func @f(%n: i64, %out: !llvm.ptr) {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        let gvn = GlobalValueNumbering::<crate::alias::P64>::new();
+        let gvn = GlobalValueNumbering::<crate::layout::P64>::new();
         PassManager::new().add(gvn).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         let lines: Vec<&str> = got.lines().collect();

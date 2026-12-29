@@ -7,7 +7,7 @@ use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::affine;
 
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
 
 pub(super) struct Invariance<'c, 's, 'a> {

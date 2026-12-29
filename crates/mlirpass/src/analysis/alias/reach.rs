@@ -10,7 +10,8 @@ use mlircontext::{BlockId, Context, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessKind, AccessResource, Dialects, SsaCfg};
 
-use super::{AliasResult, FuncAlias, PtrWidth};
+use super::{AliasResult, FuncAlias};
+use crate::layout::PtrWidth;
 
 /// 一处写
 #[derive(Debug, Clone)]

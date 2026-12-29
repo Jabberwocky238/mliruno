@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, Context, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
 
-use crate::passes::transforms::block_dominance::BlockDominance;
+use crate::analysis::BlockDominance;
 use super::OneShotBufferize;
 use crate::{BufferAnalysis, Heuristic, OneShotState, Traversal};
 

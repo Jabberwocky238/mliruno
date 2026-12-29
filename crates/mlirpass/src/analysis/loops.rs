@@ -11,14 +11,14 @@ use mlirformat::SsaCfg;
 
 use moremath::DomTree;
 
-use crate::alias::{gep_offset, LlvmLayout, P64};
+use crate::layout::{gep_offset, LlvmLayout, P64};
 use crate::BranchTable;
 
 /// 一个 region 的控制流图
 pub(crate) struct Cfg {
     pub(crate) blocks: Vec<BlockId>,
-    pub(super) succs: Vec<Vec<usize>>,
-    pub(super) preds: Vec<Vec<usize>>,
+    pub(crate) succs: Vec<Vec<usize>>,
+    pub(crate) preds: Vec<Vec<usize>>,
     /// 支配树（块序号）
     dom: DomTree,
     index: IdMap<BlockId, usize>,
@@ -26,7 +26,7 @@ pub(crate) struct Cfg {
 
 /// 一个 region 的控制流图（按序号）：[`Cfg`] 与驱动缓存的 [`DomFacts`](crate::behaviors::DomFacts) 都能给；只看可达性的
 /// 地方对两者结果相同（DomFacts 的后继没去重，重复边不影响可达性）
-pub(super) trait Flow {
+pub(crate) trait Flow {
     fn len(&self) -> usize;
     fn succs(&self, i: usize) -> &[usize];
     fn preds(&self, i: usize) -> &[usize];
@@ -90,27 +90,27 @@ impl Cfg {
     }
 
     /// 块 `b` 的序号
-    pub(super) fn index(&self, b: BlockId) -> Option<usize> {
+    pub(crate) fn index(&self, b: BlockId) -> Option<usize> {
         self.index.get(&b).copied()
     }
 
     /// 从入口走得到
-    pub(super) fn reachable(&self, b: usize) -> bool {
+    pub(crate) fn reachable(&self, b: usize) -> bool {
         self.dom.reachable(b)
     }
 
     /// `b` 的直接支配者（入口和走不到的块为 `None`）
-    pub(super) fn idom(&self, b: usize) -> Option<usize> {
+    pub(crate) fn idom(&self, b: usize) -> Option<usize> {
         self.dom.idom(b)
     }
 
     /// `a` 支配 `b`（都走得到）
-    pub(super) fn dominates(&self, a: usize, b: usize) -> bool {
+    pub(crate) fn dominates(&self, a: usize, b: usize) -> bool {
         self.dom.dominates(a, b)
     }
 
     /// `blocks` 按支配树先序排好（先定义后使用）
-    pub(super) fn dom_order(&self, blocks: &[usize]) -> Vec<usize> {
+    pub(crate) fn dom_order(&self, blocks: &[usize]) -> Vec<usize> {
         let mut v = blocks.to_vec();
         v.sort_by_key(|&b| self.dom.preorder(b).unwrap_or(usize::MAX));
         v
@@ -123,16 +123,16 @@ pub(crate) struct Loop {
     /// 回边的起点
     pub(crate) latches: Vec<usize>,
     /// 循环里的块（含头），升序
-    pub(super) body: Vec<usize>,
+    pub(crate) body: Vec<usize>,
 }
 
 impl Loop {
-    pub(super) fn contains(&self, b: usize) -> bool {
+    pub(crate) fn contains(&self, b: usize) -> bool {
         self.body.binary_search(&b).is_ok()
     }
 
     /// 从循环外进头的唯一前驱
-    pub(super) fn entering(&self, cfg: &Cfg) -> Option<usize> {
+    pub(crate) fn entering(&self, cfg: &Cfg) -> Option<usize> {
         let mut outside = cfg.preds[self.header].iter().copied().filter(|&p| !self.contains(p) && cfg.reachable(p));
         let p = outside.next()?;
         outside.next().is_none().then_some(p)
@@ -158,7 +158,7 @@ impl Loop {
     }
 
     /// 出口：循环外、有循环里前驱的块，升序
-    pub(super) fn exits(&self, cfg: &Cfg) -> Vec<usize> {
+    pub(crate) fn exits(&self, cfg: &Cfg) -> Vec<usize> {
         let mut v: Vec<usize> = self.body.iter().flat_map(|&b| cfg.succs[b].iter().copied()).filter(|&s| !self.contains(s)).collect();
         v.sort_unstable();
         v.dedup();
@@ -199,7 +199,7 @@ pub(crate) fn loops(cfg: &Cfg) -> Vec<Loop> {
 }
 
 /// 循环嵌套树（`lps` 是 [`loops`] 的结果）：每块所在的最里层循环，每个循环的直接外层循环（都是 `lps` 的下标）
-pub(super) fn nest(cfg: &Cfg, lps: &[Loop]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
+pub(crate) fn nest(cfg: &Cfg, lps: &[Loop]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
     let mut inner = vec![None; cfg.blocks.len()];
     let mut parent: Vec<Option<usize>> = vec![None; lps.len()];
     // 块少的先来：块第一次被认领的就是最里层；已被认领的块，把它所在那棵树的根挂到当前循环下
@@ -221,7 +221,7 @@ pub(super) fn nest(cfg: &Cfg, lps: &[Loop]) -> (Vec<Option<usize>>, Vec<Option<u
 }
 
 /// `from` 块的终结符经唯一一条边跳到 `to` 时传的操作数；有多条边或查不到分支行为时为 `None`
-pub(super) fn edge_operands(ssa: &SsaCfg<'_>, branches: &BranchTable, from: BlockId, to: BlockId) -> Option<(OpId, usize, Vec<ValueId>)> {
+pub(crate) fn edge_operands(ssa: &SsaCfg<'_>, branches: &BranchTable, from: BlockId, to: BlockId) -> Option<(OpId, usize, Vec<ValueId>)> {
     let term = ssa.block(from).last_op()?;
     let mut slots = ssa.op(term).successors().iter().enumerate().filter(|&(_, &s)| s == to).map(|(i, _)| i);
     let i = slots.next()?;
@@ -233,7 +233,7 @@ pub(super) fn edge_operands(ssa: &SsaCfg<'_>, branches: &BranchTable, from: Bloc
 }
 
 /// `op`（可能在嵌套的 region 里）在 region `r` 里所在的块
-pub(super) fn block_in(ssa: &SsaCfg<'_>, mut op: OpId, r: RegionId) -> Option<BlockId> {
+pub(crate) fn block_in(ssa: &SsaCfg<'_>, mut op: OpId, r: RegionId) -> Option<BlockId> {
     loop {
         let b = ssa.op(op).parent_block()?;
         if ssa.block(b).parent() == Some(r) {
@@ -244,7 +244,7 @@ pub(super) fn block_in(ssa: &SsaCfg<'_>, mut op: OpId, r: RegionId) -> Option<Bl
 }
 
 /// `v` 是 `base + C`（`llvm.add`，常量在哪边都行）时的 `C`；`v == base` 时为 0
-pub(super) fn offset_from(ssa: &SsaCfg<'_>, v: ValueId, base: ValueId) -> Option<u64> {
+pub(crate) fn offset_from(ssa: &SsaCfg<'_>, v: ValueId, base: ValueId) -> Option<u64> {
     if v == base {
         return Some(0);
     }
@@ -259,7 +259,7 @@ pub(super) fn offset_from(ssa: &SsaCfg<'_>, v: ValueId, base: ValueId) -> Option
 }
 
 /// `v` 是 `base` 加常量字节偏移（常量下标的 `getelementptr`，可多层）时的偏移；`v == base` 时为 0
-pub(super) fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Option<i64> {
+pub(crate) fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Option<i64> {
     let mut off = 0i64;
     for _ in 0..8 {
         if v == base {
@@ -274,7 +274,7 @@ pub(super) fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Opt
 
 /// 指针归纳变量的计数出口（切片迭代器）：循环头块参数 `args[j]` 初值 `init[j]`、回边传 `args[j] + c`，出口比较
 /// `icmp eq/ne args[j], init[j] + n`（`n`、`c` 是常量字节偏移、`n` 是 `c` 的正整数倍）；给出（j，c，n）
-pub(super) fn pointer_exit(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, args: &[ValueId], init: &[ValueId], next: &[ValueId]) -> Option<(usize, u64, u64)> {
+pub(crate) fn pointer_exit(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, args: &[ValueId], init: &[ValueId], next: &[ValueId]) -> Option<(usize, u64, u64)> {
     if !matches!(cmp.predicate, llvm::ICmpPredicate::Eq | llvm::ICmpPredicate::Ne) {
         return None;
     }

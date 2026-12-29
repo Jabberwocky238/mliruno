@@ -8,7 +8,7 @@
 //!   `NoMemoryEffect`）、不会出错的 op；会出错的只有 llvm 的整数除法 / 取余，只在除数是非零常量（`sdiv` / `srem`
 //!   还不能是 -1）时提（机器的除法不陷入）。提出去的 op 多算一次也没有副作用（结果至多是 poison，不用就无妨），
 //!   所以不要求循环一定执行。
-//! - 读内存（`llvm.load` 等声明了访存事实的读）由别名分析（`crate::alias`）判断：不是 volatile / 原子、地址循环不变、
+//! - 读内存（`llvm.load` 等声明了访存事实的读）由别名分析（`crate::analysis`）判断：不是 volatile / 原子、地址循环不变、
 //!   循环里没有可能改到它的写（访存不明的 op 只改不到没逃逸的 `alloca`），且提前读不会出错（地址一定能访问：
 //!   带 `llvm.dereferenceable` 的参数、常量大小的 `alloca` 里的常量偏移；或者读每次进循环都一定执行、循环里没有
 //!   访存不明的 op——原本就要读，提前读出错也是原本就会出错）。
@@ -25,8 +25,9 @@ use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, SsaCfg};
 
 use crate::passes::conversions::Build;
 
-use super::loops::{block_in, loops, Cfg, Loop};
-use crate::alias::{AliasResult, FuncAlias, PtrWidth, P64};
+use crate::analysis::{block_in, loops, Cfg, Loop};
+use crate::analysis::{AliasResult, FuncAlias};
+use crate::layout::{PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -336,12 +337,12 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
             // 只沉标量（整数 / 指针 / 浮点）结果的运算，常量类不动：结构体 / 向量值后面还要拆开（foldhash 的
             // struct<(i8, i1)> 沉下去以后成了块参数，选指令放不进寄存器）
             let ty = ssa.value(res).ty();
-            let scalar = ty.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(ty) || matches!(ty, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            let scalar = ty.scalar_int_width().is_some() || crate::layout::is_llvm_ptr(ty) || matches!(ty, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             let konst = ssa.op(o).operands().is_empty();
             // 操作数也都是标量：extractvalue 从 cmpxchg 的 {i8, i1} 里取值沉下去以后，之后的化简把它改成跨块传整个结构体
             let scalar_in = ssa.op(o).operands().iter().all(|&v| {
                 let t = ssa.value(v).ty();
-                t.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(t) || matches!(t, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
+                t.scalar_int_width().is_some() || crate::layout::is_llvm_ptr(t) || matches!(t, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
             });
             if !scalar || konst || !scalar_in {
                 continue;
@@ -429,7 +430,7 @@ fn sink_to_user_block<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg,
             }
             let res = ssa.op(o).result(0);
             // 只沉标量结果、标量操作数的（同 [`sink`]：结构体 / 向量值挪动后，之后的化简可能改成跨块传整个结构体，选指令放不进寄存器）
-            let scalar = |t: &Type<'_>| t.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(t) || matches!(t, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            let scalar = |t: &Type<'_>| t.scalar_int_width().is_some() || crate::layout::is_llvm_ptr(t) || matches!(t, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             if !scalar(ssa.value(res).ty()) || !ssa.op(o).operands().iter().all(|&v| scalar(ssa.value(v).ty())) {
                 continue;
             }
@@ -548,7 +549,7 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(LoopHoist::<crate::alias::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(LoopHoist::<crate::layout::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 

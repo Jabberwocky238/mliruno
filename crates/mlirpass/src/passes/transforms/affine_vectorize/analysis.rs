@@ -8,7 +8,7 @@ use mlirformat::dialects::{affine, arith};
 use mlirformat::{Def, SsaCfg};
 
 use super::{Deps, Kind, Reduction};
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::PassCx;
 use mlirformat::AccessKind;
 

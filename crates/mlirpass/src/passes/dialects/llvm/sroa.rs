@@ -26,8 +26,9 @@ use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
-use crate::passes::conversions::{Build, LlvmTy};
-use crate::alias::{ordered, plain_store_of, uses_of, LlvmLayout, UseKind, P64, PtrWidth};
+use crate::passes::conversions::Build;
+use crate::analysis::{ordered, plain_store_of, uses_of, UseKind};
+use crate::layout::{LlvmLayout, LlvmTy, P64, PtrWidth};
 use crate::{Pass, PassCx, PassError};
 
 /// 一个分区最多这么多字节（再大的 `alloca` 不拆：按字节记覆盖情况）
@@ -109,7 +110,7 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
         let Some(vt) = cache.vector_at::<P>(ssa, addr, size).or_else(|| dsts.iter().find_map(|&d| cache.vector_at::<P>(ssa, d, size))) else { continue };
         // 这条读、它写去的那几处的访问类型都变成向量：相关槽的缓存作废
         for p in core::iter::once(addr).chain(dsts.iter().copied()) {
-            if let Some(a) = crate::alias::root_alloca(ssa, crate::alias::decompose(ssa, p).0) {
+            if let Some(a) = crate::analysis::root_alloca(ssa, crate::analysis::decompose(ssa, p).0) {
                 cache.slots.remove(&a);
             }
         }
@@ -137,7 +138,7 @@ impl SlotUses {
                 .into_iter()
                 .filter_map(|u| match u.kind {
                     UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => {
-                        let n = crate::alias::size_of(&l, &ty);
+                        let n = crate::layout::size_of(&l, &ty);
                         Some((u.off, ty, n))
                     }
                     _ => None,
@@ -148,15 +149,15 @@ impl SlotUses {
 
     /// 地址 `p` 处 `size` 字节的向量读写用的类型
     fn vector_at<P: PtrWidth>(&mut self, ssa: &SsaCfg<'_>, p: ValueId, size: u64) -> Option<Type<'static>> {
-        let (base, off) = crate::alias::decompose(ssa, p);
-        let root = crate::alias::root_alloca(ssa, base)?;
-        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && crate::alias::fixed_vector(t).is_some()).map(|(_, t, _)| t.clone())
+        let (base, off) = crate::analysis::decompose(ssa, p);
+        let root = crate::analysis::root_alloca(ssa, base)?;
+        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && crate::layout::fixed_vector(t).is_some()).map(|(_, t, _)| t.clone())
     }
 
     /// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写
     fn narrower_within(&mut self, ssa: &SsaCfg<'_>, p: ValueId, bits: u32) -> bool {
-        let Some(root) = crate::alias::root_alloca(ssa, p) else { return false };
-        let (_, off) = crate::alias::decompose(ssa, p);
+        let Some(root) = crate::analysis::root_alloca(ssa, p) else { return false };
+        let (_, off) = crate::analysis::decompose(ssa, p);
         let end = off + i64::from(bits / 8);
         self.of::<P64>(ssa, root).iter().any(|(at, _, n)| matches!((at, n), (Some(at), Some(n)) if n * 8 < u64::from(bits) && *at >= off && at + *n as i64 <= end))
     }
@@ -198,7 +199,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
         if ssa.op(so).parent_block() != ssa.op(lo).parent_block() {
             continue;
         }
-        let (src, dst) = (crate::alias::root_alloca(ssa, from), crate::alias::root_alloca(ssa, to));
+        let (src, dst) = (crate::analysis::root_alloca(ssa, from), crate::analysis::root_alloca(ssa, to));
         if ![src, dst].into_iter().flatten().any(|a| cache.has_narrower(ssa, a, width)) {
             continue;
         }
@@ -216,7 +217,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
         // 复制放在哪：读与写之间不能写内存。放在写处（原来的做法）要中间没有源槽的 lifetime.end（否则读到已结束生命期的槽，
         // b64 的 sret 槽）；放在读处要中间不读目的槽、没有目的槽的 lifetime 标记（rustc 常在写之前 lifetime.start 目的槽）、
         // 目的地址在读之前已算好。两处都不行就不做
-        let in_root = |v: ValueId, root: Option<OpId>| root.is_none() || crate::alias::root_alloca(ssa, v) == root;
+        let in_root = |v: ValueId, root: Option<OpId>| root.is_none() || crate::analysis::root_alloca(ssa, v) == root;
         let (mut writes, mut src_end, mut dst_touch) = (false, false, false);
         let mut at = ssa.op(lo).next();
         while let Some(o) = at {
@@ -231,7 +232,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
                 && src.is_some()
                 && dst.is_some()
                 && llvm::StoreOp::addr_of(ssa, o).is_some_and(|w| {
-                    let r = crate::alias::root_alloca(ssa, w);
+                    let r = crate::analysis::root_alloca(ssa, w);
                     r.is_some() && r != src && r != dst
                 });
             if (name == "llvm.store" && !other_slot) || name == "llvm.call" || name.starts_with("llvm.intr.mem") {
@@ -379,11 +380,11 @@ enum Kind {
 
 /// 读写的字节数（含固定长度向量）
 fn type_size<P: PtrWidth>(t: &Type<'_>) -> Option<u64> {
-    crate::alias::size_of(&LlvmLayout::<P>::new(), t)
+    crate::layout::size_of(&LlvmLayout::<P>::new(), t)
 }
 
 fn kind<P: PtrWidth>(t: &Type<'_>) -> Option<Kind> {
-    if crate::alias::fixed_vector(t).is_some() {
+    if crate::layout::fixed_vector(t).is_some() {
         return type_size::<P>(t).map(|_| Kind::Vec);
     }
     match LlvmTy::of_xlen::<P>(t)? {
@@ -432,7 +433,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 UseKind::Lifetime => marks.push(o),
                 UseKind::Gep => {
                     // 下标要是常量（偏移算得出）；不是常量时要 `inbounds nuw`，从基址到槽尾整段留在内存
-                    if crate::alias::gep_offset_of(ssa, o, &layout).is_some() {
+                    if crate::layout::gep_offset_of(ssa, o, &layout).is_some() {
                         geps.push(o);
                     } else {
                         if !gep_nuw_inbounds(ssa, o) {
@@ -471,7 +472,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 }
                 UseKind::Other if u.ptr == slot => {
                     let at: Vec<usize> = llvm::CallOp::callee_operands_of(ssa, o)?.iter().enumerate().filter(|&(_, &x)| x == slot).map(|(i, _)| i).collect();
-                    if at.is_empty() || !at.iter().all(|&i| crate::alias::arg_has(llvm::CallOp::arg_attrs_of(ssa, o), i, "llvm.nocapture")) {
+                    if at.is_empty() || !at.iter().all(|&i| crate::analysis::arg_has(llvm::CallOp::arg_attrs_of(ssa, o), i, "llvm.nocapture")) {
                         return None;
                     }
                     if !accs.iter().any(|a| matches!(a, Access::Call { op } if *op == o)) {
@@ -582,16 +583,16 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 matches!(len, 1 | 2 | 4 | 8 | 16).then(|| Type::int(len as u32 * 8))
             } else if tys.iter().all(|t| *t == tys[0]) {
                 Some(tys[0].clone())
-            } else if tys.iter().all(|t| crate::alias::fixed_vector(t).is_some()) {
+            } else if tys.iter().all(|t| crate::layout::fixed_vector(t).is_some()) {
                 // 都是同宽的整向量读写（道数 / 道宽不同）：分区取第一个向量类型，别的经向量间 bitcast
                 Some(tys[0].clone())
-            } else if tys.iter().any(|t| crate::alias::fixed_vector(t).is_some()) {
+            } else if tys.iter().any(|t| crate::layout::fixed_vector(t).is_some()) {
                 // 向量与标量混着读写：8 字节、向量都是道宽至少 8 位的 64 位短向量时分区取 i64，向量经 bitcast（aarch64 选指令
                 // `fmov x, d` / `fmov d, x`；x86 / riscv 本来就选不出 64 位短向量，不会碰到）——xxh3 scramble 的 vmovn：
                 // store vector<2xi32> 紧接着 load i64，四对共用一个 8 字节槽，原来提升不了，留到机器码成 stur / ldur 同槽，
                 // 摆放不同时在 0.35 与 1.3 两档间跳（同 LLVM SROA 插 bitcast）。更宽的（如 i128 与 128 位向量）：x86 选指令没有
                 // i128 ⇄ 向量的 bitcast，不定类型（同 21c15b8d3 之前）
-                let short = |t: &&Type<'_>| match crate::alias::fixed_vector(t) {
+                let short = |t: &&Type<'_>| match crate::layout::fixed_vector(t) {
                     Some((n, e)) => {
                         let w = match e {
                             Type::Integer { width, .. } => *width,
@@ -627,7 +628,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             return false;
         }
         let (Some(Attribute::Type(elem)), Some(count)) = (llvm::AllocaOp::elem_type_of(ssa, alloca), llvm::AllocaOp::array_size_of(ssa, alloca)) else { return false };
-        let (Some(n), Some((esize, ealign))) = (ssa.const_int(count), crate::alias::size_align(&LlvmLayout::<P>::new(), elem)) else { return false };
+        let (Some(n), Some((esize, ealign))) = (ssa.const_int(count), crate::layout::size_align(&LlvmLayout::<P>::new(), elem)) else { return false };
         let Some(size) = n.as_i64().and_then(|n| u64::try_from(n).ok()).and_then(|n| n.checked_mul(esize)) else { return false };
         if size == 0 || size > MAX_BYTES {
             return false;
@@ -886,7 +887,7 @@ fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at:
 /// 向量分区里按道对齐的 `n` 字节读写（道宽恰好 `n`）：（第几道，道类型）
 fn vector_lane(p: &Part, at_byte: u64, n: u64) -> Option<(i64, Type<'static>)> {
     let vt = p.ty.as_ref()?;
-    let (lanes, ety) = crate::alias::fixed_vector(vt)?;
+    let (lanes, ety) = crate::layout::fixed_vector(vt)?;
     let len = p.end - p.start;
     let lane_bytes = len / lanes;
     (lane_bytes == n && at_byte % n == 0 && lanes * n == len).then(|| (i64::try_from(at_byte / n).unwrap_or(0), mlircontext::IntoStatic::into_static(ety.clone())))
@@ -894,8 +895,8 @@ fn vector_lane(p: &Part, at_byte: u64, n: u64) -> Option<(i64, Type<'static>)> {
 
 /// 分区 `p` 里的读写要么是同一个整向量类型 `<N x T>`（`tys` 里的向量都是它），要么是按道对齐、类型恰为 `T` 的标量：给出这个向量类型
 fn lane_vector<P: PtrWidth>(accs: &[Access], p: &Part, tys: &[&Type<'static>]) -> Option<Type<'static>> {
-    let v = tys.iter().find(|t| crate::alias::fixed_vector(t).is_some())?;
-    let (lanes, ety) = crate::alias::fixed_vector(v)?;
+    let v = tys.iter().find(|t| crate::layout::fixed_vector(t).is_some())?;
+    let (lanes, ety) = crate::layout::fixed_vector(v)?;
     let len = p.end - p.start;
     if type_size::<P>(v)? != len || len % lanes != 0 {
         return None;
@@ -1050,7 +1051,7 @@ mod tests {
     use crate::{Mem2Reg, PassManager};
 
     fn run(src: &str) -> String {
-        let pass = ScalarReplacementOfAggregates::<crate::alias::P64>::new();
+        let pass = ScalarReplacementOfAggregates::<crate::layout::P64>::new();
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

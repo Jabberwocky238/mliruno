@@ -16,7 +16,7 @@ use mlircontext::{BlockId, OpId, Traits, ValueId};
 use mlirformat::dialects::memref;
 use mlirformat::{At, SsaCfg};
 
-use super::block_dominance::BlockDominance;
+use crate::analysis::BlockDominance;
 use crate::{Behaviors, BranchCx, Pass, PassCx, PassError};
 
 /// 把分配提出循环

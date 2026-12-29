@@ -20,6 +20,7 @@ use super::regalloc_prog::CallSites;
 use super::regalloc::{Config, Cursor, Cx, Isa, bodies, natural_loops, ops, sp_class, split_edges};
 use super::simplify_regions::erase_unreachable_blocks;
 use super::target_pass::{Step, TargetPass};
+use crate::analysis::RegionDom;
 use crate::{BranchTable, PassCx};
 
 /// 寄存器分配之前的机器层优化
@@ -253,13 +254,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let edges = self.in_edges();
         // 块下标、后继、支配树（改 v 定义块之外的用处要用）
-        let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let sv: Vec<Vec<usize>> = blocks
-            .iter()
-            .map(|&b| self.ssa().block(b).ops().last().map(|t| self.ssa().op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default())
-            .collect();
-        let dom = moremath::DomTree::new(&sv[..], 0);
-        let sdom = |a: usize, b: usize| dom.strictly_dominates(a, b);
+        let g = RegionDom::new(self.ssa(), self.region);
         for &h in &blocks[1..] {
             let Some(ins) = edges.get(&h) else { continue };
             for i in 0..self.ssa().block(h).args().len() {
@@ -276,11 +271,11 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                     let Some(at) = ops.iter().position(|&o| o == d) else { continue };
                     // 从 h 出发、不经 b 能走到的块：这些块里 p 可能已是新一圈的值、v 还是上一圈的
                     let outside = |ub: BlockId| -> bool {
-                        let (Some(&bi), Some(&hi), Some(&ui)) = (index.get(&b), index.get(&h), index.get(&ub)) else { return false };
-                        if !sdom(bi, ui) {
+                        let (Some(bi), Some(hi), Some(ui)) = (g.index(b), g.index(h), g.index(ub)) else { return false };
+                        if !g.tree.strictly_dominates(bi, ui) {
                             return false;
                         }
-                        let mut seen = vec![false; sv.len()];
+                        let mut seen = vec![false; g.succs.len()];
                         let mut work = vec![hi];
                         while let Some(x) = work.pop() {
                             if x == bi || seen[x] {
@@ -290,7 +285,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                             if x == ui {
                                 return false;
                             }
-                            work.extend(sv[x].iter().copied());
+                            work.extend(g.succs[x].iter().copied());
                         }
                         true
                     };

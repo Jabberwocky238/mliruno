@@ -19,7 +19,8 @@ use mlircontext::{ABI, AbiCall, AbiClass, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::riscv::{self, Lo12, RiscvPsabi};
 
-use crate::passes::conversions::llvm_lower::{Ty, leaves};
+use crate::passes::conversions::llvm_lower::leaves;
+use crate::layout::LlvmTy as Ty;
 use super::emit::{Class, Emit, fits12};
 
 /// 各值的各部分换成调用约定的分类

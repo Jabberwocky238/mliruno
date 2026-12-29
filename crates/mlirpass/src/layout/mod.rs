@@ -16,7 +16,10 @@ use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::SsaCfg;
 
 use crate::consts::ConstQuery;
-use crate::passes::LlvmTy;
+
+mod llvm_ty;
+
+pub(crate) use llvm_ty::LlvmTy;
 
 /// 标量的布局；聚合由 [`size_align`] 按通用规则算
 pub(crate) trait DataLayout {

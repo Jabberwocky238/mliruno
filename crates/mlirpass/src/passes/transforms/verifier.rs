@@ -10,13 +10,12 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, Context, IdMap, OpId, RegionId, Traits, Type};
 use mlirformat::dialects::{func, llvm, memref};
 use mlirformat::{Def, SsaCfg, SymbolOp, SymbolTables, Table, VerifyMsg};
 
-use moremath::DomTree;
+use crate::analysis::RegionDom;
 
 /// 校验失败：出错的 op 与原因（同 MLIR 的 `emitOpError`，带 `'<op 名>' op ` 前缀）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +71,7 @@ struct Run<'v, 's, 'a> {
     /// op 在所在块里的序号（按块第一次用到时整块编号）
     position: IdMap<OpId, u32>,
     /// region 的块序号与支配树
-    trees: IdMap<RegionId, (IdMap<BlockId, usize>, DomTree)>,
+    trees: IdMap<RegionId, RegionDom>,
 }
 
 impl Run<'_, '_, '_> {
@@ -132,31 +131,21 @@ impl Run<'_, '_, '_> {
 
     /// region `r` 里块 `b` 从入口可达
     fn reachable(&mut self, r: RegionId, b: BlockId) -> bool {
-        let (index, dom) = self.tree(r);
-        index.get(&b).is_none_or(|&i| dom.reachable(i))
+        let t = self.tree(r);
+        t.index(b).is_none_or(|i| t.tree.reachable(i))
     }
 
     /// region `r` 的块与支配树（第一次用到时建）
-    fn tree(&mut self, r: RegionId) -> &(IdMap<BlockId, usize>, DomTree) {
+    fn tree(&mut self, r: RegionId) -> &RegionDom {
         let ssa = self.ssa;
-        self.trees.entry(r).or_insert_with(|| {
-            let blocks = ssa.region(r).blocks();
-            // 块 → 序号（同一块出现多次时取第一次，同原来的线性 position）
-            let mut index: IdMap<BlockId, usize> = IdMap::default();
-            for (i, &b) in blocks.iter().enumerate() {
-                index.entry(b).or_insert(i);
-            }
-            let succs: Vec<Vec<usize>> = blocks.iter().map(|&x| ssa.block(x).last_op().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect();
-            let dom = DomTree::new(&succs[..], 0);
-            (index, dom)
-        })
+        self.trees.entry(r).or_insert_with(|| RegionDom::new(ssa, r))
     }
 
     /// region `r` 里块 `a` 支配块 `b`；`b` 不可达时算支配
     fn block_dominates(&mut self, r: RegionId, a: BlockId, b: BlockId) -> bool {
-        let (index, dom) = self.tree(r);
-        let (Some(&ia), Some(&ib)) = (index.get(&a), index.get(&b)) else { return false };
-        !dom.reachable(ib) || dom.dominates(ia, ib)
+        let t = self.tree(r);
+        let (Some(ia), Some(ib)) = (t.index(a), t.index(b)) else { return false };
+        !t.tree.reachable(ib) || t.tree.dominates(ia, ib)
     }
 
     /// 符号引用

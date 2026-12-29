@@ -23,7 +23,7 @@ use mlirformat::dialects::{llvm, memref};
 use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
-use crate::alias::{agg, ext, is_llvm_ptr, size_align, size_of, struct_layout, Agg, MlirDefaultLayout};
+use crate::layout::{agg, ext, is_llvm_ptr, size_align, size_of, struct_layout, Agg, MlirDefaultLayout};
 use crate::{Pass, PassCx, PassError};
 
 /// 上游 `sroa`
@@ -131,7 +131,7 @@ fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<u64> {
     if !g.dynamic_indices.is_empty() {
         return None;
     }
-    crate::alias::gep_offset(ssa, g, &MlirDefaultLayout).and_then(|o| u64::try_from(o).ok())
+    crate::layout::gep_offset(ssa, g, &MlirDefaultLayout).and_then(|o| u64::try_from(o).ok())
 }
 
 /// 下标全是 0

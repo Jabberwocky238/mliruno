@@ -25,7 +25,7 @@ use mlirformat::{At, Dialects, SsaCfg};
 
 use super::cse::eliminate;
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
 

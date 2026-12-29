@@ -13,7 +13,7 @@ use mlirformat::dialects::func;
 use mlirformat::{At, SsaCfg};
 
 use super::buffer_loop_hoisting::Hoisting;
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
 use crate::{Behaviors, Pass, PassCx, PassError};
 

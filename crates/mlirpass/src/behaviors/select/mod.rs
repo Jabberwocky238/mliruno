@@ -317,7 +317,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
         Some(crate::passes::normalize(raw, w))
     }
     /// llvm 类型的布局（指针宽由目标定：aarch64 / x86 64 位，riscv 是 XLEN）
-    fn layout_ty(t: &Type<'_>) -> Option<crate::passes::LlvmTy>;
+    fn layout_ty(t: &Type<'_>) -> Option<crate::layout::LlvmTy>;
     /// getelementptr 的一个动态下标：`acc + v·scale`（`v` 还没转换；`scale` 非 0）
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId>;
     /// `v` 是 `x - d`（`d` 为正的立即数）时的（x，d）；目标没有时 `None`

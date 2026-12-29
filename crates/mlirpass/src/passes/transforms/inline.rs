@@ -26,7 +26,7 @@ use mlirformat::StructParams;
 use mlirformat::{At, Def, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use crate::passes::conversions::Build;
-use crate::alias::{size_align, MlirDefaultLayout};
+use crate::layout::{size_align, MlirDefaultLayout};
 use super::symbol_dce::attr_refs;
 use crate::{Canonicalize, Pass, PassCx, PassError};
 
@@ -1131,8 +1131,8 @@ impl Inline {
             let tys: Vec<Type<'a>> = results.iter().map(|r| ssa.value(*r).ty().clone()).collect();
             let split: Vec<Option<Vec<Type<'static>>>> = tys
                 .iter()
-                .map(|t| match crate::alias::agg(t) {
-                    Some(crate::alias::Agg::Struct { fields, .. }) if is_llvm && !fields.is_empty() && fields.iter().all(|f| crate::alias::agg(f).is_none()) => Some(fields),
+                .map(|t| match crate::layout::agg(t) {
+                    Some(crate::layout::Agg::Struct { fields, .. }) if is_llvm && !fields.is_empty() && fields.iter().all(|f| crate::layout::agg(f).is_none()) => Some(fields),
                     _ => None,
                 })
                 .collect();
@@ -1651,7 +1651,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
             let mut based: Vec<ValueId> = Vec::new();
             let mut ok = true;
             for p in ptrs {
-                match crate::alias::underlying_objects(ssa, p) {
+                match crate::analysis::underlying_objects(ssa, p) {
                     Some(objs) => based.extend(objs),
                     None => ok = false,
                 }
@@ -1806,7 +1806,7 @@ fn stack_alignment_bits(ssa: &SsaCfg<'_>, op: OpId) -> u64 {
 
 /// 上游 `hasLifetimeMarkers`：alloca（经 bitcast）已有 lifetime 标记
 fn has_lifetime_markers(ssa: &SsaCfg<'_>, alloca: OpId) -> bool {
-    crate::alias::uses_of(ssa, ssa.op(alloca).result(0), &crate::alias::LlvmLayout::<crate::alias::P64>::new()).iter().any(|u| matches!(u.kind, crate::alias::UseKind::Lifetime))
+    crate::analysis::uses_of(ssa, ssa.op(alloca).result(0), &crate::layout::LlvmLayout::<crate::layout::P64>::new()).iter().any(|u| matches!(u.kind, crate::analysis::UseKind::Lifetime))
 }
 
 /// 指针 `v` 已知的对齐；不够 `want` 时尽量提高（原 `llvm.alloca` 改对齐；缺省数据布局没有栈对齐上限）。

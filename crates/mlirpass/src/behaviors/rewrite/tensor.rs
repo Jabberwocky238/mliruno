@@ -1,7 +1,7 @@
 //! tensor 方言的规范化规则（MLIR `TensorOps.cpp`）：`tensor.cast` 连用合并；切片 op 把常量偏移 / 大小 / 步长
 //! 并进静态数组（`OpWithOffsetSizesAndStridesConstantArgumentFolder`、`InsertSliceOpConstantArgumentFolder`）
 
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use alloc::vec::Vec;
 
 use mlircontext::{Const, IntoStatic, OpId, ShapedType, TensorType, Type, ValueId};

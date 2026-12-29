@@ -16,9 +16,8 @@ use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
 use mlirformat::SsaCfg;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
-use moremath::DomTree;
 
-use super::block_freq::BlockFreq;
+use crate::analysis::BlockFreq;
 use super::machine::Roles;
 use super::regalloc::{Isa, RegFile, TupleOp};
 use crate::BranchTable;
@@ -516,12 +515,11 @@ impl Prog {
         if ids.is_empty() {
             return Vec::new();
         }
-        let dom = DomTree::new(&succs[..], 0);
         let weights = |t: OpId, i: usize| -> Option<u64> {
             let w = ssa.op(t).data().attr(ssa.interners(), crate::behaviors::WEIGHTS)?.ints()?;
             w.get(i).map(|&x| x.max(0) as u64)
         };
-        let bf = BlockFreq::new(ssa, roles, &ids, &succs, &dom, weights);
+        let bf = BlockFreq::new(ssa, &ids, &succs, |t| roles.is_ret(ssa, t), weights);
         (0..ids.len()).map(|k| bf.relative(k) as f32).collect()
     }
 

@@ -22,7 +22,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Mapping, SsaCfg, Use};
 
-use super::loops::{block_in, edge_operands, loops, Cfg, Loop};
+use crate::analysis::{block_in, edge_operands, loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::passes::conversions::Build;
 use crate::{BranchTable, Pass, PassCx, PassError};

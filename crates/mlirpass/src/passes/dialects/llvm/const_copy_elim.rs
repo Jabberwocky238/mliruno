@@ -28,7 +28,8 @@ use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
 
-use crate::alias::{agg, decompose, is_llvm_ptr, size_align, struct_layout, uses_of, Agg, LlvmLayout, UseKind, P64};
+use crate::analysis::{decompose, uses_of, UseKind};
+use crate::layout::{agg, is_llvm_ptr, size_align, struct_layout, Agg, LlvmLayout, P64};
 use crate::{Pass, PassCx, PassError};
 
 /// 只从常量全局量复制来的 alloca 换成全局量
@@ -196,7 +197,7 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
         let Some((k, vals)) = tables.get(&t) else { continue };
         let Type::Integer { width: lw, .. } = *ssa.value(x).ty() else { continue };
         let esize = match &g.elem_type {
-            Attribute::Type(et) => crate::alias::size_of(&LlvmLayout::<P64>::new(), et),
+            Attribute::Type(et) => crate::layout::size_of(&LlvmLayout::<P64>::new(), et),
             _ => None,
         };
         if lw != *k || g.dynamic_indices.len() != 1 || esize != Some(u64::from(k / 8).max(1)) || k % 8 != 0 {

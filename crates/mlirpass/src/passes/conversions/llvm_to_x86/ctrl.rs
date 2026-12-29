@@ -21,7 +21,8 @@ use mlirformat::{At, Reg};
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, leaf_value, leaves, var_fixed};
+use crate::passes::conversions::llvm_lower::{NarrowExt, leaf_value, leaves, var_fixed};
+use crate::layout::LlvmTy as Ty;
 use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
 use crate::passes::conversions::Build;
 use crate::{PassError, Rewriter, Rule, RuleTable};

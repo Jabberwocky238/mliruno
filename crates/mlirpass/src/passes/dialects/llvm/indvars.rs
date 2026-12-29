@@ -26,7 +26,7 @@ use mlirformat::{At, Def, SsaCfg};
 
 use crate::passes::conversions::Build;
 
-use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
+use crate::analysis::{block_in, edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
@@ -169,7 +169,7 @@ impl IndVarSimplify {
             }
             // 指针版的滞后形状：a 每圈前进 c 字节，b 回边上传 a + K 字节、进入值 init_b = init_a + (K - c)：b 恒等于 gep a[K - c]
             // （core::slice::sort 的 partition：gap 指针总是落后 lst 一个元素，单独占一个寄存器、回边上还要一次复制）。
-            let is_ptr = |v: ValueId| crate::alias::is_llvm_ptr(ssa.value(v).ty());
+            let is_ptr = |v: ValueId| crate::layout::is_llvm_ptr(ssa.value(v).ty());
             let pstep: Vec<Option<i64>> = (0..args.len()).map(|j| if is_ptr(args[j]) { ptr_offset(ssa, next[j], args[j]).filter(|&c| c != 0) } else { None }).collect();
             for i in 0..args.len() {
                 let Some(c) = pstep[i] else { continue };

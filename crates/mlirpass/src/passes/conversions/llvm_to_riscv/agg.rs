@@ -13,7 +13,8 @@ use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
-use crate::passes::conversions::llvm_lower::{Leaf, Ty, leaf_value, leaves};
+use crate::passes::conversions::llvm_lower::{Leaf, leaf_value, leaves};
+use crate::layout::LlvmTy as Ty;
 use crate::passes::conversions::{Build, Cast};
 use super::emit::{Class, Emit};
 use super::float::fbits_value;

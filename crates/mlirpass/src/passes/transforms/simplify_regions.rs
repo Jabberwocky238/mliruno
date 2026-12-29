@@ -17,7 +17,7 @@ use mlircontext::{BlockId, Context, IdMap, IdSet, OpId, Part, RegionId, Traits, 
 use mlirformat::{Def, Dialects, SsaCfg};
 use smallvec::{SmallVec, smallvec};
 
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::{Behaviors, BranchTable};
 
 /// 区域化简做到哪一步（MLIR 的 `GreedySimplifyRegionLevel`，不含 `Disabled`）

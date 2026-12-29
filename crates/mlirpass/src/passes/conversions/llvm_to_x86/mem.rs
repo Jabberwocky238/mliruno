@@ -14,7 +14,7 @@ use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size};
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::Ty;
+use crate::layout::LlvmTy as Ty;
 use super::emit::{Class, Emit, VV, XV, at, is_mask};
 use crate::Rewriter;
 

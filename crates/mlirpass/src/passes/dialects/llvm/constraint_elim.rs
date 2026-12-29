@@ -22,8 +22,8 @@ use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
 
-use super::loops::Cfg;
-use crate::behaviors::IntRanges;
+use crate::analysis::Cfg;
+use crate::analysis::IntRanges;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 

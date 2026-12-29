@@ -11,10 +11,11 @@
 
 extern crate alloc;
 
-mod alias;
+mod analysis;
 mod behaviors;
 mod consts;
 mod error;
+mod layout;
 mod pass;
 mod passes;
 
@@ -22,10 +23,11 @@ pub use behaviors::{Access, Alias, AliasingOperand, Allocation, Behaviors, Buffe
 pub(crate) use behaviors::Change;
 pub use error::PassError;
 pub use pass::{Pass, PassCx};
-pub use alias::{P32, P64, PtrWidth};
+pub use analysis::IntRanges;
+pub use layout::{P32, P64, PtrWidth};
 pub use behaviors::{Lanes, Reduction, Widen, WidenTable};
 pub use behaviors::{IteratorType, Partition, PartitionTable, Partitioner, Shared, Sharding, trivially_shardable};
-pub use behaviors::{Combine, CombineTable, Combiner, SpecCx, Speculatability, Speculate, SpeculateTable, CmpPred, ConstantIntRanges, InferIntRange, IntRangeTable, IntRanges, ReduceKind, VecOp};
+pub use behaviors::{Combine, CombineTable, Combiner, SpecCx, Speculatability, Speculate, SpeculateTable, CmpPred, ConstantIntRanges, InferIntRange, IntRangeTable, ReduceKind, VecOp};
 pub use passes::{DeadSlotElim, PostRaForward, PreRegAlloc, RegAllocOnly, AddComdats, ShardPartition, LowerVectorMask, ArmSmeVectorLegalization, ArmSveLegalizeVectorStorage, ArmSmeOuterProductFusion, EnableArmStreaming, ArmStreamingMode, ArmZaMode, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, NvgpuToNvvm, NvvmToLlvm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, Chipset, AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, SelectAs, ArithExpand, ArithToApFloat, MathToApFloat, BufferizationToMemRef, ComplexToLibm, MathToEmitC, LanguageTarget, TensorToLinalg, ExpandOptions, ArithToEmitC, LinalgToStandard, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, SparseAssembler, SparseBufferRewrite, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, Canonicalize, CommonSubexpressionElimination, TrivialDeadCodeElimination, BufferHoisting, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, GeneralizeTable, BlockPackOptions, LinalgBlockPackMatmul, ScalarizeSingleElementTensorReturn, MemRefExpand, OptimizeAllocationLiveness, ArithEmulateUnsupportedFloats, MathExtendToSupportedTypes, MathSincosFusion, MathUpliftToFma, SimplifyDepthwiseConv, LinalgToLoops, LoopKind, ReifyResultShapes, GenerateRuntimeVerification, BufferDeallocationPipeline, OwnershipBasedBufferDeallocation, ElideReinterpretCast, NormalizeMemRefs, FlattenMemRefs, FoldTensorSubsetOps, IntRangeNarrowing, IntRangeOptimizations, UnsignedWhenEquivalent, ArithEmulateWideInt, Inline, InlineTable, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, OneShotBufferize, OpRule, LoopInvariantCodeMotion, LoopHoist, LoopRotate, RangeCheckSplit, LoopUnswitch, Reassociate, FunctionAttrs, JumpThreading, LoopUnroll, DiScopeForLlvmFunc, LegalizeForExport, UseDefaultVisibility, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, GlobalValueNumbering, IndVarSimplify, InstCombine, Mem2Reg, Sroa, ScalarReplacementOfAggregates, PassManager, Sccp, RegionSimplify, SymbolDce, TailCallElim, Verifier, VerifyError};
 // 各架构的选指令、调度、寄存器分配等：开了对应的 `dialect-*` 特性才有
 #[cfg(feature = "dialect-x86")]

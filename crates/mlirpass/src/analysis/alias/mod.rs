@@ -19,26 +19,21 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
+use crate::layout::{gep_offset_of, size_of, LlvmLayout, PtrWidth, P32, P64};
 use mlircontext::{ApInt, Attribute, BlockId, IdSet, OpId, RegionId, Str, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessResource, AccessSize, Def, SsaCfg};
 
-mod effects;
 /// 沿地址算术往上找基址的步数上限：走不到的块里可以有首尾相接的 `getelementptr` 环（那里不要求支配），不设上限会死循环
 const MAX_CHAIN: usize = 64;
 
-mod layout;
 mod machine;
 mod reach;
 mod uses;
 
 pub(crate) use uses::{libc_args, ordered, plain_store_of, root_alloca, uses_of, PtrUse, UseKind};
 
-pub(crate) use effects::MemEffects;
 pub(crate) use reach::{clobbers, reaching, same_gep, Clobber};
-
-pub(crate) use layout::{agg, ext, fixed_vector, gep_offset, gep_offset_of, is_llvm_ptr, size_align, size_of, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
-pub use layout::{PtrWidth, P32, P64};
 
 /// 两处访存的关系
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

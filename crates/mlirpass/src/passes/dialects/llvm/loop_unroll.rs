@@ -28,7 +28,7 @@ use mlirformat::{Mapping, SsaCfg, Use};
 
 use crate::passes::conversions::Build;
 
-use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
+use crate::analysis::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
 
@@ -293,7 +293,7 @@ fn indexes_stack(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, iv: ValueId) -> bool {
 /// 块参数 `a` 是指针归纳变量：初值落在 `alloca` 上，下一圈是 `a` 的常量偏移 getelementptr
 fn ptr_walks_stack(ssa: &SsaCfg<'_>, a: ValueId, init: ValueId, next: ValueId) -> bool {
     let Some(g) = ssa.value(next).defining::<llvm::GEPOp>() else { return false };
-    g.base == a && g.dynamic_indices.is_empty() && crate::alias::root_alloca(ssa, init).is_some()
+    g.base == a && g.dynamic_indices.is_empty() && crate::analysis::root_alloca(ssa, init).is_some()
 }
 
 /// 从 `x` 出发走得到 `l` 里的块

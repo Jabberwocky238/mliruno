@@ -21,7 +21,7 @@ use mlirformat::{At, Mapping, SsaCfg};
 
 use crate::passes::conversions::Build;
 
-use super::loops::{block_in, loops, Cfg};
+use crate::analysis::{block_in, loops, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
 

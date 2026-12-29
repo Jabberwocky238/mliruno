@@ -15,7 +15,6 @@ use mlircontext::{BlockId, OpId};
 use mlirformat::SsaCfg;
 
 use moremath::DomTree;
-use super::machine::Roles;
 
 /// 去向不返回的块的权重（相对普通后继的 1 000）
 const COLD_WEIGHT: u64 = 1;
@@ -25,14 +24,15 @@ const NORMAL_WEIGHT: u64 = 1000;
 const STAY_WEIGHT: u64 = 31 * NORMAL_WEIGHT;
 
 /// 函数各块的相对频率
-pub(super) struct BlockFreq {
+pub(crate) struct BlockFreq {
     rel: Vec<f64>,
 }
 
 impl BlockFreq {
-    /// `blocks`：region 的块（下标即 `succs` / `dom` 里的编号）；`weights(t, i)`：终结符 `t` 第 `i` 个后继的权重（没有为 `None`）
-    pub(super) fn new(ssa: &SsaCfg<'_>, roles: &Roles, blocks: &[BlockId], succs: &[Vec<usize>], dom: &DomTree, weights: impl Fn(OpId, usize) -> Option<u64>) -> Self {
+    /// `blocks`：region 的块（下标即 `succs` 里的编号，至少一块）；`is_ret(t)`：终结符 `t` 是返回；`weights(t, i)`：终结符 `t` 第 `i` 个后继的权重（没有为 `None`）
+    pub(crate) fn new(ssa: &SsaCfg<'_>, blocks: &[BlockId], succs: &[Vec<usize>], is_ret: impl Fn(OpId) -> bool, weights: impl Fn(OpId, usize) -> Option<u64>) -> Self {
         let n = blocks.len();
+        let dom = DomTree::new(succs, 0);
         let dominates = |a: usize, b: usize| -> bool { a == b || dom.dominates(a, b) };
         let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (b, ss) in succs.iter().enumerate() {
@@ -44,7 +44,7 @@ impl BlockFreq {
         let mut doomed = vec![false; n];
         for (k, &b) in blocks.iter().enumerate() {
             if let Some(t) = ssa.block(b).ops().last() {
-                doomed[k] = ssa.op(t).successors().is_empty() && !roles.is_ret(ssa, t);
+                doomed[k] = ssa.op(t).successors().is_empty() && !is_ret(t);
             }
         }
         let mut changed = true;
@@ -162,7 +162,7 @@ impl BlockFreq {
     }
 
     /// 块 `k` 相对它最内层循环头（不在循环里的相对入口）的频率，0..=1
-    pub(super) fn relative(&self, k: usize) -> f64 {
+    pub(crate) fn relative(&self, k: usize) -> f64 {
         self.rel.get(k).copied().unwrap_or(0.0)
     }
 }

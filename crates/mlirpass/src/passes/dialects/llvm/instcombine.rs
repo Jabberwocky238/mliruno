@@ -329,7 +329,7 @@ fn byte_gep(ssa: &SsaCfg<'_>, p: ValueId) -> Option<(ValueId, ValueId)> {
     let g = ssa.value(p).defining::<llvm::GEPOp>()?;
     let [i] = g.dynamic_indices.as_slice() else { return None };
     let Attribute::Type(t) = &g.elem_type else { return None };
-    (crate::alias::size_of(&crate::alias::LlvmLayout::<crate::alias::P64>::new(), t) == Some(1)).then_some((g.base, *i))
+    (crate::layout::size_of(&crate::layout::LlvmLayout::<crate::layout::P64>::new(), t) == Some(1)).then_some((g.base, *i))
 }
 
 /// `a | b` 是相邻两字节小端拼成的 16 位数（`zext(load p) | zext(load p+1) << 8`，两边次序任意），两次读与 or 在同一块、
@@ -343,7 +343,7 @@ fn adjacent_bytes(ssa: &SsaCfg<'_>, or: OpId, a: ValueId, b: ValueId) -> Option<
         }
         let Some((l1, p1)) = zext_byte_load(ssa, sh.lhs) else { continue };
         let next = match (byte_gep(ssa, p0), byte_gep(ssa, p1)) {
-            (Some((b0, i0)), Some((b1, i1))) => b0 == b1 && (super::loops::offset_from(ssa, i1, i0) == Some(1) || super::loops::offset_from(ssa, i0, i1) == Some(u64::MAX)),
+            (Some((b0, i0)), Some((b1, i1))) => b0 == b1 && (crate::analysis::offset_from(ssa, i1, i0) == Some(1) || crate::analysis::offset_from(ssa, i0, i1) == Some(u64::MAX)),
             _ => false,
         };
         if !next {
@@ -414,8 +414,8 @@ impl<'a> Rule<'a> for Sub {
     fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // ptrtoint (p + a) - ptrtoint (p + b) → a - b
         if let (Some(x), Some(y), Some(w)) = (rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>(), rw.ssa().value(r.rhs).defining::<llvm::PtrToIntOp>(), rw.ssa().interners().legacy_type(r.res).scalar_int_width()) {
-            let (ba, oa) = crate::alias::decompose(rw.ssa(), x.arg);
-            let (bb, ob) = crate::alias::decompose(rw.ssa(), y.arg);
+            let (ba, oa) = crate::analysis::decompose(rw.ssa(), x.arg);
+            let (bb, ob) = crate::analysis::decompose(rw.ssa(), y.arg);
             if ba == bb {
                 return to_const(rw, op, w, ApInt::low_bits(oa.wrapping_sub(ob) as u64, w));
             }
@@ -850,7 +850,7 @@ impl<'a> Rule<'a> for SplatOfExtract {
         if ssa.value(ext.vector).ty_id() != r.res {
             return false;
         }
-        let lanes = crate::alias::fixed_vector(rw.ssa().interners().legacy_type(r.res)).map_or(0, |(n, _)| n);
+        let lanes = crate::layout::fixed_vector(rw.ssa().interners().legacy_type(r.res)).map_or(0, |(n, _)| n);
         if k >= lanes {
             return false;
         }
@@ -875,7 +875,7 @@ impl<'a> Rule<'a> for InsertChainSplat {
         if ssa.value(res).uses().iter().any(|u| ssa.op(u.op).get::<llvm::InsertElementOp>().is_some_and(|i| i.vector == res)) {
             return false;
         }
-        let Some(n) = crate::alias::fixed_vector(ssa.interners().legacy_type(r.res)).map(|(n, _)| n as usize) else { return false };
+        let Some(n) = crate::layout::fixed_vector(ssa.interners().legacy_type(r.res)).map(|(n, _)| n as usize) else { return false };
         if n < 2 {
             return false;
         }
@@ -1385,8 +1385,8 @@ impl<'a> Rule<'a> for ICmpPtrSameBase {
         }
         // 同一基址、常量偏移的两个指针判等
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) && rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
-            let (ba, oa) = crate::alias::decompose(rw.ssa(), r.lhs);
-            let (bb, ob) = crate::alias::decompose(rw.ssa(), r.rhs);
+            let (ba, oa) = crate::analysis::decompose(rw.ssa(), r.lhs);
+            let (bb, ob) = crate::analysis::decompose(rw.ssa(), r.rhs);
             if ba == bb && (ba != r.lhs || bb != r.rhs) {
                 return to_const(rw, op, 1, u64::from((oa == ob) == (r.predicate == ICmpPredicate::Eq)));
             }
@@ -2144,7 +2144,7 @@ impl<'a> Rule<'a> for Gep {
 
     fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let (base, off) = crate::alias::decompose(ssa, ssa.op(op).result(0));
+        let (base, off) = crate::analysis::decompose(ssa, ssa.op(op).result(0));
         if base == ssa.op(op).result(0) {
             return false;
         }
@@ -2210,7 +2210,7 @@ impl<'a> Rule<'a> for GepSplitConst {
             return false;
         }
         let Attribute::Type(t) = &r.elem_type else { return false };
-        let Some(size) = crate::alias::size_of(&crate::alias::LlvmLayout::<crate::alias::P64>::new(), t) else { return false };
+        let Some(size) = crate::layout::size_of(&crate::layout::LlvmLayout::<crate::layout::P64>::new(), t) else { return false };
         // 元素 1 / 2 / 4 / 8 字节时访存本来就能用按宽度缩放的寄存器下标（`ldr w, [x, i, lsl #2]`），不用单独算地址；拆了反而
         // 多一个活得更久的地址（miniz decompress 的字节数组多出 add + 溢出）。只拆没有这种寻址的（create_run 的 16 字节）
         if matches!(size, 1 | 2 | 4 | 8) {
@@ -2478,7 +2478,7 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
                 // 是 poison）——BTreeMap 节点 keys 的地址是节点指针 + 360，遍历器的 select(c, null, p) 与 0 比因此折成 c
                 if !null_valid(ssa, o)
                     && g.dynamic_indices.is_empty()
-                    && super::loops::ptr_offset(ssa, p, g.base).is_some_and(|o| o != 0)
+                    && crate::analysis::ptr_offset(ssa, p, g.base).is_some_and(|o| o != 0)
                 {
                     return true;
                 }

@@ -4,8 +4,9 @@ use alloc::vec::Vec;
 
 use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12};
 use mlirformat::SsaCfg;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
+use mlircontext::{OpId, RegionId, ValueId};
 
+use crate::analysis::RegionDom;
 use crate::BranchTable;
 
 /// 分配前的后变址（同 LLVM 在寄存器分配之前合成）：`ldr* rt, [a]` / `str* v, [a]` 之后同一块里的 `a' = add a, #k`
@@ -124,44 +125,6 @@ pub(super) fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
             ssa.op_mut(o).erase();
             ssa.op_mut(a).erase();
         }
-    }
-}
-
-/// 一个平坦 region 的块支配关系，支配树只建一次（`BlockDominance` 每次查询都重建）
-struct RegionDom {
-    index: IdMap<BlockId, usize>,
-    tree: moremath::DomTree,
-}
-
-impl RegionDom {
-    fn new(ssa: &SsaCfg<'_>, region: RegionId) -> Self {
-        let blocks = ssa.region(region).blocks().to_vec();
-        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-        let succs: Vec<Vec<usize>> = blocks
-            .iter()
-            .map(|&x| ssa.block(x).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default())
-            .collect();
-        let tree = moremath::DomTree::new(&succs[..], 0);
-        Self { index, tree }
-    }
-
-    /// op `a` 严格支配 op `b`（`b` 在嵌套 region 里时先提到本 region 的祖先 op）
-    fn op_properly_dominates(&self, ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
-        if a == b {
-            return false;
-        }
-        let Some(ia) = ssa.op(a).parent_block().and_then(|x| self.index.get(&x).copied()) else { return false };
-        let Some(b2) = core::iter::once(b).chain(ssa.op(b).ancestors()).find(|&o| ssa.op(o).parent_block().is_some_and(|x| self.index.contains_key(&x))) else {
-            return false;
-        };
-        if b2 == a {
-            return true;
-        }
-        let Some(x) = ssa.op(b2).parent_block().and_then(|x| self.index.get(&x).copied()) else { return false };
-        if x == ia {
-            return ssa.op(a).is_before(b2);
-        }
-        self.tree.strictly_dominates(ia, x)
     }
 }
 

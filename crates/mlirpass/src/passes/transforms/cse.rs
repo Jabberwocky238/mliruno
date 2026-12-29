@@ -14,9 +14,9 @@ use mlircontext::{Context, IdHasher, IdMap, IdSet, OpId, RegionId, Traits, Value
 use smallvec::SmallVec;
 use mlirformat::{AccessKind, Dialects, SsaCfg};
 
-use moremath::DomTree;
+use crate::analysis::RegionDom;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::alias::MemEffects;
+use crate::behaviors::MemEffects;
 use crate::{Pass, PassCx, PassError};
 
 /// 公共子表达式消除
@@ -151,16 +151,7 @@ impl Walk<'_> {
             return;
         }
         // 多块：沿支配树先序走，每个块一个作用域，继承支配者的表；不可达的块不处理
-        // 块 → 序号（同一块出现多次时取第一次，同原来的线性 position）
-        let mut index: IdMap<mlircontext::BlockId, usize> = IdMap::default();
-        for (i, &b) in blocks.iter().enumerate() {
-            index.entry(b).or_insert(i);
-        }
-        let succs: Vec<Vec<usize>> = blocks
-            .iter()
-            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
-            .collect();
-        let tree = DomTree::new(&succs[..], 0);
+        let RegionDom { tree, .. } = RegionDom::new(ssa, r);
         // 树可以很深（一长串块就是一长串父子），待走的块放在堆上；`marks[d]` 是当前路径上深度 `d` 的块进入前的记号，
         // 走到深度 `d` 的块时，先退掉上一个走完的同深度的块（连同它下面的）登记的
         let mut marks = Vec::new();
@@ -412,18 +403,5 @@ func.func @f() -> i32 {
         let cse = || eliminate(&ds, &ctx, &mut ssa, f, &IdSet::default());
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, cse).unwrap().join().unwrap());
         assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()).matches("arith.addi").count(), 1);
-    }
-
-    /// 菱形：入口支配全部，两个分支互不支配，汇合点由入口直接支配；入口与不可达的节点没有直接支配者
-    #[test]
-    fn dominators() {
-        let succs = vec![vec![1, 2], vec![3], vec![3], vec![], vec![3]];
-        let t = DomTree::new(&succs[..], 0);
-        assert_eq!((0..5).map(|i| t.idom(i)).collect::<Vec<_>>(), vec![None, Some(0), Some(0), Some(0), None]);
-        assert!(!t.reachable(4));
-        // 循环：0 → 1 → 2 → 1，2 → 3
-        let succs = vec![vec![1], vec![2], vec![1, 3], vec![]];
-        let t = DomTree::new(&succs[..], 0);
-        assert_eq!((0..4).map(|i| t.idom(i)).collect::<Vec<_>>(), vec![None, Some(0), Some(1), Some(2)]);
     }
 }

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlircontext::{Context, OpId, ValueId};
 use mlirformat::{Def, SsaCfg};
 
-use super::block_dominance::BlockDominance;
+use crate::analysis::BlockDominance;
 use crate::Behaviors;
 
 /// 挪动值定义的规划

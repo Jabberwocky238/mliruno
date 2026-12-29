@@ -22,7 +22,7 @@ use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::Ty;
+use crate::layout::LlvmTy as Ty;
 use crate::Rewriter;
 
 /// 64 位虚拟通用寄存器

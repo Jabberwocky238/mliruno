@@ -12,7 +12,6 @@ mod memref_view;
 mod reify;
 #[cfg(feature = "dialect-riscv")]
 mod riscv_xlen;
-pub(crate) use conversions::LlvmTy;
 pub(crate) use conversions::{case_values, case_values_wide, normalize};
 pub(crate) use reify::Reifier;
 #[cfg(feature = "dialect-riscv")]

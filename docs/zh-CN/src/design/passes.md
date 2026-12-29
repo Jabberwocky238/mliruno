@@ -68,8 +68,13 @@ trait 位回答"op 有没有 X"。op **怎么**做某件事是*行为*，在 `ml
 `ReadsAny`、`Ordered(..)` 等；这样写不出来的 op 手写 `MemAccess`。pass 向注册表（`Dialects`）查询，次序是：`NoMemoryEffect` → 没有；
 声明了 → 声明的那些；`HasRecursiveMemoryEffects` → 再加上内部的 op；都没有 → 未知，按"什么都可能碰"处理。
 
-别名层（`mlirpass/src/alias/`）建在它上面：一份数据布局、一种把地址拆成基址加偏移的办法、一份逃逸分析，GVN、LICM、调度和向量化都用它。
+别名层（`mlirpass/src/analysis/alias/`）建在它上面：一份数据布局、一种把地址拆成基址加偏移的办法、一份逃逸分析，GVN、LICM、调度和向量化都用它。
 和上游 MLIR 同名的 pass（`cse`、`canonicalize`、`loop-invariant-code-motion`）保持上游语义，更强的版本是单独的 `llvm-*` pass。
+
+## 分析
+
+`mlirpass/src/analysis/` 放从 IR 算出来、供 pass 查询的结构体：支配树、自然循环、块频率、整数范围、别名。它们只读 IR。
+依赖是单向的：`behaviors` ← `analysis` ← `passes`。随 op 不同的部分是行为，分析去查行为表，不按 op 分支。
 
 ## 优化与代码生成
 
@@ -96,7 +101,8 @@ pub trait Rule<'a>: Send + Sync {
 ```text
 mlirpass/src/
   behaviors/<行为>/{mod.rs, <方言>.rs}      定义、注册表、按方言的实现
-  alias/                                    访存查询、数据布局、地址
+  layout/                                   类型的大小、对齐、字段偏移
+  analysis/                                 支配、循环、块频率、整数范围、别名
   passes/manager.rs                         PassManager
   passes/transforms/                        通用变换、调度、寄存器分配
   passes/conversions/<源>_to_<目标>.rs       例如 arith_to_llvm、scf_to_cf、llvm_to_riscv

@@ -25,7 +25,7 @@ use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
 use mlirformat::{At, SsaCfg};
 
 use super::{Build, LlvmTypes, Split, llvm_struct, positions};
-use crate::alias::is_llvm_ptr;
+use crate::layout::is_llvm_ptr;
 use crate::{Pass, PassCx, PassError};
 
 /// func → llvm

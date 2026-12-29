@@ -20,7 +20,7 @@ use mlirformat::{At, Mapping, SsaCfg};
 
 use crate::passes::conversions::Build;
 
-use super::loops::{loops, nest, Cfg};
+use crate::analysis::{loops, nest, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -120,7 +120,7 @@ fn split_switch_edges<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, r: RegionId) {
 /// libm 的 rem_pio2 一进函数就读出全部 15 个常量；这里按块复制回用到它的块（基址的 adrp 仍留在原处）
 fn pool_load(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(addr) = llvm::LoadOp::addr_of(ssa, o) else { return false };
-    if crate::alias::ordered(ssa, o) != Some(false) {
+    if crate::analysis::ordered(ssa, o) != Some(false) {
         return false;
     }
     let Some(g) = ssa.value(addr).defining::<llvm::GEPOp>().filter(|g| g.dynamic_indices.is_empty()) else { return false };
