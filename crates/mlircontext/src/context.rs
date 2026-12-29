@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 
 use fixedbitset::FixedBitSet;
 
-use crate::trait_names::{KNOWN_BITS, known_bit};
+use crate::traits::{KNOWN_BITS, known_bit};
 use crate::type_data::{PRESETS, preset};
-use crate::{Attr, AttrData, Dim, IdMap, Interner, KindSlots, Operation, ShapedKind, Signedness, Slot, Sym, Ty, TypeData};
+use crate::{Attr, AttrData, Dim, IdMap, Interner, KindSlots, Operation, ShapedKind, Signedness, Slot, Sym, TraitNameType, Ty, TypeData};
 
 /// 编译上下文，对应 MLIR 的 `MLIRContext`。
 ///
@@ -20,7 +20,7 @@ use crate::{Attr, AttrData, Dim, IdMap, Interner, KindSlots, Operation, ShapedKi
 #[derive(Debug, Default)]
 pub struct Context {
     /// [`Traits`](crate::Traits) 之外的 trait 名 → 位号（`Traits` 里的名字位号固定，见 `known_bit`）
-    bits: IdMap<&'static str, u32>,
+    bits: IdMap<&'static TraitNameType, u32>,
     /// op 编号 → 它的 trait 位集
     ops: Vec<FixedBitSet>,
     interners: Interners,
@@ -39,7 +39,7 @@ impl Context {
     }
 
     /// trait `name` 的位号（第一次见到时分配）
-    pub fn trait_bit(&mut self, name: &'static str) -> u32 {
+    pub fn trait_bit(&mut self, name: &'static TraitNameType) -> u32 {
         if let Some(b) = known_bit(name) {
             return b;
         }
@@ -48,7 +48,7 @@ impl Context {
     }
 
     /// 记下编号为 `kind` 的 op 有哪些 trait（覆盖之前的记录）
-    pub fn declare_op(&mut self, kind: u32, traits: &[&'static str]) {
+    pub fn declare_op(&mut self, kind: u32, traits: &[&'static TraitNameType]) {
         let k = kind as usize;
         if self.ops.len() <= k {
             self.ops.resize_with(k + 1, FixedBitSet::new);
@@ -62,14 +62,14 @@ impl Context {
 
     /// 编号为 `kind` 的 op 是否有 trait `name`（总是内联：`name` 是常量时 `known_bit` 在编译期算出位号，只剩查位）
     #[inline(always)]
-    pub fn kind_has_trait(&self, kind: u32, name: &str) -> bool {
+    pub fn kind_has_trait(&self, kind: u32, name: &TraitNameType) -> bool {
         let (Some(b), Some(map)) = (known_bit(name).or_else(|| self.bits.get(name).copied()), self.ops.get(kind as usize)) else { return false };
         map.contains(b as usize)
     }
 
     /// `op` 是否有 trait `name`（按它注册时的编号查位图；未登记的 op 没有任何 trait）
     #[inline(always)]
-    pub fn has_trait(&self, op: &Operation, name: &str) -> bool {
+    pub fn has_trait(&self, op: &Operation, name: &TraitNameType) -> bool {
         op.kind().is_some_and(|k| self.kind_has_trait(k, name))
     }
 }

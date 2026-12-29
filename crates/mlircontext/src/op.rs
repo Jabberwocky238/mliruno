@@ -1,4 +1,4 @@
-use crate::{Interners, Operation, OperationState, Slot};
+use crate::{Interners, Operation, OperationState, Slot, TraitNameType};
 
 /// 结构化的 op：一个 `#[derive(Default)]`、字段 `pub` 的结构体，与无类型的 [`Operation`] 互转。
 pub trait Op: Default {
@@ -11,7 +11,7 @@ pub trait Op: Default {
     /// region 内 op 的默认方言（MLIR 的 `getDefaultDialect`）：其中的 op 可省略这一前缀。
     const DEFAULT_DIALECT: &str = "";
     /// op 的 trait 名（[`Traits`](crate::Traits) 的常量）；[`Context`](crate::Context) 按它们建位图。
-    const TRAITS: &[&str] = &[];
+    const TRAITS: &[&TraitNameType] = &[];
     /// 槽位表：每个字段一项，按字段次序（[`Slot`]）。`#[mlir::op]` 生成；手写的 op 可以不给。
     const SLOTS: &'static [Slot] = &[];
     /// 有没有 operand / 结果分段属性（`operandSegmentSizes` / `resultSegmentSizes`）：有的话存在 properties 的末尾

@@ -18,7 +18,6 @@ mod interner;
 mod op;
 mod operation;
 mod slot;
-mod trait_names;
 mod traits;
 mod type_data;
 
@@ -32,6 +31,5 @@ pub use interner::Interner;
 pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};
 pub use slot::{KindSlots, Slot, SlotArity};
-pub use trait_names::Traits;
-pub use traits::{AttrTrait, TypeTrait};
+pub use traits::{AttrTrait, TraitNameType, Traits, TypeTrait};
 pub use type_data::{Dim, FloatKind, ShapedKind, Signedness, TypeData};
