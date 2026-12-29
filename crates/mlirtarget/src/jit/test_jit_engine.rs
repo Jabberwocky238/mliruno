@@ -48,7 +48,8 @@ fn call(addr: u64, x: i64) -> i64 {
 #[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
 fn elf_module_runs() {
     let ds = dialects();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, "memref.global @counter : memref<1xi64> = dense<5>\nmemref.global \"private\" constant @k : memref<1xi64> = dense<100>\n", &crate::one_thread()).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     // inc(x) = x + 1（局部函数）

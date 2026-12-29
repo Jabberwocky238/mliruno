@@ -13,7 +13,8 @@ fn build(src: &str, layout: &Layout) -> crate::Object {
     let mut m = MemrefDialect::default();
     m.register_op::<GlobalOp>();
     ds.add(m);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, layout).unwrap()
@@ -74,7 +75,8 @@ fn bad_globals() {
     let mut m = MemrefDialect::default();
     m.register_op::<GlobalOp>();
     ds.add(m);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     for src in ["memref.global @a : memref<?xi32> = uninitialized", "memref.global @a : memref<3xi32> = dense<[1, 2]>"] {
         let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         let ssa = StaticSingleAssignment::new(&mut cfg);
@@ -89,7 +91,8 @@ fn binding_from_linkage() {
     let mut l = LlvmDialect::default();
     l.register_op::<mlirformat::dialects::llvm::GlobalOp>();
     ds.add(l);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let src = r#"llvm.mlir.global external @e(dense<1> : tensor<1xi32>) : !llvm.array<1 x i32>
 llvm.mlir.global internal @i(dense<2> : tensor<1xi32>) : !llvm.array<1 x i32>
 llvm.mlir.global private @p(dense<3> : tensor<1xi32>) : !llvm.array<1 x i32>
@@ -135,7 +138,8 @@ llvm.mlir.global private constant @named() {section = ".mine"} : !llvm.ptr {
 "#;
     let mut ds = Dialects::new();
     ds.add(LlvmDialect::all());
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let make = |b: ObjectBuilder| b.build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
@@ -174,7 +178,8 @@ fn long_initializer_on_a_small_stack() {
     write!(src, "  llvm.return %v{} : !llvm.array<{N} x i32>\n}}\n", N - 1).unwrap();
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let build = || ObjectBuilder::new().build(&crate::one_thread(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
@@ -207,7 +212,8 @@ llvm.mlir.global private constant @a() : !llvm.struct<(i32, struct<(i32, ptr)>, 
 "#;
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
@@ -230,7 +236,8 @@ fn relative_offset_table() {
     );
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).unwrap();
@@ -246,7 +253,8 @@ fn relative_offset_to_other_base_rejected() {
     let src = "llvm.mlir.global private constant @x(7 : i32) : i32\nllvm.mlir.global private constant @y(9 : i32) : i32\nllvm.mlir.global private constant @tab() : i32 {\n  %p = llvm.mlir.addressof @x : !llvm.ptr\n  %q = llvm.mlir.addressof @y : !llvm.ptr\n  %a = llvm.ptrtoint %p : !llvm.ptr to i64\n  %b = llvm.ptrtoint %q : !llvm.ptr to i64\n  %d = llvm.sub %a, %b : i64\n  %c = llvm.trunc %d : i64 to i32\n  llvm.return %c : i32\n}\n";
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     assert!(ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, &LE64).is_err());
@@ -256,7 +264,8 @@ fn relative_offset_to_other_base_rejected() {
 fn llvm_rodata(src: &str, layout: &Layout) -> Option<Vec<u8>> {
     let mut ds = Dialects::new();
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, layout).ok()?;

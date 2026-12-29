@@ -69,7 +69,8 @@ impl ElfArch for Aarch64Rel {
 
 fn both<A: ElfArch>(arch: impl Fn() -> ElfWriter<A>, n: usize) -> (Vec<u8>, Vec<u8>) {
     let ds = dialects();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = module(&ds, &ctx, n);
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let w = arch();
@@ -102,7 +103,8 @@ fn streamed_rel_patches_text() {
 fn streamed_parallel_build_matches() {
     // build 本身用多线程执行器，结果与单线程相同
     let ds = dialects();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = module(&ds, &ctx, 40);
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let layout = Aarch64::new().layout();
@@ -119,7 +121,9 @@ fn streamed_parallel_build_matches() {
 /// 汇编分批并行打印：几批、一批里有特别大的函数，写出的次序与内容都同单线程
 #[test]
 fn asm_text_parallel_matches() {
-    let (ds, ctx) = (dialects(), Context::new());
+    let ds = dialects();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = module(&ds, &ctx, 300);
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let text = |exec: &MultiThreadExecutor| {
@@ -136,7 +140,8 @@ fn asm_text_parallel_matches() {
 fn streamed_error_is_reported() {
     // 模块里有不认识的 op：报错
     let ds = dialects();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = module(&ds, &ctx, 2);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.cfg().top();

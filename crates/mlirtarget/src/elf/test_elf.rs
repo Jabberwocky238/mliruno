@@ -142,7 +142,8 @@ fn aarch64_from_module() {
     let mut f = FuncDialect::default();
     f.register_op::<FuncOp>();
     ds.add(f);
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.cfg().top();

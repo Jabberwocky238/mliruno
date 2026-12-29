@@ -3,8 +3,8 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, Context, FloatKind, Ty, TypeData};
-use mlirformat::{Body, Const, Printer, Scalar};
+use mlircontext::{Attr, AttrData, Context, FloatKind, Ty, TypeData};
+use mlirformat::{Const, Printer, Scalar};
 
 use crate::{Layout, TargetError};
 
@@ -42,7 +42,9 @@ pub(crate) fn encode_dense(ctx: &Context, a: Attr, layout: &Layout) -> Result<Ve
     // 十六进制块就是按元素小端存放的字节，大的数据表都是这种，不必逐个元素读成 `Scalar`；
     // `index` 在块里总占 8 字节，与目标的指针宽不一定相同，走下面
     if elem != Ty::INDEX
-        && let Some(hex) = Body::builtin(ctx, a, "dense").and_then(|b| b.strip_prefix("<\"0x")?.strip_suffix("\">"))
+        && let AttrData::Builtin { name, body, .. } = ctx.attr_data(a)
+        && ctx.sym_str(*name) == "dense"
+        && let Some(hex) = ctx.sym_str(*body).strip_prefix("<\"0x").and_then(|b| b.strip_suffix("\">"))
     {
         let raw = parse_hex(hex).ok_or_else(bad)?;
         let one = size as usize;

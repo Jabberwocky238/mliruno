@@ -54,7 +54,8 @@ fn add_ptr(o: &mut Object, ptr_bytes: u8) {
 /// 只有数据的目标文件（再由调用方补代码）
 fn data_only(layout: &crate::Layout, src: &str) -> Object {
     let ds = dialects();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, layout).unwrap()
@@ -89,7 +90,8 @@ fn sym(o: &mut Object, name: &str) -> RelocTarget {
 fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     use mlirformat::dialects::func::FuncOp;
     let ds = dialects();
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
     let mut cfg = ds.parse(&ctx, data, &crate::test_exec()).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.cfg().top();

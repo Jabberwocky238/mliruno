@@ -12,7 +12,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Context, OpId, StaticSingleAssignment, Ty, TypeData, TypeTrait, ValueId};
 use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, IntToPtrOp, LlvmArray, LlvmPtr, LlvmStruct, PoisonOp, PtrToIntOp, ReturnOp, SubOp, TruncOp, UndefOp, ZeroOp};
 use mlirformat::{ApFloat, ApInt, Const, Printer, Symbol};
 
