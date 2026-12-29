@@ -35,18 +35,25 @@ pub enum Init {
     Bytes { bytes: Vec<u8>, relocs: Vec<DataReloc> },
 }
 
-/// 数据里的一处地址：`offset` 处放符号 `symbol` 的地址加 `addend`，宽度为 [`Layout::ptr_bytes`]
+/// 数据里的一处地址：`offset` 处放符号 `symbol` 的地址加 `addend`，宽度为 [`Layout::ptr_bytes`]；
+/// `pcrel32` 时放的是 32 位的 `symbol + addend − 这一处的地址`（相对偏移表的一格，链接时算定，不留动态重定位）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataReloc {
     pub(crate) offset: u64,
     pub(crate) symbol: String,
     pub(crate) addend: i64,
+    pub(crate) pcrel32: bool,
 }
 
 impl DataReloc {
     /// 数据里偏移 `offset` 处放符号 `symbol` 的地址加 `addend`（指针大小）。外部 crate 建 [`Init::Bytes`] 时用
     pub fn new(offset: u64, symbol: impl Into<String>, addend: i64) -> Self {
-        Self { offset, symbol: symbol.into(), addend }
+        Self { offset, symbol: symbol.into(), addend, pcrel32: false }
+    }
+
+    /// 数据里偏移 `offset` 处放 32 位的 `symbol + addend − 这一处的地址`
+    pub fn pcrel32(offset: u64, symbol: impl Into<String>, addend: i64) -> Self {
+        Self { offset, symbol: symbol.into(), addend, pcrel32: true }
     }
 }
 
