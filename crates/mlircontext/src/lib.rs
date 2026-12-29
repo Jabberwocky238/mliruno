@@ -24,7 +24,7 @@ pub use context::{Context, Interners};
 pub use hash::{IdHasher, IdMap, IdSet};
 pub use id::{BlockId, Id, OpId, RegionId, ValueId};
 pub use interner::Interner;
-pub use operation::{Ids, Op, Operation, OperationState, Part};
+pub use operation::{Ids, Op, Operation, Part};
 pub use slot::{KindSlots, Slot, SlotArity};
 pub use sym::Sym;
 pub use traits::{BitWide, TraitNameType, Traits};

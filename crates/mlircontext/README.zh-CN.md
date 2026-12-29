@@ -5,7 +5,7 @@
 mliruno 的上下文层，不依赖 mliruno 的其他 crate。
 
 - `Context`：相对单例，显式传递，避免重复构建；不是全局变量。
-- `Operation`：op 的原始、无类型状态；`OperationState` 用于构建。
+- `Operation`：op 的原始、无类型状态，建 op 也用它（`with_*`）。
 - 驻留：类型、属性、字符串在每个 `Context` 里各存一份，用 4 字节句柄（`Ty`、`Attr`、`Sym`）引用；表无锁，由它建出的 IR 共享同一张。句柄故意不可排序。
 - 基础 trait：`Op`、`TypeTrait`、`AttrTrait`；trait 名常量 `Traits`。
 - IR 原始数据：各类 id、`TypeData`、`AttrData`。嵌套的类型、属性、名字都是句柄；常量存数值，不存文本。

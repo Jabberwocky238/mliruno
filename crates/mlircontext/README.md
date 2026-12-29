@@ -5,7 +5,7 @@ English | [中文](README.zh-CN.md)
 The context layer of mliruno; depends on no other mliruno crate.
 
 - `Context`: a relative singleton passed explicitly to avoid rebuilding — never a global.
-- `Operation`: the raw, untyped state of an op; `OperationState` builds one.
+- `Operation`: the raw, untyped state of an op, also used to build one (`with_*`).
 - Interning: types, attributes and strings live once per `Context` and are referred to by 4-byte handles (`Ty`, `Attr`, `Sym`);
   the tables are lock-free and shared with every IR built from that context. Handles have no ordering on purpose.
 - Base traits: `Op`, `TypeTrait`, `AttrTrait`; trait-name constants in `Traits`.

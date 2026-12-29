@@ -1,4 +1,4 @@
-//! op：无类型的原始状态 [`Operation`]、建 op 用的 [`OperationState`]、结构化的 op [`Op`]。
+//! op：无类型的原始状态 [`Operation`]（建 op 也用它）、结构化的 op [`Op`]。
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -30,8 +30,8 @@ impl Part {
     }
 }
 
-/// op 的原始状态：没有类型可言。`SsaCfg` 中存放的就是它；
-/// 结构化的 op 结构体经 [`Op::from_op`] 从它取出。
+/// op 的原始状态：没有类型可言。`SsaCfg` 中存放的就是它，建 op 时交给 `SsaCfg` 的也是它（`with_*` 各方法）；
+/// 结构化的 op 结构体经 [`Op::from_op`] / [`Op::to_op`] 与它互转。
 ///
 /// operand / result / successor / region 各自平铺存放，分组大小另存（`sizes`）。
 /// 改动这些 id 要经 `SsaCfg`，才能维持 use-def。
@@ -160,6 +160,13 @@ impl Operation {
     /// 可丢弃属性的各项（名字、值），按写入次序
     pub fn attr_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, Attr)> + 's {
         self.attrs().iter().map(|&(n, v)| (itn.sym_str(n), v))
+    }
+
+    /// properties（按槽位次序，缺席的不给）与可丢弃属性，都带名字：custom 形式打印属性字典用。名字取自 `T` 的槽位表，
+    /// 不必已登记编号；`self` 须由 `T` 建出
+    pub fn named<'s, T: Op>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, Attr)> + 's {
+        let props = Slot::prop_names(T::SLOTS, T::SEGMENTS).zip(&self.props).filter_map(|(n, v)| Some((n, (*v)?)));
+        props.chain(self.attr_list(itn))
     }
 
     /// 可丢弃属性里名为 `name` 的
@@ -310,6 +317,12 @@ impl Operation {
         &self.results[self.group_range(Part::Results, g)]
     }
 
+    /// 第 `g` 组结果的类型（还没有结果 id 时也能取）
+    #[inline]
+    pub fn result_type_group(&self, g: usize) -> &[Ty] {
+        &self.result_types[self.group_range(Part::Results, g)]
+    }
+
     #[inline]
     pub fn successor_group(&self, g: usize) -> &[BlockId] {
         &self.successors()[self.group_range(Part::Successors, g)]
@@ -420,6 +433,13 @@ impl Operation {
         self.attrs_mut().insert(at, (name, value));
     }
 
+    /// 可丢弃属性按名字排序（稳定）
+    pub fn sort_attrs(&mut self, itn: &Interners) {
+        if let Some(e) = &mut self.extra {
+            e.attrs.sort_by_key(|a| itn.sym_str(a.0));
+        }
+    }
+
     /// 去掉名为 `name` 的可丢弃属性
     #[inline]
     pub fn remove_attr(&mut self, name: Sym) {
@@ -450,141 +470,96 @@ impl Operation {
     }
 }
 
-/// 建 op 用的数据（MLIR 的 `OperationState`）：operand、结果类型、后继（各自首尾相接，另存每组个数）、每组几个 region、
-/// properties、可丢弃属性与位置。还没有结果与 region 的 id，那是建出来以后才有的。
+/// 建 op：先 [`Operation::new`]，再逐组追加。各方法按 op 结构体的字段次序调，同一类的组依次相接。
 ///
-/// 扁平存放（同 [`Operation`]）：建 op 时直接搬进去，不为每组另分配。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct OperationState {
-    /// 全部 operand，各组首尾相接
-    pub operands: Ids<ValueId>,
-    /// 各组 operand 的个数
-    pub operand_groups: SmallVec<[u32; 4]>,
-    /// 全部结果类型，各组首尾相接
-    pub results: SmallVec<[Ty; 1]>,
-    /// 各组结果的个数
-    pub result_groups: SmallVec<[u32; 2]>,
-    /// 全部后继，各组首尾相接
-    pub successors: Ids<BlockId>,
-    /// 各组后继的个数
-    pub successor_groups: SmallVec<[u32; 2]>,
-    pub regions: Vec<u32>,
-    /// properties 的值，按槽位次序（同 [`Operation::props`]）
-    pub props: SmallVec<[Option<Attr>; 6]>,
-    /// 可丢弃属性（名字与值的句柄）
-    pub attrs: Vec<(Sym, Attr)>,
-    /// 产生它的 op 结构体的槽位表与分段属性（`#[mlir::op]` 生成的 `state` 填）：[`Self::named`] 据此给 properties 配名字
-    pub slots: Option<(&'static [Slot], [bool; 2])>,
-    pub loc: Option<Sym>,
-    /// 注册表给的稠密编号（见 [`Operation::kind`]）
-    pub kind: Option<u32>,
-}
+/// 这时还没有结果与 region 的 id：[`results`](Operation::results)、[`regions`](Operation::regions) 为空，只有结果类型与各组个数，
+/// 放进 `SsaCfg` 时才分配。
+impl Operation {
+    /// `part` 末尾添一组，有 `n` 个
+    fn push_group(&mut self, part: Part, n: usize) {
+        let end = self.span(part).end;
+        self.sizes.insert(end, u32::try_from(n).expect("一组太大"));
+        let count = &mut self.groups[part.slot()];
+        *count = count.checked_add(1).expect("分组太多");
+    }
 
-impl OperationState {
     /// 一组，恰一个 operand
     #[inline]
-    pub fn operand(mut self, v: ValueId) -> Self {
-        self.operands.push(v);
-        self.operand_groups.push(1);
-        self
+    pub fn with_operand(self, v: ValueId) -> Self {
+        self.with_operands([v])
     }
 
     /// 一组 operand（可缺或任意个）
     #[inline]
-    pub fn operands(mut self, vs: impl IntoIterator<Item = ValueId>) -> Self {
+    pub fn with_operands(mut self, vs: impl IntoIterator<Item = ValueId>) -> Self {
         let n = self.operands.len();
         self.operands.extend(vs);
-        self.operand_groups.push((self.operands.len() - n) as u32);
+        self.push_group(Part::Operands, self.operands.len() - n);
         self
     }
 
     /// 一组，恰一个结果
     #[inline]
-    pub fn result(mut self, t: Ty) -> Self {
-        self.results.push(t);
-        self.result_groups.push(1);
-        self
+    pub fn with_result(self, t: Ty) -> Self {
+        self.with_results([t])
     }
 
     /// 一组结果（可缺或任意个）
     #[inline]
-    pub fn results(mut self, ts: impl IntoIterator<Item = Ty>) -> Self {
-        let n = self.results.len();
-        self.results.extend(ts);
-        self.result_groups.push((self.results.len() - n) as u32);
+    pub fn with_results(mut self, ts: impl IntoIterator<Item = Ty>) -> Self {
+        let n = self.result_types.len();
+        self.result_types.extend(ts);
+        self.push_group(Part::Results, self.result_types.len() - n);
         self
     }
 
+    /// 一组，恰一个后继
     #[inline]
-    pub fn successor(mut self, b: BlockId) -> Self {
-        self.successors.push(b);
-        self.successor_groups.push(1);
-        self
+    pub fn with_successor(self, b: BlockId) -> Self {
+        self.with_successors([b])
     }
 
+    /// 一组后继（可缺或任意个）；为空时不分配 `extra`
     #[inline]
-    pub fn successors(mut self, bs: impl IntoIterator<Item = BlockId>) -> Self {
-        let n = self.successors.len();
-        self.successors.extend(bs);
-        self.successor_groups.push((self.successors.len() - n) as u32);
+    pub fn with_successors(mut self, bs: impl IntoIterator<Item = BlockId>) -> Self {
+        let n = self.successors().len();
+        let mut bs = bs.into_iter().peekable();
+        if bs.peek().is_some() {
+            self.successors_mut().extend(bs);
+        }
+        self.push_group(Part::Successors, self.successors().len() - n);
         self
-    }
-
-    /// 第 `i` 组 operand
-    pub fn operand_group(&self, i: usize) -> &[ValueId] {
-        let start: u32 = self.operand_groups[..i].iter().sum();
-        &self.operands[start as usize..(start + self.operand_groups[i]) as usize]
-    }
-
-    /// 第 `i` 组结果类型
-    pub fn result_group(&self, i: usize) -> &[Ty] {
-        let start: u32 = self.result_groups[..i].iter().sum();
-        &self.results[start as usize..(start + self.result_groups[i]) as usize]
     }
 
     /// 一组，恰一个空 region
     #[inline]
-    pub fn region(mut self) -> Self {
-        self.regions.push(1);
-        self
+    pub fn with_region(self) -> Self {
+        self.with_regions(1)
     }
 
     /// 一组，`n` 个空 region
     #[inline]
-    pub fn regions(mut self, n: u32) -> Self {
-        self.regions.push(n);
+    pub fn with_regions(mut self, n: usize) -> Self {
+        self.push_group(Part::Regions, n);
         self
     }
 
     /// 按槽位次序追加下一个 property 的值（`None`：缺席）
     #[inline]
-    pub fn prop(mut self, a: Option<Attr>) -> Self {
+    pub fn with_prop(mut self, a: Option<Attr>) -> Self {
         self.props.push(a);
         self
     }
 
     /// 追加可丢弃属性
     #[inline]
-    pub fn attr(mut self, name: Sym, value: Attr) -> Self {
-        self.attrs.push((name, value));
+    pub fn with_attr(mut self, name: Sym, value: Attr) -> Self {
+        self.push_attr(name, value);
         self
     }
 
-    /// properties（按槽位次序，缺席的不给）与可丢弃属性，都带名字：custom 形式打印属性字典用。
-    /// 不知道槽位表时（不是宏生成的 `state`）只有可丢弃属性
-    pub fn named<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, Attr)> + 's {
-        let names = self.slots.into_iter().flat_map(|(slots, segs)| Slot::prop_names(slots, segs));
-        let props = names.zip(&self.props).filter_map(|(n, v)| Some((n, (*v)?)));
-        props.chain(self.attrs.iter().map(|&(n, a)| (itn.sym_str(n), a)))
-    }
-
-    /// 可丢弃属性按名字排序（稳定）
-    pub fn sort_attrs(&mut self, itn: &Interners) {
-        self.attrs.sort_by_key(|a| itn.sym_str(a.0));
-    }
-
     #[inline]
-    pub fn loc(mut self, l: Sym) -> Self {
+    pub fn with_loc(mut self, l: Sym) -> Self {
         self.loc = Some(l);
         self
     }
@@ -613,8 +588,8 @@ pub trait Op: Default {
     /// 从无类型的 `op` 取出；不是本 op 或分组不合为 `None`
     fn from_op(op: &Operation, itn: &Interners) -> Option<Self>;
 
-    /// 建成 op 所需的各分组、properties 与属性，与 [`from_op`](Op::from_op) 成对
-    fn state(&self, itn: &Interners) -> OperationState;
+    /// 建成无类型的 op：名字、各分组、properties 与属性（结果与 region 还没有 id），与 [`from_op`](Op::from_op) 成对
+    fn to_op(&self, itn: &Interners) -> Operation;
 }
 
 #[cfg(test)]
@@ -652,8 +627,63 @@ mod tests {
         op.set_kind(Some(4));
         assert_eq!((op.prop(&itn, "value"), op.prop(&itn, "flags"), op.prop(&itn, "x")), (Some(Attr::UNIT), None, None));
         assert!(op.prop_list(&itn).eq([("value", Attr::UNIT)]));
-        let state = OperationState { slots: Some((SLOTS, [false, false])), ..Default::default() }.prop(Some(Attr::UNIT)).prop(None).attr(itn.sym("z"), Attr::UNIT);
-        assert!(state.named(&itn).eq([("value", Attr::UNIT), ("z", Attr::UNIT)]));
+    }
+
+    /// `t.pair`：一个 operand、任意个 operand、一个结果，`value` 可缺
+    #[derive(Debug, Default, PartialEq)]
+    struct Pair {
+        first: ValueId,
+        rest: Vec<ValueId>,
+        ty: Ty,
+        value: Option<Attr>,
+    }
+
+    impl Op for Pair {
+        const NAME: &str = "pair";
+        const DIALECT: &str = "t";
+        const SLOTS: &[Slot] = &[Slot::prop("value")];
+
+        fn from_op(op: &Operation, itn: &Interners) -> Option<Self> {
+            if itn.sym_str(op.name()) != "t.pair" || op.group_sizes(Part::Operands).len() != 2 {
+                return None;
+            }
+            let ([first], [ty]) = (op.operand_group(0), op.result_type_group(0)) else { return None };
+            Some(Self { first: *first, rest: op.operand_group(1).to_vec(), ty: *ty, value: op.prop_at(0) })
+        }
+
+        fn to_op(&self, itn: &Interners) -> Operation {
+            Operation::new(itn.sym("t.pair")).with_operand(self.first).with_operands(self.rest.iter().copied()).with_result(self.ty).with_prop(self.value)
+        }
+    }
+
+    /// 结构体与无类型的 op 互转成对；未登记编号也能带名字列出属性；别的 op、分组不合的读不出
+    #[test]
+    fn op_round_trips() {
+        let itn = Interners::default();
+        let v = |i| ValueId::at(0, i);
+        let pair = Pair { first: v(0), rest: alloc::vec![v(1), v(2)], ty: Ty::I32, value: Some(Attr::UNIT) };
+        let mut op = pair.to_op(&itn);
+        assert_eq!(Pair::from_op(&op, &itn), Some(pair));
+        assert!(op.results().is_empty(), "还没放进 IR，没有结果 id");
+        op.push_attr(itn.sym("z"), Attr::UNIT);
+        op.push_attr(itn.sym("a"), Attr::UNIT);
+        op.sort_attrs(&itn);
+        assert!(op.named::<Pair>(&itn).eq([("value", Attr::UNIT), ("a", Attr::UNIT), ("z", Attr::UNIT)]));
+        assert_eq!(Pair::from_op(&Operation::new(itn.sym("t.other")), &itn), None);
+        assert_eq!(Pair::from_op(&Operation::new(itn.sym("t.pair")).with_operand(v(0)), &itn), None);
+    }
+
+    /// 四类的组交错着追加，各类自己的分组不乱；空的后继组、region 组只记个数，不分配
+    #[test]
+    fn groups_added_in_any_order() {
+        let (v, b) = (|i| ValueId::at(0, i), |i| BlockId::at(0, i));
+        let op = Operation::default().with_regions(2).with_successor(b(0)).with_result(Ty::I1).with_operand(v(0)).with_results([Ty::I8, Ty::I16]).with_operands([]).with_successors([b(1), b(2)]);
+        assert_eq!(op.group_sizes(Part::Operands), &[1, 0]);
+        assert_eq!(op.group_sizes(Part::Results), &[1, 2]);
+        assert_eq!(op.group_sizes(Part::Successors), &[1, 2]);
+        assert_eq!(op.group_sizes(Part::Regions), &[2]);
+        assert_eq!((op.result_type_group(1), op.successor_group(1), op.operand_group(1)), (&[Ty::I8, Ty::I16][..], &[b(1), b(2)][..], &[][..]));
+        assert!(Operation::default().with_successors([]).with_region().extra.is_none());
     }
 
     /// 分组：一个可变组吃剩下的；多个可变组要分段属性，对不上总数的分不出
