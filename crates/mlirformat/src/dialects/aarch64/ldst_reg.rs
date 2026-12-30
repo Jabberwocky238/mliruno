@@ -2,14 +2,14 @@
 //!
 //! ```text
 //! 31 30 29 27 26 25 24 23 22 21 20  16 15  13 12 11 10 9   5 4   0
-//!  size  111  0  00   opc   1    Rm   option  S  1  0   Rn    Rt
+//!  size  111  V  00   opc   1    Rm   option  S  1  0   Rn    Rt
 //! ```
 //!
-//! - 地址 = Rn + extend(Rm) << (S ? size : 0)。option：010 uxtw、011 lsl（Rm 为 X）、110 sxtw、111 sxtx；其余保留。
+//! - 地址 = Rn + extend(Rm) << (S ? scale : 0)，scale 为访问字节数的 log2（Q 为 4）。option：010 uxtw、011 lsl（Rm 为 X）、110 sxtw、111 sxtx；其余保留。
 //!   Rm 在 option 为 x11 时按 X 读，否则按 W 读；编号 31 是零寄存器。Rn 编号 31 是 SP，Rt 编号 31 是零寄存器。
 //! - 数据类型与变体同 `ldst_imm.rs`（`ldr` 的 W / X 等）。
-//! - 汇编：option 011 且 S = 0 时省略整段；011 且 S = 1 写 `lsl #size`（字节访问写 `lsl #0`）；
-//!   其余写扩展名，S = 1 时带 `#size`（字节访问为 `#0`）。
+//! - 汇编：option 011 且 S = 0 时省略整段；011 且 S = 1 写 `lsl #scale`（字节访问写 `lsl #0`）；
+//!   其余写扩展名，S = 1 时带 `#scale`（字节访问为 `#0`）。
 //! - IR 文字：取数 ` %n, %m [option = 3] shift : !aarch64.x<1>, !aarch64.x<2> -> !aarch64.x<0>`；
 //!   存数 ` %t, %n, %m [option = 3] wide : .. ->`
 
@@ -19,9 +19,9 @@ use alloc::vec::Vec;
 
 use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
-use super::common::{asm_gpr, gpr_read, name, phys};
-use super::ldst_imm::Variant;
-use super::reg::{Gpr, R31};
+use super::common::{asm_data, asm_gpr, data_read, dname, dphys, gpr_read, name, phys};
+use super::ldst_imm::Access;
+use super::reg::{DataKind, DataReg, Gpr, R31};
 use crate::{AsmCursor, McCursor, ParseError, PrintError, Reg};
 
 /// 一族中的一个成员
@@ -30,15 +30,15 @@ pub(super) struct Form {
     pub(super) op: &'static str,
     pub(super) mnemonic: &'static str,
     pub(super) store: bool,
-    pub(super) variants: &'static [Variant],
+    pub(super) variants: &'static [Access],
 }
 
-/// 各成员共有的字段：`data`、`wide` 只有存数用，`rt` 只有取数用
+/// 各成员共有的字段：`data`、`kind` 只有存数用，`rt` 只有取数用
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Fields {
     pub(super) data: ValueId,
-    pub(super) rt: Gpr,
-    pub(super) wide: bool,
+    pub(super) rt: DataReg,
+    pub(super) kind: DataKind,
     pub(super) rn: ValueId,
     pub(super) rm: ValueId,
     pub(super) option: u8,
@@ -56,8 +56,8 @@ const fn rm_wide(option: u8) -> bool {
 }
 
 impl Form {
-    const fn bits(v: Variant) -> u32 {
-        v.size << 30 | 0x3820_0800 | v.opc << 22
+    const fn bits(v: Access) -> u32 {
+        v.head() | 0x3820_0800
     }
 
     /// 第 `i` 个变体的判定表项
@@ -70,16 +70,16 @@ impl Form {
         alloc::vec![if self.store { crate::Access::write(f.rn, crate::AccessSize::Whole) } else { crate::Access::read(f.rn, crate::AccessSize::Whole) }]
     }
 
-    fn variant(&self, wide: bool) -> Option<Variant> {
-        self.variants.iter().copied().find(|v| v.wide == wide)
+    fn variant(&self, kind: DataKind) -> Option<Access> {
+        self.variants.iter().copied().find(|v| v.kind == kind)
     }
 
-    const fn width(&self, f: &Fields) -> bool {
-        if self.store { f.wide } else { f.rt.wide }
+    const fn kind(&self, f: &Fields) -> DataKind {
+        if self.store { f.kind } else { f.rt.kind() }
     }
 
-    fn check(&self, f: &Fields) -> Result<Variant, &'static str> {
-        let v = self.variant(self.width(f)).ok_or("该数据类型没有这种位宽")?;
+    fn check(&self, f: &Fields) -> Result<Access, &'static str> {
+        let v = self.variant(self.kind(f)).ok_or("该数据类型没有这种寄存器")?;
         if EXTENDS.get(usize::from(f.option)).copied().flatten().is_none() {
             return Err("option 只能是 uxtw / lsl / sxtw / sxtx");
         }
@@ -92,10 +92,10 @@ impl Form {
     }
 
     /// 读入后登记寄存器：读数据（存数）、Rn、Rm，写 Rt（取数）
-    fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rt: Gpr, rn: Gpr, rm: Gpr, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> (Fields, Option<u32>) {
+    fn regs(&self, ssa: &mut StaticSingleAssignment<'_>, rt: DataReg, rn: Gpr, rm: Gpr, mut read: impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> (Fields, Option<u32>) {
         let data = if self.store {
             let ty = rt.ty(ssa.ctx());
-            read(ssa, rt.unit(R31::Zr), ty)
+            read(ssa, rt.unit(), ty)
         } else {
             ValueId::default()
         };
@@ -103,11 +103,11 @@ impl Form {
         let n = read(ssa, rn.unit(R31::Sp), ty);
         let ty = rm.ty(ssa.ctx());
         let m = read(ssa, rm.unit(R31::Zr), ty);
-        let def = if self.store { None } else { rt.def_unit(R31::Zr) };
+        let def = if self.store { None } else { rt.def_unit() };
         let f = Fields {
             data,
-            rt: if self.store { Gpr::default() } else { rt },
-            wide: self.store && rt.wide,
+            rt: if self.store { DataReg::default() } else { rt },
+            kind: if self.store { rt.kind() } else { DataKind::default() },
             rn: n,
             rm: m,
             option: 0,
@@ -120,8 +120,8 @@ impl Form {
         if p.word()? != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
         }
-        let rt = asm_gpr(p, R31::Zr)?;
-        let Some(v) = self.variant(rt.wide) else { return p.err("该数据类型没有这种位宽") };
+        let rt = asm_data(p)?;
+        let Some(v) = self.variant(rt.kind()) else { return p.err("该数据类型没有这种寄存器") };
         p.expect(",")?;
         p.expect("[")?;
         let rn = asm_gpr(p, R31::Sp)?;
@@ -147,10 +147,10 @@ impl Form {
             };
             let shift = match amount {
                 None => false,
-                Some(a) if a == i64::from(v.size) => true,
+                Some(a) if a == i64::from(v.scale()) => true,
                 // 非字节访问写 `#0` 等于不移位；字节访问的 `#0` 是 S = 1
-                Some(0) => v.size == 0,
-                Some(_) => return p.err(format!("移位量只能是 0 或 {}", v.size)),
+                Some(0) => v.scale() == 0,
+                Some(_) => return p.err(format!("移位量只能是 0 或 {}", v.scale())),
             };
             (option as u8, shift)
         } else {
@@ -170,15 +170,15 @@ impl Form {
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<String, PrintError> {
         let v = self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
-        let rt = if self.store { gpr_read(ssa, f.data, v.wide, self.op)? } else { f.rt };
-        let t = name(rt, R31::Zr, self.op)?;
+        let rt = if self.store { data_read(ssa, f.data, v.kind, self.op)? } else { f.rt };
+        let t = dname(rt, self.op)?;
         let n = name(gpr_read(ssa, f.rn, true, self.op)?, R31::Sp, self.op)?;
         let mm = name(gpr_read(ssa, f.rm, rm_wide(f.option), self.op)?, R31::Zr, self.op)?;
         let ext = EXTENDS[usize::from(f.option)].unwrap_or_default();
         let tail = match (f.option, f.shift) {
             (3, false) => String::new(),
             (_, false) => format!(", {ext}"),
-            (_, true) => format!(", {ext} #{}", v.size),
+            (_, true) => format!(", {ext} #{}", v.scale()),
         };
         Ok(format!("{} {t}, [{n}, {mm}{tail}]", self.mnemonic))
     }
@@ -193,10 +193,7 @@ impl Form {
             return p.err("保留的 option");
         }
         p.advance(4);
-        let rt = Gpr {
-            wide: v.wide,
-            num: Some((word & 0x1F) as u8),
-        };
+        let rt = DataReg::with(v.kind, Some((word & 0x1F) as u8));
         let rn = Gpr {
             wide: true,
             num: Some(((word >> 5) & 0x1F) as u8),
@@ -218,10 +215,10 @@ impl Form {
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Vec<u8>, PrintError> {
         let v = self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
-        let rt = if self.store { gpr_read(ssa, f.data, v.wide, self.op)? } else { f.rt };
+        let rt = if self.store { data_read(ssa, f.data, v.kind, self.op)? } else { f.rt };
         let rn = gpr_read(ssa, f.rn, true, self.op)?;
         let rm = gpr_read(ssa, f.rm, rm_wide(f.option), self.op)?;
-        let word = Self::bits(v) | phys(rm, self.op)? << 16 | u32::from(f.option) << 13 | (f.shift as u32) << 12 | phys(rn, self.op)? << 5 | phys(rt, self.op)?;
+        let word = Self::bits(v) | phys(rm, self.op)? << 16 | u32::from(f.option) << 13 | (f.shift as u32) << 12 | phys(rn, self.op)? << 5 | dphys(rt, self.op)?;
         Ok(word.to_le_bytes().to_vec())
     }
 }

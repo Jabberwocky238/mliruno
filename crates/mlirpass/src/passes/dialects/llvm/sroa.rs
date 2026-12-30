@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use functable::Executor;
 use crate::consts::ConstQuery;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, BlockId, IdSet, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -419,8 +419,9 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     };
                     accs.push(Access::Set { op: o, off: at(len)?, len, val });
                 }
-                UseKind::Other if u.ptr == slot => {
-                    let at: Vec<usize> = llvm::CallOp::callee_operands_of(ssa, o)?.iter().enumerate().filter(|&(_, &x)| x == slot).map(|(i, _)| i).collect();
+                // 槽的地址、或槽内固定偏移的地址（HashMap 扩容时另传 &hasher）传给调用
+                UseKind::Other => {
+                    let at: Vec<usize> = llvm::CallOp::callee_operands_of(ssa, o)?.iter().enumerate().filter(|&(_, &x)| x == u.ptr).map(|(i, _)| i).collect();
                     if at.is_empty() || !at.iter().all(|&i| crate::analysis::arg_has(ctx, llvm::CallOp::arg_attrs_of(ssa, o), i, "llvm.nocapture")) {
                         return None;
                     }
@@ -586,7 +587,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         let slot = ssa.op(alloca).results()[0];
         let Some((accs, geps, marks)) = self.collect(ssa, slot, size) else { return false };
         let calls: Vec<OpId> = accs.iter().filter_map(|a| if let Access::Call { op } = a { Some(*op) } else { None }).collect();
-        if !calls.is_empty() && !worth_call_split(ssa, &accs, &calls) {
+        if calls.len() > MAX_CALL_COPIES || (!calls.is_empty() && !worth_call_split(ssa, &accs, &calls)) {
             return false;
         }
         let Some(mut parts) = self.partition(ctx, &accs, size) else { return false };
@@ -762,7 +763,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             b.ssa.op_mut(m).erase();
         }
         for &g in geps.iter().rev() {
-            b.ssa.op_mut(g).erase();
+            // 还有用处的是传给调用的地址，指着留下的原槽
+            if !b.ssa.value(b.ssa.op(g).results()[0]).has_uses() {
+                b.ssa.op_mut(g).erase();
+            }
         }
         if !calls.is_empty() {
             // 原槽留给调用
@@ -880,33 +884,27 @@ fn lane_vector<P: PtrWidth>(ctx: &Context, accs: &[Access], p: &Part, tys: &[Ty]
 /// 经调用逃逸的槽拆开时，分区数 × 调用数的上限（Vec 的 ptr / cap / len 三个分区、一两个调用）
 const MAX_CALL_COPIES: usize = 6;
 
-/// 经调用逃逸的槽值不值得拆（[`Access::Call`]）：槽在某个循环里的块中被直接读写、那个块里又没有这种调用——
-/// 只经调用访问的槽（迭代器每圈传给 next）拆了每次调用前后白白多一遍写回 / 读回；拆过一次留下的原槽，读写都紧挨着调用，不会再拆
+/// 经调用逃逸的槽值不值得拆（[`Access::Call`]）：有一圈直接读写槽、又绕得开所有这种调用（往 Vec 里 push，不扩容的那条路）。
+/// 每圈都要经过调用的（迭代器每圈传给 next，别处只在扩容前读一下长度）拆了每圈白白多一遍写回 / 读回；拆过一次留下的原槽，
+/// 读写都紧挨着调用，不会再拆
 fn worth_call_split(ssa: &StaticSingleAssignment<'_>, accs: &[Access], calls: &[OpId]) -> bool {
-    let call_blocks: Vec<_> = calls.iter().filter_map(|&c| ssa.op(c).parent_block()).collect();
-    accs.iter().any(|a| {
-        if !matches!(a, Access::Load { .. } | Access::Store { .. }) {
-            return false;
-        }
-        let Some(b) = ssa.op(a.op()).parent_block() else { return false };
-        !call_blocks.contains(&b) && in_cycle(ssa, b)
-    })
+    let call_blocks: IdSet<BlockId> = calls.iter().filter_map(|&c| ssa.op(c).parent_block()).collect();
+    let direct = accs.iter().filter(|a| matches!(a, Access::Load { .. } | Access::Store { .. }));
+    let blocks: IdSet<BlockId> = direct.filter_map(|a| ssa.op(a.op()).parent_block()).filter(|b| !call_blocks.contains(b)).collect();
+    blocks.into_iter().any(|b| in_cycle(ssa, b, &call_blocks))
 }
 
-/// 块 `b` 在某个环上（从它的后继走得回它，至多看 256 块）
-fn in_cycle(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId) -> bool {
-    let mut seen = Vec::new();
-    let mut work: Vec<mlircontext::BlockId> = ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().to_vec());
+/// 块 `b` 在某个不经过 `avoid` 的环上（从它的后继走得回它，至多看 256 块）
+fn in_cycle(ssa: &StaticSingleAssignment<'_>, b: BlockId, avoid: &IdSet<BlockId>) -> bool {
+    let next = |x: BlockId| ssa.block(x).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().to_vec());
+    let mut seen: IdSet<BlockId> = IdSet::default();
+    let mut work = next(b);
     while let Some(x) = work.pop() {
         if x == b {
             return true;
         }
-        if seen.contains(&x) || seen.len() > 256 {
-            continue;
-        }
-        seen.push(x);
-        if let Some(t) = ssa.block(x).last_op() {
-            work.extend(ssa.op(t).successors().iter().copied());
+        if !avoid.contains(&x) && seen.len() <= 256 && seen.insert(x) {
+            work.extend(next(x));
         }
     }
     false
@@ -1113,6 +1111,50 @@ llvm.func @f(%x: i64) -> i64 {
 "#;
         let got = run(src);
         assert!(got.contains("-4294967296 : i128"), "保留高 96 位的掩码：{got}");
+    }
+
+    /// 经调用逃逸的槽：有一圈绕得开调用就拆（只在扩容时才调用），每圈都经过调用的不拆（迭代器传给 next，另一条路上读一下字段）
+    #[test]
+    fn call_split_needs_a_cycle_without_the_call() {
+        let shape = |hot: &str, side: &str| {
+            alloc::format!(
+                r#"llvm.func @g(!llvm.ptr) -> i1
+llvm.func @f(%a: i64, %c: i1, %d: i1) -> i64 {{
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %s = llvm.alloca %n x i8 {{alignment = 8 : i64}} : (i64) -> !llvm.ptr
+  llvm.store %a, %s {{alignment = 8 : i64}} : i64, !llvm.ptr
+  %s8 = llvm.getelementptr %s[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %a, %s8 {{alignment = 8 : i64}} : i64, !llvm.ptr
+  llvm.br ^head
+^head:
+{hot}  llvm.cond_br %c, ^side, ^latch
+^side:
+{side}  llvm.br ^latch
+^latch:
+  llvm.cond_br %d, ^head, ^exit
+^exit:
+  %w = llvm.load %s {{alignment = 8 : i64}} : !llvm.ptr -> i64
+  llvm.return %w : i64
+}}
+"#
+            )
+        };
+        let call = "  %r = llvm.call @g(%s) : (!llvm.ptr {llvm.nocapture}) -> i1\n";
+        let touch = "  %x = llvm.load %s8 {alignment = 8 : i64} : !llvm.ptr -> i64\n  %y = llvm.add %x, %a : i64\n  llvm.store %y, %s8 {alignment = 8 : i64} : i64, !llvm.ptr\n";
+        // 调用所在的块里有没有写回 / 读回
+        let spills = |src: &str| {
+            let got = run(src);
+            let block = got.split("\n^").find(|b| b.contains("llvm.call @g")).map(String::from).unwrap_or_default();
+            assert!(!block.is_empty(), "{got}");
+            block.matches("llvm.store").count() + block.matches("llvm.load").count()
+        };
+        assert_eq!(spills(&shape(touch, call)), 4, "快路径不经过调用：拆成两个字段，只在调用前后写回读回");
+        assert_eq!(spills(&shape(call, touch)), 0, "每圈都调用：不拆");
+        // 传给调用的是槽内偏移的地址：一样拆，那个地址仍指着原槽
+        let inner = "  %r = llvm.call @g(%s8) : (!llvm.ptr {llvm.nocapture}) -> i1\n";
+        assert_eq!(spills(&shape(touch, inner)), 4, "传字段的地址");
+        // 可能把地址存下来的调用：不拆
+        assert_eq!(spills(&shape(touch, "  %r = llvm.call @g(%s8) : (!llvm.ptr) -> i1\n")), 0, "地址逃逸");
     }
 
     /// 经 nocapture 调用逃逸的槽拆开时，调用后的读回按建的次序排（原地址的 gep、读原槽、写新槽），不倒过来：原来每条都插在

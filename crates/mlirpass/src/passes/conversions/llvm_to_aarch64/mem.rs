@@ -86,7 +86,7 @@ pub(super) fn dmb(e: &mut Emit<'_, '_, '_>) {
 
 /// 访问的字节数
 /// 地址是 `add xd, xn, xm{, lsl #log2(size)}`（虚拟结果、基址不是零寄存器）时的（基址，下标，是否移位）：
-/// 整数访存改用寄存器偏移的编码 `[xn, xm{, lsl #n}]`（同 LLVM 的 `ro_Xindexed`）
+/// 访存改用寄存器偏移的编码 `[xn, xm{, lsl #n}]`（同 LLVM 的 `ro_Xindexed`）
 /// 下标是 32 位扩展来的（`add x, x, w, sxtw|uxtw{ #n}`）时 option 为 6 / 2，即 `[xn, wm, sxtw{ #n}]`；否则 3（lsl）
 fn reg_offset(ctx: &Context, e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, ValueId, bool, u8)> {
     let val = e.rw.ssa().value(v);
@@ -239,7 +239,7 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
 }
 
 /// 登记本文件的规则
-/// 读写地址（[`ISel::addr`]）：寄存器偏移 `[rn, rm{, ext #s}]`（只给整数）或基址 + 立即数
+/// 读写地址（[`ISel::addr`]）：寄存器偏移 `[rn, rm{, ext #s}]` 或基址 + 立即数
 #[derive(Clone)]
 pub(crate) enum MemAddr {
     Reg(ValueId, ValueId, bool, u8),
@@ -253,12 +253,10 @@ pub(super) fn mem_kind(ctx: &Context, t: Ty) -> Option<Class> {
     (!is_mask(ctx, t)).then_some(c)
 }
 
-/// 地址：整数能用寄存器偏移时用，否则基址 + 立即数（[`address`]）
+/// 地址：能用寄存器偏移时用，否则基址 + 立即数（[`address`]）
 pub(super) fn mem_addr(ctx: &Context, e: &Emit<'_, '_, '_>, p: ValueId, c: Class) -> MemAddr {
     let size = bytes(c).unwrap_or(1);
-    if let Some((rn, rm, shift, option)) = reg_offset(ctx, e, p, size)
-        && let Class::X(_) = c
-    {
+    if let Some((rn, rm, shift, option)) = reg_offset(ctx, e, p, size) {
         return MemAddr::Reg(rn, rm, shift, option);
     }
     let (rn, offset) = address(ctx, e, p, size);
@@ -271,7 +269,7 @@ pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, sext: boo
     let zero = narrow && !sext;
     match a {
         MemAddr::Reg(rn, rm, shift, option) => {
-            let (x, w) = (XV, aarch64::Gpr { wide: false, num: None });
+            let (x, w) = (DataReg::Gpr(XV), DataReg::Gpr(aarch64::Gpr { wide: false, num: None }));
             match c {
                 Class::X(1 | 8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift, ..Default::default() }),
                 Class::X(16) if zero => e.v(&aarch64::LdrhReg { rn, rm, rt: w, option, shift, ..Default::default() }),
@@ -279,7 +277,10 @@ pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, sext: boo
                 Class::X(1 | 8) => e.v(&aarch64::LdrsbReg { rn, rm, rt: x, option, shift, ..Default::default() }),
                 Class::X(16) => e.v(&aarch64::LdrshReg { rn, rm, rt: x, option, shift, ..Default::default() }),
                 Class::X(32) => e.v(&aarch64::LdrswReg { rn, rm, rt: x, option, shift, ..Default::default() }),
-                _ => e.v(&aarch64::LdrReg { rn, rm, rt: x, option, shift, ..Default::default() }),
+                _ => {
+                    let rt = c.fp_reg().map_or(x, |size| DataReg::Fpr(Fpr { size, num: None }));
+                    e.v(&aarch64::LdrReg { rn, rm, rt, option, shift, ..Default::default() })
+                }
             }
         }
         MemAddr::Imm(rn, offset) => {
@@ -309,8 +310,8 @@ pub(super) fn mem_store(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, data: Va
             match c {
                 Class::X(1 | 8) => e.op(&aarch64::StrbReg { rt: data, rn, rm, option, shift, ..Default::default() }),
                 Class::X(16) => e.op(&aarch64::StrhReg { rt: data, rn, rm, option, shift, ..Default::default() }),
-                Class::X(32) => e.op(&aarch64::StrReg { rt: data, wide: false, rn, rm, option, shift, ..Default::default() }),
-                _ => e.op(&aarch64::StrReg { rt: data, wide: true, rn, rm, option, shift, ..Default::default() }),
+                Class::X(32) => e.op(&aarch64::StrReg { rt: data, kind: DataKind::W, rn, rm, option, shift, ..Default::default() }),
+                _ => e.op(&aarch64::StrReg { rt: data, kind: c.fp_reg().map_or(DataKind::X, DataKind::Fp), rn, rm, option, shift, ..Default::default() }),
             };
         }
         MemAddr::Imm(rn, offset) => {

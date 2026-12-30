@@ -6,8 +6,9 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::ldst_imm::Variant;
+use super::ldst_imm::Access;
 use super::ldst_reg::{Fields, Form};
+use super::reg::DataKind;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 use crate::traits::{Checked, Encodable};
 
@@ -38,7 +39,7 @@ const FORM: Form = Form {
     op: "aarch64.strb_reg",
     mnemonic: "strb",
     store: true,
-    variants: &[Variant { size: 0, opc: 0, wide: false }],
+    variants: &[Access { size: 0, opc: 0, kind: DataKind::W }],
 };
 
 impl From<Fields> for StrbReg {
@@ -58,6 +59,7 @@ impl StrbReg {
     fn fields(&self) -> Fields {
         Fields {
             data: self.rt,
+            kind: DataKind::W,
             rn: self.rn,
             rm: self.rm,
             option: self.option,

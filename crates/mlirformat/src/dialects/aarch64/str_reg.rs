@@ -6,24 +6,25 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::ldst_imm::Variant;
+use super::ldst_imm::Access;
 use super::ldst_reg::{Fields, Form};
+use super::reg::{DataKind, FpSize};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 use crate::traits::{Checked, Encodable};
 
 /// STR（寄存器偏移）
 #[mlir::op(
     "aarch64.str_reg",
-    format = "$rt `,` $rn `,` $rm ` ` `[` `option` `=` $option `]` (`shift` $shift^)? (`wide` $wide^)? attr-dict `:` type($rt) `,` type($rn) `,` type($rm) `->` `(` `)`",
+    format = "$rt `,` $rn `,` $rm ` ` `[` `kind` `=` $kind `,` `option` `=` $option `]` (`shift` $shift^)? attr-dict `:` type($rt) `,` type($rn) `,` type($rm) `->` `(` `)`",
     traits(CustomMemAccess, Fits())
 )]
 #[derive(PartialEq)]
 pub struct StrReg {
-    /// 存入的数据 Rt（编号 31 为零寄存器），按 W/X 读
-    #[dtype(reg = Gpr)]
+    /// 存入的数据 Rt（通用寄存器编号 31 为零寄存器），按 `kind` 读
+    #[dtype(reg = DataReg)]
     pub rt: ValueId,
-    /// 数据为 X（否则 W）
-    pub wide: bool,
+    /// 数据寄存器的种类与宽度
+    pub kind: DataKind,
     /// 基址 Rn（编号 31 为 SP）
     #[dtype(reg = Gpr)]
     pub rn: ValueId,
@@ -40,14 +41,14 @@ const FORM: Form = Form {
     op: "aarch64.str_reg",
     mnemonic: "str",
     store: true,
-    variants: &[Variant { size: 2, opc: 0, wide: false }, Variant { size: 3, opc: 0, wide: true }],
+    variants: &[Access { size: 2, opc: 0, kind: DataKind::W }, Access { size: 3, opc: 0, kind: DataKind::X }, Access { size: 2, opc: 0, kind: DataKind::Fp(FpSize::S) }, Access { size: 3, opc: 0, kind: DataKind::Fp(FpSize::D) }, Access { size: 0, opc: 2, kind: DataKind::Fp(FpSize::Q) }, Access { size: 1, opc: 0, kind: DataKind::Fp(FpSize::H) }],
 };
 
 impl From<Fields> for StrReg {
     fn from(f: Fields) -> Self {
         Self {
             rt: f.data,
-            wide: f.wide,
+            kind: f.kind,
             rn: f.rn,
             rm: f.rm,
             option: f.option,
@@ -61,7 +62,7 @@ impl StrReg {
     fn fields(&self) -> Fields {
         Fields {
             data: self.rt,
-            wide: self.wide,
+            kind: self.kind,
             rn: self.rn,
             rm: self.rm,
             option: self.option,
@@ -95,7 +96,7 @@ impl AsmPrint for StrReg {
 }
 
 impl<'a> MCParse<'a> for StrReg {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0), FORM.pattern(1)];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0), FORM.pattern(1), FORM.pattern(2), FORM.pattern(3), FORM.pattern(4), FORM.pattern(5)];
 
     fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -117,7 +118,7 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<StrReg>(&[("str x0, [x1, x2, lsl #3]", 0xF822_7820), ("str w0, [x1, w2, uxtw #2]", 0xB822_5820)]);
+        check_asm_mc::<StrReg>(&[("str x0, [x1, x2, lsl #3]", 0xF822_7820), ("str w0, [x1, w2, uxtw #2]", 0xB822_5820), ("str s0, [x1, x2, lsl #2]", 0xBC22_7820), ("str d0, [x1, x2]", 0xFC22_6820), ("str h0, [x1, x2, lsl #1]", 0x7C22_7820), ("str q0, [x1, x2, lsl #4]", 0x3CA2_7820)]);
     }
 
     #[test]

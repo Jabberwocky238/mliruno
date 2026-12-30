@@ -6,9 +6,9 @@ use alloc::string::String;
 
 use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::ldst_imm::Variant;
+use super::ldst_imm::Access;
 use super::ldst_reg::{Fields, Form};
-use super::reg::Gpr;
+use super::reg::{DataKind, DataReg};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 use crate::traits::{Checked, Encodable};
 
@@ -28,7 +28,7 @@ pub struct LdrshReg {
     pub rm: ValueId,
     /// 取到的 Rt 的寄存器（X/W；编号 31 为零寄存器）
     #[dtype]
-    pub rt: Gpr,
+    pub rt: DataReg,
     /// 扩展方式：2 uxtw、3 lsl、6 sxtw、7 sxtx
     pub option: u8,
     /// 偏移再左移访问大小的 log2 位（S）
@@ -39,7 +39,7 @@ const FORM: Form = Form {
     op: "aarch64.ldrsh_reg",
     mnemonic: "ldrsh",
     store: false,
-    variants: &[Variant { size: 1, opc: 2, wide: true }, Variant { size: 1, opc: 3, wide: false }],
+    variants: &[Access { size: 1, opc: 2, kind: DataKind::X }, Access { size: 1, opc: 3, kind: DataKind::W }],
 };
 
 impl From<Fields> for LdrshReg {

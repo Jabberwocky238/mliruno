@@ -176,7 +176,7 @@ impl<'a> Bits<'a> for aarch64::Ldrsb {
 
 impl<'a> Bits<'a> for aarch64::LdrsbReg {
     fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        if self.rt.wide { Known::sext(8) } else { Known::UNKNOWN }
+        if wide_gpr(&self.rt) == Some(true) { Known::sext(8) } else { Known::UNKNOWN }
     }
 }
 
@@ -188,7 +188,7 @@ impl<'a> Bits<'a> for aarch64::Ldrsh {
 
 impl<'a> Bits<'a> for aarch64::LdrshReg {
     fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        if self.rt.wide { Known::sext(16) } else { Known::UNKNOWN }
+        if wide_gpr(&self.rt) == Some(true) { Known::sext(16) } else { Known::UNKNOWN }
     }
 }
 
@@ -393,6 +393,6 @@ impl<'a> Bits<'a> for aarch64::StrhReg {
 
 impl<'a> Bits<'a> for aarch64::StrReg {
     fn demand(&self, v: ValueId, _r: u8) -> u8 {
-        if self.rn == v || self.rm == v || self.wide { 64 } else { 32 }
+        if self.rn == v || self.rm == v || self.kind != aarch64::DataKind::W { 64 } else { 32 }
     }
 }

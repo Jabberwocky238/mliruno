@@ -1338,13 +1338,13 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if v.defining::<aarch64::Ldrh>().is_some() || v.defining::<aarch64::LdrhReg>().is_some() {
             return KnownBits::zext_from(16);
         }
-        if v.defining::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide)) || v.defining::<aarch64::LdrReg>().is_some_and(|l| !l.rt.wide) {
+        if v.defining::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide)) || v.defining::<aarch64::LdrReg>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide)) {
             return KnownBits::zext_from(32);
         }
-        if v.defining::<aarch64::Ldrsb>().is_some_and(|l| x_reg(l.rt)) || v.defining::<aarch64::LdrsbReg>().is_some_and(|l| l.rt.wide) {
+        if v.defining::<aarch64::Ldrsb>().is_some_and(|l| x_reg(l.rt)) || v.defining::<aarch64::LdrsbReg>().is_some_and(|l| x_reg(l.rt)) {
             return KnownBits::sext_from(8);
         }
-        if v.defining::<aarch64::Ldrsh>().is_some_and(|l| x_reg(l.rt)) || v.defining::<aarch64::LdrshReg>().is_some_and(|l| l.rt.wide) {
+        if v.defining::<aarch64::Ldrsh>().is_some_and(|l| x_reg(l.rt)) || v.defining::<aarch64::LdrshReg>().is_some_and(|l| x_reg(l.rt)) {
             return KnownBits::sext_from(16);
         }
         if v.defining::<aarch64::Ldrsw>().is_some() || v.defining::<aarch64::LdrswReg>().is_some() {

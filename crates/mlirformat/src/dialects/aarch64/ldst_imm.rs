@@ -55,22 +55,14 @@ pub(super) struct Access {
 
 impl Access {
     /// 访问字节数的 log2
-    const fn scale(self) -> u32 {
+    pub(super) const fn scale(self) -> u32 {
         if self.kind.is_fp() && self.opc & 2 != 0 { 4 } else { self.size }
     }
 
     /// size、V、opc 三个字段
-    const fn head(self) -> u32 {
+    pub(super) const fn head(self) -> u32 {
         self.size << 30 | (self.kind.is_fp() as u32) << 26 | self.opc << 22
     }
-}
-
-/// 成对访存与寄存器偏移族用的旧变体（只有通用寄存器）：`size`、`opc` 与数据位宽
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Variant {
-    pub(super) size: u32,
-    pub(super) opc: u32,
-    pub(super) wide: bool,
 }
 
 /// 一族中的一个成员

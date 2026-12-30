@@ -692,7 +692,7 @@ fn ldst_ir_text() {
         "aarch64.stnp_x , ,  [offset = 32] : ",
         "aarch64.ldr_reg ,  [option = 3] shift : ",
         "aarch64.ldrb_reg ,  [option = 2] : ",
-        "aarch64.str_reg , ,  [option = 3] wide : ",
+        "aarch64.str_reg , ,  [kind = x, option = 3] : ",
         "aarch64.strh_reg , ,  [option = 6] shift : ",
         "aarch64.prfm  [prfop = 0, offset = 8] : !aarch64.x<1> -> ()\n",
         "aarch64.prfm  [prfop = 0, offset = 8] unscaled : ",

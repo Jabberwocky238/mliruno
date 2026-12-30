@@ -14,14 +14,20 @@
 //! `match name { "eax" => .., "ecx" => .. }` 每个候选前都判一次长度：上一个候选长度不符、或长度相符而内容不符，两条路
 //! 汇到下一个候选的长度判断，可是各自都已经知道结果。
 //!
+//! 第三种形状也不复制（[`JumpThreading::forward_folded`]）：块 B 只有结果不出块的纯运算、末尾是无条件 `llvm.br`，某条入边传进来的
+//! 常量把它要往下传的值全定了（同 LLVM InstCombine 的 `foldOpIntoPhi` 之后并掉空块）。这条入边带着算好的值直接去 B 的后继，
+//! 后继也这样就接着走。走到以 `llvm.return` 结尾的块、常量又定得下里面某个 `select` 时，给这条入边复制一份返回（同 LLVM 的尾部
+//! 复制），传的值相同的入边共用一份。没内联的 `Iterator::next` 末尾，判别值从一层 `Option` 换到另一层，每层都是这样一个块。
+//!
 //! 典型是 `Option` / `Result` 的 `?` 链：几个分支各算出（判别值，载荷）合流，合流后再按判别值判一次，可是大多数分支
 //! 传进来的判别值是常量（hex::decode 每个字符的 `val()`）。
 
 use crate::consts::CtxBuild;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, ValueId};
+use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -47,6 +53,13 @@ const FACT_DEPTH: usize = 8;
 
 /// 一条入边顺着已定的条件最多跳过几个块
 const MAX_HOPS: usize = 256;
+
+/// 某条入边上算出来的值：常量，或块外已有的值
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Folded {
+    Int(u64),
+    Value(ValueId),
+}
 
 /// llvm-jump-threading
 pub struct JumpThreading {
@@ -231,6 +244,81 @@ fn eval_in(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)],
     Some(ApInt::low_bits(r, w))
 }
 
+/// 块 `b`（末尾是 `llvm.br`）的块参数是 `values` 时：它的后继、传给后继的值、其中有没有折掉的运算。有一个定不下就 `None`
+fn forwarded(ssa: &StaticSingleAssignment<'_>, b: BlockId, values: &[Folded]) -> Option<(BlockId, Vec<Folded>, bool)> {
+    let br = ssa.op(ssa.block(b).last_op()?).get::<llvm::BrOp>()?;
+    let args = ssa.block(b).args();
+    let env: Vec<(ValueId, u64)> = args.iter().zip(values).filter_map(|(&a, v)| if let Folded::Int(k) = v { Some((a, *k)) } else { None }).collect();
+    let mut folded = false;
+    let mut out = Vec::with_capacity(br.dest_operands.len());
+    for &operand in &br.dest_operands {
+        let mut v = operand;
+        // 条件已定的 select 换成选中的那个
+        while let Some(x) = ssa.value(v).defining::<llvm::SelectOp>().filter(|_| ssa.value(v).block() == Some(b)) {
+            let Some(c) = eval(ssa, x.condition, &env, b, 8) else { break };
+            v = if c & 1 == 1 { x.true_value } else { x.false_value };
+            folded = true;
+        }
+        out.push(if let Some(i) = args.iter().position(|&a| a == v) {
+            values[i]
+        } else if let Some(k) = ssa.const_u64(v) {
+            Folded::Int(k)
+        } else if ssa.value(v).block() != Some(b) {
+            Folded::Value(v)
+        } else {
+            folded = true;
+            Folded::Int(eval(ssa, v, &env, b, 8)?)
+        });
+    }
+    Some((br.dest, out, folded))
+}
+
+/// 传给块 `b` 的值做成 SSA 值，常量建在 `at`
+fn materialize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, b: BlockId, values: &[Folded], at: At) -> Vec<ValueId> {
+    let ctx = cx.ctx();
+    let args = ssa.block(b).args().to_vec();
+    let mut b = Build::new(ssa, cx.dialects());
+    let make = |(a, v): (ValueId, &Folded)| match *v {
+        Folded::Value(v) => v,
+        Folded::Int(k) => {
+            let res = b.ssa.value(a).ty();
+            let k = ctx.scalar_int_width(res).map_or(k as i64, |w| sext(k, w));
+            b.value(&llvm::ConstantOp { value: ctx.integer(i128::from(k), res), res, ..Default::default() }, at)
+        }
+    };
+    args.into_iter().zip(values).map(make).collect()
+}
+
+/// 返回块 `b` 的块参数是 `values` 时：有 `select` 的条件定了，剩下折不掉的运算不超过 [`MAX_DUP`] 条
+fn settles_select(ssa: &StaticSingleAssignment<'_>, b: BlockId, values: &[Folded]) -> bool {
+    let block = ssa.block(b);
+    let env: Vec<(ValueId, u64)> = block.args().iter().zip(values).filter_map(|(&a, v)| if let Folded::Int(k) = v { Some((a, *k)) } else { None }).collect();
+    let (mut settled, mut left) = (false, 0);
+    for o in block.ops().filter(|&o| !ssa.op(o).is::<llvm::ReturnOp>()) {
+        if ssa.op(o).get::<llvm::SelectOp>().is_some_and(|x| eval(ssa, x.condition, &env, b, 8).is_some()) {
+            settled = true;
+        } else if ssa.op(o).results().iter().any(|&v| eval(ssa, v, &env, b, 8).is_none()) {
+            left += 1;
+        }
+    }
+    settled && left <= MAX_DUP
+}
+
+/// 复制返回块 `b`，块参数换成 `values`（折得掉的运算留给之后的 instcombine）
+fn copy_return(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, b: BlockId, values: &[Folded]) -> BlockId {
+    let copy = ssa.region_mut(r).add_block();
+    let incoming = materialize(cx, ssa, b, values, At::End(copy));
+    let mut map = Mapping::new();
+    for (a, v) in ssa.block(b).args().to_vec().into_iter().zip(incoming) {
+        map.map_value(a, v);
+    }
+    for o in ssa.block(b).ops().collect::<Vec<_>>() {
+        let c = ssa.op_mut(o).clone_op(&mut map);
+        ssa.op_mut(c).insert(At::End(copy));
+    }
+    copy
+}
+
 impl<E: Executor + Sync> Pass<E> for JumpThreading {
     fn name(&self) -> &str {
         "llvm-jump-threading"
@@ -253,6 +341,7 @@ impl<E: Executor + Sync> Pass<E> for JumpThreading {
                     break;
                 }
             }
+            self.forward_folded(cx, ssa, r);
         }
         Ok(())
     }
@@ -315,6 +404,81 @@ impl JumpThreading {
                         h.set_operands(ssa, pt, slot, ops);
                         ssa.op_mut(pt).set_successor(slot, cfg.blocks[at]);
                     }
+                }
+            }
+        }
+    }
+
+    /// 入边上的常量把块里的运算全折掉时，入边直接带着结果去它的后继（见模块说明的第三种形状）。一遍做完：只改前驱的去向，
+    /// 不复制、不删块；每条入边每过一个块只看它那至多 [`MAX_DUP_TOTAL`] 条运算
+    fn forward_folded(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) {
+        let ctx = cx.ctx();
+        let Some(cfg) = Cfg::new(ssa, r) else { return };
+        let headers: IdSet<BlockId> = loops(&cfg).iter().map(|l| cfg.blocks[l.header]).collect();
+        // 能越过的块（不是入口、不是循环头，后继也不是：不改循环的入边和回边）
+        let skippable: IdSet<BlockId> = (1..cfg.blocks.len())
+            .map(|i| cfg.blocks[i])
+            .filter(|&b| {
+                let Some(term) = ssa.block(b).last_op() else { return false };
+                let inside = |o: OpId| o == term || (cheap(ssa, o) && ssa.op(o).results().iter().all(|&v| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(b))));
+                let args_inside = || ssa.block(b).args().iter().all(|&a| ssa.value(a).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(b)));
+                !headers.contains(&b)
+                    && ssa.op(term).is::<llvm::BrOp>()
+                    && !headers.contains(&ssa.op(term).successors()[0])
+                    && !ssa.block(b).args().is_empty()
+                    && ssa.block(b).len() <= MAX_DUP_TOTAL + 1
+                    && args_inside()
+                    && ssa.block(b).ops().all(inside)
+            })
+            .collect();
+        // 能按入边复制的返回块（没有后继，里面的值不会在块外用）
+        let returns: IdSet<BlockId> = (1..cfg.blocks.len())
+            .map(|i| cfg.blocks[i])
+            .filter(|&b| {
+                let block = ssa.block(b);
+                block.last_op().is_some_and(|t| ssa.op(t).is::<llvm::ReturnOp>())
+                    && !block.args().is_empty()
+                    && block.len() <= MAX_DUP_TOTAL + 1
+                    && block.ops().all(|o| cheap(ssa, o) || ssa.op(o).is::<llvm::InsertValueOp>() || ssa.op(o).is::<llvm::ReturnOp>())
+            })
+            .collect();
+        let mut copies: BTreeMap<(BlockId, Vec<Folded>), BlockId> = BTreeMap::new();
+        for (bi, &b) in cfg.blocks.iter().enumerate().filter(|(_, b)| skippable.contains(b) || returns.contains(b)) {
+            for &pi in cfg.preds[bi].iter().filter(|&&pi| cfg.reachable(pi)) {
+                let Some(pt) = ssa.block(cfg.blocks[pi]).last_op() else { continue };
+                if !ssa.op(pt).is::<llvm::BrOp>() && !ssa.op(pt).is::<llvm::CondBrOp>() {
+                    continue;
+                }
+                let Some(h) = self.branches.get(ctx.sym_str(ssa.op(pt).data().name())) else { continue };
+                for slot in 0..ssa.op(pt).successors().len() {
+                    // 前面的块可能已经把这条边改走了
+                    if ssa.op(pt).successors()[slot] != b {
+                        continue;
+                    }
+                    let Some(incoming) = h.operands(ssa, pt, slot) else { continue };
+                    let mut values: Vec<Folded> = incoming.iter().map(|&v| ssa.const_u64(v).map_or(Folded::Value(v), Folded::Int)).collect();
+                    let (mut at, mut done) = (b, None);
+                    for _ in 0..MAX_HOPS {
+                        if !skippable.contains(&at) {
+                            break;
+                        }
+                        let Some((next, out, folded)) = forwarded(ssa, at, &values) else { break };
+                        (at, values) = (next, out);
+                        // 只在真折掉了运算的地方停：单纯转手的块留给 simplify-cfg
+                        if folded {
+                            done = Some((at, values.clone()));
+                        }
+                    }
+                    let (dest, operands) = if returns.contains(&at) && settles_select(ssa, at, &values) {
+                        let copy = *copies.entry((at, values)).or_insert_with_key(|(b, values)| copy_return(cx, ssa, r, *b, values));
+                        (copy, Vec::new())
+                    } else if let Some((dest, values)) = done {
+                        (dest, materialize(cx, ssa, dest, &values, At::Before(pt)))
+                    } else {
+                        continue;
+                    };
+                    h.set_operands(ssa, pt, slot, operands);
+                    ssa.op_mut(pt).set_successor(slot, dest);
                 }
             }
         }
@@ -832,6 +996,83 @@ llvm.func @f(%len: i64, %other: i64) -> i32 {
         for line in ["%4, ^bb5(%3 : i32), ^bb1", "%5, ^bb5(%3 : i32), ^bb2", "%6, ^bb5(%3 : i32), ^bb3", "%7, ^bb5(%3 : i32), ^bb4", "%9, ^bb5(%3 : i32), ^bb5(%8 : i32)"] {
             assert!(got.contains(&alloc::format!("llvm.cond_br {line}\n")), "{line}：{got}");
         }
+    }
+
+    /// 判别值从一层换到另一层：0 / 1 和「没有」的 2 合流后再判一次才往下传。各入边的判别值都是常量，直接带着结果到最后的块
+    #[test]
+    fn forwards_folded_discriminant() {
+        let got = run(r#"llvm.func @f(%c: i1, %d: i1, %x: i32) -> i32 {
+  %u = llvm.mlir.undef : i32
+  %k0 = llvm.mlir.constant(0 : i8) : i8
+  %k1 = llvm.mlir.constant(1 : i8) : i8
+  %k2 = llvm.mlir.constant(2 : i8) : i8
+  llvm.cond_br %c, ^m(%k2, %u : i8, i32), ^bb1
+^bb1:
+  llvm.cond_br %d, ^m(%k1, %x : i8, i32), ^m(%k0, %u : i8, i32)
+^m(%t: i8, %v: i32):
+  %none = llvm.icmp "eq" %t, %k2 : i8
+  %s = llvm.select %none, %k0, %t : i1, i8
+  %w = llvm.select %none, %u, %v : i1, i32
+  llvm.br ^out(%s, %w : i8, i32)
+^out(%r: i8, %y: i32):
+  %e = llvm.zext %r : i8 to i32
+  %z = llvm.add %e, %y : i32
+  llvm.return %z : i32
+}
+"#);
+        assert!(got.lines().any(|l| l.contains("^bb2(") && l.ends_with("// no predecessors")), "合流块没有入边了：{got}");
+        assert_eq!(got.matches(", ^bb3(").count() + got.matches("llvm.br ^bb3(").count(), 4, "三条入边直接到最后的块，合流块自己还有一条：{got}");
+        // 高位为 1 的常量按有符号写
+        let wide = run("llvm.func @g(%c: i1) -> i8 {\n  %a = llvm.mlir.constant(-56 : i8) : i8\n  %b = llvm.mlir.constant(1 : i8) : i8\n  llvm.cond_br %c, ^m(%a : i8), ^m(%b : i8)\n^m(%t: i8):\n  %s = llvm.xor %t, %b : i8\n  llvm.br ^o(%s : i8)\n^o(%r: i8):\n  llvm.return %r : i8\n}\n");
+        assert!(wide.contains("constant(-55 : i8)") && wide.contains("constant(0 : i8)"), "{wide}");
+        assert!(got.contains(", %arg2 : i8, i32), ^bb3("), "载荷照传：{got}");
+    }
+
+    /// 返回块里的 `select` 由判别值定：判别值是常量的入边各得一份返回，传的值相同的共用；判别值不定的那条照旧
+    #[test]
+    fn copies_return_per_constant_edge() {
+        let got = run(r#"llvm.func @f(%c: i1, %d: i1, %e: i1, %x: i32, %t: i1) -> i32 {
+  %u = llvm.mlir.constant(7 : i32) : i32
+  %no = llvm.mlir.constant(false) : i1
+  %yes = llvm.mlir.constant(true) : i1
+  llvm.cond_br %c, ^out(%no, %u : i1, i32), ^bb1
+^bb1:
+  llvm.cond_br %d, ^out(%yes, %x : i1, i32), ^bb2
+^bb2:
+  llvm.cond_br %e, ^out(%no, %u : i1, i32), ^out(%t, %x : i1, i32)
+^out(%k: i1, %v: i32):
+  %r = llvm.select %k, %v, %u : i1, i32
+  llvm.return %r : i32
+}
+"#);
+        assert_eq!(got.matches("llvm.return").count(), 3, "常量 false 两条边共用一份、true 一份、原来的一份：{got}");
+        assert_eq!(got.matches("^bb3(").count(), 2, "只剩判别值不定的那条边进原来的返回块：{got}");
+    }
+
+    /// 不动的：入边的值不是常量；合流块的值块外还用；后继是循环头
+    #[test]
+    fn unfolded_forward_kept() {
+        let shape = |k: &str, tail: &str| {
+            alloc::format!(
+                r#"llvm.func @f(%c: i1, %x: i8) -> i8 {{
+  %k0 = llvm.mlir.constant(0 : i8) : i8
+  %k2 = llvm.mlir.constant(2 : i8) : i8
+  llvm.cond_br %c, ^m({k} : i8), ^m({k} : i8)
+^m(%t: i8):
+  %none = llvm.icmp "eq" %t, %k2 : i8
+  %s = llvm.select %none, %k0, %t : i1, i8
+  llvm.br ^out(%s : i8)
+^out(%r: i8):
+{tail}}}
+"#
+            )
+        };
+        let plain = "  llvm.return %r : i8\n";
+        let moved = |k: &str, tail: &str| run(&shape(k, tail)).contains("// no predecessors");
+        assert!(moved("%k2", plain));
+        assert!(!moved("%x", plain));
+        assert!(!moved("%k2", "  %a = llvm.add %r, %s : i8\n  llvm.return %a : i8\n"));
+        assert!(!moved("%k2", "  llvm.cond_br %c, ^out(%r : i8), ^e\n^e:\n  llvm.return %r : i8\n"));
     }
 
     /// Result 式的合流：一支传常量判别值 0（Ok），合流后按判别值判；那一支直接走到 Ok 的后继，载荷由后继的新块参数接

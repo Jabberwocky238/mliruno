@@ -1284,15 +1284,22 @@ impl<'a> Rule<'a> for VInsert {
             // （中间可能有写内存的 op）
             if lane == 64
                 && let Some(d) = e.rw.ssa().value(s).defining_op()
-                && let Some(l) = e.rw.ssa().op(d).get::<aarch64::Ldr>()
-                && matches!(l.rt, aarch64::DataReg::Gpr(g) if g.wide && g.num.is_none())
+                && let Some(n) = {
+                    let rt = aarch64::DataReg::Fpr(Fpr { size: FpSize::D, num: None });
+                    let x = |t: aarch64::DataReg| matches!(t, aarch64::DataReg::Gpr(g) if g.wide && g.num.is_none());
+                    let o = e.rw.ssa().op(d);
+                    let imm = o.get::<aarch64::Ldr>().filter(|l| x(l.rt)).map(|l| Load::Imm(aarch64::Ldr { rt, ..l }));
+                    imm.or_else(|| o.get::<aarch64::LdrReg>().filter(|l| x(l.rt)).map(|l| Load::Reg(aarch64::LdrReg { rt, ..l })))
+                }
                 && let [su] = e.rw.ssa().value(s).uses()
                 && let cast = su.op
                 && e.rw.ssa().op(cast).is::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
                 && e.rw.ssa().op(cast).results().iter().all(|&c| e.rw.ssa().value(c).uses().iter().all(|u| u.op == op))
             {
-                let ld = aarch64::Ldr { rt: aarch64::DataReg::Fpr(Fpr { size: FpSize::D, num: None }), ..l };
-                let n = e.rw.create(&ld, d);
+                let n = match n {
+                    Load::Imm(l) => e.rw.create(&l, d),
+                    Load::Reg(l) => e.rw.create(&l, d),
+                };
                 let x = e.rw.ssa().op(n).results()[0];
                 Cast::replace(e.rw, op, &[x]);
                 e.rw.erase(cast);
@@ -1308,6 +1315,12 @@ impl<'a> Rule<'a> for VInsert {
         Cast::replace(e.rw, op, &[x]);
         true
     }
+}
+
+/// 改成直接读进浮点寄存器的那条读：基址加立即数，或基址加寄存器
+enum Load {
+    Imm(aarch64::Ldr),
+    Reg(aarch64::LdrReg),
 }
 
 /// llvm 值 `v` 是全 0 向量：还没转换的 `llvm.mlir.zero`，或已经转换成 `fmov d, <0>` 的（[`vzero`]；转换会立即改接使用者，
