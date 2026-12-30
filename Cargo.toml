@@ -11,7 +11,7 @@ members = [
 
 [package]
 name = "mliruno"
-version = "0.3.26"
+version = "0.4.0-stage.1"
 edition = "2024"
 description = "mliruno 聚合导出包"
 license = "Apache-2.0"
@@ -35,10 +35,10 @@ path = "src/main/uno-ld.rs"
 
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]
-mlircontext = "=0.6.0-stage.4"
-mlirformat = "=0.17.0-stage.2"
-mlirpass = "=0.20.26"
-mlirtarget = "=0.5.0-stage.1"
+mlircontext = "=0.6.0-stage.5"
+mlirformat = "=0.17.0-stage.3"
+mlirpass = "=0.21.0-stage.1"
+mlirtarget = "=0.5.0-stage.2"
 # uno-opt 的 pass 注册表（名字 → 构造函数）；命令行工具的执行器
 functable = { version = "=0.4.0", features = ["std"] }
 # 命令行工具（src/main/）的参数解析
