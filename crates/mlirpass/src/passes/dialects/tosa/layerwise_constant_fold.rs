@@ -14,7 +14,7 @@ use mlirformat::dialects::tosa;
 use mlircontext::StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct TosaLayerwiseConstantFold {
     driver: Canonicalize,
@@ -55,7 +55,7 @@ impl<E: Executor + Sync> Pass<E> for TosaLayerwiseConstantFold {
 }
 
 /// `v` 由 `tosa.const` 给出时的元素常量
-fn tosa_const<'a>(rw: &Rewriter<'_, 'a>, v: ValueId) -> Option<Const> {
+fn tosa_const<'a>(rw: &RuleRewriter<'_, 'a>, v: ValueId) -> Option<Const> {
     let ctx = rw.ctx();
     let c = rw.ssa().value(v).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstOp>())?;
     // 同上游只折 DenseElementsAttr：sparse 不折
@@ -74,12 +74,12 @@ fn dense(ty: Ty, values: Vec<Scalar>) -> Const {
 }
 
 /// 新建 `tosa.const` 替换 `op`
-fn replace_with_const(rw: &mut Rewriter<'_, '_>, op: OpId, value: Const, ty: Ty) -> bool {
+fn replace_with_const(rw: &mut RuleRewriter<'_, '_>, op: OpId, value: Const, ty: Ty) -> bool {
     let ctx = rw.ctx();
     rw.replace_with(op, &tosa::ConstOp { values: value.into_attr(ctx), output: ty, ..Default::default() })
 }
 
-fn one_use(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn one_use(rw: &RuleRewriter<'_, '_>, v: ValueId) -> bool {
     rw.ssa().value(v).uses().len() == 1
 }
 
@@ -89,7 +89,7 @@ struct FoldReciprocal;
 impl<'a> Rule<'a> for FoldReciprocal {
     type Root = tosa::ReciprocalOp;
 
-    fn rewrite(&self, r: &tosa::ReciprocalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ReciprocalOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let TypeData::Float(kind) = ctx.ty_data(ctx.elem(rw.ssa().value(r.input1).ty())) else { return false };
         let Some(input) = tosa_const(rw, r.input1) else { return false };
@@ -111,7 +111,7 @@ struct FoldTranspose;
 impl<'a> Rule<'a> for FoldTranspose {
     type Root = tosa::TransposeOp;
 
-    fn rewrite(&self, t: &tosa::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, t: &tosa::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(out_shape) = ctx.static_shape(t.output) else { return false };
         if !matches!(ctx.ty_data(ctx.elem(t.output)), TypeData::Integer { .. } | &TypeData::Index | TypeData::Float(_)) {
@@ -166,7 +166,7 @@ struct Reduce<T> {
 impl<'a, T: mlircontext::Op + 'static> Rule<'a> for Reduce<T> {
     type Root = T;
 
-    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (input, axis, output) = (self.parts)(r);
         let output = &output.clone();

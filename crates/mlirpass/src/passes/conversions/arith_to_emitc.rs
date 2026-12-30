@@ -18,8 +18,7 @@ use mlirformat::Shaped;
 use super::emitc_lower::{EmitcTypes, adapt, constant, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
 use crate::behaviors::op_rule;
 use super::{Cast, Lowering};
-use crate::consts::IrBuild;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// arith → emitc
 pub struct ArithToEmitC {
@@ -124,19 +123,19 @@ fn convert(ctx: &Context, t: Ty) -> Option<Ty> {
 }
 
 /// 操作数换成转换后的类型（上游 adaptor 的操作数）
-fn operand(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Option<ValueId> {
+fn operand(rw: &mut RuleRewriter<'_, '_>, v: ValueId, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let t = convert(ctx, rw.ssa().value(v).ty())?;
     Some(Cast::to(rw, v, t, before))
 }
 
 /// 第一个结果转换后的类型
-fn result_ty(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Ty> {
+fn result_ty(rw: &RuleRewriter<'_, '_>, op: OpId) -> Option<Ty> {
     let ctx = rw.ctx();
     convert(ctx, rw.ssa().value(rw.ssa().op(op).results()[0]).ty())
 }
 
-fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
+fn value(rw: &RuleRewriter<'_, '_>, o: OpId) -> ValueId {
     rw.ssa().op(o).results()[0]
 }
 
@@ -145,7 +144,7 @@ fn is_i1(ctx: &Context, t: Ty) -> bool {
 }
 
 /// 上游 `ArithOpConversion`：结果类型转换后建同样的 emitc 二元 op
-fn plain(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
+fn plain(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut RuleRewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
     let Some(ty) = result_ty(rw, op) else { return false };
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
     let n = make(rw, l, r, ty);
@@ -155,7 +154,7 @@ fn plain(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: 
 }
 
 /// 在 `arith_ty` 上算（操作数与结果按需 `emitc.cast`），结果转回 `ty`
-fn in_type(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, arith_ty: Ty, ty: Ty, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId) -> OpId) -> bool {
+fn in_type(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, arith_ty: Ty, ty: Ty, make: impl FnOnce(&mut RuleRewriter<'_, '_>, ValueId, ValueId) -> OpId) -> bool {
     let l = adapt(rw, lhs, arith_ty, op);
     let r = adapt(rw, rhs, arith_ty, op);
     let n = make(rw, l, r);
@@ -166,7 +165,7 @@ fn in_type(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, arit
 }
 
 /// 上游 `IntegerOpConversion`：没有 `nsw` 的有符号 / 无符号性不定的整数在无符号类型上算
-fn integer(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
+fn integer(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, make: impl FnOnce(&mut RuleRewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
     let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
     if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ctx, ty)) || is_i1(ctx, ty) {
@@ -182,7 +181,7 @@ fn integer(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flag
 }
 
 /// 上游 `BitwiseOpConversion`：i1 直接做，其余在无符号类型上做
-fn bitwise(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
+fn bitwise(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut RuleRewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
     let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
     if !matches!(ctx.ty_data(ty), TypeData::Integer { .. }) {
@@ -201,7 +200,7 @@ fn bitwise(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make
 }
 
 /// 上游 `BinaryUIOpConversion`：在无符号类型上做（无符号除、余）
-fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
+fn binary_ui(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut RuleRewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
     let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
     if !matches!(ctx.ty_data(ty), TypeData::Integer { .. }) {
@@ -215,7 +214,7 @@ fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, ma
 
 /// 上游 `ShiftOpConversion`：`(rhs < 位宽) ? lhs op rhs : 0`，包在一个 `emitc.expression` 里；位宽对 `size_t` 一类是
 /// `8 * sizeof(8)`
-fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsigned: bool, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty, At) -> OpId) -> bool {
+fn shift(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsigned: bool, make: impl FnOnce(&mut RuleRewriter<'_, '_>, ValueId, ValueId, Ty, At) -> OpId) -> bool {
     let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
     if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ctx, ty)) || is_i1(ctx, ty) {
@@ -254,7 +253,7 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
 }
 
 /// 上游 `CastConversion`：整数之间（含 `size_t` 一类）的转换；`unsigned` 为零扩展一类
-fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
+fn int_cast(rw: &mut RuleRewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let ctx = rw.ctx();
     let Some(ret) = result_ty(rw, op) else { return false };
     if !(matches!(ctx.ty_data(ret), TypeData::Integer { .. }) || is_pointer_wide(ctx, ret)) {
@@ -283,7 +282,7 @@ fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool)
 }
 
 /// 上游 `ItoFCastOpConversion`：`unsigned` 时先转成同宽的无符号整数
-fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
+fn int_to_float(rw: &mut RuleRewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let ctx = rw.ctx();
     let Some(input) = operand(rw, input, op) else { return false };
     let in_ty = rw.ty_of(input);
@@ -305,7 +304,7 @@ fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
 }
 
 /// 上游 `FtoICastOpConversion`：`unsigned` 时先转成同宽的无符号整数再转回
-fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
+fn float_to_int(rw: &mut RuleRewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let ctx = rw.ctx();
     let Some(input) = operand(rw, input, op) else { return false };
     if !is_supported_float(ctx, rw.ty_of(input)) {
@@ -327,7 +326,7 @@ fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
 }
 
 /// 上游 `FpCastOpConversion`：浮点之间；带舍入方式的不转
-fn float_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId) -> bool {
+fn float_cast(rw: &mut RuleRewriter<'_, '_>, op: OpId, input: ValueId) -> bool {
     let ctx = rw.ctx();
     let Some(input) = operand(rw, input, op) else { return false };
     if !is_supported_float(ctx, rw.ty_of(input)) {
@@ -345,7 +344,7 @@ struct ConstantRule;
 impl<'a> Rule<'a> for ConstantRule {
     type Root = arith::Constant;
 
-    fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if Shaped::of(r.result, ctx).is_some_and(|s| s.kind == mlircontext::ShapedKind::MemRef) {
             return false;
@@ -361,7 +360,7 @@ struct NegFRule;
 impl<'a> Rule<'a> for NegFRule {
     type Root = arith::NegF;
 
-    fn rewrite(&self, r: &arith::NegF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::NegF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(v) = operand(rw, r.operand, op) else { return false };
         let t = rw.ty_of(v);
@@ -378,7 +377,7 @@ struct SelectRule;
 impl<'a> Rule<'a> for SelectRule {
     type Root = arith::Select;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ty) = result_ty(rw, op) else { return false };
         let (Some(c), Some(t), Some(f)) = (operand(rw, r.condition, op), operand(rw, r.true_value, op), operand(rw, r.false_value, op)) else { return false };
@@ -395,7 +394,7 @@ struct CmpIRule;
 impl<'a> Rule<'a> for CmpIRule {
     type Root = arith::CmpI;
 
-    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use arith::CmpIPredicate as P;
         use emitc::CmpPredicate as E;
@@ -424,12 +423,12 @@ impl<'a> Rule<'a> for CmpIRule {
 struct CmpFRule;
 
 impl CmpFRule {
-    fn cmp(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: emitc::CmpPredicate, l: ValueId, r: ValueId) -> ValueId {
+    fn cmp(rw: &mut RuleRewriter<'_, '_>, op: OpId, predicate: emitc::CmpPredicate, l: ValueId, r: ValueId) -> ValueId {
         rw.create_value(&emitc::CmpOp { predicate, lhs: l, rhs: r, result: Ty::I1, ..Default::default() }, op)
     }
 
     /// 两边都不是 NaN（`ordered`）或有一边是 NaN
-    fn check(rw: &mut Rewriter<'_, '_>, op: OpId, l: ValueId, r: ValueId, ordered: bool) -> ValueId {
+    fn check(rw: &mut RuleRewriter<'_, '_>, op: OpId, l: ValueId, r: ValueId, ordered: bool) -> ValueId {
         let p = if ordered { emitc::CmpPredicate::eq } else { emitc::CmpPredicate::ne };
         let a = Self::cmp(rw, op, p, l, l);
         let b = Self::cmp(rw, op, p, r, r);
@@ -444,7 +443,7 @@ impl CmpFRule {
 impl<'a> Rule<'a> for CmpFRule {
     type Root = arith::CmpF;
 
-    fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use arith::CmpFPredicate as P;
         use emitc::CmpPredicate as E;

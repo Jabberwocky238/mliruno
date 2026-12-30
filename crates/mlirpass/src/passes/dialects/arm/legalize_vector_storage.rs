@@ -20,7 +20,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::groups_attr;
 use crate::passes::affine_apply::minor_identity;
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// arm-sve-legalize-vector-storage
 pub struct ArmSveLegalizeVectorStorage {
@@ -63,7 +63,7 @@ struct LegalizeTransferRead;
 impl<'a> Rule<'a> for LegalizeTransferRead {
     type Root = vector::TransferReadOp;
 
-    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 带掩码，或包在 `vector.mask` 里（MLIR `isMasked`）的不动
         let in_mask = rw.ssa().op(op).parent_op().is_some_and(|p| rw.ssa().op(p).is::<mlirformat::dialects::vector::MaskOp>());

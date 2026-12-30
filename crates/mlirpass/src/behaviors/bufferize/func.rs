@@ -5,7 +5,7 @@
 //! - `func.call`：被调函数分析过时按它的参数读写、返回值别名回答，否则最保守；改写时操作数类型对不上就转换或拷贝。
 //! - `func.return`：只读；随所在函数一起改写。
 
-use crate::consts::{IrBuild, Signature};
+use crate::consts::Signature;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 

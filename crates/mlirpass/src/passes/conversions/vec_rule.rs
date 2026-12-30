@@ -11,7 +11,7 @@ use mlirformat::dialects::llvm;
 use super::Cast;
 use super::reg_class::{Class, is_mask};
 use crate::behaviors::{ISel as _, ISelTarget};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 一族根 op（只差运算的种类）共用的选法，值就是种类
 pub(super) trait VecSelect: Copy + Send + Sync {
@@ -21,7 +21,7 @@ pub(super) trait VecSelect: Copy + Send + Sync {
     const BENEFIT: u16 = 1;
 
     /// 选 `op`：操作数 `args`，结果类型 `res`；做不了返回 `false`、不改 IR
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, args: Self::Args, res: Ty) -> bool;
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, args: Self::Args, res: Ty) -> bool;
 }
 
 /// 根是 llvm op `O`、按种类 `k` 选的规则
@@ -40,7 +40,7 @@ impl<'a, O: Op, K: VecSelect> Rule<'a> for VecRule<O, K> {
     type Root = O;
     const BENEFIT: u16 = K::BENEFIT;
 
-    fn rewrite(&self, _: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &O, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let o = rw.ssa().op(op);
         let (Ok(args), &[res]) = (K::Args::try_from(o.operands()), o.results()) else { return false };
         let res = rw.ty_of(res);
@@ -149,7 +149,7 @@ pub(super) struct VConstant<T>(pub(super) T);
 impl<'a, T: VecTarget> Rule<'a> for VConstant<T> {
     type Root = llvm::ConstantOp;
 
-    fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((lane, _)) = lanes(ctx, r.res) else { return false };
         let res = rw.ssa().op(op).results()[0];
@@ -171,7 +171,7 @@ pub(super) struct VZero<T>(pub(super) T);
 impl<T: VecTarget> VecSelect for VZero<T> {
     type Args = [ValueId; 0];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, _: [ValueId; 0], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, _: [ValueId; 0], res: Ty) -> bool {
         if lanes(rw.ctx(), res).is_none() {
             return false;
         }
@@ -187,7 +187,7 @@ pub(super) struct VExtract<T>(pub(super) T);
 impl<'a, T: VecTarget> Rule<'a> for VExtract<T> {
     type Root = llvm::ExtractElementOp;
 
-    fn rewrite(&self, r: &llvm::ExtractElementOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ExtractElementOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.vector);
         let Some((lane, float)) = lanes(ctx, ty) else { return false };
@@ -210,7 +210,7 @@ pub(super) struct VExtShort<T> {
 impl<T: VecTarget> VecSelect for VExtShort<T> {
     type Args = [ValueId; 1];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
         let ctx = rw.ctx();
         let from = rw.ty_of(arg);
         let (Some((l, n)), Some((r, m))) = (short_lanes(ctx, from), int_lanes(ctx, res)) else { return false };
@@ -232,7 +232,7 @@ pub(super) struct VTruncShort<T>(pub(super) T);
 impl<T: VecTarget> VecSelect for VTruncShort<T> {
     type Args = [ValueId; 1];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
         let ctx = rw.ctx();
         let from = rw.ty_of(arg);
         let (Some((l, n)), Some((t, m))) = (int_lanes(ctx, from), short_lanes(ctx, res)) else { return false };

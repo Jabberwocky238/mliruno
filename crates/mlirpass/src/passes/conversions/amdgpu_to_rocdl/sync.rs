@@ -7,7 +7,7 @@ use mlircontext::At;
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::i32_attr;
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
     t.add(MemoryCounterWait(chipset)).add(LdsBarrier(chipset)).add(SchedBarrier);
@@ -38,7 +38,7 @@ struct MemoryCounterWait(Chipset);
 impl<'a> Rule<'a> for MemoryCounterWait {
     type Root = amdgpu::MemoryCounterWaitOp;
 
-    fn rewrite(&self, r: &amdgpu::MemoryCounterWaitOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::MemoryCounterWaitOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if self.0.major >= 12 {
             if let Some(a) = &r.ds {
@@ -78,7 +78,7 @@ impl<'a> Rule<'a> for MemoryCounterWait {
 }
 
 /// 带 `llvm.mmra = #llvm.mmra_tag<"amdgpu-synchronize-as":"local">` 的 workgroup 栅栏
-fn lds_fence(rw: &mut Rewriter<'_, '_>, ordering: llvm::AtomicOrdering, before: OpId) {
+fn lds_fence(rw: &mut RuleRewriter<'_, '_>, ordering: llvm::AtomicOrdering, before: OpId) {
     let ctx = rw.ctx();
     let fence = llvm::FenceOp { ordering, syncscope: Some(ctx.str_attr("workgroup")), ..Default::default() };
     let mut st = fence.to_op(ctx);
@@ -93,7 +93,7 @@ struct LdsBarrier(Chipset);
 impl<'a> Rule<'a> for LdsBarrier {
     type Root = amdgpu::LDSBarrierOp;
 
-    fn rewrite(&self, _: &amdgpu::LDSBarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &amdgpu::LDSBarrierOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         lds_fence(rw, llvm::AtomicOrdering::Release, op);
         if self.0 < Chipset::new(9, 0, 0xa) {
@@ -123,7 +123,7 @@ struct SchedBarrier;
 impl<'a> Rule<'a> for SchedBarrier {
     type Root = amdgpu::SchedBarrierOp;
 
-    fn rewrite(&self, r: &amdgpu::SchedBarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::SchedBarrierOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.create(&rocdl::SchedBarrierOp { mask: r.opts, ..Default::default() }, op);
         rw.erase(op);
         true

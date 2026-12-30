@@ -21,7 +21,7 @@ use crate::behaviors::op_rule;
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 硬件的浮点（`-march` 的 F / D）：`Soft` 没有、`Single` 只有 F、`Double` 有 F 与 D。用 [`FloatAbi`] 的三档表示
 pub(super) type Fpu = FloatAbi;
@@ -63,7 +63,7 @@ pub(super) fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId, fpu: Fpu) {
 }
 
 /// 软件做的浮点值（已换成整数）的位宽：32 / 64；不是为 `None`
-fn soft_width(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<u32> {
+fn soft_width(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<u32> {
     let ctx = rw.ctx();
     match ctx.ty_data(rw.ssa().value(v).ty()) {
         TypeData::Integer { width: w @ (32 | 64), .. } => Some(*w),
@@ -82,14 +82,14 @@ fn libm(name: &str, w: u32) -> String {
 }
 
 /// 调 `name`（实参 `args`），结果的类型为 `res`，替换 `op`
-fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], res: Ty) -> bool {
+fn libcall<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], res: Ty) -> bool {
     let ctx = rw.ctx();
     let Some(rets) = Class::parts::<X>(ctx, res) else { return false };
     super::wide::libcall(rw, op, cc, name, args, rets)
 }
 
 /// 二元运算：`__<name><sf|df>3`（`frem` 走 libm，`name` 为 `None`）
-fn binary<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: Option<&str>, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
+fn binary<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: Option<&str>, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
     let Some(w) = soft_width(rw, lhs) else { return false };
     let f = match name {
         Some(n) => alloc::format!("__{n}{}3", kind(w)),
@@ -99,7 +99,7 @@ fn binary<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, nam
 }
 
 /// 符号位的整数运算：`keep` 为保留的位（其余清零）、`flip` 为异或的位，都只作用在（RV32 `f64` 的高半）最高位所在的那个字上
-fn sign_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, f: &dyn Fn(&mut Emit<'_, '_, '_, X>, ValueId, i64) -> ValueId) -> bool {
+fn sign_op<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, x: ValueId, f: &dyn Fn(&mut Emit<'_, '_, '_, X>, ValueId, i64) -> ValueId) -> bool {
     let ctx = rw.ctx();
     let Some(w) = soft_width(rw, x) else { return false };
     let mut e = Emit::<X>::new(rw, op);
@@ -125,7 +125,7 @@ struct FNeg<X> {
 impl<'a, X: RvXlen> Rule<'a> for FNeg<X> {
     type Root = llvm::FNegOp;
 
-    fn rewrite(&self, r: &llvm::FNegOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FNegOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         sign_op::<X>(rw, op, r.operand, &|e, a, sign| {
             let k = e.li(ctx, sign);
@@ -142,7 +142,7 @@ struct FAbs<X> {
 impl<'a, X: RvXlen> Rule<'a> for FAbs<X> {
     type Root = llvm::FAbsOp;
 
-    fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         sign_op::<X>(rw, op, r.in_, &|e, a, sign| {
             let k = e.li(ctx, !sign);
@@ -159,7 +159,7 @@ struct CopySign<X> {
 impl<'a, X: RvXlen> Rule<'a> for CopySign<X> {
     type Root = llvm::CopySignOp;
 
-    fn rewrite(&self, r: &llvm::CopySignOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CopySignOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let b = r.b;
         let mut e = Emit::<X>::new(rw, op);
@@ -184,13 +184,13 @@ struct FCmp<X> {
 impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
     type Root = llvm::FCmpOp;
 
-    fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(w) = soft_width(rw, r.lhs) else { return false };
         let k = kind(w);
         let cc = self.cc;
         // （函数, 怎么与 0 比）：0 `== 0`、1 `!= 0`、2 `< 0`、3 `<= 0`、4 `> 0`、5 `>= 0`
-        let one = |rw: &mut Rewriter<'_, '_>, f: &str, how: u8| -> Option<ValueId> {
+        let one = |rw: &mut RuleRewriter<'_, '_>, f: &str, how: u8| -> Option<ValueId> {
             let vals = call(rw, op, cc, Ok(alloc::format!("__{f}{k}2")), &[r.lhs, r.rhs], usize::MAX, &[alloc::vec![Class::X(32)]])?;
             let x = vals[0];
             let mut e = Emit::<X>::new(rw, op);
@@ -249,7 +249,7 @@ struct FPExt<X> {
 impl<'a, X: RvXlen> Rule<'a> for FPExt<X> {
     type Root = llvm::FPExtOp;
 
-    fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !matches!(ctx.ty_data(r.res), TypeData::Integer { width: 64, .. }) {
             return false;
@@ -267,7 +267,7 @@ struct FPTrunc<X> {
 impl<'a, X: RvXlen> Rule<'a> for FPTrunc<X> {
     type Root = llvm::FPTruncOp;
 
-    fn rewrite(&self, r: &llvm::FPTruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FPTruncOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if soft_width(rw, r.arg) != Some(64) {
             return false;
         }
@@ -277,7 +277,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPTrunc<X> {
 }
 
 /// 浮点转整数：`__fix{,uns}<sf|df><si|di>`；比 32 位窄的结果按约定扩展
-fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
+fn to_int<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let (Some(fw), Some(iw)) = (soft_width(rw, arg), ctx.scalar_int_width(res)) else { return false };
     let name = alloc::format!("__fix{}{}{}", if signed { "" } else { "uns" }, kind(fw), if iw > 32 { "di" } else { "si" });
@@ -292,7 +292,7 @@ fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, sig
 }
 
 /// 整数转浮点：`__float{,un}<si|di><sf|df>`；比 32 位窄的实参先按有无符号扩展到 32 位
-fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
+fn from_int<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let (Some(fw), Some(iw)) = (ctx.scalar_int_width(res), ctx.scalar_int_width(rw.ssa().value(arg).ty())) else { return false };
     if !matches!(fw, 32 | 64) {
@@ -314,7 +314,7 @@ struct Bitcast;
 impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
-    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if rw.ssa().value(r.arg).ty() != r.res || !matches!(ctx.ty_data(r.res), TypeData::Integer { .. }) {
             return false;
@@ -332,7 +332,7 @@ struct Constant<X> {
 impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = llvm::ConstantOp;
 
-    fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !matches!(ctx.attr_data(r.value), AttrData::Float { .. }) {
             return false;
@@ -356,7 +356,7 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
 }
 
 /// 一元 libm 函数
-fn unary_libm<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: &str, x: ValueId, res: Ty) -> bool {
+fn unary_libm<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: &str, x: ValueId, res: Ty) -> bool {
     let Some(w) = soft_width(rw, x) else { return false };
     libcall(rw, op, cc, libm(name, w), &[x], res)
 }
@@ -369,7 +369,7 @@ struct MaxNum<X> {
 impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
     type Root = llvm::MaxNumOp;
 
-    fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(w) = soft_width(rw, r.a) else { return false };
         let res = r.res;
         libcall(rw, op, self.cc, libm("fmax", w), &[r.a, r.b], res)
@@ -384,7 +384,7 @@ struct MinNum<X> {
 impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
     type Root = llvm::MinNumOp;
 
-    fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(w) = soft_width(rw, r.a) else { return false };
         let res = r.res;
         libcall(rw, op, self.cc, libm("fmin", w), &[r.a, r.b], res)
@@ -399,7 +399,7 @@ struct Fma<X> {
 impl<'a, X: RvXlen> Rule<'a> for Fma<X> {
     type Root = llvm::FMAOp;
 
-    fn rewrite(&self, r: &llvm::FMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FMAOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(w) = soft_width(rw, r.a) else { return false };
         let res = r.res;
         libcall(rw, op, self.cc, libm("fma", w), &[r.a, r.b, r.c], res)
@@ -414,7 +414,7 @@ struct FMulAdd<X> {
 impl<'a, X: RvXlen> Rule<'a> for FMulAdd<X> {
     type Root = llvm::FMulAddOp;
 
-    fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(w) = soft_width(rw, r.a) else { return false };
         let cc = self.cc;

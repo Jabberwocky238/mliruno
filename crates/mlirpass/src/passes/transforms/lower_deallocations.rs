@@ -10,7 +10,7 @@
 //!
 //! 同上游的部分转换：只改 `dealloc`，不折叠、不去重常量。
 
-use crate::consts::{CtxBuild, IrBuild, Signature};
+use crate::consts::{CtxBuild, Signature};
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -20,7 +20,7 @@ use mlircontext::{Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// `bufferization.dealloc` → `memref.dealloc` + `scf.if`
 #[derive(Default)]
@@ -42,7 +42,7 @@ impl<E: Executor + Sync> Pass<E> for LowerDeallocations {
         if !ssa.op(root).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(root).is::<func::FuncOp>() {
             return Err(fail("root operation must be a builtin.module or a function").at(root));
         }
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         Self::lower(&mut rw, root, false, Pass::<E>::name(self))
     }
 }
@@ -50,7 +50,7 @@ impl<E: Executor + Sync> Pass<E> for LowerDeallocations {
 impl LowerDeallocations {
     /// 降低 `root` 之下的各 `bufferization.dealloc`；`helper_at_start`：辅助函数建在模块开头（`convert-bufferization-to-memref`）
     /// 还是末尾（`bufferization-lower-deallocations`）
-    pub(crate) fn lower<'s, 'a>(rw: &mut Rewriter<'s, 'a>, root: OpId, helper_at_start: bool, pass: &str) -> Result<(), PassError> {
+    pub(crate) fn lower<'s, 'a>(rw: &mut RuleRewriter<'s, 'a>, root: OpId, helper_at_start: bool, pass: &str) -> Result<(), PassError> {
         let ctx = rw.ctx();
         let fail = |m: &str| PassError::new(pass, String::from(m));
         let module = rw.ssa().op(root).is::<mlirformat::dialects::builtin::ModuleOp>();
@@ -92,7 +92,7 @@ impl LowerDeallocations {
 
 /// 在 `at` 处建 op 的帮手
 struct Lowering<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     at: At,
 }
 
@@ -261,7 +261,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     /// 在符号表 `table` 末尾建私有的 `@dealloc_helper`（上游 `buildDeallocationLibraryFunction`）
-    fn build_helper(rw: &mut Rewriter<'s, 'a>, table: OpId, at_start: bool) {
+    fn build_helper(rw: &mut RuleRewriter<'s, 'a>, table: OpId, at_start: bool) {
         let ctx = rw.ctx();
         let Some(&r) = rw.ssa().op(table).regions().first() else { return };
         let Some(&body) = rw.ssa().region(r).blocks().first() else { return };

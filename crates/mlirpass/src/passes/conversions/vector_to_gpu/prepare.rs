@@ -8,9 +8,9 @@ use mlirformat::{AffineExpr, AffineMap, Const};
 use mlirformat::dialects::{arith, vector};
 
 use super::{K, M, N, fixed_dims, is_gemm, maps, mnk, perm_map};
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
-fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
+fn transpose(rw: &mut RuleRewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     let d = fixed_dims(ctx, t).unwrap_or_default();
@@ -25,7 +25,7 @@ pub(super) struct ContractToMma;
 impl<'a> Rule<'a> for ContractToMma {
     type Root = vector::ContractionOp;
 
-    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (mut lhs, mut rhs) = (c.lhs, c.rhs);
         if !is_gemm(ctx, c) {
@@ -64,7 +64,7 @@ impl<'a> Rule<'a> for ContractToMma {
 }
 
 /// 转置一个矩阵；`extsi` / `extui` 的先转置源再扩展
-fn transpose_ext(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
+fn transpose_ext(rw: &mut RuleRewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     if let Some(e) = ssa.value(v).defining::<arith::ExtSI>() {
@@ -86,7 +86,7 @@ pub(super) struct MatmulToMmt;
 impl<'a> Rule<'a> for MatmulToMmt {
     type Root = vector::ContractionOp;
 
-    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (mut lhs, mut rhs) = (c.lhs, c.rhs);
         if super::iterators(ctx, c.iterator_types).len() != 3 || !is_gemm(ctx, c) {
@@ -130,7 +130,7 @@ pub(super) struct FoldTransposeIntoRead;
 impl<'a> Rule<'a> for FoldTransposeIntoRead {
     type Root = vector::TransposeOp;
 
-    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let mut source = t.vector;

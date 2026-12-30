@@ -3,7 +3,7 @@
 //! 约定与公共部分（取模板与约束、拆约束、改写数字本地标签）见 [`AsmTemplate`]。
 //!
 //! 做法（同 LLVM：内联汇编对编译器不透明，集成汇编器出字节）：数字本地标签改名后，模板整段读入、编成机器码
-//! （[`Rewriter::assemble_asm`]，段内标签与跳转在段内解析），换成一个 [`aarch64::AsmBlob`]：各操作数拷进约束给的物理寄存器作它的读，
+//! （[`RuleRewriter::assemble_asm`]，段内标签与跳转在段内解析），换成一个 [`aarch64::AsmBlob`]：各操作数拷进约束给的物理寄存器作它的读，
 //! 写是约束给的输出、段内另外写到的寄存器（clobber）与标志 NZCV；输出按值的约定拷回虚拟寄存器（`i1` 取最低位）。
 //! 物理寄存器的值是寄存器分配的固定约束，所以与周围代码的冲突由寄存器分配处理；`svc` 的读写也就是约束给的这些。
 //! 不支持：模板读了约束没给的寄存器、引用段外符号、`i128` / 向量以外放不进一个寄存器的操作数。
@@ -19,7 +19,7 @@ use mlirformat::dialects::llvm;
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, XV};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 寄存器的号：（是否浮点 / 向量寄存器，编号）
 fn key(r: DataReg) -> Option<(bool, u8)> {
@@ -53,7 +53,7 @@ struct InlineAsm;
 impl<'a> Rule<'a> for InlineAsm {
     type Root = llvm::InlineAsmOp;
 
-    fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(AsmTemplate { src, outs, ins }) = AsmTemplate::of(ctx, r, reg_key) else { return false };
         let Some(classes) = r.res.iter().map(|&t| Class::of(ctx, t)).collect::<Option<Vec<_>>>() else { return false };

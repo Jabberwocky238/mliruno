@@ -5,14 +5,14 @@ use mlirformat::AffineMap;
 use mlirformat::dialects::affine;
 
 use crate::passes::memref_view::AliasFolder;
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 pub(super) struct LoadOfAlias;
 
 impl<'a> Rule<'a> for LoadOfAlias {
     type Root = affine::LoadOp;
 
-    fn rewrite(&self, x: &affine::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &affine::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut f = AliasFolder::new(rw, op);
         let Some((source, indices)) = f.resolve(ctx, x.memref, x.map, &x.indices) else { return false };

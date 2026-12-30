@@ -6,7 +6,7 @@
 //! - 竞技场：`allocate` 在第一个分配处建 `memref.alloc() {alignment = 各对齐的最小公倍数} : memref<总大小xi8>`；
 //!   `arg` 用函数第一个参数（须是一维 `memref<..xi8>`）。
 
-use crate::consts::{CtxBuild, IrBuild, Signature};
+use crate::consts::{CtxBuild, Signature};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -17,7 +17,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{func, memref};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 偏移的排法
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,7 +60,7 @@ impl<E: Executor + Sync> Pass<E> for StaticMemoryPlanner {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             Planning { rw: &mut rw, func: f, algorithm: self.algorithm, arena: self.arena }.run().map_err(|m| PassError::new(Pass::<E>::name(self), m).at(f))?;
         }
         Ok(())
@@ -80,7 +80,7 @@ struct Candidate {
 
 /// 规划一个函数
 struct Planning<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     func: OpId,
     algorithm: MemoryPlannerAlgorithm,
     arena: ArenaMode,

@@ -25,8 +25,7 @@ use super::emit::{Class, Emit, fits12};
 use super::float::{MinMax, cvt_to_fp, cvt_to_int, fbits_value, fcmp_value, min_max_value};
 use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
-use crate::Rewriter;
-use crate::consts::IrBuild;
+use crate::RuleRewriter;
 use crate::passes::RvXlen;
 use crate::behaviors::{Dest, FBin, FCond, FISel, Features, FpWidth, Full, IntForm, ISel, ISelTarget, Ret, Test, VecOp, Word};
 
@@ -64,7 +63,7 @@ impl<X: RvXlen> ISelTarget for RiscvTarget<X> {
         's: 'r,
         'a: 's;
 
-    fn emit<'r, 's, 'a>(&self, rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> RvISel<'r, 's, 'a, X>
+    fn emit<'r, 's, 'a>(&self, rw: &'r mut RuleRewriter<'s, 'a>, at: OpId) -> RvISel<'r, 's, 'a, X>
     where
         's: 'r,
         'a: 's,
@@ -305,7 +304,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     const NE: u8 = 1;
     const LO: u8 = 6;
 
-    fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         self.e.rw
     }
 

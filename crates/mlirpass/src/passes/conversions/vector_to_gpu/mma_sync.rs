@@ -6,7 +6,6 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::consts::IrBuild;
 use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, Context};
 use mlirformat::{AffineExpr, AffineMap, Const, Scalar, Shaped};
 use mlircontext::{At, StaticSingleAssignment};
@@ -14,7 +13,7 @@ use mlirformat::dialects::{arith, gpu, memref, nvgpu, vector};
 
 use super::slice::user_contract;
 use super::{Mapping, fixed_dims, is_vec, minor_identity, perm_map, xfer_indices};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 const THREADS_PER_ROW: i64 = 4;
 const ROWS_PER_TILE: i64 = 8;
@@ -156,7 +155,7 @@ fn shared_memory(ctx: &Context, ty: Ty) -> bool {
     m.memory_space(ctx).and_then(|a| gpu::AddressSpace::of(a, ctx)) == Some(gpu::AddressSpace::workgroup)
 }
 
-pub(super) fn convert(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
+pub(super) fn convert(rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
     let ctx = rw.ctx();
     let r = rw.ssa().op(op);
     if r.is::<vector::TransferReadOp>() {
@@ -182,7 +181,7 @@ pub(super) fn convert(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) ->
     }
 }
 
-fn constant(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
+fn constant(rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
     let ctx = rw.ctx();
     let w = warp_info(rw.ssa(), op)?;
     let f = reg_type(ctx, &w)?;
@@ -194,7 +193,7 @@ fn constant(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()
     Some(())
 }
 
-fn read(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
+fn read(rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
     let ctx = rw.ctx();
     let w = warp_info(rw.ssa(), op)?;
     let t = rw.ssa().op(op).get::<vector::TransferReadOp>()?;
@@ -209,7 +208,7 @@ fn read(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
 }
 
 /// `nvgpu.ldmatrix`（MLIR `creatLdMatrixCompatibleLoads`）
-fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
+fn ldmatrix(rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
     let ctx = rw.ctx();
     let f = reg_type(ctx, w)?;
     // 是否转置：两个结果都是维，前者位置更大
@@ -245,7 +244,7 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
 }
 
 /// 逐寄存器（转置时逐元素）读（MLIR `createNonLdMatrixLoads`）
-fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
+fn plain_loads(rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
     let ctx = rw.ctx();
     let f = reg_type(ctx, w)?;
     let lane = rw.create_value(&gpu::LaneIdOp { result: Ty::INDEX, ..Default::default() }, op);
@@ -280,7 +279,7 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
 }
 
 /// 逐寄存器写（MLIR `convertTransferWriteToStores`）
-fn write(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
+fn write(rw: &mut RuleRewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
     let ctx = rw.ctx();
     let t = rw.ssa().op(op).get::<vector::TransferWriteOp>()?;
     let m = map.get(t.value_to_store)?;
@@ -302,7 +301,7 @@ fn write(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
 }
 
 /// 从 ldmatrix 的结果里切出 mma.sync 片段（MLIR `convertExtractStridedSlice`）
-fn extract(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
+fn extract(rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
     let ctx = rw.ctx();
     let w = warp_info(rw.ssa(), op)?;
     let f = reg_type(ctx, &w)?;

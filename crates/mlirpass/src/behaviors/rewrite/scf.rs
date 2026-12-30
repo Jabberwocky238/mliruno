@@ -4,7 +4,6 @@
 //! `IfOp::fold`（条件是 `xori %c, true` 时换成 `%c` 并交换两个分支）是原地折叠，要搬动块，`Fold` 的接口装不下，
 //! 这里做成最高优先级的规则：MLIR 先折叠再套规则，效果相同。
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, ValueId};
@@ -13,7 +12,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use super::bounds::bool_constant;
 use super::region_branch::{InlineRegionBranch, MakeSuccessorInputsDead, RemoveDeadSuccessorInputs, RemoveDuplicateSuccessorInputUses};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(MultiBlockExecuteInliner);
@@ -62,7 +61,7 @@ impl<'a> Rule<'a> for IfNotCondition {
     type Root = scf::If;
     const BENEFIT: u16 = u16::MAX;
 
-    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if rw.ssa().region(r.else_region).blocks().is_empty() {
             return false;
         }
@@ -116,7 +115,7 @@ fn region_contains(ssa: &StaticSingleAssignment<'_>, outer: RegionId, mut r: Reg
 }
 
 /// 新建 `scf.yield values`
-fn create_yield(rw: &mut Rewriter<'_, '_>, values: Vec<ValueId>, at: At) -> OpId {
+fn create_yield(rw: &mut RuleRewriter<'_, '_>, values: Vec<ValueId>, at: At) -> OpId {
     rw.create_at(
         &scf::YieldOp {
             results: values,
@@ -127,7 +126,7 @@ fn create_yield(rw: &mut Rewriter<'_, '_>, values: Vec<ValueId>, at: At) -> OpId
 }
 
 /// 新建没有 region 内容的 `scf.if %cond -> results`
-fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Ty>, before: OpId) -> OpId {
+fn create_if(rw: &mut RuleRewriter<'_, '_>, condition: ValueId, results: Vec<Ty>, before: OpId) -> OpId {
     rw.create(
         &scf::If {
             condition,
@@ -139,7 +138,7 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Ty>, be
 }
 
 /// 新建 `arith.select`
-fn create_select(rw: &mut Rewriter<'_, '_>, condition: ValueId, true_value: ValueId, false_value: ValueId, before: OpId) -> ValueId {
+fn create_select(rw: &mut RuleRewriter<'_, '_>, condition: ValueId, true_value: ValueId, false_value: ValueId, before: OpId) -> ValueId {
     let result_id = rw.ssa().value(true_value).ty();
     rw.create_value(&arith::Select { condition, true_value, false_value, result: result_id, ..Default::default() }, before)
 }
@@ -155,7 +154,7 @@ struct CombineIfs;
 impl<'a> Rule<'a> for CombineIfs {
     type Root = scf::If;
 
-    fn rewrite(&self, next: &scf::If, next_op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, next: &scf::If, next_op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(prev_op) = rw.ssa().op(next_op).prev() else { return false };
         let Some(prev) = rw.ssa().op(prev_op).get::<scf::If>() else { return false };
         let ssa = rw.ssa();
@@ -228,7 +227,7 @@ impl<'a> Rule<'a> for CombineIfs {
 }
 
 /// 把块 `src` 并到 region `dst` 的块末尾，两个 `scf.yield` 合成一个（先 `dst` 的值，后 `src` 的）
-fn merge_yielding(rw: &mut Rewriter<'_, '_>, src: BlockId, dst: RegionId) {
+fn merge_yielding(rw: &mut RuleRewriter<'_, '_>, src: BlockId, dst: RegionId) {
     let first = yield_of(rw.ssa(), dst).expect("scf.if 分支以 scf.yield 结尾");
     let second = rw.ssa().block(src).last_op().expect("scf.if 分支以 scf.yield 结尾");
     let dst_block = block(rw.ssa(), dst).expect("region 有块");
@@ -246,7 +245,7 @@ struct CombineNestedIfs;
 impl<'a> Rule<'a> for CombineNestedIfs {
     type Root = scf::If;
 
-    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(then_block) = block(ssa, r.then_region) else { return false };
         if ssa.block(then_block).len() != 2 {
@@ -313,7 +312,7 @@ struct ConditionPropagation;
 impl<'a> Rule<'a> for ConditionPropagation {
     type Root = scf::If;
 
-    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), r.condition).is_some() {
             return false;
         }
@@ -359,7 +358,7 @@ struct ConvertTrivialIfToSelect;
 impl<'a> Rule<'a> for ConvertTrivialIfToSelect {
     type Root = scf::If;
 
-    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let n = ssa.op(op).results().len();
         if n == 0 {
@@ -410,7 +409,7 @@ struct RemoveEmptyElseBranch;
 impl<'a> Rule<'a> for RemoveEmptyElseBranch {
     type Root = scf::If;
 
-    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         if !ssa.op(op).results().is_empty() {
             return false;
@@ -432,7 +431,7 @@ struct ReplaceIfYieldWithConditionOrValue;
 impl<'a> Rule<'a> for ReplaceIfYieldWithConditionOrValue {
     type Root = scf::If;
 
-    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         if ssa.op(op).results().is_empty() {
             return false;
@@ -468,7 +467,7 @@ impl<'a> Rule<'a> for ReplaceIfYieldWithConditionOrValue {
 
 /// 父 op 能放多块 region、可以直接用 `cf` 分支：`scf.execute_region`，或隔离于外层且不限单块的 op。
 /// MLIR 这里问的是 `FunctionOpInterface`；这里还没有"函数"这一行为，先用 trait 近似
-fn allows_cfg(rw: &Rewriter<'_, '_>, parent: OpId) -> bool {
+fn allows_cfg(rw: &RuleRewriter<'_, '_>, parent: OpId) -> bool {
     let ssa = rw.ssa();
     if ssa.op(parent).is::<scf::ExecuteRegion>() {
         return true;
@@ -483,7 +482,7 @@ struct MultiBlockExecuteInliner;
 impl<'a> Rule<'a> for MultiBlockExecuteInliner {
     type Root = scf::ExecuteRegion;
 
-    fn rewrite(&self, r: &scf::ExecuteRegion, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::ExecuteRegion, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if r.no_inline {
             return false;
         }
@@ -536,7 +535,7 @@ struct WhileConditionTruth;
 impl<'a> Rule<'a> for WhileConditionTruth {
     type Root = scf::While;
 
-    fn rewrite(&self, r: &scf::While, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::While, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((_, _, cond)) = while_parts(rw.ssa(), r) else { return false };
         let mut t = None;
         let mut replaced = false;
@@ -561,7 +560,7 @@ struct WhileCmpCond;
 impl<'a> Rule<'a> for WhileCmpCond {
     type Root = scf::While;
 
-    fn rewrite(&self, r: &scf::While, _: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::While, _: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((_, _, cond)) = while_parts(rw.ssa(), r) else { return false };
         let Some(cmp) = rw.ssa().value(cond.condition).defining::<arith::CmpI>() else { return false };
         let sides = [cmp.lhs, cmp.rhs];
@@ -602,7 +601,7 @@ struct WhileOpAlignBeforeArgs;
 impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
     type Root = scf::While;
 
-    fn rewrite(&self, r: &scf::While, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::While, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some((old_before, term, cond)) = while_parts(ssa, r) else { return false };
         let before_args = ssa.block(old_before).args().to_vec();
@@ -675,7 +674,7 @@ struct WhileMoveIfDown;
 impl<'a> Rule<'a> for WhileMoveIfDown {
     type Root = scf::While;
 
-    fn rewrite(&self, r: &scf::While, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::While, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some((_, term, cond)) = while_parts(ssa, r) else { return false };
         let Some(if_op) = ssa.op(term).prev() else { return false };
@@ -755,7 +754,7 @@ struct ForOpTensorCastFolder;
 impl<'a> Rule<'a> for ForOpTensorCastFolder {
     type Root = scf::For;
 
-    fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 按位置逐个取结果，不复制结果列表（多数循环匹配不上，不该分配）
         let nres = rw.ssa().op(op).results().len();

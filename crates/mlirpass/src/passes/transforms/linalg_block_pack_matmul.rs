@@ -8,7 +8,7 @@
 //!
 //! 上游每一步都建一个中间 op 再替换；这里直接算出最终的 map 与各 pack，只建一次（中间 op 本就会被删掉）。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -20,7 +20,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::{ComposedApply, Ofr};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// `-linalg-block-pack-matmul` 的选项
 #[derive(Clone, Debug)]
@@ -86,7 +86,7 @@ struct PackMatmul(Packer);
 impl<'a> Rule<'a> for PackMatmul {
     type Root = linalg::Matmul;
 
-    fn rewrite(&self, _: &linalg::Matmul, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &linalg::Matmul, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         self.0.named(rw, op)
     }
 }
@@ -96,7 +96,7 @@ struct PackBatchMatmul(Packer);
 impl<'a> Rule<'a> for PackBatchMatmul {
     type Root = linalg::BatchMatmul;
 
-    fn rewrite(&self, _: &linalg::BatchMatmul, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &linalg::BatchMatmul, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         // 只管缺省 map（上游：extended semantics 的不支持）
         let default = ["(d0, d1, d2, d3) -> (d0, d1, d3)", "(d0, d1, d2, d3) -> (d0, d3, d2)", "(d0, d1, d2, d3) -> (d0, d1, d2)"];
         let Some(p) = rw.behaviors().generalize().parts(rw.ssa(), op) else { return false };
@@ -113,7 +113,7 @@ struct PackGeneric(Packer);
 impl<'a> Rule<'a> for PackGeneric {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(maps) = linalg::NamedParts::maps_of(ctx, r.indexing_maps) else { return false };
         if r.inputs.len() != 2 || r.outputs.len() != 1 || !contraction_body(rw.ssa(), r.region) {
@@ -203,7 +203,7 @@ fn contraction_dims(maps: &[AffineMap], iters: &[bool]) -> Option<[Vec<u32>; 4]>
 }
 
 /// 各循环维的大小：第一个直接以它为下标的操作数维（静态的为常量，动态的建 `tensor.dim`）（上游 `createLoopRanges`）
-fn loop_size(rw: &mut Rewriter<'_, '_>, operands: &[ValueId], maps: &[AffineMap], d: u32, before: OpId) -> Option<Ofr> {
+fn loop_size(rw: &mut RuleRewriter<'_, '_>, operands: &[ValueId], maps: &[AffineMap], d: u32, before: OpId) -> Option<Ofr> {
     for (&v, m) in operands.iter().zip(maps) {
         if let Some(i) = m.results.iter().position(|e| *e == AffineExpr::Dim(d)) {
             return dim_of(rw, v, i, before);
@@ -212,7 +212,7 @@ fn loop_size(rw: &mut Rewriter<'_, '_>, operands: &[ValueId], maps: &[AffineMap]
     None
 }
 
-fn dim_of(rw: &mut Rewriter<'_, '_>, v: ValueId, i: usize, before: OpId) -> Option<Ofr> {
+fn dim_of(rw: &mut RuleRewriter<'_, '_>, v: ValueId, i: usize, before: OpId) -> Option<Ofr> {
     let ctx = rw.ctx();
     let k = *Shaped::dims_of(rw.ssa().value(v).ty(), ctx)?.get(i)?;
     if k != i64::MIN {
@@ -255,7 +255,7 @@ struct PackSpec {
 }
 
 impl Packer {
-    fn named(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    fn named(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool {
         let Some(p) = rw.behaviors().generalize().parts(rw.ssa(), op) else { return false };
         if p.inputs.len() != 2 || p.outputs.len() != 1 {
             return false;
@@ -267,7 +267,7 @@ impl Packer {
         self.pack(rw, op, m)
     }
 
-    fn pack(&self, rw: &mut Rewriter<'_, '_>, op: OpId, mm: Matmul) -> bool {
+    fn pack(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, mm: Matmul) -> bool {
         let ctx = rw.ctx();
         let o = &self.o;
         let operands: Vec<ValueId> = mm.inputs.iter().copied().chain([mm.init]).collect();
@@ -426,7 +426,7 @@ fn static_loop_sizes(ssa: &StaticSingleAssignment<'_>, operands: &[ValueId], map
 
 /// 建 `v` 的 pack：dest 是各维按块数（`ceildiv`）、外层排列后接块大小的 `tensor.empty`（上游 `createDestinationTensor`）；
 /// 块大小全是常量、形状静态且整除时不带填充，否则用零填充
-fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -> Option<ValueId> {
+fn make_pack(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let shape = Shaped::dims_of(ty, ctx)?;

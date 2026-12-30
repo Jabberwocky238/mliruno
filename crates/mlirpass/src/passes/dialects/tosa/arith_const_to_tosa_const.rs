@@ -8,7 +8,7 @@ use mlirformat::dialects::{arith, tosa};
 use mlircontext::StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct TosaArithConstantToTosaConst {
     driver: Canonicalize,
@@ -54,7 +54,7 @@ struct ArithConstantToTosaConst;
 impl<'a> Rule<'a> for ArithConstantToTosaConst {
     type Root = arith::Constant;
 
-    fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(s) = Shaped::of(r.result, ctx) else { return false };
         if s.kind != mlircontext::ShapedKind::Tensor || !Shaped::dims_of(r.result, ctx).is_some_and(|d| !d.contains(&Shaped::DYNAMIC)) || !supported(ctx, s.elem) {

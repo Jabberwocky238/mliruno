@@ -23,7 +23,7 @@ use smallvec::SmallVec;
 
 use super::llvm_lower::header;
 use super::{ReconcileUnrealizedCasts, Split};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable, VecOp};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable, VecOp};
 
 /// 选指令时把这个 op 当成同义的 op 来选（下游方言里与 arith 等同义的 op，如 `calvx.s.addi` ≅ `arith.addi`）。
 /// 经 [`InstructionSelect::select_as`] 登记
@@ -41,7 +41,7 @@ struct SelectAsRule<O>(PhantomData<fn() -> O>);
 impl<'a, O: SelectAs<'a>> Rule<'a> for SelectAsRule<O> {
     type Root = O;
 
-    fn rewrite(&self, root: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, root: &O, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let n = rw.create(&root.select_as(), op);
         let results: Vec<ValueId> = rw.ssa().op(n).results().to_vec();
         rw.replace(op, &results);
@@ -216,7 +216,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
         if let Some(aliases) = &self.aliases {
             for o in Split::ops_within(ssa, f, &[]) {
                 if ssa.op(o).exists() {
-                    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+                    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
                     aliases.apply(o, &mut rw);
                 }
             }
@@ -248,7 +248,7 @@ pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
     let [others, splats, consts] = rounds;
     for o in others {
         if ssa.op(o).exists() {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             rules.apply(o, &mut rw);
         }
     }
@@ -261,7 +261,7 @@ pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
             ssa.op_mut(o).erase();
             continue;
         }
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         rules.apply(o, &mut rw);
     }
 }

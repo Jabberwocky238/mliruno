@@ -20,7 +20,7 @@ use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct ScfForLoopCanonicalization {
     driver: Canonicalize,
@@ -55,7 +55,7 @@ impl<E: Executor + Sync> Pass<E> for ScfForLoopCanonicalization {
 const MAX_POINTS: u64 = 1 << 16;
 
 /// 循环变量 `iv` 的（下界, 上界, 步长）
-fn loop_range(rw: &Rewriter<'_, '_>, iv: ValueId) -> Option<(Ofr, Ofr, Ofr)> {
+fn loop_range(rw: &RuleRewriter<'_, '_>, iv: ValueId) -> Option<(Ofr, Ofr, Ofr)> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Def::Arg(block, k) = ssa.value(iv).def() else { return None };
@@ -80,7 +80,7 @@ fn loop_range(rw: &Rewriter<'_, '_>, iv: ValueId) -> Option<(Ofr, Ofr, Ofr)> {
     None
 }
 
-fn constant(rw: &Rewriter<'_, '_>, x: Ofr) -> Option<i64> {
+fn constant(rw: &RuleRewriter<'_, '_>, x: Ofr) -> Option<i64> {
     match x {
         Ofr::C(k) => Some(k),
         Ofr::V(v) => rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v)?.scalar_i64(),
@@ -88,7 +88,7 @@ fn constant(rw: &Rewriter<'_, '_>, x: Ofr) -> Option<i64> {
 }
 
 /// `affine.min`（`min`）/ `affine.max` 的结果里处处最小（最大）的那个的下标
-fn extreme_result(rw: &Rewriter<'_, '_>, map: &AffineMap, operands: &[ValueId], min: bool) -> Option<usize> {
+fn extreme_result(rw: &RuleRewriter<'_, '_>, map: &AffineMap, operands: &[ValueId], min: bool) -> Option<usize> {
     // 各操作数的取值：常量为一个点，循环变量为整数区间
     let mut ranges: Vec<(i64, i64)> = Vec::new();
     for &v in operands {
@@ -135,7 +135,7 @@ fn extreme_result(rw: &Rewriter<'_, '_>, map: &AffineMap, operands: &[ValueId], 
 }
 
 /// 换成只有第 `i` 个结果的 `affine.apply`
-fn replace_by_result(rw: &mut Rewriter<'_, '_>, op: OpId, map: &AffineMap, operands: &[ValueId], i: usize) -> bool {
+fn replace_by_result(rw: &mut RuleRewriter<'_, '_>, op: OpId, map: &AffineMap, operands: &[ValueId], i: usize) -> bool {
     let ctx = rw.ctx();
     let one = AffineMap { dims: map.dims, syms: map.syms, results: vec![map.results[i].clone()] };
     rw.replace_with(op, &affine::ApplyOp { map: one.attr(ctx), map_operands: operands.to_vec(), result: Ty::INDEX, ..Default::default() });
@@ -147,7 +147,7 @@ struct MinInLoop;
 impl<'a> Rule<'a> for MinInLoop {
     type Root = affine::MinOp;
 
-    fn rewrite(&self, x: &affine::MinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &affine::MinOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(map) = AffineMap::of(x.map, ctx) else { return false };
         match extreme_result(rw, &map, &x.operands, true) {
@@ -162,7 +162,7 @@ struct MaxInLoop;
 impl<'a> Rule<'a> for MaxInLoop {
     type Root = affine::MaxOp;
 
-    fn rewrite(&self, x: &affine::MaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &affine::MaxOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(map) = AffineMap::of(x.map, ctx) else { return false };
         match extreme_result(rw, &map, &x.operands, false) {
@@ -226,7 +226,7 @@ struct DimOfLoop<T>(fn(&T) -> ValueId);
 impl<'a, T: mlircontext::Op + 'static> Rule<'a> for DimOfLoop<T> {
     type Root = T;
 
-    fn rewrite(&self, x: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(init) = init_of(rw.ssa(), self.0(x)) else { return false };
         rw.set_operand(op, 0, init);
         true

@@ -22,7 +22,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr, minor_identity};
-use crate::{Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, RuleTable};
 
 /// vector 到 gpu 矩阵 op
 pub struct VectorToGpu {
@@ -51,7 +51,7 @@ impl<E: Executor + Sync> Pass<E> for VectorToGpu {
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         self.prepare.run((exec, cx), ssa, op)?;
         let ops = slice::ops_to_convert(cx, ssa, op, self.use_nvgpu);
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         let mut map = Mapping::default();
         for o in ops {
             if !rw.ssa().op(o).exists() {
@@ -110,7 +110,7 @@ fn strides(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
 
 /// 读写的下标加上按 `offset_map` 算出的偏移：置换图里每个维结果对应的下标换成 `d_n + offset_map 的第 i 个结果`，
 /// 操作数为 `dims` 加原下标（MLIR `getXferIndices`，用 `makeComposedAffineApply`）
-fn xfer_indices(rw: &mut Rewriter<'_, '_>, perm: &AffineMap, indices: &[ValueId], offset_map: &AffineMap, dims: &[ValueId], before: OpId) -> Vec<ValueId> {
+fn xfer_indices(rw: &mut RuleRewriter<'_, '_>, perm: &AffineMap, indices: &[ValueId], offset_map: &AffineMap, dims: &[ValueId], before: OpId) -> Vec<ValueId> {
     let ctx = rw.ctx();
     let mut out = indices.to_vec();
     let mut k = 0;
@@ -134,7 +134,7 @@ fn perm_map(ctx: &Context, a: Attr) -> Option<AffineMap> {
 }
 
 /// 新循环：初值末尾追加转换后的值，循环体搬过去，旧结果换成新结果的前几个（MLIR `replaceForOpWithNewSignature` + `convertForOp`）
-fn convert_for(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
+fn convert_for(rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
     let Some(f) = rw.ssa().op(op).get::<scf::For>() else { return false };
     let n0 = f.init_args.len();
     let mut extra = Vec::new();
@@ -171,7 +171,7 @@ fn convert_for(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
 }
 
 /// `scf.yield`：转换过的操作数原位换成循环初值，转换后的值追加在后（MLIR `convertYieldOp`）
-fn convert_yield(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> bool {
+fn convert_yield(rw: &mut RuleRewriter<'_, '_>, map: &Mapping, op: OpId) -> bool {
     let Some(y) = rw.ssa().op(op).get::<scf::YieldOp>() else { return false };
     let Some(f) = rw.ssa().op(op).parent_op().and_then(|p| rw.ssa().op(p).get::<scf::For>()) else { return false };
     let mut vs = y.results.clone();

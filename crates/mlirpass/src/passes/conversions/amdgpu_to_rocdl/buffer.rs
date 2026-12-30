@@ -13,7 +13,7 @@ use crate::behaviors::op_rule;
 use crate::passes::conversions::memref_to_llvm::Layout;
 use crate::passes::conversions::vector_to_llvm::gep;
 use crate::passes::conversions::{Cast, LlvmTypes, positions};
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(FatRawBufferCast(types, chipset));
@@ -56,16 +56,16 @@ fn bounds_check(ctx: &Context, a: &Option<Attr>) -> bool {
     !matches!(a.map(|x| ctx.attr_data(x)), Some(AttrData::Bool(false)))
 }
 
-fn extract(rw: &mut Rewriter<'_, '_>, op: OpId, d: ValueId, pos: &[i64], res: Ty) -> ValueId {
+fn extract(rw: &mut RuleRewriter<'_, '_>, op: OpId, d: ValueId, pos: &[i64], res: Ty) -> ValueId {
     let ctx = rw.ctx();
     make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, pos), res, ..Default::default() })
 }
 
-fn mul(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
+fn mul(rw: &mut RuleRewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
     make(rw, op, &llvm::MulOp { lhs: a, rhs: b, overflow_flags: IntegerOverflowFlags::none, res, ..Default::default() })
 }
 
-fn add(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
+fn add(rw: &mut RuleRewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
     make(rw, op, &llvm::AddOp { lhs: a, rhs: b, overflow_flags: IntegerOverflowFlags::none, res, ..Default::default() })
 }
 
@@ -79,7 +79,7 @@ fn elem_bytes(ctx: &Context, t: &LlvmTypes, lay: &Layout) -> i64 {
 }
 
 /// 首元素地址（MLIR `MemRefDescriptor::bufferPtr`）：对齐指针，偏移非 0 时再 `gep 偏移`
-fn buffer_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId, op: OpId) -> ValueId {
+fn buffer_ptr(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let ptr = extract(rw, op, d, &[1], lay.ptr);
     if lay.offset == Some(0) {
@@ -93,7 +93,7 @@ fn buffer_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId
 }
 
 /// 缓冲区记录数：最大合法下标后一个元素的字节偏移（MLIR `getNumRecords`）
-fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId, bytes: i64, c: Chipset, bc: bool, op: OpId) -> ValueId {
+fn num_records(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId, bytes: i64, c: Chipset, bc: bool, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     if c >= GFX1250 && !bc {
         return LlvmConst::new(rw, op).int(ctx, I64, (1i64 << 45) - 1);
@@ -125,7 +125,7 @@ fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueI
 }
 
 /// 无符号整数截断 / 零扩展到 `w` 位（MLIR `convertUnsignedToI32` / `I64`）
-fn unsigned_to(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> ValueId {
+fn unsigned_to(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> ValueId {
     let ctx = rw.ctx();
     let vw = ctx.bit_width(rw.ty_of(v)).unwrap_or(w);
     if vw == w {
@@ -138,7 +138,7 @@ fn unsigned_to(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> Value
 }
 
 /// 缓冲区资源描述符（MLIR `makeBufferRsrc`）
-fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: ValueId, bc: bool, c: Chipset, swizzle: Option<ValueId>, space: u32, op: OpId) -> ValueId {
+fn make_rsrc(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: ValueId, bc: bool, c: Chipset, swizzle: Option<ValueId>, space: u32, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let i16 = ctx.int(16);
     let stride = match swizzle {
@@ -169,7 +169,7 @@ struct FatRawBufferCast(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for FatRawBufferCast {
     type Root = amdgpu::FatRawBufferCastOp;
 
-    fn rewrite(&self, r: &amdgpu::FatRawBufferCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::FatRawBufferCastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let mty = rw.ty_of(r.source);
@@ -192,7 +192,7 @@ impl<'a> Rule<'a> for FatRawBufferCast {
         let swizzle = r.cache_swizzle_stride.map(|s| Cast::operand(rw, t, s, op));
         let fat = make_rsrc(rw, t, base, records, bc, self.1, swizzle, 7, op);
         let mut v = make(rw, op, &llvm::PoisonOp { res: res_ty, ..Default::default() });
-        let set = |rw: &mut Rewriter<'_, '_>, v: ValueId, x: ValueId, p: i64| {
+        let set = |rw: &mut RuleRewriter<'_, '_>, v: ValueId, x: ValueId, p: i64| {
             make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(ctx, &[p]), res: res_ty, ..Default::default() })
         };
         v = set(rw, v, fat, 0);
@@ -246,7 +246,7 @@ enum Kind {
 const MAX_VECTOR_BITS: u32 = 128;
 
 /// `amdgpu.raw_buffer_*` → `rocdl.make.buffer.rsrc`（地址空间 8）+ `rocdl.raw.ptr.buffer.*`（MLIR `RawBufferOpLowering`）
-fn raw_buffer(rw: &mut Rewriter<'_, '_>, op: OpId, t: &LlvmTypes, c: Chipset, kind: Kind, p: Parts<'_>) -> bool {
+fn raw_buffer(rw: &mut RuleRewriter<'_, '_>, op: OpId, t: &LlvmTypes, c: Chipset, kind: Kind, p: Parts<'_>) -> bool {
     let ctx = rw.ctx();
     if c.major < 9 {
         return false;

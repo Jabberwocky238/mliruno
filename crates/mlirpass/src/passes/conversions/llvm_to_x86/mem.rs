@@ -16,7 +16,7 @@ use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use crate::layout::LlvmTy;
 use super::emit::{Class, Emit, VV, XV, at, is_mask};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 32 位虚拟通用寄存器（`pextrw` 的结果）
 const XD: x86::Gpr = x86::Gpr { size: Size::D, num: None };
@@ -45,7 +45,7 @@ pub(super) fn mem_kind(ctx: &Context, t: Ty) -> Option<Class> {
 }
 
 /// `op`（llvm.load）的结果只给 `llvm.sext` 用：取数直接符号扩展（`movsx` / `movsxd`）
-pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+pub(super) fn only_sext(rw: &RuleRewriter<'_, '_>, op: OpId) -> bool {
     let ssa = rw.ssa();
     let uses = ssa.value(ssa.op(op).results()[0]).uses();
     !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).is::<llvm::SExtOp>())
@@ -109,7 +109,7 @@ pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, loa
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 rsp"之下（`rsp_in - 偏移`，按对齐向下排；
 /// 进入时 `rsp_in ≡ 8 (mod 16)`，所以对齐 16 以上的偏移取 `≡ 8`），结果是 `lea rd, [rsp_in - 偏移]`。
 /// 寄存器分配建栈帧时把这片区域算进帧里，并把 rsp_in 换成帧指针。动态大小、不在入口块里的 alloca 不转。
-pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
+pub(super) fn frame_objects(rw: &mut RuleRewriter<'_, '_>, f: OpId) {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];

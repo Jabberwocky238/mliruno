@@ -21,7 +21,7 @@ use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use crate::layout::LlvmTy;
 use super::emit::{Class, Emit, XV, is_mask};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 访问 `size` 字节时偏移 `off` 能直接编码：按大小缩放的无符号 12 位，或不缩放的 -256..256（编码由 op 自己挑）
 fn encodable(off: i64, size: i64) -> bool {
@@ -171,7 +171,7 @@ const fn bytes(c: Class) -> Option<i64> {
 }
 
 /// `op` 的结果有使用者、且都是 `sext`
-pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+pub(super) fn only_sext(rw: &RuleRewriter<'_, '_>, op: OpId) -> bool {
     use llvm::ICmpPredicate as P;
     let ssa = rw.ssa();
     let uses = ssa.value(ssa.op(op).results()[0]).uses();
@@ -219,7 +219,7 @@ const TPIDR_EL0: u16 = 0xDE82;
 impl<'a> Rule<'a> for ThreadlocalAddress {
     type Root = llvm::ThreadlocalAddressOp;
 
-    fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.global).defining_op() else { return false };
         let Some(a) = rw.ssa().op(def).get::<llvm::AddressOfOp>() else { return false };
@@ -379,7 +379,7 @@ pub(super) fn register(t: &mut RuleTable) {
 /// 按对齐向下排），结果是 `sub rd, sp_in, #偏移`（大偏移先减多再加回，第一条的偏移即最深处）。
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成帧指针。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
-pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
+pub(super) fn frame_objects(rw: &mut RuleRewriter<'_, '_>, f: OpId) {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];

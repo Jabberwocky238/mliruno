@@ -13,7 +13,7 @@
 //! 还没做：reshape 的按展开折叠（`populateFoldReshapeOpsByExpansionPatterns`）、`tensor.expand_shape` 上浮、
 //! linalg 方言级的规范化（`EraseDeadLinalgOp`、`FoldTensorCast*`、`InferStaticShapeOfOperands`）。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -24,7 +24,7 @@ use mlirformat::dialects::{affine, arith, linalg, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 use crate::behaviors::{concat_maps, inverse_permutation};
 
 pub struct LinalgFuseElementwise {
@@ -156,18 +156,18 @@ fn bounds_computable(maps: &[AffineMap], loops_zero: bool) -> bool {
 }
 
 /// 新建 generic（函数体空着）；可丢弃的属性由调用者决定
-fn create_generic(rw: &mut Rewriter<'_, '_>, inputs: Vec<ValueId>, outputs: Vec<ValueId>, maps: &[AffineMap], iterators: Attr, before: OpId) -> OpId {
+fn create_generic(rw: &mut RuleRewriter<'_, '_>, inputs: Vec<ValueId>, outputs: Vec<ValueId>, maps: &[AffineMap], iterators: Attr, before: OpId) -> OpId {
     let ctx = rw.ctx();
     let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty()).filter(|t| Shaped::tensor(*t, ctx).is_some()).collect();
     let g = linalg::Generic { inputs, outputs, indexing_maps: ctx.affine_maps(maps), iterator_types: iterators, result_tensors, ..Default::default() };
     rw.create(&g, before)
 }
 
-fn body_region(rw: &Rewriter<'_, '_>, op: OpId) -> RegionId {
+fn body_region(rw: &RuleRewriter<'_, '_>, op: OpId) -> RegionId {
     rw.ssa().op(op).regions()[0]
 }
 
-fn create_yield(rw: &mut Rewriter<'_, '_>, values: Vec<ValueId>, block: BlockId) {
+fn create_yield(rw: &mut RuleRewriter<'_, '_>, values: Vec<ValueId>, block: BlockId) {
     rw.create_at(&linalg::Yield { values, ..Default::default() }, At::End(block));
 }
 
@@ -258,7 +258,7 @@ fn preserved_results(ssa: &StaticSingleAssignment<'_>, producer: &Gen, consumer:
 }
 
 /// 把输入 `i` 的生产者融进消费者（`fuseElementwiseOps`）
-fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: usize) -> bool {
+fn fuse(rw: &mut RuleRewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: usize) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let keep = preserved_results(ssa, producer, consumer, i);
@@ -320,7 +320,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
             map.map_value(rw.ssa().op(o).results()[0], to);
         }
     }
-    let arg = |rw: &mut Rewriter<'_, '_>, map: &mut Mapping, old: ValueId| {
+    let arg = |rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, old: ValueId| {
         let ty = rw.ssa().value(old).ty();
         let new = rw.add_arg(block, ty);
         map.map_value(old, new);
@@ -373,7 +373,7 @@ struct FuseElementwiseOps;
 impl<'a> Rule<'a> for FuseElementwiseOps {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(consumer) = Gen::of(rw.ssa(), op, g) else { return false };
         for i in 0..consumer.inputs.len() + consumer.outputs.len() {
             let Some((producer, r)) = fusable(rw.ssa(), &consumer, i) else { continue };
@@ -395,7 +395,7 @@ struct FoldFillWithGeneric;
 impl<'a> Rule<'a> for FoldFillWithGeneric {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ge) = Gen::of(rw.ssa(), op, g) else { return false };
         if !ge.pure_tensor(rw.ssa()) {
@@ -425,7 +425,7 @@ struct FoldScalarOrSplatConstant;
 impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ge) = Gen::of(rw.ssa(), op, g) else { return false };
         if !ge.pure_tensor(rw.ssa()) {
@@ -473,7 +473,7 @@ struct RemoveOutsDependency;
 impl<'a> Rule<'a> for RemoveOutsDependency {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ge) = Gen::of(rw.ssa(), op, g) else { return false };
         let n = ge.inputs.len();
@@ -534,7 +534,7 @@ struct DeduplicateAndRemoveDead;
 impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(ge) = Gen::of(ssa, op, g) else { return false };
@@ -675,7 +675,7 @@ struct RemoveUnusedCycle;
 impl<'a> Rule<'a> for RemoveUnusedCycle {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(ge) = Gen::of(rw.ssa(), op, g) else { return false };
         if !ge.pure_tensor(rw.ssa()) {
             return false;
@@ -708,7 +708,7 @@ struct EraseIdentityGeneric;
 impl<'a> Rule<'a> for EraseIdentityGeneric {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ge) = Gen::of(rw.ssa(), op, g) else { return false };
         if ge.maps.windows(2).any(|w| w[0] != w[1]) || ge.body.len() != 1 || !ge.pure_tensor(rw.ssa()) {
@@ -738,7 +738,7 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
 }
 
 /// 常量的转置（或复制）在编译期算出（`FoldConstantTranspose`）：一进一出、maps 是置换、函数体只交出输入参数
-fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, output: ValueId, maps: &[AffineMap], body: &[OpId], args: &[ValueId]) -> bool {
+fn fold_constant_transpose(rw: &mut RuleRewriter<'_, '_>, op: OpId, input: ValueId, output: ValueId, maps: &[AffineMap], body: &[OpId], args: &[ValueId]) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let out_ty_id = ssa.value(output).ty();
@@ -806,7 +806,7 @@ struct FoldConstantTranspose;
 impl<'a> Rule<'a> for FoldConstantTranspose {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(ge) = Gen::of(rw.ssa(), op, g) else { return false };
         if ge.inputs.len() != 1 || ge.outputs.len() != 1 {
             return false;
@@ -820,7 +820,7 @@ struct FoldConstantTransposeNamed;
 impl<'a> Rule<'a> for FoldConstantTransposeNamed {
     type Root = linalg::Transpose;
 
-    fn rewrite(&self, t: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, t: &linalg::Transpose, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         use linalg::NamedStructured;
         let p = t.parts(rw.ssa());
         let (Some(maps), [input], [output]) = (p.maps.clone(), p.inputs, p.outputs) else { return false };

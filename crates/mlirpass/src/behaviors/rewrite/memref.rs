@@ -26,7 +26,7 @@ use crate::behaviors::bufferize::ViewTypes;
 use crate::behaviors::fold::cast_foldable_into_consumer;
 use crate::passes::Ofr;
 use super::bounds::{bound_int, fold_constants, DYNAMIC};
-use super::{Rewriter, Rule, RuleTable, op_rule};
+use super::{RuleRewriter, Rule, RuleTable, op_rule};
 use crate::passes::SubViewParts;
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -52,7 +52,7 @@ struct ConstSizes {
 }
 
 impl ConstSizes {
-    fn of(rw: &Rewriter<'_, '_>, ty: Ty, sizes: &[ValueId]) -> Option<Self> {
+    fn of(rw: &RuleRewriter<'_, '_>, ty: Ty, sizes: &[ValueId]) -> Option<Self> {
         let ctx = rw.ctx();
         let konst = |v: ValueId| bound_int(rw, Ofr::V(v)).filter(|&n| n >= 0);
         if !sizes.iter().any(|&v| konst(v).is_some()) {
@@ -77,7 +77,7 @@ impl ConstSizes {
 }
 
 /// 分配 `op` 的结果只被 dealloc 用、或只作 store 的目标：删掉这些用处与分配本身
-fn erase_dead(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+fn erase_dead(rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool {
     let ssa = rw.ssa();
     let v = ssa.op(op).results()[0];
     let users: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).collect();
@@ -104,7 +104,7 @@ struct AllocConst;
 impl<'a> Rule<'a> for AllocConst {
     type Root = memref::AllocOp;
 
-    fn rewrite(&self, r: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::AllocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(c) = ConstSizes::of(rw, r.memref, &r.dynamic_sizes) else { return false };
         let new = rw.create_value(&memref::AllocOp { dynamic_sizes: c.dynamic, memref: c.ty, ..r.clone() }, op);
         rw.replace_with(op, &memref::CastOp { source: new, dest: r.memref, ..Default::default() })
@@ -116,7 +116,7 @@ struct AllocaConst;
 impl<'a> Rule<'a> for AllocaConst {
     type Root = memref::AllocaOp;
 
-    fn rewrite(&self, r: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::AllocaOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(c) = ConstSizes::of(rw, r.memref, &r.dynamic_sizes) else { return false };
         let new = rw.create_value(&memref::AllocaOp { dynamic_sizes: c.dynamic, memref: c.ty, ..r.clone() }, op);
         rw.replace_with(op, &memref::CastOp { source: new, dest: r.memref, ..Default::default() })
@@ -128,7 +128,7 @@ struct FoldSelfCopy;
 impl<'a> Rule<'a> for FoldSelfCopy {
     type Root = memref::CopyOp;
 
-    fn rewrite(&self, r: &memref::CopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::CopyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if r.source != r.target {
             return false;
         }
@@ -142,7 +142,7 @@ struct FoldEmptyCopy;
 impl<'a> Rule<'a> for FoldEmptyCopy {
     type Root = memref::CopyOp;
 
-    fn rewrite(&self, r: &memref::CopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::CopyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let empty = |v: ValueId| Shaped::of(rw.ssa().value(v).ty(), ctx).and_then(|s| s.shape).is_some_and(|s| s.contains(&Dim::Static(0)));
         if !empty(r.source) && !empty(r.target) {
@@ -158,7 +158,7 @@ struct DimOfMemRefReshape;
 impl<'a> Rule<'a> for DimOfMemRefReshape {
     type Root = memref::DimOp;
 
-    fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(reshape_op) = ssa.value(r.source).defining_op() else { return false };
@@ -231,7 +231,7 @@ impl SubViewType {
     }
 
     /// 在 `op` 前建子视图，类型与原结果不同时 `memref.cast` 回去，替换 `op`
-    fn replace<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, old: &memref::SubViewOp, source: ValueId, bounds: [&[Ofr]; 3], ty: Ty) {
+    fn replace<'a>(rw: &mut RuleRewriter<'_, 'a>, op: OpId, old: &memref::SubViewOp, source: ValueId, bounds: [&[Ofr]; 3], ty: Ty) {
         let ctx = rw.ctx();
         let (offsets, static_offsets) = Ofr::split(ctx, bounds[0]);
         let (sizes, static_sizes) = Ofr::split(ctx, bounds[1]);
@@ -247,7 +247,7 @@ struct SubViewConstantArgumentFolder;
 impl<'a> Rule<'a> for SubViewConstantArgumentFolder {
     type Root = memref::SubViewOp;
 
-    fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut offsets = Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets);
         let mut sizes = Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes);
@@ -284,7 +284,7 @@ struct SubViewOpMemRefCastFolder;
 impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
     type Root = memref::SubViewOp;
 
-    fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 有常量操作数时先让常量折叠来
         if rw.ssa().op(op).operands().iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| c.result == mlircontext::Ty::INDEX)) {
@@ -308,7 +308,7 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
     type Root = memref::SubViewOp;
 
     /// 秩不变、偏移全 0、步长全 1、大小等于源的静态形状
-    fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src = rw.ssa().value(r.source).ty();
         let (Some(ss), Some(rs)) = (Shaped::of(src, ctx).and_then(|s| s.shape), Shaped::of(r.result, ctx).and_then(|s| s.shape)) else { return false };
@@ -335,7 +335,7 @@ struct ViewOpShapeFolder;
 impl<'a> Rule<'a> for ViewOpShapeFolder {
     type Root = memref::ViewOp;
 
-    fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(c) = ConstSizes::of(rw, r.result, &r.sizes) else { return false };
         let n = rw.create_value(&memref::ViewOp { sizes: c.dynamic, result: c.ty, ..r.clone() }, op);
         rw.replace_with(op, &memref::CastOp { source: n, dest: r.result, ..Default::default() })
@@ -348,7 +348,7 @@ struct ViewOpMemrefCastFolder;
 impl<'a> Rule<'a> for ViewOpMemrefCastFolder {
     type Root = memref::ViewOp;
 
-    fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.source).defining::<memref::CastOp>() else { return false };
         rw.replace_with(op, &memref::ViewOp { source: c.source, ..r.clone() })
     }

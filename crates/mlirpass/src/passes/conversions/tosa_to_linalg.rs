@@ -9,7 +9,7 @@
 //! 部分转换：其余 tosa op 原样留着。
 
 use crate::behaviors::groups_attr;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -22,7 +22,7 @@ use mlircontext::{At, StaticSingleAssignment};
 use super::Lowering;
 use super::arith_expand::B as Body;
 use super::tosa_to_tensor::{const_shape, dim};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// tosa → linalg
 pub struct TosaToLinalg {
@@ -65,7 +65,7 @@ fn parallel(ctx: &Context, n: usize) -> Attr {
 }
 
 /// 只有批维（第 0 维）动态时取 `tensor.dim v, 0`（`checkHasDynamicBatchDims`）；其余维动态返回 `None`
-fn dynamic_batch(rw: &mut Rewriter<'_, '_>, values: &[ValueId], output: Ty, before: OpId) -> Option<Vec<ValueId>> {
+fn dynamic_batch(rw: &mut RuleRewriter<'_, '_>, values: &[ValueId], output: Ty, before: OpId) -> Option<Vec<ValueId>> {
     let ctx = rw.ctx();
     let mut tys: Vec<Ty> = values.iter().map(|&v| rw.ty_of(v)).collect();
     tys.push(output);
@@ -175,7 +175,7 @@ impl<'a> Body<'_, '_, 'a> {
 
 /// 建 `linalg.generic`：`args` 为函数体入口参数的类型；函数体由 `body` 在 `linalg.yield` 前建出，返回让 yield 的值
 fn generic<'a>(
-    rw: &mut Rewriter<'_, 'a>,
+    rw: &mut RuleRewriter<'_, 'a>,
     g: linalg::Generic,
     args: &[Ty],
     before: OpId,
@@ -192,7 +192,7 @@ fn generic<'a>(
 }
 
 /// `tensor.expand_shape`；动态维的大小取源的同一组的 `tensor.dim`
-fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
+fn expand(rw: &mut RuleRewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let shape = Shaped::dims_of(result, ctx).unwrap_or_default();
     let mut output_shape = Vec::new();
@@ -207,18 +207,18 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result
     rw.create_value(&e, before)
 }
 
-fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
+fn collapse(rw: &mut RuleRewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     rw.create_value(&tensor::CollapseShapeOp { src, reassociation: groups_attr(ctx, groups), result, ..Default::default() }, before)
 }
 
-fn empty(rw: &mut Rewriter<'_, '_>, result: Ty, dynamic_sizes: Vec<ValueId>, before: OpId) -> ValueId {
+fn empty(rw: &mut RuleRewriter<'_, '_>, result: Ty, dynamic_sizes: Vec<ValueId>, before: OpId) -> ValueId {
     rw.create_value(&tensor::EmptyOp { dynamic_sizes, result, ..Default::default() }, before)
 }
 
 // ---------------------------------------------------------------- resize
 
-fn image_dims(rw: &Rewriter<'_, '_>, r: &tosa::ResizeOp) -> Option<(Vec<i64>, Vec<i64>)> {
+fn image_dims(rw: &RuleRewriter<'_, '_>, r: &tosa::ResizeOp) -> Option<(Vec<i64>, Vec<i64>)> {
     let ctx = rw.ctx();
     let (i, o) = (Shaped::dims_of(rw.ty_of(r.input), ctx)?, Shaped::dims_of(r.output, ctx)?);
     (i.len() == 4 && o.len() == 4).then_some((i, o))
@@ -233,7 +233,7 @@ struct MaterializeResizeBroadcast;
 impl<'a> Rule<'a> for MaterializeResizeBroadcast {
     type Root = tosa::ResizeOp;
 
-    fn rewrite(&self, r: &tosa::ResizeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ResizeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((i, o)) = image_dims(rw, r) else { return false };
         let (batch, channels, ih, iw, oh, ow) = (i[0], i[3], i[1], i[2], o[1], o[2]);
@@ -299,7 +299,7 @@ struct ResizeUnary;
 impl<'a> Rule<'a> for ResizeUnary {
     type Root = tosa::ResizeOp;
 
-    fn rewrite(&self, r: &tosa::ResizeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ResizeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((i, o)) = image_dims(rw, r) else { return false };
         if i[1] != 1 || i[2] != 1 || o[1] != 1 || o[2] != 1 || !supported_mode(r) {
@@ -360,7 +360,7 @@ struct GenericResize;
 impl<'a> Rule<'a> for GenericResize {
     type Root = tosa::ResizeOp;
 
-    fn rewrite(&self, r: &tosa::ResizeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ResizeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((i, _)) = image_dims(rw, r) else { return false };
         let res_e = ctx.elem(r.output);

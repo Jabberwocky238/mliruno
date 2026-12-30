@@ -19,7 +19,7 @@ use mlircontext::StaticSingleAssignment;
 use super::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
 use crate::passes::memref_view::SubViewParts;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 折叠张量切片
 #[derive(Default)]
@@ -121,7 +121,7 @@ struct TransferReadOfExtractSlice;
 impl<'a> Rule<'a> for TransferReadOfExtractSlice {
     type Root = vector::TransferReadOp;
 
-    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ext) = rw.ssa().value(r.base).defining::<tensor::ExtractSliceOp>() else { return false };
         let parts = extract_parts(rw.ssa(), &ext);
@@ -143,7 +143,7 @@ struct InsertSliceOfTransferWrite;
 impl<'a> Rule<'a> for InsertSliceOfTransferWrite {
     type Root = tensor::InsertSliceOp;
 
-    fn rewrite(&self, x: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &tensor::InsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(w) = rw.ssa().value(x.source).defining::<vector::TransferWriteOp>() else { return false };
         let parts = insert_parts(rw.ssa(), x);
@@ -172,7 +172,7 @@ struct MergeConsecutiveExtractSlice;
 impl<'a> Rule<'a> for MergeConsecutiveExtractSlice {
     type Root = tensor::ExtractSliceOp;
 
-    fn rewrite(&self, x: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &tensor::ExtractSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(prev) = rw.ssa().value(x.source).defining::<tensor::ExtractSliceOp>() else { return false };
         let (p, c) = (extract_parts(rw.ssa(), &prev), extract_parts(rw.ssa(), x));
@@ -192,7 +192,7 @@ struct InsertSliceOfInsertSlice;
 impl<'a> Rule<'a> for InsertSliceOfInsertSlice {
     type Root = tensor::InsertSliceOp;
 
-    fn rewrite(&self, x: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &tensor::InsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(src) = rw.ssa().value(x.source).defining::<tensor::InsertSliceOp>() else { return false };
         let (outer, inner) = (insert_parts(rw.ssa(), x), insert_parts(rw.ssa(), &src));

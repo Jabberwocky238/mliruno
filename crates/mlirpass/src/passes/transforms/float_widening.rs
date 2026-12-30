@@ -19,7 +19,7 @@ use mlircontext::{TypeData, FloatKind, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 哪些类型要扩、作用于哪些 op
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,7 +129,7 @@ impl Widening {
     fn run(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && self.candidate(ssa.op(o).name()) && ssa.op(o).regions().is_empty()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         // 值 → 扩到目标类型的值
         let mut widened: BTreeMap<ValueId, ValueId> = BTreeMap::new();
         for o in ops {

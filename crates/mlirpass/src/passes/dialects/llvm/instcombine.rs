@@ -31,8 +31,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use super::vec_build::width_128;
 use crate::analysis::sext;
-use crate::consts::IrBuild;
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// llvm 方言的窥孔化简
 pub struct InstCombine {
@@ -69,7 +68,7 @@ impl<E: Executor + Sync> Pass<E> for InstCombine {
 }
 
 /// 用常量 `v` 替换 `op`
-fn to_const(rw: &mut Rewriter<'_, '_>, op: OpId, w: u32, v: u64) -> bool {
+fn to_const(rw: &mut RuleRewriter<'_, '_>, op: OpId, w: u32, v: u64) -> bool {
     let ctx = rw.ctx();
     let c = rw.llvm_const_bits(ctx, w, v, At::Before(op));
     rw.replace(op, &[c]);
@@ -77,7 +76,7 @@ fn to_const(rw: &mut Rewriter<'_, '_>, op: OpId, w: u32, v: u64) -> bool {
 }
 
 /// 用已有的值替换 `op`
-fn to_value(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> bool {
+fn to_value(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId) -> bool {
     // 走不到的块里可以有用自己结果的 op（`%x = llvm.add %x, 0`）：换成自己不算化简
     if rw.ssa().op(op).results().contains(&v) {
         return false;
@@ -167,11 +166,11 @@ fn eval128(k: Bin, a: u128, b: u128) -> Option<u128> {
 }
 
 /// 二元运算 `k`（`op` 为 `lhs k rhs`，结果类型 `res`）的化简
-fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
+fn binary(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     if matches!(ctx.ty_data(res), TypeData::Integer { width: 128, .. }) {
         let ty = res.clone();
-        let k128 = |rw: &mut Rewriter<'_, '_>, v: u128| {
+        let k128 = |rw: &mut RuleRewriter<'_, '_>, v: u128| {
             let value = ctx.attr(AttrData::int((v.cast_signed()) as i128, Some(ty.clone())));
             let h_res = ty;
             let c = rw.create_value(&llvm::ConstantOp { value, res: h_res, ..Default::default() }, op);
@@ -351,7 +350,7 @@ fn scaled_gep(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<(ValueId, 
 
 /// `a | b` 是相邻两字节小端拼成的 16 位数（`zext(load p) | zext(load p+1) << 8`，两边次序任意），两次读与 or 在同一块、
 /// 第一次读到 or 之间没有可能改到 p 所指对象的 op：返回 p
-fn adjacent_bytes(rw: &Rewriter<'_, '_>, or: OpId, a: ValueId, b: ValueId) -> Option<ValueId> {
+fn adjacent_bytes(rw: &RuleRewriter<'_, '_>, or: OpId, a: ValueId, b: ValueId) -> Option<ValueId> {
     let ssa = rw.ssa();
     for (x, y) in [(a, b), (b, a)] {
         let Some((l0, p0)) = zext_byte_load(ssa, x) else { continue };
@@ -405,7 +404,7 @@ struct Add;
 impl<'a> Rule<'a> for Add {
     type Root = llvm::AddOp;
 
-    fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         binary(rw, op, Bin::Add, r.lhs, r.rhs, res)
     }
@@ -417,7 +416,7 @@ struct Sub;
 impl<'a> Rule<'a> for Sub {
     type Root = llvm::SubOp;
 
-    fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // ptrtoint (p + a) - ptrtoint (p + b) → a - b
         if let (Some(x), Some(y), Some(w)) = (rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>(), rw.ssa().value(r.rhs).defining::<llvm::PtrToIntOp>(), ctx.scalar_int_width(r.res)) {
@@ -463,7 +462,7 @@ struct Mul;
 impl<'a> Rule<'a> for Mul {
     type Root = llvm::MulOp;
 
-    fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         binary(rw, op, Bin::Mul, r.lhs, r.rhs, res)
     }
@@ -475,7 +474,7 @@ struct And;
 impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
 
-    fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if let Some(c) = nan_pair(rw.ssa(), r.lhs, r.rhs, false) {
             return rw.replace_with(op, &c);
@@ -864,7 +863,7 @@ struct SplatOfExtract;
 impl<'a> Rule<'a> for SplatOfExtract {
     type Root = llvm::ShuffleVectorOp;
 
-    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let AttrData::DenseArray { values, .. } = ctx.attr_data(r.mask) else { return false };
@@ -898,7 +897,7 @@ struct InsertChainSplat;
 impl<'a> Rule<'a> for InsertChainSplat {
     type Root = llvm::InsertElementOp;
 
-    fn rewrite(&self, r: &llvm::InsertElementOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::InsertElementOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let res = ssa.op(op).results()[0];
@@ -939,7 +938,7 @@ struct Or;
 impl<'a> Rule<'a> for Or {
     type Root = llvm::OrOp;
 
-    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 相邻两字节拼成 u16（小端，同 LLVM 的读合并）：zext(load p) | zext(load p+1) << 8 → zext(load i16 p)。
         // deflate find_match 的 read_u16_le：两条 ldrb + orr 成一条 ldurh
@@ -1093,7 +1092,7 @@ struct Xor;
 impl<'a> Rule<'a> for Xor {
     type Root = llvm::XOrOp;
 
-    fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) == Some(1) && rw.ssa().const_u64(r.rhs) == Some(1) {
             let ssa = rw.ssa();
@@ -1142,7 +1141,7 @@ impl<'a> Rule<'a> for Xor {
 /// 有符号或无符号，外面可再套一层 sext），`icmp P v, C` 只看 v ∈ {-1, 0, 1} 里哪些满足：{-1} → `x < y`、{0} → `x == y`、
 /// {1} → `x > y`、{-1, 0} → `x <= y`、{0, 1} → `x >= y`、{-1, 1} → `x != y`，全满足 / 都不满足为常量（同 LLVM InstCombine
 /// 对 scmp / ucmp 的折叠）。serde_json BTreeMap insert 的键比较：memcmp 之后先物化 Ordering 再 `cmn #1; b.eq`
-fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Option<bool> {
+fn three_way_cmp(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Option<bool> {
     let ctx = rw.ctx();
     use llvm::ICmpPredicate as P;
     let ssa = rw.ssa();
@@ -1202,7 +1201,7 @@ fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Optio
 /// xor 提公因式（and 对 xor 可分配，同 LLVM InstCombine 的 tryFactorization）：
 /// `(x & y) ^ (x & z)` → `x & (y ^ z)`；隔一层 xor 也做：`(p ^ (x & y)) ^ (x & z)` → `p ^ (x & (y ^ z))`。
 /// 被吃掉的 and、里层 xor 都只此一处用。SHA-1 的多数函数 Maj = (b&c) ^ (b&d) ^ (c&d)：5 条 → 4 条
-fn xor_factor(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
+fn xor_factor(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
     let ssa = rw.ssa();
     let single = |v: ValueId| ssa.value(v).uses().len() == 1;
     let and = |v: ValueId| ssa.value(v).defining::<llvm::AndOp>().filter(|_| single(v)).map(|a| (a.lhs, a.rhs));
@@ -1246,7 +1245,7 @@ struct Shl;
 impl<'a> Rule<'a> for Shl {
     type Root = llvm::ShlOp;
 
-    fn rewrite(&self, r: &llvm::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ShlOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         binary(rw, op, Bin::Shl, r.lhs, r.rhs, res)
     }
@@ -1258,7 +1257,7 @@ struct LShr;
 impl<'a> Rule<'a> for LShr {
     type Root = llvm::LShrOp;
 
-    fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // `(X << c1) >> c2`（逻辑右移，同 LLVM InstCombine），c1 <= c2，左移带 `nuw` 或 X 是不宽于 `位宽 - c1` 位的整数零扩展来的
         // （左移不丢位）：`X >> (c2 - c1)`，c1 = c2 时就是 X。fastrand `u8(..8)` 的旋转量 `((x as u32 as u64) << 3) >> 32`
@@ -1289,7 +1288,7 @@ struct AShr;
 impl<'a> Rule<'a> for AShr {
     type Root = llvm::AShrOp;
 
-    fn rewrite(&self, r: &llvm::AShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::AShrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         binary(rw, op, Bin::AShr, r.lhs, r.rhs, res)
     }
@@ -1301,7 +1300,7 @@ struct UDiv;
 impl<'a> Rule<'a> for UDiv {
     type Root = llvm::UDivOp;
 
-    fn rewrite(&self, r: &llvm::UDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::UDivOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         binary(rw, op, Bin::UDiv, r.lhs, r.rhs, res)
     }
@@ -1313,7 +1312,7 @@ struct SDiv;
 impl<'a> Rule<'a> for SDiv {
     type Root = llvm::SDivOp;
 
-    fn rewrite(&self, r: &llvm::SDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SDivOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         binary(rw, op, Bin::SDiv, r.lhs, r.rhs, res)
     }
@@ -1325,7 +1324,7 @@ struct URem;
 impl<'a> Rule<'a> for URem {
     type Root = llvm::URemOp;
 
-    fn rewrite(&self, r: &llvm::URemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::URemOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         binary(rw, op, Bin::URem, r.lhs, r.rhs, res)
     }
@@ -1337,7 +1336,7 @@ struct SRem;
 impl<'a> Rule<'a> for SRem {
     type Root = llvm::SRemOp;
 
-    fn rewrite(&self, r: &llvm::SRemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SRemOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         binary(rw, op, Bin::SRem, r.lhs, r.rhs, res)
     }
@@ -1355,7 +1354,7 @@ impl<'a> Rule<'a> for ICmpThreeWay {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 17;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1375,7 +1374,7 @@ impl<'a> Rule<'a> for ICmpEdgeRange {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 16;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1401,7 +1400,7 @@ impl<'a> Rule<'a> for ICmpSignBit {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 15;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1429,7 +1428,7 @@ impl<'a> Rule<'a> for ICmpPtrSameBase {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 14;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1453,7 +1452,7 @@ impl<'a> Rule<'a> for ICmpGepZero {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 13;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1484,7 +1483,7 @@ impl<'a> Rule<'a> for ICmpConstFold {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 12;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1505,7 +1504,7 @@ impl<'a> Rule<'a> for ICmpSameOperand {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 11;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1528,7 +1527,7 @@ impl<'a> Rule<'a> for ICmpKnownLowZeros {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 10;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1566,7 +1565,7 @@ impl<'a> Rule<'a> for ICmpBitEqMask {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 10;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let np = match r.predicate {
             ICmpPredicate::Eq => ICmpPredicate::Ne,
@@ -1593,7 +1592,7 @@ impl<'a> Rule<'a> for ICmpUSubSatZero {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 9;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1628,7 +1627,7 @@ impl<'a> Rule<'a> for ICmpSelectZero {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 8;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1662,7 +1661,7 @@ impl<'a> Rule<'a> for ICmpConstToRhs {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 7;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1686,14 +1685,14 @@ impl<'a> Rule<'a> for ICmpSelectSplit {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 6;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
         }
         let Some(w) = ctx.scalar_int_width(rw.ssa().value(r.lhs).ty()) else { return false };
         let Some((sel, ka, kb)) = select_arms(rw, r, w) else { return false };
-        let one = |rw: &mut Rewriter<'_, 'a>, b: bool| rw.llvm_const_bits(ctx, 1, u64::from(b), At::Before(op));
+        let one = |rw: &mut RuleRewriter<'_, 'a>, b: bool| rw.llvm_const_bits(ctx, 1, u64::from(b), At::Before(op));
         match (ka, kb) {
             (Some(a), Some(b)) => {
                 let (t, f) = (one(rw, a), one(rw, b));
@@ -1731,7 +1730,7 @@ impl<'a> Rule<'a> for ICmpSubZero {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 5;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1766,7 +1765,7 @@ impl<'a> Rule<'a> for ICmpAllocaNonZero {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 4;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1796,7 +1795,7 @@ impl<'a> Rule<'a> for ICmpCanonicalizeConst {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 3;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1851,7 +1850,7 @@ impl<'a> Rule<'a> for ICmpZero {
     type Root = llvm::ICmpOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if ctx.scalar_int_width(r.res) != Some(1) {
             return false;
@@ -1883,7 +1882,7 @@ impl<'a> Rule<'a> for ICmpZero {
 
 /// icmp eq / ne (select c, A, B), C 的进入条件：eq / ne、右边是常量 C、左边是只用一次的 select；给出 select 与两臂和 C
 /// 比较的已知结果（eq 时"相等"、ne 时"不等"；C 有一位这一臂不可能为 1 时一定不等）
-fn select_arms(rw: &Rewriter<'_, '_>, r: &llvm::ICmpOp, w: u32) -> Option<(llvm::SelectOp, Option<bool>, Option<bool>)> {
+fn select_arms(rw: &RuleRewriter<'_, '_>, r: &llvm::ICmpOp, w: u32) -> Option<(llvm::SelectOp, Option<bool>, Option<bool>)> {
     if !matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) {
         return None;
     }
@@ -1911,7 +1910,7 @@ struct Select;
 impl<'a> Rule<'a> for Select {
     type Root = llvm::SelectOp;
 
-    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if let Some(c) = rw.ssa().const_u64(r.condition)
             && ctx.scalar_int_width(rw.ssa().value(r.condition).ty()) == Some(1)
@@ -2013,7 +2012,7 @@ fn cast_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(Cast, ValueI
 }
 
 /// 从 `x` 按种类 `k` 变到类型 `res`（宽度相同就是 `x`）
-fn cast_to(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, x: ValueId, res: Ty) -> bool {
+fn cast_to(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Cast, x: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let (Some(from), Some(to)) = (width_128(ctx, rw.ssa().value(x).ty()), width_128(ctx, res)) else { return false };
     if from == to {
@@ -2029,7 +2028,7 @@ fn cast_to(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, x: ValueId, res: Ty) ->
 }
 
 /// 扩展 / 截断 `k`（`arg` → `res`）的化简
-fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: Ty) -> bool {
+fn cast(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let (Some(from), Some(to)) = (width_128(ctx, rw.ssa().value(arg).ty()), width_128(ctx, res)) else { return false };
     // i128 常量截到 ≤ 64 位
@@ -2064,7 +2063,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: Ty) -> 
 }
 
 /// 涉及 64 位以上的扩展 / 截断：只做 `trunc (zext/sext x)` 与同种合并（常量由 [`binary`] 的 i128 分支折）
-fn cast_wide(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: Ty, to: u32) -> bool {
+fn cast_wide(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: Ty, to: u32) -> bool {
     let ctx = rw.ctx();
     let Some((inner, x)) = cast_of(rw.ssa(), arg) else { return false };
     match (k, inner) {
@@ -2085,7 +2084,7 @@ struct ZExt;
 impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
 
-    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // zext (x <s 0) → x >>u (W−1)（单位比较再扩展就是那一位本身，同 LLVM）；W 与结果宽不同时再截 / 扩。
         if let Some(c) = rw.ssa().value(r.arg).defining::<llvm::ICmpOp>()
@@ -2122,7 +2121,7 @@ struct SExt;
 impl<'a> Rule<'a> for SExt {
     type Root = llvm::SExtOp;
 
-    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let res = r.res.clone();
         cast(rw, op, Cast::SExt, r.arg, res)
     }
@@ -2134,7 +2133,7 @@ struct Trunc;
 impl<'a> Rule<'a> for Trunc {
     type Root = llvm::TruncOp;
 
-    fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if let Some(v) = trunc_of_pair(rw.ssa(), r)
         {
@@ -2211,7 +2210,7 @@ struct Gep;
 impl<'a> Rule<'a> for Gep {
     type Root = llvm::GEPOp;
 
-    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let (base, off) = crate::analysis::decompose(ssa, ssa.op(op).results()[0]);
@@ -2252,7 +2251,7 @@ struct GepSplitConst;
 impl<'a> Rule<'a> for GepSplitConst {
     type Root = llvm::GEPOp;
 
-    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let single_dynamic = matches!(ctx.attr_data(r.raw_constant_indices), AttrData::DenseArray { values, .. } if values.len() == 1 && values[0] == DYNAMIC);
@@ -2419,7 +2418,7 @@ struct Bitcast;
 impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
-    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if rw.ssa().value(r.arg).ty() == r.res {
             return to_value(rw, op, r.arg);
@@ -2450,7 +2449,7 @@ struct PtrToInt;
 impl<'a> Rule<'a> for PtrToInt {
     type Root = llvm::PtrToIntOp;
 
-    fn rewrite(&self, r: &llvm::PtrToIntOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::PtrToIntOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(w) = ctx.scalar_int_width(r.res) else { return false };
         if rw.ssa().value(r.arg).defining::<llvm::ZeroOp>().is_none() {
@@ -2468,7 +2467,7 @@ struct IntToPtr;
 impl<'a> Rule<'a> for IntToPtr {
     type Root = llvm::IntToPtrOp;
 
-    fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(p) = ssa.value(r.arg).defining::<llvm::PtrToIntOp>() else { return false };
@@ -2488,7 +2487,7 @@ impl<'a> Rule<'a> for FunnelShift {
 
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(w) = ctx.scalar_int_width(r.res) else { return false };
         let ssa = rw.ssa();
@@ -2535,7 +2534,7 @@ const NONNULL_DEPTH: u32 = 8;
 
 /// 指针 `p` 一定不是 null（同 LLVM isKnownNonZero 对指针）：`alloca`、全局量地址、带 `llvm.nonnull` 的参数、非空指针上
 /// inbounds 的 gep、两臂都非空的 select、各入边都非空的块参数（在环上按归纳法：先假定自己非空）
-fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<ValueId>) -> bool {
+fn known_nonnull(rw: &RuleRewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<ValueId>) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     if seen.contains(&p) {
@@ -2598,7 +2597,7 @@ struct GepNull;
 impl<'a> Rule<'a> for GepNull {
     type Root = llvm::ICmpOp;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use ICmpPredicate as P;
         let ssa = rw.ssa();
@@ -2650,7 +2649,7 @@ struct MinMaxCmp;
 impl<'a> Rule<'a> for MinMaxCmp {
     type Root = llvm::ICmpOp;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         use ICmpPredicate as P;
         let ssa = rw.ssa();
         // （min 还是 max，两边）
@@ -2695,7 +2694,7 @@ struct ThreeWay;
 impl<'a> Rule<'a> for ThreeWay {
     type Root = llvm::ICmpOp;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use ICmpPredicate as P;
         let ssa = rw.ssa();

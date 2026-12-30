@@ -35,7 +35,7 @@ use crate::passes::conversions::Cast;
 use crate::passes::conversions::vec_rule::{Red, VConstant, VExtShort, VExtract, VTruncShort, VZero, VecRule, VecSelect, VecTarget, const_lanes, count, int_lanes, lanes, pack, register_reduce, short_lanes, shuffle_mask, splat_bits};
 use super::emit::{Class, Emit, VV, XV, is_mask};
 use super::isel::X86;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 32 位虚拟通用寄存器（`movd` / `pextrw` 的结果）
 const XD: Gpr = Gpr { size: Size::D, num: None };
@@ -179,7 +179,7 @@ enum IBin {
 impl VecSelect for IBin {
     type Args = [ValueId; 2];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
         let ctx = rw.ctx();
         let Some((lane, false)) = lanes(ctx, res) else { return false };
         if self == IBin::Mul && lane == 8 {
@@ -274,7 +274,7 @@ fn shift_lanes(e: &mut Emit<'_, '_, '_>, k: Shift, lane: u32, a: ValueId, s: Val
 impl VecSelect for Shift {
     type Args = [ValueId; 2];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
         let ctx = rw.ctx();
         let Some((lane, false)) = lanes(ctx, res) else { return false };
         if lane == 8 || (self == Shift::AShr && lane == 64) {
@@ -311,7 +311,7 @@ struct VFloat(FBin);
 impl VecSelect for VFloat {
     type Args = [ValueId; 2];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
         let ctx = rw.ctx();
         let Some((lane, true)) = lanes(ctx, res) else { return false };
         let mut e = Emit::new(rw, op);
@@ -338,7 +338,7 @@ struct VFNeg;
 impl<'a> Rule<'a> for VFNeg {
     type Root = llvm::FNegOp;
 
-    fn rewrite(&self, r: &llvm::FNegOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FNegOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((lane, true)) = lanes(ctx, r.res) else { return false };
         let mut e = Emit::new(rw, op);
@@ -354,7 +354,7 @@ struct VICmp;
 impl<'a> Rule<'a> for VICmp {
     type Root = llvm::ICmpOp;
 
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((lane, false)) = lanes(ctx, rw.ssa().value(r.lhs).ty()) else { return false };
         use ICmpPredicate as P;
@@ -427,7 +427,7 @@ struct MinMax {
 impl VecSelect for MinMax {
     type Args = [ValueId; 2];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [a, b]: [ValueId; 2], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [a, b]: [ValueId; 2], res: Ty) -> bool {
         let ctx = rw.ctx();
         let Some((lane, false)) = lanes(ctx, res) else { return false };
         if lane == 64 || is_mask(ctx, res) {
@@ -473,7 +473,7 @@ struct VFCmp;
 impl<'a> Rule<'a> for VFCmp {
     type Root = llvm::FCmpOp;
 
-    fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((lane, true)) = lanes(ctx, rw.ssa().value(r.lhs).ty()) else { return false };
         let mut e = Emit::new(rw, op);
@@ -519,7 +519,7 @@ struct VSelect;
 impl<'a> Rule<'a> for VSelect {
     type Root = llvm::SelectOp;
 
-    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if lanes(ctx, r.res).is_none() {
             return false;
@@ -545,7 +545,7 @@ struct VBitcast;
 /// `i1` 向量（`arg`，每道全 0 / 全 1）→ 同位数的整数，第 i 位是第 i 道（同 LLVM 的 movmsk）：16 道 `pmovmskb`，8 道先
 /// `packsswb` 成字节（结果低 8 位，高位是重复的一份，窄整数高位本来就不定义），4 道 `movmskps`，2 道 `movmskpd`。
 /// 掩码来自 `icmp slt x, 0` 时直接取 `x` 各道的符号位，不先比较（`packsswb` 饱和不改符号）
-fn mask_bits(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, w: u32) -> bool {
+fn mask_bits(rw: &mut RuleRewriter<'_, '_>, op: OpId, arg: ValueId, w: u32) -> bool {
     let ctx = rw.ctx();
     let Some((lane, _)) = lanes(ctx, rw.ssa().value(arg).ty()) else { return false };
     if count(lane) != w {
@@ -577,7 +577,7 @@ fn mask_bits(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, w: u32) -> bool 
 impl<'a> Rule<'a> for VBitcast {
     type Root = llvm::BitcastOp;
 
-    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.arg);
         if is_mask(ctx, ty)
@@ -627,7 +627,7 @@ struct IToF {
 impl VecSelect for IToF {
     type Args = [ValueId; 1];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
         let ctx = rw.ctx();
         let (Some((l, n)), Some((fl, true))) = (int_lanes(ctx, rw.ssa().value(arg).ty()), lanes(ctx, res)) else { return false };
         if n != count(fl) || !matches!(l, 8 | 16 | 32) || (l == 32 && !self.signed) {
@@ -657,7 +657,7 @@ struct FToI {
 impl VecSelect for FToI {
     type Args = [ValueId; 1];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
         let ctx = rw.ctx();
         let (Some((fl, true)), Some((l, n))) = (lanes(ctx, rw.ssa().value(arg).ty()), int_lanes(ctx, res)) else { return false };
         if n != count(fl) || !matches!(l, 8 | 16 | 32) || (l == 32 && !self.signed) {
@@ -686,7 +686,7 @@ struct ExtMask {
 impl VecSelect for ExtMask {
     type Args = [ValueId; 1];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
         let ctx = rw.ctx();
         let from = rw.ssa().value(arg).ty();
         let Some((lane, false)) = lanes(ctx, res) else { return false };
@@ -713,7 +713,7 @@ struct FMulAdd;
 impl<'a> Rule<'a> for FMulAdd {
     type Root = llvm::FMulAddOp;
 
-    fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(c) = Class::of(ctx, r.res) else { return false };
         let mut e = Emit::new(rw, op);
@@ -749,7 +749,7 @@ struct VInsert;
 impl<'a> Rule<'a> for VInsert {
     type Root = llvm::InsertElementOp;
 
-    fn rewrite(&self, r: &llvm::InsertElementOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::InsertElementOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((lane, float)) = lanes(ctx, r.res) else { return false };
         let mask = is_mask(ctx, r.res);
@@ -819,7 +819,7 @@ struct VShuffle;
 impl<'a> Rule<'a> for VShuffle {
     type Root = llvm::ShuffleVectorOp;
 
-    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src = rw.ssa().value(r.v1).ty();
         let Some((lane, float)) = lanes(ctx, r.res) else { return false };
@@ -886,7 +886,7 @@ struct VSubvector;
 impl<'a> Rule<'a> for VSubvector {
     type Root = llvm::ShuffleVectorOp;
 
-    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some((lane, n)), Some((to, m))) = (int_lanes(ctx, rw.ssa().value(r.v1).ty()), short_lanes(ctx, r.res)) else { return false };
         let Some(mask) = shuffle_mask(ctx, r.mask) else { return false };
@@ -930,7 +930,7 @@ fn unpack_lo(e: &mut Emit<'_, '_, '_>, lane: u32, a: ValueId, b: ValueId) -> Opt
 impl VecSelect for Red<IBin> {
     type Args = [ValueId; 1];
 
-    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [v]: [ValueId; 1], _: Ty) -> bool {
+    fn select(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, [v]: [ValueId; 1], _: Ty) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(v);
         let Some((lane, false)) = lanes(ctx, ty) else { return false };

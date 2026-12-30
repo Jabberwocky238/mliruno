@@ -8,7 +8,6 @@
 
 use crate::consts::CtxBuild;
 use mlircontext::{At, Context, TypeTrait};
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId};
@@ -19,7 +18,7 @@ use mlirformat::Shaped;
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::passes::conversions::llvm_const::total_bits;
 use super::index::{I32, LOCAL_SIZE, id_range, lane_id, ockl_dim, to_index};
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(SubgroupId(types, chipset)).add(Broadcast(types)).add(Ballot).add(Shuffle);
@@ -30,7 +29,7 @@ struct SubgroupId(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for SubgroupId {
     type Root = gpu::SubgroupIdOp;
 
-    fn rewrite(&self, r: &gpu::SubgroupIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::SubgroupIdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let v = if self.1.major >= 12 {
             let range = r.upper_bound.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).and_then(|n| i64::try_from(n).ok()).map(|n| super::index::range(ctx, 32, 0, n));
@@ -40,7 +39,7 @@ impl<'a> Rule<'a> for SubgroupId {
             let ty = Cast::make(rw, op, &rocdl::ThreadIdYOp { range: id_range(rw, op, false, 1, &None), res: Ty::I32, ..Default::default() });
             let tz = Cast::make(rw, op, &rocdl::ThreadIdZOp { range: id_range(rw, op, false, 2, &None), res: Ty::I32, ..Default::default() });
             let flags = IntegerOverflowFlags::nsw | IntegerOverflowFlags::nuw;
-            let dim = |rw: &mut Rewriter<'_, 'a>, d| {
+            let dim = |rw: &mut RuleRewriter<'_, 'a>, d| {
                 let v = ockl_dim(rw, op, LOCAL_SIZE, d, None, true);
                 Cast::make(rw, op, &llvm::TruncOp { arg: v, overflow_flags: flags, res: I32, ..Default::default() })
             };
@@ -87,12 +86,12 @@ fn plain(ctx: &Context, t: Ty) -> bool {
     total_bits(ctx, t).is_some() && (Shaped::of(t, ctx).is_some() || matches!(ctx.ty_data(t), TypeData::Integer { .. } | TypeData::Float(_)))
 }
 
-fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
+fn bitcast(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
     Cast::make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
 }
 
 /// 值拆成若干 `dst`（MLIR `decomposeValueImpl`）：聚合逐成员拆，指针等不定长的原样，数值按位宽 zext / 拆向量
-fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty, out: &mut Vec<ValueId>) {
+fn decompose(rw: &mut RuleRewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty, out: &mut Vec<ValueId>) {
     let ctx = rw.ctx();
     let st = rw.ssa().value(src).ty();
     if st == dst {
@@ -138,7 +137,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty, out: &m
 }
 
 /// [`decompose`] 的反操作（MLIR `composeValueImpl`）
-fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, dst: Ty) -> ValueId {
+fn compose(rw: &mut RuleRewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, dst: Ty) -> ValueId {
     let ctx = rw.ctx();
     if let Some(ms) = members(ctx, dst) {
         let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: dst, ..Default::default() });
@@ -199,7 +198,7 @@ struct Broadcast(LlvmTypes);
 impl<'a> Rule<'a> for Broadcast {
     type Root = gpu::SubgroupBroadcastOp;
 
-    fn rewrite(&self, r: &gpu::SubgroupBroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::SubgroupBroadcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = self.0.convert(ctx, r.result);
         let src = Cast::to(rw, r.src, ty, op);
@@ -207,7 +206,7 @@ impl<'a> Rule<'a> for Broadcast {
             (gpu::BroadcastType::specific_lane, [lane]) => Some(*lane),
             _ => None,
         };
-        let read = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
+        let read = |rw: &mut RuleRewriter<'_, 'a>, v: ValueId| {
             let t = rw.ssa().value(v).ty();
             match lane {
                 Some(l) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: v, src1: l, res: t, ..Default::default() }),
@@ -235,7 +234,7 @@ struct Ballot;
 impl<'a> Rule<'a> for Ballot {
     type Root = gpu::BallotOp;
 
-    fn rewrite(&self, r: &gpu::BallotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::BallotOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !matches!(ctx.ty_data(r.result), TypeData::Integer { width: 32 | 64, .. }) {
             return false;
@@ -258,7 +257,7 @@ struct Shuffle;
 impl<'a> Rule<'a> for Shuffle {
     type Root = gpu::ShuffleOp;
 
-    fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = r.shuffle_result;
         let Some(n) = bits(ctx, ty).filter(|b| *b == 32 || *b == 64) else { return false };

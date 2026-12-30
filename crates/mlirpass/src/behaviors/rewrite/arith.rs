@@ -10,7 +10,7 @@ use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate, IntegerOverflowFlags};
 
 use crate::behaviors::fold::{float_to_int, int_to_float};
-use super::{Rewriter, Rule, RuleTable, op_rule, op_rule_of};
+use super::{RuleRewriter, Rule, RuleTable, op_rule, op_rule_of};
 
 pub(super) fn register(t: &mut RuleTable) {
     // addi(addi(x, c0), c1) → addi(x, c0 + c1)
@@ -187,31 +187,31 @@ pub(super) fn register(t: &mut RuleTable) {
 
 
 /// 定义 `v` 的 op 是 `T` 时的结构体
-fn def<T: mlircontext::Op>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<T> {
+fn def<T: mlircontext::Op>(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<T> {
     rw.ssa().value(v).defining::<T>()
 }
 
 /// `inner`、`outer` 都是整数常量（标量或 splat）时，新建它们按 `f` 合并成的常量
-fn merged(rw: &mut Rewriter<'_, '_>, op: OpId, inner: ValueId, outer: ValueId, f: fn(ApInt, ApInt) -> ApInt, ty: Ty) -> Option<ValueId> {
+fn merged(rw: &mut RuleRewriter<'_, '_>, op: OpId, inner: ValueId, outer: ValueId, f: fn(ApInt, ApInt) -> ApInt, ty: Ty) -> Option<ValueId> {
     let fold = rw.behaviors().fold();
     let (c0, c1) = (fold.scalar_int_of(rw.ctx(), rw.ssa(), inner)?, fold.scalar_int_of(rw.ctx(), rw.ssa(), outer)?);
     Some(int_constant(rw, f(c0, c1), ty, op))
 }
 
 /// `v` 是 `muli(x, -1)` 时的 `x`
-fn negated(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
+fn negated(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
     let m = def::<arith::MulI>(rw, v)?;
     is_all_ones(rw, m.rhs).then_some(m.lhs)
 }
 
 /// `op` 把 `x` 扩展成的 `ext` 截断，只截掉了扩展出来的位
-fn only_extended(rw: &Rewriter<'_, '_>, ext: ValueId, op: OpId, x: ValueId) -> bool {
+fn only_extended(rw: &RuleRewriter<'_, '_>, ext: ValueId, op: OpId, x: ValueId) -> bool {
     let (w_ext, w_tr, w_x) = (elem_width(rw, ext), elem_width(rw, rw.ssa().op(op).results()[0]), elem_width(rw, x));
     w_ext > w_tr && w_tr > w_x && w_x > 0
 }
 
 /// `v` 是整数标量常量、类型就是 `ty`（DRR 的 `IntAttrTypeMatchesResult`）时的值
-fn int_const_of(rw: &Rewriter<'_, '_>, v: ValueId, ty: Ty) -> Option<ApInt> {
+fn int_const_of(rw: &RuleRewriter<'_, '_>, v: ValueId, ty: Ty) -> Option<ApInt> {
     let ctx = rw.ctx();
     let k = Const::of(ctx, rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v)?)?;
     if k.elements || k.ty != ty || Shaped::int_width_of(k.ty, ctx).is_none() {
@@ -221,7 +221,7 @@ fn int_const_of(rw: &Rewriter<'_, '_>, v: ValueId, ty: Ty) -> Option<ApInt> {
 }
 
 /// `v` 是值全为 -1 的整数常量（标量或 splat：`getIntOrSplatIntValue(..)->isAllOnes()`）
-fn is_all_ones(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn is_all_ones(rw: &RuleRewriter<'_, '_>, v: ValueId) -> bool {
     let ctx = rw.ctx();
     let Some(k) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v).and_then(|a| Const::of(ctx, a)) else { return false };
     let Some(&first) = k.values.first() else { return false };
@@ -229,24 +229,24 @@ fn is_all_ones(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
 }
 
 /// 在 `before` 之前新建值为 `k` 的 `arith.constant`，返回它的结果
-fn constant(rw: &mut Rewriter<'_, '_>, k: Const, before: OpId) -> ValueId {
+fn constant(rw: &mut RuleRewriter<'_, '_>, k: Const, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = k.ty;
     rw.create_value(&arith::Constant { value: k.into_attr(ctx), result, ..Default::default() }, before)
 }
 
 /// 在 `before` 之前新建类型为 `ty`、值为 `v` 的整数标量常量
-fn int_constant(rw: &mut Rewriter<'_, '_>, v: ApInt, ty: Ty, before: OpId) -> ValueId {
+fn int_constant(rw: &mut RuleRewriter<'_, '_>, v: ApInt, ty: Ty, before: OpId) -> ValueId {
     constant(rw, Const::int(v, ty), before)
 }
 
 /// 新建 `addi(lhs, rhs)` 并替换根 `root`
-fn replace_with_addi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, ty: Ty) -> bool {
+fn replace_with_addi(rw: &mut RuleRewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, ty: Ty) -> bool {
     rw.replace_with(root, &arith::AddI { lhs, rhs, overflow_flags: flags, result: ty, ..Default::default() })
 }
 
 /// 新建 `subi(lhs, rhs)` 并替换根 `root`
-fn replace_with_subi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, ty: Ty) -> bool {
+fn replace_with_subi(rw: &mut RuleRewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, ty: Ty) -> bool {
     rw.replace_with(root, &arith::SubI { lhs, rhs, overflow_flags: flags, result: ty, ..Default::default() })
 }
 
@@ -261,7 +261,7 @@ impl<'a> Rule<'a> for SubISubILhsRhsLhs {
     type Root = arith::SubI;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         if inner.lhs != r.rhs {
@@ -315,7 +315,7 @@ impl<'a> Rule<'a> for XOrINotCmpI {
     type Root = arith::XOrI;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(cmp) = rw.ssa().value(r.lhs).defining::<arith::CmpI>() else { return false };
         let i1 = Ty::I1;
         if !int_const_of(rw, r.rhs, i1).is_some_and(ApInt::is_one) {
@@ -328,18 +328,18 @@ impl<'a> Rule<'a> for XOrINotCmpI {
 // ---- 第二批：共用 ----
 
 /// 标量或元素的位宽（`getScalarOrElementWidth`）
-fn elem_width(rw: &Rewriter<'_, '_>, v: ValueId) -> u32 {
+fn elem_width(rw: &RuleRewriter<'_, '_>, v: ValueId) -> u32 {
     let ctx = rw.ctx();
     ctx.bit_width(rw.ssa().value(v).ty()).unwrap_or(0)
 }
 
 /// 两个值类型相同（DRR 的 `TypesMatch`）
-fn same_type(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
+fn same_type(rw: &RuleRewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
     rw.ssa().value(a).ty() == rw.ssa().value(b).ty()
 }
 
 /// `v` 是常量时的值（标量或 splat 取那个元素）
-fn splat_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Scalar> {
+fn splat_of(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Scalar> {
     let ctx = rw.ctx();
     let k = Const::of(ctx, rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v)?)?;
     let first = *k.values.first()?;
@@ -356,7 +356,7 @@ fn default_rounding(rm: Option<arith::RoundingMode>) -> bool {
 // ---- *_extended ----
 
 /// `*_extended(x, y)` → [只算低半的 `low`, x]：高半部分没人用
-fn low_half(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, low: &impl mlircontext::Op) -> bool {
+fn low_half(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, low: &impl mlircontext::Op) -> bool {
     if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
         return false;
     }
@@ -371,7 +371,7 @@ struct MulSIExtendedRhsOne;
 impl<'a> Rule<'a> for MulSIExtendedRhsOne {
     type Root = arith::MulSIExtended;
 
-    fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 值为 1 且严格为正（i1 的 1 是 -1，不算）
         let Some(one) = splat_of(rw, r.rhs).and_then(Scalar::int) else { return false };
@@ -414,12 +414,12 @@ impl<'a> Rule<'a> for MulSIExtendedRhsOne {
 // ---- 位运算与扩展 ----
 
 /// 两边都是 extui / extsi 时取出被扩展的值与 nneg：(x, y, nneg_x, nneg_y)
-fn both_extui(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> Option<(ValueId, ValueId, bool, bool)> {
+fn both_extui(rw: &RuleRewriter<'_, '_>, a: ValueId, b: ValueId) -> Option<(ValueId, ValueId, bool, bool)> {
     let (ea, eb) = (rw.ssa().value(a).defining::<arith::ExtUI>()?, rw.ssa().value(b).defining::<arith::ExtUI>()?);
     same_type(rw, ea.input, eb.input).then_some((ea.input, eb.input, ea.non_neg, eb.non_neg))
 }
 
-fn both_extsi(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> Option<(ValueId, ValueId)> {
+fn both_extsi(rw: &RuleRewriter<'_, '_>, a: ValueId, b: ValueId) -> Option<(ValueId, ValueId)> {
     let (ea, eb) = (rw.ssa().value(a).defining::<arith::ExtSI>()?, rw.ssa().value(b).defining::<arith::ExtSI>()?);
     same_type(rw, ea.input, eb.input).then_some((ea.input, eb.input))
 }
@@ -432,7 +432,7 @@ enum Bitwise {
     Xor,
 }
 
-fn bitwise(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, x: ValueId, y: ValueId) -> ValueId {
+fn bitwise(rw: &mut RuleRewriter<'_, '_>, root: OpId, k: Bitwise, x: ValueId, y: ValueId) -> ValueId {
     let result = rw.ty_of(x);
     match k {
         Bitwise::And => rw.create_value(&arith::AndI {
@@ -457,7 +457,7 @@ fn bitwise(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, x: ValueId, y: Val
 }
 
 /// op(extui(x), extui(y)) → extui(op(x, y))；nneg 由 `nneg` 合并
-fn of_extui(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs: ValueId, out: Ty, nneg: fn(bool, bool) -> bool) -> bool {
+fn of_extui(rw: &mut RuleRewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs: ValueId, out: Ty, nneg: fn(bool, bool) -> bool) -> bool {
     let Some((x, y, n1, n2)) = both_extui(rw, lhs, rhs) else { return false };
     let v = bitwise(rw, root, k, x, y);
     rw.replace_with(root, &arith::ExtUI {
@@ -469,7 +469,7 @@ fn of_extui(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs
 }
 
 /// op(extsi(x), extsi(y)) → extsi(op(x, y))
-fn of_extsi(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs: ValueId, out: Ty) -> bool {
+fn of_extsi(rw: &mut RuleRewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs: ValueId, out: Ty) -> bool {
     let Some((x, y)) = both_extsi(rw, lhs, rhs) else { return false };
     let v = bitwise(rw, root, k, x, y);
     rw.replace_with(root, &arith::ExtSI {
@@ -488,7 +488,7 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
     type Root = arith::TruncI;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(sh) = rw.ssa().value(r.input).defining::<arith::ShRSI>() else { return false };
         let Some(c) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), sh.rhs) else { return false };
@@ -520,7 +520,7 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
 // ---- 比较 ----
 
 /// cmpi(eq / ne, ext a, ext b) → cmpi(eq / ne, a, b)（同种扩展、a 与 b 同类型）
-fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, r: &arith::CmpI, op: OpId, ab: Option<(ValueId, ValueId)>) -> bool {
+fn cmpi_of_ext(rw: &mut RuleRewriter<'_, '_>, r: &arith::CmpI, op: OpId, ab: Option<(ValueId, ValueId)>) -> bool {
     let Some((a, b)) = ab else { return false };
     if !matches!(r.predicate, CmpIPredicate::eq | CmpIPredicate::ne) || !same_type(rw, a, b) {
         return false;
@@ -542,7 +542,7 @@ struct SubFOfNegZero;
 impl<'a> Rule<'a> for SubFOfNegZero {
     type Root = arith::SubF;
 
-    fn rewrite(&self, r: &arith::SubF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::SubF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let neg_zero = splat_of(rw, r.lhs).and_then(Scalar::float).is_some_and(|f| f.is_zero() && f.is_negative());
         if !neg_zero || !default_rounding(r.roundingmode) {
             return false;
@@ -563,7 +563,7 @@ impl<'a> Rule<'a> for MulFOfNegF {
     type Root = arith::MulF;
     const BENEFIT: u16 = 3;
 
-    fn rewrite(&self, r: &arith::MulF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::MulF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (Some(a), Some(b)) = (rw.ssa().value(r.lhs).defining::<arith::NegF>(), rw.ssa().value(r.rhs).defining::<arith::NegF>()) else {
             return false;
         };
@@ -588,7 +588,7 @@ impl<'a> Rule<'a> for DivFOfNegF {
     type Root = arith::DivF;
     const BENEFIT: u16 = 3;
 
-    fn rewrite(&self, r: &arith::DivF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::DivF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (Some(a), Some(b)) = (rw.ssa().value(r.lhs).defining::<arith::NegF>(), rw.ssa().value(r.rhs).defining::<arith::NegF>()) else {
             return false;
         };
@@ -609,7 +609,7 @@ impl<'a> Rule<'a> for DivFOfNegF {
 // ---- select ----
 
 /// 新建 select（条件类型取条件值的）并替换根
-fn replace_with_select(rw: &mut Rewriter<'_, '_>, root: OpId, condition: ValueId, t: ValueId, f: ValueId, result: Ty) -> bool {
+fn replace_with_select(rw: &mut RuleRewriter<'_, '_>, root: OpId, condition: ValueId, t: ValueId, f: ValueId, result: Ty) -> bool {
     rw.replace_with(root, &arith::Select {
             condition,
             true_value: t,
@@ -626,7 +626,7 @@ impl<'a> Rule<'a> for RedundantSelectFalse {
     type Root = arith::Select;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.false_value).defining::<arith::Select>() else { return false };
         if inner.condition != r.condition {
             return false;
@@ -642,7 +642,7 @@ impl<'a> Rule<'a> for RedundantSelectTrue {
     type Root = arith::Select;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.true_value).defining::<arith::Select>() else { return false };
         if inner.condition != r.condition {
             return false;
@@ -658,7 +658,7 @@ impl<'a> Rule<'a> for SelectNotCond {
     type Root = arith::Select;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(x) = rw.ssa().value(r.condition).defining::<arith::XOrI>() else { return false };
         // DRR 先要求是整数标量常量，再要求全 1
         if rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), x.rhs).is_none() || !is_all_ones(rw, x.rhs) {
@@ -674,7 +674,7 @@ struct SelectI1ToNot;
 impl<'a> Rule<'a> for SelectI1ToNot {
     type Root = arith::Select;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let i1 = Ty::I1;
         let (Some(t), Some(f)) = (int_const_of(rw, r.true_value, i1), int_const_of(rw, r.false_value, i1)) else {
             return false;
@@ -713,7 +713,7 @@ impl<'a> Rule<'a> for SelectCmpIToMinMax {
     type Root = arith::Select;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(cmp) = rw.ssa().value(r.condition).defining::<arith::CmpI>() else { return false };
         let (a, b) = (cmp.lhs, cmp.rhs);
         let branches = if self.swapped { (b, a) } else { (a, b) };
@@ -756,12 +756,12 @@ struct SelectToExtUI;
 impl<'a> Rule<'a> for SelectToExtUI {
     type Root = arith::Select;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !matches!(ctx.ty_data(r.result), TypeData::Integer { width, .. } if *width != 1) {
             return false;
         }
-        let int = |rw: &Rewriter<'_, '_>, v| splat_of(rw, v).and_then(Scalar::int);
+        let int = |rw: &RuleRewriter<'_, '_>, v| splat_of(rw, v).and_then(Scalar::int);
         let (t, f) = (int(rw, r.true_value), int(rw, r.false_value));
         let cond_ty = rw.ty_of(r.condition);
         if t.is_some_and(ApInt::is_one) && f.is_some_and(ApInt::is_zero) {
@@ -870,7 +870,7 @@ fn int_predicate(p: arith::CmpFPredicate, unsigned: bool) -> Option<CmpIPredicat
 struct CmpFIntToFPConst;
 
 impl CmpFIntToFPConst {
-    fn constant_bool(rw: &mut Rewriter<'_, '_>, op: OpId, b: bool) -> bool {
+    fn constant_bool(rw: &mut RuleRewriter<'_, '_>, op: OpId, b: bool) -> bool {
         let c = int_constant(rw, ApInt::new(1, i128::from(b)), Ty::I1, op);
         rw.replace(op, &[c]);
         true
@@ -880,7 +880,7 @@ impl CmpFIntToFPConst {
 impl<'a> Rule<'a> for CmpFIntToFPConst {
     type Root = arith::CmpF;
 
-    fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use CmpIPredicate::*;
         let Some(k) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), r.rhs).and_then(|a| Const::of(ctx, a)) else { return false };

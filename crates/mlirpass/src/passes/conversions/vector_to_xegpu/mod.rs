@@ -17,7 +17,7 @@ mod transfer;
 use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
 use mlirformat::dialects::xevm;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -31,7 +31,7 @@ use crate::passes::affine_apply::Ofr;
 use crate::passes::memref_view::StridedMetadata;
 use crate::passes::Canonicalize;
 use crate::passes::dialects::{xegpu_block_io as block_io, xegpu_chip as chip};
-use crate::{Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, RuleTable};
 
 /// vector → xegpu
 pub struct VectorToXeGPU {
@@ -80,7 +80,7 @@ const DYNAMIC: i64 = Shaped::DYNAMIC;
 
 
 /// 常量定义的 index 值取成常数（MLIR `getAsOpFoldResult`）
-fn as_ofr(rw: &Rewriter<'_, '_>, v: ValueId) -> Ofr {
+fn as_ofr(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Ofr {
     let ctx = rw.ctx();
     let k = rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| ctx.attr_data(c.value).as_i64()).and_then(|i| i64::try_from(i).ok());
     k.map_or(Ofr::V(v), Ofr::C)
@@ -112,7 +112,7 @@ fn shared_memory(ctx: &Context, ty: Ty) -> bool {
 }
 
 /// `src` 的 `extract_strided_metadata`，返回 (op 的结果：基址, 偏移, 大小.., 步长..)
-fn metadata(rw: &mut Rewriter<'_, '_>, src: ValueId, before: OpId) -> Option<(ValueId, ValueId, Vec<ValueId>, Vec<ValueId>)> {
+fn metadata(rw: &mut RuleRewriter<'_, '_>, src: ValueId, before: OpId) -> Option<(ValueId, ValueId, Vec<ValueId>, Vec<ValueId>)> {
     let (op, rank) = StridedMetadata::op(rw.ssa(), src, rw.ty_of(src))?;
     let m = rw.create(&op, before);
     let rs = rw.ssa().op(m).results().to_vec();
@@ -120,7 +120,7 @@ fn metadata(rw: &mut Rewriter<'_, '_>, src: ValueId, before: OpId) -> Option<(Va
 }
 
 /// 把 n 维 memref 降到 `target` 维：前面几维按给的偏移取大小 1 的子视图（MLIR `convertMemrefAndOffsetsToTargetRank`）
-fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, target: usize, before: OpId) -> Option<(ValueId, Vec<Ofr>)> {
+fn to_target_rank(rw: &mut RuleRewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, target: usize, before: OpId) -> Option<(ValueId, Vec<Ofr>)> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(src);
     let shape = Shaped::dims_of(ty, ctx)?;
@@ -152,7 +152,7 @@ fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, ta
 }
 
 /// `xegpu.create_nd_tdesc`：静态 memref 直接传；否则传 i64 基址（加上偏移字节数）与大小、步长（MLIR `createNdDescriptor`）
-fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Ty, src: ValueId, before: OpId) -> Option<ValueId> {
+fn nd_desc(rw: &mut RuleRewriter<'_, '_>, desc: Ty, src: ValueId, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(src);
     let m = Shaped::memref(ty, ctx)?;
@@ -178,7 +178,7 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Ty, src: ValueId, before: OpId) -> O
 }
 
 /// memref 的各步长与偏移的值（MLIR `computeMemrefMeta`）：静态形状且步长、偏移都静态时建常量，否则取 `extract_strided_metadata`
-fn memref_meta(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> Option<(Vec<ValueId>, ValueId)> {
+fn memref_meta(rw: &mut RuleRewriter<'_, '_>, base: ValueId, before: OpId) -> Option<(Vec<ValueId>, ValueId)> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(base);
     let shape = Shaped::dims_of(ty, ctx)?;
@@ -206,7 +206,7 @@ fn memref_meta(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> Option
 }
 
 /// memref 的 i64 基址（MLIR `memrefToIndexPtr`）
-fn index_ptr(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> ValueId {
+fn index_ptr(rw: &mut RuleRewriter<'_, '_>, base: ValueId, before: OpId) -> ValueId {
     let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Ty::INDEX, ..Default::default() }, before);
     rw.create_value(&arith::IndexCast { input: p, out: mlircontext::Ty::I64, ..Default::default() }, before)
 }

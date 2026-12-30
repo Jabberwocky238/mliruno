@@ -5,7 +5,7 @@
 //! - `tensor.splat`：`linalg.map` 直接 yield 输入的标量。
 //! - `tensor.pad`：先按填充体生成整块，再把源 `tensor.insert_slice` 到低端填充处；结果是恒等布局、源的内存空间。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 

@@ -16,10 +16,10 @@ use mlircontext::{OpId, Ty, ValueId, AttrData, Context};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::{HighBits, ISel, Ret, int_cond, unsigned_predicate, wide_of};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 结果是不是 `i128`
-pub(crate) fn wide_result<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+pub(crate) fn wide_result<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, op: OpId) -> bool {
     let ctx = rw.ctx();
     wide_of::<E>(ctx, rw.ssa().value(rw.ssa().op(op).results()[0]).ty())
 }
@@ -75,11 +75,11 @@ pub(super) fn add_sub<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: Value
 
 /// 两倍寄存器宽的值 `v` 的高半已知为 0：自不宽于 `xlen` 位的整数 `zext` 来、高半为 0 的常量，或它们的 or / xor（两边都是）、
 /// and（一边是）——mul128 的 `w as u128 | 1`：原来高半当未知，多一条乘零寄存器的 madd
-pub(crate) fn hi_zero<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+pub(crate) fn hi_zero<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, v: ValueId) -> bool {
     hi_zero_at::<E>(rw, v, 4)
 }
 
-fn hi_zero_at<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> bool {
+fn hi_zero_at<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, v: ValueId, depth: u32) -> bool {
     let ctx = rw.ctx();
     let xlen = E::XLEN;
     let ssa = rw.ssa();
@@ -111,7 +111,7 @@ fn hi_zero_at<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, de
 }
 
 /// 两倍寄存器宽的值 `v` 是不宽于 `xlen` 位的整数 `sext` 来的
-fn hi_sign<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn hi_sign<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, v: ValueId) -> bool {
     let ctx = rw.ctx();
     let xlen = E::XLEN;
     let ssa = rw.ssa();

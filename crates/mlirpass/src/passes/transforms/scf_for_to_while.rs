@@ -14,7 +14,6 @@
 //!
 //! 同上游：规则交给贪心驱动（同时折叠、删死代码，region 化简为 aggressive）；`scf.while` 带上原 `scf.for` 的属性。
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -23,7 +22,7 @@ use mlirformat::dialects::{arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RegionSimplify, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RegionSimplify, RuleRewriter, Rule, RuleTable};
 
 /// `scf.for` → `scf.while`
 pub struct ForToWhileLoop {
@@ -62,7 +61,7 @@ struct ForLoopLowering;
 impl<'a> Rule<'a> for ForLoopLowering {
     type Root = scf::For;
 
-    fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(&body) = rw.ssa().region(r.region).blocks().first() else { return false };
         let iv_ty = rw.ssa().value(rw.ssa().block(body).args()[0]).ty();
         let mut types: Vec<Ty> = alloc::vec![iv_ty];

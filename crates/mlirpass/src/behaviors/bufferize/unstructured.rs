@@ -13,7 +13,6 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, LayoutMap, Relation};
 use crate::{Branches, BufferizeError};
-use crate::consts::IrBuild;
 
 /// 分支 op 给各后继传的操作数在 op 操作数里的（起点, 个数）：按后继顺序在操作数里依次往后找
 fn forwarded_ranges(ssa: &StaticSingleAssignment<'_>, branch: Branches<'_>, op: OpId) -> Vec<(usize, usize)> {
@@ -129,8 +128,7 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
                 }
                 new.push(y);
             }
-            let branch = self.rw().behaviors().branch();
-            if !self.rw().set_branch_operands(branch, op, k, new) {
+            if !self.rw().set_branch_operands(op, k, new) {
                 return Err(BufferizeError::from("改不了分支传给后继的操作数"));
             }
         }

@@ -23,7 +23,7 @@ use mlirformat::dialects::aarch64::GprX;
 use crate::passes::conversions::Cast;
 pub(super) use crate::passes::conversions::reg_class::{Class, is_mask, is_wide, wide_const};
 use crate::layout::LlvmTy;
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 一块里循环移位不少于这么多条时 ror 不折进按位运算（见 shifted_logic）
 const RORBLK_MIN: usize = 16;
@@ -214,13 +214,13 @@ impl Width for Word {
 
 /// 往被转换的 op 前插指令；整数原语的位宽是类型参数 `W`（[`Full`] / [`Word`]）
 pub(crate) struct Emit<'r, 's, 'a, W = Full> {
-    pub(super) rw: &'r mut Rewriter<'s, 'a>,
+    pub(super) rw: &'r mut RuleRewriter<'s, 'a>,
     at: OpId,
     width: PhantomData<fn() -> W>,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
+    pub(super) fn new(rw: &'r mut RuleRewriter<'s, 'a>, at: OpId) -> Self {
         Self { rw, at, width: PhantomData }
     }
 }
@@ -913,7 +913,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     const NE: u8 = 1;
     const LO: u8 = 3;
 
-    fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         self.rw
     }
 

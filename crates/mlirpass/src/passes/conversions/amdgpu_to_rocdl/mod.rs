@@ -20,7 +20,6 @@ mod wmma;
 
 use crate::consts::CtxBuild;
 use functable::Executor;
-use crate::consts::IrBuild;
 use mlircontext::{At, Context};
 use alloc::vec::Vec;
 
@@ -30,7 +29,7 @@ use mlircontext::StaticSingleAssignment;
 
 use super::llvm_const::total_bits;
 use super::{Cast, Lowering, LlvmTypes};
-use crate::{Chipset, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Chipset, Pass, PassCx, PassError, RuleRewriter, RuleTable};
 
 /// convert-amdgpu-to-rocdl
 pub struct AmdgpuToRocdl {
@@ -85,19 +84,19 @@ fn i32_attr(ctx: &Context, v: i64) -> Attr {
 }
 
 /// 在 `op` 前建单结果 op，返回结果
-fn make<T>(rw: &mut Rewriter<'_, '_>, op: OpId, t: &T) -> ValueId
+fn make<T>(rw: &mut RuleRewriter<'_, '_>, op: OpId, t: &T) -> ValueId
 where
     for<'b> T: mlircontext::Op,
 {
     Cast::make(rw, op, t)
 }
 
-fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
+fn bitcast(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
     make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
 }
 
 /// 值拆成若干个 `dst` 类型的值（MLIR `LLVM::decomposeValue`；只支持整数、浮点、向量）
-fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Option<Vec<ValueId>> {
+fn decompose(rw: &mut RuleRewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Option<Vec<ValueId>> {
     let ctx = rw.ctx();
     let st = rw.ty_of(src);
     if st == dst {
@@ -130,7 +129,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Opti
 }
 
 /// 若干值合成一个 `dst` 类型的值（MLIR `LLVM::composeValue`，[`decompose`] 的反操作）
-fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> ValueId {
+fn compose(rw: &mut RuleRewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> ValueId {
     let ctx = rw.ctx();
     let front = src[0];
     let ft = rw.ty_of(front);

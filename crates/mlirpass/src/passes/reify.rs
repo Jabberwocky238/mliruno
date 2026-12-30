@@ -19,7 +19,7 @@ use mlirformat::dialects::{amdgpu, linalg, memref, tensor, tosa};
 use super::affine_apply::{ComposedApply, Ofr};
 use super::memref_view::Reassociation;
 use crate::behaviors::{concat_maps, inverse_permutation};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 在 `before` 之前建 op，推结果的维
 pub(crate) struct Reifier<'r, 's, 'a> {
@@ -27,7 +27,7 @@ pub(crate) struct Reifier<'r, 's, 'a> {
 }
 
 impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
-    pub(crate) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId) -> Self {
+    pub(crate) fn new(rw: &'r mut RuleRewriter<'s, 'a>, before: OpId) -> Self {
         Self { ap: ComposedApply::new(rw, before) }
     }
 
@@ -41,7 +41,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         t.add(FoldEmptyTensorWithCollapse).add(FoldEmptyTensorWithExpand).add(FoldEmptyTensorWithExtractSlice);
     }
 
-    fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         self.ap.rw()
     }
 
@@ -257,7 +257,7 @@ fn kept_sizes(ctx: &Context, sizes: &[Ofr], result: Ty) -> Vec<Ofr> {
 }
 
 /// `dim` 的源由可推形状的 op 给出：换成推出的大小
-fn resolve<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, source: ValueId, index: ValueId) -> bool {
+fn resolve<'a>(rw: &mut RuleRewriter<'_, 'a>, op: OpId, source: ValueId, index: ValueId) -> bool {
     let ctx = rw.ctx();
     if rw.ssa().value(source).defining_op().is_none() {
         return false;
@@ -280,7 +280,7 @@ struct ResolveTensorDim;
 impl<'a> Rule<'a> for ResolveTensorDim {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, x: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         resolve(rw, op, x.source, x.index)
     }
 }
@@ -290,13 +290,13 @@ struct ResolveMemRefDim;
 impl<'a> Rule<'a> for ResolveMemRefDim {
     type Root = memref::DimOp;
 
-    fn rewrite(&self, x: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &memref::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         resolve(rw, op, x.source, x.index)
     }
 }
 
 /// 源是 `tensor.empty` 的重排：按推出的结果形状建 `tensor.empty`，类型更静态时再 `tensor.cast`
-fn empty_of_reshape<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, src: ValueId, result: Ty) -> bool {
+fn empty_of_reshape<'a>(rw: &mut RuleRewriter<'_, 'a>, op: OpId, src: ValueId, result: Ty) -> bool {
     let ctx = rw.ctx();
     if rw.ssa().value(src).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()).is_none() {
         return false;
@@ -323,7 +323,7 @@ struct FoldEmptyTensorWithCollapse;
 impl<'a> Rule<'a> for FoldEmptyTensorWithCollapse {
     type Root = tensor::CollapseShapeOp;
 
-    fn rewrite(&self, x: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &tensor::CollapseShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let rty = x.result;
         empty_of_reshape(rw, op, x.src, rty)
     }
@@ -334,7 +334,7 @@ struct FoldEmptyTensorWithExpand;
 impl<'a> Rule<'a> for FoldEmptyTensorWithExpand {
     type Root = tensor::ExpandShapeOp;
 
-    fn rewrite(&self, x: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &tensor::ExpandShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let rty = x.result;
         empty_of_reshape(rw, op, x.src, rty)
     }
@@ -346,7 +346,7 @@ struct FoldEmptyTensorWithExtractSlice;
 impl<'a> Rule<'a> for FoldEmptyTensorWithExtractSlice {
     type Root = tensor::ExtractSliceOp;
 
-    fn rewrite(&self, x: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &tensor::ExtractSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if rw.ssa().value(x.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()).is_none() {
             return false;
         }

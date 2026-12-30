@@ -14,7 +14,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::op_rule;
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, nd_lead, positions, llvm_fastmath, llvm_overflow, unroll};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// arith → llvm
 pub struct ArithToLlvm {
@@ -173,7 +173,7 @@ impl LlvmTypes {
 }
 
 /// 二元 op 的两个操作数转好类型；结果类型不能直接表示时为 `None`
-fn binary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, ty: Ty, op: OpId) -> Option<(ValueId, ValueId, Ty)> {
+fn binary(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, ty: Ty, op: OpId) -> Option<(ValueId, ValueId, Ty)> {
     let ctx = rw.ctx();
     if !t.direct(ctx, ty) {
         return None;
@@ -184,7 +184,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, 
 }
 
 /// 一元转换 op 的操作数转好类型，连同转换后的源类型、目标类型
-fn unary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, op: OpId) -> Option<(ValueId, Ty, Ty)> {
+fn unary(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, op: OpId) -> Option<(ValueId, Ty, Ty)> {
     let ctx = rw.ctx();
     let in_ty = rw.ty_of(input);
     if !t.direct(ctx, out) || !t.direct(ctx, in_ty) {
@@ -195,7 +195,7 @@ fn unary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, op: 
 }
 
 /// 一对一的整数二元运算：多维向量先按行展开（[`unroll`]），操作数转好类型后换成 `make` 给的 llvm op
-fn int2<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, [lhs, rhs]: [ValueId; 2], out: Ty, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
+fn int2<T: Op>(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, op: OpId, [lhs, rhs]: [ValueId; 2], out: Ty, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
     if unroll(rw, t, op) {
         return true;
     }
@@ -204,7 +204,7 @@ fn int2<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, [lhs, rhs]: [
 }
 
 /// 一对一的一元运算，做法同 [`int2`]
-fn int1<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, input: ValueId, out: Ty, make: impl FnOnce(ValueId, Ty) -> T) -> bool {
+fn int1<T: Op>(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, op: OpId, input: ValueId, out: Ty, make: impl FnOnce(ValueId, Ty) -> T) -> bool {
     if unroll(rw, t, op) {
         return true;
     }
@@ -213,17 +213,17 @@ fn int1<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, input: ValueI
 }
 
 /// 浮点二元运算：带舍入方式的只展开、不转（LLVM 普通浮点指令只有缺省舍入），其余同 [`int2`]
-fn float2<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, xs: [ValueId; 2], out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
+fn float2<T: Op>(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, op: OpId, xs: [ValueId; 2], out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
     !LlvmTypes::unsupported_fp(rw, op) && if rounding.is_some() { unroll(rw, t, op) } else { int2(rw, t, op, xs, out, make) }
 }
 
 /// 浮点一元运算，做法同 [`float2`]
-fn float1<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, input: ValueId, out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, Ty) -> T) -> bool {
+fn float1<T: Op>(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, op: OpId, input: ValueId, out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, Ty) -> T) -> bool {
     !LlvmTypes::unsupported_fp(rw, op) && if rounding.is_some() { unroll(rw, t, op) } else { int1(rw, t, op, input, out, make) }
 }
 
 /// 带舍入方式的浮点二元运算 → `llvm.intr.experimental.constrained.*`（不带 fastmath，异常行为由 `make` 填 `ignore`，同 MLIR 的 `Constrained*OpLowering`）
-fn constrained2<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, [lhs, rhs]: [ValueId; 2], out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, ValueId, Ty, llvm::RoundingMode) -> T) -> bool {
+fn constrained2<T: Op>(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, op: OpId, [lhs, rhs]: [ValueId; 2], out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, ValueId, Ty, llvm::RoundingMode) -> T) -> bool {
     if LlvmTypes::unsupported_fp(rw, op) {
         return false;
     }
@@ -240,7 +240,7 @@ struct Constant(LlvmTypes);
 impl<'a> Rule<'a> for Constant {
     type Root = arith::Constant;
 
-    fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // n 维向量常量也转：结果类型是嵌套数组，属性照搬（同 MLIR）
         let nd_ok = nd_lead(ctx, r.result).is_some() && Shaped::of(r.result, ctx).is_some_and(|s| self.0.direct(ctx, s.elem));
@@ -260,7 +260,7 @@ struct Bitcast(LlvmTypes);
 impl<'a> Rule<'a> for Bitcast {
     type Root = arith::Bitcast;
 
-    fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if unroll(rw, &self.0, op) {
             return true;
         }
@@ -278,7 +278,7 @@ impl<'a> Rule<'a> for Bitcast {
 }
 
 /// memref 之间的转换（`index_cast` / `bitcast`）：两边转成同一个描述符就是原值（同 MLIR：转换后类型相同则直接替换）
-fn same_descriptor(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, op: OpId) -> bool {
+fn same_descriptor(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, op: OpId) -> bool {
     let ctx = rw.ctx();
     let in_ty = rw.ssa().value(input).ty();
     let is_memref = |ty: Ty| Shaped::memref(ty, ctx).is_some();
@@ -291,7 +291,7 @@ fn same_descriptor(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out
 }
 
 /// `index_cast` / `index_castui`：转换后按位宽比较，宽了扩展、窄了截断、一样直接用
-fn index_cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, signed: bool, non_neg: bool, op: OpId) -> bool {
+fn index_cast(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, signed: bool, non_neg: bool, op: OpId) -> bool {
     let ctx = rw.ctx();
     if same_descriptor(rw, t, input, out, op) {
         return true;
@@ -320,7 +320,7 @@ struct CmpI(LlvmTypes);
 impl<'a> Rule<'a> for CmpI {
     type Root = arith::CmpI;
 
-    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if unroll(rw, &self.0, op) {
             return true;
@@ -351,7 +351,7 @@ struct CmpF(LlvmTypes);
 impl<'a> Rule<'a> for CmpF {
     type Root = arith::CmpF;
 
-    fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;
@@ -391,7 +391,7 @@ struct Select(LlvmTypes);
 impl<'a> Rule<'a> for Select {
     type Root = arith::Select;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if unroll(rw, &self.0, op) {
             return true;
@@ -420,7 +420,7 @@ struct AddUIExtended(LlvmTypes);
 impl<'a> Rule<'a> for AddUIExtended {
     type Root = arith::AddUIExtended;
 
-    fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((a, b, sum)) = binary(rw, &self.0, r.lhs, r.rhs, r.sum, op) else { return false };
         let overflow = self.0.convert(ctx, r.overflow);
@@ -442,14 +442,14 @@ impl<'a> Rule<'a> for AddUIExtended {
 
 /// 展开时用的小工具（index 的转换也用）：在 `op` 之前建 llvm op，类型都是 `ty`
 pub(super) struct Expand<'r, 'x, 'y> {
-    rw: &'r mut Rewriter<'x, 'y>,
+    rw: &'r mut RuleRewriter<'x, 'y>,
     op: OpId,
     ty: Ty,
     bool_ty: Ty,
 }
 
 impl Expand<'_, '_, '_> {
-    pub(super) fn new<'r, 'x, 'y>(rw: &'r mut Rewriter<'x, 'y>, op: OpId, ty: Ty) -> Expand<'r, 'x, 'y> {
+    pub(super) fn new<'r, 'x, 'y>(rw: &'r mut RuleRewriter<'x, 'y>, op: OpId, ty: Ty) -> Expand<'r, 'x, 'y> {
         let ctx = rw.ctx();
         let bool_ty = Shaped::with_elem(ty, Ty::I1, ctx);
         Expand { rw, op, ty, bool_ty }
@@ -516,7 +516,7 @@ struct CeilDivSI(LlvmTypes);
 impl<'a> Rule<'a> for CeilDivSI {
     type Root = arith::CeilDivSI;
 
-    fn rewrite(&self, r: &arith::CeilDivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CeilDivSI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if unroll(rw, &self.0, op) {
             return true;
         }
@@ -544,7 +544,7 @@ struct CeilDivUI(LlvmTypes);
 impl<'a> Rule<'a> for CeilDivUI {
     type Root = arith::CeilDivUI;
 
-    fn rewrite(&self, r: &arith::CeilDivUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CeilDivUI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if unroll(rw, &self.0, op) {
             return true;
         }
@@ -568,7 +568,7 @@ struct FloorDivSI(LlvmTypes);
 impl<'a> Rule<'a> for FloorDivSI {
     type Root = arith::FloorDivSI;
 
-    fn rewrite(&self, r: &arith::FloorDivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::FloorDivSI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if unroll(rw, &self.0, op) {
             return true;
         }
@@ -591,7 +591,7 @@ impl<'a> Rule<'a> for FloorDivSI {
 }
 
 /// `mulsi_extended` / `mului_extended`：扩到两倍位宽相乘，低半截断、高半右移后截断（标量或一维向量）
-fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, low: Ty, signed: bool, op: OpId) -> bool {
+fn mul_extended(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, low: Ty, signed: bool, op: OpId) -> bool {
     let ctx = rw.ctx();
     let Some((a, b, ty)) = binary(rw, t, lhs, rhs, low, op) else { return false };
     let (wide, shift_attr) = match &ty {
@@ -607,7 +607,7 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: Val
             (wide, ctx.attr(AttrData::int(w as i128, Some(wide))))
         }
     };
-    let ext = |rw: &mut Rewriter<'_, '_>, v: ValueId| {
+    let ext = |rw: &mut RuleRewriter<'_, '_>, v: ValueId| {
         if signed {
             Cast::make(rw, op, &llvm::SExtOp { arg: v, res: wide, ..Default::default() })
         } else {
@@ -648,7 +648,7 @@ struct ConstrainedTruncF(LlvmTypes);
 impl<'a> Rule<'a> for ConstrainedTruncF {
     type Root = arith::TruncF;
 
-    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;
         }
@@ -666,7 +666,7 @@ struct ConvertF(LlvmTypes);
 impl<'a> Rule<'a> for ConvertF {
     type Root = arith::ConvertF;
 
-    fn rewrite(&self, r: &arith::ConvertF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::ConvertF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;
@@ -691,7 +691,7 @@ struct SubUIExtended(LlvmTypes);
 impl<'a> Rule<'a> for SubUIExtended {
     type Root = arith::SubUIExtended;
 
-    fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((operand0, operand1, diff)) = binary(rw, &self.0, r.lhs, r.rhs, r.diff, op) else { return false };
         let borrow = self.0.convert(ctx, r.borrow);

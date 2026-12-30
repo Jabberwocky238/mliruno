@@ -15,7 +15,6 @@
 
 use functable::Executor;
 use mlircontext::{At, AttrTrait};
-use crate::consts::IrBuild;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -28,7 +27,7 @@ use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 用基数乘积相等化简 delinearize / linearize 对
 pub struct AffineSimplifyWithBounds {
@@ -84,7 +83,7 @@ impl Product {
         Some(())
     }
 
-    fn mul(&mut self, rw: &Rewriter<'_, '_>, x: Ofr, depth: u32) -> Option<()> {
+    fn mul(&mut self, rw: &RuleRewriter<'_, '_>, x: Ofr, depth: u32) -> Option<()> {
         match x {
             Ofr::C(k) => self.mul_const(k),
             Ofr::V(v) => self.mul_value(rw, v, depth),
@@ -92,7 +91,7 @@ impl Product {
     }
 
     /// 乘上值 `v`：常量、`arith.muli`、只是乘积的 `affine.apply` 展开，其余当一个因子
-    fn mul_value(&mut self, rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> Option<()> {
+    fn mul_value(&mut self, rw: &RuleRewriter<'_, '_>, v: ValueId, depth: u32) -> Option<()> {
         let ctx = rw.ctx();
         if let Some(k) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|c| c.scalar_i64()) {
             return self.mul_const(k);
@@ -121,7 +120,7 @@ impl Product {
         Some(())
     }
 
-    fn mul_expr(&mut self, rw: &Rewriter<'_, '_>, e: &AffineExpr, map: &AffineMap, operands: &[ValueId], depth: u32) -> Option<()> {
+    fn mul_expr(&mut self, rw: &RuleRewriter<'_, '_>, e: &AffineExpr, map: &AffineMap, operands: &[ValueId], depth: u32) -> Option<()> {
         match e {
             AffineExpr::Const(k) => self.mul_const(*k),
             AffineExpr::Dim(i) => self.mul_value(rw, *operands.get(*i as usize)?, depth),
@@ -144,7 +143,7 @@ fn is_product(e: &AffineExpr) -> bool {
     }
 }
 
-fn product(rw: &Rewriter<'_, '_>, xs: &[Ofr]) -> Option<Product> {
+fn product(rw: &RuleRewriter<'_, '_>, xs: &[Ofr]) -> Option<Product> {
     let mut p = Product::one();
     for &x in xs {
         p.mul(rw, x, 0)?;
@@ -154,20 +153,20 @@ fn product(rw: &Rewriter<'_, '_>, xs: &[Ofr]) -> Option<Product> {
 
 /// 上游 `tryMatchProduct`：`rhs` 末尾（去掉已配的 `rhs_tail` 个）的那一个基数，等于 `lhs` 末尾（去掉 `lhs_tail` 个）连续
 /// 几个之积时，返回个数
-fn match_product(rw: &Rewriter<'_, '_>, lhs: &[Ofr], lhs_tail: usize, rhs: &[Ofr], rhs_tail: usize) -> Option<usize> {
+fn match_product(rw: &RuleRewriter<'_, '_>, lhs: &[Ofr], lhs_tail: usize, rhs: &[Ofr], rhs_tail: usize) -> Option<usize> {
     let want = product(rw, &[rhs[rhs.len() - rhs_tail - 1]])?;
     let end = lhs.len() - lhs_tail;
     (1..=end).find(|&k| product(rw, &lhs[end - k..end]).is_some_and(|p| p == want))
 }
 
-fn linearize(rw: &mut Rewriter<'_, '_>, inputs: &[ValueId], basis: &[Ofr], disjoint: bool, at: OpId) -> ValueId {
+fn linearize(rw: &mut RuleRewriter<'_, '_>, inputs: &[ValueId], basis: &[Ofr], disjoint: bool, at: OpId) -> ValueId {
     let ctx = rw.ctx();
     let (dynamic_basis, static_basis) = Ofr::split(ctx, basis);
     rw.create_value(&affine::LinearizeIndexOp { multi_index: inputs.to_vec(), dynamic_basis, static_basis, disjoint, linear_index: Ty::INDEX, ..Default::default() }, at)
 }
 
 /// `delinearize_index`；`outer`：带外界（结果个数 = 基数个数，否则多一个）
-fn delinearize(rw: &mut Rewriter<'_, '_>, input: ValueId, basis: &[Ofr], outer: bool, at: OpId) -> Vec<ValueId> {
+fn delinearize(rw: &mut RuleRewriter<'_, '_>, input: ValueId, basis: &[Ofr], outer: bool, at: OpId) -> Vec<ValueId> {
     let ctx = rw.ctx();
     let (dynamic_basis, static_basis) = Ofr::split(ctx, basis);
     let n = basis.len() + usize::from(!outer);
@@ -181,7 +180,7 @@ struct DelinearizeOfLinearize;
 impl<'a> Rule<'a> for DelinearizeOfLinearize {
     type Root = affine::DelinearizeIndexOp;
 
-    fn rewrite(&self, d: &affine::DelinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, d: &affine::DelinearizeIndexOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Def::Result(lop, _) = rw.ssa().value(d.linear_index).def() else { return false };
         let Some(l) = rw.ssa().op(lop).get::<affine::LinearizeIndexOp>() else { return false };

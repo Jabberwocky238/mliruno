@@ -10,7 +10,6 @@
 //!
 //! 可达性同上游（`DeadCodeAnalysis` + 常量传播）取 sccp 的结果。
 
-use crate::consts::IrBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -24,7 +23,7 @@ use super::Canonicalize;
 use crate::analysis::{IntRangeOptions, IntRanges, Reach};
 use crate::behaviors::ConstantIntRanges;
 use crate::behaviors::MemEffects;
-use crate::{Pass, PassCx, PassError, RegionSimplify, Rewriter, RuleTable};
+use crate::{Pass, PassCx, PassError, RegionSimplify, RuleRewriter, RuleTable};
 
 /// 可达性 + 范围
 fn analyze(options: &IntRangeOptions, cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, root: OpId) -> IntRanges {
@@ -75,7 +74,7 @@ impl<E: Executor + Sync> Pass<E> for IntRangeOptimizations {
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
         order.reverse();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in order {
             if !rw.ssa().op(o).exists() {
                 continue;
@@ -92,7 +91,7 @@ impl<E: Executor + Sync> Pass<E> for IntRangeOptimizations {
 }
 
 /// 值换成常量（上游 `maybeReplaceWithConstant`）；常量按值所在方言物化，不行时用 arith
-fn replace_with_constant(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, v: ValueId, at: At) -> bool {
+fn replace_with_constant(rw: &mut RuleRewriter<'_, '_>, ranges: &mut IntRanges, v: ValueId, at: At) -> bool {
     let ctx = rw.ctx();
     let Some(c) = known_constant(ranges, rw.ssa(), v) else { return false };
     let ssa = rw.ssa();
@@ -112,7 +111,7 @@ fn replace_with_constant(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, v: V
 }
 
 /// 上游 `MaterializeKnownConstantValues`
-fn materialize_known(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, o: OpId) {
+fn materialize_known(rw: &mut RuleRewriter<'_, '_>, ranges: &mut IntRanges, o: OpId) {
     let ssa = rw.ssa();
     if rw.ctx().has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
         return;
@@ -147,7 +146,7 @@ fn materialize_known(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, o: OpId)
 }
 
 /// 上游 `DeleteTrivialRem`：模是正的常量、被除数的范围已在 `[0, 模)` 里
-fn delete_trivial_rem(rw: &mut Rewriter<'_, '_>, ranges: &IntRanges, o: OpId) -> bool {
+fn delete_trivial_rem(rw: &mut RuleRewriter<'_, '_>, ranges: &IntRanges, o: OpId) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let (lhs, rhs, unsigned) = if let Some(x) = ssa.op(o).get::<arith::RemUI>() {
@@ -216,7 +215,7 @@ fn narrow_type(ctx: &Context, t: Ty, w: u32) -> Ty {
 }
 
 /// 插截断 / 扩展（上游 `doCast`）
-fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: Ty, kind: CastKind, at: At) -> ValueId {
+fn do_cast(rw: &mut RuleRewriter<'_, '_>, src: ValueId, dst: Ty, kind: CastKind, at: At) -> ValueId {
     let ctx = rw.ctx();
     let st = rw.ssa().value(src).ty();
     if st == dst {
@@ -267,7 +266,7 @@ impl<E: Executor + Sync> Pass<E> for IntRangeNarrowing {
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
         order.reverse();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in order {
             if !rw.ssa().op(o).exists() {
                 continue;
@@ -299,7 +298,7 @@ impl IntRangeNarrowing {
     }
 
     /// 上游 `NarrowElementwise`
-    fn narrow_elementwise(&self, rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, o: OpId) -> bool {
+    fn narrow_elementwise(&self, rw: &mut RuleRewriter<'_, '_>, ranges: &mut IntRanges, o: OpId) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         if !rw.ctx().has_trait(ssa.op(o).data(), Traits::ELEMENTWISE) {
@@ -359,7 +358,7 @@ impl IntRangeNarrowing {
     }
 
     /// 上游 `NarrowCmpI`
-    fn narrow_cmpi(&self, rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, o: OpId) -> bool {
+    fn narrow_cmpi(&self, rw: &mut RuleRewriter<'_, '_>, ranges: &mut IntRanges, o: OpId) -> bool {
         let ctx = rw.ctx();
         let Some(x) = rw.ssa().op(o).get::<arith::CmpI>() else { return false };
         let Some(rs) = Self::collect(ranges, &[x.lhs, x.rhs]) else { return false };
@@ -391,7 +390,7 @@ impl IntRangeNarrowing {
     }
 
     /// 上游 `FoldIndexCastChain`：`index_cast(index_cast(x : iN → index) : index → iN)` → `x`（`N` 是支持的位宽）
-    fn fold_index_cast_chain(&self, rw: &mut Rewriter<'_, '_>, o: OpId) -> bool {
+    fn fold_index_cast_chain(&self, rw: &mut RuleRewriter<'_, '_>, o: OpId) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let (input, out, src) = if let Some(x) = ssa.op(o).get::<arith::IndexCast>() {
@@ -442,7 +441,7 @@ impl<E: Executor + Sync> Pass<E> for UnsignedWhenEquivalent {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ranges = analyze(&self.options, cx, ssa, op);
         let ops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| o != op).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         let mut seen: IdSet<OpId> = IdSet::default();
         for o in ops {
             if !rw.ssa().op(o).exists() || !seen.insert(o) {
@@ -459,7 +458,7 @@ fn nonneg(ranges: &IntRanges, v: ValueId) -> bool {
     ranges.get(v).is_some_and(ConstantIntRanges::is_known_nonneg)
 }
 
-fn to_unsigned(rw: &mut Rewriter<'_, '_>, ranges: &IntRanges, o: OpId) -> bool {
+fn to_unsigned(rw: &mut RuleRewriter<'_, '_>, ranges: &IntRanges, o: OpId) -> bool {
     let ssa = rw.ssa();
     if let Some(x) = ssa.op(o).get::<arith::CmpI>() {
         let p = match x.predicate {

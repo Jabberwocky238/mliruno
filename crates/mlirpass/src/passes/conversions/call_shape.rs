@@ -14,7 +14,7 @@ use super::reg_class::{Class, is_wide};
 use super::{Build, Cast};
 use crate::behaviors::ISel;
 use crate::layout::LlvmTy;
-use crate::{PassError, Rewriter};
+use crate::{PassError, RuleRewriter};
 
 /// 各值的各部分换成调用约定的分类
 pub(super) fn abi_classes(vals: &[Vec<Class>]) -> Vec<Vec<AbiClass>> {
@@ -122,7 +122,7 @@ pub(super) struct CallShape {
 
 impl CallShape {
     /// 结果：一个标量 / `i128`，或这些组成的聚合（只被取叶子的 `extractvalue` 用）；变参调用的固定参数个数取自 `var_callee_type`
-    pub(super) fn of(rw: &Rewriter<'_, '_>, op: OpId, result: &[Ty], callee: &Option<Attr>, callee_operands: &[ValueId], var_callee_type: &Option<Attr>) -> Option<Self> {
+    pub(super) fn of(rw: &RuleRewriter<'_, '_>, op: OpId, result: &[Ty], callee: &Option<Attr>, callee_operands: &[ValueId], var_callee_type: &Option<Attr>) -> Option<Self> {
         let ctx = rw.ctx();
         if result.len() > 1 {
             return None;
@@ -164,7 +164,7 @@ impl CallShape {
     }
 
     /// 用拷回虚拟寄存器的结果 `vals` 替换 `op` 的结果（聚合时替换各 `extractvalue`），删掉 `op`
-    pub(super) fn replace(&self, rw: &mut Rewriter<'_, '_>, op: OpId, vals: &[ValueId]) {
+    pub(super) fn replace(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, vals: &[ValueId]) {
         let ctx = rw.ctx();
         let mut parts = Vec::with_capacity(self.leaves.len());
         let mut pos = 0;
@@ -172,7 +172,7 @@ impl CallShape {
             parts.push(vals[pos..pos + g.len()].to_vec());
             pos += g.len();
         }
-        let put = |rw: &mut Rewriter<'_, '_>, o: OpId, p: &[ValueId]| {
+        let put = |rw: &mut RuleRewriter<'_, '_>, o: OpId, p: &[ValueId]| {
             if p.len() == 1 {
                 Cast::replace(rw, o, p);
             } else {
@@ -199,7 +199,7 @@ impl CallShape {
 
 /// 落地块 `lp`（`llvm.landingpad`）的结果换成 `parts`（虚拟寄存器里的异常指针、选择子）：`extractvalue` 换成对应字段，
 /// 其余使用者（`resume` 等）经转换取回两个字段
-pub(super) fn replace_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, parts: [ValueId; 2]) {
+pub(super) fn replace_pad(rw: &mut RuleRewriter<'_, '_>, lp: OpId, parts: [ValueId; 2]) {
     let ctx = rw.ctx();
     let res = rw.ssa().op(lp).results()[0];
     let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();

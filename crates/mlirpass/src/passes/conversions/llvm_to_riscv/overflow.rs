@@ -25,7 +25,7 @@ use mlirformat::dialects::riscv::RiscvPsabi;
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
 use super::mem::frame_object;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 运算
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,7 +39,7 @@ enum Ovf {
 }
 
 /// 带溢出标志的运算：转换并替换 `op`（以及取它字段的各 `extractvalue`）
-fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+fn with_overflow<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
     let ctx = rw.ctx();
     let xlen = X::BITS;
     if wide::<X>(ctx, rw.ssa().value(lhs).ty()).is_some() && !matches!(k, Ovf::SMul | Ovf::UMul) {
@@ -134,7 +134,7 @@ fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: Va
 
 /// 两倍 XLEN 宽的加减：一对寄存器上的进位 / 借位链；无符号的标志是最高半的进位 / 借位，有符号的看结果高半的符号位
 /// （加：`(a ^ r) & (b ^ r)`；减：`(a ^ b) & (a ^ r)`）
-fn with_overflow_wide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+fn with_overflow_wide<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
     let ctx = rw.ctx();
     let xlen = X::BITS;
     let res = rw.ssa().op(op).results()[0];
@@ -192,7 +192,7 @@ struct SMulWide<X> {
 impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
     type Root = llvm::SMulWithOverflowOp;
 
-    fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let xlen = X::BITS;
         let ty = rw.ty_of(r.operand0);

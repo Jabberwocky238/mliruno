@@ -11,7 +11,7 @@
 //!   `sitofp` / `uitofp`（`convert_from_int`），`cmpf`（`compare` 返回 `i8`，按谓词比对结果）；
 //! - math：`absf`、`isfinite` / `isinf` / `isnan` / `isnormal`（返回 `i1`）、`fma`。
 
-use crate::consts::{IrBuild, Signature};
+use crate::consts::Signature;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -22,7 +22,7 @@ use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlirformat::dialects::{arith, func, math, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// arith → apfloat 调用
 #[derive(Debug, Default, Clone, Copy)]
@@ -170,7 +170,7 @@ fn supported(ctx: &Context, t: Ty) -> bool {
 }
 
 struct Lower<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     module: OpId,
     at: At,
 }
@@ -359,7 +359,7 @@ fn signature(ctx: &Context, kind: &Kind, n: usize) -> (String, Vec<Ty>, Ty) {
 fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, math: bool, pass: &str) -> Result<(), PassError> {
     let ctx = cx.ctx();
     let ops: Vec<OpId> = ssa.op(root).preorder().collect();
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
     for o in ops {
         let ssa = rw.ssa();
         if !ssa.op(o).exists() {

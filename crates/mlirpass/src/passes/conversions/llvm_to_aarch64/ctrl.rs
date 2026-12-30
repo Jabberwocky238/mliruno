@@ -26,7 +26,7 @@ use crate::behaviors::ISel as _;
 use crate::passes::conversions::call_shape::{CallShape, abi_classes, arg_classes, field0, replace_pad, ret_parts};
 use crate::passes::conversions::llvm_lower::{NarrowExt, has_attr};
 use super::emit::{Class, Emit, R31, XV};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 返回地址寄存器
 const LR: u8 = 30;
@@ -98,7 +98,7 @@ struct Return<A>(core::marker::PhantomData<fn() -> A>);
 impl<'a, A: ABI + 'static> Rule<'a> for Return<A> {
     type Root = llvm::ReturnOp;
 
-    fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ext = NarrowExt::of_return(rw.ssa(), op);
         let mut e = Emit::new(rw, op);
@@ -223,7 +223,7 @@ fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], ext: NarrowExt) -> 
 /// 保证的尾调用（`llvm.call musttail` 与紧跟的 `llvm.return`）：实参就位后直接跳走（`b sym` / `br x16`），两个 op 一起换掉
 /// （同 LLVM 的 `TCRETURN`）。分配器把跳转当返回，在它前面拆栈帧；返回值由被调函数留在寄存器里，这里不碰。
 /// 实参要放到栈上的不做：那块在调用者的帧里，不一定够大。做不到时返回 `false`（选指令报错），不退成普通调用
-fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
+fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut RuleRewriter<'_, '_>) -> bool {
     let ctx = rw.ctx();
     let Some(ret) = rw.ssa().op(op).next() else { return false };
     let Some(back) = rw.ssa().op(ret).get::<llvm::ReturnOp>() else { return false };
@@ -275,7 +275,7 @@ struct Call<A>(core::marker::PhantomData<fn() -> A>);
 impl<'a, A: ABI + 'static> Rule<'a> for Call<A> {
     type Root = llvm::CallOp;
 
-    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !r.op_bundle_operands.is_empty() {
             return false;
@@ -301,7 +301,7 @@ struct Invoke<A>(core::marker::PhantomData<fn() -> A>);
 impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
     type Root = llvm::InvokeOp;
 
-    fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !r.op_bundle_operands.is_empty() {
             return false;
@@ -361,7 +361,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
 /// llvm.landingpad（落地块的第一个 op，`lp`）：`aarch64.landing_pad` 标记落地点，记下函数的 personality 与是否捕获一切
 /// （`catch null`）；异常指针 / 选择子是 invoke 的隐式写 x0 / x1（`ptr` / `sel`），拷回虚拟寄存器，再换掉它的结果
 /// （[`replace_pad`]）
-fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, ptr: ValueId, sel: ValueId) {
+fn landing_pad(rw: &mut RuleRewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, ptr: ValueId, sel: ValueId) {
     let ctx = rw.ctx();
     let mut e = Emit::new(rw, lp);
     e.op(pad);
@@ -370,7 +370,7 @@ fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, p
 }
 
 /// 落地块 `lp`（`llvm.landingpad`）的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
-fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<aarch64::LandingPad> {
+fn pad_marker(rw: &RuleRewriter<'_, '_>, lp: OpId) -> Option<aarch64::LandingPad> {
     let (personality, catch_all) = crate::behaviors::landing_info(rw.ssa(), lp)?;
     Some(aarch64::LandingPad { personality: Symbol { name: personality, addend: 0 }, catch_all, ..Default::default() })
 }
@@ -382,7 +382,7 @@ struct Resume;
 impl<'a> Rule<'a> for Resume {
     type Root = llvm::ResumeOp;
 
-    fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
         let Some(ptr) = field0(&mut e, r.value) else { return false };
@@ -401,7 +401,7 @@ struct Trap<O>(core::marker::PhantomData<fn() -> O>);
 impl<'a, O: Op> Rule<'a> for Trap<O> {
     type Root = O;
 
-    fn rewrite(&self, _: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &O, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.create(&aarch64::Brk { imm: 1, ..Default::default() }, op);
         rw.erase(op);
         true

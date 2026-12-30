@@ -16,10 +16,10 @@ use mlirformat::dialects::{arith, gpu, index, scf};
 use crate::passes::dialects::xegpu::common::{index, value_of};
 use crate::passes::affine_apply::Ofr;
 use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 常量值转成静态的（MLIR `getAsOpFoldResult`）
-pub(super) fn as_ofr(rw: &Rewriter<'_, '_>, v: ValueId) -> Ofr {
+pub(super) fn as_ofr(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Ofr {
     rw.ssa().const_int(v).and_then(ApInt::as_i64).map_or(Ofr::V(v), Ofr::C)
 }
 
@@ -43,7 +43,7 @@ fn eval(k: Bin, a: i64, b: i64) -> Option<i64> {
 }
 
 /// 一次折叠（MLIR 各 op 的 `fold`）：`Some(Ok(v))` 折成已有值，`Some(Err(k))` 折成常量
-fn fold_once(rw: &Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId) -> Option<Result<ValueId, i64>> {
+fn fold_once(rw: &RuleRewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId) -> Option<Result<ValueId, i64>> {
     let (ca, cb) = (rw.ssa().const_int(a).and_then(ApInt::as_i64), rw.ssa().const_int(b).and_then(ApInt::as_i64));
     match k {
         Bin::Add if cb == Some(0) => return Some(Ok(a)),
@@ -59,7 +59,7 @@ fn fold_once(rw: &Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId) -> Option<Re
 }
 
 /// 建一个 index 二元运算，能折就折（MLIR `createOrFold`；可交换的先把常量换到右边再折）
-pub(super) fn fold_bin(rw: &mut Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId, before: OpId) -> ValueId {
+pub(super) fn fold_bin(rw: &mut RuleRewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId, before: OpId) -> ValueId {
     let (mut a, mut b) = (a, b);
     let mut r = fold_once(rw, k, a, b);
     if r.is_none() && matches!(k, Bin::Add | Bin::Mul) && rw.ssa().const_int(a).and_then(ApInt::as_i64).is_some() && rw.ssa().const_int(b).and_then(ApInt::as_i64).is_none() {
@@ -74,7 +74,7 @@ pub(super) fn fold_bin(rw: &mut Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId
 }
 
 /// 不折叠直接建
-pub(super) fn bin(rw: &mut Rewriter<'_, '_>, k: Bin, lhs: ValueId, rhs: ValueId, before: OpId) -> ValueId {
+pub(super) fn bin(rw: &mut RuleRewriter<'_, '_>, k: Bin, lhs: ValueId, rhs: ValueId, before: OpId) -> ValueId {
     let result = Ty::INDEX;
     match k {
         Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result, ..Default::default() }, before),
@@ -86,7 +86,7 @@ pub(super) fn bin(rw: &mut Rewriter<'_, '_>, k: Bin, lhs: ValueId, rhs: ValueId,
 }
 
 /// 逐对相加，短的一组右对齐（MLIR `addWithRightAligned`）
-pub(super) fn add_right_aligned(rw: &mut Rewriter<'_, '_>, lhs: &[Ofr], rhs: &[Ofr], before: OpId) -> Vec<Ofr> {
+pub(super) fn add_right_aligned(rw: &mut RuleRewriter<'_, '_>, lhs: &[Ofr], rhs: &[Ofr], before: OpId) -> Vec<Ofr> {
     let (a, b) = if lhs.len() >= rhs.len() { (lhs, rhs) } else { (rhs, lhs) };
     let lead = a.len() - b.len();
     let mut out: Vec<Ofr> = a[..lead].to_vec();
@@ -99,7 +99,7 @@ pub(super) fn add_right_aligned(rw: &mut Rewriter<'_, '_>, lhs: &[Ofr], rhs: &[O
 }
 
 /// `gpu.subgroup_id`；外层带 `sg_id_range` 的 `scf.if` 起点不为 0 时减去起点。子组数与范围对不上时为 `None`
-pub(super) fn sg_id(rw: &mut Rewriter<'_, '_>, op: OpId, layout: Option<&Layout>, before: OpId) -> Option<ValueId> {
+pub(super) fn sg_id(rw: &mut RuleRewriter<'_, '_>, op: OpId, layout: Option<&Layout>, before: OpId) -> Option<ValueId> {
     let id = rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, before);
     let Some((start, end)) = range_of(rw, op) else { return Some(id) };
     if let Some(l) = layout
@@ -115,7 +115,7 @@ pub(super) fn sg_id(rw: &mut Rewriter<'_, '_>, op: OpId, layout: Option<&Layout>
 }
 
 /// 外层 `scf.if` 的 `sg_id_range = #xegpu.range<[起, 止]>`
-fn range_of(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(i64, i64)> {
+fn range_of(rw: &RuleRewriter<'_, '_>, op: OpId) -> Option<(i64, i64)> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     ssa.op(op).ancestors().filter(|&p| ssa.op(p).is::<scf::If>()).find_map(|p| {
@@ -129,7 +129,7 @@ fn range_of(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(i64, i64)> {
 }
 
 /// 子组号拆成各维下标（MLIR `delinearizeId`：按 `order` 从最快的维起取余、整除）；切片布局去掉切片维
-fn delinearize(rw: &mut Rewriter<'_, '_>, layout: &Layout, id: ValueId, before: OpId) -> Option<Vec<ValueId>> {
+fn delinearize(rw: &mut RuleRewriter<'_, '_>, layout: &Layout, id: ValueId, before: OpId) -> Option<Vec<ValueId>> {
     let (root, dims) = layout.flatten();
     let sizes = root.sg_layout();
     let order = root.root_order();
@@ -150,7 +150,7 @@ fn delinearize(rw: &mut Rewriter<'_, '_>, layout: &Layout, id: ValueId, before: 
 }
 
 /// 子组 `id` 在形状 `shape` 上拿到的各块起点（MLIR `computeDistributedCoords` + `genCoordinates`）
-pub(super) fn coords(rw: &mut Rewriter<'_, '_>, layout: &Layout, id: ValueId, shape: &[i64], before: OpId) -> Option<Vec<Vec<ValueId>>> {
+pub(super) fn coords(rw: &mut RuleRewriter<'_, '_>, layout: &Layout, id: ValueId, shape: &[i64], before: OpId) -> Option<Vec<Vec<ValueId>>> {
     let (sizes, sub) = (layout.sg_layout(), layout.sg_data());
     if sub.is_empty() || sizes.len() != shape.len() || sub.len() != shape.len() {
         return None;

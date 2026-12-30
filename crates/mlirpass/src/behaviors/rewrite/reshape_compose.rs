@@ -7,7 +7,7 @@ use mlircontext::OpId;
 use crate::passes::Ofr;
 use super::bounds::index_constant;
 use super::tensor_reshape::muli_nsw;
-use super::Rewriter;
+use super::RuleRewriter;
 
 /// collapse ∘ expand 的分组合成
 pub(super) struct ReshapeCompose;
@@ -38,7 +38,7 @@ impl ReshapeCompose {
 
     /// 合成后 expand 的输出形状：按 collapse 的分组 `cg` 把原输出形状 `orig` 组内相乘（动态的用 `arith.muli nsw`，
     /// 常量部分最后乘上）
-    pub(super) fn collapsed_shape(rw: &mut Rewriter<'_, '_>, orig: &[Ofr], cg: &[Vec<usize>], before: OpId) -> Option<Vec<Ofr>> {
+    pub(super) fn collapsed_shape(rw: &mut RuleRewriter<'_, '_>, orig: &[Ofr], cg: &[Vec<usize>], before: OpId) -> Option<Vec<Ofr>> {
         let mut shape = Vec::with_capacity(cg.len());
         for g in cg {
             let mut stat: i64 = 1;

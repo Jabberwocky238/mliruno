@@ -7,14 +7,14 @@ use mlircontext::OpId;
 use mlirformat::dialects::affine;
 
 use super::IndexBuilder;
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 pub(super) struct LowerDelinearize;
 
 impl<'a> Rule<'a> for LowerDelinearize {
     type Root = affine::DelinearizeIndexOp;
 
-    fn rewrite(&self, x: &affine::DelinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &affine::DelinearizeIndexOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let linear = x.linear_index;
         let n = x.multi_index.len();

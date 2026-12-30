@@ -29,7 +29,7 @@ use crate::analysis::{PtrUse, UseKind};
 use crate::behaviors::MemEffects;
 use crate::layout::{LlvmLayout, P64};
 use crate::{analysis, layout};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 经它（或它派生的地址）的非易变的写：store、填充、作复制的目的（调用库函数且返回值有人用的不算）
 fn is_write(u: &PtrUse) -> bool {
@@ -42,7 +42,7 @@ struct WriteOnlyAlloca;
 impl<'a> Rule<'a> for WriteOnlyAlloca {
     type Root = llvm::AllocaOp;
 
-    fn rewrite(&self, _: &llvm::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &llvm::AllocaOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let uses = analysis::uses_of(rw.ssa(), rw.ssa().op(op).results()[0], &LlvmLayout::<P64>::new());
         if !uses.iter().all(|u| is_write(u) || matches!(u.kind, UseKind::Lifetime | UseKind::Gep)) {
             return false;
@@ -90,7 +90,7 @@ impl<'a> Rule<'a> for HeapWriteOnly {
         callee_named(ssa, op, |n| n.ends_with("__rust_alloc") || n.ends_with("__rust_alloc_zeroed"))
     }
 
-    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !(calls_named(ctx, r, "__rust_alloc") || calls_named(ctx, r, "__rust_alloc_zeroed")) {
             return false;
@@ -158,7 +158,7 @@ fn never_written(ssa: &StaticSingleAssignment<'_>, src: ValueId) -> bool {
 }
 
 /// 在 `op` 之前算指针 `p` 加 `off` 字节
-fn byte_gep(rw: &mut Rewriter<'_, '_>, p: ValueId, off: i64, op: OpId) -> ValueId {
+fn byte_gep(rw: &mut RuleRewriter<'_, '_>, p: ValueId, off: i64, op: OpId) -> ValueId {
     if off == 0 {
         return p;
     }
@@ -180,7 +180,7 @@ struct OnCopy<T> {
     then: CopyRule,
 }
 
-type CopyRule = fn(&mut Rewriter<'_, '_>, OpId, CopyArgs) -> bool;
+type CopyRule = fn(&mut RuleRewriter<'_, '_>, OpId, CopyArgs) -> bool;
 
 fn memcpy(then: CopyRule) -> OnCopy<llvm::MemcpyOp> {
     OnCopy { parts: |r| CopyArgs { dst: r.dst, src: r.src, len: r.len, is_volatile: r.is_volatile }, then }
@@ -193,7 +193,7 @@ fn memmove(then: CopyRule) -> OnCopy<llvm::MemmoveOp> {
 impl<'a, T: mlircontext::Op + 'static> Rule<'a> for OnCopy<T> {
     type Root = T;
 
-    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let c = (self.parts)(r);
         rw.ctx().attr_data(c.is_volatile).as_bool() == Some(false) && (self.then)(rw, op, c)
     }
@@ -201,7 +201,7 @@ impl<'a, T: mlircontext::Op + 'static> Rule<'a> for OnCopy<T> {
 
 /// 源与目的是同一个地址的复制（`memcpy(p ← p)` / `memmove(p ← p)`，非易变）：什么都不改，删掉（同 LLVM）。zmij 的
 /// write_to_zmij_buffer 里有，还会让 LoadFromCopy反复改写
-fn self_copy(rw: &mut Rewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
+fn self_copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
     if c.dst != c.src {
         return false;
     }
@@ -220,7 +220,7 @@ struct SelectCopy;
 impl<'a> Rule<'a> for SelectCopy {
     type Root = llvm::MemcpyOp;
 
-    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (ctx, ssa) = (rw.ctx(), rw.ssa());
         let Some(len) = ssa.value(r.len).defining::<llvm::SelectOp>() else { return false };
         let (Some(a), Some(b)) = (ssa.const_u64(len.true_value), ssa.const_u64(len.false_value)) else { return false };
@@ -246,7 +246,7 @@ impl<'a> Rule<'a> for SelectCopy {
 }
 
 /// 从没写过的对象复制出去
-fn copy_from_uninit(rw: &mut Rewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
+fn copy_from_uninit(rw: &mut RuleRewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
     if !never_written(rw.ssa(), c.src) {
         return false;
     }
@@ -259,7 +259,7 @@ fn copy_from_uninit(rw: &mut Rewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
 /// [`WriteOnlyAlloca`] 把它连同第一次复制删掉。链（S → T1 → T2 → D）反复转发到底。D 与 S 不能证明是不同的 `alloca` 时
 /// 用 `memmove`（原来经 T 中转时重叠也对）。第二次复制 `op` 本身是 `memmove` 的也一样。serde_json 的 BTreeMap<String, Value>::insert：同一个 32 字节的 K / V 在五六个
 /// 栈槽之间一路倒手，每次插入 177 条（LLVM 52 条）
-fn forward_copy(rw: &mut Rewriter<'_, '_>, op: OpId, CopyArgs { dst: dst0, src: t, len: len0, is_volatile }: CopyArgs) -> bool {
+fn forward_copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, CopyArgs { dst: dst0, src: t, len: len0, is_volatile }: CopyArgs) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(n) = ssa.const_u64(len0) else { return false };
@@ -383,7 +383,7 @@ fn forward_copy(rw: &mut Rewriter<'_, '_>, op: OpId, CopyArgs { dst: dst0, src: 
 ///
 /// `guarded`：`src` 是地址不逃逸的对象（noalias 参数或 alloca）时，根不同的地址（别的 alloca / 参数、读出来的指针）、访存不明
 /// 的调用都碰不到它：拿不到它的地址
-fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src: Root, guarded: bool) -> bool {
+fn may_write(rw: &RuleRewriter<'_, '_>, o: OpId, src: Root, guarded: bool) -> bool {
     let ssa = rw.ssa();
     let x = ssa.op(o);
     // 地址没逃逸的 alloca：只经它自己派生的地址访问，碰不到别的指针指向的内存（逃逸的判断同别名层 `analysis::escapes`：
@@ -470,7 +470,7 @@ fn small_len(ssa: &StaticSingleAssignment<'_>, len: ValueId) -> Option<u64> {
 }
 
 /// 在 `op` 前建 `load iN src` + `store .., dst`
-fn copy_once(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n: u64) {
+fn copy_once(rw: &mut RuleRewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n: u64) {
     let ctx = rw.ctx();
     let one = || Some(ctx.attr(AttrData::int(1, Some(Ty::I64))));
     let ty = ctx.int(8 * n as u32);
@@ -489,7 +489,7 @@ struct MemSwap;
 impl<'a> Rule<'a> for MemSwap {
     type Root = llvm::MemcpyOp;
 
-    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let (t, a) = (r.dst, r.src);
@@ -539,7 +539,7 @@ impl<'a> Rule<'a> for MemSwap {
 }
 
 /// 小的 `memcpy` / `memmove`（先读后写，重叠也对）
-fn small_copy(rw: &mut Rewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
+fn small_copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
     let Some(n) = small_len(rw.ssa(), c.len) else { return false };
     copy_once(rw, op, c.dst, c.src, n);
     rw.erase(op);
@@ -556,7 +556,7 @@ impl<'a> Rule<'a> for SmallCopyCall {
         callee_named(ssa, op, |n| n == "memcpy" || n == "memmove")
     }
 
-    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(&[dst, src, len]) = analysis::libc_args(ctx, r, "memcpy").or_else(|| analysis::libc_args(ctx, r, "memmove")) else { return false };
@@ -590,7 +590,7 @@ impl<'a> Rule<'a> for SmallCompareCall {
         callee_named(ssa, op, |n| n == "memcmp" || n == "bcmp")
     }
 
-    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(&[a, b, len]) = analysis::libc_args(ctx, r, "memcmp").or_else(|| analysis::libc_args(ctx, r, "bcmp")) else { return false };
@@ -616,7 +616,7 @@ impl<'a> Rule<'a> for SmallCompareCall {
         let cmp_ty = ctx.int(8 * w.max(4) as u32);
         let h_cmp = cmp_ty;
         let one = || Some(ctx.attr(AttrData::int(1, Some(Ty::I64))));
-        let read = |rw: &mut Rewriter<'_, 'a>, p: ValueId, off: u64| {
+        let read = |rw: &mut RuleRewriter<'_, 'a>, p: ValueId, off: u64| {
             let addr = byte_gep(rw, p, off as i64, op);
             let v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: h_res, ..Default::default() }, op);
             // 不足 32 位的零扩展到 32 位再比：窄的读本来就零扩展，在 `i8` / `i16` 上比要先各做一次符号扩展
@@ -676,7 +676,7 @@ fn byte_leaf(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(OpId, Valu
 }
 
 /// 同一块里 `from` 之后、`to` 之前（都不含）有没有可能改到 `p` 所指对象的 op
-pub(super) fn writes_between(rw: &Rewriter<'_, '_>, from: OpId, to: OpId, p: ValueId) -> bool {
+pub(super) fn writes_between(rw: &RuleRewriter<'_, '_>, from: OpId, to: OpId, p: ValueId) -> bool {
     let ssa = rw.ssa();
     let root = root_of(ssa, p);
     core::iter::successors(ssa.op(from).next(), |&o| ssa.op(o).next()).take_while(|&o| o != to).any(|o| may_write(rw, o, root, false))
@@ -685,7 +685,7 @@ pub(super) fn writes_between(rw: &Rewriter<'_, '_>, from: OpId, to: OpId, p: Val
 impl<'a> Rule<'a> for LoadCombine {
     type Root = llvm::OrOp;
 
-    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let res = ssa.op(op).results()[0];
@@ -761,7 +761,7 @@ const LDCPY_WINDOW: usize = 16;
 impl<'a> Rule<'a> for LoadFromCopy {
     type Root = llvm::LoadOp;
 
-    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if r.volatile_ || r.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
             return false;
@@ -813,7 +813,7 @@ struct StoreForward;
 impl<'a> Rule<'a> for StoreForward {
     type Root = llvm::LoadOp;
 
-    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(w) = Shaped::int_width_of(r.res, ctx).map(|(w, _)| w).filter(|&w| w % 8 == 0 && (16..=64).contains(&w)) else { return false };
@@ -931,7 +931,7 @@ fn identified(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
 }
 
 /// 可能读写内存的 op（访存不明的、volatile / 原子的都算；栈上分配不算）：不能跨过它挪写
-fn touches_memory(rw: &Rewriter<'_, '_>, o: OpId) -> bool {
+fn touches_memory(rw: &RuleRewriter<'_, '_>, o: OpId) -> bool {
     rw.dialects().effects(rw.ctx(), rw.ssa(), o).is_none_or(|acc| acc.iter().any(|a| a.resource == AccessResource::Memory))
 }
 
@@ -945,7 +945,7 @@ struct StoreMerge;
 impl<'a> Rule<'a> for StoreMerge {
     type Root = llvm::StoreOp;
 
-    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let simple_store = |st: &llvm::StoreOp| !st.volatile_ && st.ordering.is_none_or(|o| o == llvm::AtomicOrdering::NotAtomic);

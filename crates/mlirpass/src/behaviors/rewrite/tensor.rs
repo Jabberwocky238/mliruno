@@ -12,7 +12,7 @@ use mlircontext::{At, Mapping};
 
 use crate::passes::Ofr;
 use super::bounds::{consumer_cast_source, DYNAMIC, bound_int, fold_constants, preserves_static_information, tensor_like, tensor_shape};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 /// `tensor.empty` 的规范化规则（MLIR `EmptyOp::getCanonicalizationPatterns`）
 pub(super) fn register_empty(t: &mut RuleTable) {
@@ -57,7 +57,7 @@ struct Slice {
 
 impl Slice {
     /// 常量并进静态数组；有改动时为真
-    fn fold(&mut self, rw: &Rewriter<'_, '_>, stride_non_zero: bool) -> bool {
+    fn fold(&mut self, rw: &RuleRewriter<'_, '_>, stride_non_zero: bool) -> bool {
         let a = fold_constants(rw, &mut self.offsets, true, false);
         let b = fold_constants(rw, &mut self.sizes, true, false);
         let c = fold_constants(rw, &mut self.strides, false, stride_non_zero);
@@ -109,7 +109,7 @@ struct ExtractSliceConstantArgumentFolder;
 impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
     type Root = tensor::ExtractSliceOp;
 
-    fn rewrite(&self, r: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExtractSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let old = Slice {
             offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
@@ -184,7 +184,7 @@ fn canonical_source_type(ctx: &Context, rank: usize, dest: Ty, sizes: &[i64]) ->
 }
 
 /// `tensor.insert_slice` / `tensor.parallel_insert_slice` 共用：并好的切片参数与（必要时 cast 过的）源
-fn fold_insert(rw: &mut Rewriter<'_, '_>, s: &mut Slice, source: ValueId, dest_ty: Ty, cast_before: OpId) -> Option<ValueId> {
+fn fold_insert(rw: &mut RuleRewriter<'_, '_>, s: &mut Slice, source: ValueId, dest_ty: Ty, cast_before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     if !s.fold(rw, true) || !s.in_bounds(&tensor_shape(ctx, dest_ty)?) {
         return None;
@@ -201,7 +201,7 @@ struct InsertSliceConstantArgumentFolder;
 impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
     type Root = tensor::InsertSliceOp;
 
-    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut s = Slice {
             offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
@@ -237,7 +237,7 @@ struct ParallelInsertSliceConstantArgumentFolder;
 impl<'a> Rule<'a> for ParallelInsertSliceConstantArgumentFolder {
     type Root = tensor::ParallelInsertSliceOp;
 
-    fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut s = Slice {
             offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
@@ -290,7 +290,7 @@ struct ReplaceEmptyTensorStaticShapeDims;
 impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
     type Root = tensor::EmptyOp;
 
-    fn rewrite(&self, r: &tensor::EmptyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::EmptyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(mut shape) = tensor_shape(ctx, r.result) else { return false };
         let mut dynamic = Vec::new();
@@ -352,7 +352,7 @@ struct ChainedTensorCast;
 impl<'a> Rule<'a> for ChainedTensorCast {
     type Root = tensor::CastOp;
 
-    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(inner) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else { return false };
         let src_ty = rw.ssa().value(inner.source).ty();
@@ -376,7 +376,7 @@ struct ChainedTensorBitcast;
 impl<'a> Rule<'a> for ChainedTensorBitcast {
     type Root = tensor::BitcastOp;
 
-    fn rewrite(&self, r: &tensor::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::BitcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.source).defining::<tensor::BitcastOp>() else {
             return false;
         };
@@ -414,7 +414,7 @@ struct TensorCastExtractSlice;
 impl<'a> Rule<'a> for TensorCastExtractSlice {
     type Root = tensor::CastOp;
 
-    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(slice) = rw.ssa().value(r.source).defining::<tensor::ExtractSliceOp>() else {
             return false;
@@ -464,7 +464,7 @@ struct DimOfCastOp;
 impl<'a> Rule<'a> for DimOfCastOp {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else {
             return false;
         };
@@ -478,7 +478,7 @@ struct DimOfDestStyleOp;
 impl<'a> Rule<'a> for DimOfDestStyleOp {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(init) = super::linalg::dps_init(rw, r.source) else { return false };
         rw.set_operand(op, 0, init);
         true
@@ -491,7 +491,7 @@ struct DimOfReshapeOp;
 impl<'a> Rule<'a> for DimOfReshapeOp {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(reshape) = rw.ssa().value(r.source).defining::<tensor::ReshapeOp>() else {
             return false;
@@ -520,7 +520,7 @@ struct ExtractFromTensorCast;
 impl<'a> Rule<'a> for ExtractFromTensorCast {
     type Root = tensor::ExtractOp;
 
-    fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(c) = rw.ssa().value(r.tensor).defining::<tensor::CastOp>() else {
             return false;
@@ -538,7 +538,7 @@ struct ExtractElementFromIndexCast;
 impl<'a> Rule<'a> for ExtractElementFromIndexCast {
     type Root = tensor::ExtractOp;
 
-    fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(c) = rw.ssa().value(r.tensor).defining::<arith::IndexCast>() else {
             return false;
@@ -555,7 +555,7 @@ struct FoldEmptyTensorWithDimOp;
 impl<'a> Rule<'a> for FoldEmptyTensorWithDimOp {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(empty) = rw.ssa().value(r.source).defining::<tensor::EmptyOp>() else {
             return false;
@@ -579,7 +579,7 @@ struct FoldEmptyTensorWithCastOp;
 impl<'a> Rule<'a> for FoldEmptyTensorWithCastOp {
     type Root = tensor::CastOp;
 
-    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let source_ty = rw.ssa().value(r.source).ty();
         if !preserves_static_information(ctx, source_ty, r.dest) {
@@ -651,7 +651,7 @@ fn concat_shape(inputs: &[Vec<i64>], dim: usize) -> Option<Vec<i64>> {
 }
 
 /// 输入的形状
-fn input_shapes(rw: &Rewriter<'_, '_>, inputs: &[ValueId]) -> Option<Vec<Vec<i64>>> {
+fn input_shapes(rw: &RuleRewriter<'_, '_>, inputs: &[ValueId]) -> Option<Vec<Vec<i64>>> {
     let ctx = rw.ctx();
     inputs.iter().map(|&v| tensor_shape(ctx, rw.ssa().value(v).ty())).collect()
 }
@@ -662,7 +662,7 @@ struct SingleInputConcatOp;
 impl<'a> Rule<'a> for SingleInputConcatOp {
     type Root = tensor::ConcatOp;
 
-    fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let [x] = *r.inputs else { return false };
         rw.replace_with(op, &tensor::CastOp { source: x, dest: r.result, ..Default::default() })
     }
@@ -674,7 +674,7 @@ struct InferConcatOperandTypes;
 impl<'a> Rule<'a> for InferConcatOperandTypes {
     type Root = tensor::ConcatOp;
 
-    fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(dim), Some(shapes)) = (concat_dim(ctx, r), input_shapes(rw, &r.inputs)) else { return false };
         let Some(mut shape) = concat_shape(&shapes, dim) else { return false };
@@ -701,7 +701,7 @@ struct InferConcatResultType;
 impl<'a> Rule<'a> for InferConcatResultType {
     type Root = tensor::ConcatOp;
 
-    fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(dim), Some(shapes)) = (concat_dim(ctx, r), input_shapes(rw, &r.inputs)) else { return false };
         let Some(shape) = concat_shape(&shapes, dim) else { return false };
@@ -716,7 +716,7 @@ impl<'a> Rule<'a> for InferConcatResultType {
 }
 
 /// 常量动态大小并进类型（负的不并；MLIR 的 `foldDynamicToStaticDimSizes`）：(新形状, 剩下的动态大小)；没有可并的为 `None`
-fn fold_dynamic_sizes(rw: &Rewriter<'_, '_>, ty: Ty, dynamic: &[ValueId]) -> Option<(Vec<i64>, Vec<ValueId>)> {
+fn fold_dynamic_sizes(rw: &RuleRewriter<'_, '_>, ty: Ty, dynamic: &[ValueId]) -> Option<(Vec<i64>, Vec<ValueId>)> {
     let ctx = rw.ctx();
     let mut shape = tensor_shape(ctx, ty)?;
     let mut sizes = dynamic.iter();
@@ -741,7 +741,7 @@ struct StaticTensorGenerate;
 impl<'a> Rule<'a> for StaticTensorGenerate {
     type Root = tensor::GenerateOp;
 
-    fn rewrite(&self, r: &tensor::GenerateOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::GenerateOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((shape, rest)) = fold_dynamic_sizes(rw, r.result, &r.dynamic_extents) else {
             return false;
@@ -769,7 +769,7 @@ struct ExtractFromTensorGenerate;
 impl<'a> Rule<'a> for ExtractFromTensorGenerate {
     type Root = tensor::ExtractOp;
 
-    fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(g) = rw.ssa().value(r.tensor).defining_op().filter(|&d| rw.ssa().op(d).is::<tensor::GenerateOp>()) else {
             return false;
         };
@@ -795,7 +795,7 @@ impl<'a> Rule<'a> for ExtractFromTensorGenerate {
 }
 
 /// 有操作数是常量 index（先让常量参数折叠规则处理）
-fn has_constant_index(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+fn has_constant_index(rw: &RuleRewriter<'_, '_>, op: OpId) -> bool {
     rw.ssa()
         .op(op)
         .operands()
@@ -809,7 +809,7 @@ struct ExtractSliceOpCastFolder;
 impl<'a> Rule<'a> for ExtractSliceOpCastFolder {
     type Root = tensor::ExtractSliceOp;
 
-    fn rewrite(&self, r: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExtractSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if has_constant_index(rw, op) {
             return false;
@@ -830,7 +830,7 @@ impl<'a> Rule<'a> for ExtractSliceOpCastFolder {
 
 /// 插入切片的源 / 目标是可并的 `cast` 时改用 cast 的源（MLIR 的 `InsertSliceOpCastFolder`）：
 /// (新源, 新目标, 新的切片参数)
-fn insert_cast_fold(rw: &Rewriter<'_, '_>, op: OpId, source: ValueId, dest: ValueId, s: &Slice) -> Option<(ValueId, ValueId, Slice)> {
+fn insert_cast_fold(rw: &RuleRewriter<'_, '_>, op: OpId, source: ValueId, dest: ValueId, s: &Slice) -> Option<(ValueId, ValueId, Slice)> {
     let ctx = rw.ctx();
     if has_constant_index(rw, op) {
         return None;
@@ -876,7 +876,7 @@ struct InsertSliceOpCastFolder;
 impl<'a> Rule<'a> for InsertSliceOpCastFolder {
     type Root = tensor::InsertSliceOp;
 
-    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let s = Slice {
             offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
@@ -917,7 +917,7 @@ struct ParallelInsertSliceOpCastFolder;
 impl<'a> Rule<'a> for ParallelInsertSliceOpCastFolder {
     type Root = tensor::ParallelInsertSliceOp;
 
-    fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let s = Slice {
             offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
@@ -948,7 +948,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpCastFolder {
 }
 
 /// 插入切片的常量大小比源类型更静态时，先把源 `cast` 成那个类型（MLIR 的 `InsertSliceOpSourceCastInserter`）
-fn source_cast_type(rw: &Rewriter<'_, '_>, source: ValueId, dest: ValueId, sizes: &[Ofr]) -> Option<Ty> {
+fn source_cast_type(rw: &RuleRewriter<'_, '_>, source: ValueId, dest: ValueId, sizes: &[Ofr]) -> Option<Ty> {
     let ctx = rw.ctx();
     let src_ty = rw.ty_of(source);
     let mut shape = tensor_shape(ctx, src_ty)?;
@@ -973,7 +973,7 @@ struct InsertSliceOpSourceCastInserter;
 impl<'a> Rule<'a> for InsertSliceOpSourceCastInserter {
     type Root = tensor::InsertSliceOp;
 
-    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ty) = source_cast_type(rw, r.source, r.dest, &Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes)) else {
             return false;
@@ -988,7 +988,7 @@ struct ParallelInsertSliceOpSourceCastInserter;
 impl<'a> Rule<'a> for ParallelInsertSliceOpSourceCastInserter {
     type Root = tensor::ParallelInsertSliceOp;
 
-    fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ty) = source_cast_type(rw, r.source, r.dest, &Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes)) else {
             return false;

@@ -7,14 +7,14 @@
 //! `s.barrier.signal id = -1` + `wait`。
 
 use mlircontext::AttrTrait;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Sym, OpId, Ty, StaticSingleAssignment};
 use mlirformat::dialects::{gpu, llvm, rocdl};
 
 use crate::passes::conversions::Cast;
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
     t.add(Barrier(chipset));
@@ -23,7 +23,7 @@ pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
 const WHOLE_CLUSTER: i64 = -3;
 const WHOLE_WORKGROUP: i64 = -1;
 
-fn fences(rw: &mut Rewriter<'_, '_>, spaces: &Option<Attr>, scope: &str, before: bool, op: OpId) {
+fn fences(rw: &mut RuleRewriter<'_, '_>, spaces: &Option<Attr>, scope: &str, before: bool, op: OpId) {
     let ctx = rw.ctx();
     let (global, lds) = match spaces.map(|x| ctx.attr_data(x)) {
         Some(AttrData::Array(xs)) => (xs.iter().any(|a| gpu::AddressSpace::of(*a, ctx) == Some(gpu::AddressSpace::global)), xs.iter().any(|a| gpu::AddressSpace::of(*a, ctx) == Some(gpu::AddressSpace::workgroup))),
@@ -54,7 +54,7 @@ struct Barrier(Chipset);
 impl<'a> Rule<'a> for Barrier {
     type Root = gpu::BarrierOp;
 
-    fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let scope = r.scope.unwrap_or(gpu::BarrierScope::workgroup);
         let sp = &r.address_spaces;
@@ -108,14 +108,14 @@ pub(super) fn lower_named(cx: crate::PassCx<'_>, ssa: &mut StaticSingleAssignmen
         return;
     }
     let ops: Vec<OpId> = ssa.op(module).preorder().filter(|&o| ssa.op(o).is::<gpu::InitializeNamedBarrierOp>()).collect();
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
     for op in ops {
         let Some(r) = rw.ssa().op(op).get::<gpu::InitializeNamedBarrierOp>() else { continue };
         init_named(&mut rw, &r, op);
     }
 }
 
-fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: OpId) -> bool {
+fn init_named(rw: &mut RuleRewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: OpId) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(count) = ssa.value(r.member_count).defining_op().and_then(|d| {

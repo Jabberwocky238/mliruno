@@ -3,7 +3,6 @@
 //! 并行合并 op（MLIR 问 `ParallelCombiningOpInterface`）目前只有 `tensor.parallel_insert_slice`：
 //! 它的目标操作数是第 1 个。
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
@@ -12,7 +11,7 @@ use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
 use crate::passes::Ofr;
 use super::bounds::{bound_value, fold_constants, preserves_static_information, trips};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(DimOfForallOp);
@@ -59,7 +58,7 @@ fn combining_ops(ssa: &StaticSingleAssignment<'_>, body: BlockId, arg: ValueId) 
 }
 
 /// 按三列界与共享输出新建 `scf.forall`（region 为空）
-fn create_forall(rw: &mut Rewriter<'_, '_>, lb: &[Ofr], ub: &[Ofr], step: &[Ofr], outputs: Vec<ValueId>, mapping: Option<Attr>, before: OpId) -> OpId {
+fn create_forall(rw: &mut RuleRewriter<'_, '_>, lb: &[Ofr], ub: &[Ofr], step: &[Ofr], outputs: Vec<ValueId>, mapping: Option<Attr>, before: OpId) -> OpId {
     let ctx = rw.ctx();
     let (dynamic_lower_bound, static_lower_bound) = Ofr::split(ctx, lb);
     let (dynamic_upper_bound, static_upper_bound) = Ofr::split(ctx, ub);
@@ -88,7 +87,7 @@ struct DimOfForallOp;
 impl<'a> Rule<'a> for DimOfForallOp {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Def::Result(f, k) = rw.ssa().value(r.source).def() else { return false };
         let Some(forall) = rw.ssa().op(f).get::<scf::ForallOp>() else { return false };
         rw.set_operand(op, 0, forall.outputs[k as usize]);
@@ -102,7 +101,7 @@ struct FoldTensorCastOfOutputIntoForallOp;
 impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
     type Root = scf::ForallOp;
 
-    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(p) = parts(rw.ssa(), r) else { return false };
         let mut casts: Vec<(usize, Ty)> = Vec::new();
@@ -163,7 +162,7 @@ struct ForallOpControlOperandsFolder;
 impl<'a> Rule<'a> for ForallOpControlOperandsFolder {
     type Root = scf::ForallOp;
 
-    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(mut p) = parts(rw.ssa(), r) else { return false };
         let a = fold_constants(rw, &mut p.lb, false, false);
@@ -186,7 +185,7 @@ struct ForallOpIterArgsFolder;
 impl<'a> Rule<'a> for ForallOpIterArgsFolder {
     type Root = scf::ForallOp;
 
-    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(p) = parts(rw.ssa(), r) else { return false };
         let rank = p.lb.len();
         let ssa = rw.ssa();
@@ -228,7 +227,7 @@ struct ForallOpSingleOrZeroIterationDimsFolder;
 impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
     type Root = scf::ForallOp;
 
-    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if r.mapping.as_ref().is_some_and(|m| !matches!(ctx.attr_data(*m), AttrData::Array(xs) if xs.is_empty())) {
             return false;
@@ -277,7 +276,7 @@ impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
 
 /// 把只迭代一次的 `scf.forall` 的循环体提到外面，`tensor.parallel_insert_slice` 换成 `tensor.insert_slice`
 /// （MLIR 的 `scf::promote`）
-fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
+fn promote(rw: &mut RuleRewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
     let (term, yielding) = yielding_ops(rw.ssa(), p.body);
     let mut repl: Vec<ValueId> = p.lb.iter().map(|&b| bound_value(rw, b, op)).collect();
     repl.extend_from_slice(&r.outputs);
@@ -320,7 +319,7 @@ struct ForallOpReplaceConstantInductionVar;
 impl<'a> Rule<'a> for ForallOpReplaceConstantInductionVar {
     type Root = scf::ForallOp;
 
-    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(p) = parts(rw.ssa(), r) else { return false };
         let rank = p.lb.len();
         let ivs = rw.ssa().block(p.body).args()[..rank].to_vec();

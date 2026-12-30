@@ -9,7 +9,7 @@ use mlircontext::{Attr, AttrData, OpId, ValueId, AttrTrait, Context};
 use mlirformat::{AffineExpr, AffineMap, Shaped, Const};
 use mlirformat::dialects::{arith, vector, xegpu};
 
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 const M: AffineExpr = AffineExpr::Dim(0);
 const N: AffineExpr = AffineExpr::Dim(1);
@@ -45,7 +45,7 @@ fn kind_is_add(k: Option<vector::CombiningKind>) -> bool {
     k.unwrap_or(vector::CombiningKind::add) == vector::CombiningKind::add
 }
 
-fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Option<ValueId> {
+fn transpose(rw: &mut RuleRewriter<'_, '_>, v: ValueId, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     let mut shape = Shaped::dims_of(t, ctx)?;
@@ -59,7 +59,7 @@ pub(super) struct ContractionLowering;
 impl<'a> Rule<'a> for ContractionLowering {
     type Root = vector::ContractionOp;
 
-    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !kind_is_add(c.kind) {
             return false;
@@ -80,7 +80,7 @@ pub(super) struct PrepareContract;
 impl<'a> Rule<'a> for PrepareContract {
     type Root = vector::ContractionOp;
 
-    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(iters) = iterator_names(ctx, c.iterator_types) else { return false };
         if iters.len() < 3 || iters[0] != "parallel" || iters[1] != "parallel" || iters[2] != "reduction" {
@@ -127,7 +127,7 @@ impl<'a> Rule<'a> for PrepareContract {
 }
 
 /// 扩展 op：(源, 种类 0=si 1=ui 2=f)
-fn ext_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, u8)> {
+fn ext_source(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<(ValueId, u8)> {
     let d = rw.ssa().value(v).defining_op()?;
     let o = rw.ssa().op(d);
     if let Some(e) = o.get::<arith::ExtSI>() {
@@ -144,7 +144,7 @@ pub(super) struct CombineTransferReadTranspose;
 impl<'a> Rule<'a> for CombineTransferReadTranspose {
     type Root = vector::TransposeOp;
 
-    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (mut source, ext) = match ext_source(rw, t.vector) {
             Some((s, k)) => (s, Some(k)),

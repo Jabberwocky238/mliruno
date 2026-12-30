@@ -9,14 +9,14 @@ use mlirformat::dialects::affine;
 
 use super::VectorUnroll;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 pub(super) struct LinearizeAsAffine;
 
 impl<'a> Rule<'a> for LinearizeAsAffine {
     type Root = affine::LinearizeIndexOp;
 
-    fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let statics = Const::ints_of(ctx, x.static_basis).unwrap_or_default();
         let basis = Ofr::mixed(&statics, &x.dynamic_basis);

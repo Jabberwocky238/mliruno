@@ -5,7 +5,7 @@
 
 use mlircontext::AttrTrait;
 use mlirformat::ApInt;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -15,7 +15,7 @@ use mlirformat::dialects::{arith, gpu, llvm, rocdl};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::{Build, Cast, LlvmTypes};
-use crate::{Chipset, PassCx, Rewriter, Rule, RuleTable};
+use crate::{Chipset, PassCx, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(ThreadId(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(SubgroupSize(types, chipset));
@@ -52,7 +52,7 @@ fn dim(d: gpu::Dimension) -> usize {
 
 /// 外层函数上已知的块（`grid` 为假）/ 网格大小第 `d` 维（上游 `getKnownDimensionSizeAround`）：
 /// gpu.func 的固有属性优先，其次任意函数上的 `gpu.known_block_size` / `gpu.known_grid_size`
-pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Option<i64> {
+pub(super) fn known(rw: &RuleRewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Option<i64> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let name = if grid { "gpu.known_grid_size" } else { "gpu.known_block_size" };
@@ -71,7 +71,7 @@ pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Op
 }
 
 /// Id 类的范围：已知大小或 `upper_bound`（后者优先）给 `[0, n)`
-pub(super) fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attr>) -> Option<llvm::ConstantRange> {
+pub(super) fn id_range(rw: &RuleRewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attr>) -> Option<llvm::ConstantRange> {
     let ctx = rw.ctx();
     upper_bound(ctx, ub).or_else(|| known(rw, op, grid, d)).map(|n| range(ctx, 32, 0, n))
 }
@@ -81,7 +81,7 @@ pub(super) fn upper_bound(ctx: &Context, a: &Option<Attr>) -> Option<i64> {
 }
 
 /// i32 / i64 结果扩或截到 `index` 的位宽（上游 `truncOrExtToLLVMType`）
-pub(super) fn to_index(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, from: u32, t: &LlvmTypes) -> ValueId {
+pub(super) fn to_index(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, from: u32, t: &LlvmTypes) -> ValueId {
     let ctx = rw.ctx();
     let bits = t.index_bits();
     if bits > from {
@@ -98,7 +98,7 @@ struct ThreadId(LlvmTypes);
 impl<'a> Rule<'a> for ThreadId {
     type Root = gpu::ThreadIdOp;
 
-    fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let range = id_range(rw, op, false, dim(r.dimension), &r.upper_bound);
         let v = match dim(r.dimension) {
             0 => Cast::make(rw, op, &rocdl::ThreadIdXOp { range, res: Ty::I32, ..Default::default() }),
@@ -116,7 +116,7 @@ struct BlockId(LlvmTypes);
 impl<'a> Rule<'a> for BlockId {
     type Root = gpu::BlockIdOp;
 
-    fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let range = id_range(rw, op, true, dim(r.dimension), &r.upper_bound);
         let v = match dim(r.dimension) {
             0 => Cast::make(rw, op, &rocdl::BlockIdXOp { range, res: Ty::I32, ..Default::default() }),
@@ -130,7 +130,7 @@ impl<'a> Rule<'a> for BlockId {
 }
 
 /// 调 ockl 取块 / 网格大小（上游 `getKnownOrOcklDim`）；`block`：块大小，没有上界时也给 `[1, 1025)`
-pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize, ub: Option<i64>, block: bool) -> ValueId {
+pub(super) fn ockl_dim(rw: &mut RuleRewriter<'_, '_>, op: OpId, name: &str, d: usize, ub: Option<i64>, block: bool) -> ValueId {
     let ctx = rw.ctx();
     if let Some(n) = known(rw, op, !block, d) {
         return rw.llvm_const_bits(ctx, 64, n as u64, At::Before(op));
@@ -157,7 +157,7 @@ struct BlockDim(LlvmTypes);
 impl<'a> Rule<'a> for BlockDim {
     type Root = gpu::BlockDimOp;
 
-    fn rewrite(&self, r: &gpu::BlockDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::BlockDimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let v = ockl_dim(rw, op, LOCAL_SIZE, dim(r.dimension), upper_bound(ctx, &r.upper_bound), true);
         let v = to_index(rw, op, v, 64, &self.0);
@@ -171,7 +171,7 @@ struct GridDim(LlvmTypes);
 impl<'a> Rule<'a> for GridDim {
     type Root = gpu::GridDimOp;
 
-    fn rewrite(&self, r: &gpu::GridDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::GridDimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let v = ockl_dim(rw, op, NUM_GROUPS, dim(r.dimension), upper_bound(ctx, &r.upper_bound), false);
         let v = to_index(rw, op, v, 64, &self.0);
@@ -181,7 +181,7 @@ impl<'a> Rule<'a> for GridDim {
 }
 
 /// `mbcnt.lo(-1, 0)` 再 `mbcnt.hi(-1, ·)`（上游 `getLaneId`）
-pub(super) fn lane_id(rw: &mut Rewriter<'_, '_>, op: OpId) -> ValueId {
+pub(super) fn lane_id(rw: &mut RuleRewriter<'_, '_>, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let zero = rw.llvm_const_bits(ctx, 32, 0, At::Before(op));
     let minus1 = rw.llvm_const_bits(ctx, 32, u64::MAX, At::Before(op));
@@ -195,7 +195,7 @@ struct LaneId(LlvmTypes);
 impl<'a> Rule<'a> for LaneId {
     type Root = gpu::LaneIdOp;
 
-    fn rewrite(&self, _: &gpu::LaneIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &gpu::LaneIdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let v = lane_id(rw, op);
         let v = to_index(rw, op, v, 32, &self.0);
         Cast::replace(rw, op, &[v]);
@@ -208,7 +208,7 @@ struct SubgroupSize(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for SubgroupSize {
     type Root = gpu::SubgroupSizeOp;
 
-    fn rewrite(&self, r: &gpu::SubgroupSizeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::SubgroupSizeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let lo = if self.1.major < 10 { 64 } else { 32 };
         let range = upper_bound(ctx, &r.upper_bound).map(|n| range(ctx, 32, lo, n + 1));
@@ -253,7 +253,7 @@ struct GlobalId;
 impl<'a> Rule<'a> for GlobalId {
     type Root = gpu::GlobalIdOp;
 
-    fn rewrite(&self, r: &gpu::GlobalIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::GlobalIdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let index = r.result;
         let bid = rw.create_value(&gpu::BlockIdOp { dimension: r.dimension, result: index, ..Default::default() }, op);
         let bdim = rw.create_value(&gpu::BlockDimOp { dimension: r.dimension, result: index, ..Default::default() }, op);

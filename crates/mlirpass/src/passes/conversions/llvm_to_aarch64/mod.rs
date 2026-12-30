@@ -48,7 +48,7 @@ use self::emit::{Class, R31, XV};
 use super::call_shape::{param_classes, retype_block_args};
 use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::{Build, Split};
-use crate::{PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, RuleRewriter, RuleTable};
 
 /// llvm → aarch64 选指令（公共遍历见 [`InstructionSelect`]）
 pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<Aapcs64>>;
@@ -126,7 +126,7 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
         let attrs = b.ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
         entry_args::<A>(pass, &mut b, entry, attrs)?;
         retype_block_args(pass, ctx, &mut b, rest, emit::virt)?;
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         mem::frame_objects(&mut rw, f);
         Ok(true)
     }

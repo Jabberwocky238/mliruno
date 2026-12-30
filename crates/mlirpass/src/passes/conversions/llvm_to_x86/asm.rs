@@ -1,6 +1,6 @@
 //! `llvm.inline_asm` 的选指令规则（x86-64）。不是 pass。约定与公共部分见 [`AsmTemplate`]。
 //!
-//! 做法同 aarch64（`llvm_to_aarch64/asm.rs`）：模板整段读入、编成机器码（[`Rewriter::assemble_asm`]），换成一个
+//! 做法同 aarch64（`llvm_to_aarch64/asm.rs`）：模板整段读入、编成机器码（[`RuleRewriter::assemble_asm`]），换成一个
 //! [`x86::AsmBlob`]：各操作数拷进约束给的物理寄存器作它的读，写是约束给的输出、段内另外写到的寄存器（clobber）与标志；
 //! 输出拷回虚拟寄存器。通用寄存器总按 64 位拷（i8 / i16 / i32 的高位本来就不定义），xmm 按整个寄存器拷。
 //! 和 aarch64 不同，段内读了约束没给的寄存器也照编（同 LLVM 不检查）：`cpuid` 的模板先把 rbx 存进约束给的寄存器、
@@ -17,7 +17,7 @@ use mlirformat::dialects::x86::{self, Eflags, Gpr, VecWidth, Vreg};
 use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, VV, XV, phys, xmm};
 use crate::behaviors::{AsmReg, AsmTemplate, ISel as _};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 寄存器名（任一宽度的通用寄存器 `rax` / `eax` / `al` …，`xmm` / `ymm` / `zmm`）的号
 fn reg_key(name: &str) -> Option<AsmReg> {
@@ -51,7 +51,7 @@ struct InlineAsm;
 impl<'a> Rule<'a> for InlineAsm {
     type Root = llvm::InlineAsmOp;
 
-    fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(t) = AsmTemplate::of(ctx, r, reg_key) else { return false };
         let Some(classes) = r.res.iter().map(|ty| Class::of(ctx, *ty)).collect::<Option<Vec<_>>>() else { return false };

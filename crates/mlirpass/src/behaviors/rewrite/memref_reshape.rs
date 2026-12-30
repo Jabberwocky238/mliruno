@@ -14,7 +14,7 @@ use crate::passes::Ofr;
 use super::bounds::{bound_int, DYNAMIC};
 use super::reshape_compose::ReshapeCompose;
 use super::tensor_reshape::{collapsing_groups, compose, groups, groups_attr};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(ComposeExpandOfExpand);
@@ -39,18 +39,18 @@ impl MemReshape {
         Some(Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &DYNAMIC }).copied().collect())
     }
 
-    fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Ofr], result: Ty, before: OpId) -> ValueId {
+    fn expand(rw: &mut RuleRewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Ofr], result: Ty, before: OpId) -> ValueId {
         let ctx = rw.ctx();
         let (output_shape, static_output_shape) = Ofr::split(ctx, shape);
         rw.create_value(&memref::ExpandShapeOp { src, output_shape, reassociation: groups_attr(ctx, gs), static_output_shape, result, ..Default::default() }, before)
     }
 
-    fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
+    fn collapse(rw: &mut RuleRewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
         let ctx = rw.ctx();
         rw.create_value(&memref::CollapseShapeOp { src, reassociation: groups_attr(ctx, gs), result, ..Default::default() }, before)
     }
 
-    fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Ty, before: OpId) -> ValueId {
+    fn cast(rw: &mut RuleRewriter<'_, '_>, v: ValueId, ty: Ty, before: OpId) -> ValueId {
         rw.create_value(&memref::CastOp { source: v, dest: ty, ..Default::default() }, before)
     }
 }
@@ -61,7 +61,7 @@ struct ComposeExpandOfExpand;
 impl<'a> Rule<'a> for ComposeExpandOfExpand {
     type Root = memref::ExpandShapeOp;
 
-    fn rewrite(&self, r: &memref::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ExpandShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(inner) = rw.ssa().value(r.src).defining::<memref::ExpandShapeOp>() else { return false };
         let ssa = rw.ssa();
@@ -83,7 +83,7 @@ struct ComposeCollapseOfCollapse;
 impl<'a> Rule<'a> for ComposeCollapseOfCollapse {
     type Root = memref::CollapseShapeOp;
 
-    fn rewrite(&self, r: &memref::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::CollapseShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(inner) = rw.ssa().value(r.src).defining::<memref::CollapseShapeOp>() else { return false };
         let ssa = rw.ssa();
@@ -104,7 +104,7 @@ struct ComposeCollapseOfExpand;
 impl<'a> Rule<'a> for ComposeCollapseOfExpand {
     type Root = memref::CollapseShapeOp;
 
-    fn rewrite(&self, r: &memref::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::CollapseShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(e) = rw.ssa().value(r.src).defining::<memref::ExpandShapeOp>() else { return false };
         let src_ty = rw.ssa().value(e.src).ty();
@@ -136,7 +136,7 @@ struct ComposeExpandOfCollapse;
 impl<'a> Rule<'a> for ComposeExpandOfCollapse {
     type Root = memref::ExpandShapeOp;
 
-    fn rewrite(&self, r: &memref::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ExpandShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(c) = rw.ssa().value(r.src).defining::<memref::CollapseShapeOp>() else { return false };
         let src_ty = rw.ssa().value(c.src).ty();
@@ -178,7 +178,7 @@ struct ExpandShapeOpMemRefCastFolder;
 impl<'a> Rule<'a> for ExpandShapeOpMemRefCastFolder {
     type Root = memref::ExpandShapeOp;
 
-    fn rewrite(&self, r: &memref::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ExpandShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(source) = cast_foldable_into_consumer(rw.ssa(), r.src) else { return false };
         let Some(gs) = groups(ctx, r.reassociation) else { return false };
@@ -221,7 +221,7 @@ struct CollapseShapeOpMemRefCastFolder;
 impl<'a> Rule<'a> for CollapseShapeOpMemRefCastFolder {
     type Root = memref::CollapseShapeOp;
 
-    fn rewrite(&self, r: &memref::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::CollapseShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(source) = cast_foldable_into_consumer(rw.ssa(), r.src) else { return false };
         let Some(gs) = groups(ctx, r.reassociation) else { return false };

@@ -14,7 +14,7 @@
 //!   合法源的不合法转置直接写出时，逐片插进 SME 瓦片（`arm.sme.get_tile` + `vector.insert`）再按转置映射写（经 ZA）；
 //!   列读（`vector<[n]x1xT>`）改成逐元素 `memref.load` 的循环，最后 `shape_cast`。
 
-use crate::consts::{CtxBuild, IrBuild, Signature};
+use crate::consts::{CtxBuild, Signature};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -25,7 +25,7 @@ use mlirformat::dialects::{arith, arm, func, index, memref, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::ViewTypes;
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// arm-sme-vector-legalization
 pub struct ArmSmeVectorLegalization {
@@ -211,7 +211,7 @@ fn legalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
     // 2. 逐个改写
     let ops: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
     let mut dead = Vec::new();
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
     for o in ops {
         if !rw.ssa().op(o).exists() {
             continue;
@@ -241,13 +241,13 @@ fn legalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
         }
     }
     fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: results.into() });
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
     rw.update(f, &fo);
 }
 
 /// 在 `before` 前插 op 的小工具
 struct At2<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     before: OpId,
     vscale: Option<ValueId>,
 }
@@ -299,7 +299,7 @@ impl At2<'_, '_, '_> {
 }
 
 /// 改写 `o`（结果记进 `map`）；改写了、原 op 要删时为真
-fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<ValueId>>) -> bool {
+fn rewrite(rw: &mut RuleRewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<ValueId>>) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     if let Some(c) = ssa.op(o).get::<arith::Constant>() {
@@ -382,7 +382,7 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<Valu
 }
 
 /// 外积按瓦片拆（MLIR `LegalizeVectorOuterProductOpsByDecomposition`）；`root` 是外积本身或包着它的 `vector.mask`
-fn outer(rw: &mut Rewriter<'_, '_>, root: OpId, p: &vector::OuterProductOp, mask: Option<ValueId>, res: ValueId, map: &mut IdMap<ValueId, Vec<ValueId>>) -> bool {
+fn outer(rw: &mut RuleRewriter<'_, '_>, root: OpId, p: &vector::OuterProductOp, mask: Option<ValueId>, res: ValueId, map: &mut IdMap<ValueId, Vec<ValueId>>) -> bool {
     let ctx = rw.ctx();
     let Some(s) = Split::of(ctx, p.result) else { return false };
     let acc: Vec<ValueId> = p.acc.first().and_then(|a| map.get(a).cloned()).unwrap_or_default();
@@ -414,7 +414,7 @@ fn outer(rw: &mut Rewriter<'_, '_>, root: OpId, p: &vector::OuterProductOp, mask
 }
 
 /// 多瓦片写 memref 改成按行的存循环（MLIR `LegalizeMultiTileTransferWriteAsStoreLoop`）
-fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s: &Split, tiles: &[ValueId]) {
+fn store_loop(rw: &mut RuleRewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s: &Split, tiles: &[ValueId]) {
     let ctx = rw.ctx();
     let mut at = At2 { rw, before: o, vscale: None };
     let lb = at.index(0);
@@ -488,7 +488,7 @@ struct FoldExtractFromSmeMask;
 impl<'a> Rule<'a> for FoldExtractFromSmeMask {
     type Root = vector::ExtractOp;
 
-    fn rewrite(&self, x: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &vector::ExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(cm) = rw.ssa().value(x.source).defining::<vector::CreateMaskOp>() else { return false };
         let Some(shape) = Shaped::of(x.result, ctx).and_then(|s| s.shape) else { return false };
@@ -531,7 +531,7 @@ struct LiftIllegalTranspose;
 impl<'a> Rule<'a> for LiftIllegalTranspose {
     type Root = vector::TransposeOp;
 
-    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src_ty = rw.ssa().value(t.vector).ty();
         if legal_vector(ctx, src_ty) || !legal_vector(ctx, t.result) {
@@ -612,7 +612,7 @@ struct TransposeStoreViaZa;
 impl<'a> Rule<'a> for TransposeStoreViaZa {
     type Root = vector::TransferWriteOp;
 
-    fn rewrite(&self, w: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, w: &vector::TransferWriteOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mask = w.mask.first().copied();
         if !mask_ok(rw.ssa(), mask) || permutation(ctx, w.permutation_map) != Some(true) {
@@ -703,7 +703,7 @@ struct ColumnReadToLoop;
 impl<'a> Rule<'a> for ColumnReadToLoop {
     type Root = vector::TransferReadOp;
 
-    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let base_ty = rw.ssa().value(r.base).ty();
         if Shaped::of(base_ty, ctx).is_none_or(|s| s.kind != mlircontext::ShapedKind::MemRef) {

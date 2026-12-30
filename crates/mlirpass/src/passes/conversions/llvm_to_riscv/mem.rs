@@ -19,7 +19,7 @@ use super::abi::frame_depth;
 use super::agg;
 use super::emit::{Class, Emit, fits12};
 use crate::layout::LlvmTy;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// `addi` 的源 `rs1` 可以直接当访存基址：虚拟寄存器、`sp`（帧对象）、`x0`。别的物理寄存器是入口块里实参拷贝的源
 /// （`addi v, a0, 0`）：折了访存就直接读实参寄存器，它的活跃区间越过调用，要另外溢出，拷贝也合并不掉（同 aarch64 `plus_imm`）
@@ -66,7 +66,7 @@ struct Load<X> {
 impl<'a, X: RvXlen> Rule<'a> for Load<X> {
     type Root = llvm::LoadOp;
 
-    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 聚合：逐个叶子取，拼回聚合值（见 `agg.rs`）
         if let Some(leaves) = agg::leaves_of::<X>(ctx, r.res) {
@@ -98,7 +98,7 @@ struct Store<X> {
 impl<'a, X: RvXlen> Rule<'a> for Store<X> {
     type Root = llvm::StoreOp;
 
-    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 聚合：逐个叶子存（没填过的不存，见 `agg.rs`）
         if let Some(leaves) = agg::leaves_of::<X>(ctx, rw.ssa().value(r.value).ty()) {
@@ -235,7 +235,7 @@ pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
 /// 按对齐向下排），结果是 `addi rd, sp_in, -偏移`。sp_in 是入口块的物理寄存器参数 `x2`（live-in）。
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成新 sp 加帧大小。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
-pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
+pub(super) fn frame_objects<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, f: OpId) {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];

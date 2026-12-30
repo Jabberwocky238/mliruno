@@ -7,14 +7,13 @@
 
 use mlirformat::dialects::llvm::IntegerOverflowFlags;
 use mlircontext::{At, TypeTrait};
-use crate::consts::IrBuild;
 
 use mlircontext::{AttrData, TypeData, OpId, Ty};
 use mlirformat::dialects::{gpu, llvm, nvvm};
 
 use crate::passes::conversions::{Cast, LlvmTypes};
 use super::index::{I32, known, range, to_index, upper_bound};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes) {
     t.add(Index(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(Barrier).add(Shuffle).add(Ballot);
@@ -32,7 +31,7 @@ enum Kind {
 }
 
 impl Index {
-    fn lower(&self, rw: &mut Rewriter<'_, '_>, op: OpId, kind: Kind, d: usize, ub: Option<i64>) {
+    fn lower(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, kind: Kind, d: usize, ub: Option<i64>) {
         let ctx = rw.ctx();
         let grid = matches!(kind, Kind::Ctaid | Kind::Nctaid);
         let is_dim = matches!(kind, Kind::Ntid | Kind::Nctaid);
@@ -66,7 +65,7 @@ impl Index {
 impl<'a> Rule<'a> for Index {
     type Root = gpu::ThreadIdOp;
 
-    fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         self.lower(rw, op, Kind::Tid, r.dimension as usize, upper_bound(ctx, &r.upper_bound));
         true
@@ -78,7 +77,7 @@ struct BlockId(LlvmTypes);
 impl<'a> Rule<'a> for BlockId {
     type Root = gpu::BlockIdOp;
 
-    fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         Index(self.0).lower(rw, op, Kind::Ctaid, r.dimension as usize, upper_bound(ctx, &r.upper_bound));
         true
@@ -90,7 +89,7 @@ struct BlockDim(LlvmTypes);
 impl<'a> Rule<'a> for BlockDim {
     type Root = gpu::BlockDimOp;
 
-    fn rewrite(&self, r: &gpu::BlockDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::BlockDimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         Index(self.0).lower(rw, op, Kind::Ntid, r.dimension as usize, upper_bound(ctx, &r.upper_bound));
         true
@@ -102,7 +101,7 @@ struct GridDim(LlvmTypes);
 impl<'a> Rule<'a> for GridDim {
     type Root = gpu::GridDimOp;
 
-    fn rewrite(&self, r: &gpu::GridDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::GridDimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         Index(self.0).lower(rw, op, Kind::Nctaid, r.dimension as usize, upper_bound(ctx, &r.upper_bound));
         true
@@ -117,7 +116,7 @@ struct LaneId(LlvmTypes);
 impl<'a> Rule<'a> for LaneId {
     type Root = gpu::LaneIdOp;
 
-    fn rewrite(&self, r: &gpu::LaneIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::LaneIdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let hi = upper_bound(ctx, &r.upper_bound).unwrap_or(WARP_SIZE);
         let v = Cast::make(rw, op, &nvvm::LaneIdOp { range: Some(range(ctx, 32, 0, hi)), res: Ty::I32, ..Default::default() });
@@ -132,7 +131,7 @@ struct Barrier;
 impl<'a> Rule<'a> for Barrier {
     type Root = gpu::BarrierOp;
 
-    fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if let [named] = r.named_barrier[..] {
             let named = Cast::to(rw, named, llvm::LlvmStruct { fields: Some(alloc::vec![I32, I32]), ..Default::default() }.ty(ctx), op);
@@ -161,7 +160,7 @@ struct Shuffle;
 impl<'a> Rule<'a> for Shuffle {
     type Root = gpu::ShuffleOp;
 
-    fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = r.shuffle_result;
         let none = IntegerOverflowFlags::none;
@@ -203,7 +202,7 @@ struct Ballot;
 impl<'a> Rule<'a> for Ballot {
     type Root = gpu::BallotOp;
 
-    fn rewrite(&self, r: &gpu::BallotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::BallotOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let wide = match ctx.ty_data(r.result) {
             TypeData::Integer { width: 32, .. } => false,

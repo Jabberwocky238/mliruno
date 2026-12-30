@@ -26,7 +26,7 @@ use crate::passes::conversions::call_shape::{CallShape, abi_classes, arg_classes
 use crate::passes::conversions::llvm_lower::NarrowExt;
 use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
 use crate::passes::conversions::Build;
-use crate::{PassError, Rewriter, Rule, RuleTable};
+use crate::{PassError, RuleRewriter, Rule, RuleTable};
 
 /// 各实参（`vals[i]` 是第 i 个实参的各部分，见 [`Class::parts`]）的位置（[`SysV64`]）
 fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<AbiLoc>> {
@@ -58,7 +58,7 @@ struct Return;
 impl<'a> Rule<'a> for Return {
     type Root = llvm::ReturnOp;
 
-    fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
         let mut implicit = Vec::new();
@@ -186,7 +186,7 @@ struct Call;
 impl<'a> Rule<'a> for Call {
     type Root = llvm::CallOp;
 
-    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 保证的尾调用还没做：报错，不退成普通调用
         if r.is_musttail() || !r.op_bundle_operands.is_empty() {
@@ -210,7 +210,7 @@ struct Invoke;
 impl<'a> Rule<'a> for Invoke {
     type Root = llvm::InvokeOp;
 
-    fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !r.op_bundle_operands.is_empty() {
             return false;
@@ -268,7 +268,7 @@ impl<'a> Rule<'a> for Invoke {
 
 /// llvm.landingpad（`lp`）：`x86.landing_pad` 标记落地点；异常指针 / 选择子是 invoke 的隐式写 rax / rdx（`ptr` / `sel`），
 /// 拷回虚拟寄存器，再换掉它的结果（[`replace_pad`]）
-fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &x86::LandingPad, ptr: ValueId, sel: ValueId) {
+fn landing_pad(rw: &mut RuleRewriter<'_, '_>, lp: OpId, pad: &x86::LandingPad, ptr: ValueId, sel: ValueId) {
     let mut e = Emit::new(rw, lp);
     e.op(pad);
     let parts = [e.mv_to(ptr, XV), e.mv_to(sel, XV)];
@@ -276,7 +276,7 @@ fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &x86::LandingPad, ptr: 
 }
 
 /// 落地块 `lp` 的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
-fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<x86::LandingPad> {
+fn pad_marker(rw: &RuleRewriter<'_, '_>, lp: OpId) -> Option<x86::LandingPad> {
     let (personality, catch_all) = crate::behaviors::landing_info(rw.ssa(), lp)?;
     let ctx = rw.ctx();
     Some(x86::LandingPad { personality: ctx.attr(AttrData::SymbolRef([ctx.sym(&personality)].into())), catch_all, ..Default::default() })
@@ -288,7 +288,7 @@ struct Resume;
 impl<'a> Rule<'a> for Resume {
     type Root = llvm::ResumeOp;
 
-    fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
         let Some(ptr) = field0(&mut e, r.value) else { return false };
@@ -308,7 +308,7 @@ struct Trap<O>(core::marker::PhantomData<fn() -> O>);
 impl<'a, O: Op> Rule<'a> for Trap<O> {
     type Root = O;
 
-    fn rewrite(&self, _: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &O, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.create(&x86::Ud2::default(), op);
         rw.erase(op);
         true

@@ -20,7 +20,7 @@ use mlirformat::{ApFloat, Const, Scalar, Shaped};
 use mlirformat::dialects::{amdgpu, arith, llvm, rocdl, vector};
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Canonicalize, Chipset, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Chipset, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 const GFX942: Chipset = Chipset::new(9, 4, 2);
 const GFX950: Chipset = Chipset::new(9, 5, 0);
@@ -88,35 +88,35 @@ fn width(ctx: &Context, t: Ty) -> u32 {
 }
 
 /// 全零常量：`ty` 是向量时是 splat
-fn zero(rw: &mut Rewriter<'_, '_>, ty: Ty, before: OpId) -> ValueId {
+fn zero(rw: &mut RuleRewriter<'_, '_>, ty: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let z = Scalar::zero(ctx, ctx.elem(ty)).expect("浮点类型");
     constant(rw, z, ty, before)
 }
 
 /// 标量或 splat 常量（MLIR `createScalarOrSplatConstant`）
-fn constant(rw: &mut Rewriter<'_, '_>, v: Scalar, ty: Ty, before: OpId) -> ValueId {
+fn constant(rw: &mut RuleRewriter<'_, '_>, v: Scalar, ty: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let value = if Shaped::of(ty, ctx).is_some() { Const::splat(v, ty).into_attr(ctx) } else { v.into_attr(ctx, ty) };
     rw.create_value(&arith::Constant { value, result: ty, ..Default::default() }, before)
 }
 
-fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, pos: &[i64], result: Ty, before: OpId) -> ValueId {
+fn extract(rw: &mut RuleRewriter<'_, '_>, v: ValueId, pos: &[i64], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     rw.create_value(&vector::ExtractOp { source: v, static_position: ctx.dense_i64(pos), result, ..Default::default() }, before)
 }
 
-fn insert(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, pos: &[i64], result: Ty, before: OpId) -> ValueId {
+fn insert(rw: &mut RuleRewriter<'_, '_>, v: ValueId, dest: ValueId, pos: &[i64], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     rw.create_value(&vector::InsertOp { value_to_store: v, dest, static_position: ctx.dense_i64(pos), result, ..Default::default() }, before)
 }
 
-fn shape_cast(rw: &mut Rewriter<'_, '_>, v: ValueId, result: Ty, before: OpId) -> ValueId {
+fn shape_cast(rw: &mut RuleRewriter<'_, '_>, v: ValueId, result: Ty, before: OpId) -> ValueId {
     rw.create_value(&vector::ShapeCastOp { source: v, result, ..Default::default() }, before)
 }
 
 /// `vector.extract_strided_slice`，步长全 1
-fn slice(rw: &mut Rewriter<'_, '_>, v: ValueId, offsets: &[i64], sizes: &[i64], elem: Ty, before: OpId) -> ValueId {
+fn slice(rw: &mut RuleRewriter<'_, '_>, v: ValueId, offsets: &[i64], sizes: &[i64], elem: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let strides = vec![1; offsets.len()];
     let result = ctx.vector(sizes, elem);
@@ -125,7 +125,7 @@ fn slice(rw: &mut Rewriter<'_, '_>, v: ValueId, offsets: &[i64], sizes: &[i64], 
 }
 
 /// `vector.insert_strided_slice`，步长全 1
-fn insert_slice(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, offsets: &[i64], before: OpId) -> ValueId {
+fn insert_slice(rw: &mut RuleRewriter<'_, '_>, v: ValueId, dest: ValueId, offsets: &[i64], before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let strides = vec![1; offsets.len()];
     let result_id = rw.ssa().value(dest).ty();
@@ -134,7 +134,7 @@ fn insert_slice(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, offsets: &
 }
 
 /// f32 值换成 `des`（元素宽度小于 32 就截断、大于就扩展；MLIR `castF32To`）
-fn cast_f32_to(rw: &mut Rewriter<'_, '_>, des: Ty, v: ValueId, before: OpId) -> ValueId {
+fn cast_f32_to(rw: &mut RuleRewriter<'_, '_>, des: Ty, v: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     match width(ctx, ctx.elem(des)) {
         32 => v,
@@ -144,7 +144,7 @@ fn cast_f32_to(rw: &mut Rewriter<'_, '_>, des: Ty, v: ValueId, before: OpId) -> 
 }
 
 /// 标量浮点换成 f32（MLIR `castToF32`）
-fn cast_to_f32(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
+fn cast_to_f32(rw: &mut RuleRewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     match width(ctx, rw.ty_of(v)) {
         32 => v,
@@ -161,7 +161,7 @@ struct ExtFp8 {
 impl<'a> Rule<'a> for ExtFp8 {
     type Root = arith::ExtF;
 
-    fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let in_ty = rw.ty_of(r.input);
         let in_dims = vector_dims(ctx, in_ty);
@@ -223,7 +223,7 @@ impl<'a> Rule<'a> for ExtFp8 {
 }
 
 /// 有限值夹到 `out_elem` 的最大最小值之间（非有限值原样）：防止转换把越界值变成 NaN（MLIR `clampInput`）
-fn clamp(rw: &mut Rewriter<'_, '_>, out_elem: Ty, source: ValueId, before: OpId) -> ValueId {
+fn clamp(rw: &mut RuleRewriter<'_, '_>, out_elem: Ty, source: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let src_ty = rw.ty_of(source);
     let (TypeData::Float(src), TypeData::Float(dst)) = (ctx.ty_data(ctx.elem(src_ty)), ctx.ty_data(out_elem)) else { return source };
@@ -236,7 +236,7 @@ fn clamp(rw: &mut Rewriter<'_, '_>, out_elem: Ty, source: ValueId, before: OpId)
     let neg_inf = constant(rw, conv(f64::NEG_INFINITY), src_ty, before);
     let i1 = Shaped::i1_like(src_ty, ctx);
     let result_ty = i1;
-    let cmp = |rw: &mut Rewriter<'_, '_>, predicate, rhs| rw.create_value(&arith::CmpF { predicate, lhs: source, rhs, result: result_ty, ..Default::default() }, before);
+    let cmp = |rw: &mut RuleRewriter<'_, '_>, predicate, rhs| rw.create_value(&arith::CmpF { predicate, lhs: source, rhs, result: result_ty, ..Default::default() }, before);
     let is_inf = cmp(rw, arith::CmpFPredicate::oeq, inf);
     let is_neg_inf = cmp(rw, arith::CmpFPredicate::oeq, neg_inf);
     let is_nan = cmp(rw, arith::CmpFPredicate::uno, source);
@@ -259,7 +259,7 @@ struct TruncFp8 {
 impl<'a> Rule<'a> for TruncFp8 {
     type Root = arith::TruncF;
 
-    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if r.roundingmode.is_some() {
             return false;
@@ -336,7 +336,7 @@ struct TruncF16;
 impl<'a> Rule<'a> for TruncF16 {
     type Root = arith::TruncF;
 
-    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let out_ty = r.out;
         let out_dims = vector_dims(ctx, out_ty);
@@ -349,7 +349,7 @@ impl<'a> Rule<'a> for TruncF16 {
         }
         let out_elem = ctx.elem(out_ty);
         let pair = ctx.vector(&[2], out_elem);
-        let poison = |rw: &mut Rewriter<'_, '_>| rw.create_value(&llvm::PoisonOp { res: F32, ..Default::default() }, op);
+        let poison = |rw: &mut RuleRewriter<'_, '_>| rw.create_value(&llvm::PoisonOp { res: F32, ..Default::default() }, op);
         let Some(in_dims) = vector_dims(ctx, in_ty) else {
             let b = poison(rw);
             let t = rw.create_value(&rocdl::CvtPkRtzOp { src_a: r.input, src_b: b, res: pair, ..Default::default() }, op);
@@ -381,7 +381,7 @@ impl<'a> Rule<'a> for TruncF16 {
 }
 
 /// 缩放因子的原始值：看穿 `vector.shape_cast`，穿过一层 `vector.broadcast` 停（MLIR `getOriginalVectorValue`）
-fn original_vector(rw: &Rewriter<'_, '_>, mut v: ValueId) -> ValueId {
+fn original_vector(rw: &RuleRewriter<'_, '_>, mut v: ValueId) -> ValueId {
     let ssa = rw.ssa();
     while let Some(d) = ssa.value(v).defining_op() {
         if let Some(c) = ssa.op(d).get::<vector::ShapeCastOp>() {
@@ -404,7 +404,7 @@ struct Blocks {
 }
 
 /// 缩放因子换成 f32；返回换过的缩放因子
-fn scale_to_f32(rw: &mut Rewriter<'_, '_>, scale: ValueId, op: OpId) -> ValueId {
+fn scale_to_f32(rw: &mut RuleRewriter<'_, '_>, scale: ValueId, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let sty = rw.ty_of(scale);
     let f32_ty = Shaped::with_elem(sty, F32, ctx);
@@ -415,7 +415,7 @@ fn scale_to_f32(rw: &mut Rewriter<'_, '_>, scale: ValueId, op: OpId) -> ValueId 
     }
 }
 
-fn blocks(rw: &Rewriter<'_, '_>, input: ValueId, orig_scale: ValueId, scale: ValueId) -> Blocks {
+fn blocks(rw: &RuleRewriter<'_, '_>, input: ValueId, orig_scale: ValueId, scale: ValueId) -> Blocks {
     let ctx = rw.ctx();
     let in_dims = vector_dims(ctx, rw.ty_of(input)).unwrap_or_default();
     let orig = original_vector(rw, orig_scale);
@@ -449,7 +449,7 @@ struct ScalingExt;
 impl<'a> Rule<'a> for ScalingExt {
     type Root = arith::ScalingExtF;
 
-    fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (in_ty, s_ty, out_ty) = (rw.ty_of(r.input), rw.ty_of(r.scale), r.out);
         let out_vec = vector_dims(ctx, out_ty).is_some();
@@ -507,7 +507,7 @@ struct ScalingTrunc;
 impl<'a> Rule<'a> for ScalingTrunc {
     type Root = arith::ScalingTruncF;
 
-    fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (in_ty, s_ty, out_ty) = (rw.ty_of(r.input), rw.ty_of(r.scale), r.out);
         let out_vec = vector_dims(ctx, out_ty).is_some();

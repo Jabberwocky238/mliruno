@@ -9,14 +9,14 @@ use mlirformat::dialects::affine;
 use mlircontext::StaticSingleAssignment;
 
 use super::{IndexBuilder, LoopInvariantCodeMotion};
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 pub(super) struct LowerLinearize;
 
 impl<'a> Rule<'a> for LowerLinearize {
     type Root = affine::LinearizeIndexOp;
 
-    fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ssa().op(op).results()[0];
         let ty = rw.ssa().value(ty).ty();

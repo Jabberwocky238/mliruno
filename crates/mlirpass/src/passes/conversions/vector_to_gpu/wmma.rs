@@ -9,7 +9,7 @@ use mlirformat::dialects::{arith, gpu, vector};
 
 use super::slice::row_stride;
 use super::{Mapping, fixed_dims, perm_map};
-use crate::{PassCx, Rewriter};
+use crate::{PassCx, RuleRewriter};
 
 /// 能映射成 `gpu.subgroup_mma_elementwise` 的 op 与其种类名（MLIR `convertElementwiseOpToMMA`）
 pub(super) fn elementwise_kind(name: &str) -> Option<gpu::MMAElementwiseOp> {
@@ -38,7 +38,7 @@ fn mma_type(ctx: &Context, shape: &[i64], elem: Ty, frag: &str) -> Ty {
 }
 
 /// 片段种类（MLIR `inferFragType`）：唯一使用者是逐元素 op 时看它；是 contract 的左 / 右操作数为 A / B，否则 C
-fn frag_type(cx: PassCx<'_>, rw: &Rewriter<'_, '_>, op: OpId) -> &'static str {
+fn frag_type(cx: PassCx<'_>, rw: &RuleRewriter<'_, '_>, op: OpId) -> &'static str {
     let ssa = rw.ssa();
     let r = ssa.op(op);
     let users: alloc::vec::Vec<OpId> = r.results().iter().flat_map(|&v| ssa.value(v).uses().iter().map(|u| u.op).collect::<alloc::vec::Vec<_>>()).collect();
@@ -58,7 +58,7 @@ fn frag_type(cx: PassCx<'_>, rw: &Rewriter<'_, '_>, op: OpId) -> &'static str {
     "COp"
 }
 
-pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) {
+pub(super) fn convert(cx: PassCx<'_>, rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId) {
     let ctx = rw.ctx();
     let r = rw.ssa().op(op);
     if let Some(t) = r.get::<vector::TransferReadOp>() {

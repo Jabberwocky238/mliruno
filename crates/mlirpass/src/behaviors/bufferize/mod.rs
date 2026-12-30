@@ -2,7 +2,7 @@
 //!
 //! - [`Bufferize`]：按具体 op 结构体实现；回答第几个张量操作数会被读 / 写、与哪些值别名，以及怎样改写。
 //! - 登记在行为表的一列里（[`OpRow::bufferize`]），经 [`Bufferizes`] 查；外部扩展往同一份 [`Behaviors`] 登记更多 op。
-//! - 查询经 [`BufferAnalysis`]（上游 `AnalysisState`，借着 IR、选项与行为表），改写经 [`Bufferizer`]（包着 [`Rewriter`](crate::Rewriter)）。
+//! - 查询经 [`BufferAnalysis`]（上游 `AnalysisState`，借着 IR、选项与行为表），改写经 [`Bufferizer`]（包着 [`RuleRewriter`](crate::RuleRewriter)）。
 
 mod analysis;
 mod arg_attrs;

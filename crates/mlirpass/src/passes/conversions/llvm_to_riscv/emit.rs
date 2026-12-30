@@ -20,7 +20,7 @@ use mlirformat::dialects::{arith, index, llvm};
 
 use crate::passes::conversions::Cast;
 use crate::passes::conversions::llvm_lower::{NarrowExt, normalize};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 寄存器类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +123,7 @@ const fn normalize128(v: i128, w: u32) -> i64 {
 
 /// 往被转换的 op 前插指令
 pub(in crate::passes::conversions) struct Emit<'r, 's, 'a, X> {
-    pub(in crate::passes::conversions) rw: &'r mut Rewriter<'s, 'a>,
+    pub(in crate::passes::conversions) rw: &'r mut RuleRewriter<'s, 'a>,
     at: OpId,
     /// 所在函数的入口块（建发射器时记下：二分 switch 等拆块后 `at` 已删，[`Emit::live_in`] 仍要找入口块）
     entry: Option<mlircontext::BlockId>,
@@ -132,7 +132,7 @@ pub(in crate::passes::conversions) struct Emit<'r, 's, 'a, X> {
 
 impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// 插在 `at` 之前（XLEN 是类型参数 `X`）
-    pub(in crate::passes::conversions) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
+    pub(in crate::passes::conversions) fn new(rw: &'r mut RuleRewriter<'s, 'a>, at: OpId) -> Self {
         let ssa = rw.ssa();
         let entry = ssa.op(at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).map(|f| ssa.region(ssa.op(f).regions()[0]).blocks()[0]);
         Self { rw, at, entry, _x: core::marker::PhantomData }

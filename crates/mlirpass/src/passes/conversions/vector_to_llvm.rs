@@ -12,7 +12,7 @@
 
 use mlirformat::dialects::vector::CombiningKind;
 use mlirformat::dialects::arith;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -27,7 +27,7 @@ use super::positions;
 use super::memref_to_llvm::Layout;
 use super::vector_lower::{LlvmIntr, TransferReadToLoad, TransferWriteToStore, prelowering};
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath};
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// `convert-vector-to-llvm` 的选项
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,7 +315,7 @@ fn rank(ctx: &Context, ty: Ty) -> Option<usize> {
 }
 
 /// 下标常量（同 MLIR `insertOne` / `extractOne`：`index` 属性、转换后的 `index` 类型）
-fn extract_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, rank: usize, pos: i64, op: OpId) -> ValueId {
+fn extract_one(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, rank: usize, pos: i64, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     if rank <= 1 {
         let c = LlvmConst::new(rw, op).index(ctx, t, pos);
@@ -324,7 +324,7 @@ fn extract_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, r
     Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(ctx, &[pos]), res: elem, ..Default::default() })
 }
 
-fn insert_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, into: ValueId, v: ValueId, ty: Ty, rank: usize, pos: i64, op: OpId) -> ValueId {
+fn insert_one(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, into: ValueId, v: ValueId, ty: Ty, rank: usize, pos: i64, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     if rank == 1 {
         let c = LlvmConst::new(rw, op).index(ctx, t, pos);
@@ -383,7 +383,7 @@ fn alignment(ctx: &Context, t: &LlvmTypes, explicit: &Option<Attr>, vty: Ty, mty
 }
 
 /// memref `mem` 在 `indices` 处的元素地址（MLIR `getStridedElementPtr`，操作数先转成描述符 / index），`nw` 是 gep 的 no-wrap 位
-pub(super) fn element_ptr(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, mem: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> Option<ValueId> {
+pub(super) fn element_ptr(rw: &mut RuleRewriter<'_, '_>, types: &LlvmTypes, mem: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let mty = rw.ssa().value(mem).ty();
     let lay = Layout::of(ctx, types, mty)?;
@@ -394,7 +394,7 @@ pub(super) fn element_ptr(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, mem: Val
 
 /// 元素地址（同 MLIR `getStridedElementPtr`）：基址 = 对齐指针（偏移非 0 时再 `gep 偏移`），
 /// 下标按步长乘加（步长为 1 的不乘），最后 `gep`；`nw` 是 gep 的 no-wrap 位（1 inbounds、2 nusw、4 nuw）
-pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> ValueId {
+pub(super) fn strided_ptr(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let elem = lay.elem;
     let ptr = lay.ptr;
@@ -437,7 +437,7 @@ pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout
 }
 
 /// `getelementptr base[idx]`（元素 `elem`，结果 `res`）
-pub(super) fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: Ty, res: Ty, nw: u32, op: OpId) -> ValueId {
+pub(super) fn gep(rw: &mut RuleRewriter<'_, '_>, base: ValueId, idx: ValueId, elem: Ty, res: Ty, nw: u32, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let no_wrap_flags = (nw != 0).then(|| ctx.attr(AttrData::int(i128::from(i64::from(nw)), Some(Ty::I32))));
     Cast::make(
@@ -469,7 +469,7 @@ fn memref_layout(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<Layout> {
 struct BitCast(LlvmTypes);
 impl<'a> Rule<'a> for BitCast {
     type Root = vector::BitCastOp;
-    fn rewrite(&self, r: &vector::BitCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::BitCastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if rank(ctx, r.result).is_none_or(|n| n > 1) {
             return false;
@@ -482,7 +482,7 @@ impl<'a> Rule<'a> for BitCast {
 struct Shuffle(LlvmTypes);
 impl<'a> Rule<'a> for Shuffle {
     type Root = vector::Shuffle;
-    fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let v1_ty = rw.ty_of(r.v1);
@@ -510,7 +510,7 @@ impl<'a> Rule<'a> for Shuffle {
 }
 
 /// 下标：静态的为 `Ok(值)`，动态的为 `Err(转换后的值)`
-fn mixed_positions(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, stat: Attr, dynamic: &[ValueId], op: OpId) -> Vec<Result<i64, ValueId>> {
+fn mixed_positions(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, stat: Attr, dynamic: &[ValueId], op: OpId) -> Vec<Result<i64, ValueId>> {
     let ctx = rw.ctx();
     let dyns: Vec<ValueId> = dynamic.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
     let mut k = 0;
@@ -528,7 +528,7 @@ fn mixed_positions(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, stat: Attr, dynamic
 }
 
 /// 下标值（同 MLIR `getAsLLVMValue`：静态的建 `i64` 常量）
-fn position_value(rw: &mut Rewriter<'_, '_>, p: Result<i64, ValueId>, op: OpId) -> ValueId {
+fn position_value(rw: &mut RuleRewriter<'_, '_>, p: Result<i64, ValueId>, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     match p {
         Ok(n) => LlvmConst::new(rw, op).int(ctx, Ty::I64, n),
@@ -539,7 +539,7 @@ fn position_value(rw: &mut Rewriter<'_, '_>, p: Result<i64, ValueId>, op: OpId) 
 struct Extract(LlvmTypes);
 impl<'a> Rule<'a> for Extract {
     type Root = vector::ExtractOp;
-    fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let src_ty = rw.ty_of(r.source);
@@ -572,7 +572,7 @@ impl<'a> Rule<'a> for Extract {
 }
 
 /// 0 维补的下标：`getZeroAttr(index 转换后的类型)`，即 `0 : i64` 常量
-fn index_const_typed(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: i64, op: OpId) -> ValueId {
+fn index_const_typed(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, v: i64, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     LlvmConst::new(rw, op).int(ctx, t.index(ctx), v)
 }
@@ -594,7 +594,7 @@ fn sub_type(ctx: &Context, t: &LlvmTypes, vty: Ty, n: usize) -> Option<Ty> {
 struct Insert(LlvmTypes);
 impl<'a> Rule<'a> for Insert {
     type Root = vector::InsertOp;
-    fn rewrite(&self, r: &vector::InsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::InsertOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let dest_ty = rw.ty_of(r.dest);
@@ -633,7 +633,7 @@ impl<'a> Rule<'a> for Insert {
 struct Fma(LlvmTypes);
 impl<'a> Rule<'a> for Fma {
     type Root = vector::FMAOp;
-    fn rewrite(&self, r: &vector::FMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::FMAOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if rank(ctx, r.result).is_none_or(|n| n > 1) {
             return false;
@@ -648,7 +648,7 @@ impl<'a> Rule<'a> for Fma {
 struct ScalableInsert(LlvmTypes);
 impl<'a> Rule<'a> for ScalableInsert {
     type Root = vector::ScalableInsertOp;
-    fn rewrite(&self, r: &vector::ScalableInsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ScalableInsertOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let srcvec = Cast::operand(rw, &self.0, r.value_to_store, op);
         let dstvec = Cast::operand(rw, &self.0, r.dest, op);
@@ -664,7 +664,7 @@ impl<'a> Rule<'a> for ScalableInsert {
 struct ScalableExtract(LlvmTypes);
 impl<'a> Rule<'a> for ScalableExtract {
     type Root = vector::ScalableExtractOp;
-    fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let srcvec = Cast::operand(rw, &self.0, r.source, op);
         let pos = match ctx.attr_data(r.pos) {
@@ -678,7 +678,7 @@ impl<'a> Rule<'a> for ScalableExtract {
 struct VScale(LlvmTypes);
 impl<'a> Rule<'a> for VScale {
     type Root = vector::VectorScaleOp;
-    fn rewrite(&self, r: &vector::VectorScaleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::VectorScaleOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         Cast::replace_with(rw, op, &llvm::VScaleOp { res: self.0.convert(ctx, r.res), ..Default::default() })
     }
@@ -687,7 +687,7 @@ impl<'a> Rule<'a> for VScale {
 struct Step(LlvmTypes);
 impl<'a> Rule<'a> for Step {
     type Root = vector::StepOp;
-    fn rewrite(&self, r: &vector::StepOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::StepOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         Cast::replace_with(rw, op, &llvm::StepVectorOp { res: self.0.convert(ctx, r.result), ..Default::default() })
     }
@@ -696,7 +696,7 @@ impl<'a> Rule<'a> for Step {
 struct Broadcast(LlvmTypes);
 impl<'a> Rule<'a> for Broadcast {
     type Root = vector::BroadcastOp;
-    fn rewrite(&self, r: &vector::BroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::BroadcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         if rank(ctx, rw.ssa().value(r.source).ty()).is_some() {
@@ -750,7 +750,7 @@ impl<'a> Rule<'a> for Broadcast {
 struct Interleave(LlvmTypes);
 impl<'a> Rule<'a> for Interleave {
     type Root = vector::InterleaveOp;
-    fn rewrite(&self, r: &vector::InterleaveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::InterleaveOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((dims, scalable)) = vshape(ctx, r.result) else { return false };
         if dims.len() != 1 {
@@ -772,7 +772,7 @@ impl<'a> Rule<'a> for Interleave {
 struct Deinterleave(LlvmTypes);
 impl<'a> Rule<'a> for Deinterleave {
     type Root = vector::DeinterleaveOp;
-    fn rewrite(&self, r: &vector::DeinterleaveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::DeinterleaveOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let Some((dims, scalable)) = vshape(ctx, r.res1) else { return false };
@@ -806,7 +806,7 @@ impl<'a> Rule<'a> for Deinterleave {
 struct FromElements(LlvmTypes);
 impl<'a> Rule<'a> for FromElements {
     type Root = vector::FromElementsOp;
-    fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         if rank(ctx, r.dest).is_none_or(|n| n > 1) {
@@ -828,7 +828,7 @@ impl<'a> Rule<'a> for FromElements {
 struct ToElements(LlvmTypes);
 impl<'a> Rule<'a> for ToElements {
     type Root = vector::ToElementsOp;
-    fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let source = Cast::operand(rw, t, r.source, op);
@@ -851,7 +851,7 @@ impl<'a> Rule<'a> for ToElements {
 struct TypeCast(LlvmTypes);
 impl<'a> Rule<'a> for TypeCast {
     type Root = vector::TypeCastOp;
-    fn rewrite(&self, r: &vector::TypeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TypeCastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let src_ty = rw.ssa().value(r.memref).ty();
@@ -869,7 +869,7 @@ impl<'a> Rule<'a> for TypeCast {
         v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: allocated, position: positions(ctx, &[0]), res: ty, ..Default::default() });
         let aligned = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, &[1]), res: src.ptr, ..Default::default() });
         v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: aligned, position: positions(ctx, &[1]), res: ty, ..Default::default() });
-        let idx = |rw: &mut Rewriter<'_, '_>, n: i64| {
+        let idx = |rw: &mut RuleRewriter<'_, '_>, n: i64| {
             let value = ctx.attr(AttrData::int(n as i128, Some(Ty::INDEX)));
             Cast::make(rw, op, &llvm::ConstantOp { value, res: i64t, ..Default::default() })
         };
@@ -909,7 +909,7 @@ struct CreateMask {
 }
 impl<'a> Rule<'a> for CreateMask {
     type Root = vector::CreateMaskOp;
-    fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use mlirformat::dialects::arith;
         let Some((dims, scalable)) = vshape(ctx, r.result) else { return false };
@@ -941,7 +941,7 @@ impl<'a> Rule<'a> for CreateMask {
 struct Load(LlvmTypes, VectorToLlvmOptions);
 impl<'a> Rule<'a> for Load {
     type Root = vector::LoadOp;
-    fn rewrite(&self, r: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         if rank(ctx, r.result).is_none_or(|n| n > 1) {
@@ -963,7 +963,7 @@ impl<'a> Rule<'a> for Load {
 struct Store(LlvmTypes, VectorToLlvmOptions);
 impl<'a> Rule<'a> for Store {
     type Root = vector::StoreOp;
-    fn rewrite(&self, r: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let vty = rw.ssa().value(r.value_to_store).ty();
@@ -988,7 +988,7 @@ impl<'a> Rule<'a> for Store {
 struct MaskedLoad(LlvmTypes, VectorToLlvmOptions);
 impl<'a> Rule<'a> for MaskedLoad {
     type Root = vector::MaskedLoadOp;
-    fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         if rank(ctx, r.result).is_none_or(|n| n > 1) {
@@ -1010,7 +1010,7 @@ impl<'a> Rule<'a> for MaskedLoad {
 struct MaskedStore(LlvmTypes, VectorToLlvmOptions);
 impl<'a> Rule<'a> for MaskedStore {
     type Root = vector::MaskedStoreOp;
-    fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let vty = rw.ssa().value(r.value_to_store).ty();
@@ -1032,7 +1032,7 @@ impl<'a> Rule<'a> for MaskedStore {
 }
 
 /// `ptr + index 向量` 的指针向量（同 MLIR `getIndexedPtrs`）
-fn indexed_ptrs(rw: &mut Rewriter<'_, '_>, lay: &Layout, base: ValueId, index: ValueId, vty: Ty, op: OpId) -> Option<ValueId> {
+fn indexed_ptrs(rw: &mut RuleRewriter<'_, '_>, lay: &Layout, base: ValueId, index: ValueId, vty: Ty, op: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let (dims, scalable) = vshape(ctx, vty)?;
     if dims.len() != 1 {
@@ -1046,7 +1046,7 @@ fn indexed_ptrs(rw: &mut Rewriter<'_, '_>, lay: &Layout, base: ValueId, index: V
 struct Gather(LlvmTypes, VectorToLlvmOptions);
 impl<'a> Rule<'a> for Gather {
     type Root = vector::GatherOp;
-    fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let mty = rw.ssa().value(r.base).ty();
@@ -1071,7 +1071,7 @@ impl<'a> Rule<'a> for Gather {
 struct Scatter(LlvmTypes, VectorToLlvmOptions);
 impl<'a> Rule<'a> for Scatter {
     type Root = vector::ScatterOp;
-    fn rewrite(&self, r: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ScatterOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let mty = rw.ssa().value(r.base).ty();
@@ -1115,7 +1115,7 @@ fn ptr_align_attrs(ctx: &Context, align: i64, ptr_pos: usize, n: usize) -> Optio
 struct ExpandLoad(LlvmTypes);
 impl<'a> Rule<'a> for ExpandLoad {
     type Root = vector::ExpandLoadOp;
-    fn rewrite(&self, r: &vector::ExpandLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ExpandLoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let mty = rw.ssa().value(r.base).ty();
@@ -1134,7 +1134,7 @@ impl<'a> Rule<'a> for ExpandLoad {
 struct CompressStore(LlvmTypes);
 impl<'a> Rule<'a> for CompressStore {
     type Root = vector::CompressStoreOp;
-    fn rewrite(&self, r: &vector::CompressStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::CompressStoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let mty = rw.ssa().value(r.base).ty();
@@ -1188,13 +1188,13 @@ enum Neutral {
     FpMax,
 }
 
-fn neutral(rw: &mut Rewriter<'_, '_>, ty: Ty, n: Neutral, op: OpId) -> ValueId {
+fn neutral(rw: &mut RuleRewriter<'_, '_>, ty: Ty, n: Neutral, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let bits = match ctx.ty_data(ty) {
         TypeData::Integer { width, .. } => width,
         _ => &ctx.bit_width(ty).unwrap_or(32),
     };
-    let int = |rw: &mut Rewriter<'_, '_>, v: i128| int_const_wide(rw, ty, v, op);
+    let int = |rw: &mut RuleRewriter<'_, '_>, v: i128| int_const_wide(rw, ty, v, op);
     match n {
         Neutral::Zero if Shaped::int_width_of(ty, ctx).is_some() => int(rw, 0),
         Neutral::Zero => LlvmConst::new(rw, op).float(ctx, ty, "0.000000e+00"),
@@ -1209,7 +1209,7 @@ fn neutral(rw: &mut Rewriter<'_, '_>, ty: Ty, n: Neutral, op: OpId) -> ValueId {
     }
 }
 
-fn int_const_wide(rw: &mut Rewriter<'_, '_>, ty: Ty, v: i128, op: OpId) -> ValueId {
+fn int_const_wide(rw: &mut RuleRewriter<'_, '_>, ty: Ty, v: i128, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let value = ctx.attr(AttrData::int(v, Some(ty)));
     Cast::make(rw, op, &llvm::ConstantOp { value, res: ty, ..Default::default() })
@@ -1218,7 +1218,7 @@ fn int_const_wide(rw: &mut Rewriter<'_, '_>, ty: Ty, v: i128, op: OpId) -> Value
 struct Reduction(LlvmTypes, bool);
 impl<'a> Rule<'a> for Reduction {
     type Root = vector::ReductionOp;
-    fn rewrite(&self, r: &vector::ReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ReductionOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use llvm::ICmpPredicate as P;
         let t = &self.0;
@@ -1227,11 +1227,11 @@ impl<'a> Rule<'a> for Reduction {
         let v = Cast::operand(rw, t, r.vector, op);
         let acc = r.acc.first().map(|&a| Cast::operand(rw, t, a, op));
         if Shaped::int_width_of(r.dest, ctx).is_some() {
-            let arith = |rw: &mut Rewriter<'_, '_>, red: ValueId, mk: &dyn Fn(&mut Rewriter<'_, '_>, ValueId, ValueId) -> ValueId| match acc {
+            let arith = |rw: &mut RuleRewriter<'_, '_>, red: ValueId, mk: &dyn Fn(&mut RuleRewriter<'_, '_>, ValueId, ValueId) -> ValueId| match acc {
                 Some(a) => mk(rw, a, red),
                 None => red,
             };
-            let cmp = |rw: &mut Rewriter<'_, '_>, red: ValueId, p: P| match acc {
+            let cmp = |rw: &mut RuleRewriter<'_, '_>, red: ValueId, p: P| match acc {
                 Some(a) => {
                     let c = Cast::make(rw, op, &llvm::ICmpOp { lhs: a, rhs: red, predicate: p, res: mlircontext::Ty::I1, ..Default::default() });
                     Cast::make(rw, op, &llvm::SelectOp { condition: c, true_value: a, false_value: red, res, ..Default::default() })
@@ -1318,7 +1318,7 @@ impl<'a> Rule<'a> for Reduction {
 }
 
 /// 有累加值时与归约结果再比一次（同 MLIR `VectorToScalarMapper`：maximum / minimum / maxnum / minnum，不带快速数学标志）
-fn fp_cmp_acc(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, red: ValueId, acc: Option<ValueId>, res: Ty, op: OpId) -> ValueId {
+fn fp_cmp_acc(rw: &mut RuleRewriter<'_, '_>, kind: CombiningKind, red: ValueId, acc: Option<ValueId>, res: Ty, op: OpId) -> ValueId {
     let Some(a) = acc else { return red };
     let res = res;
     match kind {
@@ -1341,7 +1341,7 @@ fn fp_cmp_acc(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, red: ValueId, acc:
 struct MaskedReduction(LlvmTypes);
 impl<'a> Rule<'a> for MaskedReduction {
     type Root = vector::MaskOp;
-    fn rewrite(&self, r: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::MaskOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = &self.0;
         let Some(&blk) = rw.ssa().region(r.mask_region).blocks().first() else { return false };
@@ -1417,7 +1417,7 @@ impl<'a> Rule<'a> for MaskedReduction {
 
 /// 按归约种类建 `llvm.intr.vp.reduce.*`
 #[allow(clippy::too_many_arguments)]
-fn vp_reduce(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, int: bool, s: ValueId, val: ValueId, mask: ValueId, evl: ValueId, res: Ty, op: OpId) -> ValueId {
+fn vp_reduce(rw: &mut RuleRewriter<'_, '_>, kind: CombiningKind, int: bool, s: ValueId, val: ValueId, mask: ValueId, evl: ValueId, res: Ty, op: OpId) -> ValueId {
     match (kind, int) {
         (CombiningKind::add, true) => {
             Cast::make(rw, op, &llvm::VPReduceAddOp { satrt_value: s, val, mask, evl, res, ..Default::default() })

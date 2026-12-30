@@ -7,6 +7,8 @@ use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{arith, llvm, ub};
 use mlircontext::At;
 
+use crate::rewriter::{Listen, Rewriter};
+
 /// 常量查询在数据层（mlirformat），这里只取个短路径
 pub(crate) use mlirformat::ConstQuery;
 
@@ -159,7 +161,7 @@ impl Signature {
     }
 }
 
-/// 改 IR 的句柄（[`crate::Rewriter`]、转换用的 `Build`）上新建常量
+/// 改 IR 的句柄（[`crate::RuleRewriter`]、转换用的 `Build`）上新建常量
 pub(crate) trait IrBuild<'a> {
     /// 在 `at` 处新建单结果 op `t`，返回它的结果
     fn new_value<T: Op>(&mut self, t: &T, at: At) -> ValueId;
@@ -190,9 +192,30 @@ pub(crate) trait IrBuild<'a> {
     }
 }
 
-impl<'a> IrBuild<'a> for crate::Rewriter<'_, 'a> {
-    fn new_value<T: Op>(&mut self, t: &T, at: At) -> ValueId {
-        let o = self.create_at(t, at);
-        self.ssa().op(o).results()[0]
+/// 新建常量
+impl<L: Listen> Rewriter<'_, '_, L> {
+    /// `arith.constant k : index`
+    pub(crate) fn index_const(&mut self, ctx: &Context, k: i64, at: At) -> ValueId {
+        self.new_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at)
+    }
+
+    /// `arith.constant k : i<w>`（`i1` 写成 `true` / `false`）
+    pub(crate) fn int_const(&mut self, ctx: &Context, w: u32, k: i64, at: At) -> ValueId {
+        let ty = ctx.int(w);
+        self.new_value(&arith::Constant { value: ctx.integer(i128::from(k), ty), result: ty, ..Default::default() }, at)
+    }
+
+    /// `llvm.mlir.constant`：`w` 位整数常量，值取位模式 `v` 的低 `w` 位，按有符号写；`i1` 写成 `true` / `false`
+    /// （各 pass 建 llvm 整数常量只经这一处）
+    pub(crate) fn llvm_const_bits(&mut self, ctx: &Context, w: u32, v: u64, at: At) -> ValueId {
+        let ty = ctx.int(w);
+        let low = if w >= 64 { v } else { v & ((1u64 << w) - 1) };
+        let value = if w == 1 {
+            ctx.attr(AttrData::Bool(low & 1 == 1))
+        } else {
+            let signed = if w >= 64 { low as i64 } else { ((low << (64 - w)) as i64) >> (64 - w) };
+            ctx.attr(AttrData::int(i128::from(signed), Some(ty)))
+        };
+        self.new_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, at)
     }
 }

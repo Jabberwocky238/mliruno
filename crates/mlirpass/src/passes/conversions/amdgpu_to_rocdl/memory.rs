@@ -7,7 +7,7 @@ use mlirformat::dialects::{amdgpu, rocdl};
 use super::{I32, bitcast, i32_attr, make};
 use crate::passes::conversions::vector_to_llvm::element_ptr;
 use crate::passes::conversions::{Cast, LlvmTypes};
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(TransposeLoad(types, chipset)).add(GlobalTransposeLoad(types, chipset)).add(GatherToLds(types, chipset));
@@ -27,7 +27,7 @@ fn tr_result(ctx: &Context, types: &LlvmTypes, res: Ty, n: usize, w: u32) -> Ty 
 }
 
 /// 结果不同型时 bitcast 回转换后的结果类型，再替换
-fn finish(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, v: ValueId, res: Ty) -> bool {
+fn finish(rw: &mut RuleRewriter<'_, '_>, types: &LlvmTypes, op: OpId, v: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let rt = types.convert(ctx, res);
     let v = if rw.ty_of(v) == rt { v } else { bitcast(rw, op, v, rt) };
@@ -41,7 +41,7 @@ struct TransposeLoad(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for TransposeLoad {
     type Root = amdgpu::TransposeLoadOp;
 
-    fn rewrite(&self, r: &amdgpu::TransposeLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::TransposeLoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let c = self.1;
         if c != GFX950 && c < GFX1250 {
@@ -85,7 +85,7 @@ struct GlobalTransposeLoad(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for GlobalTransposeLoad {
     type Root = amdgpu::GlobalTransposeLoadOp;
 
-    fn rewrite(&self, r: &amdgpu::GlobalTransposeLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::GlobalTransposeLoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let c = self.1;
         if c < GFX1200 {
@@ -114,7 +114,7 @@ struct GatherToLds(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for GatherToLds {
     type Root = amdgpu::GatherToLDSOp;
 
-    fn rewrite(&self, r: &amdgpu::GatherToLDSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::GatherToLDSOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let c = self.1;
         if !(9..=10).contains(&c.major) {

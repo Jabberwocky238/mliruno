@@ -13,7 +13,7 @@ use mlirformat::dialects::{arith, math};
 use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 use arith::FastMathFlags;
 
@@ -46,7 +46,7 @@ struct UpliftFma;
 impl<'a> Rule<'a> for UpliftFma {
     type Root = arith::AddF;
 
-    fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let add = r.fastmath.unwrap_or_default();
         if !add.contains(FastMathFlags::contract) {
             return false;
@@ -95,7 +95,7 @@ struct SincosFusion;
 impl<'a> Rule<'a> for SincosFusion {
     type Root = math::SinOp;
 
-    fn rewrite(&self, r: &math::SinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::SinOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(b) = ssa.op(op).parent_block() else { return false };
         let ops: Vec<OpId> = ssa.block(b).ops().collect();

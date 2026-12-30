@@ -20,7 +20,7 @@ use crate::behaviors::region_branch::BranchCx;
 use crate::passes::Ofr;
 use super::bounds::{bool_constant, bound_int};
 use super::bufferization::{DeallocUpdate, Effects};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 use crate::Behaviors;
 
 /// 缓冲区的来源：沿视图、分支传值、`select` 等往回追到的"终点"值（分配、函数参数、未知 op 的结果等）。
@@ -119,7 +119,7 @@ impl BufferOrigin {
 
     /// `v1`、`v2` 是否同一次分配：一定是为 `Some(true)`、一定不是为 `Some(false)`、说不准为 `None`
     /// （上游 `BufferOriginAnalysis::isSameAllocation`）
-    fn same_allocation(&self, rw: &Rewriter<'_, '_>, v1: ValueId, v2: ValueId) -> Option<bool> {
+    fn same_allocation(&self, rw: &RuleRewriter<'_, '_>, v1: ValueId, v2: ValueId) -> Option<bool> {
         let ctx = rw.ctx();
         let fx = Effects { rw };
         let (v1, v2) = (fx.view_base(v1), fx.view_base(v2));
@@ -155,7 +155,7 @@ impl BufferOrigin {
     }
 
     /// 一个是分配、另一个是包含这个分配的块的参数：一定不同（上游 `distinctAllocAndBlockArgument`）
-    fn distinct_alloc_and_block_arg(rw: &Rewriter<'_, '_>, v1: ValueId, v2: ValueId) -> bool {
+    fn distinct_alloc_and_block_arg(rw: &RuleRewriter<'_, '_>, v1: ValueId, v2: ValueId) -> bool {
         let fx = Effects { rw };
         let ssa = rw.ssa();
         let (b1, b2) = (fx.view_base(v1), fx.view_base(v2));
@@ -171,7 +171,7 @@ impl BufferOrigin {
     }
 
     /// `memref` 可能与 `others` 中某个同源（上游 `potentiallyAliasesMemref`）
-    fn may_alias_any(&self, rw: &Rewriter<'_, '_>, others: &[ValueId], memref: ValueId) -> bool {
+    fn may_alias_any(&self, rw: &RuleRewriter<'_, '_>, others: &[ValueId], memref: ValueId) -> bool {
         others.iter().any(|&o| !Self::distinct_alloc_and_block_arg(rw, o, memref) && self.same_allocation(rw, o, memref) != Some(false))
     }
 }
@@ -191,7 +191,7 @@ struct RemoveDeallocMemrefsContainedInRetained(Arc<BufferOrigin>);
 
 impl RemoveDeallocMemrefsContainedInRetained {
     /// `memref` 一定与某个保留值同源时，把条件 `cond` 并进那些保留值的结果
-    fn handle(&self, rw: &mut Rewriter<'_, '_>, op: OpId, r: &bufferization::DeallocOp, memref: ValueId, cond: ValueId) -> bool {
+    fn handle(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &bufferization::DeallocOp, memref: ValueId, cond: ValueId) -> bool {
         let mut must = Vec::with_capacity(r.retained.len());
         for &ret in &r.retained {
             match self.0.same_allocation(rw, ret, memref) {
@@ -221,7 +221,7 @@ impl RemoveDeallocMemrefsContainedInRetained {
 impl<'a> Rule<'a> for RemoveDeallocMemrefsContainedInRetained {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if r.retained.iter().collect::<BTreeSet<_>>().len() != r.retained.len() {
             return false;
         }
@@ -247,7 +247,7 @@ struct RemoveRetainedMemrefsGuaranteedToNotAlias(Arc<BufferOrigin>);
 impl<'a> Rule<'a> for RemoveRetainedMemrefsGuaranteedToNotAlias {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let keep: Vec<bool> = r.retained.iter().map(|&ret| self.0.may_alias_any(rw, &r.memrefs, ret)).collect();
         if keep.iter().all(|&k| k) {
             return false;
@@ -267,7 +267,7 @@ struct SplitDeallocWhenNotAliasingAnyOther(Arc<BufferOrigin>);
 impl<'a> Rule<'a> for SplitDeallocWhenNotAliasingAnyOther {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if r.memrefs.len() <= 1 {
             return false;
         }
@@ -306,7 +306,7 @@ struct RetainedMemrefAliasingAlwaysDeallocatedMemref(Arc<BufferOrigin>);
 impl<'a> Rule<'a> for RetainedMemrefAliasingAlwaysDeallocatedMemref {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         // 先匹配：每个保留值找条件恒真且同源的要释放
         let mut covered = alloc::vec![false; r.retained.len()];
         let mut uses: Vec<(usize, ValueId)> = Vec::new();

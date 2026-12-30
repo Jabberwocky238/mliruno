@@ -22,7 +22,7 @@ use super::emit::{Class, Emit};
 use super::float::fbits_value;
 use super::{abi, is_aggregate};
 use crate::behaviors::FpWidth;
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 /// 聚合类型 `t` 的各叶子；不是聚合为 `None`
 pub(super) fn leaves_of<X: crate::passes::RvXlen>(ctx: &Context, t: Ty) -> Option<Vec<Leaf>> {
@@ -36,7 +36,7 @@ pub(super) fn split(ssa: &StaticSingleAssignment<'_>, v: ValueId, leaves: &[Leaf
 }
 
 /// 同 [`split`]，没填过的叶子取 0（同标量的 `undef`；插在 `before` 前）
-pub(super) fn split_filled<X: RvXlen>(rw: &mut Rewriter<'_, '_>, before: OpId, v: ValueId, leaves: &[Leaf]) -> Option<Vec<ValueId>> {
+pub(super) fn split_filled<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, before: OpId, v: ValueId, leaves: &[Leaf]) -> Option<Vec<ValueId>> {
     let ctx = rw.ctx();
     let xs = split(rw.ssa(), v, leaves)?;
     leaves
@@ -59,7 +59,7 @@ pub(super) fn split_filled<X: RvXlen>(rw: &mut Rewriter<'_, '_>, before: OpId, v
 }
 
 /// 叶子（类型 `t`）在寄存器里的各部分 `xs` 转回叶子的 llvm 类型
-fn join(rw: &mut Rewriter<'_, '_>, before: OpId, t: &LlvmTy, xs: &[ValueId]) -> Option<ValueId> {
+fn join(rw: &mut RuleRewriter<'_, '_>, before: OpId, t: &LlvmTy, xs: &[ValueId]) -> Option<ValueId> {
     let ctx = rw.ctx();
     let t = t.ir(ctx)?;
     if let [x] = xs[..] {
@@ -70,7 +70,7 @@ fn join(rw: &mut Rewriter<'_, '_>, before: OpId, t: &LlvmTy, xs: &[ValueId]) -> 
 }
 
 /// 各叶子在寄存器里的部分（`parts[i]` 为第 i 个叶子的，见 `Class::parts`）拼成 `ty` 类型的聚合值，插在 `before` 前
-pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: Ty, leaves: &[Leaf], parts: &[Vec<ValueId>]) -> Option<ValueId> {
+pub(super) fn assemble(rw: &mut RuleRewriter<'_, '_>, before: OpId, ty: Ty, leaves: &[Leaf], parts: &[Vec<ValueId>]) -> Option<ValueId> {
     let ctx = rw.ctx();
     let mut cur = rw.create_value(&llvm::UndefOp { res: ty, ..Default::default() }, before);
     for ((path, lt, _), xs) in leaves.iter().zip(parts) {
@@ -112,7 +112,7 @@ struct ExtractValue<X> {
 impl<'a, X: RvXlen> Rule<'a> for ExtractValue<X> {
     type Root = llvm::ExtractValueOp;
 
-    fn rewrite(&self, r: &llvm::ExtractValueOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ExtractValueOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 取出的得是叶子：取子聚合时链上更深处的 `insertvalue` 不算数
         if LlvmTy::of_xlen::<X::Ptr>(ctx, r.res).is_none_or(|t| is_aggregate(&t)) {

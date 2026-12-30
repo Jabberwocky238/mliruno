@@ -19,7 +19,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use super::emitc_lower::{EmitcTypes, constant, lvalue, size_t};
 use super::{Build, Cast, Lowering};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// memref → emitc
 pub struct MemRefToEmitC {
@@ -142,14 +142,14 @@ fn no_init(ctx: &Context) -> Attr {
 }
 
 /// 操作数换成转换后的类型
-fn operand(rw: &mut Rewriter<'_, '_>, types: EmitcTypes, v: ValueId, before: OpId) -> Option<ValueId> {
+fn operand(rw: &mut RuleRewriter<'_, '_>, types: EmitcTypes, v: ValueId, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let t = types.convert(ctx, rw.ssa().value(v).ty())?;
     Some(Cast::to(rw, v, t, before))
 }
 
 /// 上游 `getMemRefPointer`：本身是指针，或是从指针转来的
-fn memref_pointer(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
+fn memref_pointer(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
     let ctx = rw.ctx();
     if is(ctx, rw.ssa().value(v).ty(), "ptr") {
         return Some(v);
@@ -162,7 +162,7 @@ fn memref_pointer(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
 }
 
 /// 上游 `calculateMemrefTotalSizeBytes`：`sizeof(元素) * 元素个数`
-fn total_size(rw: &mut Rewriter<'_, '_>, dims: &[i64], elem: Ty, before: OpId) -> ValueId {
+fn total_size(rw: &mut RuleRewriter<'_, '_>, dims: &[i64], elem: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let size = rw.create_value(&emitc::CallOpaqueOp { callee: String::from("sizeof"), args: Some(ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Type(elem))]).into()))), result: vec![size_t(ctx)], ..Default::default() }, before);
     let n = constant(rw, index_attr(ctx, dims.iter().product()), Ty::INDEX, before);
@@ -170,7 +170,7 @@ fn total_size(rw: &mut Rewriter<'_, '_>, dims: &[i64], elem: Ty, before: OpId) -
 }
 
 /// 上游 `createPointerFromEmitcArray`：`&a[0][0]..`
-fn array_pointer(rw: &mut Rewriter<'_, '_>, a: ValueId, rank: usize, elem: Ty, before: OpId) -> ValueId {
+fn array_pointer(rw: &mut RuleRewriter<'_, '_>, a: ValueId, rank: usize, elem: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let zero = constant(rw, index_attr(ctx, 0), Ty::INDEX, before);
     let s = rw.create_value(&emitc::SubscriptOp { value: a, indices: vec![zero; rank], result: lvalue(ctx, elem), ..Default::default() }, before);
@@ -178,7 +178,7 @@ fn array_pointer(rw: &mut Rewriter<'_, '_>, a: ValueId, rank: usize, elem: Ty, b
 }
 
 /// 上游 `computeRowMajorLinearIndex`
-fn linear_index(rw: &mut Rewriter<'_, '_>, dims: &[i64], indices: &[ValueId], before: OpId) -> ValueId {
+fn linear_index(rw: &mut RuleRewriter<'_, '_>, dims: &[i64], indices: &[ValueId], before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let Some((&first, rest)) = indices.split_first() else {
         return constant(rw, index_attr(ctx, 0), Ty::INDEX, before);
@@ -194,7 +194,7 @@ fn linear_index(rw: &mut Rewriter<'_, '_>, dims: &[i64], indices: &[ValueId], be
 }
 
 /// `load` / `store` 的左值：数组直接按下标取；指针按行主序线性下标取
-fn element(rw: &mut Rewriter<'_, '_>, types: EmitcTypes, mem: ValueId, indices: &[ValueId], elem: Ty, op: OpId) -> Option<ValueId> {
+fn element(rw: &mut RuleRewriter<'_, '_>, types: EmitcTypes, mem: ValueId, indices: &[ValueId], elem: Ty, op: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let mem_ty = rw.ty_of(mem);
     let dims = legal_shape(ctx, mem_ty);
@@ -218,7 +218,7 @@ struct AllocaRule(EmitcTypes);
 impl<'a> Rule<'a> for AllocaRule {
     type Root = memref::AllocaOp;
 
-    fn rewrite(&self, r: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::AllocaOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !Shaped::of(r.memref, ctx).is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_))))) {
             return false;
@@ -242,7 +242,7 @@ struct AllocRule(EmitcTypes);
 impl<'a> Rule<'a> for AllocRule {
     type Root = memref::AllocOp;
 
-    fn rewrite(&self, r: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::AllocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(dims) = legal_shape(ctx, r.memref) else { return false };
         let Some(elem) = elem_of(ctx, r.memref).and_then(|e| self.0.convert(ctx, e)) else { return false };
@@ -271,7 +271,7 @@ struct DeallocRule(EmitcTypes);
 impl<'a> Rule<'a> for DeallocRule {
     type Root = memref::DeallocOp;
 
-    fn rewrite(&self, r: &memref::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(m) = operand(rw, self.0, r.memref, op) else { return false };
         let Some(p) = memref_pointer(rw, m) else { return false };
@@ -288,7 +288,7 @@ struct CopyRule(EmitcTypes);
 impl<'a> Rule<'a> for CopyRule {
     type Root = memref::CopyOp;
 
-    fn rewrite(&self, r: &memref::CopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::CopyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (src_ty, dst_ty) = (rw.ty_of(r.source), rw.ty_of(r.target));
         let (Some(dims), Some(_)) = (legal_shape(ctx, src_ty), legal_shape(ctx, dst_ty)) else { return false };
@@ -322,7 +322,7 @@ struct GlobalRule(EmitcTypes);
 impl<'a> Rule<'a> for GlobalRule {
     type Root = memref::GlobalOp;
 
-    fn rewrite(&self, r: &memref::GlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::GlobalOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(s) = Shaped::of(r.type_, ctx) else { return false };
         let Some(shape) = s.shape.as_ref() else { return false };
@@ -368,7 +368,7 @@ struct GetGlobalRule(EmitcTypes);
 impl<'a> Rule<'a> for GetGlobalRule {
     type Root = memref::GetGlobalOp;
 
-    fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ty) = self.0.convert(ctx, r.result) else { return false };
         if Shaped::of(r.result, ctx).is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.is_empty())) {
@@ -386,7 +386,7 @@ struct LoadRule(EmitcTypes);
 impl<'a> Rule<'a> for LoadRule {
     type Root = memref::LoadOp;
 
-    fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ty) = self.0.convert(ctx, r.result) else { return false };
         let Some(s) = element(rw, self.0, r.memref, &r.indices, ty, op) else { return false };
@@ -400,7 +400,7 @@ struct StoreRule(EmitcTypes);
 impl<'a> Rule<'a> for StoreRule {
     type Root = memref::StoreOp;
 
-    fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mem_ty = rw.ty_of(r.memref);
         let Some(elem) = elem_of(ctx, mem_ty).and_then(|e| self.0.convert(ctx, e)) else { return false };

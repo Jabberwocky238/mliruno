@@ -15,7 +15,7 @@ use mlirformat::dialects::vector;
 use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// `to_elements` + `from_elements` → `shuffle` 树
 pub struct LowerVectorToFromElementsToShuffleTree {
@@ -72,7 +72,7 @@ struct ShuffleTree;
 impl<'a> Rule<'a> for ShuffleTree {
     type Root = vector::FromElementsOp;
 
-    fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         if Shaped::dims_of(r.dest, ctx).is_none_or(|d| d.len() != 1) || Shaped::vector(r.dest, ctx).is_some_and(|v| v.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_))))) {

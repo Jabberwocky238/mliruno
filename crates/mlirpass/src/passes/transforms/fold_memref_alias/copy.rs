@@ -8,7 +8,7 @@ use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::{amdgpu, memref, nvgpu};
 
 use super::alias::{rank, AliasOf, Folded};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(CopyOfAlias::<memref::DmaStartOp> { sides: dma_sides, inbounds: |_, _| [true, true], set: set_dma });
@@ -46,14 +46,14 @@ struct Side {
 }
 
 /// `v` 在 fat_raw_buffer 地址空间：下标可能越界（越界读返回 0）
-fn in_fat_buffer(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn in_fat_buffer(rw: &RuleRewriter<'_, '_>, v: ValueId) -> bool {
     let ctx = rw.ctx();
     Shaped::memref(rw.ty_of(v), ctx).and_then(|m| m.memory_space(ctx).map(|a| Printer::attr_text(ctx, a))).is_some_and(|s| s.contains("fat_raw_buffer"))
 }
 
 /// `memref.dma_start` 的操作数是一整组：
 /// `src, src 下标, dst, dst 下标, 元素数, tag, tag 下标[, 步长, 每步元素数]`
-fn dma_sides(x: &memref::DmaStartOp, rw: &Rewriter<'_, '_>) -> Option<[Side; 2]> {
+fn dma_sides(x: &memref::DmaStartOp, rw: &RuleRewriter<'_, '_>) -> Option<[Side; 2]> {
     let o = &x.operands;
     let src = *o.first()?;
     let ns = rank(rw, src)?;
@@ -62,7 +62,7 @@ fn dma_sides(x: &memref::DmaStartOp, rw: &Rewriter<'_, '_>) -> Option<[Side; 2]>
     Some([Side { memref: src, indices: o.get(1..1 + ns)?.to_vec() }, Side { memref: dst, indices: o.get(2 + ns..2 + ns + nd)?.to_vec() }])
 }
 
-fn set_dma(x: &mut memref::DmaStartOp, rw: &Rewriter<'_, '_>, [s, d]: [Side; 2]) {
+fn set_dma(x: &mut memref::DmaStartOp, rw: &RuleRewriter<'_, '_>, [s, d]: [Side; 2]) {
     let o = &x.operands;
     let (ns, nd) = (rank(rw, o[0]).unwrap_or(0), rank(rw, o[1 + rank(rw, o[0]).unwrap_or(0)]).unwrap_or(0));
     let mut operands = Vec::with_capacity(o.len() + s.indices.len() + d.indices.len());
@@ -77,11 +77,11 @@ fn set_dma(x: &mut memref::DmaStartOp, rw: &Rewriter<'_, '_>, [s, d]: [Side; 2])
 /// 按下标拷贝的 op（上游 `IndexedMemCopyOpInterface`）：各 op 只差字段名，登记时给出
 struct CopyOfAlias<T> {
     /// 源与目的
-    sides: fn(&T, &Rewriter<'_, '_>) -> Option<[Side; 2]>,
+    sides: fn(&T, &RuleRewriter<'_, '_>) -> Option<[Side; 2]>,
     /// 源、目的下标各自是否已知在界内
-    inbounds: fn(&T, &Rewriter<'_, '_>) -> [bool; 2],
+    inbounds: fn(&T, &RuleRewriter<'_, '_>) -> [bool; 2],
     /// 换成新的源与目的
-    set: fn(&mut T, &Rewriter<'_, '_>, [Side; 2]),
+    set: fn(&mut T, &RuleRewriter<'_, '_>, [Side; 2]),
 }
 
 impl<'a, T> Rule<'a> for CopyOfAlias<T>
@@ -90,7 +90,7 @@ where
 {
     type Root = T;
 
-    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(mut sides) = (self.sides)(r, rw) else { return false };
         let aliases = [AliasOf::find(rw, sides[0].memref), AliasOf::find(rw, sides[1].memref)];
         if aliases.iter().all(Option::is_none) {

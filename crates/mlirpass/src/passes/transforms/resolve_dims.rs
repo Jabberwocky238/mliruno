@@ -12,7 +12,7 @@ use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::Reifier;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct ResolveShapedTypeResultDims {
     name: &'static str,
@@ -48,7 +48,7 @@ struct IterArgsToInitArgs;
 impl<'a> Rule<'a> for IterArgsToInitArgs {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, x: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Def::Arg(block, k) = ssa.value(x.source).def() else { return false };
         let Some(parent) = ssa.block(block).parent_op() else { return false };

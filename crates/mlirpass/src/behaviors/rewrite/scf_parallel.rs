@@ -8,7 +8,7 @@ use mlircontext::{At, Mapping};
 
 use crate::passes::Ofr;
 use super::bounds::trips;
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(ParallelOpSingleOrZeroIterationDimsFolder);
@@ -16,7 +16,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// 循环体块
-fn body(rw: &Rewriter<'_, '_>, region: mlircontext::RegionId) -> Option<mlircontext::BlockId> {
+fn body(rw: &RuleRewriter<'_, '_>, region: mlircontext::RegionId) -> Option<mlircontext::BlockId> {
     rw.ssa().region(region).blocks().first().copied()
 }
 
@@ -27,7 +27,7 @@ struct ParallelOpSingleOrZeroIterationDimsFolder;
 impl<'a> Rule<'a> for ParallelOpSingleOrZeroIterationDimsFolder {
     type Root = scf::ParallelOp;
 
-    fn rewrite(&self, r: &scf::ParallelOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::ParallelOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(b) = body(rw, r.region) else { return false };
         let ivs = rw.ssa().block(b).args().to_vec();
         let mut map = Mapping::default();
@@ -107,7 +107,7 @@ struct MergeNestedParallelLoops;
 impl<'a> Rule<'a> for MergeNestedParallelLoops {
     type Root = scf::ParallelOp;
 
-    fn rewrite(&self, r: &scf::ParallelOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::ParallelOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(outer_body) = body(rw, r.region) else { return false };
         if ssa.block(outer_body).len() != 2 {

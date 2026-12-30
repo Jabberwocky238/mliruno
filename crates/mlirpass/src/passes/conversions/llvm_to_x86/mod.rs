@@ -39,7 +39,7 @@ use mlircontext::StaticSingleAssignment;
 use super::Build;
 use super::call_shape::retype_block_args;
 use super::instruction_select::{InstructionSelect, SelectTarget};
-use crate::{PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, RuleRewriter, RuleTable};
 
 /// llvm → x86-64 选指令（公共遍历见 [`InstructionSelect`]）
 pub type LlvmToX86 = InstructionSelect<X86Select>;
@@ -98,7 +98,7 @@ impl SelectTarget for X86Select {
         let mut b = Build::new(ssa, cx.dialects());
         ctrl::entry_args(pass, &mut b, entry)?;
         retype_block_args(pass, ctx, &mut b, rest, emit::virt)?;
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         mem::frame_objects(&mut rw, f);
         Ok(true)
     }

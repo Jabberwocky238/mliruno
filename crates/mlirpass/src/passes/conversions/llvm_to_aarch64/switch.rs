@@ -14,7 +14,7 @@ use super::emit::Emit;
 /// 公共选指令辅助函数的目标参数
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
 use mlircontext::At;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 跳转表至少这么多个 case（同 LLVM `-min-jump-table-entries` 的缺省 4）
 const TABLE_MIN: usize = 4;
@@ -99,7 +99,7 @@ impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
         let s = match switch_prepare(ctx, &mut e, op, r) {

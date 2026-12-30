@@ -16,7 +16,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 use crate::analysis::{OneShotAnalyzer, OneShotConfig, OneShotModule};
 use crate::analysis::BlockDominance;
 use crate::passes::transforms::move_definitions::DefinitionMover;
-use crate::{BufferAnalysis, BufferizeOptions, Bufferizer, Pass, PassCx, PassError, Rewriter, Traversal};
+use crate::{BufferAnalysis, BufferizeOptions, Bufferizer, Pass, PassCx, PassError, RuleRewriter, Traversal};
 
 /// 消掉能写进插入目的的 `tensor.empty`
 #[derive(Default)]
@@ -54,7 +54,7 @@ impl<E: Executor + Sync> Pass<E> for EliminateEmptyTensors {
                 continue;
             }
             let Some(h) = cx.behaviors().bufferize().handler(ssa, ins) else { continue };
-            let rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             let mut b = Bufferizer::new(rw, options).with_state(&state);
             // 找要换的 `tensor.empty` 用处与插入点
             let plans: Vec<(OpId, usize, OpId, OpId, Vec<OpId>)> = {

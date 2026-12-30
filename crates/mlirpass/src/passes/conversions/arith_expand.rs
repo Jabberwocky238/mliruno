@@ -15,7 +15,7 @@ use mlircontext::StaticSingleAssignment;
 
 use super::Lowering;
 use crate::behaviors::op_rule;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// arith 的展开
 pub struct ArithExpand {
@@ -110,7 +110,7 @@ impl<E: Executor + Sync> Pass<E> for ArithExpand {
 
 /// 在 `at` 前建 op 的小工具（上游各 pattern 里的 `ImplicitLocOpBuilder`）
 pub(super) struct B<'r, 's, 'a> {
-    pub(super) rw: &'r mut Rewriter<'s, 'a>,
+    pub(super) rw: &'r mut RuleRewriter<'s, 'a>,
     pub(super) at: OpId,
 }
 
@@ -256,7 +256,7 @@ struct CeilDivUIExpand;
 impl<'a> Rule<'a> for CeilDivUIExpand {
     type Root = arith::CeilDivUI;
 
-    fn rewrite(&self, r: &arith::CeilDivUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CeilDivUI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let mut b = B { rw, at: op };
         let ty = b.ty(r.lhs);
         let zero = b.int(ty, 0);
@@ -275,7 +275,7 @@ struct CeilDivSIExpand;
 impl<'a> Rule<'a> for CeilDivSIExpand {
     type Root = arith::CeilDivSI;
 
-    fn rewrite(&self, r: &arith::CeilDivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::CeilDivSI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ty = r.result;
         let mut b = B { rw, at: op };
         let zero = b.int(ty, 0);
@@ -298,7 +298,7 @@ struct FloorDivSIExpand;
 impl<'a> Rule<'a> for FloorDivSIExpand {
     type Root = arith::FloorDivSI;
 
-    fn rewrite(&self, r: &arith::FloorDivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::FloorDivSI, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ty = r.result;
         let mut b = B { rw, at: op };
         let quotient = b.divsi(r.lhs, r.rhs);
@@ -319,7 +319,7 @@ impl<'a> Rule<'a> for FloorDivSIExpand {
 // ---------------------------------------------------------------- max / min
 
 /// 整数 max / min：`select(cmpi pred, lhs, rhs)`
-fn max_min_i(rw: &mut Rewriter<'_, '_>, op: OpId, pred: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+fn max_min_i(rw: &mut RuleRewriter<'_, '_>, op: OpId, pred: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> bool {
     let mut b = B { rw, at: op };
     let cmp = b.cmpi(pred, lhs, rhs);
     let v = b.select(cmp, lhs, rhs);
@@ -327,7 +327,7 @@ fn max_min_i(rw: &mut Rewriter<'_, '_>, op: OpId, pred: CmpIPredicate, lhs: Valu
 }
 
 /// `maximumf` / `minimumf`：有 NaN 时得 NaN（看 `rhs`；`lhs` 是 NaN 时 `ugt`/`ult` 为真已选中它）
-fn maximum_minimum_f(rw: &mut Rewriter<'_, '_>, op: OpId, pred: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+fn maximum_minimum_f(rw: &mut RuleRewriter<'_, '_>, op: OpId, pred: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> bool {
     let mut b = B { rw, at: op };
     let cmp = b.cmpf(pred, lhs, rhs);
     let select = b.select(cmp, lhs, rhs);
@@ -337,7 +337,7 @@ fn maximum_minimum_f(rw: &mut Rewriter<'_, '_>, op: OpId, pred: CmpFPredicate, l
 }
 
 /// `maxnumf` / `minnumf`：有一边是 NaN 时取另一边
-fn max_num_min_num_f(rw: &mut Rewriter<'_, '_>, op: OpId, pred: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+fn max_num_min_num_f(rw: &mut RuleRewriter<'_, '_>, op: OpId, pred: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> bool {
     let mut b = B { rw, at: op };
     let cmp = b.cmpf(pred, lhs, rhs);
     let select = b.select(cmp, lhs, rhs);
@@ -354,7 +354,7 @@ struct ExtFExpand(ExpandOptions);
 impl<'a> Rule<'a> for ExtFExpand {
     type Root = arith::ExtF;
 
-    fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let out = r.out;
         let mut b = B { rw, at: op };
@@ -439,7 +439,7 @@ struct TruncFExpand(ExpandOptions);
 impl<'a> Rule<'a> for TruncFExpand {
     type Root = arith::TruncF;
 
-    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let out = r.out;
         let mut b = B { rw, at: op };
@@ -576,7 +576,7 @@ struct ScalingExtFExpand(ExpandOptions);
 impl<'a> Rule<'a> for ScalingExtFExpand {
     type Root = arith::ScalingExtF;
 
-    fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let out = r.out;
         let mut b = B { rw, at: op };
@@ -599,7 +599,7 @@ struct ScalingTruncFExpand(ExpandOptions);
 impl<'a> Rule<'a> for ScalingTruncFExpand {
     type Root = arith::ScalingTruncF;
 
-    fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let out = r.out;
         let mut b = B { rw, at: op };
@@ -637,7 +637,7 @@ struct FlushDenormalsExpand;
 impl<'a> Rule<'a> for FlushDenormalsExpand {
     type Root = arith::FlushDenormals;
 
-    fn rewrite(&self, r: &arith::FlushDenormals, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::FlushDenormals, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut b = B { rw, at: op };
         let ty = b.ty(r.operand);

@@ -9,7 +9,7 @@ use mlirformat::dialects::affine;
 
 use super::VectorUnroll;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 pub(super) struct DelinearizeAsAffine;
 
@@ -28,7 +28,7 @@ impl DelinearizeAsAffine {
 impl<'a> Rule<'a> for DelinearizeAsAffine {
     type Root = affine::DelinearizeIndexOp;
 
-    fn rewrite(&self, x: &affine::DelinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &affine::DelinearizeIndexOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let basis = Self::effective_basis(ctx, x);
         let ty = rw.ssa().value(x.linear_index).ty();

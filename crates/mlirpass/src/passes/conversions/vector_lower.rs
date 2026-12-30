@@ -18,7 +18,6 @@
 use mlirformat::dialects::vector::CombiningKind;
 use crate::consts::CtxBuild;
 use mlircontext::{At, Context, AttrTrait};
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -29,7 +28,7 @@ use mlirformat::dialects::{arith, llvm, memref, ub, vector};
 use super::LlvmTypes;
 use super::memref_to_llvm::Layout;
 use crate::behaviors::{vector_combine, vector_masking as masking};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 第一阶段的规则表；`force32` 即 `force-32bit-vector-indices`
 pub(super) fn prelowering(force32: bool, llvm_intr: LlvmIntr) -> RuleTable {
@@ -73,34 +72,34 @@ fn product(d: &[i64]) -> i64 {
     d.iter().product()
 }
 
-fn extract(rw: &mut Rewriter<'_, '_>, source: ValueId, pos: &[i64], at: OpId) -> ValueId {
+fn extract(rw: &mut RuleRewriter<'_, '_>, source: ValueId, pos: &[i64], at: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = drop_front(ctx, rw.ssa().value(source).ty(), pos.len());
     rw.create_value(&vector::ExtractOp { source, static_position: ctx.dense_i64(pos), result, ..Default::default() }, at)
 }
 
-fn insert(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, pos: &[i64], at: OpId) -> ValueId {
+fn insert(rw: &mut RuleRewriter<'_, '_>, v: ValueId, dest: ValueId, pos: &[i64], at: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = rw.ty_of(dest);
     rw.create_value(&vector::InsertOp { value_to_store: v, dest, static_position: ctx.dense_i64(pos), result, ..Default::default() }, at)
 }
 
-fn poison(rw: &mut Rewriter<'_, '_>, ty: Ty, at: OpId) -> ValueId {
+fn poison(rw: &mut RuleRewriter<'_, '_>, ty: Ty, at: OpId) -> ValueId {
     rw.create_value(&ub::PoisonOp { result: ty, ..Default::default() }, at)
 }
 
-fn broadcast(rw: &mut Rewriter<'_, '_>, ty: Ty, source: ValueId, at: OpId) -> ValueId {
+fn broadcast(rw: &mut RuleRewriter<'_, '_>, ty: Ty, source: ValueId, at: OpId) -> ValueId {
     rw.create_value(&vector::BroadcastOp { source, vector: ty, ..Default::default() }, at)
 }
 
-fn constant(rw: &mut Rewriter<'_, '_>, k: Const, at: OpId) -> ValueId {
+fn constant(rw: &mut RuleRewriter<'_, '_>, k: Const, at: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = k.ty;
     rw.create_value(&arith::Constant { value: k.into_attr(ctx), result, ..Default::default() }, at)
 }
 
 /// 类型为 `ty` 的零（向量为 splat）
-fn zero(rw: &mut Rewriter<'_, '_>, ty: Ty, at: OpId) -> Option<ValueId> {
+fn zero(rw: &mut RuleRewriter<'_, '_>, ty: Ty, at: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let z = Scalar::zero(ctx, ctx.elem(ty))?;
     let elements = Shaped::of(ty, ctx).is_some();
@@ -158,7 +157,7 @@ struct UnrollBitCast;
 impl<'a> Rule<'a> for UnrollBitCast {
     type Root = vector::BitCastOp;
 
-    fn rewrite(&self, r: &vector::BitCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::BitCastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(lead) = unroll_lead(ctx, r.result, 1) else { return false };
         let sub = drop_front(ctx, r.result, lead.len());
@@ -180,7 +179,7 @@ pub(crate) struct BroadcastLowering;
 impl<'a> Rule<'a> for BroadcastLowering {
     type Root = vector::BroadcastOp;
 
-    fn rewrite(&self, r: &vector::BroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::BroadcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let dst = &r.vector;
         let src_ty = rw.ty_of(r.source);
@@ -233,7 +232,7 @@ const FLOAT_KINDS: [CombiningKind; 4] = [CombiningKind::minnumf, CombiningKind::
 const INT_KINDS: [CombiningKind; 7] = [CombiningKind::and, CombiningKind::minui, CombiningKind::minsi, CombiningKind::maxui, CombiningKind::maxsi, CombiningKind::or, CombiningKind::xor];
 
 /// `x * y`（再与 `acc` 按 `kind` 合并；浮点 `add` 且 `acc` 是向量时用 `fma`）。MLIR `createContractArithOp`
-fn contract_arith(rw: &mut Rewriter<'_, '_>, x: ValueId, y: ValueId, acc: Option<ValueId>, kind: CombiningKind, int: bool, mask: Option<ValueId>, at: OpId) -> ValueId {
+fn contract_arith(rw: &mut RuleRewriter<'_, '_>, x: ValueId, y: ValueId, acc: Option<ValueId>, kind: CombiningKind, int: bool, mask: Option<ValueId>, at: OpId) -> ValueId {
     let ctx = rw.ctx();
     let ty = rw.ty_of(x);
     let mul = if int {
@@ -258,7 +257,7 @@ struct OuterProductLowering;
 impl<'a> Rule<'a> for OuterProductLowering {
     type Root = vector::OuterProductOp;
 
-    fn rewrite(&self, r: &vector::OuterProductOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::OuterProductOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let res_ty = &r.result;
         let Some((rd, rs)) = ctx.vector_shape(*res_ty) else { return false };
@@ -306,7 +305,7 @@ struct CreateMaskLowering;
 impl<'a> Rule<'a> for CreateMaskLowering {
     type Root = vector::CreateMaskOp;
 
-    fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((d, s)) = ctx.vector_shape(r.result) else { return false };
         if d.len() <= 1 || s[0] {
@@ -335,7 +334,7 @@ struct ConstantMaskLowering;
 impl<'a> Rule<'a> for ConstantMaskLowering {
     type Root = vector::ConstantMaskOp;
 
-    fn rewrite(&self, r: &vector::ConstantMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ConstantMaskOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((d, s)) = ctx.vector_shape(r.result) else { return false };
         let sizes = Const::ints_of(ctx, r.mask_dim_sizes).unwrap_or_default();
@@ -374,7 +373,7 @@ struct CreateMaskToCompare(bool);
 impl<'a> Rule<'a> for CreateMaskToCompare {
     type Root = vector::CreateMaskOp;
 
-    fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((d, _)) = ctx.vector_shape(r.result) else { return false };
         if scalable(ctx, r.result) || d.len() > 1 {
@@ -389,7 +388,7 @@ impl<'a> Rule<'a> for CreateMaskToCompare {
 }
 
 /// MLIR `buildVectorComparison`：`dim` 为 `None` 时是 0 维
-fn vector_comparison(rw: &mut Rewriter<'_, '_>, force32: bool, dim: Option<i64>, mut b: ValueId, at: OpId, mask_ty: Ty) -> ValueId {
+fn vector_comparison(rw: &mut RuleRewriter<'_, '_>, force32: bool, dim: Option<i64>, mut b: ValueId, at: OpId, mask_ty: Ty) -> ValueId {
     let ctx = rw.ctx();
     let bits = if force32 { 32 } else { 64 };
     let idx = ctx.int(bits);
@@ -413,7 +412,7 @@ struct FoldI1Select;
 impl<'a> Rule<'a> for FoldI1Select {
     type Root = arith::Select;
 
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((d, s)) = ctx.vector_shape(r.result) else { return false };
         if ctx.elem(r.result) != Ty::I1 || ctx.vector_shape(rw.ssa().value(r.condition).ty()).is_some() {
@@ -444,7 +443,7 @@ struct ShapeCastLowering;
 impl<'a> Rule<'a> for ShapeCastLowering {
     type Root = vector::ShapeCastOp;
 
-    fn rewrite(&self, r: &vector::ShapeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ShapeCastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src_ty = rw.ty_of(r.source);
         let res_ty = r.result;
@@ -545,7 +544,7 @@ struct UnrollInterleave;
 impl<'a> Rule<'a> for UnrollInterleave {
     type Root = vector::InterleaveOp;
 
-    fn rewrite(&self, r: &vector::InterleaveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::InterleaveOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(lead) = unroll_lead(ctx, r.result, 1) else { return false };
         let sub = drop_front(ctx, r.result, lead.len());
@@ -568,7 +567,7 @@ struct UnrollDeinterleave;
 impl<'a> Rule<'a> for UnrollDeinterleave {
     type Root = vector::DeinterleaveOp;
 
-    fn rewrite(&self, r: &vector::DeinterleaveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::DeinterleaveOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(lead) = unroll_lead(ctx, r.res1, 1) else { return false };
         let sub = drop_front(ctx, r.res1, lead.len());
@@ -595,7 +594,7 @@ pub(crate) struct TransposeUnitDimToShapeCast;
 impl<'a> Rule<'a> for TransposeUnitDimToShapeCast {
     type Root = vector::TransposeOp;
 
-    fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((d, s)) = ctx.vector_shape(r.result) else { return false };
         if d.len() != 2 || Const::ints_of(ctx, r.permutation).unwrap_or_default() != [1, 0] || !((d[0] == 1 && !s[0]) || (d[1] == 1 && !s[1])) {
@@ -611,7 +610,7 @@ struct TransposeLowering;
 impl<'a> Rule<'a> for TransposeLowering {
     type Root = vector::TransposeOp;
 
-    fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let in_ty = rw.ty_of(r.vector);
         let Some((ind, _)) = ctx.vector_shape(in_ty) else { return false };
@@ -672,7 +671,7 @@ impl<'a> Rule<'a> for TransposeToMatrixTranspose {
     type Root = vector::TransposeOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let in_ty = rw.ty_of(r.vector);
         let Some((d, _)) = ctx.vector_shape(r.result) else { return false };
@@ -695,7 +694,7 @@ impl<'a> Rule<'a> for ContractToMatrixMultiply {
     type Root = vector::ContractionOp;
     const BENEFIT: u16 = 100;
 
-    fn rewrite(&self, r: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ContractionOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if masking(rw, op).is_some() {
             return false;
@@ -743,7 +742,7 @@ impl<'a> Rule<'a> for ContractToMatrixMultiply {
             Some(p) if p == (n, mm) => true,
             _ => return false,
         };
-        let transpose = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
+        let transpose = |rw: &mut RuleRewriter<'_, 'a>, v: ValueId| {
             let (d, _) = ctx.vector_shape(rw.ty_of(v)).unwrap_or_default();
             let result = ctx.vector(&[d[1], d[0]], ctx.elem(rw.ty_of(v)));
             rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result, ..Default::default() }, op)
@@ -808,7 +807,7 @@ pub(super) struct TransferReadToLoad(pub(super) Option<usize>);
 impl<'a> Rule<'a> for TransferReadToLoad {
     type Root = vector::TransferReadOp;
 
-    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((vd, vs)) = ctx.vector_shape(r.vector) else { return false };
         if self.0.is_some_and(|m| vd.len() > m) || masking(rw, op).is_some() {
@@ -855,7 +854,7 @@ pub(super) struct TransferWriteToStore(pub(super) Option<usize>);
 impl<'a> Rule<'a> for TransferWriteToStore {
     type Root = vector::TransferWriteOp;
 
-    fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let vty = rw.ty_of(r.value_to_store);
         let Some((vd, _)) = ctx.vector_shape(vty) else { return false };
@@ -891,7 +890,7 @@ impl<'a> Rule<'a> for TransferWriteToStore {
 }
 
 /// 越界的一维 transfer 的界内遮罩：`create_mask(dim(base, 末维) - 末维下标)`（与原遮罩 `andi`）。MLIR `MaterializeTransferMask`
-fn transfer_mask(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], old: Option<ValueId>, vty: Ty, at: OpId) -> Option<ValueId> {
+fn transfer_mask(rw: &mut RuleRewriter<'_, '_>, base: ValueId, indices: &[ValueId], old: Option<ValueId>, vty: Ty, at: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let last = indices.len().checked_sub(1)?;
     if !Shaped::memref(rw.ssa().value(base).ty(), ctx).is_some() {
@@ -915,7 +914,7 @@ struct MaterializeReadMask;
 impl<'a> Rule<'a> for MaterializeReadMask {
     type Root = vector::TransferReadOp;
 
-    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !out_of_bounds(ctx, r.permutation_map, r.in_bounds) || ctx.vector_shape(r.vector).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !Shaped::memref(rw.ssa().value(r.base).ty(), ctx).is_some() {
             return false;
@@ -931,7 +930,7 @@ struct MaterializeWriteMask;
 impl<'a> Rule<'a> for MaterializeWriteMask {
     type Root = vector::TransferWriteOp;
 
-    fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let vty = rw.ty_of(r.value_to_store);
         if !out_of_bounds(ctx, r.permutation_map, r.in_bounds) || ctx.vector_shape(vty).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !Shaped::memref(rw.ssa().value(r.base).ty(), ctx).is_some() {
@@ -950,7 +949,7 @@ struct DecomposeDifferentRankInsertStridedSlice;
 impl<'a> Rule<'a> for DecomposeDifferentRankInsertStridedSlice {
     type Root = vector::InsertStridedSliceOp;
 
-    fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let offsets = Const::ints_of(ctx, r.offsets).unwrap_or_default();
         if offsets.is_empty() {
@@ -980,7 +979,7 @@ struct SameRankInsertStridedSliceToShuffle;
 impl<'a> Rule<'a> for SameRankInsertStridedSliceToShuffle {
     type Root = vector::InsertStridedSliceOp;
 
-    fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src_ty = rw.ty_of(r.value_to_store);
         let (Some((sd, _)), Some((dd, _))) = (ctx.vector_shape(src_ty), ctx.vector_shape(r.result)) else { return false };
@@ -1035,7 +1034,7 @@ struct ExtractStridedSlice1dToShuffle;
 impl<'a> Rule<'a> for ExtractStridedSlice1dToShuffle {
     type Root = vector::ExtractStridedSliceOp;
 
-    fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if scalable(ctx, r.result) || scalable(ctx, rw.ssa().value(r.source).ty()) {
             return false;
@@ -1058,7 +1057,7 @@ struct ExtractStridedSlice1dToChain;
 impl<'a> Rule<'a> for ExtractStridedSlice1dToChain {
     type Root = vector::ExtractStridedSliceOp;
 
-    fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !scalable(ctx, r.result) && !scalable(ctx, rw.ssa().value(r.source).ty()) {
             return false;
@@ -1081,7 +1080,7 @@ struct DecomposeNdExtractStridedSlice;
 impl<'a> Rule<'a> for DecomposeNdExtractStridedSlice {
     type Root = vector::ExtractStridedSliceOp;
 
-    fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (offsets, sizes, strides) = (Const::ints_of(ctx, r.offsets).unwrap_or_default(), Const::ints_of(ctx, r.sizes).unwrap_or_default(), Const::ints_of(ctx, r.strides).unwrap_or_default());
         if offsets.len() <= 1 {
@@ -1120,7 +1119,7 @@ struct FmaNd;
 impl<'a> Rule<'a> for FmaNd {
     type Root = vector::FMAOp;
 
-    fn rewrite(&self, r: &vector::FMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::FMAOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((d, _)) = ctx.vector_shape(r.result) else { return false };
         if d.len() < 2 {
@@ -1143,7 +1142,7 @@ impl<'a> Rule<'a> for FmaNd {
 }
 
 /// 结果至少二维、首维固定长度时按首维逐行（MLIR `unrollVectorOp`）：`row(i)` 建第 `i` 行
-fn unroll_rows(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty, row: &mut dyn FnMut(&mut Rewriter<'_, '_>, Ty, i64) -> ValueId) -> bool {
+fn unroll_rows(rw: &mut RuleRewriter<'_, '_>, op: OpId, ty: Ty, row: &mut dyn FnMut(&mut RuleRewriter<'_, '_>, Ty, i64) -> ValueId) -> bool {
     let ctx = rw.ctx();
     let Some((d, s)) = ctx.vector_shape(ty) else { return false };
     if d.len() < 2 || s[0] {
@@ -1165,7 +1164,7 @@ pub(crate) struct UnrollGather;
 impl<'a> Rule<'a> for UnrollGather {
     type Root = vector::GatherOp;
 
-    fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let result = r.result;
         unroll_rows(rw, op, result, &mut |rw, sub, i| {
             let idx = extract(rw, r.indices, &[i], op);
@@ -1182,7 +1181,7 @@ struct UnrollFromElements;
 impl<'a> Rule<'a> for UnrollFromElements {
     type Root = vector::FromElementsOp;
 
-    fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let dest = r.dest;
         unroll_rows(rw, op, dest, &mut |rw, sub, i| {
@@ -1200,7 +1199,7 @@ struct UnrollToElements;
 impl<'a> Rule<'a> for UnrollToElements {
     type Root = vector::ToElementsOp;
 
-    fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src_ty = rw.ty_of(r.source);
         let Some((d, s)) = ctx.vector_shape(src_ty) else { return false };

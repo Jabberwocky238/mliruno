@@ -21,7 +21,7 @@ use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr, minor_identity};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 const DYNAMIC: i64 = i64::MIN;
 
@@ -73,7 +73,7 @@ fn flat_type(ctx: &Context, src: Ty, size: i64, offset: i64) -> Ty {
 }
 
 /// 源 memref 展平成一维、下标线性化（上游 `getFlattenMemrefAndOffset`）：给出（一维 memref，线性下标）
-fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId]) -> Option<(ValueId, ValueId)> {
+fn flatten(rw: &mut RuleRewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId]) -> Option<(ValueId, ValueId)> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(src);
     let (strides, offset) = crate::behaviors::strides_and_offset(ctx, ty)?;
@@ -118,7 +118,7 @@ struct LoadFlatten;
 impl<'a> Rule<'a> for LoadFlatten {
     type Root = memref::LoadOp;
 
-    fn rewrite(&self, x: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &memref::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !flattenable(ctx, rw.ssa().value(x.memref).ty()) {
             return false;
@@ -133,7 +133,7 @@ struct StoreFlatten;
 impl<'a> Rule<'a> for StoreFlatten {
     type Root = memref::StoreOp;
 
-    fn rewrite(&self, x: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &memref::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !flattenable(ctx, rw.ssa().value(x.memref).ty()) {
             return false;
@@ -162,7 +162,7 @@ struct VectorLoadFlatten;
 impl<'a> Rule<'a> for VectorLoadFlatten {
     type Root = vector::LoadOp;
 
-    fn rewrite(&self, x: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &vector::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         if !flattenable(ctx, mt) || !vector_ok(ctx, x.result, mt) {
@@ -178,7 +178,7 @@ struct VectorStoreFlatten;
 impl<'a> Rule<'a> for VectorStoreFlatten {
     type Root = vector::StoreOp;
 
-    fn rewrite(&self, x: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &vector::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         let vt = rw.ssa().value(x.value_to_store).ty();
@@ -213,7 +213,7 @@ struct TransferReadFlatten;
 impl<'a> Rule<'a> for TransferReadFlatten {
     type Root = vector::TransferReadOp;
 
-    fn rewrite(&self, x: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &vector::TransferReadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         if !flattenable(ctx, mt) || !transfer_ok(ctx, x.permutation_map, x.in_bounds, x.vector, mt) {
@@ -230,7 +230,7 @@ struct TransferWriteFlatten;
 impl<'a> Rule<'a> for TransferWriteFlatten {
     type Root = vector::TransferWriteOp;
 
-    fn rewrite(&self, x: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &vector::TransferWriteOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         let vt = rw.ssa().value(x.value_to_store).ty();
@@ -249,7 +249,7 @@ impl<'a> Rule<'a> for TransferWriteFlatten {
 }
 
 /// 分配一维的再 `reinterpret_cast` 回原类型（上游 `AllocLikeFlattenPattern`）；给出（新分配的类型, 动态长度, 原大小 / 步长 / 偏移）
-fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty, dynamic_sizes: &[ValueId]) -> Option<(Ty, Vec<ValueId>, Vec<Ofr>, Vec<i64>, i64)> {
+fn flat_alloc(rw: &mut RuleRewriter<'_, '_>, op: OpId, ty: Ty, dynamic_sizes: &[ValueId]) -> Option<(Ty, Vec<ValueId>, Vec<Ofr>, Vec<i64>, i64)> {
     let ctx = rw.ctx();
     if !flattenable(ctx, ty) {
         return None;
@@ -277,7 +277,7 @@ fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty, dynamic_sizes: &[Valu
     Some((flat_type(ctx, ty, flat_size, 0), dyn_sizes, sizes, strides, offset))
 }
 
-fn cast_back(rw: &mut Rewriter<'_, '_>, op: OpId, flat: ValueId, ty: Ty, sizes: &[Ofr], strides: &[i64], offset: i64) -> bool {
+fn cast_back(rw: &mut RuleRewriter<'_, '_>, op: OpId, flat: ValueId, ty: Ty, sizes: &[Ofr], strides: &[i64], offset: i64) -> bool {
     let ctx = rw.ctx();
     let (dyn_sizes, static_sizes) = Ofr::split(ctx, sizes);
     let cast = memref::ReinterpretCastOp { source: flat, offsets: Vec::new(), sizes: dyn_sizes, strides: Vec::new(), static_offsets: ctx.dense_i64(&[offset]), static_sizes, static_strides: ctx.dense_i64(strides), result: ty, ..Default::default() };
@@ -289,7 +289,7 @@ struct AllocFlatten;
 impl<'a> Rule<'a> for AllocFlatten {
     type Root = memref::AllocOp;
 
-    fn rewrite(&self, x: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &memref::AllocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, x.memref, &x.dynamic_sizes) else { return false };
         let memref_ty = flat_ty;
         let flat = rw.create_value(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment, memref: memref_ty, ..Default::default() }, op);
@@ -302,7 +302,7 @@ struct AllocaFlatten;
 impl<'a> Rule<'a> for AllocaFlatten {
     type Root = memref::AllocaOp;
 
-    fn rewrite(&self, x: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &memref::AllocaOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, x.memref, &x.dynamic_sizes) else { return false };
         let memref_ty = flat_ty;
         let flat = rw.create_value(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment, memref: memref_ty, ..Default::default() }, op);
@@ -315,7 +315,7 @@ struct MaskedLoadFlatten;
 impl<'a> Rule<'a> for MaskedLoadFlatten {
     type Root = vector::MaskedLoadOp;
 
-    fn rewrite(&self, x: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &vector::MaskedLoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         if !flattenable(ctx, mt) || !vector_ok(ctx, x.result, mt) {
@@ -331,7 +331,7 @@ struct MaskedStoreFlatten;
 impl<'a> Rule<'a> for MaskedStoreFlatten {
     type Root = vector::MaskedStoreOp;
 
-    fn rewrite(&self, x: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &vector::MaskedStoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         let vt = rw.ssa().value(x.value_to_store).ty();
@@ -351,7 +351,7 @@ struct PrefetchFlatten;
 impl<'a> Rule<'a> for PrefetchFlatten {
     type Root = memref::PrefetchOp;
 
-    fn rewrite(&self, x: &memref::PrefetchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &memref::PrefetchOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !flattenable(ctx, rw.ssa().value(x.memref).ty()) {
             return false;

@@ -16,7 +16,7 @@ use mlirformat::dialects::shard;
 
 use crate::passes::Ofr;
 use super::bounds::{fold_constants};
-use super::{Rewriter, Rule, RuleTable, op_rule};
+use super::{RuleRewriter, Rule, RuleTable, op_rule};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(op_rule(|r: &shard::AllGatherOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
@@ -34,7 +34,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// `grid_axes` 为空（没写或空数组）且结果类型同输入：结果换成输入，删掉 `op`
-fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<Attr>, input: ValueId, result: Ty) -> bool {
+fn empty_grid_axes(rw: &mut RuleRewriter<'_, '_>, op: OpId, axes: Option<Attr>, input: ValueId, result: Ty) -> bool {
     let ctx = rw.ctx();
     if axes.and_then(|a| Const::ints_of(ctx, a)).is_some_and(|v| !v.is_empty()) {
         return false;
@@ -52,7 +52,7 @@ struct NormalizeSharding;
 impl<'a> Rule<'a> for NormalizeSharding {
     type Root = shard::ShardingOp;
 
-    fn rewrite(&self, r: &shard::ShardingOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &shard::ShardingOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let empty = ctx.dense_i64(&[]);
         let mut halos = Ofr::mixed_attr(ctx, *r.static_halo_sizes.as_ref().unwrap_or(&empty), &r.dynamic_halo_sizes);
@@ -105,7 +105,7 @@ struct FoldDuplicateShard;
 impl<'a> Rule<'a> for FoldDuplicateShard {
     type Root = shard::ShardOp;
 
-    fn rewrite(&self, r: &shard::ShardOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &shard::ShardOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let src = ssa.value(r.src);
         if src.uses().len() <= 1 || src.defining::<shard::ShardOp>().is_some() {
@@ -134,7 +134,7 @@ impl<'a> Rule<'a> for FoldDuplicateShard {
 
 /// 两个分片值是否相同（MLIR `Sharding::operator==`：同一个值，或两个 `shard.sharding` 的网格、切分轴、
 /// halo、偏移都相同；切分轴末尾的空组不计）
-fn same_sharding(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
+fn same_sharding(rw: &RuleRewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
     let ctx = rw.ctx();
     if a == b {
         return true;

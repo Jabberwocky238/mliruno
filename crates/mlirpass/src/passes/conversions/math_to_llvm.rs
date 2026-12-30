@@ -20,7 +20,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::op_rule;
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath, unroll};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// math → llvm
 pub struct MathToLlvm {
@@ -175,7 +175,7 @@ fn i1(ctx: &Context, v: bool) -> Attr {
 }
 
 /// 操作数转好类型，连同结果类型；不能直接表示时为 `None`
-fn args<const N: usize>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, vs: [ValueId; N], result: Ty, op: OpId) -> Option<([ValueId; N], Ty)> {
+fn args<const N: usize>(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, vs: [ValueId; N], result: Ty, op: OpId) -> Option<([ValueId; N], Ty)> {
     let ctx = rw.ctx();
     if !direct(ctx, result) {
         return None;
@@ -184,7 +184,7 @@ fn args<const N: usize>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, vs: [ValueId; 
 }
 
 /// 一对一的运算：元素类型 LLVM 没有的不转，多维向量先按行展开（[`unroll`]），操作数转好类型后换成 `make` 给的 llvm op
-fn one_to_one<const N: usize, T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, vs: [ValueId; N], result: Ty, make: impl FnOnce([ValueId; N], Ty) -> T) -> bool {
+fn one_to_one<const N: usize, T: Op>(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, op: OpId, vs: [ValueId; N], result: Ty, make: impl FnOnce([ValueId; N], Ty) -> T) -> bool {
     if LlvmTypes::unsupported_fp(rw, op) {
         return false;
     }
@@ -199,7 +199,7 @@ fn one_to_one<const N: usize, T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, o
 struct ExpM1(LlvmTypes);
 impl<'a> Rule<'a> for ExpM1 {
     type Root = math::ExpM1Op;
-    fn rewrite(&self, r: &math::ExpM1Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::ExpM1Op, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;
@@ -220,7 +220,7 @@ impl<'a> Rule<'a> for ExpM1 {
 struct Fma(LlvmTypes);
 impl<'a> Rule<'a> for Fma {
     type Root = math::FmaOp;
-    fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;
         }
@@ -240,7 +240,7 @@ impl<'a> Rule<'a> for Fma {
 struct Log1p(LlvmTypes);
 impl<'a> Rule<'a> for Log1p {
     type Root = math::Log1pOp;
-    fn rewrite(&self, r: &math::Log1pOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::Log1pOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;
@@ -260,7 +260,7 @@ impl<'a> Rule<'a> for Log1p {
 struct Rsqrt(LlvmTypes);
 impl<'a> Rule<'a> for Rsqrt {
     type Root = math::RsqrtOp;
-    fn rewrite(&self, r: &math::RsqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::RsqrtOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;
@@ -281,7 +281,7 @@ impl<'a> Rule<'a> for Rsqrt {
 ///
 /// `llvm.intr.is.fpclass` 的类别位：signaling NaN 1、quiet NaN 2、−inf 4、−normal 8、−subnormal 16、−0 32、
 /// +0 64、+subnormal 128、+normal 256、+inf 512
-fn fpclass(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, x: ValueId, result: Ty, bits: u32, op: OpId) -> bool {
+fn fpclass(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, x: ValueId, result: Ty, bits: u32, op: OpId) -> bool {
     let ctx = rw.ctx();
     one_to_one(rw, t, op, [x], result, |[in_], res| llvm::IsFPClass { in_, bit: ctx.attr(AttrData::int(bits as i128, Some(Ty::I32))), res, ..Default::default() })
 }
@@ -290,7 +290,7 @@ fn fpclass(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, x: ValueId, result: Ty, bit
 struct ConstrainedFma(LlvmTypes);
 impl<'a> Rule<'a> for ConstrainedFma {
     type Root = math::FmaOp;
-    fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;
         }
@@ -310,7 +310,7 @@ impl<'a> Rule<'a> for ConstrainedFma {
 struct Sincos(LlvmTypes);
 impl<'a> Rule<'a> for Sincos {
     type Root = math::SincosOp;
-    fn rewrite(&self, r: &math::SincosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::SincosOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if LlvmTypes::unsupported_fp(rw, op) {
             return false;

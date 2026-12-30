@@ -10,7 +10,7 @@ use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::{ApInt, Const};
 use mlirformat::dialects::index;
 
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(AddConstants)
@@ -36,13 +36,13 @@ fn combine(c2: ApInt, c1: ApInt, checked: bool, f: fn(ApInt, ApInt) -> ApInt) ->
 }
 
 /// 在 `before` 之前建 `index.constant v`
-fn constant(rw: &mut Rewriter<'_, '_>, v: ApInt, before: OpId) -> ValueId {
+fn constant(rw: &mut RuleRewriter<'_, '_>, v: ApInt, before: OpId) -> ValueId {
     let value = Const::int(v, Ty::INDEX).into_attr(rw.ctx());
     rw.create_value(&index::ConstantOp { value, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 匹配 `op(op(x, c1), c2)`（内层由 `inner` 取出 `(x, c1)`）：返回 `(x, c)`，`c` 是新建的合并常量
-fn match_constants(rw: &mut Rewriter<'_, '_>, rhs: ValueId, inner: Option<(ValueId, ValueId)>, op: OpId, checked: bool, f: fn(ApInt, ApInt) -> ApInt) -> Option<(ValueId, ValueId)> {
+fn match_constants(rw: &mut RuleRewriter<'_, '_>, rhs: ValueId, inner: Option<(ValueId, ValueId)>, op: OpId, checked: bool, f: fn(ApInt, ApInt) -> ApInt) -> Option<(ValueId, ValueId)> {
     let c2 = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), rhs).and_then(|k| k.scalar_index())?;
     let (x, c1v) = inner?;
     let c1 = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), c1v).and_then(|k| k.scalar_index())?;
@@ -72,7 +72,7 @@ struct AddConstants;
 impl<'a> Rule<'a> for AddConstants {
     type Root = index::AddOp;
 
-    fn rewrite(&self, r: &index::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::AddOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::AddOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::add) else { return false };
         rw.replace_with(op, &index::AddOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -85,7 +85,7 @@ struct MulConstants;
 impl<'a> Rule<'a> for MulConstants {
     type Root = index::MulOp;
 
-    fn rewrite(&self, r: &index::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::MulOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::MulOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::mul) else { return false };
         rw.replace_with(op, &index::MulOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -98,7 +98,7 @@ struct MaxSConstants;
 impl<'a> Rule<'a> for MaxSConstants {
     type Root = index::MaxSOp;
 
-    fn rewrite(&self, r: &index::MaxSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::MaxSOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::MaxSOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, true, smax) else { return false };
         rw.replace_with(op, &index::MaxSOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -111,7 +111,7 @@ struct MaxUConstants;
 impl<'a> Rule<'a> for MaxUConstants {
     type Root = index::MaxUOp;
 
-    fn rewrite(&self, r: &index::MaxUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::MaxUOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::MaxUOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, true, umax) else { return false };
         rw.replace_with(op, &index::MaxUOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -124,7 +124,7 @@ struct MinSConstants;
 impl<'a> Rule<'a> for MinSConstants {
     type Root = index::MinSOp;
 
-    fn rewrite(&self, r: &index::MinSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::MinSOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::MinSOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, true, smin) else { return false };
         rw.replace_with(op, &index::MinSOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -137,7 +137,7 @@ struct MinUConstants;
 impl<'a> Rule<'a> for MinUConstants {
     type Root = index::MinUOp;
 
-    fn rewrite(&self, r: &index::MinUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::MinUOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::MinUOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, true, umin) else { return false };
         rw.replace_with(op, &index::MinUOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -150,7 +150,7 @@ struct AndConstants;
 impl<'a> Rule<'a> for AndConstants {
     type Root = index::AndOp;
 
-    fn rewrite(&self, r: &index::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::AndOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::AndOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::and) else { return false };
         rw.replace_with(op, &index::AndOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -163,7 +163,7 @@ struct OrConstants;
 impl<'a> Rule<'a> for OrConstants {
     type Root = index::OrOp;
 
-    fn rewrite(&self, r: &index::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::OrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::OrOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::or) else { return false };
         rw.replace_with(op, &index::OrOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -176,7 +176,7 @@ struct XOrConstants;
 impl<'a> Rule<'a> for XOrConstants {
     type Root = index::XOrOp;
 
-    fn rewrite(&self, r: &index::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::XOrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let inner = rw.ssa().value(r.lhs).defining::<index::XOrOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::xor) else { return false };
         rw.replace_with(op, &index::XOrOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() })
@@ -189,7 +189,7 @@ struct CmpOfSub;
 impl<'a> Rule<'a> for CmpOfSub {
     type Root = index::CmpOp;
 
-    fn rewrite(&self, r: &index::CmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::CmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let zero = |v| rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_index()).is_some_and(ApInt::is_zero);
         let (rhs_zero, lhs_zero) = (zero(r.rhs), zero(r.lhs));
         if !rhs_zero && !lhs_zero {

@@ -34,7 +34,7 @@ use crate::layout::LlvmTy;
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 
 /// 半精度的位样式 NaN-boxing 成单精度的（高 16 位置 1），放进浮点寄存器前用
@@ -101,7 +101,7 @@ struct Return<X> {
 impl<'a, X: RvXlen> Rule<'a> for Return<X> {
     type Root = llvm::ReturnOp;
 
-    fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ext = NarrowExt::of_return(rw.ssa(), op);
         match r.arg[..] {
@@ -128,7 +128,7 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
 
 /// 返回：各返回值（标量；两倍 XLEN 宽的整数占两个）按调用约定（[`ABI::rets`]）拷到 `a0`/`a1`、`fa0`/`fa1`，
 /// `ret`（`jr ra`，隐式读返回值）；唯一的返回值先按 `ext` 扩展。转换并替换 `op`
-pub(in crate::passes::conversions) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, vals: &[ValueId], ext: NarrowExt) -> bool {
+pub(in crate::passes::conversions) fn ret<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, vals: &[ValueId], ext: NarrowExt) -> bool {
     let ctx = rw.ctx();
     let mut classes = Vec::with_capacity(vals.len());
     for &v in vals {
@@ -140,7 +140,7 @@ pub(in crate::passes::conversions) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, 
 }
 
 /// 同 [`ret`]，各返回值的类与位置已定
-fn ret_at<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<AbiLoc>], ext: NarrowExt) -> bool {
+fn ret_at<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<AbiLoc>], ext: NarrowExt) -> bool {
     let ctx = rw.ctx();
     let mut e = Emit::<X>::new(rw, op);
     let Some(parts) = spread(ctx, &mut e, vals, classes, locs, &[ext]) else { return false };
@@ -165,7 +165,7 @@ struct Call<X> {
 impl<'a, X: RvXlen> Rule<'a> for Call<X> {
     type Root = llvm::CallOp;
 
-    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 保证的尾调用还没做：报错，不退成普通调用
         if r.is_musttail() || !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
@@ -255,7 +255,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
 
 /// 结果降级成隐藏指针的调用：帧里放一个结果槽，地址作第一个实参；调用后从槽里取各叶子拼回聚合值
 #[allow(clippy::too_many_arguments)]
-fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, ty: &LlvmTy, target: Result<String, ValueId>, args: &[ValueId], ext: &[NarrowExt], fixed: usize) -> bool {
+fn demoted_call<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, ty: &LlvmTy, target: Result<String, ValueId>, args: &[ValueId], ext: &[NarrowExt], fixed: usize) -> bool {
     let ctx = rw.ctx();
     let slot = {
         let mut e = Emit::<X>::new(rw, op);
@@ -286,7 +286,7 @@ fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X
 
 /// 结果降级成隐藏指针（`hidden`，见 `abi.rs`）的函数 `f` 里的各 `llvm.return`：返回的聚合的各叶子存到 `hidden`，
 /// 不带值返回。聚合不是 `insertvalue` 拼出来的为 `false`
-pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hidden: ValueId) -> bool {
+pub(super) fn demoted_returns<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, f: OpId, hidden: ValueId) -> bool {
     let ctx = rw.ctx();
     let rets: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::ReturnOp>()).collect();
     for op in rets {
@@ -318,7 +318,7 @@ pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hid
 
 /// 变参函数 `f`（各固定参数的部分 `fixed`，含隐藏的结果指针）里的各 `llvm.intr.vastart`：`va_list` 是指针，
 /// 指向第一个变参（寄存器里来的已存到帧顶，紧挨着栈上来的，见 `entry_args`）
-pub(super) fn va_starts<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) {
+pub(super) fn va_starts<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, f: OpId, cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) {
     let ctx = rw.ctx();
     let Some(off) = abi::va_start_offset(cc, fixed) else { return };
     let ops: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::VaStartOp>()).collect();
@@ -349,7 +349,7 @@ struct VaEnd;
 impl<'a> Rule<'a> for VaEnd {
     type Root = llvm::VaEndOp;
 
-    fn rewrite(&self, _: &llvm::VaEndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &llvm::VaEndOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.erase(op);
         true
     }
@@ -363,7 +363,7 @@ struct VaCopy<X> {
 impl<'a, X: RvXlen> Rule<'a> for VaCopy<X> {
     type Root = llvm::VaCopyOp;
 
-    fn rewrite(&self, r: &llvm::VaCopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::VaCopyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Emit::<X>::new(rw, op);
         let (Some(src), Some(dst)) = (e.get(ctx, r.src_list), e.get(ctx, r.dest_list)) else { return false };
@@ -385,7 +385,7 @@ struct VaArg<X> {
 impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
     type Root = llvm::VaArgOp;
 
-    fn rewrite(&self, r: &llvm::VaArgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::VaArgOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(ty) = LlvmTy::of_xlen::<X::Ptr>(ctx, r.res) else { return false };
         if is_aggregate(&ty) {
@@ -428,7 +428,7 @@ pub(in crate::passes::conversions) struct Narrow<'x> {
 /// 栈上，`call sym`（`target` 为 `Ok`）/ `jalr ra, 0(rs)`（`Err`：被调地址），返回值（各值的部分 `rets`）从返回值
 /// 寄存器拷到虚拟寄存器；返回这些拷贝（按 `rets` 摊平）。库函数按 psABI 返回扩展好的 `int`，结果不再扩展。实参或结果放不下时为 `None`（还没改动）
 #[allow(clippy::too_many_arguments)]
-pub(in crate::passes::conversions) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
+pub(in crate::passes::conversions) fn call<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
     call_op(rw, op, cc, target, args, fixed, rets, None, None).map(|(vals, _)| vals)
 }
 
@@ -438,7 +438,7 @@ pub(in crate::passes::conversions) type Edges = ((BlockId, Vec<ValueId>), (Block
 /// 同 [`call`]；`invoke` 为 `Some` 时调用是终结 op `riscv.invoke`（正常返回落到 `invoke.0`，展开到 `invoke.1`；隐式写总含
 /// a0 / a1，结果在正常去向的开头拷回）。`narrow` 为 `Some` 时窄整数按它扩展、收回来的换成本地的约定。另返回调用 op
 #[allow(clippy::too_many_arguments)]
-pub(in crate::passes::conversions) fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>], narrow: Option<Narrow<'_>>, invoke: Option<Edges>) -> Option<(Vec<ValueId>, OpId)> {
+pub(in crate::passes::conversions) fn call_op<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>], narrow: Option<Narrow<'_>>, invoke: Option<Edges>) -> Option<(Vec<ValueId>, OpId)> {
     let ctx = rw.ctx();
     let ret_locs = cc.rets(&abi_classes(rets))?;
     // 正常去向的第一个 op（结果拷回的位置）
@@ -544,7 +544,7 @@ struct Invoke<X> {
 impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
     type Root = llvm::InvokeOp;
 
-    fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
@@ -592,7 +592,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         // 落地块里的 `llvm.landingpad`（前面可能有重算的常量）；标记要的信息先取好，之后就改 IR 了
         let Some(lp) = rw.ssa().block(r.unwind_dest).ops().find(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>()) else { return false };
         let Some(pad) = pad_marker(rw, lp) else { return false };
-        let get = |rw: &mut Rewriter<'_, '_>, vs: &[ValueId]| -> Option<Vec<ValueId>> {
+        let get = |rw: &mut RuleRewriter<'_, '_>, vs: &[ValueId]| -> Option<Vec<ValueId>> {
             let mut e = Emit::<X>::new(rw, op);
             vs.iter().map(|&v| e.get(ctx, v)).collect()
         };
@@ -602,7 +602,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         let ext = NarrowExt::all(ctx, r.arg_attrs, args.len());
         let narrow = Narrow { args: &ext, ret: NarrowExt::of(ctx, r.res_attrs, 0) };
         let Some((vals, inv)) = call_op(rw, op, self.cc, target, args, fixed, &rets, Some(narrow), Some(edges)) else { return false };
-        let res = |rw: &Rewriter<'_, '_>, n: u8| {
+        let res = |rw: &RuleRewriter<'_, '_>, n: u8| {
             let ssa = rw.ssa();
             ssa.op(inv).results().iter().copied().find(|&v| Gpr::from_type(ctx, ssa.value(v).ty()).is_ok_and(|g| g.num == Some(n))).expect("隐式写含 a0 / a1")
         };
@@ -632,7 +632,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
 
 /// llvm.landingpad（`lp`）：`riscv.landing_pad` 标记落地点；异常指针 / 选择子（`ptr` / `sel`，invoke 的隐式写 a0 / a1）
 /// 拷回虚拟寄存器。结果的 `extractvalue` 换成对应字段，其余使用者（`resume` 等）经转换取回两个字段
-fn landing_pad<X: RvXlen>(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &riscv::LandingPad, ptr: ValueId, sel: ValueId) {
+fn landing_pad<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, lp: OpId, pad: &riscv::LandingPad, ptr: ValueId, sel: ValueId) {
     let ctx = rw.ctx();
     let mut e = Emit::<X>::new(rw, lp);
     e.op(pad);
@@ -649,7 +649,7 @@ fn landing_pad<X: RvXlen>(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &riscv::Land
 }
 
 /// 落地块 `lp` 的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
-fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<riscv::LandingPad> {
+fn pad_marker(rw: &RuleRewriter<'_, '_>, lp: OpId) -> Option<riscv::LandingPad> {
     let (personality, catch_all) = crate::behaviors::landing_info(rw.ssa(), lp)?;
     Some(riscv::LandingPad { personality: Symbol { name: personality, addend: 0 }, catch_all, ..Default::default() })
 }
@@ -660,7 +660,7 @@ struct Resume<X> {
 }
 
 /// 结构体 `v` 的第 0 个字段（转换后的值）
-fn field0<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> Option<ValueId> {
+fn field0<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId) -> Option<ValueId> {
     let ctx = rw.ctx();
     match crate::behaviors::field0_source(rw.ssa(), v)? {
         Ok(p) => Some(p),
@@ -671,7 +671,7 @@ fn field0<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> Option<
 impl<'a, X: RvXlen> Rule<'a> for Resume<X> {
     type Root = llvm::ResumeOp;
 
-    fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(ptr) = field0::<X>(rw, op, r.value) else { return false };
         // 异常指针已在虚拟寄存器里：拷到 a0 作唯一的实参
         let mut e = Emit::<X>::new(rw, op);
@@ -689,7 +689,7 @@ struct Unreachable;
 impl<'a> Rule<'a> for Unreachable {
     type Root = llvm::UnreachableOp;
 
-    fn rewrite(&self, _: &llvm::UnreachableOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &llvm::UnreachableOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.create(&riscv::Ebreak::default(), op);
         rw.erase(op);
         true
@@ -702,7 +702,7 @@ struct Trap;
 impl<'a> Rule<'a> for Trap {
     type Root = llvm::Trap;
 
-    fn rewrite(&self, _: &llvm::Trap, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &llvm::Trap, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.create(&riscv::Ebreak::default(), op);
         rw.erase(op);
         true

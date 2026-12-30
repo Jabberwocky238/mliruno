@@ -4,7 +4,6 @@
 
 use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
-use crate::consts::IrBuild;
 use functable::Executor;
 use mlirformat::{ApInt, Shaped};
 use crate::consts::ConstQuery;
@@ -16,7 +15,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 const LINE_BYTES: i64 = 128;
 const VECTOR_BITS: i64 = 128;
@@ -42,7 +41,7 @@ fn log2(x: i64) -> i64 {
 }
 
 /// 最内维下标异或上次内维的几位（MLIR `permuteVectorOffset`）
-fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, before: OpId) -> ValueId {
+fn permute(rw: &mut RuleRewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let (src, tgt) = (dims.len() - 2, dims.len() - 1);
     let every = (LINE_BYTES / ((dims[tgt] * bits) / 8).max(1)).max(1);
@@ -54,7 +53,7 @@ fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, 
     }
     let c = rw.index_const(ctx, mask, At::Before(before));
     let mut v = rw.create_value(&arith::AndI { lhs: idx[src], rhs: c, result: Ty::INDEX, ..Default::default() }, before);
-    let shift = |rw: &mut Rewriter<'_, '_>, v: ValueId, k: i64, left: bool| {
+    let shift = |rw: &mut RuleRewriter<'_, '_>, v: ValueId, k: i64, left: bool| {
         let c = rw.index_const(ctx, k, At::Before(before));
         // createOrFold：两边都是常量时折成常量
         if let (Some(a), Some(b)) = (rw.ssa().const_int(v).and_then(ApInt::as_i64), rw.ssa().const_int(c).and_then(ApInt::as_i64)) {
@@ -108,7 +107,7 @@ fn indices(ssa: &StaticSingleAssignment<'_>, o: OpId, mem: ValueId) -> Result<Op
     Ok(None)
 }
 
-fn set_indices(rw: &mut Rewriter<'_, '_>, o: OpId, idx: Vec<ValueId>) {
+fn set_indices(rw: &mut RuleRewriter<'_, '_>, o: OpId, idx: Vec<ValueId>) {
     let r = rw.ssa().op(o);
     if let Some(l) = r.get::<memref::LoadOp>() {
         rw.update(o, &memref::LoadOp { indices: idx, ..l });
@@ -126,7 +125,7 @@ fn set_indices(rw: &mut Rewriter<'_, '_>, o: OpId, idx: Vec<ValueId>) {
 }
 
 /// MLIR `optimizeSharedMemoryReadsAndWrites`；不能做时为 `false`
-fn optimize(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, root: OpId, mem: ValueId) -> bool {
+fn optimize(cx: PassCx<'_>, rw: &mut RuleRewriter<'_, '_>, root: OpId, mem: ValueId) -> bool {
     let ctx = rw.ctx();
     let ty = rw.ssa().value(mem).ty();
     if !shared(ctx, ty) {
@@ -191,7 +190,7 @@ impl<E: Executor + Sync> Pass<E> for NvgpuOptimizeSharedMemory {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ctx, a.memref)).map(|_| ssa.op(o).results()[0])).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for m in allocs {
             if !optimize(cx, &mut rw, op, m) {
                 break;

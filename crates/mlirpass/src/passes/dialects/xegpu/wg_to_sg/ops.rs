@@ -4,7 +4,6 @@
 use mlirformat::dialects::vector::CombiningKind;
 use crate::consts::CtxBuild;
 use crate::analysis::{LayoutOps, fixed_vector_dims};
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

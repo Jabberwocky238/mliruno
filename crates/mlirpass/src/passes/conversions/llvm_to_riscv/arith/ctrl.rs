@@ -20,7 +20,7 @@ use mlirformat::dialects::riscv::RiscvPsabi;
 
 use crate::passes::conversions::llvm_lower::NarrowExt;
 use crate::passes::conversions::llvm_to_riscv::{Class, Emit, Narrow, call_op, ret};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// cf.assert：本块 `bnez arg` 跳到断言之后的块，否则落到只有 `ebreak` 的块
 struct Assert<X> {
@@ -30,7 +30,7 @@ struct Assert<X> {
 impl<'a, X: RvXlen> Rule<'a> for Assert<X> {
     type Root = cf::Assert;
 
-    fn rewrite(&self, r: &cf::Assert, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Assert, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(from) = rw.ssa().op(op).parent_block() else { return false };
         let mut e = Emit::<X>::new(rw, op);
@@ -46,7 +46,7 @@ impl<'a, X: RvXlen> Rule<'a> for Assert<X> {
 }
 
 /// 调用：`target` 为符号名（`Ok`）或被调地址（`Err`），结果类型 `results`；转换并替换 `op`
-fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[Ty]) -> bool {
+fn lower_call<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[Ty]) -> bool {
     let ctx = rw.ctx();
     let mut rets = Vec::with_capacity(results.len());
     for t in results {
@@ -76,7 +76,7 @@ struct Call<X> {
 impl<'a, X: RvXlen> Rule<'a> for Call<X> {
     type Root = func::Call;
 
-    fn rewrite(&self, r: &func::Call, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &func::Call, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::SymbolRef(path) = ctx.attr_data(r.callee) else { return false };
         let Some(name) = path.last() else { return false };
@@ -93,7 +93,7 @@ struct CallIndirect<X> {
 impl<'a, X: RvXlen> Rule<'a> for CallIndirect<X> {
     type Root = func::CallIndirect;
 
-    fn rewrite(&self, r: &func::CallIndirect, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &func::CallIndirect, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let results: Vec<Ty> = r.results.to_vec();
         lower_call(rw, op, self.cc, Err(r.callee), &r.callee_operands, &results)
     }
@@ -107,7 +107,7 @@ struct Constant<X> {
 impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = func::Constant;
 
-    fn rewrite(&self, r: &func::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &func::Constant, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::SymbolRef(path) = ctx.attr_data(r.value) else { return false };
         let Some(name) = path.last() else { return false };

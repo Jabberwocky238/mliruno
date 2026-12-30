@@ -18,10 +18,12 @@ mod error;
 mod layout;
 mod pass;
 mod passes;
+mod rewriter;
 
 use mlircontext::StaticSingleAssignment;
-pub use behaviors::{Access, Alias, AliasingOperand, Allocation, Behaviors, BufferAnalysis, Branch, Bufferize, BufferizeError, BufferizeOptions, Bufferizer, Bufferizes, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal, BranchCx, Branches, Fold, FoldOutcome, Folded, Folds, Generalizes, Materialize, OpRow, Point, PromotableRegion, Promotes, RegionBranch, RegionBranches, RegionTerminator, Rewriter, Rule, RuleTable, SlotAccess, Successor};
-pub(crate) use behaviors::Change;
+pub use behaviors::{Access, Alias, AliasingOperand, Allocation, Behaviors, BufferAnalysis, Branch, Bufferize, BufferizeError, BufferizeOptions, Bufferizer, Bufferizes, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal, BranchCx, Branches, Fold, FoldOutcome, Folded, Folds, Generalizes, Materialize, OpRow, Point, PromotableRegion, Promotes, RegionBranch, RegionBranches, RegionTerminator, RuleRewriter, Rule, RuleTable, SlotAccess, Successor};
+pub use rewriter::Rewriter;
+pub(crate) use rewriter::Change;
 pub use error::PassError;
 pub use pass::{Pass, PassCx};
 pub use analysis::{IntRangeOptions, IntRanges};

@@ -22,7 +22,7 @@ use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
 use crate::passes::Ofr;
 use super::bounds::{bool_constant, bound_int};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(ReplaceStaticShapeDims);
@@ -48,7 +48,7 @@ pub(super) fn register_dealloc(t: &mut RuleTable) {
 
 /// 副作用的查询
 pub(super) struct Effects<'r, 's, 'a> {
-    pub(super) rw: &'r Rewriter<'s, 'a>,
+    pub(super) rw: &'r RuleRewriter<'s, 'a>,
 }
 
 impl Effects<'_, '_, '_> {
@@ -114,7 +114,7 @@ impl Effects<'_, '_, '_> {
 pub(super) struct DeallocUpdate;
 
 impl DeallocUpdate {
-    pub(super) fn apply(rw: &mut Rewriter<'_, '_>, op: OpId, d: &bufferization::DeallocOp, memrefs: Vec<ValueId>, conditions: Vec<ValueId>) -> bool {
+    pub(super) fn apply(rw: &mut RuleRewriter<'_, '_>, op: OpId, d: &bufferization::DeallocOp, memrefs: Vec<ValueId>, conditions: Vec<ValueId>) -> bool {
         if d.memrefs == memrefs && d.conditions == conditions {
             return false;
         }
@@ -123,7 +123,7 @@ impl DeallocUpdate {
     }
 
     /// 新建保留值为 `retained` 的 `dealloc`，返回它的结果
-    pub(super) fn create(rw: &mut Rewriter<'_, '_>, memrefs: Vec<ValueId>, conditions: Vec<ValueId>, retained: Vec<ValueId>, before: OpId) -> Vec<ValueId> {
+    pub(super) fn create(rw: &mut RuleRewriter<'_, '_>, memrefs: Vec<ValueId>, conditions: Vec<ValueId>, retained: Vec<ValueId>, before: OpId) -> Vec<ValueId> {
         let updated_conditions = alloc::vec![Ty::I1; retained.len()];
         let n = rw.create(&bufferization::DeallocOp { memrefs, conditions, retained, updated_conditions, ..Default::default() }, before);
         rw.ssa().op(n).results().to_vec()
@@ -135,7 +135,7 @@ struct ReplaceStaticShapeDims;
 impl<'a> Rule<'a> for ReplaceStaticShapeDims {
     type Root = bufferization::AllocTensorOp;
 
-    fn rewrite(&self, r: &bufferization::AllocTensorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::AllocTensorOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if r.copy.is_some() {
             return false;
@@ -168,7 +168,7 @@ struct FoldDimOfAllocTensorOp;
 impl<'a> Rule<'a> for FoldDimOfAllocTensorOp {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(a) = rw.ssa().value(r.source).defining::<bufferization::AllocTensorOp>() else { return false };
         let Some(i) = bound_int(rw, Ofr::V(r.index)) else { return false };
@@ -195,7 +195,7 @@ struct SimplifyClones;
 impl<'a> Rule<'a> for SimplifyClones {
     type Root = bufferization::CloneOp;
 
-    fn rewrite(&self, r: &bufferization::CloneOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::CloneOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let out = rw.ssa().op(op).results()[0];
         if !rw.ssa().value(out).has_uses() {
@@ -249,7 +249,7 @@ struct DimOfToTensorFolder;
 impl<'a> Rule<'a> for DimOfToTensorFolder {
     type Root = tensor::DimOp;
 
-    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(t) = rw.ssa().value(r.source).defining::<bufferization::ToTensorOp>() else { return false };
         rw.replace_with(op, &memref::DimOp { source: t.buffer, index: r.index, result: Ty::INDEX, ..Default::default() })
     }
@@ -260,7 +260,7 @@ struct DimOfCastOp;
 impl<'a> Rule<'a> for DimOfCastOp {
     type Root = memref::DimOp;
 
-    fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.source).defining::<bufferization::ToBufferOp>() else { return false };
         rw.replace_with(op, &tensor::DimOp { source: b.tensor, index: r.index, result: Ty::INDEX, ..Default::default() })
     }
@@ -271,7 +271,7 @@ struct LoadOfToBuffer;
 impl<'a> Rule<'a> for LoadOfToBuffer {
     type Root = memref::LoadOp;
 
-    fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.memref).defining::<bufferization::ToBufferOp>() else { return false };
         if !b.read_only {
             return false;
@@ -285,7 +285,7 @@ struct ToBufferOfCast;
 impl<'a> Rule<'a> for ToBufferOfCast {
     type Root = bufferization::ToBufferOp;
 
-    fn rewrite(&self, r: &bufferization::ToBufferOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::ToBufferOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(c) = rw.ssa().value(r.tensor).defining::<tensor::CastOp>() else { return false };
         let src = rw.ssa().value(c.source).ty();
@@ -307,7 +307,7 @@ struct ToBufferToTensorFolding;
 impl<'a> Rule<'a> for ToBufferToTensorFolding {
     type Root = bufferization::ToBufferOp;
 
-    fn rewrite(&self, _: &bufferization::ToBufferOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &bufferization::ToBufferOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         BufferCast { rw, alignment: 0 }.fold_to_buffer(op)
     }
 }
@@ -317,7 +317,7 @@ struct DeallocRemoveDuplicateDeallocMemrefs;
 impl<'a> Rule<'a> for DeallocRemoveDuplicateDeallocMemrefs {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (mut memrefs, mut conditions): (Vec<ValueId>, Vec<ValueId>) = (Vec::new(), Vec::new());
         for (&m, &c) in r.memrefs.iter().zip(&r.conditions) {
             match memrefs.iter().position(|&x| x == m) {
@@ -340,7 +340,7 @@ struct DeallocRemoveDuplicateRetainedMemrefs;
 impl<'a> Rule<'a> for DeallocRemoveDuplicateRetainedMemrefs {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let mut retained: Vec<ValueId> = Vec::new();
         let mut idx = Vec::with_capacity(r.retained.len());
         for &v in &r.retained {
@@ -367,7 +367,7 @@ struct EraseEmptyDealloc;
 impl<'a> Rule<'a> for EraseEmptyDealloc {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if !r.memrefs.is_empty() {
             return false;
         }
@@ -383,7 +383,7 @@ struct EraseAlwaysFalseDealloc;
 impl<'a> Rule<'a> for EraseAlwaysFalseDealloc {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (mut memrefs, mut conditions) = (Vec::new(), Vec::new());
         for (&m, &c) in r.memrefs.iter().zip(&r.conditions) {
             if bound_int(rw, Ofr::V(c)) != Some(0) {
@@ -400,7 +400,7 @@ struct SkipExtractMetadataOfAlloc;
 impl<'a> Rule<'a> for SkipExtractMetadataOfAlloc {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let fx = Effects { rw };
         let memrefs: Vec<ValueId> = r
             .memrefs
@@ -422,7 +422,7 @@ struct RemoveAllocDeallocPairWhenNoOtherUsers;
 impl<'a> Rule<'a> for RemoveAllocDeallocPairWhenNoOtherUsers {
     type Root = bufferization::DeallocOp;
 
-    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let fx = Effects { rw };
         let (mut memrefs, mut conditions, mut dead) = (Vec::new(), Vec::new(), Vec::new());
         for (&m, &c) in r.memrefs.iter().zip(&r.conditions) {

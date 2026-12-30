@@ -9,13 +9,13 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use crate::behaviors::ISel;
 use super::emit::{Emit, Width};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 公共选指令辅助函数的目标参数
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
 
 /// `i128` 的 `a + b`（`sub` 为减）：替换 `op`；不是 `i128` 时 `false`、不改 IR
-fn wide_add_sub(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, sub: bool) -> bool {
+fn wide_add_sub(rw: &mut RuleRewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, sub: bool) -> bool {
     if !wide_result::<A64>(rw, op) {
         return false;
     }
@@ -34,7 +34,7 @@ impl<'a> Rule<'a> for WideAdd {
     type Root = llvm::AddOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         wide_add_sub(rw, op, r.lhs, r.rhs, false)
     }
 }
@@ -45,7 +45,7 @@ impl<'a> Rule<'a> for WideSub {
     type Root = llvm::SubOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         wide_add_sub(rw, op, r.lhs, r.rhs, true)
     }
 }
@@ -63,7 +63,7 @@ fn sat<W: Width>(e: &mut Emit<'_, '_, '_, W>, x: ValueId, y: ValueId, add: bool)
 }
 
 /// 32 / 64 位的无符号饱和加减（`add` 为加）：替换 `op`；别的宽度（更窄的在 64 位里算再夹、`i128`）交给公共规则
-fn usat(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, add: bool) -> bool {
+fn usat(rw: &mut RuleRewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, add: bool) -> bool {
     let ctx = rw.ctx();
     let w = A64::width_of(ctx, rw.ssa().value(a).ty());
     if !matches!(w, Some(32 | 64)) || wide_result::<A64>(rw, op) {
@@ -82,7 +82,7 @@ impl<'a> Rule<'a> for UAddSat {
     type Root = llvm::UAddSat;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::UAddSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::UAddSat, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         usat(rw, op, r.a, r.b, true)
     }
 }
@@ -93,7 +93,7 @@ impl<'a> Rule<'a> for USubSat {
     type Root = llvm::USubSat;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::USubSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::USubSat, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         usat(rw, op, r.a, r.b, false)
     }
 }

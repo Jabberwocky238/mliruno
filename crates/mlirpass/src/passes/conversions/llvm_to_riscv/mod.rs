@@ -64,7 +64,7 @@ use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::llvm_lower::{NarrowExt, leaves};
 use crate::layout::LlvmTy;
 use super::{Build, Split};
-use crate::{PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, RuleRewriter, RuleTable};
 
 /// llvm → riscv 选指令（XLEN 是类型参数 `X`：[`riscv::Rv64`] / [`riscv::Rv32`]；公共遍历见 [`InstructionSelect`]）
 pub type LlvmToRiscv<X = riscv::Rv64> = InstructionSelect<RiscvSelect<X>>;
@@ -176,7 +176,7 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
         // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]；结果降级时的各返回、`va_start`
         // 要知道函数的签名，不走规则
         {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             mem::frame_objects::<X>(&mut rw, f);
             if let Some(h) = hidden
                 && !ctrl::demoted_returns::<X>(&mut rw, f, h)
@@ -472,7 +472,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
     for (a, old, vals, copies) in pending {
         let Some(anchor) = first else { break };
         let f = {
-            let mut rw = Rewriter::new(b.ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(b.ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             let mut e = Emit::<X>::new(&mut rw, anchor);
             abi::pair_to_f64(ctx, &mut e, vals[0], vals[1])
         };

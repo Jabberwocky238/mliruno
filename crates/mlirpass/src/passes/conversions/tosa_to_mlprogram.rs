@@ -16,7 +16,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::consts::CtxBuild;
 use super::Lowering;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// tosa 变量 → ml_program 全局量
 pub struct TosaToMLProgram {
@@ -61,7 +61,7 @@ struct VariableToGlobal;
 impl<'a> Rule<'a> for VariableToGlobal {
     type Root = tosa::VariableOp;
 
-    fn rewrite(&self, v: &tosa::VariableOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, v: &tosa::VariableOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(sym_name), Some(type_)) = (symbol_name(ctx, v.sym_name), v.variable_type(ctx)) else { return false };
         let g = ml_program::GlobalOp { sym_name, type_, is_mutable: true, value: v.initial_value, sym_visibility: Some(String::from("private")), ..Default::default() };
@@ -77,7 +77,7 @@ struct VariableWriteToStore;
 impl<'a> Rule<'a> for VariableWriteToStore {
     type Root = tosa::VariableWriteOp;
 
-    fn rewrite(&self, w: &tosa::VariableWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, w: &tosa::VariableWriteOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(name) = symbol_name(ctx, w.name.0) else { return false };
         rw.create(&ml_program::GlobalStoreOp { global: ctx.symbol_ref(&name), value: w.input1, ..Default::default() }, op);
@@ -91,7 +91,7 @@ struct VariableReadToLoad;
 impl<'a> Rule<'a> for VariableReadToLoad {
     type Root = tosa::VariableReadOp;
 
-    fn rewrite(&self, r: &tosa::VariableReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::VariableReadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(name) = symbol_name(ctx, r.name.0) else { return false };
         let result = r.output1;

@@ -5,7 +5,7 @@ use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{I32, bitcast, is, make};
 use crate::passes::conversions::{Cast, LlvmTypes};
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(Dot(types, chipset)).add(Wmma(types, chipset));
@@ -54,7 +54,7 @@ fn dot12(c: Chipset) -> bool {
 }
 
 /// 打包向量操作数（MLIR `convertPackedVectorOperand`）：≤ 8 位整数转成 i32（多个字时 i32 向量）
-fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
+fn pack_vector(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     let n = ctx.element_count(t).unwrap_or(0) as i64;
@@ -74,7 +74,7 @@ struct Dot(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for Dot {
     type Root = amdgpu::DotOp;
 
-    fn rewrite(&self, r: &amdgpu::DotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::DotOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         let ae = ctx.elem(rw.ty_of(r.source_a));
@@ -155,7 +155,7 @@ impl<'a> Rule<'a> for Dot {
 
 /// WMMA 输入操作数（MLIR `wmmaPushInputOperand`）：≤ 8 位的元素打包成整数 / i32 向量，
 /// 原类型是整数时另给出 sign 标志
-fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: Ty, unsigned: bool) -> (ValueId, Option<bool>) {
+fn wmma_input(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, orig: Ty, unsigned: bool) -> (ValueId, Option<bool>) {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     let e = ctx.elem(t);
@@ -188,7 +188,7 @@ struct Wmma(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for Wmma {
     type Root = amdgpu::WMMAOp;
 
-    fn rewrite(&self, r: &amdgpu::WMMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::WMMAOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         let rdna3 = c.major == 11;

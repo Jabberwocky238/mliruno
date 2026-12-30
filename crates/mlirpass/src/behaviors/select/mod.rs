@@ -31,7 +31,7 @@ use mlircontext::{Attr, BlockId, OpId, Ty, TypeData, ValueId, StaticSingleAssign
 use mlircontext::At;
 use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 pub(crate) use asm::{AsmReg, AsmTemplate};
 pub(crate) use ctrl::{branch, pass_args, jump, switch_prepare, switch_clusters, switch_compare, Case, field0_source, landing_info, register as register_ctrl, register_cf};
@@ -93,7 +93,7 @@ impl<T, O> SelectRule<T, O> {
 impl<'a, T: ISelTarget, O: Select<'a> + mlircontext::Op> Rule<'a> for SelectRule<T, O> {
     type Root = O;
 
-    fn rewrite(&self, r: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &O, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let mut e = self.target.emit(rw, op);
         r.select(op, &mut e)
     }
@@ -109,7 +109,7 @@ struct SelectAs<T, O, F> {
 impl<'a, T: ISelTarget, O: mlircontext::Op, D: Select<'a>, F: Fn(&O) -> D + Send + Sync> Rule<'a> for SelectAs<T, O, F> {
     type Root = O;
 
-    fn rewrite(&self, r: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &O, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let mut e = self.target.emit(rw, op);
         (self.f)(r).select(op, &mut e)
     }
@@ -224,7 +224,7 @@ pub(crate) trait ISelTarget: Copy + Send + Sync + 'static {
         'a: 's;
 
     /// 在 `at` 之前生成指令的发射器
-    fn emit<'r, 's, 'a>(&self, rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self::E<'r, 's, 'a>
+    fn emit<'r, 's, 'a>(&self, rw: &'r mut RuleRewriter<'s, 'a>, at: OpId) -> Self::E<'r, 's, 'a>
     where
         's: 'r,
         'a: 's;
@@ -288,7 +288,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     const NE: u8;
     const LO: u8;
 
-    fn rw(&mut self) -> &mut Rewriter<'s, 'a>;
+    fn rw(&mut self) -> &mut RuleRewriter<'s, 'a>;
     /// 只读的 IR（`rw` 要可变借用；查常量、类型用这个）
     fn ir(&self) -> &StaticSingleAssignment<'_>;
     /// 用 `with`（寄存器里的值）替换 `op` 的结果（还没转换的使用者经类型转换取回）

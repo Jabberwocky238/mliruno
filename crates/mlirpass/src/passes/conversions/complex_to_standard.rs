@@ -15,7 +15,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::op_rule;
 use super::{ComplexRange, Lowering};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// complex → arith / math
 pub struct ComplexToStandard {
@@ -87,14 +87,14 @@ impl Fm {
 
 /// 在被转换的 op 之前建 op；`ety` 是复数的元素类型
 struct Emit<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     at: OpId,
     ety: Ty,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// `ty` 是复数类型（取它的元素类型）
-    fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId, ty: Ty) -> Option<Self> {
+    fn new(rw: &'r mut RuleRewriter<'s, 'a>, at: OpId, ty: Ty) -> Option<Self> {
         let ctx = rw.ctx();
         let TypeData::Complex(e) = ctx.ty_data(ty) else { return None };
         let ety = *e;
@@ -340,7 +340,7 @@ struct Abs;
 impl<'a> Rule<'a> for Abs {
     type Root = complex::AbsOp;
 
-    fn rewrite(&self, r: &complex::AbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::AbsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -358,7 +358,7 @@ struct Atan2;
 impl<'a> Rule<'a> for Atan2 {
     type Root = complex::Atan2Op;
 
-    fn rewrite(&self, r: &complex::Atan2Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::Atan2Op, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = r.result;
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -386,7 +386,7 @@ impl<'a> Rule<'a> for Atan2 {
 }
 
 /// `eq` / `neq`：实部、虚部各比较，再合（`eq` 用与、`neq` 用或）
-fn compare(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, eq: bool) -> bool {
+fn compare(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, eq: bool) -> bool {
     let ty = rw.ty_of(lhs);
     let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let none = Fm::default();
@@ -402,7 +402,7 @@ fn compare(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, eq: 
 }
 
 /// `add` / `sub`：实部、虚部各算
-fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastmath: Option<arith::FastMathFlags>, add: bool) -> bool {
+fn binary(rw: &mut RuleRewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastmath: Option<arith::FastMathFlags>, add: bool) -> bool {
     let ty = rw.ty_of(lhs);
     let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let fm = Fm::of(fastmath);
@@ -416,7 +416,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastm
 }
 
 /// `sin` / `cos`：`t = exp(y)`，用 `0.5·t`、`0.5/t`、`sin x`、`cos x` 组合
-fn trigonometric(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: Option<arith::FastMathFlags>, is_cos: bool) -> bool {
+fn trigonometric(rw: &mut RuleRewriter<'_, '_>, op: OpId, c: ValueId, fastmath: Option<arith::FastMathFlags>, is_cos: bool) -> bool {
     let ctx = rw.ctx();
     let ty = rw.ty_of(c);
     let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -448,7 +448,7 @@ struct Div(ComplexRange);
 impl<'a> Rule<'a> for Div {
     type Root = complex::DivOp;
 
-    fn rewrite(&self, r: &complex::DivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::DivOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.lhs);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -590,7 +590,7 @@ struct Exp;
 impl<'a> Rule<'a> for Exp {
     type Root = complex::ExpOp;
 
-    fn rewrite(&self, r: &complex::ExpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::ExpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -627,7 +627,7 @@ struct Expm1;
 impl<'a> Rule<'a> for Expm1 {
     type Root = complex::Expm1Op;
 
-    fn rewrite(&self, r: &complex::Expm1Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::Expm1Op, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = r.result;
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -686,7 +686,7 @@ struct Log;
 impl<'a> Rule<'a> for Log {
     type Root = complex::LogOp;
 
-    fn rewrite(&self, r: &complex::LogOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::LogOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(r.fastmath);
@@ -704,7 +704,7 @@ struct Log1p;
 impl<'a> Rule<'a> for Log1p {
     type Root = complex::Log1pOp;
 
-    fn rewrite(&self, r: &complex::Log1pOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::Log1pOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -741,7 +741,7 @@ struct Mul;
 impl<'a> Rule<'a> for Mul {
     type Root = complex::MulOp;
 
-    fn rewrite(&self, r: &complex::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::MulOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.lhs);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(r.fastmath);
@@ -772,7 +772,7 @@ struct Neg;
 impl<'a> Rule<'a> for Neg {
     type Root = complex::NegOp;
 
-    fn rewrite(&self, r: &complex::NegOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::NegOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let none = Fm::default();
@@ -789,7 +789,7 @@ struct Conj;
 impl<'a> Rule<'a> for Conj {
     type Root = complex::ConjOp;
 
-    fn rewrite(&self, r: &complex::ConjOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::ConjOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let real = e.re(r.complex);
@@ -805,7 +805,7 @@ struct Sqrt;
 impl<'a> Rule<'a> for Sqrt {
     type Root = complex::SqrtOp;
 
-    fn rewrite(&self, r: &complex::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::SqrtOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = r.result;
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -856,7 +856,7 @@ struct Sign;
 impl<'a> Rule<'a> for Sign {
     type Root = complex::SignOp;
 
-    fn rewrite(&self, r: &complex::SignOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::SignOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -878,7 +878,7 @@ impl<'a> Rule<'a> for Sign {
 }
 
 /// `tanh`；`tan(x + yi) = -i·tanh(-y + xi)`
-fn tan_tanh(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: Option<arith::FastMathFlags>, is_tan: bool) -> bool {
+fn tan_tanh(rw: &mut RuleRewriter<'_, '_>, op: OpId, c: ValueId, fastmath: Option<arith::FastMathFlags>, is_tan: bool) -> bool {
     let ctx = rw.ctx();
     let ty = rw.ty_of(c);
     let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -995,7 +995,7 @@ struct Pow;
 impl<'a> Rule<'a> for Pow {
     type Root = complex::PowOp;
 
-    fn rewrite(&self, r: &complex::PowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::PowOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.lhs);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -1013,7 +1013,7 @@ struct Powi;
 impl<'a> Rule<'a> for Powi {
     type Root = complex::PowiOp;
 
-    fn rewrite(&self, r: &complex::PowiOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::PowiOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = r.result;
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -1032,7 +1032,7 @@ struct Rsqrt;
 impl<'a> Rule<'a> for Rsqrt {
     type Root = complex::RsqrtOp;
 
-    fn rewrite(&self, r: &complex::RsqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::RsqrtOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
@@ -1080,7 +1080,7 @@ struct Angle;
 impl<'a> Rule<'a> for Angle {
     type Root = complex::AngleOp;
 
-    fn rewrite(&self, r: &complex::AngleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::AngleOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.complex);
         let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(r.fastmath);

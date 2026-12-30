@@ -9,7 +9,6 @@
 //!   克隆函数体，`linalg.yield` 的值写回各输出；`linalg.index` 换成对应的归纳变量；
 //! - 最后同上游跑一遍贪心驱动（这里只折叠：常量合并上提、死 op 删掉、纯维度的 `affine.apply` 折掉）。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -20,7 +19,7 @@ use mlirformat::dialects::{affine, linalg, memref, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
-use crate::{Generalizes, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Generalizes, Pass, PassCx, PassError, RuleRewriter, RuleTable};
 
 /// 下降成哪种循环
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,7 +53,7 @@ impl<E: Executor + Sync> Pass<E> for LinalgToLoops {
 
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in ops {
             if !rw.ssa().op(o).exists() {
                 continue;
@@ -109,7 +108,7 @@ impl Structured {
 
 /// 一个 op 的下降
 struct Lower<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     kind: LoopKind,
     op: OpId,
     s: Structured,

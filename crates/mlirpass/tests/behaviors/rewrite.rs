@@ -3,7 +3,7 @@
 
 use mlircontext::OpId;
 use mlircontext::StaticSingleAssignment;
-use mlirpass::{Canonicalize, Rewriter, Rule, RuleTable};
+use mlirpass::{Canonicalize, RuleRewriter, Rule, RuleTable};
 
 use crate::run;
 use crate::test_dialect::{Clamp, Copy};
@@ -15,7 +15,7 @@ impl<'a> Rule<'a> for Forward {
     type Root = Copy;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &Copy, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &Copy, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.replace(op, &[r.input]);
         true
     }
@@ -27,7 +27,7 @@ struct ToClamp;
 impl<'a> Rule<'a> for ToClamp {
     type Root = Copy;
 
-    fn rewrite(&self, r: &Copy, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &Copy, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.replace_with(op, &Clamp { input: r.input, result: r.result, ..Default::default() })
     }
 }
@@ -38,7 +38,7 @@ struct Decline;
 impl<'a> Rule<'a> for Decline {
     type Root = Copy;
 
-    fn rewrite(&self, _: &Copy, _: OpId, _: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &Copy, _: OpId, _: &mut RuleRewriter<'_, 'a>) -> bool {
         false
     }
 }
@@ -49,7 +49,7 @@ struct Filtered;
 impl<'a> Rule<'a> for Filtered {
     type Root = Copy;
 
-    fn rewrite(&self, r: &Copy, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &Copy, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.replace(op, &[r.input]);
         true
     }

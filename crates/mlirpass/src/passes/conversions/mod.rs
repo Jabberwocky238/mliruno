@@ -48,7 +48,7 @@ use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::arith;
-use crate::consts::{CtxBuild, IrBuild, Signature};
+use crate::consts::{CtxBuild, Signature};
 pub use instruction_select::SelectAs;
 #[cfg(feature = "dialect-aarch64")]
 mod llvm_to_aarch64;
@@ -100,7 +100,7 @@ use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlircontext::{At, Def, StaticSingleAssignment};
 use mlirformat::Dialects;
 
-use crate::{PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, RuleRewriter, RuleTable};
 
 pub use apfloat::{ArithToApFloat, MathToApFloat};
 pub use bufferization_to_memref::BufferizationToMemRef;
@@ -469,7 +469,7 @@ impl LlvmTypes {
 
     /// 浮点语义的 op 有操作数 / 结果是 LLVM 不支持的浮点（转成整数的 f4/f6/f8 或转不了的 tf32）：不转
     /// （同 MLIR `opHasUnsupportedFloatingPointTypes`）
-    pub(super) fn unsupported_fp(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    pub(super) fn unsupported_fp(rw: &RuleRewriter<'_, '_>, op: OpId) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let bad = |v: &ValueId| match ctx.ty_data(ssa.value(*v).ty()) {
@@ -544,7 +544,7 @@ fn nd_row(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Ty {
 /// n 维向量上的逐元素 op 按行展开（同 MLIR `handleMultidimensionalVectors`）：操作数转成嵌套数组，结果从
 /// `llvm.mlir.poison` 起，对前几维的每个位置取出各操作数的一行、建一份一维的同名 op（随后由本转换再转）、
 /// 插回结果。不是 n 维向量、或操作数前几维对不上时不做
-pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool {
+pub(super) fn unroll(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool {
     let ctx = rw.ctx();
     let [res] = rw.ssa().op(op).results()[..] else { return false };
     let res_ty = rw.ty_of(res);
@@ -635,7 +635,7 @@ pub(super) struct Cast;
 impl Cast {
     /// `v` 当作 `to` 类型用：类型相同原样返回；`v` 本身是从 `to` 类型转来的，取转换前的值；`v` 已有转成 `to` 的
     /// 转换就复用；否则紧跟 `v` 的定义插转换（块参数插在块首），同 MLIR 转换驱动物化的位置与缓存
-    pub(super) fn to(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
+    pub(super) fn to(rw: &mut RuleRewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
         if rw.ssa().value(v).ty() == to {
             return v;
         }
@@ -661,7 +661,7 @@ impl Cast {
 
     /// `v` 拆成 `to` 这几个类型的值（一转多，如 RV32 的 `i64` 拆成一对寄存器）：`v` 本身是从这几个类型合来的，
     /// 取合之前的值；已有同样的拆分就复用；否则紧跟 `v` 的定义插转换
-    pub(super) fn to_many(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &[Ty], before: OpId) -> Vec<ValueId> {
+    pub(super) fn to_many(rw: &mut RuleRewriter<'_, '_>, v: ValueId, to: &[Ty], before: OpId) -> Vec<ValueId> {
         if let Some(c) = rw.ssa().value(v).defining::<UnrealizedConversionCast>()
             && c.inputs.len() == to.len()
             && c.inputs.iter().zip(to).all(|(&i, t)| rw.ssa().value(i).ty() == *t)
@@ -685,7 +685,7 @@ impl Cast {
     }
 
     /// 用几个转换后的值 `parts`（合起来是一个值，如 RV32 的 `i64` 的低半、高半）替换单结果 op `root` 并删掉它
-    pub(super) fn replace_many(rw: &mut Rewriter<'_, '_>, root: OpId, parts: &[ValueId]) {
+    pub(super) fn replace_many(rw: &mut RuleRewriter<'_, '_>, root: OpId, parts: &[ValueId]) {
         let old = rw.ssa().op(root).results()[0];
         if !rw.ssa().value(old).has_uses() {
             rw.erase(root);
@@ -696,14 +696,14 @@ impl Cast {
     }
 
     /// 源 op 的操作数 `v` 换成转换后的类型
-    pub(super) fn operand(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, v: ValueId, before: OpId) -> ValueId {
+    pub(super) fn operand(rw: &mut RuleRewriter<'_, '_>, types: &LlvmTypes, v: ValueId, before: OpId) -> ValueId {
         let ctx = rw.ctx();
         let to = types.convert(ctx, rw.ssa().value(v).ty());
         Self::to(rw, v, to, before)
     }
 
     /// 用 `with`（转换后的值）替换 `root` 的各结果并删掉 `root`：类型不同的转回原类型再给还没转换的使用者（没有使用者的不转）
-    pub(super) fn replace(rw: &mut Rewriter<'_, '_>, root: OpId, with: &[ValueId]) {
+    pub(super) fn replace(rw: &mut RuleRewriter<'_, '_>, root: OpId, with: &[ValueId]) {
         let olds = rw.ssa().op(root).results().to_vec();
         let mut vs = Vec::with_capacity(with.len());
         for (&old, &new) in olds.iter().zip(with) {
@@ -719,7 +719,7 @@ impl Cast {
     }
 
     /// 新建单结果 op `t`（插在 `root` 之前）并用它替换 `root`
-    pub(super) fn replace_with<T>(rw: &mut Rewriter<'_, '_>, root: OpId, t: &T) -> bool
+    pub(super) fn replace_with<T>(rw: &mut RuleRewriter<'_, '_>, root: OpId, t: &T) -> bool
     where
         for<'b> T: mlircontext::Op,
     {
@@ -729,7 +729,7 @@ impl Cast {
     }
 
     /// 新建单结果 op `t`（插在 `before` 之前），返回它的结果
-    pub(super) fn make<T>(rw: &mut Rewriter<'_, '_>, before: OpId, t: &T) -> ValueId
+    pub(super) fn make<T>(rw: &mut RuleRewriter<'_, '_>, before: OpId, t: &T) -> ValueId
     where
         for<'b> T: mlircontext::Op,
     {
@@ -883,7 +883,7 @@ impl Lowering {
                 if !ssa.op(o).exists() {
                     continue;
                 }
-                let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors()).keep_old_casts(&before);
+                let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors()).keep_old_casts(&before);
                 self.rules.apply(o, &mut rw);
                 let made: Vec<OpId> = rw.into_log().into_iter().filter_map(|c| if let crate::Change::Inserted(n) = c { Some(n) } else { None }).collect();
                 work.extend(made.into_iter().rev().filter(|&n| n != o && ssa.op(n).exists() && self.rules.covers(ssa.op(n).name())));
@@ -1053,7 +1053,7 @@ impl<'a> crate::consts::IrBuild<'a> for Build<'_, 'a> {
 pub(in crate::passes) struct Build<'s, 'a> {
     pub(in crate::passes) ssa: &'s mut StaticSingleAssignment<'a>,
     dialects: &'s Dialects,
-    /// 同 [`Rewriter::keep_old_casts`]
+    /// 同 [`RuleRewriter::keep_old_casts`]
     old_casts: &'s [OpId],
 }
 

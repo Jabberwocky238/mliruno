@@ -10,7 +10,7 @@ use mlircontext::Mapping;
 use mlirformat::dialects::tensor;
 
 use super::bounds::{DYNAMIC, bound_int, preserves_static_information, tensor_shape};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 use crate::passes::{ComposedApply, Ofr};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -23,12 +23,12 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// 一列填充量都确定是 0
-fn all_zero(rw: &Rewriter<'_, '_>, bs: &[Ofr]) -> bool {
+fn all_zero(rw: &RuleRewriter<'_, '_>, bs: &[Ofr]) -> bool {
     bs.iter().all(|&b| bound_int(rw, b) == Some(0))
 }
 
 /// 常量填充值（MLIR 的 `getConstantPaddingValue`）：`tensor.yield` 的值是常量，或定义在填充块外
-pub(super) fn constant_padding_value(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -> Option<ValueId> {
+pub(super) fn constant_padding_value(rw: &RuleRewriter<'_, '_>, p: &tensor::PadOp) -> Option<ValueId> {
     let &b = rw.ssa().region(p.region).blocks().first()?;
     let term = rw.ssa().block(b).ops().last()?;
     let v = rw.ssa().op(term).get::<tensor::YieldOp>()?.value;
@@ -43,7 +43,7 @@ pub(super) fn constant_padding_value(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -
 }
 
 /// 新建 `tensor.pad`（region 由调用方填）
-fn create_pad(rw: &mut Rewriter<'_, '_>, source: ValueId, low: &[Ofr], high: &[Ofr], nofold: bool, result: Ty, before: OpId) -> OpId {
+fn create_pad(rw: &mut RuleRewriter<'_, '_>, source: ValueId, low: &[Ofr], high: &[Ofr], nofold: bool, result: Ty, before: OpId) -> OpId {
     let ctx = rw.ctx();
     let (low, static_low) = Ofr::split(ctx, low);
     let (high, static_high) = Ofr::split(ctx, high);
@@ -68,7 +68,7 @@ struct FoldStaticZeroPadding;
 impl<'a> Rule<'a> for FoldStaticZeroPadding {
     type Root = tensor::PadOp;
 
-    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !all_zero(rw, &Ofr::mixed_attr(ctx, r.static_low, &r.low)) || !all_zero(rw, &Ofr::mixed_attr(ctx, r.static_high, &r.high)) || r.nofold {
             return false;
@@ -102,7 +102,7 @@ struct FoldSourceTensorCast;
 impl<'a> Rule<'a> for FoldSourceTensorCast {
     type Root = tensor::PadOp;
 
-    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(c) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else { return false };
         let src_ty = rw.ty_of(c.source);
@@ -132,7 +132,7 @@ struct FoldTargetTensorCast;
 impl<'a> Rule<'a> for FoldTargetTensorCast {
     type Root = tensor::PadOp;
 
-    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let result = rw.ssa().op(op).results()[0];
         let &[u] = rw.ssa().value(result).uses() else { return false };
@@ -152,13 +152,13 @@ impl<'a> Rule<'a> for FoldTargetTensorCast {
 }
 
 /// 切片的步长都是 1
-fn unit_strides(rw: &Rewriter<'_, '_>, s: &tensor::ExtractSliceOp) -> bool {
+fn unit_strides(rw: &RuleRewriter<'_, '_>, s: &tensor::ExtractSliceOp) -> bool {
     let ctx = rw.ctx();
     Ofr::mixed_attr(ctx, s.static_strides, &s.strides).iter().all(|&b| bound_int(rw, b) == Some(1))
 }
 
 /// 有填充的维：高或低填充量不确定为 0（MLIR 的 `getPaddedDims`）
-fn padded_dims(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -> Vec<bool> {
+fn padded_dims(rw: &RuleRewriter<'_, '_>, p: &tensor::PadOp) -> Vec<bool> {
     let ctx = rw.ctx();
     let (low, high) = (Ofr::mixed_attr(ctx, p.static_low, &p.low), Ofr::mixed_attr(ctx, p.static_high, &p.high));
     low.iter().zip(&high).map(|(&l, &h)| bound_int(rw, l) != Some(0) || bound_int(rw, h) != Some(0)).collect()
@@ -171,7 +171,7 @@ struct FoldOrthogonalPaddings;
 impl<'a> Rule<'a> for FoldOrthogonalPaddings {
     type Root = tensor::PadOp;
 
-    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(inner_slice) = rw.ssa().value(r.source).defining::<tensor::ExtractSliceOp>() else { return false };
         let Some(outer_pad) = rw.ssa().value(inner_slice.source).defining::<tensor::PadOp>().filter(|p| !p.nofold) else {
@@ -268,7 +268,7 @@ struct FoldStaticPadding;
 impl<'a> Rule<'a> for FoldStaticPadding {
     type Root = tensor::PadOp;
 
-    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(input), Some(output)) = (tensor_shape(ctx, rw.ssa().value(r.source).ty()), tensor_shape(ctx, r.result)) else {
             return false;
@@ -280,7 +280,7 @@ impl<'a> Rule<'a> for FoldStaticPadding {
             return false;
         }
         // 常量操作数并进静态数组；不是常量的留下
-        let fill = |stat: &mut [i64], dynamic: &[ValueId], rw: &Rewriter<'_, '_>| -> Vec<ValueId> {
+        let fill = |stat: &mut [i64], dynamic: &[ValueId], rw: &RuleRewriter<'_, '_>| -> Vec<ValueId> {
             let mut rest = Vec::new();
             let mut it = dynamic.iter();
             for s in stat.iter_mut().filter(|s| **s == DYNAMIC) {
@@ -323,9 +323,9 @@ impl<'a> Rule<'a> for FoldStaticPadding {
 }
 
 /// 两个填充量相加：组合后折叠的 `d0 + d1`（MLIR 的 `makeComposedFoldedAffineApply`），在 `before` 前建
-fn add_padding(rw: &mut Rewriter<'_, '_>, a: Ofr, b: Ofr, before: OpId) -> Ofr {
+fn add_padding(rw: &mut RuleRewriter<'_, '_>, a: Ofr, b: Ofr, before: OpId) -> Ofr {
     let ctx = rw.ctx();
-    let ofr = |rw: &Rewriter<'_, '_>, x: Ofr| match bound_int(rw, x) {
+    let ofr = |rw: &RuleRewriter<'_, '_>, x: Ofr| match bound_int(rw, x) {
         Some(k) => Ofr::C(k),
         None => match x {
             Ofr::V(v) => Ofr::V(v),
@@ -346,7 +346,7 @@ struct FoldConsecutiveConstantPadding;
 impl<'a> Rule<'a> for FoldConsecutiveConstantPadding {
     type Root = tensor::PadOp;
 
-    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if r.nofold {
             return false;

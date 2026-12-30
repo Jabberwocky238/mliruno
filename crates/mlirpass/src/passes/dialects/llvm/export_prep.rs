@@ -13,7 +13,7 @@ use mlircontext::{BlockId, OpId, Traits};
 use mlirformat::dialects::llvm::{self, Visibility};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 默认可见性改成给定的
 pub struct UseDefaultVisibility {
@@ -36,7 +36,7 @@ impl<E: Executor + Sync> Pass<E> for UseDefaultVisibility {
             return Ok(());
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         let v = Some(self.visibility);
         let default = |x: Option<Visibility>| x.unwrap_or(Visibility::Default) == Visibility::Default;
         for o in ops {
@@ -86,7 +86,7 @@ impl<E: Executor + Sync> Pass<E> for LegalizeForExport {
         // 终结符、要改的后继位置、新的中转块
         let mut plan: Vec<(OpId, usize, BlockId)> = Vec::new();
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in ops {
             for r in rw.ssa().op(o).regions().to_vec() {
                 for b in rw.ssa().region(r).blocks().to_vec() {

@@ -3,7 +3,7 @@
 //! 算完再 expand 回原形状。只管张量语义。
 
 use mlirformat::Shaped;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -14,7 +14,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::behaviors::groups_attr;
-use crate::{BufferAnalysis, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{BufferAnalysis, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 简化乘数为 1 的逐通道卷积
 pub struct SimplifyDepthwiseConv {
@@ -41,7 +41,7 @@ impl<E: Executor + Sync> Pass<E> for SimplifyDepthwiseConv {
 }
 
 /// 核 `[h, w, c, 1]` → `[h, w, c]`、init `[n, h, w, c, 1]` → `[n, h, w, c]`；不合要求为 `None`
-fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId, result: &[Ty]) -> Option<(ValueId, ValueId, Ty)> {
+fn collapse(rw: &mut RuleRewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId, result: &[Ty]) -> Option<(ValueId, ValueId, Ty)> {
     let ctx = rw.ctx();
     let &[rt] = result else { return None };
     let kt = rw.ty_of(kernel);
@@ -67,7 +67,7 @@ fn init_groups() -> Vec<Vec<usize>> {
 }
 
 /// 新卷积的结果 `v` expand 回原形状，替换 `op`
-fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, result: Ty) -> bool {
+fn expand_back(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, result: Ty) -> bool {
     let ctx = rw.ctx();
     let dims = Shaped::dims_of(result, ctx).unwrap_or_default();
     // 动态维：前四维与卷积结果一一对应（最后一维是静态的 1），取 `tensor.dim`
@@ -89,7 +89,7 @@ struct SimplifyHwcm;
 impl<'a> Rule<'a> for SimplifyHwcm {
     type Root = linalg::DepthwiseConv2dNhwcHwcm;
 
-    fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcm, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcm, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ([input, kernel], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
         let conv = rw.create_value(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides, dilations: r.dilations, result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
@@ -102,7 +102,7 @@ struct SimplifyHwcmQ;
 impl<'a> Rule<'a> for SimplifyHwcmQ {
     type Root = linalg::DepthwiseConv2dNhwcHwcmQ;
 
-    fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcmQ, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcmQ, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ([input, kernel, izp, kzp], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
         let conv = rw.create_value(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides, dilations: r.dilations, result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);

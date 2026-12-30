@@ -8,14 +8,14 @@ use mlirformat::dialects::memref;
 
 use crate::passes::affine_apply::{ComposedApply, Ofr};
 use crate::passes::memref_view::SubViewParts;
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 pub(super) struct SubViewOfSubView;
 
 impl<'a> Rule<'a> for SubViewOfSubView {
     type Root = memref::SubViewOp;
 
-    fn rewrite(&self, x: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, x: &memref::SubViewOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(d) = rw.ssa().value(x.source).defining_op() else { return false };
         let Some(src) = rw.ssa().op(d).get::<memref::SubViewOp>() else { return false };

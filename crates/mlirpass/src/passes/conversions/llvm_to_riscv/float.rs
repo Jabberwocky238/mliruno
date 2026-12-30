@@ -20,7 +20,7 @@ use super::abi::{f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, wide};
 use super::int::select_value;
 use crate::behaviors::FpWidth;
-use crate::{Rewriter, RuleTable};
+use crate::{RuleRewriter, RuleTable};
 
 /// 舍入模式：向零
 const RTZ: u8 = 1;
@@ -66,7 +66,7 @@ fn ordered<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, p: FCmpPredicate
 }
 
 /// 浮点比较（结果 0 / 1）：转换并替换 `op`
-pub(in crate::passes::conversions) fn fcmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+pub(in crate::passes::conversions) fn fcmp<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
     let ctx = rw.ctx();
     let fw = match Class::of(ctx, rw.ssa().value(lhs).ty()) {
         Some(Class::F32) => FpWidth::F32,
@@ -133,7 +133,7 @@ pub(super) fn cvt_to_int<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wi
 }
 
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
-pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: Ty) -> bool {
+pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     // `f64` 不能直接 fmv（RV32）：`i64` ↔ `f64` 经栈上的临时槽
     if !X::FMV_D {
@@ -190,7 +190,7 @@ pub(in crate::passes::conversions) enum MinMax {
 }
 
 /// 浮点最小 / 最大（`max` 为最大，`fmin` / `fmax`；`k` 为 [`MinMax::Imum`] 时有 NaN 就得 NaN）：转换并替换 `op`
-pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
+pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen::<X>(ctx, res) else { return false };
     let fw = if c == Class::F64 { FpWidth::F64 } else { FpWidth::F32 };

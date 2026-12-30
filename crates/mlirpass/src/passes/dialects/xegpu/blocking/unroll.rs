@@ -16,7 +16,7 @@ use mlirformat::dialects::{arith, memref, vector, xegpu};
 use crate::passes::dialects::xegpu::common::{addi, index, mixed};
 use crate::passes::affine_apply::Ofr;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use crate::Rewriter;
+use crate::RuleRewriter;
 use crate::behaviors::{vector_combine, ViewTypes};
 
 /// 展开过程中记下的分块
@@ -60,7 +60,7 @@ fn unrolled_desc(ctx: &Context, ty: Ty, tile: &[i64]) -> Option<Ty> {
 
 /// 值按 `tile` 切块后起点为 `off` 的那一块：已有这种分块直接取；形状正好就是自己；已按更大的块分过就从所在的块里切；
 /// 否则从整个值切（MLIR `extractVectorsWithShapeFromValue` 的一块；上游先拼回再切，折叠后相同）
-pub(super) fn piece(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i64], off: &[i64], before: OpId) -> Option<ValueId> {
+pub(super) fn piece(rw: &mut RuleRewriter<'_, '_>, st: &State, v: ValueId, tile: &[i64], off: &[i64], before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let dims = fixed_vector_dims(ctx, ty)?;
@@ -94,7 +94,7 @@ pub(super) fn piece(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i
 }
 
 /// 值按 `tile` 切成的各块（行主序）
-pub(super) fn tiles(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i64], before: OpId) -> Option<Vec<ValueId>> {
+pub(super) fn tiles(rw: &mut RuleRewriter<'_, '_>, st: &State, v: ValueId, tile: &[i64], before: OpId) -> Option<Vec<ValueId>> {
     let ctx = rw.ctx();
     if let Some(p) = st.vec(v, tile) {
         return Some(p);
@@ -116,14 +116,14 @@ pub(super) struct Chain {
 }
 
 impl Chain {
-    pub(super) fn new(rw: &mut Rewriter<'_, '_>, full: Ty, before: OpId) -> Option<Self> {
+    pub(super) fn new(rw: &mut RuleRewriter<'_, '_>, full: Ty, before: OpId) -> Option<Self> {
         let ctx = rw.ctx();
         let value = Const::splat(Scalar::zero(ctx, ctx.elem(full))?, full).into_attr(ctx);
         let acc = rw.create_value(&arith::Constant { value, result: full, ..Default::default() }, before);
         Some(Self { acc, full })
     }
 
-    pub(super) fn push(&mut self, rw: &mut Rewriter<'_, '_>, p: ValueId, off: &[i64], before: OpId) {
+    pub(super) fn push(&mut self, rw: &mut RuleRewriter<'_, '_>, p: ValueId, off: &[i64], before: OpId) {
         let ctx = rw.ctx();
         let i = vector::InsertStridedSliceOp {
             value_to_store: p,
@@ -145,7 +145,7 @@ impl Chain {
 }
 
 /// 各块拼回整个向量（MLIR `createVectorWithShapeFromValues`）：0 常量上逐块 `insert_strided_slice`
-pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, pieces: &[ValueId], full: Ty, tile: &[i64], at: At) -> Option<(ValueId, OpId)> {
+pub(super) fn assemble(rw: &mut RuleRewriter<'_, '_>, pieces: &[ValueId], full: Ty, tile: &[i64], at: At) -> Option<(ValueId, OpId)> {
     let ctx = rw.ctx();
     let dims = fixed_vector_dims(ctx, full)?;
     let value = Const::splat(Scalar::zero(ctx, ctx.elem(full))?, full).into_attr(ctx);
@@ -169,7 +169,7 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, pieces: &[ValueId], full: Ty, 
 }
 
 /// 偏移加常数：静态的直接算出常量，动态的加一个常量（加 0 就是自己）
-fn add(rw: &mut Rewriter<'_, '_>, a: Ofr, off: i64, before: OpId) -> Ofr {
+fn add(rw: &mut RuleRewriter<'_, '_>, a: Ofr, off: i64, before: OpId) -> Ofr {
     match a {
         Ofr::C(k) => Ofr::V(index(rw, k + off, before)),
         Ofr::V(v) if off == 0 => Ofr::V(v),
@@ -181,7 +181,7 @@ fn add(rw: &mut Rewriter<'_, '_>, a: Ofr, off: i64, before: OpId) -> Ofr {
 }
 
 /// nd 访问（`load_nd` / `store_nd` / `prefetch_nd`）逐块的（描述符, 偏移）（MLIR `unrollByTile` / `unrollNdBatch`）
-fn nd_tiles(rw: &mut Rewriter<'_, '_>, shape: &[i64], tile: &[i64], offsets: &[Ofr], descs: &[ValueId], before: OpId) -> Option<Vec<(ValueId, Vec<Ofr>)>> {
+fn nd_tiles(rw: &mut RuleRewriter<'_, '_>, shape: &[i64], tile: &[i64], offsets: &[Ofr], descs: &[ValueId], before: OpId) -> Option<Vec<(ValueId, Vec<Ofr>)>> {
     let rank = shape.len();
     if offsets.len() < rank || tile.len() != rank {
         return None;
@@ -215,7 +215,7 @@ fn nd_tiles(rw: &mut Rewriter<'_, '_>, shape: &[i64], tile: &[i64], offsets: &[O
 
 /// `create_nd_tdesc`：两维的换成块形状的描述符；有批维（源是 memref）时每批先 `memref.subview` 再建
 #[inline(never)]
-pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn create_nd(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(c) = rw.ssa().op(op).get::<xegpu::CreateNdDescOp>() else { return false };
     let Some(shape) = TensorDesc::of(c.tensor_desc, ctx).map(|d| d.shape) else { return false };
@@ -251,14 +251,14 @@ pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     true
 }
 
-fn desc_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
+fn desc_shape(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
     let ctx = rw.ctx();
     Some(TensorDesc::of(rw.ssa().value(v).ty(), ctx)?.shape)
 }
 
 /// `load_nd` 逐块读
 #[inline(never)]
-pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn load_nd(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, l.tensor_desc), st.desc(l.tensor_desc)) else { return false };
@@ -279,7 +279,7 @@ pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
 
 /// `store_nd` 逐块写
 #[inline(never)]
-pub(super) fn store_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn store_nd(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, s.tensor_desc), st.desc(s.tensor_desc)) else { return false };
@@ -301,7 +301,7 @@ pub(super) fn store_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile
 
 /// `prefetch_nd` 逐块预取
 #[inline(never)]
-pub(super) fn prefetch_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn prefetch_nd(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(p) = rw.ssa().op(op).get::<xegpu::PrefetchNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, p.tensor_desc), st.desc(p.tensor_desc)) else { return false };
@@ -318,7 +318,7 @@ pub(super) fn prefetch_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 
 /// `dpas` 按 `[批.., M, K, N]` 分块：每个 (批, i, j) 沿 K 累加（MLIR `UnrollDpasOp`）
 #[inline(never)]
-pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn dpas(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(d) = rw.ssa().op(op).get::<xegpu::DpasOp>() else { return false };
     if tile.len() < 3 {
@@ -375,7 +375,7 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
 
 /// 逐元素 op：每块切出各向量操作数、克隆一份、拼进整值（MLIR `UnrollElementwisePattern`）
 #[inline(never)]
-pub(super) fn elementwise(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn elementwise(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let res = rw.ssa().op(op).results()[0];
     let res_ty = rw.ty_of(res);
@@ -427,7 +427,7 @@ fn piece_at(pieces: &[ValueId], dims: &[i64], tile: &[i64], off: &[i64]) -> Opti
 
 /// `multi_reduction`：保留维逐块；每块先把归约维上的各块按 `kind` 合并，再对一块做归约（MLIR `UnrollMultiReductionOp`）
 #[inline(never)]
-pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn multi_reduction(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(m) = rw.ssa().op(op).get::<vector::MultiDimReductionOp>() else { return false };
     let Some(src) = fixed_vector_dims(ctx, rw.ty_of(m.source)) else { return false };
@@ -486,7 +486,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
 
 /// `transpose`：结果逐块，取源里对应的（按排列换位的）一块转置（MLIR `UnrollTransposePattern`）
 #[inline(never)]
-pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn transpose(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(t) = rw.ssa().op(op).get::<vector::TransposeOp>() else { return false };
     let Some(res) = fixed_vector_dims(ctx, t.result) else { return false };
@@ -518,7 +518,7 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
 
 /// `broadcast`：结果逐块，标量直接广播；向量源取对应块（源里大小 1 的维取整维）再广播（MLIR `UnrollBroadcastPattern`）
 #[inline(never)]
-pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn broadcast(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(b) = rw.ssa().op(op).get::<vector::BroadcastOp>() else { return false };
     let Some(res) = fixed_vector_dims(ctx, b.vector) else { return false };
@@ -550,7 +550,7 @@ pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
 }
 
 /// gather / scatter 的偏移与掩码逐块：`chunk_size` > 1 时按去掉最后一维的块切，每块再按块内 chunk 加偏移
-fn gather_parts(rw: &mut Rewriter<'_, '_>, st: &State, offsets: ValueId, mask: ValueId, tile: &[i64], chunk: i64, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, i64)> {
+fn gather_parts(rw: &mut RuleRewriter<'_, '_>, st: &State, offsets: ValueId, mask: ValueId, tile: &[i64], chunk: i64, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, i64)> {
     if chunk <= 1 {
         // 同上游：先切遮罩再切偏移
         let m = tiles(rw, st, mask, tile, op)?;
@@ -582,7 +582,7 @@ fn chunk_attr(ctx: &Context, c: i64) -> Attr {
 
 /// `xegpu.load`（gather）逐块（MLIR `UnrollLoadGatherOp`）
 #[inline(never)]
-pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn load_gather(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadGatherOp>() else { return false };
     let chunk = crate::analysis::chunk_size(ctx, l.chunk_size);
@@ -601,7 +601,7 @@ pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 
 /// `xegpu.store`（scatter）逐块（MLIR `UnrollStoreScatterOp`）
 #[inline(never)]
-pub(super) fn store_scatter(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn store_scatter(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreScatterOp>() else { return false };
     let chunk = crate::analysis::chunk_size(ctx, s.chunk_size);
@@ -617,7 +617,7 @@ pub(super) fn store_scatter(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
 }
 
 /// 矩阵访问的偏移逐块加上块起点（MLIR `addElementwise`）
-fn matrix_offsets(rw: &mut Rewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId) -> (Vec<ValueId>, Attr) {
+fn matrix_offsets(rw: &mut RuleRewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId) -> (Vec<ValueId>, Attr) {
     let ctx = rw.ctx();
     let skip = base.len().saturating_sub(off.len());
     let mut full = base.to_vec();
@@ -631,7 +631,7 @@ fn matrix_offsets(rw: &mut Rewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId
 
 /// `load_matrix` 逐块
 #[inline(never)]
-pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn load_matrix(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadMatrixOp>() else { return false };
     let Some(shape) = fixed_vector_dims(ctx, l.res) else { return false };
@@ -653,7 +653,7 @@ pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 
 /// `store_matrix` 逐块
 #[inline(never)]
-pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn store_matrix(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreMatrixOp>() else { return false };
     let Some(shape) = fixed_vector_dims(ctx, rw.ty_of(s.data)) else { return false };
@@ -670,7 +670,7 @@ pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, 
 
 /// `create_mask`：每块的各维大小为 `min(max(原大小 - 起点, 0), 块大小)`（MLIR `UnrollCreateMaskPattern`）
 #[inline(never)]
-pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn create_mask(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(c) = rw.ssa().op(op).get::<vector::CreateMaskOp>() else { return false };
     let Some(shape) = fixed_vector_dims(ctx, c.result) else { return false };
@@ -700,7 +700,7 @@ pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 
 /// `constant_mask`：每块的各维大小静态算出（MLIR `UnrollConstantMaskPattern`）
 #[inline(never)]
-pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn constant_mask(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(c) = rw.ssa().op(op).get::<vector::ConstantMaskOp>() else { return false };
     let Some(shape) = fixed_vector_dims(ctx, c.result) else { return false };
@@ -723,7 +723,7 @@ pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
 
 /// `step`：一个块大小的 `step`，各块加上起点（MLIR `UnrollStepPattern`）
 #[inline(never)]
-pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn step(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(s) = rw.ssa().op(op).get::<vector::StepOp>() else { return false };
     let Some(shape) = fixed_vector_dims(ctx, s.result) else { return false };
@@ -749,7 +749,7 @@ pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
 
 /// `convert_layout`：标量直接用源；两边去掉 `inst_data` 后布局不同才逐块转换，否则就是源（MLIR `UnrollConvertLayoutOp`）
 #[inline(never)]
-pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn convert_layout(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(c) = rw.ssa().op(op).get::<xegpu::ConvertLayoutOp>() else { return false };
     let res = rw.ssa().op(op).results()[0];
@@ -780,7 +780,7 @@ pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId
 
 /// `dpas_mx` 按 `[批.., M, K, N, S]` 分块，同 `dpas`，另带两个缩放（MLIR `UnrollDpasMxOp`）
 #[inline(never)]
-pub(super) fn dpas_mx(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
+pub(super) fn dpas_mx(rw: &mut RuleRewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let ctx = rw.ctx();
     let Some(d) = rw.ssa().op(op).get::<xegpu::DpasMxOp>() else { return false };
     if tile.len() < 4 {
@@ -795,7 +795,7 @@ pub(super) fn dpas_mx(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
         b
     };
     let (Some(a_shape), Some(b_shape)) = (fixed_vector_dims(ctx, rw.ty_of(d.a)), fixed_vector_dims(ctx, rw.ty_of(d.b))) else { return false };
-    let get = |rw: &mut Rewriter<'_, '_>, v: Option<ValueId>, t: Vec<i64>| -> Option<Option<Vec<ValueId>>> {
+    let get = |rw: &mut RuleRewriter<'_, '_>, v: Option<ValueId>, t: Vec<i64>| -> Option<Option<Vec<ValueId>>> {
         match v {
             None => Some(None),
             Some(v) => tiles(rw, st, v, &t, op).map(Some),

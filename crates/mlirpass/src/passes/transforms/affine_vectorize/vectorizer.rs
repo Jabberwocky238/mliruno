@@ -11,10 +11,10 @@ use mlirformat::dialects::{affine, arith, ub, vector};
 use mlircontext::{Def, Mapping, StaticSingleAssignment};
 
 use super::{AffineLoops, Cursor, Kind, Reduction};
-use crate::{PassCx, Rewriter};
+use crate::{PassCx, RuleRewriter};
 
 pub(super) struct Vectorizer<'v, 's, 'a> {
-    rw: Rewriter<'s, 'a>,
+    rw: RuleRewriter<'s, 'a>,
     pub(super) cx: PassCx<'v>,
     pub(super) sizes: &'v [i64],
     loop_dim: &'v BTreeMap<OpId, usize>,
@@ -38,7 +38,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     {
         let top = ssa.cfg().top();
         Self {
-            rw: Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors()),
+            rw: RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors()),
             cx,
             sizes,
             loop_dim,

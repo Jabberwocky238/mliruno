@@ -14,7 +14,7 @@ use mlircontext::StaticSingleAssignment;
 
 use super::positions;
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 复数除法的算法（MLIR 选项 `complex-range`）
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -66,14 +66,14 @@ impl<E: Executor + Sync> Pass<E> for ComplexToLlvm {
 
 /// 在 `op` 之前建 llvm 浮点运算（元素类型 `ty`，快速数学标志 `fm`）
 struct Emit<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     op: OpId,
     ty: Ty,
     fm: Option<llvm::FastmathFlags>,
 }
 
 impl Emit<'_, '_, '_> {
-    fn new<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, op: OpId, ty: Ty, fm: Option<mlirformat::dialects::arith::FastMathFlags>) -> Emit<'r, 's, 'a> {
+    fn new<'r, 's, 'a>(rw: &'r mut RuleRewriter<'s, 'a>, op: OpId, ty: Ty, fm: Option<mlirformat::dialects::arith::FastMathFlags>) -> Emit<'r, 's, 'a> {
         Emit { rw, op, ty, fm: llvm_fastmath(fm) }
     }
 
@@ -135,13 +135,13 @@ impl Emit<'_, '_, '_> {
 }
 
 /// 复数结构体的实部 / 虚部
-fn part(rw: &mut Rewriter<'_, '_>, s: ValueId, i: i64, elem: Ty, op: OpId) -> ValueId {
+fn part(rw: &mut RuleRewriter<'_, '_>, s: ValueId, i: i64, elem: Ty, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[i]), res: elem, ..Default::default() })
 }
 
 /// 复数操作数转成结构体，取出（实部, 虚部）
-fn unpack(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, op: OpId) -> (ValueId, ValueId) {
+fn unpack(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, op: OpId) -> (ValueId, ValueId) {
     let s = Cast::operand(rw, t, v, op);
     let re = part(rw, s, 0, elem, op);
     let im = part(rw, s, 1, elem, op);
@@ -155,7 +155,7 @@ fn types_of(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<(Ty, Ty)> {
 }
 
 /// 拼复数结构体并替换 `op`（同 MLIR `ComplexStructBuilder::poison` + `setReal` + `setImaginary`）
-fn pack(rw: &mut Rewriter<'_, '_>, st: Ty, re: ValueId, im: ValueId, op: OpId) -> bool {
+fn pack(rw: &mut RuleRewriter<'_, '_>, st: Ty, re: ValueId, im: ValueId, op: OpId) -> bool {
     let ctx = rw.ctx();
     let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(ctx, &[0]), res: st, ..Default::default() });
@@ -165,7 +165,7 @@ fn pack(rw: &mut Rewriter<'_, '_>, st: Ty, re: ValueId, im: ValueId, op: OpId) -
 struct Abs(LlvmTypes);
 impl<'a> Rule<'a> for Abs {
     type Root = complex::AbsOp;
-    fn rewrite(&self, r: &complex::AbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::AbsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(elem) = (match ctx.ty_data(rw.ssa().value(r.complex).ty()) {
             TypeData::Complex(e) => Some(self.0.convert(ctx, *e)),
@@ -186,7 +186,7 @@ impl<'a> Rule<'a> for Abs {
 struct Constant(LlvmTypes);
 impl<'a> Rule<'a> for Constant {
     type Root = complex::ConstantOp;
-    fn rewrite(&self, r: &complex::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::ConstantOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value, res: self.0.convert(ctx, r.complex), ..Default::default() })
     }
@@ -195,7 +195,7 @@ impl<'a> Rule<'a> for Constant {
 struct Create(LlvmTypes);
 impl<'a> Rule<'a> for Create {
     type Root = complex::CreateOp;
-    fn rewrite(&self, r: &complex::CreateOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::CreateOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let complex = r.complex;
         let Some((_, st)) = types_of(ctx, &self.0, complex) else { return false };
@@ -208,7 +208,7 @@ impl<'a> Rule<'a> for Create {
 struct Re(LlvmTypes);
 impl<'a> Rule<'a> for Re {
     type Root = complex::ReOp;
-    fn rewrite(&self, r: &complex::ReOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::ReOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let elem = self.0.convert(ctx, r.real);
         let s = Cast::operand(rw, &self.0, r.complex, op);
@@ -221,7 +221,7 @@ impl<'a> Rule<'a> for Re {
 struct Im(LlvmTypes);
 impl<'a> Rule<'a> for Im {
     type Root = complex::ImOp;
-    fn rewrite(&self, r: &complex::ImOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::ImOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let elem = self.0.convert(ctx, r.imaginary);
         let s = Cast::operand(rw, &self.0, r.complex, op);
@@ -234,7 +234,7 @@ impl<'a> Rule<'a> for Im {
 /// 二元运算的操作数：（lhs 实, lhs 虚, rhs 实, rhs 虚），连同元素类型与结构体类型
 type Binary = ((ValueId, ValueId, ValueId, ValueId), Ty, Ty);
 
-fn binary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, result: Ty, op: OpId) -> Option<Binary> {
+fn binary(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, result: Ty, op: OpId) -> Option<Binary> {
     let ctx = rw.ctx();
     let (elem, st) = types_of(ctx, t, result)?;
     let (a, b) = unpack(rw, t, lhs, elem, op);
@@ -245,7 +245,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, 
 struct Add(LlvmTypes);
 impl<'a> Rule<'a> for Add {
     type Root = complex::AddOp;
-    fn rewrite(&self, r: &complex::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::AddOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let result = r.result;
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
@@ -259,7 +259,7 @@ impl<'a> Rule<'a> for Add {
 struct Sub(LlvmTypes);
 impl<'a> Rule<'a> for Sub {
     type Root = complex::SubOp;
-    fn rewrite(&self, r: &complex::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::SubOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let result = r.result;
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
@@ -273,7 +273,7 @@ impl<'a> Rule<'a> for Sub {
 struct Mul(LlvmTypes);
 impl<'a> Rule<'a> for Mul {
     type Root = complex::MulOp;
-    fn rewrite(&self, r: &complex::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::MulOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let result = r.result;
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
@@ -301,7 +301,7 @@ impl<'a> Rule<'a> for Mul {
 struct Div(LlvmTypes, ComplexRange);
 impl<'a> Rule<'a> for Div {
     type Root = complex::DivOp;
-    fn rewrite(&self, r: &complex::DivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::DivOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let result = r.result;
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
@@ -316,7 +316,7 @@ impl<'a> Rule<'a> for Div {
 }
 
 /// 把实部虚部插进 `p`（已建好的 poison）并替换 `op`
-fn finish(rw: &mut Rewriter<'_, '_>, st: Ty, p: ValueId, re: ValueId, im: ValueId, op: OpId) -> bool {
+fn finish(rw: &mut RuleRewriter<'_, '_>, st: Ty, p: ValueId, re: ValueId, im: ValueId, op: OpId) -> bool {
     let ctx = rw.ctx();
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(ctx, &[0]), res: st, ..Default::default() });
     Cast::replace_with(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: st, ..Default::default() })

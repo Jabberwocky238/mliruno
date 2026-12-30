@@ -27,7 +27,7 @@ use crate::behaviors::op_rule;
 use crate::passes::conversions::llvm_to_riscv::{Class, Emit, fits12, frame_object, wide};
 use mlirformat::dialects::riscv::Xlen;
 use crate::behaviors::strides_and_offset;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 元素的字节数与寄存器类：`i1`、`i8` 为 1 字节；`index` 与 XLEN 等宽；放不进寄存器的为 `None`
 fn element<X: Xlen>(ctx: &Context, t: Ty) -> Option<(u64, Class)> {
@@ -132,7 +132,7 @@ struct Load<X> {
 impl<'a, X: RvXlen> Rule<'a> for Load<X> {
     type Root = memref::LoadOp;
 
-    fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.memref);
         let (Some((strides, _)), Some((bytes, c))) = (layout(ctx, ty), element::<X>(ctx, ty)) else { return false };
@@ -171,7 +171,7 @@ struct Store<X> {
 impl<'a, X: RvXlen> Rule<'a> for Store<X> {
     type Root = memref::StoreOp;
 
-    fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.memref);
         let (Some((strides, _)), Some((bytes, c))) = (layout(ctx, ty), element::<X>(ctx, ty)) else { return false };
@@ -204,7 +204,7 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
 }
 
 /// 入口块里静态大小的 `memref.alloca` 依次放进帧里（见 [`frame_object`]）；在规则之前做
-pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
+pub(super) fn frame_objects<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, f: OpId) {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
@@ -236,7 +236,7 @@ struct SubView<X> {
 impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
     type Root = memref::SubViewOp;
 
-    fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.source);
         let (Some((strides, _)), Some((bytes, _))) = (layout(ctx, ty), element::<X>(ctx, ty)) else { return false };
@@ -254,7 +254,7 @@ impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
 }
 
 /// 源与结果的偏移都是静态时，结果地址 = 源地址 + (结果偏移 - 源偏移) × 元素字节数
-fn reoffset<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, to_offset: i64) -> bool {
+fn reoffset<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, source: ValueId, to_offset: i64) -> bool {
     let ctx = rw.ctx();
     let ty = rw.ty_of(source);
     let (Some((_, from)), Some((bytes, _))) = (layout(ctx, ty), element::<X>(ctx, ty)) else { return false };
@@ -277,7 +277,7 @@ struct ReinterpretCast<X> {
 impl<'a, X: RvXlen> Rule<'a> for ReinterpretCast<X> {
     type Root = memref::ReinterpretCastOp;
 
-    fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if layout(ctx, r.result).is_none() {
             return false;
@@ -291,7 +291,7 @@ impl<'a, X: RvXlen> Rule<'a> for ReinterpretCast<X> {
 }
 
 /// 同一个地址：`cast`、`memory_space_cast`、`assume_alignment`
-fn same<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, res: Ty) -> bool {
+fn same<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, source: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     if Class::of_xlen::<X>(ctx, res).is_none() {
         return false;
@@ -310,7 +310,7 @@ struct GetGlobal<X> {
 impl<'a, X: RvXlen> Rule<'a> for GetGlobal<X> {
     type Root = memref::GetGlobalOp;
 
-    fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::SymbolRef(path) = ctx.attr_data(r.name) else { return false };
         let Some(name) = path.last() else { return false };
@@ -335,7 +335,7 @@ struct DimOp<X> {
 impl<'a, X: RvXlen> Rule<'a> for DimOp<X> {
     type Root = memref::DimOp;
 
-    fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Emit::<X>::new(rw, op);
         let Some(i) = e.const_int(ctx, r.index) else { return false };

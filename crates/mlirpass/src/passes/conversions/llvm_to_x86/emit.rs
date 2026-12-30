@@ -24,8 +24,7 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 use crate::passes::conversions::Cast;
 pub(super) use crate::passes::conversions::reg_class::{Class, is_mask, is_wide, wide_const};
 use crate::layout::LlvmTy;
-use crate::Rewriter;
-use crate::consts::IrBuild;
+use crate::RuleRewriter;
 
 /// 64 位虚拟通用寄存器
 pub(super) const XV: Gpr = Gpr { size: Size::Q, num: None };
@@ -88,13 +87,13 @@ pub(super) const fn xmm(n: u8) -> Vreg {
 /// 往被转换的 op 前插指令
 /// 整数原语的形式是类型参数 `W`（[`Full`]：64 位；[`Word`]：32 位形式，写结果时高 32 位清零，同 aarch64 的 W）
 pub(crate) struct Emit<'r, 's, 'a, W = Full> {
-    pub(super) rw: &'r mut Rewriter<'s, 'a>,
+    pub(super) rw: &'r mut RuleRewriter<'s, 'a>,
     at: OpId,
     form: core::marker::PhantomData<fn() -> W>,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
+    pub(super) fn new(rw: &'r mut RuleRewriter<'s, 'a>, at: OpId) -> Self {
         Self { rw, at, form: core::marker::PhantomData }
     }
 }
@@ -289,7 +288,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     const NE: u8 = CC_NE;
     const LO: u8 = CC_B;
 
-    fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         self.rw
     }
 

@@ -12,7 +12,7 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 
 use crate::behaviors::{ISel as _, IntCmp};
 use super::emit::Emit;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 公共选指令辅助函数的目标参数
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
@@ -21,7 +21,7 @@ type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
 /// `ldrb` / `ldrh` 已零扩展）、右边是常量——零扩展后按 32 位比与按位宽比结果相同（同 LLVM 对 `ldrb` 出的字节
 /// `cmp w8, #34; ccmp w8, w9, …`；deflate compress_inner 的"读出的字节 与 64 位条件"之与原来进不了链、也拆不了，退成
 /// cset + and + cbz）
-fn chain_leaf(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
+fn chain_leaf(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
     let ctx = rw.ctx();
     use ICmpPredicate as P;
     let ssa = rw.ssa();
@@ -41,7 +41,7 @@ fn chain_leaf(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
 }
 
 /// `v` 是条件链（节点只给上一层用，每层至少一边是叶子，最多 `depth` 层）：要几条条件比较
-fn chain_len(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> Option<u32> {
+fn chain_len(rw: &RuleRewriter<'_, '_>, v: ValueId, depth: u32) -> Option<u32> {
     let (_, x, y) = logic_of::<A64>(rw, v)?;
     let leaf = |u: ValueId| chain_leaf(rw, u).is_some();
     let t = if leaf(y) { x } else if leaf(x) { y } else { return None };
@@ -56,7 +56,7 @@ fn chain_len(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> Option<u32> {
 
 /// `v` 是只给 `cond_br` 当条件的条件链的根（同 LLVM AArch64 的 conjunction tree：`cmp` + `ccmp` 链直接给标志，中间的
 /// `i1` 不物化）
-fn chain_root(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn chain_root(rw: &RuleRewriter<'_, '_>, v: ValueId) -> bool {
     let ssa = rw.ssa();
     let [u] = ssa.value(v).uses() else { return false };
     let o = ssa.op(u.op);
@@ -113,7 +113,7 @@ fn erase_chain(e: &mut Emit<'_, '_, '_>, v: ValueId) {
 }
 
 /// `op`（比较或链节点）在某条 `cmp` + `ccmp` 链里：留给链根的 `cond_br`
-fn in_chain(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+fn in_chain(rw: &RuleRewriter<'_, '_>, op: OpId) -> bool {
     in_logic_tree::<A64>(rw, op, chain_root)
 }
 
@@ -124,7 +124,7 @@ impl<'a> Rule<'a> for CcmpChain {
     type Root = llvm::CondBrOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(from) = rw.ssa().op(op).parent_block() else { return false };
         if split_root::<A64>(rw, r.condition).is_some() || !chain_root(rw, r.condition) {

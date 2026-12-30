@@ -19,7 +19,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, RuleTable};
 use unroll::State;
 
 /// xegpu 按指令块展开
@@ -131,7 +131,7 @@ struct Loop {
 }
 
 /// 一组结果按拆法的类型与个数
-fn split_types(rw: &Rewriter<'_, '_>, splits: &[Option<Split>], olds: &[ValueId]) -> Vec<Vec<Ty>> {
+fn split_types(rw: &RuleRewriter<'_, '_>, splits: &[Option<Split>], olds: &[ValueId]) -> Vec<Vec<Ty>> {
     let ctx = rw.ctx();
     splits
         .iter()
@@ -153,7 +153,7 @@ fn split_types(rw: &Rewriter<'_, '_>, splits: &[Option<Split>], olds: &[ValueId]
 
 /// 拆 `scf.if`：新建结果拆开的 `scf.if`，两个区域整个搬过去，旧结果按分块记下（`scf.yield` 之后再改）
 #[inline(never)]
-fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op: OpId, splits: Vec<Option<Split>>) -> bool {
+fn split_if(rw: &mut RuleRewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op: OpId, splits: Vec<Option<Split>>) -> bool {
     let Some(f) = rw.ssa().op(op).get::<scf::If>() else { return false };
     let olds = rw.ssa().op(op).results().to_vec();
     let groups = split_types(rw, &splits, &olds);
@@ -182,7 +182,7 @@ fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op
 
 /// 拆循环：新建带拆开的初值的 `scf.for`，循环体整个搬过去，块参数补上新的，旧块参数与旧结果的使用按分块记下
 #[inline(never)]
-fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op: OpId, splits: Vec<Option<Split>>) -> bool {
+fn split_loop(rw: &mut RuleRewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op: OpId, splits: Vec<Option<Split>>) -> bool {
     let ctx = rw.ctx();
     let Some(f) = rw.ssa().op(op).get::<scf::For>() else { return false };
     let mut inits = Vec::new();
@@ -250,7 +250,7 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
 
 /// 已拆循环的 `scf.yield`：操作数换成各块
 #[inline(never)]
-fn split_yield(rw: &mut Rewriter<'_, '_>, st: &State, l: &Loop, y: OpId) -> bool {
+fn split_yield(rw: &mut RuleRewriter<'_, '_>, st: &State, l: &Loop, y: OpId) -> bool {
     let Some(old) = rw.ssa().op(y).get::<scf::YieldOp>() else { return false };
     let mut vs = Vec::new();
     for (i, s) in l.splits.iter().enumerate() {
@@ -275,7 +275,7 @@ fn split_yield(rw: &mut Rewriter<'_, '_>, st: &State, l: &Loop, y: OpId) -> bool
 /// 没展开的使用者还要整个值的，拼回去；删掉展开过的原 op 与旧块参数
 /// 返回拼回整值时新建的 0 常量
 #[inline(never)]
-fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
+fn finish(rw: &mut RuleRewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
     let mut zeros = Vec::new();
     for (v, t, pieces) in &st.vecs {
         let v = *v;
@@ -323,7 +323,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
 
 /// 剩下的 op 上布局去掉 `inst_data`（MLIR `dropInstDataOnAttrs`）
 #[inline(never)]
-fn drop_inst_data(rw: &mut Rewriter<'_, '_>, root: OpId) {
+fn drop_inst_data(rw: &mut RuleRewriter<'_, '_>, root: OpId) {
     let ctx = rw.ctx();
     let ops: Vec<OpId> = rw.ssa().op(root).preorder().skip(1).collect();
     let drop = |a: &Option<Attr>| a.as_ref().and_then(|a| Layout::of(*a, ctx)).and_then(|l| l.drop_inst_data()).map(|l| l.attr(ctx));
@@ -363,7 +363,7 @@ impl<E: Executor + Sync> Pass<E> for XeGPUBlocking {
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let mut st = State::default();
         let plans = plan(cx, ssa, &ops, &mut st.result_layouts);
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         let mut loops: Vec<Loop> = Vec::new();
         let mut plans = plans.into_iter().peekable();
         for o in ops {

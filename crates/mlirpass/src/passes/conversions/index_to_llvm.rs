@@ -15,7 +15,7 @@ use mlircontext::StaticSingleAssignment;
 use super::arith_to_llvm::Expand;
 use crate::behaviors::op_rule;
 use super::{Cast, Lowering, LlvmTypes};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// index → llvm
 pub struct IndexToLlvm {
@@ -83,7 +83,7 @@ fn register(t: &mut RuleTable, ty: LlvmTypes) {
 }
 
 /// 一对一的二元运算：操作数换成 `index` 转成的整数类型，换成 `make` 给的 llvm op
-fn binary<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
+fn binary<T: Op>(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
     let res = t.index(rw.ctx());
     let (a, b) = (Cast::to(rw, lhs, res, op), Cast::to(rw, rhs, res, op));
     Cast::replace_with(rw, op, &make(a, b, res))
@@ -93,7 +93,7 @@ fn binary<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, lhs: ValueI
 struct Cmp(LlvmTypes);
 impl<'a> Rule<'a> for Cmp {
     type Root = index::CmpOp;
-    fn rewrite(&self, r: &index::CmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::CmpOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use index::IndexCmpPredicate as I;
         use llvm::ICmpPredicate as L;
@@ -120,7 +120,7 @@ impl<'a> Rule<'a> for Cmp {
 struct Constant(LlvmTypes);
 impl<'a> Rule<'a> for Constant {
     type Root = index::ConstantOp;
-    fn rewrite(&self, r: &index::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::ConstantOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let res = self.0.index(ctx);
         let value = match ctx.attr_data(r.value).as_i64() {
@@ -146,7 +146,7 @@ impl<'a> Rule<'a> for Constant {
 struct SizeOf(LlvmTypes);
 impl<'a> Rule<'a> for SizeOf {
     type Root = index::SizeOfOp;
-    fn rewrite(&self, _: &index::SizeOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &index::SizeOfOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Expand::new(rw, op, self.0.index(ctx));
         let v = e.constant(i64::from(self.0.index_bits()));
@@ -155,7 +155,7 @@ impl<'a> Rule<'a> for SizeOf {
 }
 
 /// `casts` / `castu`：`index` 一侧换成整数后按位宽扩展 / 截断
-fn cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, signed: bool, op: OpId) -> bool {
+fn cast(rw: &mut RuleRewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, signed: bool, op: OpId) -> bool {
     let ctx = rw.ctx();
     let arg = Cast::operand(rw, t, input, op);
     let arg_ty = rw.ssa().value(arg).ty();
@@ -179,7 +179,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, signe
 struct CeilDivS(LlvmTypes);
 impl<'a> Rule<'a> for CeilDivS {
     type Root = index::CeilDivSOp;
-    fn rewrite(&self, r: &index::CeilDivSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::CeilDivSOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use llvm::ICmpPredicate::{Eq, Ne, Sgt};
         let mut e = Expand::new(rw, op, self.0.index(ctx));
@@ -206,7 +206,7 @@ impl<'a> Rule<'a> for CeilDivS {
 struct CeilDivU(LlvmTypes);
 impl<'a> Rule<'a> for CeilDivU {
     type Root = index::CeilDivUOp;
-    fn rewrite(&self, r: &index::CeilDivUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::CeilDivUOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Expand::new(rw, op, self.0.index(ctx));
         let (n, m) = (e.arg(r.lhs), e.arg(r.rhs));
@@ -224,7 +224,7 @@ impl<'a> Rule<'a> for CeilDivU {
 struct FloorDivS(LlvmTypes);
 impl<'a> Rule<'a> for FloorDivS {
     type Root = index::FloorDivSOp;
-    fn rewrite(&self, r: &index::FloorDivSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &index::FloorDivSOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use llvm::ICmpPredicate::{Ne, Slt};
         let mut e = Expand::new(rw, op, self.0.index(ctx));

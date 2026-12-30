@@ -15,7 +15,7 @@ use mlirformat::dialects::{func, memref};
 use mlircontext::StaticSingleAssignment;
 
 use super::buffer_results_to_out_params::modifiable;
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 去掉与参数等价的缓冲区返回值
 #[derive(Default)]
@@ -41,7 +41,7 @@ impl<E: Executor + Sync> Pass<E> for DropEquivalentBufferResults {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         Dropping { pass: self, rw: &mut rw }.run(ctx, op);
         Ok(())
     }
@@ -50,7 +50,7 @@ impl<E: Executor + Sync> Pass<E> for DropEquivalentBufferResults {
 /// 一次改写
 struct Dropping<'p, 'r, 's, 'a> {
     pass: &'p DropEquivalentBufferResults,
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
 }
 
 impl<'a> Dropping<'_, '_, '_, 'a> {

@@ -5,16 +5,16 @@ use mlirformat::{Scalar, Shaped};
 use mlirformat::dialects::llvm;
 
 use super::{Cast, LlvmTypes};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 在 `before` 之前建 `llvm.mlir.constant`
 pub(super) struct LlvmConst<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     before: OpId,
 }
 
 impl<'r, 's, 'a> LlvmConst<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId) -> Self {
+    pub(super) fn new(rw: &'r mut RuleRewriter<'s, 'a>, before: OpId) -> Self {
         Self { rw, before }
     }
 

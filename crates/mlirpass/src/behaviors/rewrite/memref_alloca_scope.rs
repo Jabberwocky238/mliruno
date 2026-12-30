@@ -12,7 +12,7 @@ use mlircontext::{OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::{llvm, memref};
 use mlircontext::{At, Mapping};
 
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(AllocaScopeInliner);
@@ -21,7 +21,7 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// 自动分配作用域相关的查询
 struct AutoAlloc<'r, 's, 'a> {
-    rw: &'r Rewriter<'s, 'a>,
+    rw: &'r RuleRewriter<'s, 'a>,
 }
 
 impl AutoAlloc<'_, '_, '_> {
@@ -93,7 +93,7 @@ struct AllocaScopeInliner;
 impl<'a> Rule<'a> for AllocaScopeInliner {
     type Root = memref::AllocaScopeOp;
 
-    fn rewrite(&self, r: &memref::AllocaScopeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::AllocaScopeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         {
             let q = AutoAlloc { rw };
             if q.inside(op) {
@@ -118,7 +118,7 @@ struct AllocaScopeHoister;
 impl<'a> Rule<'a> for AllocaScopeHoister {
     type Root = memref::AllocaScopeOp;
 
-    fn rewrite(&self, _: &memref::AllocaScopeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &memref::AllocaScopeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (target, to_hoist) = {
             let q = AutoAlloc { rw };
             let ssa = rw.ssa();

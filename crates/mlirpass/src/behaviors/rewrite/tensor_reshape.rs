@@ -12,7 +12,7 @@ use mlirformat::dialects::{arith, tensor};
 use crate::passes::Ofr;
 use super::bounds::{consumer_cast_source, DYNAMIC, tensor_shape};
 use super::reshape_compose::ReshapeCompose;
-use super::{Rewriter, Rule, RuleTable, op_rule};
+use super::{RuleRewriter, Rule, RuleTable, op_rule};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(ComposeExpandOfExpand);
@@ -192,7 +192,7 @@ pub(super) fn collapse_groups(src: &[i64], target: &[i64]) -> Option<Vec<Vec<usi
 }
 
 /// 新建 `tensor.expand_shape`
-fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Ofr], result: Ty, before: OpId) -> ValueId {
+fn expand(rw: &mut RuleRewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Ofr], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let (output_shape, static_output_shape) = Ofr::split(ctx, shape);
     rw.create_value(
@@ -209,7 +209,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[O
 }
 
 /// 新建 `tensor.collapse_shape`
-fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
+fn collapse(rw: &mut RuleRewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     rw.create_value(&tensor::CollapseShapeOp { src, reassociation: groups_attr(ctx, gs), result, ..Default::default() }, before)
 }
@@ -220,7 +220,7 @@ struct ComposeExpandOfExpand;
 impl<'a> Rule<'a> for ComposeExpandOfExpand {
     type Root = tensor::ExpandShapeOp;
 
-    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(inner) = rw.ssa().value(r.src).defining::<tensor::ExpandShapeOp>() else { return false };
         let (Some(a), Some(b)) = (groups(ctx, inner.reassociation), groups(ctx, r.reassociation)) else {
@@ -240,7 +240,7 @@ struct ComposeCollapseOfCollapse;
 impl<'a> Rule<'a> for ComposeCollapseOfCollapse {
     type Root = tensor::CollapseShapeOp;
 
-    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(inner) = rw.ssa().value(r.src).defining::<tensor::CollapseShapeOp>() else { return false };
         let (Some(a), Some(b)) = (groups(ctx, inner.reassociation), groups(ctx, r.reassociation)) else {
@@ -259,7 +259,7 @@ struct ComposeCollapseOfExpandOp;
 impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
     type Root = tensor::CollapseShapeOp;
 
-    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(e) = rw.ssa().value(r.src).defining::<tensor::ExpandShapeOp>() else { return false };
         let src_ty = rw.ssa().value(e.src).ty();
@@ -286,7 +286,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
 }
 
 /// 新建 `arith.muli %a, %b overflow<nsw> : index`
-pub(super) fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
+pub(super) fn muli_nsw(rw: &mut RuleRewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
     rw.create_value(
         &arith::MulI {
             lhs: a,
@@ -332,7 +332,7 @@ pub(super) fn collapsing_groups(src_g: &[Vec<usize>], res_g: &[Vec<usize>], src:
 impl<'a> Rule<'a> for ComposeExpandOfCollapseOp {
     type Root = tensor::ExpandShapeOp;
 
-    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(c) = rw.ssa().value(r.src).defining::<tensor::CollapseShapeOp>() else { return false };
         let src_ty = rw.ssa().value(c.src).ty();
@@ -361,7 +361,7 @@ struct ConvertToStaticExpandShape;
 impl<'a> Rule<'a> for ConvertToStaticExpandShape {
     type Root = tensor::ExpandShapeOp;
 
-    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(src) = consumer_cast_source(rw, r.src) else { return false };
         let (Some(cast_src), Some(mut out), Some(gs)) = (tensor_shape(ctx, rw.ssa().value(src).ty()), tensor_shape(ctx, r.result), groups(ctx, r.reassociation)) else {
@@ -422,7 +422,7 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
 }
 
 /// 源是静态形状的 `tensor.splat`：直接 splat 成结果类型（MLIR 的 `FoldReshapeWithSplat`）
-fn reshape_splat(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, op: OpId) -> bool {
+fn reshape_splat(rw: &mut RuleRewriter<'_, '_>, src: ValueId, result: Ty, op: OpId) -> bool {
     let ctx = rw.ctx();
     let Some(s) = rw.ssa().value(src).defining::<tensor::SplatOp>() else { return false };
     if ctx.element_count(s.aggregate).is_none() {
@@ -432,7 +432,7 @@ fn reshape_splat(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, op: OpId) 
 }
 
 /// 源是 `tensor.from_elements`、结果静态：直接按结果类型 from_elements（MLIR 的 `FoldReshapeWithFromElements`）
-fn reshape_from_elements(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, op: OpId) -> bool {
+fn reshape_from_elements(rw: &mut RuleRewriter<'_, '_>, src: ValueId, result: Ty, op: OpId) -> bool {
     let ctx = rw.ctx();
     let Some(f) = rw.ssa().value(src).defining::<tensor::FromElementsOp>() else { return false };
     if ctx.element_count(result).is_none() {
@@ -447,7 +447,7 @@ struct FoldCollapseOfCastOp;
 impl<'a> Rule<'a> for FoldCollapseOfCastOp {
     type Root = tensor::CollapseShapeOp;
 
-    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(src) = consumer_cast_source(rw, r.src) else { return false };
         let (Some(shape), Some(gs)) = (tensor_shape(ctx, rw.ssa().value(src).ty()), groups(ctx, r.reassociation)) else {

@@ -8,7 +8,7 @@ use mlirformat::dialects::{memref, vector};
 
 use crate::passes::affine_apply::Ofr;
 use crate::passes::memref_view::{AliasFolder, Reassociation, SubViewParts};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(TransferOfAlias::<vector::TransferReadOp> {
@@ -53,7 +53,7 @@ fn rank_of(ctx: &Context, t: Ty) -> Option<usize> {
 }
 
 struct TransferOfAlias<T> {
-    parts: for<'x> fn(&'x T, &Rewriter<'_, '_>) -> Transfer<'x>,
+    parts: for<'x> fn(&'x T, &RuleRewriter<'_, '_>) -> Transfer<'x>,
     /// 换成 `base[indices]` 与新的置换映射
     set: fn(&mut T, ValueId, Vec<ValueId>, Attr),
 }
@@ -64,7 +64,7 @@ where
 {
     type Root = T;
 
-    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = (self.parts)(r, rw);
         let Some(d) = rw.ssa().value(t.base).defining_op() else { return false };

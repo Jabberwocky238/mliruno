@@ -18,7 +18,7 @@ use mlirformat::dialects::{math, tensor};
 use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct MathExpandOps {
     driver: Canonicalize,
@@ -137,12 +137,12 @@ fn float_layout(k: FloatKind) -> Option<(u32, u32, i64, bool)> {
 
 /// 在被展开的 op 之前建 op
 struct Emit<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     at: OpId,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
-    fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
+    fn new(rw: &'r mut RuleRewriter<'s, 'a>, at: OpId) -> Self {
         Self { rw, at }
     }
 
@@ -313,7 +313,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 }
 
 /// 常量 `v` 的标量或 splat 值（MLIR 的 `m_Constant` + `m_ConstantInt` / `m_ConstantFloat`）
-fn constant_scalar(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Scalar> {
+fn constant_scalar(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Scalar> {
     rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v)?.splat_value()
 }
 
@@ -325,7 +325,7 @@ struct Sinh;
 impl<'a> Rule<'a> for Sinh {
     type Root = math::SinhOp;
 
-    fn rewrite(&self, r: &math::SinhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::SinhOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -349,7 +349,7 @@ struct Cosh;
 impl<'a> Rule<'a> for Cosh {
     type Root = math::CoshOp;
 
-    fn rewrite(&self, r: &math::CoshOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::CoshOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -373,7 +373,7 @@ struct Tanh;
 impl<'a> Rule<'a> for Tanh {
     type Root = math::TanhOp;
 
-    fn rewrite(&self, r: &math::TanhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::TanhOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -405,7 +405,7 @@ struct Tan;
 impl<'a> Rule<'a> for Tan {
     type Root = math::TanOp;
 
-    fn rewrite(&self, r: &math::TanOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::TanOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let x = r.operand;
         let mut e = Emit::new(rw, op);
         let ty = e.ty(x);
@@ -417,7 +417,7 @@ impl<'a> Rule<'a> for Tan {
 }
 
 /// `asinh(x) = log(x + sqrt(x² + 1))`，`acosh(x) = log(x + sqrt(x² - 1))`
-fn inverse_hyperbolic(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, c: f64) -> bool {
+fn inverse_hyperbolic(rw: &mut RuleRewriter<'_, '_>, op: OpId, x: ValueId, c: f64) -> bool {
     let ctx = rw.ctx();
     let mut e = Emit::new(rw, op);
     let ty = e.ty(x);
@@ -437,7 +437,7 @@ struct Asinh;
 impl<'a> Rule<'a> for Asinh {
     type Root = math::AsinhOp;
 
-    fn rewrite(&self, r: &math::AsinhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::AsinhOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         inverse_hyperbolic(rw, op, r.operand, 1.0)
     }
 }
@@ -447,7 +447,7 @@ struct Acosh;
 impl<'a> Rule<'a> for Acosh {
     type Root = math::AcoshOp;
 
-    fn rewrite(&self, r: &math::AcoshOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::AcoshOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         inverse_hyperbolic(rw, op, r.operand, -1.0)
     }
 }
@@ -458,7 +458,7 @@ struct Atanh;
 impl<'a> Rule<'a> for Atanh {
     type Root = math::AtanhOp;
 
-    fn rewrite(&self, r: &math::AtanhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::AtanhOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -484,7 +484,7 @@ struct Fma;
 impl<'a> Rule<'a> for Fma {
     type Root = math::FmaOp;
 
-    fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let result = r.result;
         let mut e = Emit::new(rw, op);
         let mult = e.v(&arith::MulF { lhs: r.a, rhs: r.b, result, ..Default::default() });
@@ -499,7 +499,7 @@ struct Ceil;
 impl<'a> Rule<'a> for Ceil {
     type Root = math::CeilOp;
 
-    fn rewrite(&self, r: &math::CeilOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::CeilOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -537,7 +537,7 @@ struct FPowI;
 impl<'a> Rule<'a> for FPowI {
     type Root = math::FPowIOp;
 
-    fn rewrite(&self, r: &math::FPowIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::FPowIOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (mut base, power) = (r.lhs, r.rhs);
         let n = constant_scalar(rw, power).and_then(Scalar::int);
@@ -589,7 +589,7 @@ struct PowF;
 impl<'a> Rule<'a> for PowF {
     type Root = math::PowFOp;
 
-    fn rewrite(&self, r: &math::PowFOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::PowFOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (a, b) = (r.lhs, r.rhs);
         let vb = constant_scalar(rw, b).and_then(Scalar::float);
@@ -650,7 +650,7 @@ struct Exp2;
 impl<'a> Rule<'a> for Exp2 {
     type Root = math::Exp2Op;
 
-    fn rewrite(&self, r: &math::Exp2Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::Exp2Op, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -671,7 +671,7 @@ struct Round;
 impl<'a> Rule<'a> for Round {
     type Root = math::RoundOp;
 
-    fn rewrite(&self, r: &math::RoundOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::RoundOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -703,7 +703,7 @@ struct Ctlz;
 impl<'a> Rule<'a> for Ctlz {
     type Root = math::CountLeadingZerosOp;
 
-    fn rewrite(&self, r: &math::CountLeadingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::CountLeadingZerosOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let operand = r.operand;
         let mut e = Emit::new(rw, op);
@@ -744,7 +744,7 @@ struct RoundEven;
 impl<'a> Rule<'a> for RoundEven {
     type Root = math::RoundEvenOp;
 
-    fn rewrite(&self, r: &math::RoundEvenOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::RoundEvenOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -822,7 +822,7 @@ struct Rsqrt;
 impl<'a> Rule<'a> for Rsqrt {
     type Root = math::RsqrtOp;
 
-    fn rewrite(&self, r: &math::RsqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::RsqrtOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let x = r.operand;
         let mut e = Emit::new(rw, op);
@@ -843,7 +843,7 @@ struct ClampF;
 impl<'a> Rule<'a> for ClampF {
     type Root = math::ClampFOp;
 
-    fn rewrite(&self, r: &math::ClampFOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &math::ClampFOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, op);
         let result = r.result;
         let min = e.v(&arith::MinimumF { lhs: r.operand, rhs: r.max, fastmath: r.fastmath, result, ..Default::default() });

@@ -10,7 +10,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{amdgpu, gpu, memref, nvgpu, vector};
 
 use super::alias::{AliasOf, Folded};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(AccessOfAlias::<memref::LoadOp>::new(|x| (Some(x.memref), &x.indices), |x, m, i| (x.memref, x.indices) = (m, i)));
@@ -98,7 +98,7 @@ fn drop_leading(ctx: &Context, t: Ty, n: usize) -> Option<Ty> {
 }
 
 /// 新下标比向量秩少时，把与向量同形的操作数 `shape_cast` 掉前 `n` 维
-fn cast_down(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, n: usize) -> ValueId {
+fn cast_down(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, n: usize) -> ValueId {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     let Some(to) = drop_leading(ctx, t, n) else { return v };
@@ -106,7 +106,7 @@ fn cast_down(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, n: usize) -> Value
 }
 
 /// 建降了秩的读，结果 `shape_cast` 回原类型并替换 `op`
-fn cast_back<'a, T: Op>(rw: &mut Rewriter<'_, 'a>, op: OpId, new: &T, orig: Ty) {
+fn cast_back<'a, T: Op>(rw: &mut RuleRewriter<'_, 'a>, op: OpId, new: &T, orig: Ty) {
     let v = rw.create_value(new, op);
     rw.replace_with(op, &vector::ShapeCastOp { source: v, result: orig, ..Default::default() });
 }
@@ -127,7 +127,7 @@ struct AccessOfAlias<T> {
 /// 读写 vector 的 op 里随 vector 形状变的部分
 struct VectorPart<T> {
     /// 读写的 vector 类型
-    ty: fn(&T, &Rewriter<'_, '_>) -> Ty,
+    ty: fn(&T, &RuleRewriter<'_, '_>) -> Ty,
     /// 支持 0 维向量
     rank_zero: bool,
     /// 与向量同形的操作数，按操作数次序（同上游：先 mask 后值）
@@ -156,7 +156,7 @@ where
 {
     type Root = T;
 
-    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (Some(m), indices) = (self.at)(r) else { return false };
         let Some(alias) = AliasOf::find(rw, m) else { return false };
         let ctx = rw.ctx();

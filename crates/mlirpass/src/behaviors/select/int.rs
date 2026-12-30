@@ -15,7 +15,7 @@ use super::cmp::{IntCmp, IntCompare, choice, cond_branch_condition, int_compare}
 use super::wide;
 use super::float::{fcmp_flags, fcmp_single, fconst, fselect, fzero, FpWidth};
 use super::{HighBits, ISel, ISelTarget, Select, SelectRule, select_as, int_cond, value_width, wide_of};
-use crate::{Rewriter, RuleTable};
+use crate::{RuleRewriter, RuleTable};
 
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
 /// 乘法 `mul` 的结果只被同一块里的一个 `add`（任一边）或 `sub`（右边）用一次：返回那个使用者（乘加 / 乘减合成一条，
@@ -32,7 +32,7 @@ fn bool_const(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<bool> {
 }
 
 /// 条件链的节点 `v`：`i1` 的 `and` / `or`，或者 Rust 短路的 `select x, y, false` / `select x, true, y`：（是与, 两边）
-pub(crate) fn logic_of<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
+pub(crate) fn logic_of<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let d = ssa.value(v).defining_op()?;
@@ -56,7 +56,7 @@ pub(crate) fn logic_of<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: Va
 
 /// `v` 是读出的值（经至多 4 层 zext / sext / trunc）：还没选的 `llvm.load`，或已经选成目标指令的读——选指令自上而下，读
 /// 多半在比较之前就选了（`ldrb` / `lbu` / `movzx`……），按方言声明的访存事实认，非空且只读不写的就是读
-pub(crate) fn from_read<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+pub(crate) fn from_read<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, v: ValueId) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let mut w = v;
@@ -96,7 +96,7 @@ pub(crate) fn from_read<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: V
 /// （`eq / ne x, 0`、`slt x, 0`、`sgt x, -1`）。给（是与, 先判的, 后判的）。其余的与 / 或在 aarch64 上走 cmp + ccmp 链（`llvm_to_aarch64/ccmp.rs`）。
 /// 这几条看的是操作数此刻的样子，选指令途中会变（x86 的 `movsxd` / `movzx` 读没有声明访存）：已经为它推迟过比较的
 /// （[`SPLIT`]）不再重新判断
-pub(crate) fn split_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
+pub(crate) fn split_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let [u] = ssa.value(v).uses() else { return None };
@@ -147,7 +147,7 @@ fn in_chain<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
 }
 
 /// `op`（比较或 [`logic_of`] 节点）往上至多 4 层（每层只给上一层用）走到某个 `root` 为真的节点
-pub(crate) fn in_logic_tree<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId, mut root: impl FnMut(&Rewriter<'_, '_>, ValueId) -> bool) -> bool {
+pub(crate) fn in_logic_tree<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, op: OpId, mut root: impl FnMut(&RuleRewriter<'_, '_>, ValueId) -> bool) -> bool {
     let ssa = rw.ssa();
     let &[mut v] = ssa.op(op).results() else { return false };
     for _ in 0..4 {
@@ -166,7 +166,7 @@ pub(crate) fn in_logic_tree<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, 
 }
 
 /// `x` 是 `i1` 取反 `xor c, true`：`c`
-pub(crate) fn not_of(rw: &Rewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
+pub(crate) fn not_of(rw: &RuleRewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     // 用的地方都要求另一边是比较的结果，本来就是 `i1`
@@ -189,7 +189,7 @@ pub(crate) fn not_of(rw: &Rewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
 
 /// 取反 `n`（[`not_of`]）只给 `zext` 用（`same_block` 时都在 `blk` 块里）：取反不物化，每个 `zext` 跟前重发比较、按反过来的
 /// 条件码 `cset`（归并时另一个指针按 `!is_less` 前进，同 LLVM 的 `cinc`）
-fn not_to_zext(rw: &Rewriter<'_, '_>, n: ValueId, blk: Option<mlircontext::BlockId>, same_block: bool) -> bool {
+fn not_to_zext(rw: &RuleRewriter<'_, '_>, n: ValueId, blk: Option<mlircontext::BlockId>, same_block: bool) -> bool {
     let ssa = rw.ssa();
     let uses = ssa.value(n).uses();
     !uses.is_empty()
@@ -200,7 +200,7 @@ fn not_to_zext(rw: &Rewriter<'_, '_>, n: ValueId, blk: Option<mlircontext::Block
 }
 
 /// `v` 由与 `like` 同块、只用一次的 `llvm.mul` 定义
-fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
+fn single_mul(rw: &RuleRewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
     let ssa = rw.ssa();
     ssa.value(v).uses().len() == 1
         && ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<llvm::MulOp>() && ssa.op(d).parent_block() == ssa.op(like).parent_block())
@@ -208,7 +208,7 @@ fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
 
 /// 乘法 `mul` 只被一个 add / sub 用、合成乘加时给出那个 add / sub。`same_block` 只在乘法那边决定留不留时要：留下之后
 /// 中间拆块的 op（riscv 的分支式 select）可能把 add 挪到别的块，这时 add 照样要合成，不然乘法没人转
-pub(crate) fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool) -> Option<OpId> {
+pub(crate) fn fused_mul(rw: &RuleRewriter<'_, '_>, mul: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
     let &[res] = ssa.op(mul).results() else { return None };
     let [u] = ssa.value(res).uses() else { return None };
@@ -547,7 +547,7 @@ fn minus_const<'s, 'a, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, c: &IntCmp, k:
 
 /// `icmp` / `fcmp` 的结果只给一个 `cond_br` 当条件时，返回那个 `cond_br`。不要求同块：比较只有这一个使用者，
 /// 操作数支配比较、比较支配跳转，在跳转处直接比是对的（同 LLVM CodeGenPrepare 把比较下沉到使用它的块）
-pub(crate) fn fused_into_branch<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
+pub(crate) fn fused_into_branch<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let v = ssa.op(cmp).results()[0];
@@ -563,7 +563,7 @@ pub(crate) fn fused_into_branch<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '
 /// 整数比较 `cmp` 只被同一块里的一个整数 / 指针 `llvm.select` 当条件用一次：返回那个 select（比较与条件选择合成，
 /// 不先把比较结果物化成 0 / 1 再比一次，同 LLVM 的 `cmp` + `csel`）。`same_block` 只在比较那边决定留不留时要：
 /// 留下之后 select 可能已被前面拆块的 op（riscv 的分支式 select）挪到别的块，这时 select 照样要合成，不然比较没人转
-fn fused_into_select<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> Option<OpId> {
+fn fused_into_select<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, cmp: OpId, same_block: bool) -> Option<OpId> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let c = int_compare(ssa, cmp)?;
@@ -580,7 +580,7 @@ fn fused_into_select<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
 /// （[`fselect`](super::float::fselect) 在跟前重发比较、`fcsel` 读标志）。原来只认整数 / 指针结果的 select
 /// （[`fused_into_select`]），浮点的只在比较有两个以上使用者时（[`flag_users`]）才合成，单用的先 `cset` 再
 /// `cmp`（libm log1p 的 `cmp; cset; cmp; fcsel` → `cmp; fcsel`，同 LLVM）
-fn fused_into_fselect<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> bool {
+fn fused_into_fselect<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, cmp: OpId) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(c) = int_compare(ssa, cmp) else { return false };
@@ -596,7 +596,7 @@ fn fused_into_fselect<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: O
 /// 的条件，且（`same_block` 时，比较那边决定留不留）都在比较所在的块。这时比较不物化成 0 / 1，每个使用者在自己跟前
 /// 重发比较、直接读标志（同 LLVM 的 `fcmp; cinc; fcsel`，不 `cset` 再 `cmp`）。icmp 只有一个使用者时走
 /// [`fused_into_select`] / [`fused_into_branch`]
-pub(crate) fn flag_users<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> bool {
+pub(crate) fn flag_users<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, cmp: OpId, same_block: bool) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let op = ssa.op(cmp);

@@ -3,7 +3,7 @@
 use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{arith, complex};
 
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(FoldComponentNegRe);
@@ -13,7 +13,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// `v` 由 neg(create(a, b)) 定义时取出 (a, b)
-fn neg_of_create(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
+fn neg_of_create(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
     let ssa = rw.ssa();
     let neg = ssa.value(v).defining::<complex::NegOp>()?;
     let create = ssa.value(neg.complex).defining::<complex::CreateOp>()?;
@@ -21,7 +21,7 @@ fn neg_of_create(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)
 }
 
 /// 用 `arith.negf(x)` 替换 `op`
-fn replace_with_negf(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, ty: Ty) -> bool {
+fn replace_with_negf(rw: &mut RuleRewriter<'_, '_>, op: OpId, x: ValueId, ty: Ty) -> bool {
     rw.replace_with(op, &arith::NegF { operand: x, result: ty, ..Default::default() })
 }
 
@@ -31,7 +31,7 @@ struct FoldComponentNegRe;
 impl<'a> Rule<'a> for FoldComponentNegRe {
     type Root = complex::ReOp;
 
-    fn rewrite(&self, r: &complex::ReOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::ReOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((a, _)) = neg_of_create(rw, r.complex) else { return false };
         let ty = r.real;
         replace_with_negf(rw, op, a, ty)
@@ -44,7 +44,7 @@ struct FoldComponentNegIm;
 impl<'a> Rule<'a> for FoldComponentNegIm {
     type Root = complex::ImOp;
 
-    fn rewrite(&self, r: &complex::ImOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::ImOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((_, b)) = neg_of_create(rw, r.complex) else { return false };
         let ty = r.imaginary;
         replace_with_negf(rw, op, b, ty)
@@ -58,7 +58,7 @@ struct MergeComplexBitcast;
 impl<'a> Rule<'a> for MergeComplexBitcast {
     type Root = complex::BitcastOp;
 
-    fn rewrite(&self, r: &complex::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &complex::BitcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(d) = ssa.value(r.operand).defining_op() else { return false };
@@ -82,7 +82,7 @@ struct MergeArithBitcast;
 impl<'a> Rule<'a> for MergeArithBitcast {
     type Root = arith::Bitcast;
 
-    fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(inner) = ssa.value(r.input).defining::<complex::BitcastOp>() else {
             return false;

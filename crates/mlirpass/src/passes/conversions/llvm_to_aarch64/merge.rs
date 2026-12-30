@@ -9,7 +9,7 @@ use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel as _;
 use super::emit::{Class, Emit};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 掩码合并 `((x ^ y) & m) ^ y`（各操作数次序都认）：外层 `xor` 是 `outer`，（中间的 `and`，内层的 `xor`，x，y，m）。
 /// 内层 `xor` 与 `and` 都只给这条链用、m 不是常量、宽度不超过寄存器宽时才算（同 LLVM DAGCombiner::unfoldMaskedMerge 的认法）
@@ -86,7 +86,7 @@ impl<'a> Rule<'a> for MaskedMerge {
     type Root = llvm::XOrOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, _: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &llvm::XOrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
         unfold(ctx, &mut e, op) == Some(true)

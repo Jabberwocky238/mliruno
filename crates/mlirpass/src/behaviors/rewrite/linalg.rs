@@ -28,7 +28,7 @@ use mlirformat::dialects::{arith, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::bounds::{DYNAMIC, preserves_static_information, tensor_like, tensor_shape};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 use crate::behaviors::generalize::{Generalizes, NamedOps, upstream_named};
 use crate::passes::{ComposedApply, Ofr, Reifier};
 
@@ -58,14 +58,14 @@ pub(super) fn register_fill(t: &mut RuleTable) {
 }
 
 /// `v` 由 `linalg.fill` 给出时取（填充值, init）
-fn fill_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
+fn fill_of(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
     let f = rw.ssa().value(v).defining::<linalg::Fill>()?;
     let p = f.parts(rw.ssa());
     Some((*p.inputs.first()?, *p.outputs.first()?))
 }
 
 /// 重排后的 init 上新建 `linalg.fill` 替换重排
-fn refill<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, value: ValueId, init: ValueId) -> bool {
+fn refill<'a>(rw: &mut RuleRewriter<'_, 'a>, op: OpId, value: ValueId, init: ValueId) -> bool {
     let ty = rw.ssa().value(init).ty();
     rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![init], result_tensors: vec![ty], ..Default::default() })
 }
@@ -75,7 +75,7 @@ struct FoldFillWithCollapse;
 impl<'a> Rule<'a> for FoldFillWithCollapse {
     type Root = tensor::CollapseShapeOp;
 
-    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((value, init)) = fill_of(rw, r.src) else { return false };
         let new_init = rw.create_value(&tensor::CollapseShapeOp { src: init, ..r.clone() }, op);
         refill(rw, op, value, new_init)
@@ -87,7 +87,7 @@ struct FoldFillWithExpand;
 impl<'a> Rule<'a> for FoldFillWithExpand {
     type Root = tensor::ExpandShapeOp;
 
-    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((value, init)) = fill_of(rw, r.src) else { return false };
         let new_init = rw.create_value(&tensor::ExpandShapeOp { src: init, ..r.clone() }, op);
         refill(rw, op, value, new_init)
@@ -99,7 +99,7 @@ struct FoldFillWithTensorExtract;
 impl<'a> Rule<'a> for FoldFillWithTensorExtract {
     type Root = tensor::ExtractOp;
 
-    fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((value, _)) = fill_of(rw, r.tensor) else { return false };
         rw.replace(op, &[value]);
         true
@@ -111,7 +111,7 @@ struct EraseSelfCopy;
 impl<'a> Rule<'a> for EraseSelfCopy {
     type Root = linalg::Copy;
 
-    fn rewrite(&self, r: &linalg::Copy, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Copy, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (inputs, outputs, tensors) = {
             let p = r.parts(rw.ssa());
             (p.inputs.to_vec(), p.outputs.to_vec(), !p.result_tensors.is_empty())
@@ -135,7 +135,7 @@ struct FoldFillWithCopy;
 impl<'a> Rule<'a> for FoldFillWithCopy {
     type Root = linalg::Copy;
 
-    fn rewrite(&self, r: &linalg::Copy, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Copy, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let (input, output, results) = {
             let p = r.parts(rw.ssa());
             let (Some(&i), Some(&o)) = (p.inputs.first(), p.outputs.first()) else { return false };
@@ -156,7 +156,7 @@ struct FoldFillWithTranspose;
 impl<'a> Rule<'a> for FoldFillWithTranspose {
     type Root = linalg::Transpose;
 
-    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((value, _)) = fill_of(rw, r.input) else { return false };
         rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![r.init], result_tensors: r.result.clone(), ..Default::default() })
     }
@@ -167,7 +167,7 @@ struct FoldConcatsOfFill;
 impl<'a> Rule<'a> for FoldConcatsOfFill {
     type Root = tensor::ConcatOp;
 
-    fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((first, _)) = r.inputs.first().and_then(|&v| fill_of(rw, v)) else { return false };
         let mut outs = Vec::new();
         for &v in &r.inputs {
@@ -182,7 +182,7 @@ impl<'a> Rule<'a> for FoldConcatsOfFill {
 }
 
 /// 两个值是同一个常量（上游 `getAsOpFoldResult` 比较属性）
-fn same_constant(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
+fn same_constant(rw: &RuleRewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
     let f = rw.behaviors().fold();
     match (f.constant_attr(rw.ctx(), rw.ssa(), a), f.constant_attr(rw.ctx(), rw.ssa(), b)) {
         (Some(x), Some(y)) => x == y,
@@ -193,7 +193,7 @@ fn same_constant(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
 // ---------------------------------------------------------------- transpose / broadcast
 
 /// 新建 transpose / broadcast 的函数体：只交出输入的元素
-fn yield_input_body(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, init: ValueId) {
+fn yield_input_body(rw: &mut RuleRewriter<'_, '_>, op: OpId, input: ValueId, init: ValueId) {
     let ctx = rw.ctx();
     let r = rw.ssa().op(op).regions()[0];
     let ein = ctx.elem(rw.ssa().value(input).ty());
@@ -210,7 +210,7 @@ struct TransposeIdentity;
 impl<'a> Rule<'a> for TransposeIdentity {
     type Root = linalg::Transpose;
 
-    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if Shaped::tensor(rw.ssa().value(r.input).ty(), ctx).is_none() || Const::ints_of(ctx, r.permutation).unwrap_or_default().iter().enumerate().any(|(i, &p)| p != i as i64) {
             return false;
@@ -225,7 +225,7 @@ struct FoldTransposeWithTranspose;
 impl<'a> Rule<'a> for FoldTransposeWithTranspose {
     type Root = linalg::Transpose;
 
-    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.input).defining::<linalg::Transpose>() else { return false };
         let (dp, p) = (Const::ints_of(ctx, def.permutation).unwrap_or_default(), Const::ints_of(ctx, r.permutation).unwrap_or_default());
@@ -240,7 +240,7 @@ struct FoldTransposeSplatConstant;
 impl<'a> Rule<'a> for FoldTransposeSplatConstant {
     type Root = linalg::Transpose;
 
-    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let [ty] = &r.result[..] else { return false };
         let Some(s) = rw.ssa().const_splat(r.input) else { return false };
@@ -255,7 +255,7 @@ struct SwapTransposeWithBroadcast;
 impl<'a> Rule<'a> for SwapTransposeWithBroadcast {
     type Root = linalg::Transpose;
 
-    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(b) = rw.ssa().value(r.input).defining::<linalg::Broadcast>() else { return false };
         if rw.ssa().value(r.input).uses().len() != 1 || r.result.len() != 1 {
@@ -315,7 +315,7 @@ struct FoldBroadcasts;
 impl<'a> Rule<'a> for FoldBroadcasts {
     type Root = linalg::Broadcast;
 
-    fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.input).defining::<linalg::Broadcast>() else { return false };
         let dims = Const::ints_of(ctx, r.dimensions).unwrap_or_default();
@@ -336,7 +336,7 @@ struct FoldBroadcastSplatConstant;
 impl<'a> Rule<'a> for FoldBroadcastSplatConstant {
     type Root = linalg::Broadcast;
 
-    fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let [ty] = &r.result[..] else { return false };
         if Shaped::of(*ty, ctx).and_then(|s| s.shape).is_none_or(|s| s.iter().any(|d| !matches!(d, Dim::Static(_)))) {
@@ -352,7 +352,7 @@ impl<'a> Rule<'a> for FoldBroadcastSplatConstant {
 
 /// 函数体只有 `linalg.yield`、交出的都是块参数：各结果对应的操作数（类型不同时加 `tensor.cast`）。
 /// 缓冲区语义：唯一的输入就是输出时删掉
-fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::RegionId, operands: &[ValueId], inits: usize, results: &[Ty]) -> bool {
+fn erase_identity(rw: &mut RuleRewriter<'_, '_>, op: OpId, region: mlircontext::RegionId, operands: &[ValueId], inits: usize, results: &[Ty]) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let [b] = ssa.region(region).blocks() else { return false };
@@ -391,7 +391,7 @@ fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::Regi
 }
 
 /// 缓冲区与张量混用时不动
-fn mixed(rw: &Rewriter<'_, '_>, vs: &[ValueId]) -> bool {
+fn mixed(rw: &RuleRewriter<'_, '_>, vs: &[ValueId]) -> bool {
     let ctx = rw.ctx();
     let t = vs.iter().filter(|&&v| Shaped::tensor(rw.ssa().value(v).ty(), ctx).is_some()).count();
     let m = vs.iter().filter(|&&v| Shaped::memref(rw.ssa().value(v).ty(), ctx).is_some()).count();
@@ -403,7 +403,7 @@ struct EraseIdentityGeneric;
 impl<'a> Rule<'a> for EraseIdentityGeneric {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(maps) = NamedParts::maps_of(ctx, r.indexing_maps) else { return false };
         if maps.windows(2).any(|w| w[0] != w[1]) {
@@ -423,7 +423,7 @@ struct EraseIdentityBroadcast;
 impl<'a> Rule<'a> for EraseIdentityBroadcast {
     type Root = linalg::Broadcast;
 
-    fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !Const::ints_of(ctx, r.dimensions).unwrap_or_default().is_empty() || mixed(rw, &[r.input, r.init]) {
             return false;
@@ -464,7 +464,7 @@ struct FoldUnitIndex;
 impl<'a> Rule<'a> for FoldUnitIndex {
     type Root = linalg::IndexOp;
 
-    fn rewrite(&self, r: &linalg::IndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::IndexOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(dim) = ctx.attr_data(r.dim).as_i64() else { return false };
         let Some(parent) = rw.ssa().op(op).parent_op() else { return false };
@@ -484,7 +484,7 @@ impl<'a> Rule<'a> for FoldUnitIndex {
 
 /// `v` 是目标风格 op（MLIR `DestinationStyleOpInterface`）的第 n 个结果时，对应的 init：linalg 结构化 op 的 init
 /// 是末尾那些操作数（与张量结果一一对应），`linalg.pack` / `linalg.unpack` / `tensor.insert_slice` 是 `dest`
-pub(super) fn dps_init(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
+pub(super) fn dps_init(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let d = ssa.value(v).defining_op()?;
@@ -521,7 +521,7 @@ fn structured(named: Generalizes<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId
 }
 
 /// 在 `op` 前克隆出一个操作数换成 `operands`、结果类型换成 `results` 的 op（MLIR 的 `clone(b, op, types, operands)`）
-fn rebuild(rw: &mut Rewriter<'_, '_>, op: OpId, operands: &[ValueId], results: &[Ty]) -> OpId {
+fn rebuild(rw: &mut RuleRewriter<'_, '_>, op: OpId, operands: &[ValueId], results: &[Ty]) -> OpId {
     let n = rw.clone(op, &mut Mapping::default(), At::Before(op));
     for (i, &v) in operands.iter().enumerate() {
         if rw.ssa().op(n).operands()[i] != v {
@@ -538,7 +538,7 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, op: OpId, operands: &[ValueId], results: &
 }
 
 /// 新 op 的结果换回原来的类型（不同的加 `tensor.cast`），替换 `op`
-fn replace_casting_back(rw: &mut Rewriter<'_, '_>, op: OpId, new: OpId) {
+fn replace_casting_back(rw: &mut RuleRewriter<'_, '_>, op: OpId, new: OpId) {
     let olds = rw.ssa().op(op).results().to_vec();
     let news = rw.ssa().op(new).results().to_vec();
     let mut out = Vec::new();
@@ -558,7 +558,7 @@ struct InferStaticShapeOfOperands;
 impl<'a> Rule<'a> for InferStaticShapeOfOperands {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(maps) = NamedParts::maps_of(ctx, r.indexing_maps) else { return false };
         let operands: Vec<ValueId> = r.inputs.iter().chain(&r.outputs).copied().collect();
@@ -572,7 +572,7 @@ struct InferStaticShapeOfNamed<T>(core::marker::PhantomData<fn() -> T>);
 impl<'a, T: for<'b> mlircontext::Op + NamedStructured + 'static> Rule<'a> for InferStaticShapeOfNamed<T> {
     type Root = T;
 
-    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (operands, maps, inputs) = {
             let ssa = rw.ssa();
@@ -596,7 +596,7 @@ impl<'a, T: for<'b> mlircontext::Op + NamedStructured + 'static> Rule<'a> for In
 }
 
 /// 由别的操作数推出动态维的静态大小，补 `tensor.cast`（MLIR `InferStaticShapeOfOperands`）
-fn infer_static_shape(rw: &mut Rewriter<'_, '_>, op: OpId, operands: &[ValueId], maps: &[AffineMap], inputs: usize) -> bool {
+fn infer_static_shape(rw: &mut RuleRewriter<'_, '_>, op: OpId, operands: &[ValueId], maps: &[AffineMap], inputs: usize) -> bool {
     let ctx = rw.ctx();
     {
         let operands = operands.to_vec();
@@ -680,7 +680,7 @@ struct FoldTensorCastConsumerOp;
 impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
     type Root = tensor::CastOp;
 
-    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !preserves_static_information(ctx, rw.ssa().value(r.source).ty(), r.dest) {
             return false;
@@ -715,7 +715,7 @@ struct FoldTensorCastProducerOp;
 impl<'a> Rule<'a> for FoldTensorCastProducerOp {
     type Root = tensor::CastOp;
 
-    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !preserves_static_information(ctx, r.dest, rw.ssa().value(r.source).ty()) {
             return false;
@@ -763,7 +763,7 @@ struct FoldFillWithPad;
 impl<'a> Rule<'a> for FoldFillWithPad {
     type Root = tensor::PadOp;
 
-    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((value, _)) = fill_of(rw, r.source) else { return false };
         if super::tensor_pad::constant_padding_value(rw, r) != Some(value) {
@@ -791,7 +791,7 @@ fn static_slice(ctx: &Context, s: &tensor::InsertSliceOp) -> Vec<Option<(i64, i6
     o.iter().zip(&z).zip(&t).map(|((&a, &b), &c)| (a != DYNAMIC && b != DYNAMIC && c != DYNAMIC).then_some((a, b, c))).collect()
 }
 
-fn same_rank(rw: &Rewriter<'_, '_>, s: &tensor::InsertSliceOp) -> bool {
+fn same_rank(rw: &RuleRewriter<'_, '_>, s: &tensor::InsertSliceOp) -> bool {
     let ctx = rw.ctx();
     let a = tensor_shape(ctx, rw.ssa().value(s.source).ty()).map(|x| x.len());
     let b = tensor_shape(ctx, rw.ssa().value(s.dest).ty()).map(|x| x.len());
@@ -803,7 +803,7 @@ struct FoldInsertPadIntoFill;
 impl<'a> Rule<'a> for FoldInsertPadIntoFill {
     type Root = tensor::InsertSliceOp;
 
-    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(pad) = rw.ssa().value(r.source).defining::<tensor::PadOp>() else { return false };
         if !same_rank(rw, r) {

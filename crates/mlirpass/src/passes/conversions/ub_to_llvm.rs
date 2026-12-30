@@ -7,7 +7,7 @@ use mlirformat::dialects::{llvm, ub};
 use mlircontext::StaticSingleAssignment;
 
 use super::{Cast, Lowering, LlvmTypes};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// ub → llvm
 pub struct UbToLlvm {
@@ -50,7 +50,7 @@ struct Poison(LlvmTypes);
 impl<'a> Rule<'a> for Poison {
     type Root = ub::PoisonOp;
 
-    fn rewrite(&self, r: &ub::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &ub::PoisonOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         Cast::replace_with(rw, op, &llvm::PoisonOp { res: self.0.convert(ctx, r.result), ..Default::default() })
     }
@@ -62,7 +62,7 @@ struct Unreachable;
 impl<'a> Rule<'a> for Unreachable {
     type Root = ub::UnreachableOp;
 
-    fn rewrite(&self, _: &ub::UnreachableOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &ub::UnreachableOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.create(&llvm::UnreachableOp::default(), op);
         rw.replace(op, &[]);
         true

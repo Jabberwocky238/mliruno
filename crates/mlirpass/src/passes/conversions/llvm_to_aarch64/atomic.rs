@@ -19,7 +19,7 @@ use crate::passes::conversions::Cast;
 use mlirformat::dialects::aarch64::Aapcs64;
 use super::ctrl::{Conv, emit_call, emit_call_regs};
 use super::emit::{Class, Emit};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 条件码：相等
 const EQ: u8 = 0;
@@ -35,7 +35,7 @@ fn suffix(o: AtomicOrdering) -> &'static str {
 }
 
 /// 整数 / 指针值的类与字节数（1、2、4、8）
-fn int_bytes(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
+fn int_bytes(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
     let ctx = rw.ctx();
     let c = Class::of(ctx, rw.ssa().value(v).ty())?;
     let n = match c.width()? {
@@ -49,7 +49,7 @@ fn int_bytes(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
 }
 
 /// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
-pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+pub(super) fn cmpxchg(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let ctx = rw.ctx();
     let Some((c, n)) = int_bytes(rw, r.cmp) else { return false };
     // 失败序是 acquire 而成功序只有 release 时取两者之和
@@ -81,7 +81,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
 }
 
 /// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
-pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+pub(super) fn atomic_rmw(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
     let ctx = rw.ctx();
     let Some((c, n)) = int_bytes(rw, r.val) else { return false };
     let base = match r.bin_op {

@@ -4,7 +4,7 @@
 //! `cf.switch` 各登记一次，展开到每个分支 op 上时排在登记位置：`cf.cond_br` 上在它自己的规则之后，`cf.switch`
 //! 上在它自己的规则之前，`cf.br` 上在 `BranchOp::canonicalize` 之后（那里已经对唯一的后继做过同样的事，不再重复）。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::collections::HashSet;
@@ -14,7 +14,7 @@ use mlirformat::{Const, Shaped, Printer};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, cf, ub};
 
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(AssertTrue);
@@ -87,7 +87,7 @@ fn collapse(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId
 }
 
 /// 在 `root` 之前新建 `cf.br`，再删掉 `root`
-fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_operands: Vec<ValueId>) -> bool {
+fn replace_with_br(rw: &mut RuleRewriter<'_, '_>, root: OpId, dest: BlockId, dest_operands: Vec<ValueId>) -> bool {
     rw.create(
         &cf::Br {
             dest,
@@ -102,7 +102,7 @@ fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_op
 
 /// 块 `dest` 的某个块参数，各前驱传来的都是同一个值时，改用这个值（MLIR 的 `simplifyUniformBlockArgs`）
 /// `devirt`：只有一个前驱的块参数也换（MLIR 的 `cf` 规范化不做，llvm 方言的 simplify-cfg 做：调用目标、常量能透过去）
-pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId, devirt: bool) -> bool {
+pub(crate) fn uniform_block_args(rw: &mut RuleRewriter<'_, '_>, dest: BlockId, devirt: bool) -> bool {
     let preds = rw.ssa().block(dest).preds().to_vec();
     // `devirt` 时入边上的值支配这个块；回边送回参数自己的不算——
     // xxh64 收尾循环的 `read = if aligned { get_aligned_chunk } else { get_unaligned_chunk }`：条件是常量 false，头参数
@@ -176,7 +176,7 @@ struct AssertTrue;
 impl<'a> Rule<'a> for AssertTrue {
     type Root = cf::Assert;
 
-    fn rewrite(&self, r: &cf::Assert, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Assert, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.arg).is_none_or(|v| v.unsigned() != 1) {
             return false;
         }
@@ -193,7 +193,7 @@ struct BrCanonicalize;
 impl<'a> Rule<'a> for BrCanonicalize {
     type Root = cf::Br;
 
-    fn rewrite(&self, r: &cf::Br, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Br, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let parent = ssa.op(op).parent_block();
         let succ = r.dest;
@@ -222,7 +222,7 @@ struct ConstCondBranch;
 impl<'a> Rule<'a> for ConstCondBranch {
     type Root = cf::CondBr;
 
-    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         match rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.condition) {
             Some(c) if !c.is_zero() => replace_with_br(rw, op, r.true_dest, r.true_dest_operands.clone()),
             Some(_) => replace_with_br(rw, op, r.false_dest, r.false_dest_operands.clone()),
@@ -237,7 +237,7 @@ struct PassThroughCondBranch;
 impl<'a> Rule<'a> for PassThroughCondBranch {
     type Root = cf::CondBr;
 
-    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let t = collapse(rw.ssa(), r.true_dest, &r.true_dest_operands);
         let f = collapse(rw.ssa(), r.false_dest, &r.false_dest_operands);
         if t.is_none() && f.is_none() {
@@ -266,7 +266,7 @@ struct CondBranchIdenticalSuccessors;
 impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
     type Root = cf::CondBr;
 
-    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let dest = r.true_dest;
         if dest != r.false_dest {
             return false;
@@ -305,7 +305,7 @@ struct CondBranchFromCondBranchOnSameCondition;
 impl<'a> Rule<'a> for CondBranchFromCondBranchOnSameCondition {
     type Root = cf::CondBr;
 
-    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(current) = ssa.op(op).parent_block() else { return false };
         let Some(pred) = single_pred(ssa, current) else { return false };
@@ -325,7 +325,7 @@ impl<'a> Rule<'a> for CondBranchFromCondBranchOnSameCondition {
 struct CondBranchTruthPropagation;
 
 impl CondBranchTruthPropagation {
-    fn propagate(rw: &mut Rewriter<'_, '_>, op: OpId, cond: ValueId, dest: BlockId, value: bool) -> bool {
+    fn propagate(rw: &mut RuleRewriter<'_, '_>, op: OpId, cond: ValueId, dest: BlockId, value: bool) -> bool {
         let ctx = rw.ctx();
         if single_pred(rw.ssa(), dest).is_none() {
             return false;
@@ -350,7 +350,7 @@ impl CondBranchTruthPropagation {
 impl<'a> Rule<'a> for CondBranchTruthPropagation {
     type Root = cf::CondBr;
 
-    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let t = Self::propagate(rw, op, r.condition, r.true_dest, true);
         let f = Self::propagate(rw, op, r.condition, r.false_dest, false);
         t || f
@@ -363,7 +363,7 @@ struct DropUnreachableCondBranch;
 impl<'a> Rule<'a> for DropUnreachableCondBranch {
     type Root = cf::CondBr;
 
-    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let unreachable = |b: BlockId| ssa.block(b).len() == 1 && ssa.block(b).last_op().is_some_and(|t| ssa.op(t).is::<ub::UnreachableOp>());
         if unreachable(r.true_dest) {
@@ -377,7 +377,7 @@ impl<'a> Rule<'a> for DropUnreachableCondBranch {
 }
 
 /// 各后继里统一的块参数换成传入的值（`SimplifyUniformBlockArguments`）
-fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+fn uniform_successors(rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool {
     let mut changed = false;
     // 大 switch 的许多分支去同一块，看一次就够
     let mut seen = HashSet::new();
@@ -392,7 +392,7 @@ struct UniformBlockArgumentsCondBr;
 impl<'a> Rule<'a> for UniformBlockArgumentsCondBr {
     type Root = cf::CondBr;
 
-    fn rewrite(&self, _: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &cf::CondBr, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         uniform_successors(rw, op)
     }
 }
@@ -404,7 +404,7 @@ struct UniformBlockArgumentsSwitch;
 impl<'a> Rule<'a> for UniformBlockArgumentsSwitch {
     type Root = cf::Switch;
 
-    fn rewrite(&self, _: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &cf::Switch, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         uniform_successors(rw, op)
     }
 }
@@ -488,14 +488,14 @@ pub(crate) fn make_switch(ssa: &StaticSingleAssignment<'_>, flag: ValueId, defau
     s
 }
 
-fn replace_with_switch(rw: &mut Rewriter<'_, '_>, root: OpId, s: &cf::Switch) -> bool {
+fn replace_with_switch(rw: &mut RuleRewriter<'_, '_>, root: OpId, s: &cf::Switch) -> bool {
     rw.create(s, root);
     rw.replace(root, &[]);
     true
 }
 
 /// 按已知的分支值跳转（MLIR 的 `foldSwitch`）
-fn fold_switch(rw: &mut Rewriter<'_, '_>, op: OpId, r: &cf::Switch, bits: Option<u128>) -> bool {
+fn fold_switch(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &cf::Switch, bits: Option<u128>) -> bool {
     let ctx = rw.ctx();
     let ty = rw.ssa().value(r.flag).ty();
     match cases(ctx, r).into_iter().find(|c| bits.is_some() && case_bits(ctx, &c.value, ty) == bits) {
@@ -510,7 +510,7 @@ struct SwitchWithOnlyDefault;
 impl<'a> Rule<'a> for SwitchWithOnlyDefault {
     type Root = cf::Switch;
 
-    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if !r.case_destinations.is_empty() {
             return false;
         }
@@ -524,7 +524,7 @@ struct DropSwitchCasesThatMatchDefault;
 impl<'a> Rule<'a> for DropSwitchCasesThatMatchDefault {
     type Root = cf::Switch;
 
-    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let all = cases(ctx, r);
         let n = all.len();
@@ -543,7 +543,7 @@ struct ConstSwitchValue;
 impl<'a> Rule<'a> for ConstSwitchValue {
     type Root = cf::Switch;
 
-    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(v) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.flag) else { return false };
         fold_switch(rw, op, r, Some(v.unsigned()))
     }
@@ -555,7 +555,7 @@ struct PassThroughSwitch;
 impl<'a> Rule<'a> for PassThroughSwitch {
     type Root = cf::Switch;
 
-    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let mut changed = false;
@@ -589,7 +589,7 @@ struct SwitchFromSwitchOnSameCondition;
 impl<'a> Rule<'a> for SwitchFromSwitchOnSameCondition {
     type Root = cf::Switch;
 
-    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(current) = ssa.op(op).parent_block() else { return false };
@@ -615,7 +615,7 @@ struct SwitchFromDefaultSwitchOnSameCondition;
 impl<'a> Rule<'a> for SwitchFromDefaultSwitchOnSameCondition {
     type Root = cf::Switch;
 
-    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(current) = ssa.op(op).parent_block() else { return false };

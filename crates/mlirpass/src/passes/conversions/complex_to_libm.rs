@@ -13,7 +13,7 @@ use mlircontext::{AttrData, TypeData, OpId, Ty};
 use mlirformat::dialects::{complex, func};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// complex → libm 调用
 #[derive(Debug, Default, Clone, Copy)]
@@ -61,7 +61,7 @@ impl<E: Executor + Sync> Pass<E> for ComplexToLibm {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in ops {
             let Some((f, d)) = names(rw.ssa(), o) else { continue };
             let ssa = rw.ssa();

@@ -14,7 +14,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::{tosa_const_shape, tosa_storage};
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct TosaDowngrade1p1To1p0 {
     driver: Canonicalize,
@@ -61,7 +61,7 @@ fn to_i8(ctx: &Context, t: Ty) -> Ty {
     Shaped::with_elem(t, Ty::I8, ctx)
 }
 
-fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
+fn cast(rw: &mut RuleRewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
     rw.create_value(&tosa::CastOp { input: v, output: to, ..Default::default() }, before)
 }
 
@@ -70,7 +70,7 @@ struct BoolFp32CastRewrite;
 impl<'a> Rule<'a> for BoolFp32CastRewrite {
     type Root = tosa::CastOp;
 
-    fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let in_ty = rw.ty_of(r.input);
         if !((is_f32(ctx, in_ty) && is_i1(ctx, r.output)) || (is_i1(ctx, in_ty) && is_f32(ctx, r.output))) {
@@ -86,7 +86,7 @@ struct BoolGatherRewrite;
 impl<'a> Rule<'a> for BoolGatherRewrite {
     type Root = tosa::GatherOp;
 
-    fn rewrite(&self, r: &tosa::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::GatherOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let values_ty = rw.ty_of(r.values);
         if !is_i1(ctx, values_ty) || !is_i32(ctx, rw.ty_of(r.indices)) {
@@ -104,7 +104,7 @@ struct BoolScatterRewrite;
 impl<'a> Rule<'a> for BoolScatterRewrite {
     type Root = tosa::ScatterOp;
 
-    fn rewrite(&self, r: &tosa::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ScatterOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let values_ty = rw.ty_of(r.values_in);
         if !is_i1(ctx, values_ty) || !is_i32(ctx, rw.ty_of(r.indices)) {
@@ -140,7 +140,7 @@ struct MatMulTRewrite;
 impl<'a> Rule<'a> for MatMulTRewrite {
     type Root = tosa::MatmulTOp;
 
-    fn rewrite(&self, r: &tosa::MatmulTOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::MatmulTOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (a_ty, b_ty) = (rw.ty_of(r.a), rw.ty_of(r.b));
         if !matmul_types_ok(ctx, tosa_storage(ctx, a_ty), tosa_storage(ctx, b_ty), tosa_storage(ctx, r.output)) {

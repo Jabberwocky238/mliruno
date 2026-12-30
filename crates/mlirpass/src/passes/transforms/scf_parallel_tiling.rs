@@ -11,7 +11,6 @@
 
 use functable::Executor;
 use crate::consts::ConstQuery;
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -20,7 +19,7 @@ use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 分块最内层的 `scf.parallel`
 #[derive(Default)]
@@ -78,7 +77,7 @@ impl<E: Executor + Sync> Pass<E> for ScfParallelLoopTiling {
         }
         let mut loops = Vec::new();
         innermost(ssa, root, &mut loops);
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for p in loops {
             let Some(x) = rw.ssa().op(p).get::<scf::ParallelOp>() else { continue };
             if x.init_vals.is_empty() {
@@ -90,7 +89,7 @@ impl<E: Executor + Sync> Pass<E> for ScfParallelLoopTiling {
 }
 
 /// 建一个 `scf.parallel`，体是一个带归纳变量的块（终结符 `scf.reduce` 由调用方决定是否补）
-fn parallel(rw: &mut Rewriter<'_, '_>, lb: Vec<ValueId>, ub: Vec<ValueId>, step: Vec<ValueId>, at: At) -> (OpId, BlockId, Vec<ValueId>) {
+fn parallel(rw: &mut RuleRewriter<'_, '_>, lb: Vec<ValueId>, ub: Vec<ValueId>, step: Vec<ValueId>, at: At) -> (OpId, BlockId, Vec<ValueId>) {
     let n = lb.len();
     let o = rw.create_at(&scf::ParallelOp { lower_bound: lb, upper_bound: ub, step, ..Default::default() }, at);
     let r = rw.ssa().op(o).regions()[0];
@@ -100,7 +99,7 @@ fn parallel(rw: &mut Rewriter<'_, '_>, lb: Vec<ValueId>, ub: Vec<ValueId>, step:
 }
 
 /// 把 `v` 的所有使用（`except` 这个 op 的除外）换成 `new`
-fn replace_except(rw: &mut Rewriter<'_, '_>, v: ValueId, new: ValueId, except: OpId) {
+fn replace_except(rw: &mut RuleRewriter<'_, '_>, v: ValueId, new: ValueId, except: OpId) {
     let uses: Vec<(OpId, usize)> = rw.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
     for (o, i) in uses {
         if o != except {
@@ -110,7 +109,7 @@ fn replace_except(rw: &mut Rewriter<'_, '_>, v: ValueId, new: ValueId, except: O
 }
 
 /// 上游 `tileParallelLoop`
-fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64], no_min_max: bool) {
+fn tile(rw: &mut RuleRewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64], no_min_max: bool) {
     let ctx = rw.ctx();
     let before = At::Before(op);
     let zero = rw.index_const(ctx, 0, before);

@@ -33,7 +33,7 @@ use crate::passes::conversions::instruction_select::{InstructionSelect, SelectTa
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 
 use super::{block_args, const_pool, removable};
-use crate::{PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, RuleRewriter, RuleTable};
 
 /// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`；公共遍历见 [`InstructionSelect`]）
 pub type ArithToRiscv<X = riscv::Rv64> = InstructionSelect<ArithRiscvSelect<X>>;
@@ -100,7 +100,7 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
             return Ok(false);
         }
         block_args(pass, cx, ssa, f, self.cc)?;
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         memref::frame_objects::<X>(&mut rw, f);
         Ok(true)
     }

@@ -9,7 +9,7 @@ use mlirformat::dialects::x86::{self, Addr, PcRel, Symbol};
 
 use crate::passes::conversions::Cast;
 use super::emit::{Emit, XV};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// `fs` 的段号（`Addr::seg`：0..5 依次 es cs ss ds fs gs）
 const FS: u8 = 4;
@@ -19,7 +19,7 @@ struct ThreadlocalAddress;
 impl<'a> Rule<'a> for ThreadlocalAddress {
     type Root = llvm::ThreadlocalAddressOp;
 
-    fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.global).defining_op() else { return false };
         let Some(a) = rw.ssa().op(def).get::<llvm::AddressOfOp>() else { return false };

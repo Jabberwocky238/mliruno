@@ -6,7 +6,7 @@ use mlircontext::{OpId, ValueId, Attr, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::memref;
 
-use crate::Rewriter;
+use crate::RuleRewriter;
 use crate::passes::affine_apply::Ofr;
 use crate::passes::memref_view::{AliasFolder, Reassociation, SubViewParts};
 
@@ -24,7 +24,7 @@ pub(super) struct Folded {
 }
 
 /// memref 的秩
-pub(super) fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
+pub(super) fn rank(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<usize> {
     let ctx = rw.ctx();
     let t = rw.ssa().value(v).ty();
     Some(Shaped::memref(t, ctx)?.shape?.len())
@@ -39,7 +39,7 @@ fn trivial_suffix(ctx: &Context, reassociation: Attr, n: usize) -> bool {
 
 impl AliasOf {
     /// `m` 由 subview / expand_shape / collapse_shape 产生时给出那个 op
-    pub(super) fn find(rw: &Rewriter<'_, '_>, m: ValueId) -> Option<Self> {
+    pub(super) fn find(rw: &RuleRewriter<'_, '_>, m: ValueId) -> Option<Self> {
         let d = rw.ssa().value(m).defining_op()?;
         let op = rw.ssa().op(d);
         if let Some(x) = op.get::<memref::SubViewOp>() {
@@ -52,7 +52,7 @@ impl AliasOf {
     }
 
     /// 访问形状的秩为 `accessed` 时折过去不改变末尾各维的步长（上游 `AccessOpOf*Folder` 的前置检查）
-    pub(super) fn keeps_trailing(&self, rw: &Rewriter<'_, '_>, accessed: usize) -> bool {
+    pub(super) fn keeps_trailing(&self, rw: &RuleRewriter<'_, '_>, accessed: usize) -> bool {
         let ctx = rw.ctx();
         match self {
             Self::SubView(x) => {
@@ -70,7 +70,7 @@ impl AliasOf {
     }
 
     /// 在 `before` 之前算出源上的下标；`inbounds`：已知下标在界内
-    pub(super) fn fold(&self, rw: &mut Rewriter<'_, '_>, before: OpId, indices: &[ValueId], inbounds: bool) -> Option<Folded> {
+    pub(super) fn fold(&self, rw: &mut RuleRewriter<'_, '_>, before: OpId, indices: &[ValueId], inbounds: bool) -> Option<Folded> {
         let ctx = rw.ctx();
         let mut f = AliasFolder::new(rw, before);
         Some(match self {

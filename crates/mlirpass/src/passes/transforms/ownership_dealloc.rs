@@ -16,7 +16,7 @@
 //!
 //! 同上游：只支持结构化循环（块间有回边时报错），输入里不能已有 `bufferization.dealloc`。
 
-use crate::consts::{CtxBuild, IrBuild, Signature};
+use crate::consts::{CtxBuild, Signature};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -33,7 +33,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::{BufferDeallocationSimplification, Canonicalize, CommonSubexpressionElimination, ExpandRealloc, LowerDeallocations};
 use crate::behaviors::MemEffects;
-use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, RuleRewriter};
 use mlirformat::{AccessKind, AccessResource};
 
 /// 按所有权插入释放
@@ -56,7 +56,7 @@ impl<E: Executor + Sync> Pass<E> for OwnershipBasedBufferDeallocation {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for f in funcs {
             let body = rw.ssa().op(f).regions()[0];
             if rw.ssa().region(body).blocks().is_empty() {
@@ -264,7 +264,7 @@ impl State {
 
 /// 处理一个函数
 struct Dealloc<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     st: State,
     private_dynamic: bool,
     name: &'r str,

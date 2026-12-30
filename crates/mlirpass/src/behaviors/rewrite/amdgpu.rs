@@ -17,7 +17,7 @@ use mlirformat::{Const, Shaped, Scalar};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{amdgpu, arith, vector};
 
-use super::{Rewriter, Rule, RuleTable, op_rule};
+use super::{RuleRewriter, Rule, RuleTable, op_rule};
 use crate::behaviors::fold::cast_foldable_into_consumer;
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -90,7 +90,7 @@ fn out_of_bounds(ssa: &StaticSingleAssignment<'_>, memref: ValueId, indices: &[V
 }
 
 /// 换成 0 常量
-fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty) -> bool {
+fn zero(rw: &mut RuleRewriter<'_, '_>, op: OpId, ty: Ty) -> bool {
     let ctx = rw.ctx();
     let Some(z) = Scalar::zero(ctx, ctx.elem(ty)) else { return false };
     let value = if Shaped::dims_of(ty, ctx).is_some() { Const::splat(z, ty).into_attr(ctx) } else { Const { ty, values: alloc::vec![z], elements: false }.into_attr(ctx) };
@@ -102,7 +102,7 @@ struct EraseRedundantLdsBarrier;
 impl<'a> Rule<'a> for EraseRedundantLdsBarrier {
     type Root = amdgpu::LDSBarrierOp;
 
-    fn rewrite(&self, _: &amdgpu::LDSBarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &amdgpu::LDSBarrierOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         if !rw.ssa().op(op).next().is_some_and(|n| rw.ssa().op(n).is::<amdgpu::LDSBarrierOp>()) {
             return false;
         }
@@ -116,7 +116,7 @@ struct FuseMemoryCounterWait;
 impl<'a> Rule<'a> for FuseMemoryCounterWait {
     type Root = amdgpu::MemoryCounterWaitOp;
 
-    fn rewrite(&self, w: &amdgpu::MemoryCounterWaitOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, w: &amdgpu::MemoryCounterWaitOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(next) = rw.ssa().op(op).next() else { return false };
         let Some(n) = rw.ssa().op(next).get::<amdgpu::MemoryCounterWaitOp>() else { return false };
@@ -149,7 +149,7 @@ struct FoldGatherToLdsOfCast;
 impl<'a> Rule<'a> for FoldGatherToLdsOfCast {
     type Root = amdgpu::GatherToLDSOp;
 
-    fn rewrite(&self, g: &amdgpu::GatherToLDSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &amdgpu::GatherToLDSOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let src = cast_foldable_into_consumer(rw.ssa(), g.src);
         let dst = cast_foldable_into_consumer(rw.ssa(), g.dst);
         if src.is_none() && dst.is_none() {
@@ -164,7 +164,7 @@ struct GlobalLoadAsyncConstantMask;
 impl<'a> Rule<'a> for GlobalLoadAsyncConstantMask {
     type Root = amdgpu::GlobalLoadAsyncToLDSOp;
 
-    fn rewrite(&self, g: &amdgpu::GlobalLoadAsyncToLDSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &amdgpu::GlobalLoadAsyncToLDSOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(m) = g.mask else { return false };
         let Some(k) = rw.ssa().value(m).defining::<arith::Constant>().and_then(|c| ctx.attr_data(c.value).as_i64().or_else(|| matches!(ctx.attr_data(c.value), AttrData::Bool(true)).then_some(1)).or_else(|| matches!(ctx.attr_data(c.value), AttrData::Bool(false)).then_some(0))) else { return false };
@@ -182,7 +182,7 @@ struct PackScales;
 impl<'a> Rule<'a> for PackScales {
     type Root = amdgpu::ScaledMFMAOp;
 
-    fn rewrite(&self, m: &amdgpu::ScaledMFMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, m: &amdgpu::ScaledMFMAOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut new = m.clone();
         for which in [0, 1] {
@@ -243,7 +243,7 @@ impl<'a> Rule<'a> for PackScales {
 }
 
 /// 常量的动态值换成静态的（大小、步长要求非负非零；MLIR `foldDynamicIndexList`）；有改动时返回新的一组
-fn fold_list(rw: &Rewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Option<(Vec<ValueId>, Attr)> {
+fn fold_list(rw: &RuleRewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Option<(Vec<ValueId>, Attr)> {
     let ctx = rw.ctx();
     let mut st = Const::ints_of(ctx, statics)?;
     let mut d = dynamic.iter();
@@ -266,7 +266,7 @@ fn fold_list(rw: &Rewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Optio
 }
 
 /// `m` 的各组（静态的一列，动态的一列）按 [`fold_list`] 换；都没有改动为 `false`
-fn fold_lists<O: Op + Clone>(rw: &mut Rewriter<'_, '_>, op: OpId, m: &O, lists: impl FnOnce(&mut O) -> [(&mut Attr, &mut Vec<ValueId>); 3]) -> bool {
+fn fold_lists<O: Op + Clone>(rw: &mut RuleRewriter<'_, '_>, op: OpId, m: &O, lists: impl FnOnce(&mut O) -> [(&mut Attr, &mut Vec<ValueId>); 3]) -> bool {
     let mut n = m.clone();
     let mut changed = false;
     for (statics, dynamic) in lists(&mut n) {

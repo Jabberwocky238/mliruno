@@ -19,7 +19,7 @@
 //! 同上游的部分转换：只改 `realloc`，不折叠、不删死代码；静态的大小建成 `arith.constant`。
 
 use mlirformat::Shaped;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -29,7 +29,7 @@ use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::ViewTypes;
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// `memref.realloc` → `scf.if` + 分配 / 拷贝
 pub struct ExpandRealloc {
@@ -58,7 +58,7 @@ impl<E: Executor + Sync> Pass<E> for ExpandRealloc {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<memref::ReallocOp>()).collect();
         for op in work {
             let Some(r) = ssa.op(op).get::<memref::ReallocOp>() else { continue };
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             Expansion { rw: &mut rw, op, emit_deallocs: self.emit_deallocs }.expand(&r).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(op))?;
         }
         Ok(())
@@ -67,7 +67,7 @@ impl<E: Executor + Sync> Pass<E> for ExpandRealloc {
 
 /// 展开一个 `realloc`
 struct Expansion<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     op: OpId,
     emit_deallocs: bool,
 }

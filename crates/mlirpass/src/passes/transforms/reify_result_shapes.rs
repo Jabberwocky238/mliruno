@@ -11,7 +11,7 @@ use mlirformat::dialects::tensor;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::{Ofr, Reifier};
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 按推出的形状细化结果类型
 #[derive(Default)]
@@ -25,7 +25,7 @@ impl<E: Executor + Sync> Pass<E> for ReifyResultShapes {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>() || ssa.op(o).is::<tensor::ConcatOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in ops {
             let r = rw.ssa().op(o).results()[0];
             let old_id = rw.ssa().value(r).ty();

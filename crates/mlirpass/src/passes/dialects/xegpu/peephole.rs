@@ -27,7 +27,7 @@ use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStr
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use super::{block_io, chip};
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 const DYNAMIC: i64 = Shaped::DYNAMIC;
 
@@ -81,7 +81,7 @@ impl<E: Executor + Sync> Pass<E> for XeGPUPeepholeOptimizer {
 }
 
 /// 除以常数：2 的幂用逻辑右移
-fn divide(rw: &mut Rewriter<'_, '_>, v: ValueId, k: i64, before: OpId) -> ValueId {
+fn divide(rw: &mut RuleRewriter<'_, '_>, v: ValueId, k: i64, before: OpId) -> ValueId {
     if k > 0 && k & (k - 1) == 0 {
         let s = index(rw, i64::from(k.trailing_zeros()), before);
         return rw.create_value(&arith::ShRUI { lhs: v, rhs: s, result: Ty::INDEX, ..Default::default() }, before);
@@ -130,7 +130,7 @@ fn optimized(ctx: &Context, td: &TensorDesc) -> Option<TensorDesc> {
 }
 
 /// 描述符的形状与步长（MLIR `getMixedSizes` / `getMixedStrides`）
-fn mixed_sizes(rw: &Rewriter<'_, '_>, c: &xegpu::CreateNdDescOp) -> Option<(Vec<Ofr>, Vec<Ofr>)> {
+fn mixed_sizes(rw: &RuleRewriter<'_, '_>, c: &xegpu::CreateNdDescOp) -> Option<(Vec<Ofr>, Vec<Ofr>)> {
     let ctx = rw.ctx();
     if let (Some(shape), Some(strides)) = (&c.const_shape, &c.const_strides) {
         return Some((mixed(&Const::ints_of(ctx, *shape)?, &c.shape), mixed(&Const::ints_of(ctx, *strides)?, &c.strides)));
@@ -140,14 +140,14 @@ fn mixed_sizes(rw: &Rewriter<'_, '_>, c: &xegpu::CreateNdDescOp) -> Option<(Vec<
     Some((Shaped::dims_of(ty, ctx)?.into_iter().map(Ofr::C).collect(), strides.into_iter().map(Ofr::C).collect()))
 }
 
-fn zeros(rw: &mut Rewriter<'_, '_>, ty: Ty, before: OpId) -> Option<ValueId> {
+fn zeros(rw: &mut RuleRewriter<'_, '_>, ty: Ty, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let value = Const::splat(Scalar::zero(ctx, ctx.elem(ty))?, ty).into_attr(ctx);
     Some(rw.create_value(&arith::Constant { value, result: ty, ..Default::default() }, before))
 }
 
 /// 按硬件块形状逐块读，拼进 `data`（MLIR `generateLoads`）
-fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr], desc: ValueId, new: &TensorDesc, l: &xegpu::LoadNdOp, before: OpId) -> Option<ValueId> {
+fn generate_loads(rw: &mut RuleRewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr], desc: ValueId, new: &TensorDesc, l: &xegpu::LoadNdOp, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let n = offsets.len();
     let x0 = value_of(rw, offsets[n - 2], before);
@@ -189,7 +189,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
 }
 
 /// 数组长 > 1 的读：各使用者都是常数下标的 `vector.extract`
-fn extract_users(rw: &Rewriter<'_, '_>, load: OpId) -> Option<Vec<(OpId, usize)>> {
+fn extract_users(rw: &RuleRewriter<'_, '_>, load: OpId) -> Option<Vec<(OpId, usize)>> {
     let ctx = rw.ctx();
     let v = rw.ssa().op(load).results()[0];
     rw.ssa()
@@ -208,7 +208,7 @@ fn extract_users(rw: &Rewriter<'_, '_>, load: OpId) -> Option<Vec<(OpId, usize)>
 }
 
 /// 改写一个 `load_nd`（MLIR `XeGPULoadNdDescOpPattern`）
-fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &TensorDesc, desc: ValueId, inner: i64) -> Option<()> {
+fn rewrite_load(rw: &mut RuleRewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &TensorDesc, desc: ValueId, inner: i64) -> Option<()> {
     let ctx = rw.ctx();
     let l = rw.ssa().op(op).get::<xegpu::LoadNdOp>()?;
     let mut offsets = mixed(&Const::ints_of(ctx, l.const_offsets)?, &l.offsets);
@@ -250,7 +250,7 @@ struct TransposeLoads;
 impl<'a> Rule<'a> for TransposeLoads {
     type Root = xegpu::CreateNdDescOp;
 
-    fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(td) = TensorDesc::of(c.tensor_desc, ctx) else { return false };
         if !transpose_candidate(ctx, &td) || !block_io(chip(rw.ssa(), op).as_deref()) {
@@ -300,7 +300,7 @@ impl<'a> Rule<'a> for TransposeLoads {
 }
 
 /// 值的布局（MLIR `getDistributeLayoutAttr`）：`load_nd` 取其 `layout`，其余取临时属性 `layout_result_<i>`
-fn layout_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Layout> {
+fn layout_of(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Layout> {
     let ctx = rw.ctx();
     let Def::Result(op, i) = rw.ssa().value(v).def() else { return None };
     if let Some(l) = rw.ssa().op(op).get::<xegpu::LoadNdOp>() {
@@ -336,7 +336,7 @@ struct SplitReduction2d;
 impl<'a> Rule<'a> for SplitReduction2d {
     type Root = vector::MultiDimReductionOp;
 
-    fn rewrite(&self, m: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, m: &vector::MultiDimReductionOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(dims) = Const::ints_of(ctx, m.reduction_dims).filter(|d| d.len() == 2) else { return false };
         let Some(res) = layout_of(rw, rw.ssa().op(op).results()[0]).filter(Layout::for_subgroup) else { return false };

@@ -1,7 +1,6 @@
 //! 矩阵乘：`amdgpu.mfma`、`scaled_mfma`、`sparse_mfma` → `rocdl.mfma.*` / `mfma.scale.*` / `smfmac.*`
 
 use mlirformat::{Cases, Shaped};
-use crate::consts::IrBuild;
 use mlircontext::{At, Context};
 
 use mlircontext::{Attr, TypeData, FloatKind, OpId, Ty, ValueId};
@@ -9,7 +8,7 @@ use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{I32, bitcast, i32_attr, is, make, ocp_fp8};
 use crate::passes::conversions::{Cast, LlvmTypes};
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(Mfma(types, chipset)).add(ScaledMfma(types, chipset)).add(SparseMfma(types, chipset));
@@ -142,7 +141,7 @@ fn scaled_name(ctx: &Context, c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty,
 
 /// 小浮点向量操作数打包（MLIR `packSmallFloatVectorOperand`）：bf16 不允许时转 i16，
 /// ≤ 8 个 i8 转成整数，更窄 / 更多的转成 i32 向量
-fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool) -> ValueId {
+fn pack_small(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool) -> ValueId {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     if Shaped::of(t, ctx).is_none() {
@@ -167,7 +166,7 @@ fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool)
 
 /// 按名字建 `rocdl.mfma.*`
 #[allow(clippy::too_many_arguments)]
-fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, cbsz: Attr, abid: Attr, blgp_bits: i64, res: Ty) -> Option<ValueId> {
+fn build_mfma(rw: &mut RuleRewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, cbsz: Attr, abid: Attr, blgp_bits: i64, res: Ty) -> Option<ValueId> {
     // `blgp`：f64 的是取负标志，其余是 B 的置换
     let blgp = rocdl::MFMAPermB::from_index(blgp_bits).unwrap_or(rocdl::MFMAPermB::none);
     let neg = rocdl::MFMANegModifier::from_index(blgp_bits).unwrap_or(rocdl::MFMANegModifier::none);
@@ -223,7 +222,7 @@ fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: Va
 
 /// 按名字建 `rocdl.smfmac.*`
 #[allow(clippy::too_many_arguments)]
-fn build_smfmac(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, index: ValueId, cbsz: Attr, abid: Attr, res: Ty) -> Option<ValueId> {
+fn build_smfmac(rw: &mut RuleRewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, index: ValueId, cbsz: Attr, abid: Attr, res: Ty) -> Option<ValueId> {
     Some(match name {
         "rocdl.smfmac.f32.16x16x128.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
         "rocdl.smfmac.f32.16x16x128.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
@@ -259,7 +258,7 @@ fn build_smfmac(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: 
 
 /// 按名字建 `rocdl.mfma.scale.*`
 #[allow(clippy::too_many_arguments)]
-fn build_scaled(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, cbsz: rocdl::MatrixFormat, blgp: rocdl::MatrixFormat, scale: [(ValueId, i64); 2], res: Ty) -> ValueId {
+fn build_scaled(rw: &mut RuleRewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, cbsz: rocdl::MatrixFormat, blgp: rocdl::MatrixFormat, scale: [(ValueId, i64); 2], res: Ty) -> ValueId {
     let ctx = rw.ctx();
     let (sa, sb) = (scale[0].0, scale[1].0);
     let (opsel_a, opsel_b) = (i32_attr(ctx, scale[0].1), i32_attr(ctx, scale[1].1));
@@ -276,7 +275,7 @@ struct Mfma(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for Mfma {
     type Root = amdgpu::MFMAOp;
 
-    fn rewrite(&self, r: &amdgpu::MFMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::MFMAOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         if c.major != 9 || c < GFX908 {
@@ -334,7 +333,7 @@ impl<'a> Rule<'a> for Mfma {
 }
 
 /// 缩放操作数（MLIR `castScaleOperand`）：i8 零扩展成 i32，4 / 8 个 i8 的向量转成 i32 / i64
-fn cast_scale(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
+fn cast_scale(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     if Shaped::of(t, ctx).is_none() {
@@ -350,7 +349,7 @@ struct ScaledMfma(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for ScaledMfma {
     type Root = amdgpu::ScaledMFMAOp;
 
-    fn rewrite(&self, r: &amdgpu::ScaledMFMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::ScaledMFMAOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         if c.major != 9 || c < GFX950 {
@@ -416,7 +415,7 @@ fn smfmac_name(ctx: &Context, c: Chipset, m: i64, n: i64, k: i64, a: Ty, b: Ty, 
 }
 
 /// 打包向量操作数（MLIR `convertPackedVectorOperand`）：bf16 不允许时转 i16，≤ 8 位整数转成 i32（多个字时 i32 向量）
-fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool) -> ValueId {
+fn pack_vector(rw: &mut RuleRewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool) -> ValueId {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     let n = ctx.element_count(t).unwrap_or(0) as i64;
@@ -440,7 +439,7 @@ struct SparseMfma(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for SparseMfma {
     type Root = amdgpu::SparseMFMAOp;
 
-    fn rewrite(&self, r: &amdgpu::SparseMFMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::SparseMFMAOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         if c.major != 9 || c < GFX942 {

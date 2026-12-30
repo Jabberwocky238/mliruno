@@ -2,7 +2,7 @@
 //! `fat_raw_buffer_cast` 的结果时，改成取 cast 的源；基址用 cast 结果（类型不同时 `reinterpret_cast` 成 0 维），
 //! `resetOffset` 的偏移为 0。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -11,7 +11,7 @@ use mlirformat::dialects::{amdgpu, memref};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::memref_view::StridedMetadata;
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// amdgpu-resolve-strided-metadata
 pub struct AmdgpuResolveStridedMetadata {
@@ -49,7 +49,7 @@ struct MetadataOfFatRawBufferCast;
 impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
     type Root = memref::ExtractStridedMetadataOp;
 
-    fn rewrite(&self, m: &memref::ExtractStridedMetadataOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, m: &memref::ExtractStridedMetadataOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(cast_op) = rw.ssa().value(m.source).defining_op() else { return false };
         let Some(cast) = rw.ssa().op(cast_op).get::<amdgpu::FatRawBufferCastOp>() else { return false };

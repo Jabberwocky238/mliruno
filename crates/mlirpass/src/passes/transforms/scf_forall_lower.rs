@@ -9,7 +9,6 @@
 //! 静态的下界、上界、步长先依次建成 `arith.constant`（上游 `getLowerBound` / `getUpperBound` / `getStep`）。
 
 use mlirformat::Const;
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -17,7 +16,7 @@ use mlircontext::{Attr, OpId, ValueId};
 use mlirformat::dialects::scf;
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// `scf.forall` → 嵌套 `scf.for`
 #[derive(Default)]
@@ -51,7 +50,7 @@ impl<E: Executor + Sync> Pass<E> for ParallelForToNestedFors {
                 continue;
             }
             let Some(&body) = ssa.region(p.region).blocks().first() else { continue };
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             Lowering { rw: &mut rw, op }.nest(&p.lower_bound, &p.upper_bound, &p.step, body);
         }
         Ok(())
@@ -82,7 +81,7 @@ impl<E: Executor + Sync> Pass<E> for ForallToForLoop {
             if !f.outputs.is_empty() {
                 continue;
             }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             Lowering { rw: &mut rw, op }.to_for(&f);
         }
         Ok(())
@@ -101,7 +100,7 @@ impl<E: Executor + Sync> Pass<E> for ForallToParallelLoop {
             if !f.outputs.is_empty() {
                 return Err(PassError::new(Pass::<E>::name(self), "only fully bufferized scf.forall ops can be lowered to scf.parallel").at(op));
             }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             Lowering { rw: &mut rw, op }.to_parallel(&f);
         }
         Ok(())
@@ -110,7 +109,7 @@ impl<E: Executor + Sync> Pass<E> for ForallToParallelLoop {
 
 /// 改写一个 `scf.forall`
 struct Lowering<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     op: OpId,
 }
 

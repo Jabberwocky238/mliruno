@@ -8,14 +8,14 @@ use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, index_ptr, memref_meta, nd_desc, store_load_ok, tensor_desc, to_target_rank};
 use crate::passes::affine_apply::Ofr;
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 fn is_memref(ctx: &Context, t: Ty) -> bool {
     Shaped::memref(t, ctx).is_some()
 }
 
 /// gather / scatter 的逐元素偏移（MLIR `computeOffsets(.., GatherOp/ScatterOp ..)`）
-fn gather_offsets(rw: &mut Rewriter<'_, '_>, offsets: &[ValueId], indices: ValueId, strides: &[ValueId], base: ValueId, before: OpId) -> Option<ValueId> {
+fn gather_offsets(rw: &mut RuleRewriter<'_, '_>, offsets: &[ValueId], indices: ValueId, strides: &[ValueId], base: ValueId, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let mut base = base;
     for (i, &o) in offsets.iter().enumerate() {
@@ -36,7 +36,7 @@ pub(super) struct GatherLowering;
 impl<'a> Rule<'a> for GatherLowering {
     type Root = vector::GatherOp;
 
-    fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !is_memref(ctx, rw.ty_of(g.base)) {
             return false;
@@ -54,7 +54,7 @@ pub(super) struct ScatterLowering;
 impl<'a> Rule<'a> for ScatterLowering {
     type Root = vector::ScatterOp;
 
-    fn rewrite(&self, s: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &vector::ScatterOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !is_memref(ctx, rw.ty_of(s.base)) || !s.result.is_empty() {
             return false;
@@ -69,7 +69,7 @@ impl<'a> Rule<'a> for ScatterLowering {
 }
 
 /// 块读写共用：降秩到向量的秩、建描述符，返回 (描述符, 偏移)
-fn block_desc(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], vec_ty: Ty, op: OpId) -> Option<(ValueId, Vec<ValueId>, Attr)> {
+fn block_desc(rw: &mut RuleRewriter<'_, '_>, base: ValueId, indices: &[ValueId], vec_ty: Ty, op: OpId) -> Option<(ValueId, Vec<ValueId>, Attr)> {
     let ctx = rw.ctx();
     let shape = Shaped::dims_of(vec_ty, ctx)?;
     // 只有块指令有边界检查
@@ -86,7 +86,7 @@ pub(super) struct LoadLowering;
 impl<'a> Rule<'a> for LoadLowering {
     type Root = vector::LoadOp;
 
-    fn rewrite(&self, l: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, l: &vector::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !store_load_ok(ctx, l.result, rw.ty_of(l.base)) {
             return false;
@@ -101,7 +101,7 @@ pub(super) struct StoreLowering;
 impl<'a> Rule<'a> for StoreLowering {
     type Root = vector::StoreOp;
 
-    fn rewrite(&self, s: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &vector::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let vt = rw.ty_of(s.value_to_store);
         if !store_load_ok(ctx, vt, rw.ty_of(s.base)) {

@@ -31,7 +31,7 @@ use mlirformat::Dialects;
 
 use crate::analysis::{LiveValues, Reach};
 use crate::behaviors::MemEffects;
-use crate::{Behaviors, Change, FoldOutcome, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Behaviors, Change, FoldOutcome, Folded, Pass, PassCx, PassError, RuleRewriter, RuleTable};
 
 /// 按活性分析删掉没用的值
 pub struct RemoveDeadValues {
@@ -274,7 +274,7 @@ impl Cleanup {
                 return;
             }
             let ty = ssa.value(v).ty();
-            let mut rw = Rewriter::new(ssa, ctx, dialects, b);
+            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
             let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, before);
             let pv = rw.ssa().op(p).results()[0];
             rw.replace_all_uses(v, pv);
@@ -289,7 +289,7 @@ impl Cleanup {
             for i in indices(mask) {
                 let v = ssa.op(*o).operands()[i];
                 let ty = ssa.value(v).ty();
-                let mut rw = Rewriter::new(ssa, ctx, dialects, b);
+                let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
                 let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, *o);
                 let pv = rw.ssa().op(p).results()[0];
                 rw.set_operand(*o, i, pv);
@@ -350,13 +350,13 @@ impl Cleanup {
             if let Some(mask) = erased_args.get(f)
                 && ssa.op(*c).exists()
             {
-                let mut rw = Rewriter::new(ssa, ctx, dialects, b);
+                let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
                 rw.erase_operands(*c, &indices(mask));
             }
         }
         for (o, mask) in &self.operands {
             if ssa.op(*o).exists() && mask.iter().any(|&d| d) {
-                let mut rw = Rewriter::new(ssa, ctx, dialects, b);
+                let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
                 rw.erase_operands(*o, &indices(mask));
             }
         }
@@ -369,7 +369,7 @@ impl Cleanup {
                 let r = ssa.op(*c).results()[i];
                 poison(ssa, &mut poisons, r, *c);
             }
-            let mut rw = Rewriter::new(ssa, ctx, dialects, b);
+            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
             rw.erase_results(*c, &indices(mask));
         }
         // 7. 整个删掉的 op（终结符换成 ub.unreachable）
@@ -377,14 +377,14 @@ impl Cleanup {
             if !ssa.op(o).exists() {
                 continue;
             }
-            let mut rw = Rewriter::new(ssa, ctx, dialects, b);
+            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
             if ctx.has_trait(rw.ssa().op(o).data(), Traits::IS_TERMINATOR) {
                 rw.create(&ub::UnreachableOp::default(), o);
             }
             for r in ssa.op(o).results().to_vec() {
                 poison(ssa, &mut poisons, r, o);
             }
-            let mut rw = Rewriter::new(ssa, ctx, dialects, b);
+            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
             rw.erase(o);
         }
         poisons
@@ -422,7 +422,7 @@ impl RemoveDeadValues {
                     FoldOutcome::None => None,
                 }
             };
-            let mut rw = Rewriter::new(ssa, ctx, dialects, b);
+            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
             if dialects.trivially_dead(ctx, rw.ssa(), o) {
                 rw.erase(o);
             } else if let Some(vs) = folded {

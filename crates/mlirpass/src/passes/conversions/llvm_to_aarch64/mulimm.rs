@@ -8,7 +8,7 @@ use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel;
 use super::emit::{Emit, MulImm};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 公共选指令辅助函数的目标参数
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
@@ -19,7 +19,7 @@ impl<'a> Rule<'a> for MulByConst {
     type Root = llvm::MulOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 只被同块一个 `add` / `sub` 用：留给乘加合成（公共规则）
         if fused_mul(rw, op, true).is_some() || wide_result::<A64>(rw, op) {

@@ -10,7 +10,7 @@ use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, store_load_ok, tensor_desc, to_target_rank};
 use crate::passes::affine_apply::{Ofr, minor_identity};
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 /// MLIR `transferPreconditions`
 fn preconditions(ctx: &Context, base_ty: Ty, vec_ty: Ty, mask: &[ValueId], map: &AffineMap, oob: bool) -> bool {
@@ -66,7 +66,7 @@ fn permute_strides(map: &AffineMap, strides: &[ValueId]) -> Vec<ValueId> {
 }
 
 /// 逐元素偏移向量（MLIR `computeOffsets(VectorTransferOpInterface ..)`）
-fn transfer_offsets(rw: &mut Rewriter<'_, '_>, map: &AffineMap, vshape: &[i64], indices: &[ValueId], strides: &[ValueId], base: ValueId, before: OpId) -> ValueId {
+fn transfer_offsets(rw: &mut RuleRewriter<'_, '_>, map: &AffineMap, vshape: &[i64], indices: &[ValueId], strides: &[ValueId], base: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let steps: Vec<ValueId> = vshape.iter().map(|&d| { let result = ctx.vector(&[d], Ty::INDEX); rw.create_value(&vector::StepOp { result, ..Default::default() }, before) }).collect();
     let permuted = permute_strides(map, strides);
@@ -102,13 +102,13 @@ fn transfer_offsets(rw: &mut Rewriter<'_, '_>, map: &AffineMap, vshape: &[i64], 
 }
 
 /// 全真掩码 `vector.constant_mask`
-fn full_mask(rw: &mut Rewriter<'_, '_>, vshape: &[i64], before: OpId) -> ValueId {
+fn full_mask(rw: &mut RuleRewriter<'_, '_>, vshape: &[i64], before: OpId) -> ValueId {
     let ctx = rw.ctx();
     rw.create_value(&vector::ConstantMaskOp { mask_dim_sizes: ctx.dense_i64(vshape), result: ctx.vector(vshape, Ty::I1), ..Default::default() }, before)
 }
 
 /// 0 常量（MLIR `isZeroConstant`）
-fn zero_constant(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn zero_constant(rw: &RuleRewriter<'_, '_>, v: ValueId) -> bool {
     let ctx = rw.ctx();
     let Some(c) = rw.ssa().value(v).defining::<arith::Constant>() else { return false };
     match ctx.attr_data(c.value) {
@@ -123,7 +123,7 @@ pub(super) struct TransferReadLowering;
 impl<'a> Rule<'a> for TransferReadLowering {
     type Root = vector::TransferReadOp;
 
-    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(map) = AffineMap::of(r.permutation_map, ctx) else { return false };
         let oob = map.has_out_of_bounds_dim(ctx, r.in_bounds);
@@ -182,7 +182,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
     }
 }
 
-fn scattered_load(rw: &mut Rewriter<'_, '_>, r: &vector::TransferReadOp, map: &AffineMap, vshape: &[i64], op: OpId) -> bool {
+fn scattered_load(rw: &mut RuleRewriter<'_, '_>, r: &vector::TransferReadOp, map: &AffineMap, vshape: &[i64], op: OpId) -> bool {
     let Some((strides, base)) = memref_meta(rw, r.base, op) else { return false };
     let offsets = transfer_offsets(rw, map, vshape, &r.indices, &strides, base, op);
     let ptr = index_ptr(rw, r.base, op);
@@ -195,7 +195,7 @@ pub(super) struct TransferWriteLowering;
 impl<'a> Rule<'a> for TransferWriteLowering {
     type Root = vector::TransferWriteOp;
 
-    fn rewrite(&self, w: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, w: &vector::TransferWriteOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         // 只处理 memref（无结果）
         if !w.result.is_empty() {

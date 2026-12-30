@@ -14,7 +14,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::{tosa_const_shape, tosa_equalize_ranks, tosa_storage};
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct TosaOptionalDecompositions {
     driver: Canonicalize,
@@ -50,7 +50,7 @@ impl<E: Executor + Sync> Pass<E> for TosaOptionalDecompositions {
 const DYNAMIC: i64 = Shaped::DYNAMIC;
 
 /// 零点常量的值（`getInputZeroPoint` 等）
-fn zero_point(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
+fn zero_point(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<i64> {
     let k = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v)?;
     match k.values.first()? {
         Scalar::Int(i) => i64::try_from(i.signed()).ok(),
@@ -60,13 +60,13 @@ fn zero_point(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
 }
 
 /// 非 i8 的零点必须为 0（`verifyZeroPoint`）
-fn zero_point_ok(rw: &Rewriter<'_, '_>, v: ValueId, zp: i64) -> bool {
+fn zero_point_ok(rw: &RuleRewriter<'_, '_>, v: ValueId, zp: i64) -> bool {
     let ctx = rw.ctx();
     zp == 0 || matches!(ctx.ty_data(ctx.elem(rw.ty_of(v))), TypeData::Integer { width: 8, .. })
 }
 
 /// 元素类型 `elem`、形状 `shape`、值为 `v` 的 splat `tosa.const`；`attr_elem` 是常量属性所用的（存储）元素类型
-fn splat_const(rw: &mut Rewriter<'_, '_>, shape: &[i64], elem: Ty, attr_elem: Ty, v: i64, before: OpId) -> Option<ValueId> {
+fn splat_const(rw: &mut RuleRewriter<'_, '_>, shape: &[i64], elem: Ty, attr_elem: Ty, v: i64, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let s = match ctx.ty_data(attr_elem) {
         TypeData::Float(kind) => Scalar::Float(ApFloat::from_f64(*kind, v as f64)?),
@@ -78,25 +78,25 @@ fn splat_const(rw: &mut Rewriter<'_, '_>, shape: &[i64], elem: Ty, attr_elem: Ty
 }
 
 /// 一元素的填充值常量（`createPadConstTensor`）：类型取 `src` 的元素类型，值用其存储类型
-fn pad_const(rw: &mut Rewriter<'_, '_>, src: ValueId, v: i64, before: OpId) -> Option<ValueId> {
+fn pad_const(rw: &mut RuleRewriter<'_, '_>, src: ValueId, v: i64, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(src);
     splat_const(rw, &[1], ctx.elem(ty), tosa_storage(ctx, ty), v, before)
 }
 
-fn reshape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], elem: Ty, before: OpId) -> ValueId {
+fn reshape(rw: &mut RuleRewriter<'_, '_>, v: ValueId, shape: &[i64], elem: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let s = tosa_const_shape(rw, shape, before);
     rw.create_value(&tosa::ReshapeOp { input1: v, shape: s, output: ctx.tensor(shape, elem), ..Default::default() }, before)
 }
 
-fn reverse(rw: &mut Rewriter<'_, '_>, v: ValueId, axis: i64, before: OpId) -> ValueId {
+fn reverse(rw: &mut RuleRewriter<'_, '_>, v: ValueId, axis: i64, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let output = rw.ty_of(v);
     rw.create_value(&tosa::ReverseOp { input1: v, axis: ctx.integer(i128::from(axis), Ty::I32), output, ..Default::default() }, before)
 }
 
-fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perms: &[i64], before: OpId) -> ValueId {
+fn transpose(rw: &mut RuleRewriter<'_, '_>, v: ValueId, perms: &[i64], before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let shape = Shaped::dims_of(ty, ctx).unwrap_or_default();
@@ -106,7 +106,7 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perms: &[i64], before: OpId)
 }
 
 /// `tosa.pad`，结果形状按填充推出（动态维保持动态）
-fn pad(rw: &mut Rewriter<'_, '_>, v: ValueId, padding: &[i64], value: ValueId, before: OpId) -> ValueId {
+fn pad(rw: &mut RuleRewriter<'_, '_>, v: ValueId, padding: &[i64], value: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let shape: Vec<i64> = Shaped::dims_of(ty, ctx).unwrap_or_default().iter().enumerate().map(|(i, &d)| if d == DYNAMIC { d } else { d + padding[2 * i] + padding[2 * i + 1] }).collect();
@@ -126,7 +126,7 @@ struct DepthwiseConv2dIsMul;
 impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
     type Root = tosa::DepthwiseConv2dOp;
 
-    fn rewrite(&self, r: &tosa::DepthwiseConv2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::DepthwiseConv2dOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (in_ty, w_ty) = (rw.ty_of(r.input), rw.ty_of(r.weight));
         let (Some(in_shape), Some(w_shape), Some(out_shape)) = (Shaped::dims_of(in_ty, ctx), Shaped::dims_of(w_ty, ctx), Shaped::dims_of(r.output, ctx)) else { return false };
@@ -157,7 +157,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
         if w_e != res_e {
             weight = rw.create_value(&tosa::CastOp { input: weight, output: Shaped::with_elem(w_ty, res_e, ctx), ..Default::default() }, op);
         }
-        let apply_zp = |rw: &mut Rewriter<'_, 'a>, v: ValueId, zp: i64| -> Option<ValueId> {
+        let apply_zp = |rw: &mut RuleRewriter<'_, 'a>, v: ValueId, zp: i64| -> Option<ValueId> {
             if zp == 0 {
                 return Some(v);
             }
@@ -202,7 +202,7 @@ struct TransposeConvNonStrided;
 impl<'a> Rule<'a> for TransposeConvNonStrided {
     type Root = tosa::TransposeConv2dOp;
 
-    fn rewrite(&self, r: &tosa::TransposeConv2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::TransposeConv2dOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(stride), Some(out_pad)) = (Const::ints_of(ctx, r.stride), Const::ints_of(ctx, r.out_pad)) else { return false };
         if stride.iter().any(|&s| s != 1) || out_pad.len() != 4 {
@@ -239,7 +239,7 @@ struct TransposeConvStrided;
 impl<'a> Rule<'a> for TransposeConvStrided {
     type Root = tosa::TransposeConv2dOp;
 
-    fn rewrite(&self, r: &tosa::TransposeConv2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::TransposeConv2dOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(stride), Some(out_pad)) = (Const::ints_of(ctx, r.stride), Const::ints_of(ctx, r.out_pad)) else { return false };
         if stride.iter().all(|&s| s == 1) || stride.len() != 2 || out_pad.len() != 4 {

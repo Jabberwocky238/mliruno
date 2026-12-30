@@ -8,7 +8,7 @@ use mlircontext::{Attr, Dim, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, memref};
 
-use crate::Rewriter;
+use crate::RuleRewriter;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
 use super::{Reassociation, StridedMetadata, SubViewParts};
 
@@ -18,11 +18,11 @@ pub(crate) struct AliasFolder<'r, 's, 'a> {
 }
 
 impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
-    pub(crate) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId) -> Self {
+    pub(crate) fn new(rw: &'r mut RuleRewriter<'s, 'a>, before: OpId) -> Self {
         Self { b: ComposedApply::new(rw, before) }
     }
 
-    pub(crate) fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    pub(crate) fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         self.b.rw()
     }
 

@@ -7,7 +7,7 @@
 //! 2. 工作表是去重的栈：死的 op 删掉（查注册表的副作用 [`MemEffects`]）；非常量的 op 折叠（查 pass 保存的
 //!    [`Folds`](crate::Folds)），折出来的常量物化在被折叠的 op 原位置，下一轮的预扫描再把它挪上去；折不动就按优先级试
 //!    以它为根的改写规则（查 pass 保存的 [`RuleTable`]）。
-//! 3. 所有改动都经 [`Rewriter`] 做并记账，之后按记录的先后入表：新建的 op；被改的 op（含被替换的值的使用者）；
+//! 3. 所有改动都经 [`RuleRewriter`] 做并记账，之后按记录的先后入表：新建的 op；被改的 op（含被替换的值的使用者）；
 //!    删掉的 op 的操作数中剩余使用不超过两个的，其定义 op。
 //!
 //! 工作表开始前先删不可达块（不可达的代码里可以有 `%a = arith.addi %a, %a` 这类 IR，规则对它不安全）；工作表
@@ -27,8 +27,9 @@ use mlirformat::Dialects;
 use super::cse::eliminate;
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
 use crate::behaviors::MemEffects;
+use crate::rewriter::revisit_after_erase;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, RuleRewriter, RuleTable};
 
 /// 缺省最多跑几轮
 const MAX_ITERATIONS: usize = 10;
@@ -331,7 +332,7 @@ impl Driver<'_> {
             let pass = self.pass;
             // 规则导出（默认关）：改写前记下根的表达式
             let snap = if pass.export.is_some() { crate::behaviors::rule_export_before(ssa, o) } else { None };
-            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, self.behaviors).with_dom_memo(&self.dom);
+            let mut rw = RuleRewriter::for_rules(ssa, self.dialects, self.ctx, self.behaviors).with_dom_memo(&self.dom);
             if snap.is_some() {
                 rw = rw.with_trace();
             }
@@ -494,7 +495,7 @@ impl Driver<'_> {
             let mut revisit: [Option<OpId>; 4] = [None; 4];
             let mut more = Vec::new();
             let mut n = 0;
-            Rewriter::revisit_after_erase(ssa, o, o, true, |d| {
+            revisit_after_erase(ssa, o, o, true, |d| {
                 if n < revisit.len() {
                     revisit[n] = Some(d);
                 } else {
@@ -509,7 +510,7 @@ impl Driver<'_> {
             self.work.remove(o);
             return;
         }
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, self.behaviors);
+        let mut rw = RuleRewriter::for_rules(ssa, self.dialects, self.ctx, self.behaviors);
         rw.erase(o);
         let log = rw.into_log();
         self.apply(ssa, log);
@@ -536,7 +537,7 @@ impl Driver<'_> {
             self.erase(ssa, o);
             return true;
         }
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, self.behaviors);
+        let mut rw = RuleRewriter::for_rules(ssa, self.dialects, self.ctx, self.behaviors);
         let mut with = Vec::with_capacity(rs.len());
         let mut made = Vec::new();
         for (i, r) in rs.into_iter().enumerate() {

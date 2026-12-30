@@ -13,7 +13,7 @@ use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::Reifier;
-use crate::{Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, RuleTable};
 
 pub struct LinalgFoldUnitExtentDims {
     drop: RuleTable,
@@ -51,7 +51,7 @@ impl<E: Executor + Sync> Pass<E> for LinalgFoldUnitExtentDims {
             if o == root || !ssa.op(o).exists() {
                 continue;
             }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
             self.drop.apply(o, &mut rw);
         }
         self.driver.run((exec, cx), ssa, root)

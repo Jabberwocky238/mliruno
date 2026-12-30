@@ -6,7 +6,7 @@
 //! （如 max/min 的比较与选择、sitofp 的取绝对值）就地展开，位置与上游“先建再转换”相同。别的 op 用到改写过的值时
 //! 插 `builtin.unrealized_conversion_cast`。
 
-use crate::consts::{CtxBuild, IrBuild, Signature};
+use crate::consts::{CtxBuild, Signature};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -19,7 +19,7 @@ use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{builtin, func, memref, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 模拟宽整数
 pub struct ArithEmulateWideInt {
@@ -56,7 +56,7 @@ impl<E: Executor + Sync> Pass<E> for ArithEmulateWideInt {
             return Err(PassError::new(Pass::<E>::name(self), "widest-int-supported must be a power of two, at least 2"));
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         let mut e = Emu { rw: &mut rw, w: self.widest, memref: self.memref, at: At::Before(op), map: BTreeMap::new(), orig: BTreeMap::new() };
         let mut done: Vec<OpId> = Vec::new();
         for o in ops {
@@ -128,7 +128,7 @@ fn half_ty(ctx: &Context, t: Ty) -> Ty {
 }
 
 struct Emu<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     w: u32,
     memref: bool,
     at: At,

@@ -5,7 +5,7 @@
 //! - 函数的使用者都得是直接的 `func.call`；调用者是公开函数时不改；调用者本身也是候选时，它得先能改才行；
 //! - 返回处取出元素（`tensor.extract`，能折就折），调用处新建返回标量的调用，结果还有人用时用 `tensor.from_elements` 包回张量。
 
-use crate::consts::{IrBuild, Signature};
+use crate::consts::Signature;
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -18,7 +18,7 @@ use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::SymbolVisibility;
 
 use crate::behaviors::Folded;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Behaviors, Pass, PassCx, PassError, RuleRewriter};
 
 /// 单元素张量返回值改成标量
 #[derive(Default)]
@@ -41,7 +41,7 @@ impl<E: Executor + Sync> Pass<E> for ScalarizeSingleElementTensorReturn {
                 a.state(ssa, f);
             }
         }
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for f in a.order.iter().rev() {
             let (ty, returns) = a.candidates[f].clone();
             let calls = a.calls.get(f).cloned().unwrap_or_default();
@@ -158,7 +158,7 @@ fn candidate(ssa: &StaticSingleAssignment<'_>, f: OpId) -> Option<(Ty, Vec<OpId>
 }
 
 /// 建 `tensor.extract` 并试着折叠（上游 `createOrFold`）
-fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, indices: Vec<ValueId>, elem: Ty, before: OpId) -> ValueId {
+fn extract(rw: &mut RuleRewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, indices: Vec<ValueId>, elem: Ty, before: OpId) -> ValueId {
     let result_ty = elem;
     let e = rw.create(&tensor::ExtractOp { tensor, indices, result: result_ty, ..Default::default() }, before);
     let v = rw.ssa().op(e).results()[0];
@@ -178,7 +178,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, in
     new
 }
 
-fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, returns: &[OpId], calls: &[OpId]) {
+fn rewrite(rw: &mut RuleRewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, returns: &[OpId], calls: &[OpId]) {
     let ctx = rw.ctx();
     let Some(mut fo) = rw.ssa().op(f).get::<func::FuncOp>() else { return };
     let rank = Shaped::dims_of(ty, ctx).map_or(0, |d| d.len());

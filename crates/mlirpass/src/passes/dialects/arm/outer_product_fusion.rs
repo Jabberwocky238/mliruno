@@ -19,7 +19,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{arith, arm, vector};
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// arm-sme-outer-product-fusion
 pub struct ArmSmeOuterProductFusion {
@@ -73,7 +73,7 @@ impl Ext {
     }
 
     /// 在 `before` 前建一个这种扩展：`input` → `out`
-    fn create(self, rw: &mut Rewriter<'_, '_>, input: ValueId, out: Ty, before: OpId) -> ValueId {
+    fn create(self, rw: &mut RuleRewriter<'_, '_>, input: ValueId, out: Ty, before: OpId) -> ValueId {
         match self {
             Self::F => rw.create_value(&arith::ExtF { input, out, ..Default::default() }, before),
             Self::SI => rw.create_value(&arith::ExtSI { input, out, ..Default::default() }, before),
@@ -102,7 +102,7 @@ fn interleaved(ctx: &Context, t: Ty) -> Ty {
 }
 
 /// 在 `before` 前交错 `a`、`b`
-fn interleave(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
+fn interleave(rw: &mut RuleRewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = interleaved(ctx, rw.ssa().value(a).ty());
     rw.create_value(&vector::InterleaveOp { lhs: a, rhs: b, result, ..Default::default() }, before)
@@ -166,7 +166,7 @@ struct Fuse2Way;
 impl<'a> Rule<'a> for Fuse2Way {
     type Root = arm::SmeOuterProductOp;
 
-    fn rewrite(&self, _r: &arm::SmeOuterProductOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _r: &arm::SmeOuterProductOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(op2) = Part::of(ssa, op) else { return false };
@@ -205,7 +205,7 @@ struct Fuse4Way;
 impl<'a> Rule<'a> for Fuse4Way {
     type Root = arm::SmeOuterProductOp;
 
-    fn rewrite(&self, _r: &arm::SmeOuterProductOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _r: &arm::SmeOuterProductOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(op4) = Part::of(ssa, op) else { return false };
@@ -222,7 +222,7 @@ impl<'a> Rule<'a> for Fuse4Way {
             return false;
         }
         let ext = (op4.lhs.0, op4.rhs.0);
-        let pack4 = |rw: &mut Rewriter<'_, '_>, v: [ValueId; 4]| {
+        let pack4 = |rw: &mut RuleRewriter<'_, '_>, v: [ValueId; 4]| {
             let a = interleave(rw, v[0], v[2], op);
             let b = interleave(rw, v[1], v[3], op);
             interleave(rw, a, b, op)
@@ -256,7 +256,7 @@ impl<'a> Rule<'a> for SwapExtract {
     type Root = vector::ExtractOp;
     const BENEFIT: u16 = 1024;
 
-    fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(v) = Shaped::vector(r.result, ctx) else { return false };
         if v.shape.unwrap_or_default().iter().filter(|d| matches!(d, Dim::Scalable(_))).count() != 1 {
@@ -278,7 +278,7 @@ impl<'a> Rule<'a> for SwapScalableExtract {
     type Root = vector::ScalableExtractOp;
     const BENEFIT: u16 = 1024;
 
-    fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((ext, src)) = Ext::of(rw.ssa(), r.source) else { return false };
         let elem = ctx.elem(rw.ssa().value(src).ty());

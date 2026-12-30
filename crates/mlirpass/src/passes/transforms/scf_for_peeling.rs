@@ -19,7 +19,7 @@ use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::affine_apply::{MapComposer, Ofr};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 剥过的循环（两个都标）
 const PEELED: &str = "__peeled_loop__";
@@ -80,7 +80,7 @@ struct Peel {
 
 impl Peel {
     /// 常量整数操作数
-    fn konst(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
+    fn konst(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<i64> {
         match MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors()).ofr(v) {
             Ofr::C(c) => Some(c),
             Ofr::V(_) => None,
@@ -88,20 +88,20 @@ impl Peel {
     }
 
     /// `affine.apply map(operands)`（之后由驱动折叠）
-    fn apply(rw: &mut Rewriter<'_, '_>, map: AffineMap, operands: Vec<ValueId>, before: OpId) -> ValueId {
+    fn apply(rw: &mut RuleRewriter<'_, '_>, map: AffineMap, operands: Vec<ValueId>, before: OpId) -> ValueId {
         let ctx = rw.ctx();
         rw.create_value(&affine::ApplyOp { map: map.attr(ctx), map_operands: operands, result: Ty::INDEX, ..Default::default() }, before)
     }
 
     /// 克隆循环 `op` 放到 `at`
-    fn clone_loop(rw: &mut Rewriter<'_, '_>, op: OpId, at: At) -> (OpId, scf::For) {
+    fn clone_loop(rw: &mut RuleRewriter<'_, '_>, op: OpId, at: At) -> (OpId, scf::For) {
         let c = rw.clone(op, &mut Mapping::default(), at);
         let f = rw.ssa().op(c).get::<scf::For>().expect("克隆的 scf.for");
         (c, f)
     }
 
     /// 上游 `peelForLoopFirstIteration`
-    fn peel_front(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, '_>) -> Option<OpId> {
+    fn peel_front(&self, r: &scf::For, op: OpId, rw: &mut RuleRewriter<'_, '_>) -> Option<OpId> {
         let ctx = rw.ctx();
         let (lb, ub, step) = (Self::konst(rw, r.lower_bound), Self::konst(rw, r.upper_bound), Self::konst(rw, r.step));
         if let (Some(l), Some(u), Some(s)) = (lb, ub, step) {
@@ -126,7 +126,7 @@ impl Peel {
     }
 
     /// 上游 `peelForLoop`（不含之后的 `affine.min` / `affine.max` 化简）
-    fn peel_back(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, '_>) -> Option<OpId> {
+    fn peel_back(&self, r: &scf::For, op: OpId, rw: &mut RuleRewriter<'_, '_>) -> Option<OpId> {
         let ctx = rw.ctx();
         let (lb, ub, step) = (Self::konst(rw, r.lower_bound), Self::konst(rw, r.upper_bound), Self::konst(rw, r.step));
         if step.is_some_and(|s| s <= 1) {
@@ -169,7 +169,7 @@ impl Peel {
 impl<'a> Rule<'a> for Peel {
     type Root = scf::For;
 
-    fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if r.unsigned_cmp || r.attrs.iter().any(|a| ctx.sym_str(a.0) == PEELED) {
             return false;

@@ -12,10 +12,10 @@ use crate::consts::ConstQuery as _;
 
 /// 公共选指令辅助函数的目标参数
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 常量长度、非 volatile、不到 8 字节：（每次的字节数，各次的偏移）
-fn small(rw: &Rewriter<'_, '_>, len: ValueId, volatile: Attr) -> Option<(u8, Vec<i32>)> {
+fn small(rw: &RuleRewriter<'_, '_>, len: ValueId, volatile: Attr) -> Option<(u8, Vec<i32>)> {
     let ctx = rw.ctx();
     let n = rw.ssa().const_int(len).and_then(mlirformat::ApInt::as_u64)?;
     if n == 0 || n >= 8 || ctx.attr_data(volatile).as_bool() != Some(false) {
@@ -31,7 +31,7 @@ fn small(rw: &Rewriter<'_, '_>, len: ValueId, volatile: Attr) -> Option<(u8, Vec
 }
 
 /// 小复制：替换 `op`；不是小常量返回 `false`、不改 IR
-fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: Attr) -> bool {
+fn copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: Attr) -> bool {
     let Some((w, offs)) = small(rw, len, volatile) else { return false };
     let Some(k) = A64::narrow_kind(w) else { return false };
     let mut e = Emit::new(rw, op);
@@ -55,7 +55,7 @@ impl<'a> Rule<'a> for Memcpy {
     type Root = llvm::MemcpyOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         copy(rw, op, r.dst, r.src, r.len, r.is_volatile)
     }
 }
@@ -66,7 +66,7 @@ impl<'a> Rule<'a> for Memmove {
     type Root = llvm::MemmoveOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         copy(rw, op, r.dst, r.src, r.len, r.is_volatile)
     }
 }
@@ -78,7 +78,7 @@ impl<'a> Rule<'a> for Memset {
     type Root = llvm::MemsetOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::MemsetOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MemsetOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((w, offs)) = small(rw, r.len, r.is_volatile) else { return false };
         let Some(k) = A64::narrow_kind(w) else { return false };

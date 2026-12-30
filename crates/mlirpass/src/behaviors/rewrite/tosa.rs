@@ -20,7 +20,7 @@ use mlirformat::{ApFloat, Const, Scalar, Shaped};
 use mlircontext::Mapping;
 use mlirformat::dialects::{tensor, tosa};
 
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(PadIntoConv2d);
@@ -52,26 +52,26 @@ pub(super) fn register(t: &mut RuleTable) {
 const DYNAMIC: i64 = Shaped::DYNAMIC;
 
 /// 值的元素常量（定义它的 op 能折成常量）
-fn konst(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Const> {
+fn konst(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Const> {
     let k = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).filter(|k| k.elements)?;
     Some(Const { ty: k.ty, values: k.values, elements: true })
 }
 
 /// 值的整数常量各元素
-fn konst_ints(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
+fn konst_ints(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
     let ctx = rw.ctx();
     konst(rw, v)?.ints(ctx)
 }
 
 /// `tosa.const_shape` 给出的各值（`tosa::getConstShapeValues`）
-fn const_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
+fn const_shape(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
     let ctx = rw.ctx();
     let c = rw.ssa().value(v).defining::<tosa::ConstShapeOp>()?;
     Const::elements(ctx, c.values)?.ints(ctx)
 }
 
 /// 定义 `v` 的 op
-fn def_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<OpId> {
+fn def_of(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<OpId> {
     rw.ssa().value(v).defining_op()
 }
 
@@ -81,7 +81,7 @@ fn shape_type(ctx: &Context, n: usize) -> Ty {
 }
 
 /// 建 `tosa.const_shape`（`getTosaConstShape`）：动态维写成 -1，全相同时写成 splat
-pub(crate) fn tosa_const_shape(rw: &mut Rewriter<'_, '_>, values: &[i64], before: OpId) -> ValueId {
+pub(crate) fn tosa_const_shape(rw: &mut RuleRewriter<'_, '_>, values: &[i64], before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let values: Vec<i64> = values.iter().map(|&v| if v == DYNAMIC { -1 } else { v }).collect();
     let ty = ctx.tensor(&[values.len() as i64], Ty::INDEX);
@@ -92,7 +92,7 @@ pub(crate) fn tosa_const_shape(rw: &mut Rewriter<'_, '_>, values: &[i64], before
 }
 
 /// 秩不同时把低秩的一边在前面补 1 维 `tosa.reshape` 成同秩（`EqualizeRanks`）；形状不兼容返回 `None`
-pub(crate) fn tosa_equalize_ranks(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> Option<(ValueId, ValueId)> {
+pub(crate) fn tosa_equalize_ranks(rw: &mut RuleRewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> Option<(ValueId, ValueId)> {
     let ctx = rw.ctx();
     let (ta, tb) = (rw.ty_of(a), rw.ty_of(b));
     let (sa, sb) = (Shaped::dims_of(ta, ctx)?, Shaped::dims_of(tb, ctx)?);
@@ -123,7 +123,7 @@ fn ints_attr(ctx: &Context, a: Attr) -> Option<Vec<i64>> {
 // ---------------------------------------------------------------- pad 并进池化 / 卷积
 
 /// 前面 `tosa.pad` 的 H / W 填充并进 op 的 `pad`：返回 (pad 的输入, 新的 pad, pad 的填充值)
-fn fold_pad(rw: &Rewriter<'_, '_>, input: ValueId, pad: Attr) -> Option<(ValueId, Vec<i64>, ValueId)> {
+fn fold_pad(rw: &RuleRewriter<'_, '_>, input: ValueId, pad: Attr) -> Option<(ValueId, Vec<i64>, ValueId)> {
     let ctx = rw.ctx();
     let (_, p) = def_of(rw, input).and_then(|d| rw.ssa().op(d).get::<tosa::PadOp>().map(|t| (d, t)))?;
     let own = ints_attr(ctx, pad)?;
@@ -145,7 +145,7 @@ fn fold_pad(rw: &Rewriter<'_, '_>, input: ValueId, pad: Attr) -> Option<(ValueId
 }
 
 /// 填充值与输入零点相同（`checkMatchingPadConstAndZp`）
-fn pad_const_matches_zp(rw: &Rewriter<'_, '_>, pad_const: ValueId, zp: ValueId) -> bool {
+fn pad_const_matches_zp(rw: &RuleRewriter<'_, '_>, pad_const: ValueId, zp: ValueId) -> bool {
     let (Some(p), Some(z)) = (konst(rw, pad_const), konst(rw, zp)) else { return false };
     if !p.is_splat() || !z.is_splat() {
         return false;
@@ -163,7 +163,7 @@ struct PadIntoConv2d;
 impl<'a> Rule<'a> for PadIntoConv2d {
     type Root = tosa::Conv2dOp;
 
-    fn rewrite(&self, r: &tosa::Conv2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::Conv2dOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((input, pad, pad_const)) = fold_pad(rw, r.input, r.pad) else { return false };
         if !pad_const_matches_zp(rw, pad_const, r.input_zp) {
@@ -178,7 +178,7 @@ struct PadIntoDepthwiseConv2d;
 impl<'a> Rule<'a> for PadIntoDepthwiseConv2d {
     type Root = tosa::DepthwiseConv2dOp;
 
-    fn rewrite(&self, r: &tosa::DepthwiseConv2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::DepthwiseConv2dOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((input, pad, pad_const)) = fold_pad(rw, r.input, r.pad) else { return false };
         if !pad_const_matches_zp(rw, pad_const, r.input_zp) {
@@ -193,7 +193,7 @@ struct PadIntoMaxPool2d;
 impl<'a> Rule<'a> for PadIntoMaxPool2d {
     type Root = tosa::MaxPool2dOp;
 
-    fn rewrite(&self, r: &tosa::MaxPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::MaxPool2dOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((input, pad, pad_const)) = fold_pad(rw, r.input, r.pad) else { return false };
         let Some(kernel) = ints_attr(ctx, r.kernel) else { return false };
@@ -229,7 +229,7 @@ struct AvgPool2dIsNoOp;
 impl<'a> Rule<'a> for AvgPool2dIsNoOp {
     type Root = tosa::AvgPool2dOp;
 
-    fn rewrite(&self, r: &tosa::AvgPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::AvgPool2dOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.input);
         if ty != r.output || !matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Float(_)) {
@@ -251,7 +251,7 @@ struct MaxPool2dIsNoOp;
 impl<'a> Rule<'a> for MaxPool2dIsNoOp {
     type Root = tosa::MaxPool2dOp;
 
-    fn rewrite(&self, r: &tosa::MaxPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::MaxPool2dOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.input);
         if ty == r.output && all(ctx, r.kernel, 1) && all(ctx, r.stride, 1) && all(ctx, r.pad, 0) && r.nan_mode == tosa::NanPropagationMode::PROPAGATE {
@@ -275,7 +275,7 @@ struct AvgPool2dAdaptiveToAvgPool2d;
 impl<'a> Rule<'a> for AvgPool2dAdaptiveToAvgPool2d {
     type Root = tosa::AvgPool2dAdaptiveOp;
 
-    fn rewrite(&self, r: &tosa::AvgPool2dAdaptiveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::AvgPool2dAdaptiveOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(kernel), Some(stride), Some(pad)) = (const_shape(rw, r.kernel), const_shape(rw, r.stride), const_shape(rw, r.pad)) else { return false };
         let new = tosa::AvgPool2dOp {
@@ -298,7 +298,7 @@ struct MaxPool2dAdaptiveToMaxPool2d;
 impl<'a> Rule<'a> for MaxPool2dAdaptiveToMaxPool2d {
     type Root = tosa::MaxPool2dAdaptiveOp;
 
-    fn rewrite(&self, r: &tosa::MaxPool2dAdaptiveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::MaxPool2dAdaptiveOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(kernel), Some(stride), Some(pad)) = (const_shape(rw, r.kernel), const_shape(rw, r.stride), const_shape(rw, r.pad)) else { return false };
         let new = tosa::MaxPool2dOp {
@@ -321,7 +321,7 @@ struct ConcatOptimization;
 impl<'a> Rule<'a> for ConcatOptimization {
     type Root = tosa::ConcatOp;
 
-    fn rewrite(&self, r: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ConcatOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let [x] = *r.input1 else { return false };
         let xt = rw.ssa().value(x).ty();
         if xt != r.output {
@@ -333,7 +333,7 @@ impl<'a> Rule<'a> for ConcatOptimization {
 }
 
 /// 外层 `tosa.target_env` 所定级别的张量列表长度上限（`TosaLevel::MAX_TENSOR_LIST_SIZE`）
-fn max_tensor_list_size(rw: &Rewriter<'_, '_>, op: OpId) -> Option<usize> {
+fn max_tensor_list_size(rw: &RuleRewriter<'_, '_>, op: OpId) -> Option<usize> {
     let ssa = rw.ssa();
     let env = ssa.op(op).ancestors().find_map(|a| ssa.op(a).data().attr(ssa.ctx(), "tosa.target_env"))?;
     let text = Printer::attr_text(ssa.ctx(), env);
@@ -349,7 +349,7 @@ struct ConsecutiveConcatOptimization;
 impl<'a> Rule<'a> for ConsecutiveConcatOptimization {
     type Root = tosa::ConcatOp;
 
-    fn rewrite(&self, r: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ConcatOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let axis = ctx.attr_data(r.axis).as_i64();
         let mut operands = Vec::with_capacity(2 * r.input1.len());
@@ -380,7 +380,7 @@ struct SelectNotPredicate;
 impl<'a> Rule<'a> for SelectNotPredicate {
     type Root = tosa::SelectOp;
 
-    fn rewrite(&self, r: &tosa::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::SelectOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((_, not)) = def_of(rw, r.input1).and_then(|d| rw.ssa().op(d).get::<tosa::LogicalNotOp>().map(|t| (d, t))) else { return false };
         rw.update(op, &tosa::SelectOp { input1: not.input1, input2: r.input3, input3: r.input2, ..r.clone() })
     }
@@ -397,7 +397,7 @@ struct ConsolidateTransposeOptimization;
 impl<'a> Rule<'a> for ConsolidateTransposeOptimization {
     type Root = tosa::TransposeOp;
 
-    fn rewrite(&self, r: &tosa::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((_, inner)) = def_of(rw, r.input1).and_then(|d| rw.ssa().op(d).get::<tosa::TransposeOp>().map(|t| (d, t))) else { return false };
         let (Some(outer_p), Some(inner_p)) = (perms(ctx, r.perms), perms(ctx, inner.perms)) else { return false };
@@ -414,7 +414,7 @@ struct TransposeIsReshape;
 impl<'a> Rule<'a> for TransposeIsReshape {
     type Root = tosa::TransposeOp;
 
-    fn rewrite(&self, r: &tosa::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if def_of(rw, r.input1).and_then(|d| rw.ssa().op(d).get::<tosa::TransposeOp>().map(|t| (d, t))).is_some() {
             return false;
@@ -462,7 +462,7 @@ struct ClampIsNoOp;
 impl<'a> Rule<'a> for ClampIsNoOp {
     type Root = tosa::ClampOp;
 
-    fn rewrite(&self, r: &tosa::ClampOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ClampOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(r.input);
         let elem = ctx.elem(ty);
@@ -488,7 +488,7 @@ struct ClampClampOptimization;
 impl<'a> Rule<'a> for ClampClampOptimization {
     type Root = tosa::ClampOp;
 
-    fn rewrite(&self, r: &tosa::ClampOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ClampOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use tosa::NanPropagationMode::{IGNORE, PROPAGATE};
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::ClampOp>().map(|t| (d, t))) else { return false };
@@ -525,7 +525,7 @@ struct ConcatSliceOptimization;
 impl<'a> Rule<'a> for ConcatSliceOptimization {
     type Root = tosa::SliceOp;
 
-    fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((_, concat)) = def_of(rw, r.input1).and_then(|d| rw.ssa().op(d).get::<tosa::ConcatOp>().map(|t| (d, t))) else { return false };
         let Some(cs) = Shaped::dims_of(concat.output, ctx) else { return false };
@@ -558,7 +558,7 @@ struct PadSliceOptimization;
 impl<'a> Rule<'a> for PadSliceOptimization {
     type Root = tosa::SliceOp;
 
-    fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((pad_op, pad)) = def_of(rw, r.input1).and_then(|d| rw.ssa().op(d).get::<tosa::PadOp>().map(|t| (d, t))) else { return false };
         if rw.ssa().value(r.input1).uses().len() != 1 {
@@ -617,7 +617,7 @@ struct SliceDynamicSizeCanonicalization;
 impl<'a> Rule<'a> for SliceDynamicSizeCanonicalization {
     type Root = tosa::SliceOp;
 
-    fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(out) = Shaped::dims_of(r.output, ctx) else { return false };
         let Some(mut sizes) = konst_ints(rw, r.size) else { return false };
@@ -666,7 +666,7 @@ struct NonNarrowingCastsOptimization;
 impl<'a> Rule<'a> for NonNarrowingCastsOptimization {
     type Root = tosa::CastOp;
 
-    fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::CastOp>().map(|t| (d, t))) else { return false };
         let in_ty = rw.ty_of(inner.input);
@@ -712,7 +712,7 @@ struct CancellingBlockScaledCastsOptimization;
 impl<'a> Rule<'a> for CancellingBlockScaledCastsOptimization {
     type Root = tosa::CastOp;
 
-    fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::CastOp>().map(|t| (d, t))) else { return false };
         let in_ty = rw.ty_of(inner.input);
@@ -732,7 +732,7 @@ struct CancellingCastToFromBlockScaledOptimization;
 impl<'a> Rule<'a> for CancellingCastToFromBlockScaledOptimization {
     type Root = tosa::CastToBlockScaledOp;
 
-    fn rewrite(&self, r: &tosa::CastToBlockScaledOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::CastToBlockScaledOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((_, from)) = def_of(rw, r.input_data).and_then(|d| rw.ssa().op(d).get::<tosa::CastFromBlockScaledOp>().map(|t| (d, t))) else { return false };
         if rw.ty_of(from.input_data) != r.output_data || rw.ty_of(from.input_scale) != r.output_scale {
             return false;
@@ -752,7 +752,7 @@ struct RowGatherToGather;
 impl<'a> Rule<'a> for RowGatherToGather {
     type Root = tosa::RowGatherOp;
 
-    fn rewrite(&self, r: &tosa::RowGatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::RowGatherOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(k) = konst(rw, r.row_count) else { return false };
         if !k.is_splat() || k.at(0).int().map(|i| i.signed()) != Some(1) {
             return false;
@@ -810,7 +810,7 @@ struct RemoveBroadcastTileFromBinaryElementwise;
 impl<'a> Rule<'a> for RemoveBroadcastTileFromBinaryElementwise {
     type Root = tosa::TileOp;
 
-    fn rewrite(&self, r: &tosa::TileOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::TileOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let out = ssa.op(op).results()[0];

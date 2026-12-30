@@ -8,21 +8,20 @@ use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::affine;
 
 use super::{MapComposer, Ofr};
-use crate::Rewriter;
-use crate::consts::IrBuild;
+use crate::RuleRewriter;
 
 /// 在 `before` 之前建 op
 pub(crate) struct ComposedApply<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     before: OpId,
 }
 
 impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
-    pub(crate) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId) -> Self {
+    pub(crate) fn new(rw: &'r mut RuleRewriter<'s, 'a>, before: OpId) -> Self {
         Self { rw, before }
     }
 
-    pub(crate) fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    pub(crate) fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         self.rw
     }
 

@@ -9,11 +9,11 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, memref};
 
 use super::memref_cast::MemRefCast;
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 缓冲区转换；`alignment` 为新分配的对齐（0 为不写）
 pub(crate) struct BufferCast<'r, 's, 'a> {
-    pub(crate) rw: &'r mut Rewriter<'s, 'a>,
+    pub(crate) rw: &'r mut RuleRewriter<'s, 'a>,
     pub(crate) alignment: u64,
 }
 

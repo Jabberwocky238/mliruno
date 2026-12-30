@@ -14,7 +14,7 @@ use mlirformat::dialects::x86;
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use super::emit::{CC_E, Class, Emit, VV, xmm};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 64 位的前导零个数（源为 0 时 64）
 pub(super) fn clz<W: IntForm>(e: &mut Emit<'_, '_, '_, W>, x: ValueId) -> ValueId {
@@ -40,7 +40,7 @@ struct FAbs;
 impl<'a> Rule<'a> for FAbs {
     type Root = llvm::FAbsOp;
 
-    fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(c) = Class::of(ctx, rw.ssa().value(r.in_).ty()).filter(|c| c.is_float()) else { return false };
         let mut e = Emit::new(rw, op);
@@ -57,7 +57,7 @@ struct X86Intrinsic;
 impl<'a> Rule<'a> for X86Intrinsic {
     type Root = llvm::CallIntrinsicOp;
 
-    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
         let Some(name) = ctx.sym_str(*lit).strip_prefix("llvm.x86.") else { return false };

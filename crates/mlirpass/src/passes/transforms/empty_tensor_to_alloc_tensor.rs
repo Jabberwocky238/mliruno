@@ -7,7 +7,7 @@ use mlirformat::dialects::{bufferization, tensor};
 use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// `tensor.empty` → `bufferization.alloc_tensor`
 pub struct EmptyTensorToAllocTensor {
@@ -45,7 +45,7 @@ struct EmptyToAlloc;
 impl<'a> Rule<'a> for EmptyToAlloc {
     type Root = tensor::EmptyOp;
 
-    fn rewrite(&self, r: &tensor::EmptyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tensor::EmptyOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         rw.replace_with(op, &bufferization::AllocTensorOp { dynamic_sizes: r.dynamic_sizes.clone(), result: r.result, ..Default::default() })
     }
 }

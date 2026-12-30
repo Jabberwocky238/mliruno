@@ -17,7 +17,7 @@ use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// memref 布局规范化
 #[derive(Default)]
@@ -47,7 +47,7 @@ impl<E: Executor + Sync> Pass<E> for NormalizeMemRefs {
             })
             .collect();
         let funcs: Vec<OpId> = all.into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for f in funcs {
             let Some(mut x) = rw.ssa().op(f).get::<func::FuncOp>() else { continue };
             let external = rw.ssa().region(x.body).blocks().is_empty();

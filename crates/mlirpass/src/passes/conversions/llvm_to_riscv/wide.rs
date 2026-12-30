@@ -20,7 +20,7 @@ use crate::passes::conversions::Cast;
 use mlirformat::dialects::riscv::RiscvPsabi;
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 两个操作数（都是两倍 XLEN 宽）的（低半，高半）
 fn operands<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, a: ValueId, b: ValueId) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
@@ -35,13 +35,13 @@ fn pick<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, m: ValueId, a: ValueId, b: Value
 }
 
 /// 结果是不是两倍 XLEN 宽
-fn is_wide<X: Xlen>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+fn is_wide<X: Xlen>(rw: &RuleRewriter<'_, '_>, op: OpId) -> bool {
     let ctx = rw.ctx();
     wide::<X>(ctx, rw.ssa().value(rw.ssa().op(op).results()[0]).ty()).is_some()
 }
 
 /// 加：低半相加，`sltu` 求进位加进高半
-pub(in crate::passes::conversions) fn add<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
+pub(in crate::passes::conversions) fn add<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
     let ctx = rw.ctx();
     if !is_wide::<X>(rw, op) {
         return false;
@@ -57,7 +57,7 @@ pub(in crate::passes::conversions) fn add<X: RvXlen>(rw: &mut Rewriter<'_, '_>, 
 }
 
 /// 减：低半相减，`sltu` 求借位从高半减掉
-pub(in crate::passes::conversions) fn sub<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
+pub(in crate::passes::conversions) fn sub<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
     let ctx = rw.ctx();
     if !is_wide::<X>(rw, op) {
         return false;
@@ -73,7 +73,7 @@ pub(in crate::passes::conversions) fn sub<X: RvXlen>(rw: &mut Rewriter<'_, '_>, 
 }
 
 /// 乘：低半 `mul`；高半 `mulhu(a0, b0) + a0 * b1 + a1 * b0`
-pub(in crate::passes::conversions) fn mul<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
+pub(in crate::passes::conversions) fn mul<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
     let ctx = rw.ctx();
     if !is_wide::<X>(rw, op) {
         return false;
@@ -99,7 +99,7 @@ pub(in crate::passes::conversions) enum Bit {
 }
 
 /// 按位运算：两半各做
-pub(in crate::passes::conversions) fn bitwise<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bit, a: ValueId, b: ValueId) -> bool {
+pub(in crate::passes::conversions) fn bitwise<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Bit, a: ValueId, b: ValueId) -> bool {
     let ctx = rw.ctx();
     if !is_wide::<X>(rw, op) {
         return false;
@@ -124,7 +124,7 @@ pub(in crate::passes::conversions) enum Shift {
 }
 
 /// 移位：移位量是常量时直接拼两半，否则见 [`shift_var`]
-pub(in crate::passes::conversions) fn shift<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
+pub(in crate::passes::conversions) fn shift<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
     let ctx = rw.ctx();
     let xlen = X::BITS;
     if !is_wide::<X>(rw, op) {
@@ -229,7 +229,7 @@ fn shift_var<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Shift, a0: ValueId, a1: 
 }
 
 /// 两倍 XLEN 宽的漏斗移位（`left` 为 fshl）：移位量取模 2·XLEN，另一边多移一位再移余下的，免得移 2·XLEN 位
-pub(in crate::passes::conversions) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, left: bool, a: ValueId, b: ValueId, c: ValueId) -> bool {
+pub(in crate::passes::conversions) fn funnel<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, left: bool, a: ValueId, b: ValueId, c: ValueId) -> bool {
     let ctx = rw.ctx();
     let xlen = X::BITS;
     if !is_wide::<X>(rw, op) {
@@ -274,7 +274,7 @@ pub(in crate::passes::conversions) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_
 }
 
 /// 调运行库函数 `name`（实参 `args`，结果各部分 `rets`）替换 `op`：结果一个的直接替换，两个的合成一对
-pub(super) fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
+pub(super) fn libcall<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
     let Some(vals) = call(rw, op, cc, Ok(name), args, usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
         Cast::replace(rw, op, &vals);
@@ -285,7 +285,7 @@ pub(super) fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvP
 }
 
 /// 除法、取余：调 `__{div,udiv,mod,umod}{di,ti}3`
-pub(in crate::passes::conversions) fn divide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, base: &str, a: ValueId, b: ValueId) -> bool {
+pub(in crate::passes::conversions) fn divide<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, base: &str, a: ValueId, b: ValueId) -> bool {
     let xlen = X::BITS;
     if !is_wide::<X>(rw, op) {
         return false;
@@ -295,7 +295,7 @@ pub(in crate::passes::conversions) fn divide<X: RvXlen>(rw: &mut Rewriter<'_, '_
 }
 
 /// 比较（操作数两倍 XLEN 宽）：结果 0 / 1，不合进条件跳转
-pub(in crate::passes::conversions) fn icmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+pub(in crate::passes::conversions) fn icmp<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, predicate: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
     let ctx = rw.ctx();
     if wide::<X>(ctx, rw.ssa().value(lhs).ty()).is_none() {
         return false;
@@ -330,7 +330,7 @@ pub(in crate::passes::conversions) fn icmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>,
 }
 
 /// 选择（值两倍 XLEN 宽）：两半各按 `-c` 掩码选
-pub(in crate::passes::conversions) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cond: ValueId, t: ValueId, f: ValueId, res: Ty) -> bool {
+pub(in crate::passes::conversions) fn select<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cond: ValueId, t: ValueId, f: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     if wide::<X>(ctx, res).is_none() {
         return false;
@@ -346,7 +346,7 @@ pub(in crate::passes::conversions) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_
 }
 
 /// 扩展到两倍 XLEN 宽：低半是零扩展 / 符号扩展到 XLEN 的值，高半是 0 / 符号位
-pub(in crate::passes::conversions) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
+pub(in crate::passes::conversions) fn extend<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let xlen = X::BITS;
     if wide::<X>(ctx, res).is_none() {
@@ -368,7 +368,7 @@ pub(in crate::passes::conversions) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_
 }
 
 /// 截断（从两倍 XLEN 宽）：取低半，更窄的再截
-pub(in crate::passes::conversions) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: Ty) -> bool {
+pub(in crate::passes::conversions) fn truncate<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     if wide::<X>(ctx, rw.ssa().value(arg).ty()).is_none() {
         return false;
@@ -382,7 +382,7 @@ pub(in crate::passes::conversions) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, 
 }
 
 /// 常量（两倍 XLEN 宽）：两半各放进寄存器
-pub(in crate::passes::conversions) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, res: Ty) -> bool {
+pub(in crate::passes::conversions) fn constant<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, res: Ty) -> bool {
     let ctx = rw.ctx();
     if wide::<X>(ctx, res).is_none() {
         return false;
@@ -405,7 +405,7 @@ fn float_suffix(ctx: &Context, t: Ty) -> Option<&'static str> {
 }
 
 /// 整数（两倍 XLEN 宽）转浮点：`__float{,un}{di,ti}{sf,df}`
-pub(in crate::passes::conversions) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
+pub(in crate::passes::conversions) fn int_to_fp<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     if wide::<X>(ctx, rw.ssa().value(arg).ty()).is_none() {
         return false;
@@ -416,7 +416,7 @@ pub(in crate::passes::conversions) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_,
 }
 
 /// 浮点转整数（两倍 XLEN 宽，向零舍入）：`__fix{,uns}{sf,df}{di,ti}`
-pub(in crate::passes::conversions) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
+pub(in crate::passes::conversions) fn fp_to_int<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let xlen = X::BITS;
     if wide::<X>(ctx, res).is_none() {

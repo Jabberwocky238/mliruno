@@ -19,7 +19,7 @@ use mlirformat::dialects::{arith, tensor};
 use crate::passes::Ofr;
 use super::bounds::{consumer_cast_source, DYNAMIC, bound_int, tensor_like, tensor_shape};
 use super::linalg::dps_init;
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(PackCanonicalize).add(FoldFillWithPack).add(FoldTensorCastPack).add(PackSplat);
@@ -46,7 +46,7 @@ fn invert(p: &[i64]) -> Vec<i64> {
 }
 
 /// 两个分块大小相同（同一个值或同一个常量）
-fn same_tile(rw: &Rewriter<'_, '_>, a: Ofr, b: Ofr) -> bool {
+fn same_tile(rw: &RuleRewriter<'_, '_>, a: Ofr, b: Ofr) -> bool {
     match (a, b) {
         (Ofr::V(x), Ofr::V(y)) if x == y => true,
         _ => matches!((bound_int(rw, a), bound_int(rw, b)), (Some(x), Some(y)) if x == y),
@@ -55,7 +55,7 @@ fn same_tile(rw: &Rewriter<'_, '_>, a: Ofr, b: Ofr) -> bool {
 
 /// pack 与 unpack 的分块位置与外层排列相同（上游 `hasSameInnerOuterAttribute`、`haveSameTiles`）
 #[allow(clippy::too_many_arguments)]
-fn same_tiling(rw: &Rewriter<'_, '_>, pos_a: Attr, perm_a: Option<Attr>, tiles_a: Vec<Ofr>, pos_b: Attr, perm_b: Option<Attr>, tiles_b: Vec<Ofr>) -> bool {
+fn same_tiling(rw: &RuleRewriter<'_, '_>, pos_a: Attr, perm_a: Option<Attr>, tiles_a: Vec<Ofr>, pos_b: Attr, perm_b: Option<Attr>, tiles_b: Vec<Ofr>) -> bool {
     let ctx = rw.ctx();
     if dense(ctx, Some(pos_a)) != dense(ctx, Some(pos_b)) {
         return false;
@@ -109,7 +109,7 @@ fn infer_static(src: &[i64], dst: &[i64], rank: usize, inner: &[i64], perm: &[i6
 }
 
 /// `v` 换成形状 `shape` 的类型（不同时加 `tensor.cast`）
-fn cast_to_shape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], before: OpId) -> Option<ValueId> {
+fn cast_to_shape(rw: &mut RuleRewriter<'_, '_>, v: ValueId, shape: &[i64], before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     if tensor_shape(ctx, t)? == shape {
@@ -122,7 +122,7 @@ fn cast_to_shape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], before: O
 // ---------------------------------------------------------------- pack
 
 /// pack 不需要填充：分块全静态，动态的源维分块为 1，各静态维整除（上游 `paddingIsNotNeeded`）
-fn padding_not_needed(rw: &Rewriter<'_, '_>, r: &linalg::PackOp) -> bool {
+fn padding_not_needed(rw: &RuleRewriter<'_, '_>, r: &linalg::PackOp) -> bool {
     let ctx = rw.ctx();
     let Some(src) = tensor_shape(ctx, rw.ty_of(r.source)) else { return false };
     let tiles = dense(ctx, Some(r.static_inner_tiles));
@@ -148,7 +148,7 @@ struct PackCanonicalize;
 impl<'a> Rule<'a> for PackCanonicalize {
     type Root = linalg::PackOp;
 
-    fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let dest_ty = rw.ty_of(r.dest);
         if Shaped::tensor(dest_ty, ctx).is_none() {
@@ -195,7 +195,7 @@ struct FoldFillWithPack;
 impl<'a> Rule<'a> for FoldFillWithPack {
     type Root = linalg::PackOp;
 
-    fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(f) = rw.ssa().value(r.source).defining::<linalg::Fill>() else { return false };
         let Some(&value) = f.parts(rw.ssa()).inputs.first() else { return false };
         if let Some(&pad) = r.padding_value.first() {
@@ -219,7 +219,7 @@ struct FoldTensorCastPack;
 impl<'a> Rule<'a> for FoldTensorCastPack {
     type Root = linalg::PackOp;
 
-    fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let old_ty = rw.ty_of(r.dest);
         if Shaped::tensor(old_ty, ctx).is_none() {
@@ -250,7 +250,7 @@ struct PackSplat;
 impl<'a> Rule<'a> for PackSplat {
     type Root = linalg::PackOp;
 
-    fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = rw.ty_of(r.dest);
         if Shaped::tensor(t, ctx).is_none() || !is_static(ctx, t) {
@@ -270,7 +270,7 @@ impl<'a> Rule<'a> for PackSplat {
 // ---------------------------------------------------------------- unpack
 
 /// unpack 的结果只被零偏移、步长 1、只切掉填充的 `tensor.extract_slice` 用（上游 `canFoldSliceOp`）
-fn can_fold_slice(rw: &Rewriter<'_, '_>, r: &linalg::UnPackOp, s: &tensor::ExtractSliceOp) -> bool {
+fn can_fold_slice(rw: &RuleRewriter<'_, '_>, r: &linalg::UnPackOp, s: &tensor::ExtractSliceOp) -> bool {
     let ctx = rw.ctx();
     let (Some(after), Some(dest), Some(src)) = (tensor_shape(ctx, s.result), tensor_shape(ctx, rw.ty_of(r.dest)), tensor_shape(ctx, rw.ty_of(r.source))) else {
         return false;
@@ -310,7 +310,7 @@ struct UnPackCanonicalize;
 impl<'a> Rule<'a> for UnPackCanonicalize {
     type Root = linalg::UnPackOp;
 
-    fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let dest_ty = rw.ty_of(r.dest);
         if Shaped::tensor(dest_ty, ctx).is_none() {
@@ -369,7 +369,7 @@ struct FoldTensorCastUnPack;
 impl<'a> Rule<'a> for FoldTensorCastUnPack {
     type Root = linalg::UnPackOp;
 
-    fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let old_ty = rw.ty_of(r.dest);
         if Shaped::tensor(old_ty, ctx).is_none() {
@@ -396,7 +396,7 @@ struct UnPackSplat;
 impl<'a> Rule<'a> for UnPackSplat {
     type Root = linalg::UnPackOp;
 
-    fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = rw.ty_of(r.dest);
         if Shaped::tensor(t, ctx).is_none() || !is_static(ctx, t) {

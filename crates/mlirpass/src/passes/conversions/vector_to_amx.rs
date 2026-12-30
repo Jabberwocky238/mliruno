@@ -11,7 +11,7 @@
 //!   再 `vector.transfer_read` 出来。
 
 use crate::behaviors::groups_attr;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -22,7 +22,7 @@ use mlirformat::dialects::{arith, memref, ub, vector, x86};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::{strides_and_offset, ViewTypes};
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// convert-vector-to-amx
 pub struct VectorToAmx {
@@ -138,7 +138,7 @@ fn tile_type(ctx: &Context, rows: i64, cols: i64, elem: Ty) -> Ty {
 
 /// 在 `before` 前插 op 的小工具
 struct Emit<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     before: OpId,
 }
 
@@ -273,7 +273,7 @@ struct ContractionToAmx;
 impl<'a> Rule<'a> for ContractionToAmx {
     type Root = vector::ContractionOp;
 
-    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !amx_contract(rw.ssa(), c) {
             return false;

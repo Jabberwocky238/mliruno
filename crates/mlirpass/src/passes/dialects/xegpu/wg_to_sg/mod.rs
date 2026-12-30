@@ -9,7 +9,6 @@ mod coords;
 mod ops;
 
 use crate::analysis::{LayoutOps, LayoutSnapshot, fixed_vector_dims};
-use crate::consts::IrBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -19,7 +18,7 @@ use mlirformat::dialects::{builtin, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// xegpu 工作组到子组分发
 #[derive(Default)]
@@ -64,7 +63,7 @@ impl St {
 /// 改写时用到的上下文
 pub(super) struct Cx<'c, 'r, 'a> {
     pub(super) pass: PassCx<'c>,
-    pub(super) rw: &'c mut Rewriter<'r, 'a>,
+    pub(super) rw: &'c mut RuleRewriter<'r, 'a>,
     pub(super) st: &'c mut St,
     pub(super) info: &'c LayoutSnapshot,
 }
@@ -253,7 +252,7 @@ impl Cx<'_, '_, '_> {
 }
 
 /// 没改写的使用者还要原值的，换成各块（一块且类型相同直接用，否则插转换）；删掉改写过的原 op 与旧块参数
-fn finish(rw: &mut Rewriter<'_, '_>, st: &St) {
+fn finish(rw: &mut RuleRewriter<'_, '_>, st: &St) {
     for (&v, ps) in &st.conv {
         if !rw.ssa().value(v).exists() {
             continue;
@@ -305,7 +304,7 @@ impl<E: Executor + Sync> Pass<E> for XeGPUWgToSgDistribute {
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let info = LayoutSnapshot::collect(ssa, &ops);
         let mut st = St::default();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         {
             let mut c = Cx { pass: cx, rw: &mut rw, st: &mut st, info: &info };
             for &o in &ops {

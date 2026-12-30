@@ -7,7 +7,7 @@
 //!
 //! 整个 bufferization 方言非法，别的 op 剩下就报错。根须是 `builtin.module` 或函数。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -19,7 +19,7 @@ use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::transforms::LowerDeallocations;
-use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, RuleRewriter};
 
 /// bufferization → memref
 #[derive(Debug, Default, Clone, Copy)]
@@ -43,7 +43,7 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
             return Err(fail(String::from("root operation must be a builtin.module or a function")).at(op));
         }
         let clones: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<bufferization::CloneOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for c in clones {
             let Some(x) = rw.ssa().op(c).get::<bufferization::CloneOp>() else { continue };
             let output = x.output;
@@ -94,7 +94,7 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
 }
 
 /// 无秩的 clone：逐维取长度存进 `memref<?xindex>`、乘出总长，分配一维的再 `memref.reshape` 回去
-fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> ValueId {
+fn unranked(rw: &mut RuleRewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> ValueId {
     let ctx = rw.ctx();
     let output = x.output;
     let zero = rw.index_const(ctx, 0, at);

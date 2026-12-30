@@ -20,7 +20,7 @@ use mlirformat::dialects::{func, memref};
 use mlircontext::{Def, StaticSingleAssignment};
 use mlirformat::SymbolVisibility;
 
-use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, RuleRewriter};
 
 /// 把 memref 返回值改成出参
 #[derive(Default)]
@@ -46,7 +46,7 @@ impl<E: Executor + Sync> Pass<E> for BufferResultsToOutParams {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(ctx, op).map_err(|(o, m)| PassError::new(Pass::<E>::name(self), m).at(o))
     }
 }
@@ -60,7 +60,7 @@ pub(super) fn modifiable(ssa: &StaticSingleAssignment<'_>, f: &func::FuncOp, pub
 /// 一次改写；`sizes`：函数 → 各个上提的动态分配用到的（函数参数）大小
 struct OutParams<'p, 'r, 's, 'a> {
     pass: &'p BufferResultsToOutParams,
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     sizes: BTreeMap<OpId, Vec<Vec<usize>>>,
 }
 

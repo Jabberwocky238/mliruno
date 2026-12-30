@@ -12,7 +12,7 @@ use mlirformat::dialects::{arith, vector};
 use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::register_mask_folds;
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// lower-vector-mask
 pub struct LowerVectorMask {
@@ -46,7 +46,7 @@ impl<E: Executor + Sync> Pass<E> for LowerVectorMask {
 }
 
 /// `vector.mask` 里包着的那个 op
-fn inner(rw: &Rewriter<'_, '_>, m: &vector::MaskOp) -> Option<OpId> {
+fn inner(rw: &RuleRewriter<'_, '_>, m: &vector::MaskOp) -> Option<OpId> {
     let b = *rw.ssa().region(m.mask_region).blocks().first()?;
     let o = rw.ssa().block(b).first_op()?;
     (!rw.ssa().op(o).is::<vector::YieldOp>()).then_some(o)
@@ -58,7 +58,7 @@ struct MaskedTransferRead;
 impl<'a> Rule<'a> for MaskedTransferRead {
     type Root = vector::MaskOp;
 
-    fn rewrite(&self, m: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, m: &vector::MaskOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(i) = inner(rw, m) else { return false };
         let Some(r) = rw.ssa().op(i).get::<vector::TransferReadOp>() else { return false };
         if !m.passthru.is_empty() {
@@ -74,7 +74,7 @@ struct MaskedTransferWrite;
 impl<'a> Rule<'a> for MaskedTransferWrite {
     type Root = vector::MaskOp;
 
-    fn rewrite(&self, m: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, m: &vector::MaskOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(i) = inner(rw, m) else { return false };
         let Some(w) = rw.ssa().op(i).get::<vector::TransferWriteOp>() else { return false };
         let new = vector::TransferWriteOp { mask: vec![m.mask], ..w };
@@ -93,7 +93,7 @@ struct MaskedGather;
 impl<'a> Rule<'a> for MaskedGather {
     type Root = vector::MaskOp;
 
-    fn rewrite(&self, m: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, m: &vector::MaskOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(i) = inner(rw, m) else { return false };
         let Some(g) = rw.ssa().op(i).get::<vector::GatherOp>() else { return false };

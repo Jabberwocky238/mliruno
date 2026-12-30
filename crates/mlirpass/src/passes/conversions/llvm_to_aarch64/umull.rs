@@ -10,7 +10,7 @@ use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel;
 use super::emit::Emit;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// `i64` 乘法 `mul` 能用 `umull`：两边各是 `i32` 的 `zext`（给出源与只被这次乘法用的 `zext`）或 0..=`u32::MAX` 的常量，
 /// 且至少一边是 `zext`。只认源恰为 32 位的：更窄的源按约定是符号扩展的，低 32 位不等于零扩展的值
@@ -56,7 +56,7 @@ fn mul_u32_parts(ctx: &Context, e: &Emit<'_, '_, '_>, mul: OpId) -> Option<[U32S
 }
 
 /// 只被一次能用 `umull` 的乘法用到的 `zext`：留给乘法直接读源
-fn deferred_zext(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+fn deferred_zext(rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let res = ssa.op(op).results()[0];
@@ -75,7 +75,7 @@ impl<'a> Rule<'a> for Umull {
     type Root = llvm::MulOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, _: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &llvm::MulOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if fused_mul(rw, op, true).is_some() {
             return false;

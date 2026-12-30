@@ -9,7 +9,7 @@
 //! 同上游用 `createOrFold` 的地方建出就试着折叠（常量按方言物化）。tensor 方言的检查尚未移植。
 //! 出错信息：`ERROR: Runtime op verification failed\n<op>\n^ <原因>\nLocation: <位置>`；`verbose-level=0` 时不写 op。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -25,7 +25,7 @@ use mlirformat::Dialects;
 
 use crate::behaviors::Folded;
 use crate::passes::{ComposedApply, Ofr};
-use crate::{Behaviors, Generalizes, Pass, PassCx, PassError, Rewriter};
+use crate::{Behaviors, Generalizes, Pass, PassCx, PassError, RuleRewriter};
 
 /// 插入运行时检查
 pub struct GenerateRuntimeVerification {
@@ -54,7 +54,7 @@ impl<E: Executor + Sync> Pass<E> for GenerateRuntimeVerification {
             return Err(PassError::new(Pass::<E>::name(self), "generate-runtime-verification pass: set verboseLevel to 0 or 1"));
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in ops {
             let mut g = Gen { rw: &mut rw, behaviors: cx.behaviors(), dialects: cx.dialects(), verbose: self.verbose, op: o, at: At::Before(o) };
             g.verify();
@@ -65,7 +65,7 @@ impl<E: Executor + Sync> Pass<E> for GenerateRuntimeVerification {
 
 /// 给一个 op 插检查
 struct Gen<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     behaviors: &'r Behaviors,
     op: OpId,
     at: At,

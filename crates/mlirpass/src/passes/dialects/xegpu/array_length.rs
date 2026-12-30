@@ -11,7 +11,7 @@ use mlirformat::dialects::xegpu::TensorDesc;
 
 use mlirformat::dialects::{vector, xegpu};
 
-use crate::{Rewriter, Rule};
+use crate::{RuleRewriter, Rule};
 
 /// 子组宽：pvc / bmg / cri 都是 16，未知芯片同上游缺省也取 16
 const SUBGROUP_SIZE: i64 = 16;
@@ -31,7 +31,7 @@ pub(super) struct OptimizeCreateNdDesc;
 impl<'a> Rule<'a> for OptimizeCreateNdDesc {
     type Root = xegpu::CreateNdDescOp;
 
-    fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(mut td) = TensorDesc::of(c.tensor_desc, ctx) else { return false };
         // 子字节类型暂不支持
@@ -62,7 +62,7 @@ pub(super) struct OptimizeLoadNd;
 impl<'a> Rule<'a> for OptimizeLoadNd {
     type Root = xegpu::LoadNdOp;
 
-    fn rewrite(&self, l: &xegpu::LoadNdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, l: &xegpu::LoadNdOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(td) = TensorDesc::of(rw.ssa().value(l.tensor_desc).ty(), ctx) else { return false };
         let n = td.array_length;
@@ -85,7 +85,7 @@ pub(super) struct UpdateExtractStridedSlice;
 impl<'a> Rule<'a> for UpdateExtractStridedSlice {
     type Root = vector::ExtractStridedSliceOp;
 
-    fn rewrite(&self, s: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if Shaped::dims_of(rw.ssa().value(s.source).ty(), ctx).map(|d| d.len()) != Some(2) {
             return false;

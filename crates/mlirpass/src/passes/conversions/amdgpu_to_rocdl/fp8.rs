@@ -2,14 +2,13 @@
 //! `scaled_ext_packed`、`packed_scaled_trunc`、`scaled_ext_packed_matrix`
 
 use mlirformat::Shaped;
-use crate::consts::IrBuild;
 use mlircontext::{At, Context};
 use mlircontext::{FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{I32, bitcast, i1, i32_attr, make, ocp_fp8};
 use crate::passes::conversions::{Cast, LlvmTypes};
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(ExtPackedFp8(types, chipset))
@@ -41,7 +40,7 @@ fn is_fp8(c: Chipset, k: FloatKind) -> bool {
 }
 
 /// 把 `src`（原类型 `src_ty`，标量或向量）逐元素放进 `base` 类型 `wide` 的长向量
-fn widen(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, src_ty: Ty, wide: Ty, zero: bool) -> ValueId {
+fn widen(rw: &mut RuleRewriter<'_, '_>, op: OpId, src: ValueId, src_ty: Ty, wide: Ty, zero: bool) -> ValueId {
     let ctx = rw.ctx();
     let mut v = if zero {
         make(rw, op, &llvm::ZeroOp { res: wide, ..Default::default() })
@@ -62,7 +61,7 @@ fn widen(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, src_ty: Ty, wide: Ty
 }
 
 /// `existing` 操作数：有就 bitcast 成 `to`，没有就补 undef / zero
-fn existing(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, e: Option<ValueId>, to: Ty, zero: bool) -> ValueId {
+fn existing(rw: &mut RuleRewriter<'_, '_>, types: &LlvmTypes, op: OpId, e: Option<ValueId>, to: Ty, zero: bool) -> ValueId {
     match e {
         Some(e) => {
             let e = Cast::operand(rw, types, e, op);
@@ -74,7 +73,7 @@ fn existing(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, e: Option<Va
 }
 
 /// 结果 bitcast 回转换后的结果类型并替换
-fn finish(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, v: ValueId, res: Ty) -> bool {
+fn finish(rw: &mut RuleRewriter<'_, '_>, types: &LlvmTypes, op: OpId, v: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
     let rt = types.convert(ctx, res);
     let v = bitcast(rw, op, v, rt);
@@ -88,7 +87,7 @@ struct ExtPackedFp8(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for ExtPackedFp8 {
     type Root = amdgpu::ExtPackedFp8Op;
 
-    fn rewrite(&self, r: &amdgpu::ExtPackedFp8Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::ExtPackedFp8Op, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !has_fp8(self.1) {
             return false;
@@ -124,7 +123,7 @@ struct PackedTrunc2xFp8(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for PackedTrunc2xFp8 {
     type Root = amdgpu::PackedTrunc2xFp8Op;
 
-    fn rewrite(&self, r: &amdgpu::PackedTrunc2xFp8Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::PackedTrunc2xFp8Op, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !has_fp8(self.1) {
             return false;
@@ -160,7 +159,7 @@ struct PackedStochRoundFp8(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for PackedStochRoundFp8 {
     type Root = amdgpu::PackedStochRoundFp8Op;
 
-    fn rewrite(&self, r: &amdgpu::PackedStochRoundFp8Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::PackedStochRoundFp8Op, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !has_fp8(self.1) {
             return false;
@@ -207,7 +206,7 @@ struct ScaledExtPacked(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for ScaledExtPacked {
     type Root = amdgpu::ScaledExtPackedOp;
 
-    fn rewrite(&self, r: &amdgpu::ScaledExtPackedOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::ScaledExtPackedOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if self.1 != GFX950 {
             return false;
@@ -250,7 +249,7 @@ struct PackedScaledTrunc(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for PackedScaledTrunc {
     type Root = amdgpu::PackedScaledTruncOp;
 
-    fn rewrite(&self, r: &amdgpu::PackedScaledTruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::PackedScaledTruncOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if self.1 != GFX950 {
             return false;
@@ -315,7 +314,7 @@ struct ScaledExtPackedMatrix(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for ScaledExtPackedMatrix {
     type Root = amdgpu::ScaledExtPackedMatrixOp;
 
-    fn rewrite(&self, r: &amdgpu::ScaledExtPackedMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::ScaledExtPackedMatrixOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if self.1 != GFX1250 {
             return false;

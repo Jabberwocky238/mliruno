@@ -19,7 +19,7 @@ use mlircontext::{At, Mapping};
 use crate::passes::Ofr;
 use super::bounds::{DYNAMIC, bound_int, fold_constants, index_constant};
 use super::tensor_reshape::groups_attr;
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 /// 第一段的规则；`slices` 即 `use-rank-reducing-slices`
 pub(super) fn register_drop(t: &mut RuleTable, slices: bool) {
@@ -37,7 +37,7 @@ pub(super) fn register_canonicalization(t: &mut RuleTable, slices: bool) {
 // ---------------------------------------------------------------- 辅助
 
 /// 在 `at` 建 op，取它的结果；`at` 是某 op 之后或块首时挪到新 op 之后，连续建的 op 保持次序（同 MLIR 的插入点）
-fn put<'a, T: Op>(rw: &mut Rewriter<'_, 'a>, t: &T, at: &mut At) -> ValueId {
+fn put<'a, T: Op>(rw: &mut RuleRewriter<'_, 'a>, t: &T, at: &mut At) -> ValueId {
     let o = rw.create_at(t, *at);
     if matches!(at, At::After(_) | At::Start(_)) {
         *at = At::After(o);
@@ -46,7 +46,7 @@ fn put<'a, T: Op>(rw: &mut Rewriter<'_, 'a>, t: &T, at: &mut At) -> ValueId {
 }
 
 /// 各维大小，动态的建 `tensor.dim` / `memref.dim`（MLIR 的 `getMixedSizes`）
-fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Ofr> {
+fn mixed_sizes(rw: &mut RuleRewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Ofr> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let is_memref = Shaped::memref(ty, ctx).is_some();
@@ -91,7 +91,7 @@ fn ones(ctx: &Context, rank: usize, k: i64) -> Attr {
 }
 
 /// `operand` 收成 `target` 形状（MLIR `ControlDropUnitDims::collapseValue`）；做不了为 `None`
-fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], groups: &[Vec<usize>], slices: bool, before: OpId) -> Option<ValueId> {
+fn collapse_value(rw: &mut RuleRewriter<'_, '_>, operand: ValueId, target: &[i64], groups: &[Vec<usize>], slices: bool, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(operand);
     if let Some(m) = Shaped::memref(ty, ctx) {
@@ -125,7 +125,7 @@ fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], g
 }
 
 /// 恒等布局的 memref 降秩成 `target`：`subview` 偏移 0、步长 1，结果带保留维的步长（MLIR `SubViewOp::rankReduceIfNeeded`）
-fn rank_reducing_subview(rw: &mut Rewriter<'_, '_>, operand: ValueId, ty: Ty, target: &[i64], groups: &[Vec<usize>], before: OpId) -> Option<ValueId> {
+fn rank_reducing_subview(rw: &mut RuleRewriter<'_, '_>, operand: ValueId, ty: Ty, target: &[i64], groups: &[Vec<usize>], before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let shape = Shaped::dims_of(ty, ctx).unwrap_or_default();
     if shape == target {
@@ -154,7 +154,7 @@ fn rank_reducing_subview(rw: &mut Rewriter<'_, '_>, operand: ValueId, ty: Ty, ta
 }
 
 /// 新建 `tensor.expand_shape`，各维大小照源推（MLIR 的 `ExpandShapeOp` 由结果类型推 `output_shape` 的构造）
-fn expand_shape(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, groups: &[Vec<usize>], before: OpId) -> ValueId {
+fn expand_shape(rw: &mut RuleRewriter<'_, '_>, src: ValueId, result: Ty, groups: &[Vec<usize>], before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let src_sizes = mixed_sizes(rw, src, &mut At::Before(before));
     let out = Shaped::dims_of(result, ctx).unwrap_or_default();
@@ -169,7 +169,7 @@ fn expand_shape(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, groups: &[V
 }
 
 /// 结果放回原形状（MLIR `ControlDropUnitDims::expandValue`）
-fn expand_value(rw: &mut Rewriter<'_, '_>, result: ValueId, orig_dest: ValueId, groups: &[Vec<usize>], slices: bool, before: OpId) -> Option<ValueId> {
+fn expand_value(rw: &mut RuleRewriter<'_, '_>, result: ValueId, orig_dest: ValueId, groups: &[Vec<usize>], slices: bool, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let orig = rw.ty_of(orig_dest);
     if has_encoding(ctx, orig) {
@@ -243,7 +243,7 @@ struct DropUnitDims(bool);
 impl<'a> Rule<'a> for DropUnitDims {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let slices = self.0;
         let Some(maps) = linalg::NamedParts::maps_of(ctx, g.indexing_maps) else { return false };
@@ -352,7 +352,7 @@ impl<'a> Rule<'a> for DropUnitDims {
 }
 
 /// 新 generic 体内的 `linalg.index`：去掉的维换成 0，其余的维号前移
-fn replace_unit_dim_index_ops(rw: &mut Rewriter<'_, '_>, generic: OpId, unit: &[bool]) {
+fn replace_unit_dim_index_ops(rw: &mut RuleRewriter<'_, '_>, generic: OpId, unit: &[bool]) {
     let ctx = rw.ctx();
     let region = rw.ssa().op(generic).regions()[0];
     let Some(&block) = rw.ssa().region(region).blocks().first() else { return };
@@ -382,7 +382,7 @@ struct DropPadUnitDims(bool);
 impl<'a> Rule<'a> for DropPadUnitDims {
     type Root = tensor::PadOp;
 
-    fn rewrite(&self, p: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, p: &tensor::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let slices = self.0;
         let src_ty = rw.ty_of(p.source);
@@ -395,7 +395,7 @@ impl<'a> Rule<'a> for DropPadUnitDims {
         let low = Ofr::mixed_attr(ctx, p.static_low, &p.low);
         let high = Ofr::mixed_attr(ctx, p.static_high, &p.high);
         let rank = src_shape.len();
-        let zero = |rw: &Rewriter<'_, '_>, b: Ofr| bound_int(rw, b) == Some(0);
+        let zero = |rw: &RuleRewriter<'_, '_>, b: Ofr| bound_int(rw, b) == Some(0);
         let mut unit = vec![false; rank];
         let (mut new_shape, mut new_res, mut new_low, mut new_high) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for d in 0..rank {
@@ -459,7 +459,7 @@ impl<'a> Rule<'a> for DropPadUnitDims {
 }
 
 /// pad 的填充值：常量，或定义在 pad 外的值（MLIR `PadOp::getConstantPaddingValue`）
-fn constant_padding_value(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -> Option<ValueId> {
+fn constant_padding_value(rw: &RuleRewriter<'_, '_>, p: &tensor::PadOp) -> Option<ValueId> {
     let &block = rw.ssa().region(p.region).blocks().first()?;
     let last = rw.ssa().block(block).ops().last()?;
     let y = rw.ssa().op(last).get::<tensor::YieldOp>()?;
@@ -482,7 +482,7 @@ struct MoveInitOperandsToInput;
 impl<'a> Rule<'a> for MoveInitOperandsToInput {
     type Root = linalg::Generic;
 
-    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if g.inputs.iter().chain(&g.outputs).any(|&v| Shaped::memref(rw.ssa().value(v).ty(), ctx).is_some()) {
             return false;
@@ -607,7 +607,7 @@ struct RankReducedExtractSlice;
 impl<'a> Rule<'a> for RankReducedExtractSlice {
     type Root = tensor::ExtractSliceOp;
 
-    fn rewrite(&self, s: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &tensor::ExtractSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let shape = Shaped::dims_of(s.result, ctx).unwrap_or_default();
         let groups = folding_unit_dims(&shape);
@@ -632,7 +632,7 @@ struct RankReducedInsertSlice;
 impl<'a> Rule<'a> for RankReducedInsertSlice {
     type Root = tensor::InsertSliceOp;
 
-    fn rewrite(&self, s: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &tensor::InsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(src) = collapse_source(rw, s.source, op) else { return false };
         let new = tensor::InsertSliceOp { source: src, ..s.clone() };
         rw.replace_with(op, &new)
@@ -645,7 +645,7 @@ struct RankReducedParallelInsertSlice;
 impl<'a> Rule<'a> for RankReducedParallelInsertSlice {
     type Root = tensor::ParallelInsertSliceOp;
 
-    fn rewrite(&self, s: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(parent) = rw.ssa().op(op).parent_op() else { return false };
         let Some(src) = collapse_source(rw, s.source, parent) else { return false };
         rw.update(op, &tensor::ParallelInsertSliceOp { source: src, ..s.clone() })
@@ -653,7 +653,7 @@ impl<'a> Rule<'a> for RankReducedParallelInsertSlice {
 }
 
 /// 源有静态单位维时 `collapse_shape` 去掉（结果类型由分组推）
-fn collapse_source(rw: &mut Rewriter<'_, '_>, source: ValueId, before: OpId) -> Option<ValueId> {
+fn collapse_source(rw: &mut RuleRewriter<'_, '_>, source: ValueId, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(source);
     let shape = Shaped::dims_of(ty, ctx).unwrap_or_default();

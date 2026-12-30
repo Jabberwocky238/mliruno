@@ -4,7 +4,7 @@
 //! 同上游的 partial conversion：改写前先折叠 `tensor.pad`，常量的上下填充量挪进静态属性；结果的动态维是
 //! 源维长加上下填充量（`arith.addi` 建出就折叠：加 0 消去、常量换到右边）。
 
-use crate::consts::{ConstQuery, CtxBuild, IrBuild};
+use crate::consts::{ConstQuery, CtxBuild};
 use functable::Executor;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -15,7 +15,7 @@ use mlirformat::dialects::{arith, linalg, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::Ofr;
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// tensor → linalg
 #[derive(Debug, Default, Clone, Copy)]
@@ -34,7 +34,7 @@ impl<E: Executor + Sync> Pass<E> for TensorToLinalg {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let pads: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for p in pads {
             let Some(x) = rw.ssa().op(p).get::<tensor::PadOp>() else { continue };
             decompose(&mut rw, p, &x);
@@ -44,7 +44,7 @@ impl<E: Executor + Sync> Pass<E> for TensorToLinalg {
 }
 
 /// 混合的填充量；常量的值当静态的（上游 conversion 先折叠 `tensor.pad`）
-fn mixed(rw: &Rewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Vec<Ofr> {
+fn mixed(rw: &RuleRewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Vec<Ofr> {
     let ctx = rw.ctx();
     Ofr::mixed_attr(ctx, statics, dynamic).into_iter().map(|x| match x {
         Ofr::V(v) => rw.ssa().const_index(v).map_or(Ofr::V(v), Ofr::C),
@@ -52,7 +52,7 @@ fn mixed(rw: &Rewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Vec<Ofr> 
     }).collect()
 }
 
-fn value(rw: &mut Rewriter<'_, '_>, x: Ofr, at: At) -> ValueId {
+fn value(rw: &mut RuleRewriter<'_, '_>, x: Ofr, at: At) -> ValueId {
     match x {
         Ofr::V(v) => v,
         Ofr::C(k) => rw.index_const(rw.ctx(), k, at),
@@ -60,7 +60,7 @@ fn value(rw: &mut Rewriter<'_, '_>, x: Ofr, at: At) -> ValueId {
 }
 
 /// `arith.addi` 建出就折叠（上游 `createOrFold`）：加 0 消去，两边常量算出来，常量换到右边
-fn add(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, at: At) -> ValueId {
+fn add(rw: &mut RuleRewriter<'_, '_>, a: ValueId, b: ValueId, at: At) -> ValueId {
     match (rw.ssa().const_index(a), rw.ssa().const_index(b)) {
         (Some(x), Some(y)) => rw.index_const(rw.ctx(), x.wrapping_add(y), at),
         (_, Some(0)) => a,
@@ -71,7 +71,7 @@ fn add(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, at: At) -> ValueId {
 }
 
 /// 源的第 `d` 维长度（静态为常量；上游 `tensor::getMixedSize`）
-fn source_size(rw: &mut Rewriter<'_, '_>, src: ValueId, d: usize, at: At) -> Ofr {
+fn source_size(rw: &mut RuleRewriter<'_, '_>, src: ValueId, d: usize, at: At) -> Ofr {
     let ctx = rw.ctx();
     let shape = Shaped::dims_of(rw.ssa().value(src).ty(), ctx).unwrap_or_default();
     if shape[d] != i64::MIN {
@@ -82,7 +82,7 @@ fn source_size(rw: &mut Rewriter<'_, '_>, src: ValueId, d: usize, at: At) -> Ofr
 }
 
 /// 区域里 yield 的填充值是常量（区域外定义的值，或区域里的常量 op）时给出它（上游 `getConstantPaddingValue`）
-fn constant_padding(rw: &Rewriter<'_, '_>, x: &tensor::PadOp) -> Option<ValueId> {
+fn constant_padding(rw: &RuleRewriter<'_, '_>, x: &tensor::PadOp) -> Option<ValueId> {
     let ssa = rw.ssa();
     let &b = ssa.region(x.region).blocks().first()?;
     let y = ssa.op(ssa.block(b).last_op()?).get::<tensor::YieldOp>()?;
@@ -97,7 +97,7 @@ fn constant_padding(rw: &Rewriter<'_, '_>, x: &tensor::PadOp) -> Option<ValueId>
     }
 }
 
-fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
+fn decompose(rw: &mut RuleRewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
     let ctx = rw.ctx();
     let at = At::Before(p);
     let low = mixed(rw, x.static_low, &x.low);

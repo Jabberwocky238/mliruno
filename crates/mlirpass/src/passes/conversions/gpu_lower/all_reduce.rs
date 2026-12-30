@@ -4,7 +4,6 @@
 
 use mlirformat::dialects::vector::CombiningKind;
 use crate::consts::CtxBuild;
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -14,7 +13,7 @@ use mlircontext::At;
 use mlirformat::dialects::{arith, cf, gpu, memref};
 
 use crate::behaviors::vector_combine;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 const SUBGROUP: i64 = 32;
 
@@ -44,7 +43,7 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// 在 `at` 之前建，`at` 一直留在当前插入块里
 struct Gen<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     i32: Ty,
     value: Ty,
     kind: CombiningKind,
@@ -189,7 +188,7 @@ impl Gen<'_, '_, '_> {
 }
 
 /// 给 `gpu.func` 加一个工作组共享缓冲（MLIR `addWorkgroupAttribution`）
-fn workgroup_buffer(rw: &mut Rewriter<'_, '_>, func: OpId, ty: Ty) -> Option<ValueId> {
+fn workgroup_buffer(rw: &mut RuleRewriter<'_, '_>, func: OpId, ty: Ty) -> Option<ValueId> {
     let ctx = rw.ctx();
     let f = rw.ssa().op(func).get::<gpu::Func>()?;
     let entry = *rw.ssa().region(f.body).blocks().first()?;
@@ -205,7 +204,7 @@ struct AllReduce;
 impl<'a> Rule<'a> for AllReduce {
     type Root = gpu::Func;
 
-    fn rewrite(&self, _: &gpu::Func, func: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &gpu::Func, func: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let reduces: Vec<OpId> = rw.ssa().op(func).preorder().filter(|&o| rw.ssa().op(o).is::<gpu::AllReduceOp>()).collect();
         if reduces.is_empty() || reduces.iter().any(|&o| rw.ssa().op(o).get::<gpu::AllReduceOp>().is_some_and(|r| !r.uniform)) {
             return false;
@@ -218,7 +217,7 @@ impl<'a> Rule<'a> for AllReduce {
     }
 }
 
-fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
+fn lower(rw: &mut RuleRewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let ctx = rw.ctx();
     let Some(r) = rw.ssa().op(op).get::<gpu::AllReduceOp>() else { return false };
     let has_body = !rw.ssa().region(r.body).blocks().is_empty();

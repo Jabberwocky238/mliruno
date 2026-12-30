@@ -18,10 +18,9 @@ use mlirformat::dialects::{arith, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::strides_and_offset;
-use crate::consts::IrBuild;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
 use crate::passes::memref_view::StridedMetadata;
-use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 已改写过、必须保留掩码的 maskedload 上的标记
 const NEEDS_MASK: &str = "amdgpu.buffer_maskedload_needs_mask";
@@ -63,7 +62,7 @@ fn in_buffer(ctx: &Context, ty: Ty) -> bool {
 }
 
 /// 掩码是标量广播来的时给出那个标量（MLIR `matchFullMask`）
-fn full_mask(rw: &Rewriter<'_, '_>, mask: ValueId) -> Option<ValueId> {
+fn full_mask(rw: &RuleRewriter<'_, '_>, mask: ValueId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let b = ssa.op(ssa.value(mask).defining_op()?).get::<vector::BroadcastOp>()?;
@@ -71,7 +70,7 @@ fn full_mask(rw: &Rewriter<'_, '_>, mask: ValueId) -> Option<ValueId> {
 }
 
 /// `vector.load` 整读，`select` 时再按掩码与 passthru 合并（MLIR `createVectorLoadForMaskedLoad`）
-fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: At) -> ValueId {
+fn load(rw: &mut RuleRewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: At) -> ValueId {
     let l = rw.new_value(&vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result, ..Default::default() }, at);
     if !select {
         return l;
@@ -80,7 +79,7 @@ fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: A
 }
 
 /// `scf.if cond` 的两个块（`results` 为结果类型）；返回 if 与 then / else 块（无结果时 else 不建块）
-fn if_op(rw: &mut Rewriter<'_, '_>, cond: ValueId, results: Vec<Ty>, before: OpId) -> (OpId, mlircontext::BlockId, Option<mlircontext::BlockId>) {
+fn if_op(rw: &mut RuleRewriter<'_, '_>, cond: ValueId, results: Vec<Ty>, before: OpId) -> (OpId, mlircontext::BlockId, Option<mlircontext::BlockId>) {
     let with_else = !results.is_empty();
     let o = rw.create(&scf::If { condition: cond, results, ..Default::default() }, before);
     let regions = rw.ssa().op(o).regions().to_vec();
@@ -89,7 +88,7 @@ fn if_op(rw: &mut Rewriter<'_, '_>, cond: ValueId, results: Vec<Ty>, before: OpI
     (o, t, e)
 }
 
-fn yield_(rw: &mut Rewriter<'_, '_>, vs: Vec<ValueId>, b: mlircontext::BlockId) {
+fn yield_(rw: &mut RuleRewriter<'_, '_>, vs: Vec<ValueId>, b: mlircontext::BlockId) {
     rw.create_at(&scf::YieldOp { results: vs, ..Default::default() }, At::End(b));
 }
 
@@ -99,7 +98,7 @@ struct BufferMaskedLoad;
 impl<'a> Rule<'a> for BufferMaskedLoad {
     type Root = vector::MaskedLoadOp;
 
-    fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if r.attrs.iter().any(|a| ctx.sym_str(a.0) == NEEDS_MASK) {
             return false;
@@ -169,7 +168,7 @@ struct FullMaskedLoad;
 impl<'a> Rule<'a> for FullMaskedLoad {
     type Root = vector::MaskedLoadOp;
 
-    fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if in_buffer(ctx, rw.ssa().value(r.base).ty()) {
             return false;
@@ -191,7 +190,7 @@ struct FullMaskedStore;
 impl<'a> Rule<'a> for FullMaskedStore {
     type Root = vector::MaskedStoreOp;
 
-    fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(cond) = full_mask(rw, r.mask) else { return false };
         let (_, t, _) = if_op(rw, cond, Vec::new(), op);
         rw.create_at(&vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() }, At::End(t));

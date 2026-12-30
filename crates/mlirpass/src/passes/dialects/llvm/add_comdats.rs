@@ -13,7 +13,7 @@ use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::llvm::{self, Comdat};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 放 comdat 选择器的 `llvm.comdat` 的名字（同上游）
 const COMDAT: &str = "__llvm_comdat";
@@ -61,7 +61,7 @@ impl<E: Executor + Sync> Pass<E> for AddComdats {
             return Ok(());
         }
         let existing = ssa.block(top).ops().find(|&o| ssa.op(o).get::<llvm::ComdatOp>().is_some_and(|c| symbol_name(ctx, c.sym_name.0).as_deref() == Some(COMDAT)));
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         let body = match existing {
             Some(c) => {
                 let region = rw.ssa().op(c).regions()[0];

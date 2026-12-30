@@ -4,7 +4,7 @@ use mlircontext::OpId;
 
 use crate::behaviors::{ISelTarget, VecOp};
 use super::emit::Emit;
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// AArch64
 #[derive(Clone, Copy)]
@@ -52,7 +52,7 @@ impl ISelTarget for Aarch64 {
         's: 'r,
         'a: 's;
 
-    fn emit<'r, 's, 'a>(&self, rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Emit<'r, 's, 'a>
+    fn emit<'r, 's, 'a>(&self, rw: &'r mut RuleRewriter<'s, 'a>, at: OpId) -> Emit<'r, 's, 'a>
     where
         's: 'r,
         'a: 's,

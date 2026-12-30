@@ -5,7 +5,7 @@
 //! （同类型的 `tensor.cast` / 重排直接取源，`divsi x, 1` 取 `x`，`tensor.extract` 常量取标量常量）；op 的创建顺序与上游一致。
 
 use crate::behaviors::groups_attr;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -18,7 +18,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use super::Lowering;
 use crate::passes::Ofr;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// tosa 的形状类 op → tensor
 pub struct TosaToTensor {
@@ -63,24 +63,24 @@ fn with_shape(ctx: &Context, ty: Ty, shape: &[i64]) -> Ty {
 }
 
 /// `tosa.const_shape` 的各值
-pub(super) fn const_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
+pub(super) fn const_shape(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
     let ctx = rw.ctx();
     let c = rw.ssa().value(v).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstShapeOp>())?;
     Const::elements(ctx, c.values)?.ints(ctx)
 }
 
-pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
+pub(super) fn index(rw: &mut RuleRewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     rw.index_const(rw.ctx(), k, At::Before(before))
 }
 
 /// `tensor.dim v, d`（下标常量先建）
-pub(super) fn dim(rw: &mut Rewriter<'_, '_>, v: ValueId, d: usize, before: OpId) -> ValueId {
+pub(super) fn dim(rw: &mut RuleRewriter<'_, '_>, v: ValueId, d: usize, before: OpId) -> ValueId {
     let index = index(rw, d as i64, before);
     rw.create_value(&tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 常量建成 `index`，值照用
-fn value(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {
+fn value(rw: &mut RuleRewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {
     match x {
         Ofr::V(v) => v,
         Ofr::C(k) => index(rw, k, before),
@@ -88,14 +88,14 @@ fn value(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {
 }
 
 /// 各维大小，动态的建 `tensor.dim`（MLIR `tensor::getMixedSizes`）
-fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Vec<Ofr> {
+fn mixed_sizes(rw: &mut RuleRewriter<'_, '_>, v: ValueId, before: OpId) -> Vec<Ofr> {
     let ctx = rw.ctx();
     let shape = shape_of(ctx, rw.ty_of(v));
     shape.iter().enumerate().map(|(d, &k)| if k == DYNAMIC { Ofr::V(dim(rw, v, d, before)) } else { Ofr::C(k) }).collect()
 }
 
 /// 类型不同才建 `tensor.cast`（`createOrFold`）
-fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
+fn cast(rw: &mut RuleRewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
     if rw.ty_of(v) == to {
         return v;
     }
@@ -113,7 +113,7 @@ fn signless(ctx: &Context, ty: Ty) -> Ty {
 }
 
 /// 类型不同时插 `builtin.unrealized_conversion_cast`
-fn materialize(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
+fn materialize(rw: &mut RuleRewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
     if rw.ty_of(v) == to {
         return v;
     }
@@ -224,7 +224,7 @@ fn collapse_groups(src: &[i64], dst: &[i64]) -> Vec<Vec<usize>> {
 }
 
 /// `collapse_shape`，同类型就是源（`createOrFold`）
-fn collapse(rw: &mut Rewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> ValueId {
+fn collapse(rw: &mut RuleRewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let from = rw.ty_of(input);
     if from == to {
@@ -235,7 +235,7 @@ fn collapse(rw: &mut Rewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> 
 }
 
 /// `expand_shape`，输出形状由结果类型推（MLIR `inferExpandShapeOutputShape`）；同类型取源，`expand(collapse(x))` 同 x 类型取 x
-fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> ValueId {
+fn expand(rw: &mut RuleRewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let from = rw.ty_of(input);
     let out = shape_of(ctx, to);
@@ -274,7 +274,7 @@ struct Reshape;
 impl<'a> Rule<'a> for Reshape {
     type Root = tosa::ReshapeOp;
 
-    fn rewrite(&self, r: &tosa::ReshapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &tosa::ReshapeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let input_ty = rw.ty_of(r.input1);
         if Shaped::dims_of(input_ty, ctx).is_none() {
@@ -306,7 +306,7 @@ struct Slice;
 impl<'a> Rule<'a> for Slice {
     type Root = tosa::SliceOp;
 
-    fn rewrite(&self, s: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &tosa::SliceOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(rank) = Shaped::dims_of(s.output, ctx).map(|d| d.len()) else { return false };
         let (Some(starts), Some(sizes)) = (const_shape(rw, s.start), const_shape(rw, s.size)) else { return false };
@@ -352,7 +352,7 @@ struct Pad;
 impl<'a> Rule<'a> for Pad {
     type Root = tosa::PadOp;
 
-    fn rewrite(&self, p: &tosa::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, p: &tosa::PadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(padding) = const_shape(rw, p.padding) else { return false };
         let rank = shape_of(ctx, rw.ty_of(p.input1)).len();
@@ -408,7 +408,7 @@ struct Concat;
 impl<'a> Rule<'a> for Concat {
     type Root = tosa::ConcatOp;
 
-    fn rewrite(&self, c: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, c: &tosa::ConcatOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(result_shape) = Shaped::dims_of(c.output, ctx) else { return false };
         let Some(axis) = ctx.attr_data(c.axis).as_i64() else { return false };

@@ -19,10 +19,10 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use super::cmp::int_compare;
 use super::{HighBits, Dest, ISel, value_width, ISelTarget, Select, SelectRule, select_as, Test, split_root, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
-use crate::{Rewriter, RuleTable};
+use crate::{RuleRewriter, RuleTable};
 
 /// 块 `b` 在布局上的下一块（选指令各目标共用）
-pub(crate) fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
+pub(crate) fn next_block(rw: &RuleRewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
     let ssa = rw.ssa();
     let r = ssa.block(b).parent()?;
     ssa.region(r).blocks().get(ssa.block(b).index() + 1).copied()
@@ -148,7 +148,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         // `and; mov #1; eor; cbz` → 一条）
         // `tbz` 只能跳 ±32KB（`b.cond` 是 ±1MB），没有分支放宽：只在不大的函数里用（llvm op 不过 3000 个，机器码远不到
         // 8192 条）。按块长累加、到上限就停：逐个 op 数的话，大函数里每个跳转都要走几千个
-        let near = |rw: &crate::Rewriter<'_, '_>| {
+        let near = |rw: &crate::RuleRewriter<'_, '_>| {
             const SMALL: usize = 3000;
             let ssa = rw.ssa();
             ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>() || ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).is_some_and(|f| {

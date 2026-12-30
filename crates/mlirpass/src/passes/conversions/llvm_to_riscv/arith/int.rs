@@ -19,7 +19,7 @@ use mlirformat::dialects::{arith, index, riscv};
 use crate::passes::conversions::Cast;
 use crate::behaviors::op_rule;
 use crate::passes::conversions::llvm_to_riscv::{Bin, Class, Emit, int_op, min_max_value};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 展开成几条指令的二元运算
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ enum Expand {
 }
 
 /// 展开的二元运算：转换并替换 `op`；`i1` 与放不进寄存器的类型不做
-fn expand<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Expand, lhs: ValueId, rhs: ValueId) -> bool {
+fn expand<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, k: Expand, lhs: ValueId, rhs: ValueId) -> bool {
     let ctx = rw.ctx();
     let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     if w == 1 {
@@ -105,7 +105,7 @@ struct SizeOf<X> {
 impl<'a, X: RvXlen> Rule<'a> for SizeOf<X> {
     type Root = index::SizeOfOp;
 
-    fn rewrite(&self, _: &index::SizeOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, _: &index::SizeOfOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut e = Emit::<X>::new(rw, op);
         let v = e.li(ctx, i64::from(X::BITS / 8));
@@ -124,7 +124,7 @@ struct AddUIExtended<X> {
 impl<'a, X: RvXlen> Rule<'a> for AddUIExtended<X> {
     type Root = arith::AddUIExtended;
 
-    fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
         if w == 1 {
@@ -147,7 +147,7 @@ struct SubUIExtended<X> {
 impl<'a, X: RvXlen> Rule<'a> for SubUIExtended<X> {
     type Root = arith::SubUIExtended;
 
-    fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
         if w == 1 {
@@ -164,7 +164,7 @@ impl<'a, X: RvXlen> Rule<'a> for SubUIExtended<X> {
 
 /// 全宽乘积的低半与高半（`signed` 为有符号）：与 XLEN 等宽用 `mul` + `mulh[u]`；不到一半宽的乘积放得下，乘完拆；
 /// 其余（RV64 上 33..63 位）不做
-fn mul_extended<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, lhs: ValueId, rhs: ValueId) -> bool {
+fn mul_extended<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, signed: bool, lhs: ValueId, rhs: ValueId) -> bool {
     let ctx = rw.ctx();
     let xlen = X::BITS;
     let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };

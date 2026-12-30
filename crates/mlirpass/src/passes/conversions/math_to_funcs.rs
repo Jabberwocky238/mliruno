@@ -9,7 +9,7 @@
 //!   `min-width-of-fpowi-exponent`（缺省 1）的 `fpowi`。
 
 use mlircontext::AttrTrait;
-use crate::consts::{IrBuild, Signature};
+use crate::consts::Signature;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -21,7 +21,7 @@ use mlirformat::{ApInt, Const, Scalar, Shaped, Printer};
 use mlirformat::dialects::{arith, cf, func, math, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// math op 换成调用软件实现
 pub struct MathToFuncs {
@@ -105,7 +105,7 @@ impl<E: Executor + Sync> Pass<E> for MathToFuncs {
         let Some(&body) = ssa.region(r).blocks().first() else { return Ok(()) };
         let ops: Vec<(OpId, Kind, String, Signature)> =
             ssa.op(root).preorder().skip(1).filter_map(|o| self.classify(ssa, o).map(|(k, n, t)| (o, k, n, t))).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         let mut made: Vec<String> = Vec::new();
         for (_, kind, name, fty) in &ops {
             if !made.contains(name) {
@@ -122,7 +122,7 @@ impl<E: Executor + Sync> Pass<E> for MathToFuncs {
 
 /// 构造函数体用的小工具：在 `at` 处接着建
 struct B<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     at: At,
 }
 
@@ -169,7 +169,7 @@ impl<'a> B<'_, '_, 'a> {
 }
 
 /// 在模块体 `body` 末尾建软件实现
-fn build_func(rw: &mut Rewriter<'_, '_>, body: BlockId, kind: Kind, name: &str, fty: Signature) {
+fn build_func(rw: &mut RuleRewriter<'_, '_>, body: BlockId, kind: Kind, name: &str, fty: Signature) {
     let ctx = rw.ctx();
     let inputs = fty.inputs.clone();
     let linkage = mlirformat::Linkage::LinkonceOdr;
@@ -400,7 +400,7 @@ fn ctlz(ctx: &Context, b: &mut B<'_, '_, '_>, t: Ty, arg: ValueId) {
 }
 
 /// 把 `o` 换成调用 `@name`；向量先逐元素拆开
-fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
+fn lower(rw: &mut RuleRewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
     let ctx = rw.ctx();
     let operands = rw.ssa().op(o).operands().to_vec();
     let rty_id = rw.ssa().value(rw.ssa().op(o).results()[0]).ty();

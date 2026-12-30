@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, Dim, TypeData, FloatKind, OpId, ShapedKind, Signedness, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::emitc;
 
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 
 /// `!emitc.size_t`
@@ -107,7 +107,7 @@ pub(super) fn with_signedness(ctx: &Context, t: Ty, unsigned: bool) -> Ty {
 }
 
 /// 上游 `adaptValueType`：`v` 不是 `ty` 类型时插 `emitc.cast`（在 `before` 之前）
-pub(super) fn adapt(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Ty, before: OpId) -> ValueId {
+pub(super) fn adapt(rw: &mut RuleRewriter<'_, '_>, v: ValueId, ty: Ty, before: OpId) -> ValueId {
     if rw.ssa().value(v).ty() == ty {
         return v;
     }
@@ -120,6 +120,6 @@ pub(super) fn lvalue(ctx: &Context, t: Ty) -> Ty {
 }
 
 /// `emitc.constant`
-pub(super) fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
+pub(super) fn constant(rw: &mut RuleRewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
     rw.create_value(&emitc::ConstantOp { value: attr, result, ..Default::default() }, before)
 }

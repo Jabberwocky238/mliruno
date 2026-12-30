@@ -1,7 +1,7 @@
-//! 缓冲化改写：包着 [`Rewriter`]，提供取缓冲区、换结果、分配、拷贝等（上游 `getBuffer`、`replaceOpWithBufferizedValues`
+//! 缓冲化改写：包着 [`RuleRewriter`]，提供取缓冲区、换结果、分配、拷贝等（上游 `getBuffer`、`replaceOpWithBufferizedValues`
 //! 与 `BufferizationOptions` 的 `allocationFn` / `memCpyFn` / `castFn`）。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
@@ -12,17 +12,17 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::buffer_cast::BufferCast;
 use super::{BufferAnalysis, BufferizeOptions, OneShotState};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 缓冲化改写
 pub struct Bufferizer<'r, 's, 'a> {
-    rw: Rewriter<'s, 'a>,
+    rw: RuleRewriter<'s, 'a>,
     options: &'r BufferizeOptions,
     state: Option<&'r OneShotState>,
 }
 
 impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
-    pub fn new(rw: Rewriter<'s, 'a>, options: &'r BufferizeOptions) -> Self {
+    pub fn new(rw: RuleRewriter<'s, 'a>, options: &'r BufferizeOptions) -> Self {
         Self { rw, options, state: None }
     }
 
@@ -36,7 +36,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         self.rw.ssa()
     }
 
-    pub fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    pub fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         &mut self.rw
     }
 
@@ -44,7 +44,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         self.options
     }
 
-    pub(crate) fn into_rewriter(self) -> Rewriter<'s, 'a> {
+    pub(crate) fn into_rewriter(self) -> RuleRewriter<'s, 'a> {
         self.rw
     }
 

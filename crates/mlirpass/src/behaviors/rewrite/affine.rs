@@ -16,7 +16,7 @@ use mlirformat::dialects::{affine, arith};
 
 use crate::passes::MapComposer;
 
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(DropLinearizeLeadingZero);
@@ -28,7 +28,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// MLIR `SimplifyAffineOp` 的公共部分：合并、规范化（映射，下标）；没有变化时为 `None`
-fn simplify_map(rw: &Rewriter<'_, '_>, map: Attr, indices: &[ValueId]) -> Option<(Attr, Vec<ValueId>)> {
+fn simplify_map(rw: &RuleRewriter<'_, '_>, map: Attr, indices: &[ValueId]) -> Option<(Attr, Vec<ValueId>)> {
     let ctx = rw.ctx();
     let old = AffineMap::of(map, ctx)?;
     let mut m = old.clone();
@@ -49,7 +49,7 @@ struct SimplifyAffineLoad;
 impl<'a> Rule<'a> for SimplifyAffineLoad {
     type Root = affine::LoadOp;
 
-    fn rewrite(&self, l: &affine::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, l: &affine::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((map, indices)) = simplify_map(rw, l.map, &l.indices) else { return false };
         rw.update(op, &affine::LoadOp { map, indices, ..l.clone() })
     }
@@ -61,7 +61,7 @@ struct SimplifyAffineStore;
 impl<'a> Rule<'a> for SimplifyAffineStore {
     type Root = affine::StoreOp;
 
-    fn rewrite(&self, s: &affine::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &affine::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((map, indices)) = simplify_map(rw, s.map, &s.indices) else { return false };
         rw.update(op, &affine::StoreOp { map, indices, ..s.clone() })
     }
@@ -73,7 +73,7 @@ struct SimplifyAffineVectorLoad;
 impl<'a> Rule<'a> for SimplifyAffineVectorLoad {
     type Root = affine::VectorLoadOp;
 
-    fn rewrite(&self, l: &affine::VectorLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, l: &affine::VectorLoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((map, indices)) = simplify_map(rw, l.map, &l.indices) else { return false };
         rw.update(op, &affine::VectorLoadOp { map, indices, ..l.clone() })
     }
@@ -85,7 +85,7 @@ struct SimplifyAffineVectorStore;
 impl<'a> Rule<'a> for SimplifyAffineVectorStore {
     type Root = affine::VectorStoreOp;
 
-    fn rewrite(&self, s: &affine::VectorStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &affine::VectorStoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some((map, indices)) = simplify_map(rw, s.map, &s.indices) else { return false };
         rw.update(op, &affine::VectorStoreOp { map, indices, ..s.clone() })
     }
@@ -97,7 +97,7 @@ struct DropLinearizeLeadingZero;
 impl<'a> Rule<'a> for DropLinearizeLeadingZero {
     type Root = affine::LinearizeIndexOp;
 
-    fn rewrite(&self, l: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, l: &affine::LinearizeIndexOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(&lead) = l.multi_index.first() else { return false };
         let zero = rw.ssa().value(lead).defining::<arith::Constant>().is_some_and(|c| ctx.attr_data(c.value).as_i64() == Some(0));
@@ -127,7 +127,7 @@ impl<'a> Rule<'a> for DropLinearizeLeadingZero {
 }
 
 /// 循环界规范化后的（映射，操作数）；`lower` 为下界（常量界取最大，上界取最小）。没有变化时为 `None`
-fn simplify_bound(rw: &Rewriter<'_, '_>, map: Attr, operands: &[ValueId], lower: bool) -> Option<(Attr, Vec<ValueId>)> {
+fn simplify_bound(rw: &RuleRewriter<'_, '_>, map: Attr, operands: &[ValueId], lower: bool) -> Option<(Attr, Vec<ValueId>)> {
     let ctx = rw.ctx();
     let old = AffineMap::of(map, ctx)?;
     let mut m = old.clone();
@@ -156,7 +156,7 @@ struct SimplifyAffineFor;
 impl<'a> Rule<'a> for SimplifyAffineFor {
     type Root = affine::ForOp;
 
-    fn rewrite(&self, f: &affine::ForOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, f: &affine::ForOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let lb = simplify_bound(rw, f.lower_bound_map, &f.lower_bound_operands, true);
         let ub = simplify_bound(rw, f.upper_bound_map, &f.upper_bound_operands, false);
         if lb.is_none() && ub.is_none() {

@@ -8,21 +8,21 @@ use alloc::vec::Vec;
 use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{ub, vector};
 
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 pub(super) struct VectorUnroll<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     before: OpId,
     /// `vector<..xindex>`
     ty: Ty,
 }
 
 impl<'r, 's, 'a> VectorUnroll<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId, ty: Ty) -> Self {
+    pub(super) fn new(rw: &'r mut RuleRewriter<'s, 'a>, before: OpId, ty: Ty) -> Self {
         Self { rw, before, ty }
     }
 
-    pub(super) fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    pub(super) fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         self.rw
     }
 

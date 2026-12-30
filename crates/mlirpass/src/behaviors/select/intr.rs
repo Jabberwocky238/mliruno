@@ -18,10 +18,10 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use super::wide;
 use super::{HighBits, ISel, ISelTarget, Select, SelectRule, select_as};
 use crate::consts::ConstQuery;
-use crate::{Rewriter, RuleTable};
+use crate::{RuleRewriter, RuleTable};
 
 /// 整数位宽（2..=64）
-fn width<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<u32> {
+fn width<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<u32> {
     let ctx = rw.ctx();
     E::width_of(ctx, rw.ssa().value(v).ty()).filter(|&w| w > 1)
 }

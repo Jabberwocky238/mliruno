@@ -14,10 +14,10 @@ use mlirformat::dialects::llvm;
 use crate::behaviors::ISel;
 use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, XV};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 浮点类的大小；不是 f32 / f64 时为 `None`
-fn fp(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<FloatReg> {
+fn fp(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<FloatReg> {
     let ctx = rw.ctx();
     Class::of(ctx, rw.ssa().value(v).ty()).and_then(Class::fp).map(|size| FloatReg { size, num: None })
 }
@@ -27,7 +27,7 @@ struct FAbs;
 impl<'a> Rule<'a> for FAbs {
     type Root = llvm::FAbsOp;
 
-    fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.in_) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
@@ -66,7 +66,7 @@ impl<'a> Rule<'a> for FAbsBits {
     type Root = llvm::BitcastOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(size) = Class::of(ctx, r.res).and_then(Class::fp) else { return false };
         let bits: u32 = match size {
@@ -118,7 +118,7 @@ struct MaxNum;
 impl<'a> Rule<'a> for MaxNum {
     type Root = llvm::MaxNumOp;
 
-    fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.a) else { return false };
         let mut e = Emit::new(rw, op);
         let (Some(x), Some(y)) = (e.get(r.a), e.get(r.b)) else { return false };
@@ -131,7 +131,7 @@ struct MinNum;
 impl<'a> Rule<'a> for MinNum {
     type Root = llvm::MinNumOp;
 
-    fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.a) else { return false };
         let mut e = Emit::new(rw, op);
         let (Some(x), Some(y)) = (e.get(r.a), e.get(r.b)) else { return false };
@@ -144,7 +144,7 @@ struct Pmull64;
 impl<'a> Rule<'a> for Pmull64 {
     type Root = llvm::CallIntrinsicOp;
 
-    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if !matches!(ctx.attr_data(r.intrin), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == "llvm.aarch64.neon.pmull64") || r.args.len() != 2 {
             return false;
@@ -174,7 +174,7 @@ struct Unary;
 impl<'a> Rule<'a> for Unary {
     type Root = llvm::CallIntrinsicOp;
 
-    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
         let &[a] = r.args.as_slice() else { return false };
@@ -205,7 +205,7 @@ struct Crc32;
 impl<'a> Rule<'a> for Crc32 {
     type Root = llvm::CallIntrinsicOp;
 
-    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
         let Some(insn) = ctx.sym_str(*lit).strip_prefix("llvm.aarch64.") else { return false };
@@ -240,7 +240,7 @@ struct NeonBinary;
 impl<'a> Rule<'a> for NeonBinary {
     type Root = llvm::CallIntrinsicOp;
 
-    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
         let Some(rest) = ctx.sym_str(*lit).strip_prefix("llvm.aarch64.neon.") else { return false };
@@ -284,7 +284,7 @@ impl<'a> Rule<'a> for CtPop {
     type Root = llvm::CtPopOp;
     const BENEFIT: u16 = 2;
 
-    fn rewrite(&self, r: &llvm::CtPopOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CtPopOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(w) = <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(ctx, rw.ssa().value(r.in_).ty()).filter(|&w| w > 1) else { return false };
         let mut e = Emit::new(rw, op);

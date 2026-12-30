@@ -8,7 +8,6 @@
 //! - 体：把原 op 克隆一份，操作数换成块参数、结果类型换成元素类型（属性原样带上），再 `linalg.yield`。
 
 use functable::Executor;
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -17,7 +16,7 @@ use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{linalg, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 有秩张量上的逐元素 op 换成 `linalg.generic`
 #[derive(Debug, Default, Clone, Copy)]
@@ -60,7 +59,7 @@ impl<E: Executor + Sync> Pass<E> for ElementwiseToLinalg {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| matches(&cx, ssa, o)).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in ops {
             convert(&mut rw, o);
         }
@@ -69,7 +68,7 @@ impl<E: Executor + Sync> Pass<E> for ElementwiseToLinalg {
 }
 
 /// 上游 `ConvertAnyElementwiseMappableOpOnRankedTensors::matchAndRewrite`
-fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
+fn convert(rw: &mut RuleRewriter<'_, '_>, o: OpId) {
     let ctx = rw.ctx();
     let operands = rw.ssa().op(o).operands().to_vec();
     let results = rw.ssa().op(o).results().to_vec();

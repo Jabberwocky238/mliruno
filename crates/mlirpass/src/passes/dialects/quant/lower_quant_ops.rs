@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context, AttrTrait, TypeTrait};
 use mlirformat::{AffineExpr, AffineMap, Scalar, Shaped};
@@ -18,7 +18,7 @@ use mlirformat::dialects::quant::{QuantParams, UniformQuantized};
 use mlirformat::dialects::{arith, linalg, quant, shape, tensor};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, RuleRewriter};
 
 /// 展开 `quant.qcast` / `quant.dcast`
 #[derive(Default)]
@@ -38,7 +38,7 @@ impl<E: Executor + Sync> Pass<E> for LowerQuantOps {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<quant::QuantizeCastOp>() || ssa.op(o).is::<quant::DequantizeCastOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for o in ops {
             let quantize = rw.ssa().op(o).is::<quant::QuantizeCastOp>();
             if !(Lower { rw: &mut rw, at: At::Before(o), quantize }).op(ctx, o) {
@@ -78,7 +78,7 @@ fn dense_body(shape: &[i64], leaves: &[String]) -> String {
 
 /// 在 `at` 处建 op 的小工具
 struct Lower<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     at: At,
     quantize: bool,
 }

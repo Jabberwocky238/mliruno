@@ -13,13 +13,13 @@ use mlircontext::{Def, StaticSingleAssignment};
 use smallvec::SmallVec;
 
 use crate::behaviors::region_branch::{InputOperands, Operand, OperandInputs, Point, RegionBranch, Successor, invert};
-use super::{Rewriter, Rule};
+use super::{RuleRewriter, Rule};
 use crate::BranchCx;
 
 /// 后继操作数 ↔ 后继输入（两个方向都算好）
-pub(super) type BranchMap = Rc<Branches>;
+pub(crate) type BranchMap = Rc<Branches>;
 
-pub(super) struct Branches {
+pub(crate) struct Branches {
     /// 后继操作数 → 后继输入
     map: OperandInputs,
     /// 后继输入 → 流向它的后继操作数（[`invert`]）
@@ -28,8 +28,8 @@ pub(super) struct Branches {
 
 /// 后继操作数 → 后继输入（按 MLIR 的 `getSuccessorRegions`，不看操作数的常量）；只在规则开头、改 IR 之前调用，
 /// 同一次 `RuleTable::apply` 里重复的查询直接取上次的结果
-fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut Rewriter<'_, '_>, root: &T, op: OpId) -> Option<BranchMap> {
-    if let Some((o, m)) = &rw.branch_map
+fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut RuleRewriter<'_, '_>, root: &T, op: OpId) -> Option<BranchMap> {
+    if let Some((o, m)) = rw.branch_map()
         && *o == op
     {
         return m.clone();
@@ -44,7 +44,7 @@ fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut Rewriter<'_, '_>, root: &T, op:
             None
         }
     };
-    rw.branch_map = Some((op, m.clone()));
+    *rw.branch_map() = Some((op, m.clone()));
     m
 }
 
@@ -73,7 +73,7 @@ impl<T> MakeSuccessorInputsDead<T> {
 impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
     type Root = T;
 
-    fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, root: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(map) = mapping(rw, root, op) else { return false };
         let inv = &map.inv;
         let mut changed = false;
@@ -160,7 +160,7 @@ impl<T> RemoveDuplicateSuccessorInputUses<T> {
 impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for RemoveDuplicateSuccessorInputUses<T> {
     type Root = T;
 
-    fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, root: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(map) = mapping(rw, root, op) else { return false };
         // 只有同属一处（同一个块的参数，或同一个 op 的结果）的后继输入之间才会互相替换；没有这样的两个（多数情况）就不必往下算
         let ssa = rw.ssa();
@@ -207,7 +207,7 @@ impl<T> RemoveDeadSuccessorInputs<T> {
 impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for RemoveDeadSuccessorInputs<T> {
     type Root = T;
 
-    fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, root: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let Some(map) = mapping(rw, root, op) else { return false };
         // 只删整组都没人用的后继输入：都有人用时（多数情况）不必建并查集
         if map.inv.iter().all(|(v, _)| rw.ssa().value(*v).has_uses()) {
@@ -307,7 +307,7 @@ impl<T> InlineRegionBranch<T> {
 }
 
 /// 从 op 出发、回到 op 的唯一无环路径（按操作数的常量缩小去向）；没有或不止一条时为 `None`
-fn single_path<T: for<'b> RegionBranch<'b>>(rw: &Rewriter<'_, '_>, root: &T, op: OpId) -> Option<SmallVec<[Successor; 4]>> {
+fn single_path<T: for<'b> RegionBranch<'b>>(rw: &RuleRewriter<'_, '_>, root: &T, op: OpId) -> Option<SmallVec<[Successor; 4]>> {
     let table = rw.behaviors().region();
     let ssa = rw.ssa();
     let (fold, ctx) = (rw.behaviors().fold(), rw.ctx());
@@ -338,7 +338,7 @@ fn single_path<T: for<'b> RegionBranch<'b>>(rw: &Rewriter<'_, '_>, root: &T, op:
 impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for InlineRegionBranch<T> {
     type Root = T;
 
-    fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, root: &T, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let table = rw.behaviors().region();
         if !table.is_branch_op(rw.ssa(), op) || !root.inlinable() || !rw.ctx().has_trait(rw.ssa().op(op).data(), Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return false;

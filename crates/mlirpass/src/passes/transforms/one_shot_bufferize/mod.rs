@@ -24,9 +24,9 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, func, memref};
 use mlircontext::StaticSingleAssignment;
 
-use crate::behaviors::Change;
+use crate::Change;
 use crate::behaviors::ArgAttrs;
-use crate::{BufferAnalysis, LayoutMap, BufferizeOptions, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, LayoutMap, BufferizeOptions, Bufferizer, OneShotState, Pass, PassCx, PassError, RuleRewriter};
 use crate::analysis::{Failure, OneShotAnalyzer, OneShotConfig, OneShotModule};
 
 /// one-shot-bufferize
@@ -92,7 +92,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 在 `ssa` 上做一步改写，记下删掉、新建的 op；返回新建的 op
     fn step<'a, R>(&mut self, ssa: &mut StaticSingleAssignment<'a>, f: impl FnOnce(&mut Bufferizer<'_, '_, 'a>) -> R) -> (R, Vec<OpId>) {
-        let rw = Rewriter::new(ssa, self.cx.ctx(), self.cx.dialects(), self.cx.behaviors());
+        let rw = RuleRewriter::for_rules(ssa, self.cx.dialects(), self.cx.ctx(), self.cx.behaviors());
         let mut b = Bufferizer::new(rw, &self.pass.options);
         if let Some(s) = &self.state {
             b = b.with_state(s);

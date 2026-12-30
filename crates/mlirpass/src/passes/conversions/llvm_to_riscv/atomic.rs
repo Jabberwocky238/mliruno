@@ -21,7 +21,7 @@ use mlirformat::dialects::riscv::{self, Gpr};
 use crate::passes::conversions::Cast;
 use super::agg;
 use super::emit::{Class, Emit};
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 /// 排序对应的（aq，rl）
 const fn bits(o: AtomicOrdering) -> (bool, bool) {
@@ -123,7 +123,7 @@ fn extreme<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, field: ValueId
 }
 
 /// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
-pub(super) fn atomic_rmw<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+pub(super) fn atomic_rmw<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
     let ctx = rw.ctx();
     let Some(Class::X(w)) = Class::of_xlen::<X>(ctx, rw.ssa().value(r.val).ty()) else { return false };
     let Some(width) = Width::of::<X>(w) else { return false };
@@ -226,7 +226,7 @@ fn narrow<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinO
 }
 
 /// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
-pub(super) fn cmpxchg<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+pub(super) fn cmpxchg<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let ctx = rw.ctx();
     let Some(Class::X(w)) = Class::of_xlen::<X>(ctx, rw.ssa().value(r.val).ty()) else { return false };
     let Some(width) = Width::of::<X>(w) else { return false };

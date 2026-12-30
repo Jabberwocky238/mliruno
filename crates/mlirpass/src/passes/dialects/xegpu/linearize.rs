@@ -6,7 +6,7 @@
 //! 3. 线性化（MLIR `populateVectorLinearize*`）：vector 方言的 op、常量与可向量化 op 的秩 ≥ 2 向量换成一维，
 //!    `extract` / `insert`（及 strided 版）与 `shuffle` 改成一维 `shuffle`；与没改的 op 之间用 `vector.shape_cast` 接上。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use crate::analysis::{fixed_vector_dims, tile_offsets};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -19,7 +19,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use crate::passes::Canonicalize;
 use crate::passes::conversions::{BroadcastLowering, TransposeUnitDimToShapeCast, UnrollGather};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 摊平向量
 pub struct XeGPUVectorLinearize {
@@ -62,7 +62,7 @@ impl<E: Executor + Sync> Pass<E> for XeGPUVectorLinearize {
             }
         }
         // 同转换驱动：只留下用得上的 `shape_cast`
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         while let Some(i) = casts.made.iter().rposition(|&c| rw.ssa().op(c).exists() && !rw.ssa().value(rw.ssa().op(c).results()[0]).has_uses()) {
             let c = casts.made.remove(i);
             rw.erase(c);
@@ -91,7 +91,7 @@ struct Casts {
 
 /// 值的一维形式（MLIR 转换驱动的目标物化）：本身由一维值 `shape_cast` 来的就取那个一维值；否则在值的定义处
 /// （块参数在块首）补一个 `shape_cast`，同一个值只补一次
-fn flat_of(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId {
+fn flat_of(rw: &mut RuleRewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     if !linearizable(ctx, ty) {
@@ -119,7 +119,7 @@ fn flat_of(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId 
 }
 
 /// 一维结果 `lin` 换回 `op` 原来的结果类型，替换 `op`
-fn finish(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, op: OpId, lin: ValueId) {
+fn finish(rw: &mut RuleRewriter<'_, '_>, casts: &mut Casts, op: OpId, lin: ValueId) {
     let result = rw.ty_of(rw.ssa().op(op).results()[0]);
     let c = rw.create(&vector::ShapeCastOp { source: lin, result, ..Default::default() }, op);
     casts.made.push(c);
@@ -161,7 +161,7 @@ fn linear_offset(shape: &[i64], pos: &[i64]) -> i64 {
     off
 }
 
-fn shuffle(rw: &mut Rewriter<'_, '_>, v1: ValueId, v2: ValueId, mask: &[i64], ty: Ty, before: OpId) -> ValueId {
+fn shuffle(rw: &mut RuleRewriter<'_, '_>, v1: ValueId, v2: ValueId, mask: &[i64], ty: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     rw.create_value(&vector::Shuffle { v1, v2, mask: ctx.dense_i64(mask), vector: ty, ..Default::default() }, before)
 }
@@ -180,7 +180,7 @@ fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, casts: &mut C
     if !touches {
         return;
     }
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
     if typed(&mut rw, casts, o) || !vectorizable {
         return;
     }
@@ -202,7 +202,7 @@ fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, casts: &mut C
             changed.push((r, ty));
         }
     }
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
     for (r, result) in changed.into_iter().rev() {
         let c = rw.create_at(&vector::ShapeCastOp { source: r, result, ..Default::default() }, At::After(o));
         casts.made.push(c);
@@ -213,7 +213,7 @@ fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, casts: &mut C
 }
 
 /// 有专门改写的 op；改了返回 `true`
-fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
+fn typed(rw: &mut RuleRewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
     let ctx = rw.ctx();
     let op = rw.ssa().op(o);
     if let Some(e) = op.get::<vector::ExtractStridedSliceOp>() {
@@ -357,7 +357,7 @@ struct TransposeToShuffle;
 impl<'a> Rule<'a> for TransposeToShuffle {
     type Root = vector::TransposeOp;
 
-    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src_ty = rw.ty_of(t.vector);
         let Some(shape) = fixed_vector_dims(ctx, src_ty) else { return false };
@@ -388,7 +388,7 @@ fn shuffle_128x4(mask: u8) -> Vec<i64> {
 }
 
 /// 16×16 转置的 shuffle 序列（MLIR `transposeToShuffle16x16`）
-fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueId {
+fn shuffle_16x16(rw: &mut RuleRewriter<'_, '_>, source: ValueId, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let src_ty = rw.ty_of(source);
     let elem = ctx.elem(src_ty);
@@ -396,7 +396,7 @@ fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueI
     let vs: Vec<ValueId> = (0..16)
         .map(|i| rw.create_value(&vector::ExtractOp { source, static_position: ctx.dense_i64(&[i]), result: row, ..Default::default() }, op))
         .collect();
-    let sh = |rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, mask: Vec<i64>| shuffle(rw, a, b, &mask, row, op);
+    let sh = |rw: &mut RuleRewriter<'_, '_>, a: ValueId, b: ValueId, mask: Vec<i64>| shuffle(rw, a, b, &mask, row, op);
     let (lo_ps, hi_ps) = (lane_perm([0, 16, 1, 17]), lane_perm([2, 18, 3, 19]));
     let (lo_pd, hi_pd) = (lane_perm([0, 1, 16, 17]), lane_perm([2, 3, 18, 19]));
     let mut t = Vec::with_capacity(16);
@@ -446,7 +446,7 @@ fn native(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, Vec<i64>)> {
 
 
 /// 下标的后几维加上块的起点（MLIR `sliceLoadStoreIndices`）
-fn slice_indices_at(rw: &mut Rewriter<'_, '_>, indices: &[ValueId], offsets: &[i64], before: OpId) -> Vec<ValueId> {
+fn slice_indices_at(rw: &mut RuleRewriter<'_, '_>, indices: &[ValueId], offsets: &[i64], before: OpId) -> Vec<ValueId> {
     let ctx = rw.ctx();
     let skip = indices.len() - offsets.len();
     let mut out = indices.to_vec();
@@ -463,7 +463,7 @@ struct UnrollLoad;
 impl<'a> Rule<'a> for UnrollLoad {
     type Root = vector::LoadOp;
 
-    fn rewrite(&self, l: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, l: &vector::LoadOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some((shape, tile)) = native(ctx, l.result) else { return false };
         let elem = ctx.elem(l.result);
@@ -496,7 +496,7 @@ struct UnrollStore;
 impl<'a> Rule<'a> for UnrollStore {
     type Root = vector::StoreOp;
 
-    fn rewrite(&self, s: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, s: &vector::StoreOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ty = rw.ty_of(s.value_to_store);
         let Some((shape, tile)) = native(ctx, ty) else { return false };
@@ -526,7 +526,7 @@ struct GatherToConditionalLoads;
 impl<'a> Rule<'a> for GatherToConditionalLoads {
     type Root = vector::GatherOp;
 
-    fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(shape) = fixed_vector_dims(ctx, g.result).filter(|d| d.len() == 1) else { return false };
         let base_ty = rw.ty_of(g.base);

@@ -6,7 +6,7 @@
 //!
 //! 同上游用贪心驱动（顺带折叠）。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -19,7 +19,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::ViewTypes;
 use crate::Canonicalize;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 稀疏缓冲区辅助 op 的改写
 pub struct SparseBufferRewrite {
@@ -51,7 +51,7 @@ impl<E: Executor + Sync> Pass<E> for SparseBufferRewrite {
     }
 }
 
-fn zero(rw: &mut Rewriter<'_, '_>, ty: Ty, at: At) -> ValueId {
+fn zero(rw: &mut RuleRewriter<'_, '_>, ty: Ty, at: At) -> ValueId {
     let ctx = rw.ctx();
     let s = match ctx.ty_data(ty) {
         TypeData::Float(k) => Scalar::Float(mlirformat::ApFloat::from_f64(*k, 0.0).expect("能表示 0")),
@@ -61,7 +61,7 @@ fn zero(rw: &mut Rewriter<'_, '_>, ty: Ty, at: At) -> ValueId {
 }
 
 /// `buffer[offset .. offset + size]` 的一维子视图（偏移、大小、步长都按值给，同上游）
-fn subview(rw: &mut Rewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: ValueId, at: At) -> Option<ValueId> {
+fn subview(rw: &mut RuleRewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: ValueId, at: At) -> Option<ValueId> {
     let ctx = rw.ctx();
     let one = rw.index_const(ctx, 1, at);
     let src = rw.ssa().value(buffer).ty();
@@ -82,7 +82,7 @@ fn subview(rw: &mut Rewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: Va
     Some(rw.new_value(&v, at))
 }
 
-fn fill(rw: &mut Rewriter<'_, '_>, value: ValueId, buffer: ValueId, at: At) {
+fn fill(rw: &mut RuleRewriter<'_, '_>, value: ValueId, buffer: ValueId, at: At) {
     rw.create_at(&linalg::Fill { inputs: vec![value], outputs: vec![buffer], result_tensors: Vec::new(), ..Default::default() }, at);
 }
 
@@ -93,7 +93,7 @@ struct PushBack {
 impl<'a> Rule<'a> for PushBack {
     type Root = sparse_tensor::PushBackOp;
 
-    fn rewrite(&self, r: &sparse_tensor::PushBackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &sparse_tensor::PushBackOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let at = At::Before(op);
         let c0 = rw.index_const(ctx, 0, at);

@@ -16,11 +16,11 @@ use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
 use crate::behaviors::{cmpxchg_users, deliver_cmpxchg, ISel as _};
 use crate::passes::conversions::Cast;
 use super::emit::{CC_E, Class, Emit, XV, at};
-use crate::Rewriter;
+use crate::RuleRewriter;
 use crate::passes::conversions::Build;
 
 /// 整数 / 指针值的访存大小
-fn int_size(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Size> {
+fn int_size(rw: &RuleRewriter<'_, '_>, v: ValueId) -> Option<Size> {
     let ctx = rw.ctx();
     Some(match Class::of(ctx, rw.ssa().value(v).ty())?.width()? {
         8 => Size::B,
@@ -42,7 +42,7 @@ const fn rax(s: Size) -> Gpr {
 }
 
 /// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
-pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+pub(super) fn cmpxchg(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let ctx = rw.ctx();
     let Some(s) = int_size(rw, r.cmp) else { return false };
     let mut e = Emit::new(rw, op);
@@ -69,7 +69,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
 }
 
 /// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
-pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+pub(super) fn atomic_rmw(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
     let Some(s) = int_size(rw, r.val) else { return false };
     if !matches!(r.bin_op, AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub) {
         return false;

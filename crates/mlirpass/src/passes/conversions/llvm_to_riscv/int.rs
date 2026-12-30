@@ -15,7 +15,7 @@ use mlirformat::dialects::riscv;
 use crate::passes::conversions::Cast;
 use crate::behaviors::op_rule;
 use super::emit::{Class, Emit, fits12};
-use crate::{Rewriter, RuleTable};
+use crate::{RuleRewriter, RuleTable};
 
 /// 二元整数运算（其余的走公共 Select）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,7 +137,7 @@ pub(in crate::passes::conversions) fn min_max_value<X: RvXlen>(ctx: &Context, e:
 }
 
 /// 整数最小 / 最大：转换并替换 `op`
-fn min_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, max: bool, lhs: ValueId, rhs: ValueId) -> bool {
+fn min_max<X: RvXlen>(rw: &mut RuleRewriter<'_, '_>, op: OpId, signed: bool, max: bool, lhs: ValueId, rhs: ValueId) -> bool {
     let ctx = rw.ctx();
     let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     let mut e = Emit::<X>::new(rw, op);

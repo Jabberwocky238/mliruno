@@ -23,7 +23,7 @@ use crate::passes::conversions::llvm_struct::literal_fields;
 use crate::passes::conversions::vector_to_llvm::element_ptr;
 use crate::passes::conversions::{Cast, LlvmTypes, positions};
 use super::index::I32;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes) {
     t.add(Load(types)).add(Store(types)).add(Compute(types)).add(Constant(types)).add(Elementwise(types));
@@ -152,7 +152,7 @@ fn field_type(ctx: &Context, ty: Ty) -> Ty {
 }
 
 /// 把转换后的片段 `v`（结构体）拆成标量；不是结构体就是它自己
-fn unpack(rw: &mut Rewriter<'_, '_>, v: ValueId, op: OpId, out: &mut Vec<ValueId>) {
+fn unpack(rw: &mut RuleRewriter<'_, '_>, v: ValueId, op: OpId, out: &mut Vec<ValueId>) {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let Some(n) = field_count(ctx, ty) else {
@@ -170,7 +170,7 @@ struct Load(LlvmTypes);
 impl<'a> Rule<'a> for Load {
     type Root = gpu::SubgroupMmaLoadMatrixOp;
 
-    fn rewrite(&self, r: &gpu::SubgroupMmaLoadMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::SubgroupMmaLoadMatrixOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(t) = Mma::of(ctx, r.res) else { return false };
         let (Some((m, n, k)), Some(res)) = (mnk(&t), t.llvm(ctx)) else { return false };
@@ -202,7 +202,7 @@ struct Store(LlvmTypes);
 impl<'a> Rule<'a> for Store {
     type Root = gpu::SubgroupMmaStoreMatrixOp;
 
-    fn rewrite(&self, r: &gpu::SubgroupMmaStoreMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::SubgroupMmaStoreMatrixOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src_ty = rw.ty_of(r.src);
         let Some(t) = Mma::of(ctx, src_ty) else { return false };
@@ -236,7 +236,7 @@ struct Compute(LlvmTypes);
 impl<'a> Rule<'a> for Compute {
     type Root = gpu::SubgroupMmaComputeOp;
 
-    fn rewrite(&self, r: &gpu::SubgroupMmaComputeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::SubgroupMmaComputeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (at, bt, ct) = (rw.ty_of(r.op_a), rw.ty_of(r.op_b), rw.ty_of(r.op_c));
         let (Some(a), Some(b), Some(c)) = (Mma::of(ctx, at), Mma::of(ctx, bt), Mma::of(ctx, ct)) else { return false };
@@ -275,7 +275,7 @@ struct Constant(LlvmTypes);
 impl<'a> Rule<'a> for Constant {
     type Root = gpu::SubgroupMmaConstantMatrixOp;
 
-    fn rewrite(&self, r: &gpu::SubgroupMmaConstantMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::SubgroupMmaConstantMatrixOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(st) = Mma::of(ctx, r.res).and_then(|t| t.llvm(ctx)) else { return false };
         let mut cst = Cast::operand(rw, &self.0, r.value, op);
@@ -302,7 +302,7 @@ impl<'a> Rule<'a> for Constant {
 }
 
 /// 标量（或向量）上的逐元素运算（同上游 `createScalarOp`）
-fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: gpu::MMAElementwiseOp, a: ValueId, b: ValueId, op: OpId) -> Option<ValueId> {
+fn scalar_op(rw: &mut RuleRewriter<'_, '_>, kind: gpu::MMAElementwiseOp, a: ValueId, b: ValueId, op: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(a);
     Some(match kind {
@@ -338,7 +338,7 @@ struct Elementwise(LlvmTypes);
 impl<'a> Rule<'a> for Elementwise {
     type Root = gpu::SubgroupMmaElementwiseOp;
 
-    fn rewrite(&self, r: &gpu::SubgroupMmaElementwiseOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &gpu::SubgroupMmaElementwiseOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use gpu::MMAElementwiseOp as K;
         let kind = r.op_type;

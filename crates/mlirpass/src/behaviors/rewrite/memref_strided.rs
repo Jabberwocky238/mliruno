@@ -16,7 +16,7 @@ use mlirformat::dialects::memref;
 use crate::behaviors::fold::strides_and_offset;
 use crate::passes::Ofr;
 use super::bounds::{bound_int, index_constant, DYNAMIC};
-use super::{Rewriter, Rule, RuleTable};
+use super::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(ReinterpretCastOpExtractStridedMetadataFolder);
@@ -32,7 +32,7 @@ struct Constified {
 }
 
 impl Constified {
-    fn constify(rw: &Rewriter<'_, '_>, values: &[Ofr], consts: &[i64]) -> Vec<Ofr> {
+    fn constify(rw: &RuleRewriter<'_, '_>, values: &[Ofr], consts: &[i64]) -> Vec<Ofr> {
         values
             .iter()
             .zip(consts)
@@ -47,7 +47,7 @@ impl Constified {
     }
 
     /// 按类型 `ty`（形状、步长、偏移）常量化 `offset` / `sizes` / `strides`
-    fn of(rw: &Rewriter<'_, '_>, ty: Ty, offset: Ofr, sizes: &[Ofr], strides: &[Ofr]) -> Option<Self> {
+    fn of(rw: &RuleRewriter<'_, '_>, ty: Ty, offset: Ofr, sizes: &[Ofr], strides: &[Ofr]) -> Option<Self> {
         let ctx = rw.ctx();
         let shape: Vec<i64> = Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &DYNAMIC }).copied().collect();
         let (st, off) = strides_and_offset(ctx, ty)?;
@@ -67,7 +67,7 @@ struct ReinterpretCastOpExtractStridedMetadataFolder;
 impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
     type Root = memref::ReinterpretCastOp;
 
-    fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.source).defining_op() else { return false };
         let Some(em) = rw.ssa().op(def).get::<memref::ExtractStridedMetadataOp>() else { return false };
@@ -94,7 +94,7 @@ struct ReinterpretCastOpConstantFolder;
 impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
     type Root = memref::ReinterpretCastOp;
 
-    fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let offsets = Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets);
         let sizes = Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes);
@@ -135,7 +135,7 @@ pub(crate) struct ExtractStridedMetadataConstants;
 impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
     type Root = memref::ExtractStridedMetadataOp;
 
-    fn rewrite(&self, r: &memref::ExtractStridedMetadataOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &memref::ExtractStridedMetadataOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let results = rw.ssa().op(op).results().to_vec();
         let rank = r.sizes.len();
         let as_bounds: Vec<Ofr> = results.iter().map(|&v| Ofr::V(v)).collect();

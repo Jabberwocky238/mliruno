@@ -8,21 +8,21 @@ use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, vector};
 
-use crate::Rewriter;
+use crate::RuleRewriter;
 
 pub(super) struct IndexBuilder<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
+    rw: &'r mut RuleRewriter<'s, 'a>,
     before: OpId,
     /// 结果类型：`index` 或 `vector<..xindex>`
     ty: Ty,
 }
 
 impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId, ty: Ty) -> Self {
+    pub(super) fn new(rw: &'r mut RuleRewriter<'s, 'a>, before: OpId, ty: Ty) -> Self {
         Self { rw, before, ty }
     }
 
-    pub(super) fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    pub(super) fn rw(&mut self) -> &mut RuleRewriter<'s, 'a> {
         self.rw
     }
 

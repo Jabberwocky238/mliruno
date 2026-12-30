@@ -1,7 +1,6 @@
 //! 跨 lane 数据交换：`amdgpu.swizzle_bitmode`、`permlane_swap`、`permlane_var`、`dpp`
 
 use crate::consts::CtxBuild;
-use crate::consts::IrBuild;
 use mlircontext::At;
 use alloc::vec::Vec;
 
@@ -11,7 +10,7 @@ use mlirformat::dialects::{amdgpu, llvm, rocdl};
 use super::{I32, attr_bool, bitcast, compose, decompose, i1, i32_attr, make};
 use crate::passes::conversions::arith_to_llvm::llvm_struct;
 use crate::passes::conversions::{Cast, LlvmTypes};
-use crate::{Chipset, Rewriter, Rule, RuleTable};
+use crate::{Chipset, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(Swizzle(types)).add(Permlane(types, chipset)).add(PermlaneVar(types, chipset)).add(Dpp(types));
@@ -23,7 +22,7 @@ struct Swizzle(LlvmTypes);
 impl<'a> Rule<'a> for Swizzle {
     type Root = amdgpu::SwizzleBitModeOp;
 
-    fn rewrite(&self, r: &amdgpu::SwizzleBitModeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::SwizzleBitModeOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src = Cast::operand(rw, &self.0, r.src, op);
         let Some(parts) = decompose(rw, op, src, I32) else { return false };
@@ -44,7 +43,7 @@ struct Permlane(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for Permlane {
     type Root = amdgpu::PermlaneSwapOp;
 
-    fn rewrite(&self, r: &amdgpu::PermlaneSwapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::PermlaneSwapOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if self.1 < Chipset::new(9, 5, 0) {
             return false;
@@ -80,7 +79,7 @@ struct PermlaneVar(LlvmTypes, Chipset);
 impl<'a> Rule<'a> for PermlaneVar {
     type Root = amdgpu::PermlaneVarOp;
 
-    fn rewrite(&self, r: &amdgpu::PermlaneVarOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::PermlaneVarOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if self.1 < Chipset::new(12, 0, 0) {
             return false;
@@ -118,7 +117,7 @@ const ROW_ROR0: i64 = 0x120;
 impl<'a> Rule<'a> for Dpp {
     type Root = amdgpu::DPPOp;
 
-    fn rewrite(&self, r: &amdgpu::DPPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &amdgpu::DPPOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src = Cast::operand(rw, &self.0, r.src, op);
         let old = Cast::operand(rw, &self.0, r.old, op);
@@ -133,7 +132,7 @@ impl<'a> Rule<'a> for Dpp {
             ctx.int(if w == 32 { 32 } else { 64 })
         };
         let src_int = ctx.int(w);
-        let widen = |rw: &mut Rewriter<'_, 'a>, v| {
+        let widen = |rw: &mut RuleRewriter<'_, 'a>, v| {
             let vt = rw.ty_of(v);
             let Some(vw) = ctx.bit_width(vt) else { return v };
             if vw > 16 {

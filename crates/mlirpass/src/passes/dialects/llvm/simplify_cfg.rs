@@ -14,7 +14,6 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 use std::collections::{HashMap, HashSet};
 
-use crate::consts::IrBuild;
 use crate::consts::ConstQuery;
 use mlircontext::{Attr, AttrData, BlockId, Op, OpId, ValueId, Context, Ty};
 use mlirformat::{ApInt, Shaped, Const, Printer};
@@ -23,7 +22,7 @@ use mlircontext::{Def, StaticSingleAssignment};
 
 use crate::passes::conversions::case_values;
 use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(Br).add(SinkCommonTail);
@@ -42,7 +41,7 @@ struct ThreeWaySwitch;
 impl<'a> Rule<'a> for ThreeWaySwitch {
     type Root = llvm::SwitchOp;
 
-    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use llvm::ICmpPredicate as P;
         let ssa = rw.ssa();
@@ -143,7 +142,7 @@ fn collapse(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId
 }
 
 /// 在 `root` 之前新建 `llvm.br`，再删掉 `root`
-fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_operands: Vec<ValueId>) -> bool {
+fn replace_with_br(rw: &mut RuleRewriter<'_, '_>, root: OpId, dest: BlockId, dest_operands: Vec<ValueId>) -> bool {
     rw.create(&llvm::BrOp { dest, dest_operands, ..Default::default() }, root);
     rw.replace(root, &[]);
     true
@@ -180,7 +179,7 @@ fn is_unreachable(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> bool {
 }
 
 /// 各后继里统一的块参数换成传入的值
-fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+fn uniform_successors(rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool {
     let mut changed = false;
     // 大 switch 的许多分支去同一块，看一次就够
     let mut seen = HashSet::new();
@@ -506,7 +505,7 @@ fn thread_const_wide(ssa: &StaticSingleAssignment<'_>, memo: Option<&DomMemo>, s
 /// 这一个前驱、`succ` 定义的值在块外只有 `dest` 用、且都是块参数，就先给 `dest` 加同类型的块参数、由 `succ` 那条边传入
 /// （同 [`forward_tag_args`]），再线程化。两步在同一次改写里做完，免得 [`single_pred_args`] 在中间把新参数又换回去。
 /// hashbrown 探测：命中 / 落空各传常量标志给汇合块，汇合块按标志分支、命中的去向用着汇合块传来的下标
-fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+fn forward_then_thread(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let ssa = rw.ssa();
     let t = ssa.block(succ).last_op()?;
     let (cb_cond, cb_t, _, cb_f, _) = cond_br(ssa, t)?;
@@ -550,7 +549,7 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
         }
         ops.push(a);
     }
-    if !rw.set_branch_operands(rw.behaviors().branch(), t, k, ops) {
+    if !rw.set_branch_operands(t, k, ops) {
         return None;
     }
     thread_const_wide(rw.ssa(), rw.dom_memo(), succ, operands)
@@ -567,7 +566,7 @@ const EDGE_WALK: usize = 16;
 impl<'a> Rule<'a> for EdgeSelect {
     type Root = llvm::SelectOp;
 
-    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(home) = ssa.op(op).parent_block() else { return false };
         let Some(t) = ssa.block(home).last_op() else { return false };
@@ -660,7 +659,7 @@ const COMMON_DEST_OPS: usize = 4;
 /// 块参数，里面只有几个纯运算和 `cond_br c2, Y, F`（或 `F, Y`），两条到 F 的边实参相同：T 的运算挪进本块，跳转成
 /// `cond_br (c1 && c2), Y, F`（或 `c1 && !c2`）；镜像的 F 一侧（F 的 cond_br 有一边是 T）成 `c1 || c2`。之后 instcombine
 /// 把同一个 x 的两个比较合成区间判断（serde_json 判数字 `b'0' <= c && c <= b'9'`）
-fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
+fn fold_to_common_dest(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(home) = ssa.op(op).parent_block() else { return false };
@@ -746,7 +745,7 @@ const DUP_LIMIT: usize = 12;
 /// 里面定义的值只在本块里用（含终结符），代入这条边传来的 `operands` 后条件是常量，但去向的实参是在块里算的（不能直接改道）：
 /// 给这条边复制一份后继——块参数换成传来的值、末尾直接跳到定下的去向；边改到复制品。后继或去向是循环头时不做。
 /// hex 解码（GenericShunt::next）里 Option<Result> 判别的汇合块：一条入边传常量判别式，块里按它 select 出要传的值
-fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+fn thread_dup(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let ssa = rw.ssa();
     // 便宜的检查在前：loop_header 要从入口走一遍控制流图，放到最后（每次 cond_br 规则线程化不成都会来问）
     let t = ssa.block(succ).last_op()?;
@@ -878,7 +877,7 @@ fn same_op(ssa: &StaticSingleAssignment<'_>, l: OpId, r: OpId) -> bool {
 impl<'a> Rule<'a> for SinkCommonTail {
     type Root = llvm::BrOp;
 
-    fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(parent) = ssa.op(op).parent_block() else { return false };
         let dest = r.dest;
@@ -936,7 +935,7 @@ impl<'a> Rule<'a> for SinkCommonTail {
 impl<'a> Rule<'a> for Br {
     type Root = llvm::BrOp;
 
-    fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(parent) = ssa.op(op).parent_block() else { return false };
         let succ = r.dest;
@@ -983,7 +982,7 @@ struct CondBr;
 impl<'a> Rule<'a> for CondBr {
     type Root = llvm::CondBrOp;
 
-    fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         // 条件是常量
         if let Some(c) = ssa.const_int(r.condition) {
@@ -1099,7 +1098,7 @@ impl<'a> Rule<'a> for CondBr {
 
 /// 后继 `dest` 只有 `op` 这一个前驱（另一个后继 `other` 不是它、`op` 不在它里面）：块参数的用处改用传来的值
 /// （同 LLVM 只有一个入值的 phi 直接被替换；cond_br 的后继不合并，块参数留着就挡住常量传播——展开出来的循环各份收到常量下标）
-fn single_pred_args(rw: &mut Rewriter<'_, '_>, op: OpId, dest: BlockId, operands: &[ValueId], other: BlockId) -> bool {
+fn single_pred_args(rw: &mut RuleRewriter<'_, '_>, op: OpId, dest: BlockId, operands: &[ValueId], other: BlockId) -> bool {
     let ssa = rw.ssa();
     if dest == other || ssa.op(op).parent_block() == Some(dest) || ssa.block(dest).preds().len() != 1 {
         return false;
@@ -1137,7 +1136,7 @@ const SPECULATE_BUDGET: usize = 4;
 
 /// `cond_br` 的一臂 `arm`（传入 `operands`）：只有这一条入边、没有 region 的纯运算不超过 [`SPECULATE_BUDGET`] 条、以 `llvm.br` 结尾时，
 /// 给出（这些运算，跳去的块，传给它的值）
-fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<(Vec<OpId>, BlockId, Vec<ValueId>)> {
+fn speculable_arm(rw: &RuleRewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<(Vec<OpId>, BlockId, Vec<ValueId>)> {
     let ssa = rw.ssa();
     if arm == here || ssa.block(arm).preds().len() != 1 {
         return None;
@@ -1208,7 +1207,7 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
 
 /// `cond_br c, ^T, ^F`：两臂都是可推测执行的短块、跳到同一个块（菱形），或一臂跳到另一个后继（三角形）时，
 /// 把臂上的运算提到这里，不同的参数用 `llvm.select` 选，换成 `llvm.br`（同 LLVM `FoldTwoEntryPHINode` / `SpeculativelyExecuteBB`）
-fn fold_arms(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
+fn fold_arms(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
     let ssa = rw.ssa();
     let Some(here) = ssa.op(op).parent_block() else { return false };
     if r.true_dest == r.false_dest {
@@ -1256,7 +1255,7 @@ fn fold_arms(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
         return false;
     }
     // 臂的块参数换成传进来的值，运算挪到这里
-    let hoist = |rw: &mut Rewriter<'_, '_>, arm: BlockId, operands: &[ValueId], body: &[OpId]| {
+    let hoist = |rw: &mut RuleRewriter<'_, '_>, arm: BlockId, operands: &[ValueId], body: &[OpId]| {
         let args = rw.ssa().block(arm).args().to_vec();
         for (&a, &v) in args.iter().zip(operands) {
             rw.replace_all_uses(a, v);
@@ -1326,7 +1325,7 @@ fn cases(ctx: &Context, s: &llvm::SwitchOp) -> Option<Vec<Case>> {
 }
 
 /// 按分支新建 `llvm.switch`（只保留 `keep` 里的分支，各分支可换去向）
-fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (BlockId, Vec<ValueId>), dw: Option<i64>, cs: Vec<Case>) -> bool {
+fn rebuild(rw: &mut RuleRewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (BlockId, Vec<ValueId>), dw: Option<i64>, cs: Vec<Case>) -> bool {
     let ctx = rw.ctx();
     if cs.is_empty() {
         return replace_with_br(rw, root, default.0, default.1);
@@ -1364,7 +1363,7 @@ struct Switch;
 impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
 
-    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(all) = cases(ctx, r) else { return false };
@@ -1487,7 +1486,7 @@ impl<'a> Rule<'a> for Switch {
 /// 按块参数（Option / Result 的判别式）分支的 `llvm.switch`：某个去向只有这一条入边、直接用了本块的别的块参数
 /// （载荷）时，给去向加同类型的块参数、由这条边传入，去向里的用处改用新参数（同 LLVM 跳转线程化前的 phi 改写）。
 /// 之后前驱传常量判别式时 [`thread_switch`] 才能把边直接改到去向（否则去向用着本块的参数，改道后本块不再支配它）
-fn forward_tag_args(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> bool {
+fn forward_tag_args(rw: &mut RuleRewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> bool {
     let ssa = rw.ssa();
     let Some(own) = ssa.op(op).parent_block() else { return false };
     // 入口块没有前驱可线程化：不必改写
@@ -1518,7 +1517,7 @@ fn forward_tag_args(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> 
             }
             ops.push(a);
         }
-        return rw.set_branch_operands(rw.behaviors().branch(), op, k, ops);
+        return rw.set_branch_operands(op, k, ops);
     }
     false
 }

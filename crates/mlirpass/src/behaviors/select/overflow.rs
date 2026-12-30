@@ -9,7 +9,7 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm;
 
 use super::{branch, cond_branch_condition, pass_args, value_width, ISel, ISelTarget, Select, select_as, Test};
-use crate::{Rewriter, RuleTable};
+use crate::{RuleRewriter, RuleTable};
 
 /// 一次带溢出标志的加减
 #[derive(Debug, Clone, Copy)]
@@ -77,7 +77,7 @@ fn late(ssa: &StaticSingleAssignment<'_>, x: OpId, br: OpId) -> bool {
 }
 
 /// 本块里 `x` 的使用者（连同使用者的使用者，不算 `br`）按次序挪到 `br` 之前
-fn follow(e: &mut Rewriter<'_, '_>, x: OpId, br: OpId) {
+fn follow(e: &mut RuleRewriter<'_, '_>, x: OpId, br: OpId) {
     let ssa = e.ssa();
     let home = ssa.op(br).parent_block();
     let mut users: Vec<OpId> = Vec::new();
