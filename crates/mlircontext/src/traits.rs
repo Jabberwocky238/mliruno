@@ -114,7 +114,7 @@ pub trait Lend {
     /// 把 `ops` 连同 region 里的一切借出去，各成单独的一张图（在它的顶块里），可以拿到别的线程上改，再用
     /// [`unlend`](Self::unlend) 归还。期间 op 在这里仍占着位置，但内容读不到；id 始终不变
     ///
-    /// 这里只把东西分好（走图按 `exec` 并行），每个 op 一份，次序相同；检查与搬运在 [`Loan::take`] 里，可以在几个线程上同时做，不 `take` 就没有借出。
+    /// 这里只查它们有没有重叠，每个 op 一份，次序相同；检查与搬运在 [`Loan::take`] 里，可以在几个线程上同时做，不 `take` 就没有借出。
     /// 能借出的条件：在块里；没有 operand、结果、后继；里面不用外面的值、不跳到外面的块
     ///
     /// ```
@@ -123,7 +123,7 @@ pub trait Lend {
     /// # let mut cfg = ControlFlowGraph::new(&Context::new());
     /// # let (op, top) = (cfg.create(Operation::default()), cfg.top());
     /// # cfg.op_mut(op).insert(At::End(top));
-    /// let children: Vec<ControlFlowGraph> = cfg.lend(&exec, &[op]).into_iter().map(Loan::take).collect::<Result<_, _>>()?;
+    /// let children: Vec<ControlFlowGraph> = cfg.lend(&[op]).into_iter().map(Loan::take).collect::<Result<_, _>>()?;
     /// assert!(cfg.op(op).is_lent() && children[0].op(op).exists());
     /// cfg.unlend(&exec, children)?;
     /// # Ok::<(), mlircontext::LendError>(())
@@ -132,7 +132,7 @@ pub trait Lend {
     /// # Panics
     ///
     /// 有两份重叠：同一个 op，或一个在另一个里面；或里面有已借出去的
-    fn lend(&mut self, exec: &impl Executor, ops: &[OpId]) -> Vec<Loan<'_>>;
+    fn lend(&mut self, ops: &[OpId]) -> Vec<Loan<'_>>;
 
     /// 归还 [`lend`](Self::lend) 出去的几张图，按 `exec` 并行搬回原位；有一张归还不了就都不归还。里面的 op 可以改过，也可以换成别的 op（顶替原来的位置）或删掉（位置也去掉），
     /// 后两种须已把原来的 op 删了

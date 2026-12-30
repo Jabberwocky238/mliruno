@@ -273,7 +273,7 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut StaticSing
     for chunk in ops.chunks(exec.threads() * 32) {
         let mut results: Vec<Option<Result<(ControlFlowGraph, Result<(), PassError>), LendError>>> = chunk.iter().map(|_| None).collect();
         exec.scope(|s| {
-            for (loan, out) in ssa.lend(exec, chunk).into_iter().zip(results.iter_mut()) {
+            for (loan, out) in ssa.lend(chunk).into_iter().zip(results.iter_mut()) {
                 s.execute(move || {
                     let op = loan.op();
                     *out = Some(loan.take().map(|mut child| {

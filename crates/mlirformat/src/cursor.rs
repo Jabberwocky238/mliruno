@@ -37,7 +37,7 @@ struct Scope<'a> {
 /// 文本至少这么长才预留（小文本照常按需增长）
 const RESERVE_FROM: usize = 1 << 20;
 /// 估计 op 数时每个 op 至少占的字节数
-pub(crate) const BYTES_PER_OP: usize = 16;
+const BYTES_PER_OP: usize = 16;
 
 impl Dialects {
     /// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。 `ctx` 要先经 [`Self::declare`]

@@ -815,41 +815,6 @@ fn convert_ir_text() {
     }
 }
 
-/// 整个汇编文件并行读入：函数的次序、可见性、内容与单线程相同；报最靠前的错，位置是文件里的
-#[test]
-fn asm_file() {
-    use core::num::NonZeroUsize;
-    let (ds, one) = (dialects(), functable::MultiThreadExecutor::from(NonZeroUsize::MIN));
-    let mut ctx = Context::new();
-    ds.declare(&mut ctx);
-    let mut src = String::from("\t.text\n\t.globl f0, f7 // 公开\n");
-    for i in 0..200 {
-        src += &format!("f{i}: // 函数\n\t.cfi_startproc\n\tnop\n.L{i}: ; 环\n\tadd x0, x0, #{i} // 注释: 有冒号\n\tcbnz x0, .L{i} ; 又一种\n\tbl f{}\n\tret\n\t.cfi_endproc\n", (i + 1) % 200);
-    }
-    let read = |src: &str, exec: &functable::MultiThreadExecutor| ds.parse_asm_file((exec, &ctx), "aarch64", &["//", ";"], src);
-    let show = |exec: &functable::MultiThreadExecutor| {
-        let mut cfg = read(&src, exec).unwrap();
-        let ssa = StaticSingleAssignment::new(&mut cfg);
-        let funcs: Vec<_> = ssa.block(ssa.cfg().top()).ops().map(|o| (ssa.op(o).get::<FuncOp>().unwrap(), ssa.op(o).regions()[0])).collect();
-        funcs.into_iter().map(|(f, r)| (f.sym_name, f.sym_visibility, ds.print_asm(&ctx, &ssa, r).unwrap())).collect::<Vec<_>>()
-    };
-    let got = show(&crate::test_exec());
-    assert_eq!(got, show(&one));
-    assert!(got.iter().enumerate().all(|(i, f)| f.0 == format!("f{i}") && f.1.is_none() == matches!(i, 0 | 7) && f.2.contains(&format!("#{i}\n"))));
-
-    // 两处错都在函数里，报前一处
-    let bad = src.replace("x0, #150 ", "x0, #x ").replace("x0, #60 ", "q9, #60 ");
-    let at = bad.find("q9, #60").unwrap();
-    for exec in [&crate::test_exec(), &one] {
-        let e = read(&bad, exec).unwrap_err();
-        assert!(e.message().starts_with("函数 f60：") && bad[..e.offset()].matches('\n').count() == bad[..at].matches('\n').count(), "{e}");
-    }
-    for (bad, line) in [("\tret\n", 0), ("f:\n\tret\n\t.quad 1\n", 2)] {
-        let e = read(bad, &one).unwrap_err();
-        assert_eq!(bad[..e.offset()].matches('\n').count(), line, "{e}");
-    }
-}
-
 /// 分批并行校验：都好时通过，几处坏的报次序上的第一个
 #[test]
 fn verify_reports_first() {

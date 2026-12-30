@@ -16,7 +16,6 @@ mod errors;
 mod hash;
 mod id;
 mod interner;
-mod lazy;
 mod operation;
 mod slot;
 mod ssa;

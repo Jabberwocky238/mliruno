@@ -14,15 +14,16 @@
 // 一个架构方言都没开时没有目标机器可选
 #![cfg_attr(not(any(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(unused_variables, unreachable_code))]
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 use clap::{ArgAction, Parser};
-use mliruno::context::{Context, ControlFlowGraph, StaticSingleAssignment};
-use mliruno::format::dialects::func::FuncDialect;
+use functable::{Executor, MultiThreadExecutor};
+use mliruno::context::{At, Context, ControlFlowGraph, Fork, StaticSingleAssignment};
+use mliruno::format::dialects::func::{FuncDialect, FuncOp};
 use mliruno::format::{Dialects, Target};
-use functable::MultiThreadExecutor;
 use mliruno::target::{ElfObject, Memory, Module, ObjectBuilder, Target as _};
 
 mod machine;
@@ -95,6 +96,74 @@ impl Arch {
             }
         }
         line
+    }
+
+    /// 读整个汇编文件：不以 `.L` 开头的标签开始一个函数，各成一个 `func.func`（`.globl` 的公开，其余 private）；只认代码段的伪指令。
+    /// 函数之间互不相干，按 `exec` 分批并行读。报次序上第一个错：（在文件里的偏移, 原因）
+    fn read_asm(&self, (exec, ctx): (&impl Executor, &Context), src: &str) -> Result<ControlFlowGraph, (usize, String)> {
+        // 伪指令去掉开头的 `.`；`.L` 一类标签不是
+        let directive = |line: &str| line.trim_start().starts_with('.') && !self.strip(line).trim_end().ends_with(':');
+        // 各函数：名字、函数体的起止
+        let mut funcs: Vec<(&str, usize, usize)> = Vec::new();
+        let mut globals: HashSet<&str> = HashSet::new();
+        let mut next = 0;
+        for raw in src.split_inclusive('\n') {
+            let at = next;
+            next += raw.len();
+            // 函数里的普通指令占绝大多数，不必细看
+            if !funcs.is_empty() && !raw.contains(':') && !raw.trim_start().starts_with('.') {
+                continue;
+            }
+            let line = self.strip(raw).trim();
+            if directive(raw) {
+                let (name, arg) = line[1..].split_once(char::is_whitespace).unwrap_or((&line[1..], ""));
+                match name {
+                    "globl" | "global" => globals.extend(arg.split(',').map(str::trim)),
+                    "text" | "type" | "size" | "p2align" | "align" | "balign" | "file" | "ident" | "option" | "attribute" | "cfi_startproc" | "cfi_endproc" | "addrsig" => {}
+                    "section" if arg.trim_start().starts_with(".text") => {}
+                    _ => return Err((at, format!("暂不支持伪指令 `.{name}`（数据请写成 .mlir 的 memref.global）"))),
+                }
+            } else if let Some(name) = line.strip_suffix(':').filter(|l| !l.starts_with(".L") && !l.contains(char::is_whitespace)) {
+                if let Some(f) = funcs.last_mut() {
+                    f.2 = at;
+                }
+                funcs.push((name, next, src.len()));
+            } else if !line.is_empty() && funcs.is_empty() {
+                return Err((at, "指令不在任何函数（标签）之下".to_string()));
+            }
+        }
+        // 分成字数差不多的几批，各批读进自己的 fork，再按次序并回来
+        let mut cfg = ControlFlowGraph::new(ctx);
+        let share = src.len() / (exec.threads() * 4) + 1;
+        let batches: Vec<_> = funcs.chunk_by(|a, b| a.1 / share == b.1 / share).collect();
+        let mut forks: Vec<_> = batches.iter().map(|_| (cfg.fork(), Ok(()))).collect();
+        let read = |cfg: &mut ControlFlowGraph, &(name, from, to): &(&str, usize, usize)| {
+            let mut ssa = StaticSingleAssignment::new(cfg);
+            let func = FuncOp { sym_name: name.to_string(), sym_visibility: (!globals.contains(name)).then(|| "private".to_string()), ..FuncOp::default() };
+            let at = At::End(ssa.cfg().top());
+            let op = self.dialects.create_op(&mut ssa, &func, at);
+            let region = ssa.op(op).regions()[0];
+            // 注释、伪指令换成一样长的空白，报错的位置仍是文件里的
+            let mut body = String::with_capacity(to - from);
+            for raw in src[from..to].split_inclusive('\n') {
+                let keep = if directive(raw) { 0 } else { self.strip(raw).len() };
+                body.push_str(&raw[..keep]);
+                body.extend(raw[keep..].bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }));
+            }
+            self.dialects.parse_asm(self.ns, ctx, &mut ssa, region, &body).map(drop).map_err(|e| (from + e.offset(), format!("函数 {name}：{}", e.message())))
+        };
+        exec.scope(|s| {
+            for (funcs, (fork, ran)) in batches.into_iter().zip(&mut forks) {
+                let read = &read;
+                s.execute(move || *ran = funcs.iter().try_for_each(|f| read(fork, f)), None);
+            }
+        });
+        let top = cfg.top();
+        for (fork, ran) in forks {
+            ran?;
+            cfg.absorb(exec, fork, top);
+        }
+        Ok(cfg)
     }
 
     /// 编码的字节，llvm-mc 的写法：`[0x20,0x40,0x00,0x91]`
@@ -180,9 +249,7 @@ fn run(cli: &Cli) -> Result<bool, String> {
             return Err("-filetype=obj 不能与 --disassemble 同用".to_string());
         }
         let exec = MultiThreadExecutor::default();
-        // aarch64 的 `;` 也是注释（同 llvm-mc 的 Darwin 风格）
-        let comments = if arch.ns == "aarch64" { &[arch.comment, ";"][..] } else { &[arch.comment] };
-        let mut cfg = arch.dialects.parse_asm_file((&exec, &ctx), arch.ns, comments, &src).map_err(|e| format!("{name}:{}: {}", src[..e.offset().min(src.len())].matches('\n').count() + 1, e.message()))?;
+        let mut cfg = arch.read_asm((&exec, &ctx), &src).map_err(|(at, why)| format!("{name}:{}: {why}", src[..at.min(src.len())].matches('\n').count() + 1))?;
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let mut obj = Memory::new();
         ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module::new(&arch.dialects, &ctx, &ssa, ssa.cfg().top()))
@@ -245,6 +312,47 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("uno-mc: error: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(all(test, feature = "dialect-aarch64"))]
+mod tests {
+    use core::num::NonZeroUsize;
+
+    use super::*;
+
+    /// 并行读入：函数的次序、可见性、内容与单线程相同；报最靠前的错，位置是文件里的
+    #[test]
+    fn reads_whole_file() {
+        let arch = Arch::new("aarch64", &[], None).unwrap();
+        let mut ctx = Context::new();
+        arch.dialects.declare(&mut ctx);
+        let (many, one) = (MultiThreadExecutor::default(), MultiThreadExecutor::from(NonZeroUsize::MIN));
+        let mut src = String::from("\t.text\n\t.globl f0, f7 // 公开\n");
+        for i in 0..200 {
+            src += &format!("f{i}: // 函数\n\t.cfi_startproc\n\tnop\n.L{i}: ; 环\n\tadd x0, x0, #{i} // 注释: 有冒号\n\tcbnz x0, .L{i} ; 又一种\n\tbl f{}\n\tret\n\t.cfi_endproc\n", (i + 1) % 200);
+        }
+        let show = |exec: &MultiThreadExecutor| {
+            let mut cfg = arch.read_asm((exec, &ctx), &src).unwrap();
+            let ssa = StaticSingleAssignment::new(&mut cfg);
+            let funcs: Vec<_> = ssa.block(ssa.cfg().top()).ops().map(|o| (ssa.op(o).get::<FuncOp>().unwrap(), ssa.op(o).regions()[0])).collect();
+            funcs.into_iter().map(|(f, r)| (f.sym_name, f.sym_visibility, arch.dialects.print_asm(&ctx, &ssa, r).unwrap())).collect::<Vec<_>>()
+        };
+        let got = show(&many);
+        assert_eq!(got, show(&one));
+        assert!(got.len() == 200 && got.iter().enumerate().all(|(i, f)| f.0 == format!("f{i}") && f.1.is_none() == matches!(i, 0 | 7) && f.2.contains(&format!("#{i}\n"))));
+
+        let line = |text: &str, at: usize| text[..at].matches('\n').count();
+        // 两处错都在函数里，报前一处
+        let bad = src.replace("x0, #150 ", "x0, #x ").replace("x0, #60 ", "q9, #60 ");
+        for exec in [&many, &one] {
+            let (at, why) = arch.read_asm((exec, &ctx), &bad).err().unwrap();
+            assert!(why.starts_with("函数 f60：") && line(&bad, at) == line(&bad, bad.find("q9, #60").unwrap()), "{at} {why}");
+        }
+        for (bad, want) in [("\tret\n", 0), ("f:\n\tret\n\t.quad 1\n", 2)] {
+            let (at, why) = arch.read_asm((&one, &ctx), bad).err().unwrap();
+            assert_eq!(line(bad, at), want, "{why}");
         }
     }
 }

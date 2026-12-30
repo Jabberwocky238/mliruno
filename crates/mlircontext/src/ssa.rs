@@ -1,13 +1,14 @@
 //! 静态单赋值 [`StaticSingleAssignment`]：在控制流图上查每个值在哪里定义、在哪里使用，并经它改图。
 //!
-//! 它只引用着图，自己不存东西。定义与使用表是图里的一份缓存：第一次查时才建，之后经它改图就跟着改；绕过它直接改图则作废，
-//! 下次查再建。查到的内容与缓存在不在无关。
+//! 它只引用着图，自己不存东西。定义与使用表存在图里：引用上图时没有就建好，之后经它改图就跟着改，所以它在时表一直在，
+//! 几个线程可以同时查。绕过它直接改图则作废，下次引用时再建。
 //!
 //! 句柄与 [`ControlFlowGraph`] 用同一套：只读的方法两边通用，可改的由这里另给一份。
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use functable::Executor;
 
@@ -29,7 +30,7 @@ pub enum Def {
     Forward(Ty),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ValueData {
     /// 图里没有定义的为 `None`
     pub(crate) def: Option<Def>,
@@ -38,7 +39,7 @@ pub(crate) struct ValueData {
 }
 
 /// 定义与使用表，内容全由图决定：有定义或有人用的值各一项。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Table(pub(crate) Slab<ValueId, ValueData>);
 
 impl Table {
@@ -158,9 +159,11 @@ impl AsRef<ControlFlowGraph> for StaticSingleAssignment<'_> {
 }
 
 impl<'c> StaticSingleAssignment<'c> {
-    /// 引用着 `cfg`，不走图
-    #[inline]
+    /// 引用着 `cfg`；它还没有定义与使用表时走一遍图建好
     pub fn new(cfg: &'c mut ControlFlowGraph) -> Self {
+        if cfg.table.is_none() {
+            cfg.table = Some(Box::new(Table::build(cfg)));
+        }
         Self { cfg }
     }
 
@@ -178,15 +181,18 @@ impl<'c> StaticSingleAssignment<'c> {
 
     #[inline]
     fn table(&self) -> &Table {
-        self.cfg.table.get(|| Table::build(self.cfg))
+        self.cfg.table.as_ref().expect("引用着图时表一直在")
     }
 
-    /// 改图，并由 `f` 把表（已建时才有）改得与图一致。`f` 中途 panic 时表就没了，下次查再建
-    fn keep<R>(&mut self, f: impl FnOnce(&mut ControlFlowGraph, Option<&mut Table>) -> R) -> R {
-        let mut table = self.cfg.table.take();
-        let r = f(self.cfg, table.as_deref_mut());
-        self.cfg.table.put(table);
-        r
+    /// 改图，并由 `f` 把表改得与图一致。`f` 中途 panic 时改到哪算哪，表从图重建，panic 照样往外抛
+    fn keep<R>(&mut self, f: impl FnOnce(&mut ControlFlowGraph, &mut Table) -> R) -> R {
+        let mut table = self.cfg.table.take().expect("引用着图时表一直在");
+        let r = catch_unwind(AssertUnwindSafe(|| f(self.cfg, &mut table)));
+        if r.is_err() {
+            *table = Table::build(self.cfg);
+        }
+        self.cfg.table = Some(table);
+        r.unwrap_or_else(|e| resume_unwind(e))
     }
 
     /// 改 op 里不进表的内容
@@ -261,12 +267,10 @@ impl<'c> StaticSingleAssignment<'c> {
 
     /// 把 `op` 放进来，还不在任何块中，见 [`ControlFlowGraph::create`]
     pub fn create(&mut self, op: Operation) -> OpId {
-        self.keep(|cfg, table| {
+        self.keep(|cfg, t| {
             let id = cfg.create(op);
-            if let Some(t) = table {
-                t.define_results(cfg, id);
-                t.add_uses(cfg, id);
-            }
+            t.define_results(cfg, id);
+            t.add_uses(cfg, id);
             id
         })
     }
@@ -329,21 +333,19 @@ impl<'c> StaticSingleAssignment<'c> {
         let gone: IdSet<OpId> = if all.len() > 1 { all.iter().copied().collect() } else { IdSet::default() };
         let inside = |u: &Use| if all.len() > 1 { gone.contains(&u.op) } else { all == [u.op] };
         values.iter().for_each(|&v| assert!(self.value(v).uses().iter().all(inside), "要删的 {v:?} 还有人用"));
-        self.keep(|cfg, table| {
-            if let Some(t) = table {
-                if let [op] = *all {
-                    t.drop_uses(cfg, op);
-                } else {
-                    // 每个被用到的值只扫一遍使用表：许多 op 用同一个值时，逐处去掉是平方级
-                    let used: IdSet<ValueId> = all.iter().flat_map(|&o| cfg.op(o).operands()).copied().collect();
-                    for v in used {
-                        t.0.at_mut(v).uses.retain(|u| !gone.contains(&u.op));
-                        t.tidy(v);
-                    }
+        self.keep(|cfg, t| {
+            if let [op] = *all {
+                t.drop_uses(cfg, op);
+            } else {
+                // 每个被用到的值只扫一遍使用表：许多 op 用同一个值时，逐处去掉是平方级
+                let used: IdSet<ValueId> = all.iter().flat_map(|&o| cfg.op(o).operands()).copied().collect();
+                for v in used {
+                    t.0.at_mut(v).uses.retain(|u| !gone.contains(&u.op));
+                    t.tidy(v);
                 }
-                for v in values {
-                    t.0.take(v);
-                }
+            }
+            for v in values {
+                t.0.take(v);
             }
             cfg.erase_checked(roots, all, blocks);
         });
@@ -351,8 +353,8 @@ impl<'c> StaticSingleAssignment<'c> {
 }
 
 impl Lend for StaticSingleAssignment<'_> {
-    fn lend(&mut self, exec: &impl Executor, ops: &[OpId]) -> Vec<Loan<'_>> {
-        self.cfg.lend(exec, ops)
+    fn lend(&mut self, ops: &[OpId]) -> Vec<Loan<'_>> {
+        self.cfg.lend(ops)
     }
 
     fn unlend(&mut self, exec: &impl Executor, children: Vec<ControlFlowGraph>) -> Result<(), LendError> {
@@ -450,12 +452,10 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
             return;
         }
         let u = Use { op: self.id, index: i as u32 };
-        self.ir.keep(|cfg, table| {
+        self.ir.keep(|cfg, t| {
             cfg.op_mut(u.op).edit(|op, _| op.operands_mut()[i] = v);
-            if let Some(t) = table {
-                t.add_use(v, u);
-                t.drop_use(old, u);
-            }
+            t.add_use(v, u);
+            t.drop_use(old, u);
         });
     }
 
@@ -492,14 +492,10 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
     fn set_operands(&mut self, vs: &[ValueId], groups: &[u32]) {
         let op = self.id;
         if self.ir.cfg.op(op).operands() != vs {
-            self.ir.keep(|cfg, mut table| {
-                if let Some(t) = &mut table {
-                    t.drop_uses(cfg, op);
-                }
+            self.ir.keep(|cfg, t| {
+                t.drop_uses(cfg, op);
                 cfg.op_mut(op).edit(|d, _| *d.operands_mut() = vs.into());
-                if let Some(t) = table {
-                    t.add_uses(cfg, op);
-                }
+                t.add_uses(cfg, op);
             });
         }
         self.ir.edit_op(op, |d, _| d.set_group_sizes(Part::Operands, groups.iter().copied()));
@@ -534,7 +530,7 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
         let gone: Vec<ValueId> = idxs.iter().map(|&i| d.results()[i]).collect();
         let sizes = shrink(d.group_sizes(Part::Results), &idxs);
         gone.iter().for_each(|&v| assert!(!self.ir.value(v).has_uses(), "要删的 {v:?} 还有人用"));
-        self.ir.keep(|cfg, table| {
+        self.ir.keep(|cfg, t| {
             cfg.op_mut(op).edit(|d, _| {
                 for &i in idxs.iter().rev() {
                     d.results_mut().remove(i);
@@ -542,12 +538,10 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
                 }
                 d.set_group_sizes(Part::Results, sizes);
             });
-            if let Some(t) = table {
-                for v in gone {
-                    t.0.take(v);
-                }
-                t.define_results(cfg, op);
+            for v in gone {
+                t.0.take(v);
             }
+            t.define_results(cfg, op);
         });
         self.sync_segments(Part::Results);
     }
@@ -634,14 +628,12 @@ impl OpRef<&mut StaticSingleAssignment<'_>> {
     /// 复制它与 region 里的一切，副本不在任何块中，见 [`ControlFlowGraph::clone_tree`]
     pub fn clone_op(&mut self, map: &mut Mapping) -> OpId {
         let op = self.id;
-        self.ir.keep(|cfg, table| {
+        self.ir.keep(|cfg, t| {
             let made = cfg.clone_tree(op, map);
-            if let Some(t) = table {
-                for o in cfg.op(made).preorder() {
-                    t.define_results(cfg, o);
-                    t.add_uses(cfg, o);
-                    cfg.op(o).regions().iter().flat_map(|&r| cfg.region(r).blocks()).for_each(|&b| t.define_args(cfg, b, 0));
-                }
+            for o in cfg.op(made).preorder() {
+                t.define_results(cfg, o);
+                t.add_uses(cfg, o);
+                cfg.op(o).regions().iter().flat_map(|&r| cfg.region(r).blocks()).for_each(|&b| t.define_args(cfg, b, 0));
             }
             made
         })
@@ -659,11 +651,9 @@ impl BlockRef<&mut StaticSingleAssignment<'_>> {
     /// 添一个参数，作第 `i` 个
     pub fn insert_arg(&mut self, i: usize, ty: Ty, loc: Option<Sym>) -> ValueId {
         let b = self.id;
-        self.ir.keep(|cfg, table| {
+        self.ir.keep(|cfg, t| {
             let v = cfg.block_mut(b).insert_arg(i, ty, loc);
-            if let Some(t) = table {
-                t.define_args(cfg, b, i);
-            }
+            t.define_args(cfg, b, i);
             v
         })
     }
@@ -677,12 +667,10 @@ impl BlockRef<&mut StaticSingleAssignment<'_>> {
         let b = self.id;
         let v = self.ir.cfg.block(b).args()[i];
         assert!(!self.ir.value(v).has_uses(), "要删的 {v:?} 还有人用");
-        self.ir.keep(|cfg, table| {
+        self.ir.keep(|cfg, t| {
             cfg.block_mut(b).remove_arg(i);
-            if let Some(t) = table {
-                t.0.take(v);
-                t.define_args(cfg, b, i);
-            }
+            t.0.take(v);
+            t.define_args(cfg, b, i);
         });
     }
 
@@ -856,15 +844,13 @@ impl ValueRef<&mut StaticSingleAssignment<'_>> {
         if moved.is_empty() {
             return;
         }
-        self.ir.keep(|cfg, table| {
+        self.ir.keep(|cfg, t| {
             for u in &moved {
                 cfg.op_mut(u.op).edit(|op, _| op.operands_mut()[u.index as usize] = new);
             }
-            if let Some(t) = table {
-                t.0.at_mut(old).uses = stay;
-                t.tidy(old);
-                moved.into_iter().for_each(|u| t.add_use(new, u));
-            }
+            t.0.at_mut(old).uses = stay;
+            t.tidy(old);
+            moved.into_iter().for_each(|u| t.add_use(new, u));
         });
     }
 
@@ -882,8 +868,6 @@ impl ValueRef<&mut StaticSingleAssignment<'_>> {
 
 #[cfg(test)]
 mod tests {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-
     use alloc::vec;
 
     use super::*;
@@ -898,8 +882,8 @@ mod tests {
 
     /// 边改边维护的表，与从图重新建的逐项相同
     fn check(ssa: &Ssa<'_>) {
-        // 副本不带缓存
         let mut copy = ssa.cfg().clone();
+        copy.table = None;
         let built = Ssa::new(&mut copy);
         assert_eq!(table(ssa), table(&built));
         assert!(ssa.undefined().eq(built.undefined()));
@@ -911,11 +895,11 @@ mod tests {
 
     /// 只借一个
     fn lend(ssa: &mut Ssa<'_>, op: OpId) -> ControlFlowGraph {
-        ssa.lend(&exec(), &[op]).remove(0).take().unwrap()
+        ssa.lend(&[op]).remove(0).take().unwrap()
     }
 
-    /// 在块 `b` 里随机改 `steps` 步，由 `seed` 决定；`forget` 时每步之前丢掉缓存
-    fn scramble(ssa: &mut Ssa<'_>, b: BlockId, seed: u64, steps: usize, forget: bool) {
+    /// 在块 `b` 里随机改 `steps` 步，由 `seed` 决定
+    fn scramble(ssa: &mut Ssa<'_>, b: BlockId, seed: u64, steps: usize) {
         let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let mut below = |n: usize| {
             state ^= state << 13;
@@ -924,9 +908,6 @@ mod tests {
             (state >> 20) as usize % n
         };
         for _ in 0..steps {
-            if forget {
-                ssa.cfg.table.take();
-            }
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
             let mut values = ssa.block(b).args().to_vec();
             values.extend(ops.iter().flat_map(|&o| ssa.op(o).results()));
@@ -1242,7 +1223,7 @@ mod tests {
         let mut ssa = Ssa::new(&mut cfg);
         fs.extend((0..60).map(|_| function(&mut ssa)));
         let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
-        let loans = ssa.lend(&exec(), &heads);
+        let loans = ssa.lend(&heads);
         let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
             let hs: Vec<_> = loans
                 .into_iter()
@@ -1269,7 +1250,7 @@ mod tests {
         assert!(fs.iter().all(|f| ssa.block(f.1).len() == 2 && !ssa.op(f.3).exists()));
     }
 
-    /// 并进来的图带着表时直接并表；借出时表分给各份、归还时并回来；本图没有表就不为归还去建
+    /// 引用着图时表一直在：并进来的图带没带表都一样；借出时表分给各份、归还时并回来。不经它改图则作废
     #[test]
     fn tables_follow_merges() {
         let (mut cfg, _) = setup();
@@ -1278,9 +1259,10 @@ mod tests {
                 let mut fork = cfg.fork();
                 let mut f = Ssa::new(&mut fork);
                 function(&mut f);
-                // 有的查过、有的没查过
+                // 有的带着表、有的作废了
                 if i % 2 == 0 {
-                    f.all_values().for_each(drop);
+                    fork.create_block();
+                    fork.create(Operation::default());
                 }
                 fork
             })
@@ -1288,22 +1270,20 @@ mod tests {
         let top = cfg.top();
         for fork in forks {
             cfg.absorb(&exec(), fork, top);
-            assert!(cfg.table.get_mut().is_some());
+            assert!(cfg.table.is_some());
             check(&Ssa::new(&mut cfg));
         }
         let mut ssa = Ssa::new(&mut cfg);
         let op = ssa.block(top).first_op().unwrap();
-        for has in [true, false] {
-            if !has {
-                ssa.cfg.table.take();
-            }
-            let mut kid = lend(&mut ssa, op);
-            assert!(kid.table.get_mut().is_some() == has && ssa.cfg.table.get_mut().is_some() == has);
-            check(&Ssa::new(&mut kid));
-            ssa.unlend(&exec(), vec![kid]).unwrap();
-            assert_eq!(ssa.cfg.table.get_mut().is_some(), has, "归还不重建");
-            check(&ssa);
-        }
+        let mut kid = lend(&mut ssa, op);
+        assert!(kid.table.is_some());
+        check(&ssa);
+        check(&Ssa::new(&mut kid));
+        ssa.unlend(&exec(), vec![kid]).unwrap();
+        check(&ssa);
+        cfg.create(Operation::default());
+        assert!(cfg.table.is_none());
+        check(&Ssa::new(&mut cfg));
     }
 
     /// 能在线程间传、能同时读
@@ -1314,44 +1294,6 @@ mod tests {
         both::<Ssa<'_>>();
         both::<Loan<'_>>();
         both::<ValueRef<&Ssa<'_>>>();
-    }
-
-    /// 查到的内容、改出的图，与缓存在不在无关
-    #[test]
-    fn same_without_cache() {
-        for seed in 1..60 {
-            let run = |forget: bool| {
-                let (mut cfg, (f, b, ..)) = setup();
-                let mut ssa = Ssa::new(&mut cfg);
-                scramble(&mut ssa, b, seed, 150, forget);
-                check(&ssa);
-                let ops: Vec<_> = ssa.op(f).preorder().map(|o| (o, ssa.op(o).operands().to_vec(), ssa.op(o).results().to_vec())).collect();
-                (ops, table(&ssa))
-            };
-            assert_eq!(run(false), run(true), "seed {seed}");
-        }
-    }
-
-    /// 几个线程同时第一次查：撞上建表时看到的都对，而且是同一份
-    #[test]
-    fn first_query_races() {
-        let (mut cfg, (_, b, ..)) = setup();
-        let mut ssa = Ssa::new(&mut cfg);
-        for round in 1..80 {
-            scramble(&mut ssa, b, round, 20, false);
-            let want = table(&ssa);
-            ssa.cfg.table.take();
-            let start = std::sync::Barrier::new(8);
-            let seen: Vec<(usize, _)> = std::thread::scope(|s| {
-                let run = || {
-                    start.wait();
-                    (core::ptr::from_ref(ssa.table()).addr(), table(&ssa))
-                };
-                let hs: Vec<_> = (0..8).map(|_| s.spawn(run)).collect();
-                hs.into_iter().map(|h| h.join().unwrap()).collect()
-            });
-            assert!(seen.iter().all(|x| x.0 == seen[0].0 && x.1 == want), "第 {round} 轮");
-        }
     }
 
     /// 几轮“借出、各线程随机改、乱序归还”，与单线程依次做的结果逐项相同
@@ -1366,7 +1308,7 @@ mod tests {
             for round in 0..5 {
                 let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
                 let mut jobs: Vec<Vec<_>> = (0..threads).map(|_| Vec::new()).collect();
-                for (i, l) in ssa.lend(&exec(), &heads).into_iter().enumerate() {
+                for (i, l) in ssa.lend(&heads).into_iter().enumerate() {
                     jobs[i % threads].push((i, l));
                 }
                 let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
@@ -1375,7 +1317,7 @@ mod tests {
                         let edit = |(i, l): (usize, Loan<'_>)| {
                             let mut kid = l.take().unwrap();
                             let mut k = Ssa::new(&mut kid);
-                            scramble(&mut k, fs[i].1, (round * N + i) as u64 + 1, 60, false);
+                            scramble(&mut k, fs[i].1, (round * N + i) as u64 + 1, 60);
                             check(&k);
                             kid
                         };
@@ -1414,11 +1356,11 @@ mod tests {
             s.spawn(move || {
                 let mut o = Ssa::new(outer);
                 let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
-                let loans = o.lend(&exec(), &heads);
+                let loans = o.lend(&heads);
                 let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
                     let edit = |(l, b): (Loan<'_>, BlockId)| {
                         let mut kid = l.take().unwrap();
-                        scramble(&mut Ssa::new(&mut kid), b, crate::Id::index(b).into(), 40, false);
+                        scramble(&mut Ssa::new(&mut kid), b, crate::Id::index(b).into(), 40);
                         kid
                     };
                     let hs: Vec<_> = loans.into_iter().zip(&fs).map(|(l, f)| s.spawn(move || edit((l, f.1)))).collect();
@@ -1511,7 +1453,7 @@ mod tests {
         let mut ssa = Ssa::new(&mut cfg);
         assert_eq!((ssa.value(hole).ty(), ssa.value(hole).uses()), (Ty::I8, &[Use { op: t, index: 0 }][..]));
         // 占位值算外面的值，用着它的借不出
-        assert!(ssa.lend(&exec(), &[func]).remove(0).take().is_err());
+        assert!(ssa.lend(&[func]).remove(0).take().is_err());
         ssa.op_mut(t).erase();
         assert!(ssa.value(hole).exists() && ssa.undefined().eq([hole]));
         check(&ssa);
