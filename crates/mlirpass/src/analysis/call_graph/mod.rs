@@ -64,13 +64,12 @@ impl CallGraph {
     }
 
     /// 函数 `f` 体里调到的节点（按函数缓存）
-    pub(crate) fn callees_of(&mut self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, f: OpId) -> Vec<OpId> {
-        if let Some(v) = self.callees.get(&f) {
-            return v.clone();
+    pub(crate) fn callees_of(&mut self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, f: OpId) -> &[OpId] {
+        if !self.callees.contains_key(&f) {
+            let v = self.calls_in(ctx, ssa, f).into_iter().map(|(_, t)| t).collect();
+            self.callees.insert(f, v);
         }
-        let v: Vec<OpId> = self.calls_in(ctx, ssa, f).into_iter().map(|(_, t)| t).collect();
-        self.callees.insert(f, v.clone());
-        v
+        &self.callees[&f]
     }
 
     /// `node` 函数体里（不进入嵌套的函数）的调用：（调用，被调的节点）

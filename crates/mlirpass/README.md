@@ -15,4 +15,31 @@ transformations of any shape.
   vectorizers, ...), instruction selection, scheduling and register allocation for aarch64, riscv and x86-64.
 - Executors: the entry point makes one `functable::MultiThreadExecutor` and passes it down.
 
+## How passes, behaviors and analyses work together
+
+| Layer | Directory | Answers | May change the IR |
+|---|---|---|---|
+| behavior | `src/behaviors/` | how this op does it: folding, effects, branch targets, instruction selection | only through the rewriting interface it is given (such as `Rewriter`) |
+| analysis | `src/analysis/` | facts about this IR: dominance, loops, aliasing, liveness, the call graph | no, read-only |
+| pass | `src/passes/` | what to change, and in which order | yes |
+
+Dependencies go one way: `behaviors` ← `analysis` ← `passes`. Behaviors never use analyses; analyses never use passes.
+
+Where code belongs:
+- It differs per op: a behavior trait implemented per op struct when a family of ops shares it, a method of the op itself when only that op has it. Analyses and passes query the behavior tables; no long `match` over ops, no comparing op names as strings.
+- A fact computed from the IR: an analysis, one directory each, even when a single pass uses it. Check the list in `src/analysis/mod.rs` before writing a new one.
+- What to change and how far it got (plans, worklists, caches): the pass.
+
+One run:
+1. The pass struct holds the behavior tables (`Behaviors::upstream()`; extensions register their own ops there).
+2. The pass builds an analysis, which queries those tables where ops differ.
+3. The pass decides from the results, then changes the IR.
+4. The pass invalidates or updates the analyses that the change affects.
+
+Complexity:
+- There is no global analysis manager: the pass that uses a result caches it and invalidates it. Compute once per function and query many times; never search the graph again for each op or call site.
+- Use `IdSet` / `IdMap` for membership and lookup, not `Vec::contains`.
+- Update incrementally when the change determines the new result. `Inline` computes the blocks on a cycle once per function (`BlockSccs::looped`); whether an inlined call is in a loop follows from the call site and the call's original block in the callee.
+- Analyses of control flow alone can compare `cfg_version` to see whether they still hold (see `DomMemo`).
+
 The x86, aarch64 and riscv instruction selection, scheduling and register allocation are behind the features `dialect-x86`, `dialect-aarch64` and `dialect-riscv`, all off by default.

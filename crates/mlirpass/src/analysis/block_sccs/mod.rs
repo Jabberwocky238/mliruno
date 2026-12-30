@@ -2,14 +2,14 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::BlockId;
+use mlircontext::{BlockId, IdMap, IdSet};
 use mlircontext::StaticSingleAssignment;
 
 /// LLVM `scc_iterator` 的状态
 pub(crate) struct BlockSccs {
     count: u32,
     /// 已访问的块与编号（`u32::MAX`：所在分量已给出）
-    numbers: Vec<(BlockId, u32)>,
+    numbers: IdMap<BlockId, u32>,
     nodes: Vec<BlockId>,
     /// （块，下一个后继，能到的最小编号）
     visit: Vec<(BlockId, usize, u32)>,
@@ -17,26 +17,32 @@ pub(crate) struct BlockSccs {
 
 impl BlockSccs {
     pub(crate) fn new(entry: BlockId) -> Self {
-        let mut s = Self { count: 0, numbers: Vec::new(), nodes: Vec::new(), visit: Vec::new() };
+        let mut s = Self { count: 0, numbers: IdMap::default(), nodes: Vec::new(), visit: Vec::new() };
         s.visit_one(entry);
         s
     }
 
     fn number(&self, b: BlockId) -> Option<u32> {
-        self.numbers.iter().find(|(x, _)| *x == b).map(|(_, k)| *k)
+        self.numbers.get(&b).copied()
     }
 
     fn visit_one(&mut self, b: BlockId) {
         self.count += 1;
-        self.numbers.push((b, self.count));
+        self.numbers.insert(b, self.count);
         self.nodes.push(b);
         self.visit.push((b, 0, self.count));
     }
 
-    fn done(&mut self, b: BlockId) {
-        if let Some(e) = self.numbers.iter_mut().find(|(x, _)| *x == b) {
-            e.1 = u32::MAX;
+    /// 从 `entry` 走得到、在环上的块（所在分量不止一块，或自己跳回自己）
+    pub(crate) fn looped(ssa: &StaticSingleAssignment<'_>, entry: BlockId) -> IdSet<BlockId> {
+        let mut s = Self::new(entry);
+        let mut out = IdSet::default();
+        while let Some(scc) = s.next(ssa) {
+            if scc.len() > 1 || ssa.block(scc[0]).last_op().is_some_and(|t| ssa.op(t).successors().contains(&scc[0])) {
+                out.extend(scc);
+            }
         }
+        out
     }
 
     /// 从 `entry` 起的强连通分量，按 LLVM `scc_iterator` 的次序逐个给出；图在两次之间可以变（后继现读）
@@ -75,7 +81,7 @@ impl BlockSccs {
             let mut scc = Vec::new();
             loop {
                 let x = self.nodes.pop().expect("栈里有");
-                self.done(x);
+                self.numbers.insert(x, u32::MAX);
                 scc.push(x);
                 if x == n {
                     break;
