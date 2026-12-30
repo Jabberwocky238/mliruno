@@ -6,13 +6,14 @@
 
 ## 1. 要做成什么样
 
-三处改动互相依赖，是同一件事：
+这几处改动互相依赖，是同一件事：
 
 | 改动 | 现在 | 改后 | 用户意见 |
 |---|---|---|---|
 | 改 IR 的途径 | 四种：`Rewriter`、`Build`、`dialects.create_op`、直接 `ssa.xxx_mut()` | 只有 `Rewriter` | 已认可 |
 | `PassCx` | `ctx` + `dialects`，每个 pass 都带着 | 删掉 | 已认可 |
 | 行为表 | 约 19 张按 op 名查的表，每个 pass 自己建、自己存 | 一张 `Behaviors`，整条流水线共用 | 用户要求写入本文交接 |
+| 分层 | `behaviors` 有 25 个文件反过来引用 `passes` | `src/*.rs` ← `behaviors` ← `analysis` ← `passes`，没有反向引用 | 用户定：底层直接平铺在 `src/`，不建 `ir/` |
 
 框架层面最后只有两张表：
 
@@ -25,15 +26,15 @@
 
 ```rust
 pub trait Pass<E: Executor + Sync>: Send + Sync {
-    fn run(&self, exec: &E, rw: &mut Rewriter<'_, '_, ()>, op: OpId) -> Result<(), PassError>;
+    fn run(&self, exec: &E, rw: &mut Rewriter<'_, '_, &Behaviors>, op: OpId) -> Result<(), PassError>;
 }
 
-pub struct Rewriter<'s, 'a, L = Log> {
+// src/rewriter.rs：最底层，不知道有行为表
+pub struct Rewriter<'s, 'a, L> {
     ssa: &'s mut StaticSingleAssignment<'a>,
     ctx: &'s Context,           // 见 3.2 的“借用”
     dialects: &'s Dialects,
-    behaviors: &'s Behaviors,   // 只是引用，不必建表
-    listen: L,                  // Log：记改动；()：什么都不记
+    listen: L,                  // &Behaviors：能查行为，不记日志；Tracked：能查行为，也记日志
 }
 ```
 
@@ -116,10 +117,12 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 
 ### 3.2 `Rewriter<L>`
 
-- **`L`**：一个小 trait，回调“新建 / 改动 / 删除”，对应现在的 `Change`。`()` 的实现为空，编译后没有开销。注意有些方法为了记日志会先收集使用者列表，这类收集也只能在 `L` 要记时做。
-- **默认参数是 `Log`**，所以 `Rule::rewrite(.., rw: &mut Rewriter<'_, 'a>)` 的写法不变，规则基本不用改。
-- **从 `()` 到 `Log`**：pass 拿到的是 `Rewriter<()>`，规则驱动要从它借出一个带日志的，例如 `rw.logged()`。
-- **驱动专用的字段**（`branch_map`、`dom_memo`、`trace`）跟着 `Log` 走。
+- **`L`**：实现一个小 trait（在 `src/rewriter.rs`），回调“新建 / 改动 / 删除”，对应现在的 `Change`。`&Behaviors` 的实现为空，编译后没有开销。注意有些方法为了记日志会先收集使用者列表，这类收集也只能在 `L` 要记时做。
+- **为什么 `Rewriter` 不直接带 `behaviors` 字段**：折叠、分支、栈槽提升、加宽、缓冲化、分片、机器 op 这些行为自己就要改 IR，方法里要用 `Rewriter`。`Rewriter` 再依赖 `Behaviors` 就成环了。现在 `Rewriter` 自己的方法里只有 `set_branch_operands` 用到分支表，把它移到 `behaviors/`。
+- **`rw.behaviors()` 写法不变**，定义在 `behaviors/` 里：对 `&Behaviors` 和 `Tracked` 两种 `L` 都给出（一个小 trait 即可），返回的引用不占着 `rw`。
+- **`L` 不设默认参数**：默认成 `Tracked` 会让底层引用上层。在 `behaviors/` 里给规则用的那一种起个类型别名，`Rule::rewrite` 等签名用脚本统一替换。
+- **从 pass 到规则**：规则驱动从 pass 拿到的 `Rewriter` 借出一个带日志的，例如 `rw.tracked()`，同样定义在 `behaviors/`。
+- **驱动专用的字段**（`branch_map`、`dom_memo`、`trace`）跟着 `Tracked` 走。
 - **`old_casts`**：`Rewriter` 和 `Build` 都有，只有方言转换用。建议作为参数交给 `Cast`，不留在 `Rewriter` 上。
 - **借用（最容易踩的坑）**：现在 `rw.ctx()` 返回 `&'s Context`，不占着 `rw`，大量规则先取 `ctx` 再改 IR。若改成从 `ssa.ctx()` 取，会占着 `ssa`，几千处编译不过。所以字段 `ctx: &'s Context` 要保留，由最外层（`PassManager::run`、借出子 IR 处）`ssa.ctx().clone()` 一次再借进来。`Context` 内部是 `Arc`，clone 很便宜。
 - **`Build` 独有、要搬过来的**：`op_with_props`、`cast_to`、`retype_arg`、`split_at`；`move_region_before` 与 `inline_region_before` 是同一件事，留一个。
@@ -134,7 +137,27 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 - **不要留 `ssa_mut()` 这类后门**，否则又会被绕开。缺什么操作就补什么。
 
 ### 3.3 流水线入口
-`PassManager::run` 接收执行器、`&Dialects`、`&Behaviors` 和 `ssa`，由它建 `Rewriter<()>` 传给各 pass。`manager.rs` 的 `run_each` 把函数借出成子 IR 时，在每个任务里为子 IR 建一个 `Rewriter<()>`。`run_top` 的签名同步改。
+`PassManager::run` 接收执行器、`&Dialects`、`&Behaviors` 和 `ssa`，由它建 `Rewriter<&Behaviors>` 传给各 pass。`manager.rs` 的 `run_each` 把函数借出成子 IR 时，在每个任务里为子 IR 建一个。`run_top` 的签名同步改。
+
+### 3.4 分层
+
+```
+src/*.rs ← behaviors ← analysis ← passes
+```
+
+**底层直接平铺在 `src/`，不建 `ir/` 文件夹**（用户 2026-12-30 定）。
+
+| 去处 | 内容 |
+|---|---|
+| `src/rewriter.rs`（新） | 从 `behaviors/rewrite/mod.rs` 拆出 `Rewriter`、`Change` 和 `L` 的 trait |
+| `src/consts.rs`（已有） | 加上 `passes/conversions/llvm_lower.rs` 的 `normalize`、`case_values`、`case_values_wide` |
+| `src/layout/`（已有） | 不动 |
+| `behaviors/` | 从 `passes` 搬来 `affine_apply/`（含 `Ofr`）、`memref_view/`、`reify.rs`，以及 `linalg_generalize.rs` 里的 `GeneralizeTable` / `NamedOps` / `upstream_named`；从 `analysis` 搬来 `affine_validity` |
+
+- `Rule`、`RuleTable`、各条规则和 `select/` 留在 `behaviors/`，不整体搬动。
+- `AffineValidity` 要跟着搬，是因为 `ComposedApply` 用 `MapComposer`，`MapComposer` 又用它；它自己只依赖 `Behaviors`。
+- 用脚本按名字模拟过相近的分法（`Ofr` 和 `memref_view` 的一部分放在底层），反向引用为 0。这里改放 `behaviors/`，它们只被 `behaviors` 和 `passes` 使用，不会产生反向引用。脚本只认名字，以编译结果为准。
+- 同一个 crate 里编译器不管模块先后，要加一条测试：扫描各层源码的 `use` 和路径，出现反向引用就失败，带正例和反例。`src/pass.rs`、`src/lib.rs` 是对外接口，不算底层，不受此限。
 
 ## 4. 落地步骤
 
@@ -144,10 +167,10 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 2. **`Behaviors` 合成一张表，流水线共用。** 先借用现成的 `PassCx` 传 `&Behaviors`，各 pass 删掉自己的表。这样不用等签名改完。
    - 顺手清掉分析里自己建表的地方：`analysis/int_ranges/mod.rs:31`、`int_range_opts.rs:31`。
    - 5 个 `behaviors_mut` 和 `promote_mut`、`widen_mut`、`int_range_mut` 等入口随之消失，改为在流水线那一份上登记。
-3. **`Rewriter<L>`**：加 `L`，补齐操作，删 `Build`、`IrBuild`。
+3. **`Rewriter<L>`**：拆到 `src/rewriter.rs`，加 `L`，补齐操作，删 `Build`、`IrBuild`。然后按 3.4 搬文件、加分层测试（搬家单独一个提交）。
 4. **按目录分批**把 `ssa.xxx_mut()`、`dialects.create_op` 换成 `Rewriter`：`passes/conversions`（约 240 处）、`passes/dialects`（约 400 处）、`passes/transforms`（约 340 处）、`behaviors`（约 30 处）。
 5. **改 `Pass::run` 签名，删 `PassCx`。** 这一步之后 pass 拿不到可变的 `ssa`，编译器会替你找出漏网的。
-6. **改 `SPEC.md`**：第 595 行“行为表的归属只有两种”改为“op 的事实在 `Behaviors`，规则归 pass”；同段“注册表”“`Rewriter`”的说明、第 7 节目录说明一起更新。`behaviors/mod.rs` 开头的模块说明也写着“由 pass 自己保存”，同改。
+6. **改 `SPEC.md`**：第 595 行“行为表的归属只有两种”改为“op 的事实在 `Behaviors`，规则归 pass”；同段“注册表”“`Rewriter`”的说明、第 7 节目录说明、第 614 行的依赖方向一起更新。`behaviors/mod.rs` 开头的模块说明也写着“由 pass 自己保存”，同改。
 
 **做完的标志**（非测试代码）：
 
@@ -155,6 +178,7 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 - `passes/` 里没有 `ssa.(op|value|block|region)_mut(`，也没有 `dialects.create_op`
 - `Behaviors::upstream` 只在流水线入口和测试里出现
 - `behaviors/` 里没有 `XxxTable`，只剩 `RuleTable`
+- 分层测试通过：`behaviors/` 不引用 `analysis`、`passes`，`analysis/` 不引用 `passes`，`src/rewriter.rs`、`src/consts.rs` 不引用这三层
 
 ## 5. 验证
 
@@ -165,13 +189,12 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 - **`uno-opt` 用例对比**：同一批输入，改前改后的输出和退出码比对（上次 10022 个，0 不同）。
 - **目标文件对比**：用 `exts/rustc_codegen_mliruno` 的后端编三个架构、`-O0` / `-O3`，逐字节比；再开 `MLIRUNO_UNWIND=1`、`-Cpanic=unwind` 比一遍，否则走不到 invoke / landing pad。
 - **编译速度**：后端编 regex-lite（`-O3`）基线约 0.71 秒。第 2 步应该变快或持平，第 3、4 步不能变慢。
-- **新增测试要有正例和反例**：例如外部方言只登记一次、多个 pass 都能看到；配错 `Dialects` 时报错；`Rewriter<()>` 与 `Rewriter<Log>` 改出的 IR 相同。
+- **新增测试要有正例和反例**：例如外部方言只登记一次、多个 pass 都能看到；配错 `Dialects` 时报错；记日志与不记日志的 `Rewriter` 改出的 IR 相同。
 
 上一轮用的脚本在 `/private/tmp/claude-502/s/033483328207/scratchpad/`：`v5.sh`（四路一起跑）、`arch.sh`、`cmp.js`、`objs.sh`、`objsw.sh`、`objdiff.sh`；基线是 `base3.json`、`base2/uno-opt`、`base2/backend-sc4.dylib`。那是临时目录，重启会清空；没了就按上面的说明重写，基线从 `8e51a6769` 编。脚本里引用了别的会话的编译目录，换成自己的。
 
 ## 6. 还没定，先问用户
 
-- **文件夹怎么分。** `behaviors/` 里现在混着行为表、改写框架（`rewrite/mod.rs`）、规则（`rewrite/*`、`select/`）和缓冲化；25 个文件反过来引用 `passes`。用户要求靠依赖顺序解决、增加一个文件夹，但否掉了“加 `rules/`、框架留在 `behaviors`”的方案。后来提的“改写框架自成一层”还没有答复。**本次不要顺手搬目录。**
 - **分析结果**由各 pass 自己算、跨 pass 不复用，还没讨论。
 
 ## 7. 下游
