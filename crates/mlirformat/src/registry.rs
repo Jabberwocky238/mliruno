@@ -1200,6 +1200,9 @@ macro_rules! dialect {
     (Complex) => {
         $crate::dialects::complex::ComplexDialect::all()
     };
+    (Dlti) => {
+        $crate::dialects::dlti::DltiDialect::all()
+    };
     (Emitc) => {
         $crate::dialects::emitc::EmitcDialect::all()
     };

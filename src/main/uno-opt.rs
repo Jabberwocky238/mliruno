@@ -2297,6 +2297,7 @@ fn registered(machine: Option<Machine>) -> Dialects {
     d.add(dialect!(Builtin));
     d.add(dialect!(Cf));
     d.add(dialect!(Complex));
+    d.add(dialect!(Dlti));
     d.add(dialect!(Func));
     d.add(dialect!(Gpu));
     d.add(dialect!(Index));
