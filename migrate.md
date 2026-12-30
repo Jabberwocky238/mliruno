@@ -95,9 +95,16 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 | `RuleTable` | 留在 pass |
 | `InlineTable` | 三个方言名 / op 名集合，是内联 pass 的配置，留在 pass；名字可以不再叫 Table |
 | `IntRangeTable.edges`、`BitsTable.narrow_multi` | 开关，改成用到它的 pass 或分析的选项。`docc` 用了 `narrow_edges()` |
-| `IntRangeTable.widths`、`BitsTable.narrow` | 类型占多少位，是类型的事实，不是 op 的。放哪里未定，见第 6 节 |
+| `IntRangeTable.widths`、`BitsTable.narrow` | 用户定：留在机器层，见表后说明 |
 | `sched.rs` 的 `Model` | 已核对：每个目标一张，和发射宽度、寄存器压力放在一起，宿主可以改登记。是调度 pass 的机器参数，留在那里 |
 | `Table<dyn SymbolOp>` | 在 `mlirformat`，本次不动 |
+
+**类型的位宽留在机器层**（用户 2026-12-30 定）：
+
+- `calvx.ptr` 按 32 位推导、写 `aarch64.w` / `x86.r32` 会清高 32 位，都由目标自己给出，作为参数交给用到它的分析或 pass。
+- 不进 `Behaviors`，也不在 `mlircontext` 的 `TypeTrait` 上加方法。
+- 登记时按类型（`T: TypeTrait`），不按类型名字符串。
+- “写入清高位”是指令集的规定，不能从宽度推出来：x86 写 `r32` 清高位，写 `r16` 不清。两种事实分开给。
 
 **注意：**
 
@@ -165,7 +172,6 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 ## 6. 还没定，先问用户
 
 - **文件夹怎么分。** `behaviors/` 里现在混着行为表、改写框架（`rewrite/mod.rs`）、规则（`rewrite/*`、`select/`）和缓冲化；25 个文件反过来引用 `passes`。用户要求靠依赖顺序解决、增加一个文件夹，但否掉了“加 `rules/`、框架留在 `behaviors`”的方案。后来提的“改写框架自成一层”还没有答复。**本次不要顺手搬目录。**
-- **类型占多少位**（`calvx.ptr`、`aarch64.w`、`x86.r32`）登记在哪里。
 - **分析结果**由各 pass 自己算、跨 pass 不复用，还没讨论。
 
 ## 7. 下游
