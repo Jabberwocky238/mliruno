@@ -10,7 +10,7 @@
 //! 打印按 op 自己的宽度起名），所以结果是 r32 / r64、源是任一宽度的通用寄存器都能换。
 
 use mlirformat::Reg;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlirformat::dialects::x86::Gpr;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, ValueId};
@@ -36,7 +36,7 @@ impl Default for X86ExtElim {
     }
 }
 
-impl Pass for X86ExtElim {
+impl<E: Executor + Sync> Pass<E> for X86ExtElim {
     fn name(&self) -> &str {
         "x86-ext-elim"
     }
@@ -45,7 +45,7 @@ impl Pass for X86ExtElim {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         self.table.eliminate_funcs(ssa, op, &self.branches, replaceable);
         Ok(())
     }

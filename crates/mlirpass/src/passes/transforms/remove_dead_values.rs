@@ -23,7 +23,7 @@
 use crate::consts::Signature;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, BlockId, Context, IdMap, IdSet, OpId, Traits, ValueId};
 use mlirformat::dialects::{func, ub};
 use mlircontext::StaticSingleAssignment;
@@ -60,7 +60,7 @@ impl RemoveDeadValues {
     }
 }
 
-impl Pass for RemoveDeadValues {
+impl<E: Executor + Sync> Pass<E> for RemoveDeadValues {
     fn name(&self) -> &str {
         "remove-dead-values"
     }
@@ -69,7 +69,7 @@ impl Pass for RemoveDeadValues {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let reach = Reach::solve(ctx, self.sccp.behaviors(), ssa, root);
         let list = {

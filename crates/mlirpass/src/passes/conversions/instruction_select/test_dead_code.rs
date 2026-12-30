@@ -14,7 +14,7 @@ fn parse(ctx: &mut Context, src: &str) -> (Dialects, ControlFlowGraph) {
     ds.add(builtin::BuiltinDialect::all());
     ds.add(llvm::LlvmDialect::all());
     ds.declare(ctx);
-    let cfg = ds.parse(ctx, src, &crate::test_exec()).unwrap();
+    let cfg = ds.parse((&crate::test_exec(), ctx), src).unwrap();
     (ds, cfg)
 }
 
@@ -74,12 +74,12 @@ fn same_as_sweeping_until_nothing_changes() {
         let state = |ds: &Dialects, ctx: &Context, ssa: &StaticSingleAssignment<'_>| {
             let ops: Vec<OpId> = Split::ops_within(ssa, func(ssa), &[]);
             let uses: Vec<Vec<OpId>> = ops.iter().flat_map(|&o| ssa.op(o).results()).map(|&r| ssa.value(r).uses().iter().map(|u| u.op).collect()).collect();
-            (ds.print(ctx, ssa, false, &crate::test_exec()), ops, uses)
+            (ds.print((&crate::test_exec(), ctx), ssa, false), ops, uses)
         };
         let mut ctx = Context::new();
         let (ds, mut a_cfg) = parse(&mut ctx, &src);
         let mut a = StaticSingleAssignment::new(&mut a_cfg);
-        let mut b_cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let mut b_cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut b = StaticSingleAssignment::new(&mut b_cfg);
         let (fa, fb) = (func(&a), func(&b));
         dead_code(&mut a, fa, removable);

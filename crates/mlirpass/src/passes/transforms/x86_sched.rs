@@ -6,7 +6,7 @@
 //! 调用、跳转、返回、原子读改写、fence、内联汇编、落地块是屏障。标志位（eflags）不参与分配，按唯一资源排序。
 //! 选指令会产出的 op 逐个登记；没登记的报错（同 aarch64 / riscv）。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlirformat::dialects::x86;
 use mlircontext::{StaticSingleAssignment, Context};
 use mlircontext::{OpId, Ty};
@@ -32,7 +32,7 @@ impl X86Sched {
     }
 }
 
-impl Pass for X86Sched {
+impl<E: Executor + Sync> Pass<E> for X86Sched {
     fn name(&self) -> &str {
         "x86-sched"
     }
@@ -41,8 +41,8 @@ impl Pass for X86Sched {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
 

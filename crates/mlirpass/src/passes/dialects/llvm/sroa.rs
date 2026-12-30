@@ -21,7 +21,7 @@ use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::consts::ConstQuery;
 use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::llvm;
@@ -57,7 +57,7 @@ impl<P> ScalarReplacementOfAggregates<P> {
     }
 }
 
-impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
+impl<P: PtrWidth, E: Executor + Sync> Pass<E> for ScalarReplacementOfAggregates<P> {
     fn name(&self) -> &str {
         "llvm-sroa"
     }
@@ -66,7 +66,7 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         for _ in 0..MAX_ROUNDS {
             retype_copies::<P>(ssa, op);
             presplit(cx, ssa, op, 64);
@@ -1014,10 +1014,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(pass).add(Mem2Reg::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 枚举两个变体共用一个 8 字节槽，一条路放指针、一条路放 i64（RustcEntry 的 Occupied / Vacant）：分区定成指针，整数那条路
@@ -1227,11 +1227,11 @@ llvm.func @f(%a: i64, %b: i64, %q: !llvm.ptr) {
             ds.add(dialect!(Llvm));
             let mut ctx = Context::new();
             ds.declare(&mut ctx);
-            let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+            let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
             presplit(PassCx::new(&ctx, &ds), &mut ssa, f, 64);
-            let out = ds.print(&ctx, &ssa, false, &crate::test_exec());
+            let out = ds.print((&crate::test_exec(), &ctx), &ssa, false);
             (out.matches("llvm.intr.memcpy").count(), out.matches("llvm.intr.memmove").count(), out.matches("i128").count() > 0)
         };
         assert_eq!(copies(&src("")), (1, 0, true));

@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
 use mlircontext::{At, StaticSingleAssignment};
@@ -57,12 +57,12 @@ impl AffineLoopInvariantCodeMotion {
     }
 }
 
-impl Pass for AffineLoopInvariantCodeMotion {
+impl<E: Executor + Sync> Pass<E> for AffineLoopInvariantCodeMotion {
     fn name(&self) -> &str {
         "affine-loop-invariant-code-motion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         // 后序：内层循环先处理
         for lp in ssa.op(root).postorder() {
             let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { continue };

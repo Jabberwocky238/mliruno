@@ -7,7 +7,7 @@
 use mlirformat::Reg;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr, Lo12};
 use mlircontext::StaticSingleAssignment;
@@ -32,7 +32,7 @@ impl Aarch64PostRa {
     }
 }
 
-impl Pass for Aarch64PostRa {
+impl<E: Executor + Sync> Pass<E> for Aarch64PostRa {
     fn name(&self) -> &str {
         "aarch64-post-ra"
     }
@@ -41,12 +41,12 @@ impl Pass for Aarch64PostRa {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         // 转发与删死写只问寄存器表与角色表，分配器的选项不影响
         let target = Aarch64RegAlloc::new();
-        PostRaForwardStep::run(cx, ssa, op, &target, exec).and_then(|()| DeadSlotElimStep::run(cx, ssa, op, &target, exec)).map_err(|e| PassError::new(self.name(), e))?;
+        PostRaForwardStep::run((exec, cx), ssa, op, &target).and_then(|()| DeadSlotElimStep::run((exec, cx), ssa, op, &target)).map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
         finish(ssa, op);
-        Aarch64PostRaPeephole::new().run(cx, ssa, op, exec)
+        Aarch64PostRaPeephole::new().run((exec, cx), ssa, op)
     }
 }
 
@@ -65,7 +65,7 @@ impl Aarch64PostRaPeephole {
     }
 }
 
-impl Pass for Aarch64PostRaPeephole {
+impl<E: Executor + Sync> Pass<E> for Aarch64PostRaPeephole {
     fn name(&self) -> &str {
         "aarch64-post-ra-peephole"
     }
@@ -74,7 +74,7 @@ impl Pass for Aarch64PostRaPeephole {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let blocks: Vec<BlockId> = bodies(ssa, op).into_iter().flat_map(|r| ssa.region(r).blocks().to_vec()).collect();
         pair_ldst(ssa, cx.dialects(), &blocks);
         post_index(ssa, cx.dialects(), &blocks);
@@ -483,13 +483,13 @@ mod tests {
         ds.add(mlirformat::dialects::aarch64::Aarch64::default());
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), "module {\n  func.func private @f()\n}\n").unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).regions()[0];
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
-        PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(Aarch64PostRa::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()
     }
 

@@ -14,7 +14,7 @@
 use mlirformat::Shaped;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, ShapedKind, Traits, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{memref, scf};
 use mlircontext::StaticSingleAssignment;
@@ -83,12 +83,12 @@ impl PromoteBuffersToStack {
     }
 }
 
-impl Pass for PromoteBuffersToStack {
+impl<E: Executor + Sync> Pass<E> for PromoteBuffersToStack {
     fn name(&self) -> &str {
         "promote-buffers-to-stack"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let allocs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::AllocOp>()).collect();
         for a in allocs {
             let Some(alloc) = ssa.op(a).get::<memref::AllocOp>() else { continue };

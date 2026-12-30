@@ -12,7 +12,7 @@
 //! - 每个变量另加整数范围分析（`IntRanges`）给出的无符号上下界作事实。
 
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, Traits};
 use mlirformat::dialects::llvm::self;
 use mlircontext::{At, StaticSingleAssignment};
@@ -35,7 +35,7 @@ impl ConstraintElimination {
     }
 }
 
-impl Pass for ConstraintElimination {
+impl<E: Executor + Sync> Pass<E> for ConstraintElimination {
     fn name(&self) -> &str {
         "llvm-constraint-elim"
     }
@@ -44,11 +44,11 @@ impl Pass for ConstraintElimination {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         let rng = IntRanges::analyze(ssa, op);
         for r in ssa.op(op).regions().to_vec() {
@@ -119,10 +119,10 @@ llvm.func @f(%len: i64) {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// `for i in 0..n/2 { xs.swap(i, n-1-i) }`：从 `i < n/2` 推出 `i < n` 与 `n-1-i < n`，两个越界检查都折成真；

@@ -14,7 +14,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{TypeData, FloatKind, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
@@ -100,12 +100,12 @@ impl MathExtendToSupportedTypes {
     }
 }
 
-impl Pass for MathExtendToSupportedTypes {
+impl<E: Executor + Sync> Pass<E> for MathExtendToSupportedTypes {
     fn name(&self) -> &str {
         "math-extend-to-supported-types"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         self.0.run(cx, ssa, op);
         Ok(())
     }
@@ -115,12 +115,12 @@ fn contract() -> Option<arith::FastMathFlags> {
     Some(arith::FastMathFlags::contract)
 }
 
-impl Pass for ArithEmulateUnsupportedFloats {
+impl<E: Executor + Sync> Pass<E> for ArithEmulateUnsupportedFloats {
     fn name(&self) -> &str {
         "arith-emulate-unsupported-floats"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         self.0.run(cx, ssa, op);
         Ok(())
     }

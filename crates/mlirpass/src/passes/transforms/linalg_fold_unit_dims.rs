@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlircontext::StaticSingleAssignment;
 
@@ -42,12 +42,12 @@ impl LinalgFoldUnitExtentDims {
     }
 }
 
-impl Pass for LinalgFoldUnitExtentDims {
+impl<E: Executor + Sync> Pass<E> for LinalgFoldUnitExtentDims {
     fn name(&self) -> &str {
         "linalg-fold-unit-extent-dims"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).postorder();
         for o in ops {
             if o == root || !ssa.op(o).exists() {
@@ -56,6 +56,6 @@ impl Pass for LinalgFoldUnitExtentDims {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
             self.drop.apply(o, &mut rw);
         }
-        self.driver.run(cx, ssa, root, exec)
+        self.driver.run((exec, cx), ssa, root)
     }
 }

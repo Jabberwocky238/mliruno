@@ -7,7 +7,7 @@ use mlirformat::AffineMap;
 use mlirformat::dialects::gpu;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::scf;
 use mlircontext::StaticSingleAssignment;
@@ -99,12 +99,12 @@ fn map(ssa: &mut StaticSingleAssignment<'_>, o: OpId, level: usize, policy: Mapp
     }
 }
 
-impl Pass for GpuMapParallelLoops {
+impl<E: Executor + Sync> Pass<E> for GpuMapParallelLoops {
     fn name(&self) -> &str {
         "gpu-map-parallel-loops"
     }
 
-    fn run<'a>(&self, _: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let loops: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
         for o in loops {
             map(ssa, o, 0, self.policy);

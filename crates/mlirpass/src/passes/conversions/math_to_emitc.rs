@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{FloatKind, OpId, Ty, TypeData};
 use mlirformat::dialects::{emitc, math};
 use mlircontext::StaticSingleAssignment;
@@ -30,12 +30,12 @@ impl MathToEmitC {
     }
 }
 
-impl Pass for MathToEmitC {
+impl<E: Executor + Sync> Pass<E> for MathToEmitC {
     fn name(&self) -> &str {
         "convert-math-to-emitc"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
@@ -49,7 +49,7 @@ impl Pass for MathToEmitC {
                 // 同上游：除 `roundeven` / `sqrt` 外都标成了非法，转不了就报错
                 if name != "roundeven" && name != "sqrt" {
                     let op_name = String::from(ssa.op(o).name());
-                    return Err(PassError::new(self.name(), alloc::format!("failed to legalize operation '{op_name}' that was explicitly marked illegal")).at(o));
+                    return Err(PassError::new(Pass::<E>::name(self), alloc::format!("failed to legalize operation '{op_name}' that was explicitly marked illegal")).at(o));
                 }
                 continue;
             }

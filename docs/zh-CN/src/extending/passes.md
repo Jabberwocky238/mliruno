@@ -4,19 +4,18 @@ pass 是实现了 `Pass` 的结构体。它在一个 op（及其内部）上运�
 所以要 `Send + Sync`，方法收 `&self`。
 
 ```rust
-use functable::MultiThreadExecutor;
-use mliruno::context::OpId;
-use mliruno::format::SsaCfg;
+use functable::Executor;
+use mliruno::context::{OpId, StaticSingleAssignment};
 use mliruno::pass::{Pass, PassCx, PassError};
 
 pub struct CountOps;
 
-impl Pass for CountOps {
+impl<E: Executor + Sync> Pass<E> for CountOps {
     fn name(&self) -> &str { "count-ops" }
 
     fn anchor(&self) -> Option<&str> { Some("func.func") }   // None：任意 op
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor)
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId)
         -> Result<(), PassError>
     {
         let n = ssa.op(op).preorder().count();
@@ -26,7 +25,7 @@ impl Pass for CountOps {
 }
 ```
 
-报错时指向出问题的 op：`Err(PassError::new(self.name(), "原因").at(op))`，`uno-opt` 会写成 `文件:行:列: error: ..`。
+报错时指向出问题的 op：`Err(PassError::new(Pass::<E>::name(self), "原因").at(op))`，`uno-opt` 会写成 `文件:行:列: error: ..`。
 
 如果 pass 每次只改一个函数、从不看别的函数，就让 `per_function` 返回 `true`：管理器会把它和相邻的同类 pass 成组，每个函数只借出一次。
 
@@ -37,7 +36,7 @@ let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CountOps)
     .add(MySelect::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &exec)?;
+pm.run((&exec, PassCx::new(&ctx, &dialects)), &mut ssa)?;
 ```
 
 `PassManager` 也是 `Pass`；用 `nest(anchor, inner)` 组嵌套流水线。管理器把每个锚定的 op 借出、并行地在它们上面跑流水线，
@@ -57,7 +56,7 @@ exec.scope(|s| {
 });
 ```
 
-用 `SsaCfg::lend` / `unlend`（隔离的 op）或 `fork` / `absorb`（新建的 IR）给每个任务一个自己的 `SsaCfg`。不要引入锁。
+用 `StaticSingleAssignment::lend` / `unlend`（隔离的 op）或 `fork` / `absorb`（新建的 IR）给每个任务一个自己的 `ControlFlowGraph`。不要引入锁。
 
 ## pass 的状态与选项
 

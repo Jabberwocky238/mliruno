@@ -9,7 +9,7 @@ use crate::consts::{CtxBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
 use mlirformat::dialects::emitc;
 use mlircontext::{At, StaticSingleAssignment};
@@ -39,7 +39,7 @@ impl WrapFuncInClass {
     }
 }
 
-impl Pass for WrapFuncInClass {
+impl<E: Executor + Sync> Pass<E> for WrapFuncInClass {
     fn name(&self) -> &str {
         "wrap-emitc-func-in-class"
     }
@@ -48,7 +48,7 @@ impl Pass for WrapFuncInClass {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&body) = ssa.region(r).blocks().first() else { return Ok(()) };

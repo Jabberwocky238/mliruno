@@ -23,7 +23,7 @@ use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Dim, OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
@@ -50,17 +50,17 @@ impl ExpandRealloc {
     }
 }
 
-impl Pass for ExpandRealloc {
+impl<E: Executor + Sync> Pass<E> for ExpandRealloc {
     fn name(&self) -> &str {
         "expand-realloc"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<memref::ReallocOp>()).collect();
         for op in work {
             let Some(r) = ssa.op(op).get::<memref::ReallocOp>() else { continue };
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            Expansion { rw: &mut rw, op, emit_deallocs: self.emit_deallocs }.expand(&r).map_err(|m| PassError::new(self.name(), m).at(op))?;
+            Expansion { rw: &mut rw, op, emit_deallocs: self.emit_deallocs }.expand(&r).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(op))?;
         }
         Ok(())
     }

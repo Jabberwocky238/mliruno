@@ -56,14 +56,14 @@ The library never picks an executor itself. Pick one at your entry point and pas
 use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, PassCx, PassManager};
 
 let src = std::fs::read_to_string("input.mlir")?;
-let mut ssa = dialects.parse(&ctx, &src, &exec)?;          // SsaCfg borrows `src`
+let mut ssa = dialects.parse((&exec, &ctx), &src)?;          // SsaCfg borrows `src`
 
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &exec)?;   // each func.func in parallel
+pm.run((&exec, PassCx::new(&ctx, &dialects)), &mut ssa)?;   // each func.func in parallel
 
-let text = dialects.print(&ctx, &ssa, /* generic */ false, &exec);
+let text = dialects.print((&exec, &ctx), &ssa, /* generic */ false);
 ```
 
 ## 4. Inspect and edit IR

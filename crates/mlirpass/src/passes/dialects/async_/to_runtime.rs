@@ -17,7 +17,7 @@ use crate::consts::{CtxBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, BlockId, TypeData, IdMap, IdSet, OpId, RegionId, Traits, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::{arith, async_, cf, func};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -375,12 +375,12 @@ impl AsyncToAsyncRuntime {
     }
 }
 
-impl Pass for AsyncToAsyncRuntime {
+impl<E: Executor + Sync> Pass<E> for AsyncToAsyncRuntime {
     fn name(&self) -> &str {
         "async-to-async-runtime"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let Some(body) = module_body(ssa, root) else { return Ok(()) };
         let mut l = Lowering { cx, coros: IdMap::default() };
         let mut names = Names::new(ssa, body);
@@ -427,12 +427,12 @@ impl AsyncFuncToAsyncRuntime {
     }
 }
 
-impl Pass for AsyncFuncToAsyncRuntime {
+impl<E: Executor + Sync> Pass<E> for AsyncFuncToAsyncRuntime {
     fn name(&self) -> &str {
         "async-func-to-async-runtime"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let mut l = Lowering { cx, coros: IdMap::default() };
         // async.func → 带协程骨架的 func.func（上游 `AsyncFuncOpLowering`）
         let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<async_::FuncOp>()).collect();

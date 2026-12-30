@@ -10,7 +10,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
@@ -42,13 +42,13 @@ impl Default for SparseBufferRewrite {
     }
 }
 
-impl Pass for SparseBufferRewrite {
+impl<E: Executor + Sync> Pass<E> for SparseBufferRewrite {
     fn name(&self) -> &str {
         "sparse-buffer-rewrite"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

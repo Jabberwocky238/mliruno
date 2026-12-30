@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, TypeData, OpId, Ty};
 use mlirformat::dialects::{complex, func};
 use mlircontext::{At, StaticSingleAssignment};
@@ -60,12 +60,12 @@ fn names(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(&'static str, &'s
     })
 }
 
-impl Pass for ComplexToLibm {
+impl<E: Executor + Sync> Pass<E> for ComplexToLibm {
     fn name(&self) -> &str {
         "convert-complex-to-libm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
@@ -83,7 +83,7 @@ impl Pass for ComplexToLibm {
                 Ty::F64 => d,
                 _ => {
                     let n = String::from(ssa.op(o).name());
-                    return Err(PassError::new(self.name(), alloc::format!("failed to legalize operation '{n}' that was explicitly marked illegal")).at(o));
+                    return Err(PassError::new(Pass::<E>::name(self), alloc::format!("failed to legalize operation '{n}' that was explicitly marked illegal")).at(o));
                 }
             };
             let operands = ssa.op(o).operands().to_vec();

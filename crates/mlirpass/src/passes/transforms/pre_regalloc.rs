@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, ValueId, Context};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use unoalloc::RegClass;
@@ -22,7 +22,7 @@ use crate::analysis::{natural_loops, AfterCall, CallFacts, LiveBlocks, RegionDom
 use crate::{BranchTable, PassCx};
 
 /// 寄存器分配之前的机器层优化
-pub type PreRegAlloc = TargetPass<PreRegAllocStep>;
+pub type PreRegAlloc<C> = TargetPass<PreRegAllocStep, C>;
 
 /// [`PreRegAlloc`] 做的
 pub struct PreRegAllocStep;
@@ -30,7 +30,7 @@ pub struct PreRegAllocStep;
 impl Step for PreRegAllocStep {
     const NAME: &str = "pre-regalloc";
 
-    fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
+    fn run((_, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config) -> Result<(), String> {
         let ctx = cx.ctx();
         let (isa, branches) = (&target.isa(), &BranchTable::machine());
         bodies(ssa, op).into_iter().try_for_each(|region| Pre { cx: Cx::new(ssa, cx.dialects()), isa, branches, region }.run(ctx))

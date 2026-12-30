@@ -19,7 +19,7 @@
 
 use core::hash::{BuildHasher, BuildHasherDefault};
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Ty};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Dialects;
@@ -115,19 +115,19 @@ impl Canonicalize {
     }
 }
 
-impl Pass for Canonicalize {
+impl<E: Executor + Sync> Pass<E> for Canonicalize {
     fn name(&self) -> &str {
         "canonicalize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出、并行规范化；它们互不影响（常量只在各自的隔离作用域里合并，
         // 改写只碰本函数里的 op），之后在这里跑的驱动不再进入它们
         // 单线程也同样逐个借出、各自一个驱动（各自的迭代预算），不看线程数：任何线程数产物逐字节相同
         let mut skip = IdSet::default();
         let children = isolated_children(cx.ctx(), ssa, op);
         if children.len() > 1 {
-            run_each(self, cx, ssa, children.clone(), exec)?;
+            run_each((exec, cx), self, ssa, children.clone())?;
             skip.extend(children);
         }
         let mut d = Driver {
@@ -146,7 +146,7 @@ impl Pass for Canonicalize {
             simplify_clean: false,
         };
         for _ in 0..self.max_iterations {
-            let mut changed = d.iteration(ssa).map_err(|m| PassError::new(self.name(), m).at(op))?;
+            let mut changed = d.iteration(ssa).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(op))?;
             if self.cse_between_iterations && eliminate(cx.dialects(), cx.ctx(), ssa, op, &d.skip) {
                 changed = true;
                 d.simplify_clean = false;
@@ -612,10 +612,10 @@ mod tests {
 
     fn run(src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::on("func.func").add(Canonicalize::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 期望输出都取自 mlir-opt --canonicalize（LLVM 23.1.5）

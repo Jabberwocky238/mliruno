@@ -11,15 +11,15 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use mlircontext::{Attr, BlockId, Context, Def, Id, IdMap, IdSet, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId, TypeTrait};
 use smallvec::SmallVec;
 use crate::{Dialects, Location};
 
 impl Dialects {
     /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。其余选项见 [`print_with`](Self::print_with)
-    pub fn print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, generic: bool, exec: &MultiThreadExecutor) -> String {
-        self.print_with(ctx, ssa, &PrintFlags { generic, ..PrintFlags::default() }, exec)
+    pub fn print(&self, (exec, ctx): (&(impl Executor + Sync), &Context), ssa: &StaticSingleAssignment<'_>, generic: bool) -> String {
+        self.print_with((exec, ctx), ssa, &PrintFlags { generic, ..PrintFlags::default() })
     }
 
     /// 按 `flags` 把整个 IR 打印出来。
@@ -27,20 +27,22 @@ impl Dialects {
     /// custom 形式下 op 必须已注册且能转成其结构体；否则该 op 退回通用格式。
     ///
     /// 多线程执行器下，op 很多的块（如模块里的成千上万个函数）分段并行打印，再按原顺序拼接。
-    pub fn print_with(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, flags: &PrintFlags<'_>, exec: &MultiThreadExecutor) -> String {
+    pub fn print_with(&self, (exec, ctx): (&(impl Executor + Sync), &Context), ssa: &StaticSingleAssignment<'_>, flags: &PrintFlags<'_>) -> String {
         let generic = flags.generic;
-        let par = exec.threads() > 1;
-        let names = Names::new(self, ssa, generic, par && !generic, flags.nameloc_as_prefix);
+        let run = |tasks: Vec<PrintTask<'_>>| exec.scope(|s| tasks.into_iter().for_each(|t| _ = s.execute(t, None)));
+        let par: Option<Parallel<'_>> = (exec.threads() > 1).then_some((exec.threads(), &run));
+        let names = Names::new(self, ssa, generic, par.is_some() && !generic, flags.nameloc_as_prefix);
         let lines: Vec<usize> = match (flags.debuginfo, flags.source) {
             (true, Some((_, text))) => core::iter::once(0).chain(text.bytes().enumerate().filter(|(_, c)| *c == b'\n').map(|(i, _)| i + 1)).collect(),
             _ => Vec::new(),
         };
         let loc = Locs { on: flags.debuginfo, file: flags.source.map(|(f, _)| f), lines: &lines };
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "builtin", exec, par, loc, skip_regions: flags.skip_regions };
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "builtin", par, loc, skip_regions: flags.skip_regions };
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.cfg().top(), None, &mut body);
         let rules = if flags.local_scope { &[][..] } else { self.aliases() };
-        let mut out = Printer::realias(rules, body, exec);
+        let spans = Printer::aliased_spans_par(exec, rules, &body);
+        let mut out = Printer::realias(rules, spans, body);
         for r in ssa.cfg().resources() {
             if (r.dialect, r.key) == (Sym::EMPTY, Sym::EMPTY) {
                 let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -51,18 +53,18 @@ impl Dialects {
 
     /// 单独打印一个 op（不带缩进与换行；region 只写 `{...}`，属性与类型不用别名）：值名同整体打印时的名字
     /// （MLIR `Operation::print` 配 `OpPrintingFlags::skipRegions`）
-    pub fn op_text(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> String {
+    pub fn op_text(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> String {
         let names = Names::new(self, ssa, false, false, false);
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", exec, par: false, loc: Locs::OFF, skip_regions: true };
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", par: None, loc: Locs::OFF, skip_regions: true };
         let mut out = String::new();
         p.op_into(ctx, ssa, op, &mut out);
-        String::from(Printer::realias(&[], out, exec).trim_end())
+        String::from(Printer::realias(&[], Vec::new(), out).trim_end())
     }
 
     /// `values` 在 custom 形式打印时的名字（`%0`、`%arg1`、`%5#1`；MLIR 配 `AsmState` 的 `Value::printAsOperand`）
-    pub fn value_names(&self, ssa: &StaticSingleAssignment<'_>, values: &[ValueId], exec: &MultiThreadExecutor) -> Vec<String> {
+    pub fn value_names(&self, ssa: &StaticSingleAssignment<'_>, values: &[ValueId]) -> Vec<String> {
         let names = Names::new(self, ssa, false, false, false);
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", exec, par: false, loc: Locs::OFF, skip_regions: false };
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", par: None, loc: Locs::OFF, skip_regions: false };
         values.iter().map(|&v| p.value(v)).collect()
     }
 }
@@ -229,7 +231,7 @@ impl Printer<'_> {
     }
 
     /// 同 [`Printer::aliased_spans`]；输出大且执行器多线程时在换行处切段并行扫描，再按顺序拼接
-    fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &MultiThreadExecutor) -> Vec<(usize, usize, &'static str, bool)> {
+    fn aliased_spans_par(exec: &impl Executor, rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usize, usize, &'static str, bool)> {
         const MIN: usize = 1 << 20;
         let threads = exec.threads();
         if threads <= 1 || text.len() < MIN || rules.is_empty() {
@@ -262,8 +264,7 @@ impl Printer<'_> {
     ///
     /// 打印位置时（正文里有 [`LOC_START`]..[`LOC_END`] 标记的 op 位置），位置连同其中嵌套的位置也取别名（`#loc`、`#loc1`、..），
     /// 与属性别名一起排序；位置别名与只在位置里用到的属性别名推迟到末尾定义（同 mlir-opt 推迟打印的别名）。
-    fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &MultiThreadExecutor) -> String {
-        let spans = Printer::aliased_spans_par(rules, &body, exec);
+    fn realias(rules: &[(&'static str, &'static str)], spans: Vec<(usize, usize, &'static str, bool)>, body: String) -> String {
         let has_locs = body.contains(LOC_START);
         // 没有可取别名的片段、也没有内部标记时原样交回，免得把整个输出再复制一遍
         if spans.is_empty() && !has_locs && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c) || c == STRIPPED) {
@@ -909,6 +910,12 @@ impl Names {
     }
 }
 
+/// 分段并行打印的一段
+type PrintTask<'t> = Box<dyn FnOnce() + Send + 't>;
+
+/// 有几个线程，与把一批任务跑完的办法。由入口的执行器给出：打印器要传给每个 op 的 `dyn` 打印函数，不能带执行器的类型
+type Parallel<'p> = (usize, &'p (dyn Fn(Vec<PrintTask<'_>>) + Sync));
+
 /// 打印器：op 的 [`IRPrint`](crate::IRPrint) 用它取值的名字、打印 region。
 #[derive(Clone, Copy)]
 pub struct Printer<'p> {
@@ -921,9 +928,8 @@ pub struct Printer<'p> {
     generic: bool,
     /// 当前 op 的 region 中 op 的默认方言
     ns: &'p str,
-    exec: &'p MultiThreadExecutor,
-    /// 还可以分段并行：只在最外面一层并行，任务里的打印器为 `false`
-    par: bool,
+    /// 还可以分段并行：只在最外面一层并行，任务里的打印器为 `None`
+    par: Option<Parallel<'p>>,
     /// 打印位置（[`PrintFlags::debuginfo`]）
     loc: Locs<'p>,
     /// region 只写 `{...}`（[`PrintFlags::skip_regions`]）
@@ -1062,7 +1068,7 @@ impl<'p> Printer<'p> {
 
     /// 换行、缩进一层后写 `(%a: t, ..) { .. }`：入口块参数写在 region 之前（如 linalg.map / reduce 的长形式）
     pub fn region_with_signature(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, r: RegionId) -> String {
-        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
+        let inner = Printer { indent: self.indent + 2, ..*self };
         let args: Vec<String> = ssa.region(r).blocks().first().map(|b| ssa.block(*b).args().iter().map(|a| format!("{}: {}", self.value(*a), Printer::type_text(ctx, ssa.value(*a).ty()))).collect()).unwrap_or_default();
         let mut out = String::from("\n");
         self.pad(&mut out, self.indent + 2);
@@ -1090,7 +1096,7 @@ impl<'p> Printer<'p> {
             return String::from("{...}");
         }
         let mut out = String::from("{\n");
-        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
+        let inner = Printer { indent: self.indent + 2, ..*self };
         for (k, b) in ssa.region(r).blocks().iter().enumerate() {
             let args = ssa.block(*b).args();
             let empty = ssa.block(*b).len() == 0;
@@ -1128,34 +1134,33 @@ impl<'p> Printer<'p> {
 
     /// 块 `b` 中的 op（跳过 `skip`）依次写进 `out`；op 多且执行器多线程时分段并行
     fn ops(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, b: BlockId, skip: Option<OpId>, out: &mut String) {
-        let threads = self.exec.threads();
-        if !self.par || threads <= 1 || ssa.block(b).len() < PAR_MIN_OPS {
+        let Some((threads, run)) = self.par.filter(|_| ssa.block(b).len() >= PAR_MIN_OPS) else {
             for o in ssa.block(b).ops() {
                 if Some(o) != skip {
                     self.op_into(ctx, ssa, o, out);
                 }
             }
             return;
-        }
+        };
         let ops: Vec<OpId> = ssa.block(b).ops().filter(|&o| Some(o) != skip).collect();
-        let serial = Printer { par: false, ..*self };
+        let serial = Printer { par: None, ..*self };
         let serial = &serial;
         // 命名时推迟了这个块：每段先给自己的 op 的 region 命名（并在段内释放）
         let seed = self.names.deferred.get(&b);
         // 段数取线程数的若干倍，让各段耗时不均时也能摊平
         let chunk = ops.len().div_ceil(threads * 8).max(1);
         let mut parts: Vec<String> = ops.chunks(chunk).map(|_| String::new()).collect();
-        self.exec.scope(|s| {
-            for (os, part) in ops.chunks(chunk).zip(parts.iter_mut()) {
-                s.execute(move || {
-                    let local = seed.map(|seed| Names::local(serial.dialects, ssa, serial.generic, serial.names.nameloc, os, seed));
-                    let p = Printer { local: local.as_ref().or(serial.local), ..*serial };
-                    for &o in os {
-                        p.op_into(ctx, ssa, o, part);
-                    }
-                }, None);
-            }
+        let tasks = ops.chunks(chunk).zip(&mut parts).map(|(os, part)| {
+            let task = move || {
+                let local = seed.map(|seed| Names::local(serial.dialects, ssa, serial.generic, serial.names.nameloc, os, seed));
+                let p = Printer { local: local.as_ref().or(serial.local), ..*serial };
+                for &o in os {
+                    p.op_into(ctx, ssa, o, part);
+                }
+            };
+            Box::new(task) as PrintTask<'_>
         });
+        run(tasks.collect());
         out.reserve(parts.iter().map(String::len).sum());
         for part in parts {
             out.push_str(&part);
@@ -1247,7 +1252,7 @@ impl<'p> Printer<'p> {
         let o = ssa.op(op).data();
         let entry = if self.generic { None } else { self.dialects.entry(ssa.ctx(), o).filter(|e| !self.dialects.writes_generic(e, o, ssa)) };
         let custom = entry.and_then(|e| {
-            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
+            let inner = Printer { generic: false, ns: e.default_dialect, ..*self };
             e.print(o, ctx, ssa, &inner).map(|body| (e, body))
         });
         match custom {
@@ -1288,7 +1293,7 @@ impl<'p> Printer<'p> {
         }
         if !o.regions().is_empty() {
             // 通用格式里的 op 不给 region 默认方言
-            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "", exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
+            let inner = Printer { ns: "", ..*self };
             out.push_str(" (");
             for (i, r) in o.regions().iter().enumerate() {
                 if i > 0 {

@@ -7,7 +7,7 @@
 //! - 输出：每个结果取第一个类型相同的操作数；没有就按第一个操作数的形状建 `tensor.empty`（动态维用 `tensor.dim` 取）。
 //! - 体：把原 op 克隆一份，操作数换成块参数、结果类型换成元素类型（属性原样带上），再 `linalg.yield`。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -60,12 +60,12 @@ fn matches(cx: &PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     tys.iter().any(|t| ranked_tensor(ctx, *t).is_some()) && tys.iter().all(|t| ranked_tensor(ctx, *t).is_some() || is_scalar_like(ctx, *t))
 }
 
-impl Pass for ElementwiseToLinalg {
+impl<E: Executor + Sync> Pass<E> for ElementwiseToLinalg {
     fn name(&self) -> &str {
         "convert-elementwise-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| matches(&cx, ssa, o)).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {

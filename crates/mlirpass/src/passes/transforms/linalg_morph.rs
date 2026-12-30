@@ -19,7 +19,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, Op, Operation, OpId, RegionId, Traits, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::linalg;
@@ -64,12 +64,12 @@ impl LinalgMorph {
     }
 }
 
-impl Pass for LinalgMorph {
+impl<E: Executor + Sync> Pass<E> for LinalgMorph {
     fn name(&self) -> &str {
         self.name
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let d = self.dirs;
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).name().starts_with("linalg.")).collect();
         for op in work {
@@ -89,7 +89,7 @@ impl Pass for LinalgMorph {
                 specialize(cx, ssa, op, d.generic_to_category);
             }
         }
-        self.driver.run(cx, ssa, root, exec)
+        self.driver.run((exec, cx), ssa, root)
     }
 }
 

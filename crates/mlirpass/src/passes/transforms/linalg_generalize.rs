@@ -12,7 +12,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, Op, OpId, RegionId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::linalg::{self, NamedStructured};
@@ -119,18 +119,18 @@ impl LinalgGeneralize {
     }
 }
 
-impl Pass for LinalgGeneralize {
+impl<E: Executor + Sync> Pass<E> for LinalgGeneralize {
     fn name(&self) -> &str {
         "linalg-generalize-named-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && self.table.handler(ssa, o).is_some()).collect();
         for op in work {
             let Some(parts) = self.table.parts(ssa, op) else { continue };
             generalize(cx, ssa, op, parts);
         }
-        self.driver.run(cx, ssa, root, exec)
+        self.driver.run((exec, cx), ssa, root)
     }
 }
 

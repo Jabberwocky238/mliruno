@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::{HashMap, hash_map};
 
-use functable::{Executor, MultiThreadExecutor, SingleThreadExecutor};
+use functable::Executor;
 
 use super::exec_memory::{ExecMemory, WriteWindow};
 use super::host::Host;
@@ -182,14 +182,14 @@ impl<A: LinkArch> CodeCache<A> {
         Ok(self.table.slots[i as usize].stub)
     }
 
-    /// 装入一块代码（同 [`CodeCache::install_module`] 只装一块，只用调用线程）
-    pub fn install(&mut self, tier: CodeTier, block: &CodeBlock, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<CodeId, TargetError> {
-        Ok(self.install_with(tier, core::slice::from_ref(block), &[], resolve, &SingleThreadExecutor)?[0])
+    /// 装入一块代码（同 [`CodeCache::install_module`] 只装一块）
+    pub fn install(&mut self, exec: &impl Executor, tier: CodeTier, block: &CodeBlock, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<CodeId, TargetError> {
+        Ok(self.install_module(exec, tier, core::slice::from_ref(block), &[], resolve)?[0])
     }
 
     /// 装入一块数据（同 [`CodeCache::install_module`] 只装一块数据）
-    pub fn install_data(&mut self, block: &CodeBlock, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<CodeId, TargetError> {
-        Ok(self.install_with(CodeTier::Baseline, &[], core::slice::from_ref(block), resolve, &SingleThreadExecutor)?[0])
+    pub fn install_data(&mut self, exec: &impl Executor, block: &CodeBlock, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<CodeId, TargetError> {
+        Ok(self.install_module(exec, CodeTier::Baseline, &[], core::slice::from_ref(block), resolve)?[0])
     }
 
     /// 一次装入一个模块：代码块放进 `tier` 段、数据块放进数据区，块之间可以互相引用。先全部分配好地址，再（按 `exec`
@@ -197,15 +197,11 @@ impl<A: LinkArch> CodeCache<A> {
     /// 符号先找块内，再找本次装入的，再找缓存里已装的（函数取入口桩），最后经 `resolve` 找宿主进程里的（如 `dlsym`；
     /// 只在调用线程上调，同一次装入里每个名字只问一次）。
     /// 出错时本次分配的都还回去，什么也不发布。返回各块的编号（代码块在前、数据块在后）
-    pub fn install_module(&mut self, tier: CodeTier, code: &[CodeBlock], data: &[CodeBlock], resolve: &dyn Fn(&str) -> Option<u64>, exec: &MultiThreadExecutor) -> Result<Vec<CodeId>, TargetError> {
-        self.install_with(tier, code, data, resolve, exec)
-    }
-
-    fn install_with(&mut self, tier: CodeTier, code: &[CodeBlock], data: &[CodeBlock], resolve: &dyn Fn(&str) -> Option<u64>, exec: &impl Executor) -> Result<Vec<CodeId>, TargetError> {
+    pub fn install_module(&mut self, exec: &impl Executor, tier: CodeTier, code: &[CodeBlock], data: &[CodeBlock], resolve: &dyn Fn(&str) -> Option<u64>) -> Result<Vec<CodeId>, TargetError> {
         let known = self.table.slots.len();
         let mut placed = Placed::default();
         let r = self.place(tier, code, data, &mut placed);
-        let r = r.and_then(|()| self.fill(code, data, &placed, resolve, exec));
+        let r = r.and_then(|()| self.fill(exec, code, data, &placed, resolve));
         let w = WriteWindow::open();
         // 出错时也写：跳板的表里已经有它们
         self.write_stubs(&w);
@@ -309,7 +305,7 @@ impl<A: LinkArch> CodeCache<A> {
     }
 
     /// 填重定位：各块（代码块后面紧跟它的 `.eh_frame`）的最终字节，依次接成一段
-    fn fill(&mut self, code: &[CodeBlock], data: &[CodeBlock], placed: &Placed, resolve: &dyn Fn(&str) -> Option<u64>, exec: &impl Executor) -> Result<Vec<u8>, TargetError> {
+    fn fill(&mut self, exec: &impl Executor, code: &[CodeBlock], data: &[CodeBlock], placed: &Placed, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<Vec<u8>, TargetError> {
         // 本次装入的数据对象（函数已经有入口桩，在 `slots` 里）
         let mut batch = HashMap::new();
         for (b, &(region, at, _)) in data.iter().zip(&placed.blocks[code.len()..]) {

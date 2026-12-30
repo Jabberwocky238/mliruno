@@ -21,7 +21,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::{ApFloat, ApInt, Const, Printer, Scalar};
 use mlirformat::ConstQuery;
@@ -260,12 +260,12 @@ fn unreachable_block(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> bool {
     blk.first_op().is_some_and(|o| Some(o) == blk.last_op() && ssa.op(o).is::<llvm::UnreachableOp>())
 }
 
-impl Pass for SwitchToTable {
+impl<E: Executor + Sync> Pass<E> for SwitchToTable {
     fn name(&self) -> &str {
         "llvm-switch-to-table"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());
@@ -573,10 +573,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(SwitchToTable::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(SwitchToTable::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// `match b & 7 { 0..=6 => .., _ => 37 }`：下标的上界 7 已知，表排满 0..=7（7 填缺省值），不做越界检查

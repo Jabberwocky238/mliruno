@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Op as _, Operation, OpId, Ty, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor};
@@ -34,17 +34,17 @@ impl LinalgInlineScalarOperands {
     }
 }
 
-impl Pass for LinalgInlineScalarOperands {
+impl<E: Executor + Sync> Pass<E> for LinalgInlineScalarOperands {
     fn name(&self) -> &str {
         "linalg-inline-scalar-operands"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).is::<linalg::Generic>()).collect();
         for op in work {
             inline_scalars(cx, ssa, op);
         }
-        self.driver.run(cx, ssa, root, exec)
+        self.driver.run((exec, cx), ssa, root)
     }
 }
 

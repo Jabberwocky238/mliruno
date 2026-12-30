@@ -10,7 +10,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Dim, FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
@@ -92,13 +92,13 @@ impl MathExpandOps {
     }
 }
 
-impl Pass for MathExpandOps {
+impl<E: Executor + Sync> Pass<E> for MathExpandOps {
     fn name(&self) -> &str {
         "math-expand-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, root, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, root)
     }
 }
 

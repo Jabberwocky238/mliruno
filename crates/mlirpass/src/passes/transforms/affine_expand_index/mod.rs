@@ -13,7 +13,7 @@ mod delinearize;
 mod linearize;
 mod unroll;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use as_affine_delinearize::DelinearizeAsAffine;
 use as_affine_linearize::LinearizeAsAffine;
 use builder::IndexBuilder;
@@ -59,12 +59,12 @@ impl AffineExpandIndexOps {
     }
 }
 
-impl Pass for AffineExpandIndexOps {
+impl<E: Executor + Sync> Pass<E> for AffineExpandIndexOps {
     fn name(&self) -> &str {
         if self.as_affine { "affine-expand-index-ops-as-affine" } else { "affine-expand-index-ops" }
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, root, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, root)
     }
 }

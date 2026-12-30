@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context, AttrTrait, TypeTrait};
 use mlirformat::{AffineExpr, AffineMap, Scalar, Shaped};
 use mlirformat::dialects::quant::{QuantParams, UniformQuantized};
@@ -36,19 +36,19 @@ impl LowerQuantOps {
     }
 }
 
-impl Pass for LowerQuantOps {
+impl<E: Executor + Sync> Pass<E> for LowerQuantOps {
     fn name(&self) -> &str {
         "lower-quant-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<quant::QuantizeCastOp>() || ssa.op(o).is::<quant::DequantizeCastOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
             let quantize = rw.ssa().op(o).is::<quant::QuantizeCastOp>();
             if !(Lower { rw: &mut rw, at: At::Before(o), quantize }).op(ctx, o) {
-                return Err(PassError::new(self.name(), "量化类型不认识（只支持 !quant.uniform）").at(o));
+                return Err(PassError::new(Pass::<E>::name(self), "量化类型不认识（只支持 !quant.uniform）").at(o));
             }
         }
         Ok(())

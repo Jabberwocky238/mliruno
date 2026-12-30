@@ -56,7 +56,7 @@ fn data_only(layout: &crate::Layout, src: &str) -> Object {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
     ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }, layout).unwrap()
 }
@@ -92,7 +92,7 @@ fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, data, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), data).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.cfg().top();
     let f = FuncOp { sym_name: name.into(), ..FuncOp::default() };

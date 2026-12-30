@@ -8,7 +8,7 @@ mod copy;
 mod subview;
 mod transfer;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlircontext::StaticSingleAssignment;
 
@@ -38,12 +38,12 @@ impl FoldMemRefAliasOps {
     }
 }
 
-impl Pass for FoldMemRefAliasOps {
+impl<E: Executor + Sync> Pass<E> for FoldMemRefAliasOps {
     fn name(&self) -> &str {
         "fold-memref-alias-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, root, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, root)
     }
 }

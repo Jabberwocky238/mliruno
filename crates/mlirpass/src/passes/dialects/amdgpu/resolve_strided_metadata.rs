@@ -5,7 +5,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::{amdgpu, arith, memref};
 use mlircontext::StaticSingleAssignment;
@@ -34,13 +34,13 @@ impl AmdgpuResolveStridedMetadata {
     }
 }
 
-impl Pass for AmdgpuResolveStridedMetadata {
+impl<E: Executor + Sync> Pass<E> for AmdgpuResolveStridedMetadata {
     fn name(&self) -> &str {
         "amdgpu-resolve-strided-metadata"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

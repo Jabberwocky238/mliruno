@@ -21,7 +21,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{ApInt, Shaped, Const, Scalar};
 use mlirformat::ConstQuery;
@@ -51,7 +51,7 @@ impl InstCombine {
     }
 }
 
-impl Pass for InstCombine {
+impl<E: Executor + Sync> Pass<E> for InstCombine {
     fn name(&self) -> &str {
         "instcombine"
     }
@@ -60,8 +60,8 @@ impl Pass for InstCombine {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 
@@ -2756,10 +2756,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 压缩编码的 enum 判别式：`select (x ule 9), zext x, 0x110000` 与 0x110000 比——真臂按位不可能等于它，折成 `!(x ule 9)`

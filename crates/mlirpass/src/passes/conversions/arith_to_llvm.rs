@@ -6,7 +6,7 @@
 
 use mlirformat::dialects::llvm::IntegerOverflowFlags;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, llvm};
@@ -40,13 +40,13 @@ impl ArithToLlvm {
     }
 }
 
-impl Pass for ArithToLlvm {
+impl<E: Executor + Sync> Pass<E> for ArithToLlvm {
     fn name(&self) -> &str {
         "convert-arith-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.lowering.run(self.name(), cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
     }
 }
 

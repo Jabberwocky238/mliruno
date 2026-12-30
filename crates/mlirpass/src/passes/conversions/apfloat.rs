@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, FloatKind, TypeData, OpId, Signedness, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlirformat::dialects::{arith, func, math, vector};
@@ -58,23 +58,23 @@ impl Default for MathToApFloat {
     }
 }
 
-impl Pass for ArithToApFloat {
+impl<E: Executor + Sync> Pass<E> for ArithToApFloat {
     fn name(&self) -> &str {
         "convert-arith-to-apfloat"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        run(&self.behaviors, cx, ssa, op, false, self.name())
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        run(&self.behaviors, cx, ssa, op, false, Pass::<E>::name(self))
     }
 }
 
-impl Pass for MathToApFloat {
+impl<E: Executor + Sync> Pass<E> for MathToApFloat {
     fn name(&self) -> &str {
         "convert-math-to-apfloat"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        run(&self.behaviors, cx, ssa, op, true, self.name())
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        run(&self.behaviors, cx, ssa, op, true, Pass::<E>::name(self))
     }
 }
 

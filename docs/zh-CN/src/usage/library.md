@@ -55,14 +55,14 @@ let exec = MultiThreadExecutor::default();   // 只要一个线程：MultiThread
 use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, PassCx, PassManager};
 
 let src = std::fs::read_to_string("input.mlir")?;
-let mut ssa = dialects.parse(&ctx, &src, &exec)?;          // SsaCfg 借用 `src`
+let mut ssa = dialects.parse((&exec, &ctx), &src)?;          // SsaCfg 借用 `src`
 
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &exec)?;   // 各 func.func 并行
+pm.run((&exec, PassCx::new(&ctx, &dialects)), &mut ssa)?;   // 各 func.func 并行
 
-let text = dialects.print(&ctx, &ssa, /* generic */ false, &exec);
+let text = dialects.print((&exec, &ctx), &ssa, /* generic */ false);
 ```
 
 ## 4. 查看与修改 IR

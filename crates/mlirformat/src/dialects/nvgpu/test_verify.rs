@@ -22,7 +22,7 @@ fn dialects() -> Dialects {
 fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let ids: alloc::vec::Vec<_> = ssa.block(ssa.cfg().top()).ops().flat_map(|t| ssa.op(t).preorder()).filter(|o| ssa.op(*o).is::<T>()).collect();
     assert!(!ids.is_empty(), "找到 op");
@@ -714,7 +714,7 @@ fn case_74() {
 fn ok<T: Op + IRVerify>(src: &str) {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
     let ids: alloc::vec::Vec<_> = ssa.op(top).preorder().filter(|o| ssa.op(*o).is::<T>()).collect();

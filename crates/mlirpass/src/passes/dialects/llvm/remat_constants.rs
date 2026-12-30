@@ -15,7 +15,7 @@ use mlirformat::Const;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -150,7 +150,7 @@ fn first_use_in(ssa: &StaticSingleAssignment<'_>, blk: mlircontext::BlockId, use
     best
 }
 
-impl Pass for RematerializeConstants {
+impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
     fn name(&self) -> &str {
         "llvm-remat-constants"
     }
@@ -159,11 +159,11 @@ impl Pass for RematerializeConstants {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             split_switch_edges(ssa, cx, r);
@@ -310,10 +310,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(RematerializeConstants::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(RematerializeConstants::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 入口的 7 只在出口块用：搬进出口块；循环体里用的 1 不进循环，退到循环前（入口）不动

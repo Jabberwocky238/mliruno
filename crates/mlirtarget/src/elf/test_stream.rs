@@ -28,7 +28,7 @@ fn dialects() -> Dialects {
 /// `n` 个函数（长短不一，第 5 个特别大，互相调用、取数据地址）加两个全局数据
 fn module(ds: &Dialects, ctx: &Context, n: usize) -> ControlFlowGraph {
     use mlirformat::dialects::func::FuncOp;
-    let mut cfg = ds.parse(ctx, "memref.global constant @msg : memref<3xi8> = dense<[104, 105, 0]>\nmemref.global @code : memref<1xi32> = dense<42>\n", &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), ctx), "memref.global constant @msg : memref<3xi8> = dense<[104, 105, 0]>\nmemref.global @code : memref<1xi32> = dense<42>\n").unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.cfg().top();
     for i in 0..n {
@@ -80,7 +80,7 @@ fn both<A: ElfArch>(arch: impl Fn() -> ElfWriter<A>, n: usize) -> (Vec<u8>, Vec<
     w.write(&obj, &mut whole).unwrap();
     let pool = MultiThreadExecutor::from(NonZeroUsize::new(4).unwrap());
     let mut streamed = Memory::new();
-    ElfObject::new(arch(), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }).emit(&mut streamed, &pool).unwrap();
+    ElfObject::new(arch(), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }).emit(&pool, &mut streamed).unwrap();
     (whole.into_bytes(), streamed.into_bytes())
 }
 
@@ -128,7 +128,7 @@ fn asm_text_parallel_matches() {
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let text = |exec: &MultiThreadExecutor| {
         let mut out = Memory::new();
-        AsmText::new(Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }).emit(&mut out, exec).unwrap();
+        AsmText::new(Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() }).emit(exec, &mut out).unwrap();
         String::from_utf8(out.into_bytes()).unwrap()
     };
     let one = text(&crate::one_thread());
@@ -149,6 +149,6 @@ fn streamed_error_is_reported() {
     ssa.op_mut(op).insert(At::End(top));
     let pool = MultiThreadExecutor::from(NonZeroUsize::new(2).unwrap());
     let b = ObjectBuilder::new();
-    let r = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: top }).emit(&mut Memory::new(), &pool);
+    let r = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: top }).emit(&pool, &mut Memory::new());
     assert!(r.is_err());
 }

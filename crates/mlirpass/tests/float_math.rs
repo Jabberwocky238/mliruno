@@ -17,7 +17,7 @@ fn one_thread() -> MultiThreadExecutor {
 }
 
 /// 选指令再调度：产出的 op 没在调度表里登记就报错
-fn select(target: impl Dialect + 'static, pass: impl Pass + 'static, sched: impl Pass + 'static, ir: &str) -> String {
+fn select(target: impl Dialect + 'static, pass: impl Pass<functable::MultiThreadExecutor> + 'static, sched: impl Pass<functable::MultiThreadExecutor> + 'static, ir: &str) -> String {
     let mut ds = Dialects::new();
     ds.add(dialect!(Builtin));
     ds.add(dialect!(Llvm));
@@ -25,10 +25,10 @@ fn select(target: impl Dialect + 'static, pass: impl Pass + 'static, sched: impl
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = one_thread();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(pass).add(sched).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    ds.print(&ctx, &ssa, false, &exec)
+    PassManager::new().add(pass).add(sched).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    ds.print((&exec, &ctx), &ssa, false)
 }
 
 fn aarch64(ir: &str) -> String {
@@ -115,9 +115,9 @@ fn x86_asm(ir: &str) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = one_thread();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
     ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
 }
@@ -148,9 +148,9 @@ fn aarch64_asm(ir: &str) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = one_thread();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
     ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
 }

@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, Traits};
 use mlirformat::dialects::llvm::{self, Visibility};
 use mlircontext::{At, StaticSingleAssignment};
@@ -27,12 +27,12 @@ impl UseDefaultVisibility {
     }
 }
 
-impl Pass for UseDefaultVisibility {
+impl<E: Executor + Sync> Pass<E> for UseDefaultVisibility {
     fn name(&self) -> &str {
         "llvm-use-default-visibility"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         if self.visibility == Visibility::Default {
             return Ok(());
         }
@@ -85,12 +85,12 @@ impl Default for LegalizeForExport {
     }
 }
 
-impl Pass for LegalizeForExport {
+impl<E: Executor + Sync> Pass<E> for LegalizeForExport {
     fn name(&self) -> &str {
         "llvm-legalize-for-export"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         // 终结符、要改的后继位置、新的中转块
         let mut plan: Vec<(OpId, usize, BlockId)> = Vec::new();
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();

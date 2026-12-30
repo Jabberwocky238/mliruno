@@ -26,7 +26,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, TypeTrait, AttrTrait};
 use mlirformat::dialects::{builtin, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
@@ -44,12 +44,12 @@ impl XevmToLlvm {
     }
 }
 
-impl Pass for XevmToLlvm {
+impl<E: Executor + Sync> Pass<E> for XevmToLlvm {
     fn name(&self) -> &str {
         "convert-xevm-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let types = LlvmTypes::new(0).data_layout(ssa, root);
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut b = Build::new(ssa, cx.dialects());
@@ -61,7 +61,7 @@ impl Pass for XevmToLlvm {
         // 之后不折叠的贪心改写（上游为 `HandleVectorExtractPattern`）：顺带合并常量、提到入口
         let mut post = Canonicalize::new().top_down(false).fold(false);
         *post.rules_mut() = RuleTable::new();
-        post.run(cx, ssa, root, exec)
+        post.run((exec, cx), ssa, root)
     }
 }
 

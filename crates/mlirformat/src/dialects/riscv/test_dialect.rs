@@ -124,11 +124,11 @@ fn round_trip() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("riscv.addi %") && ir.contains("[imm = -16] : !riscv.x<7> -> !riscv.x<8>"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
@@ -179,10 +179,10 @@ fn branches() {
          .LBB3:\nbgeu a0, a1, .LBB5\n.LBB4:\nmv a0, a1\ncall foo\njalr a2\nj .LBB5\n.LBB5:\nret\n"
     );
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0, 0).unwrap().into_parts().0, expect);
 
     // 机器码读回：call 拆成 auipc + jalr
@@ -243,11 +243,11 @@ fn symbols() {
     let printed = src;
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("riscv.lui @foo : -> !riscv.x<10>"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), printed);
 
     // 机器码读回只能得到数
@@ -291,12 +291,12 @@ fn fp_atomic() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("[rm = 1] : !riscv.f<11>, !riscv.f<11> -> !riscv.f<13>"), "{ir}");
     assert!(ir.contains("riscv.lr_d %") && ir.contains(" aq : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
 
@@ -334,11 +334,11 @@ fn tail_call() {
     assert_eq!(fixups[0].kind, RiscvFixups::CALL);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("riscv.tail @foo : -> ()"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
 
     // 机器码读回：两条指令
     let mut cfg = ControlFlowGraph::new(&ctx);
@@ -378,10 +378,10 @@ fn compressed() {
                .LBB2:\naddi a0, a1, 100\nc.j .LBB3\n.LBB3:\nret\n";
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
 
     // 机器码读回：16 / 32 位混排
@@ -427,7 +427,7 @@ fn compressed_ir_text() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     // 值编号不入比对
     let text: String = ir.split('%').enumerate().map(|(i, t)| if i == 0 { t } else { t.trim_start_matches(|c: char| c.is_ascii_alphanumeric()) }).collect();
     for want in [
@@ -448,14 +448,14 @@ fn compressed_ir_text() {
     ] {
         assert!(text.contains(want), "没有 {want}{text}");
     }
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), mc_bytes(&ds, &ctx, &ssa, r));
 
     for (good, bad) in [(" [imm = -3]", ""), ("[shamt = 33]", "[shamt = 64]"), (" aq rl :", " rl aq :")] {
         assert!(ir.contains(good), "{ir}");
-        assert!(ds.parse(&ctx, &ir.replace(good, bad), &crate::test_exec()).is_err(), "`{bad}` 不该读进来");
+        assert!(ds.parse((&crate::test_exec(), &ctx), &ir.replace(good, bad)).is_err(), "`{bad}` 不该读进来");
     }
 }
 
@@ -498,11 +498,11 @@ fn pcrel_lo() {
     check_mc(&ssa, r);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src.replace('\t', ""));
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("pcrel_lo("), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     check_mc(&back, func_body(&back));
 
     // 标签要先定义、标在 auipc 上；指令标签不能作跳转目标
@@ -557,18 +557,18 @@ fn implicit_operands() {
     ssa.op_mut(ops[2]).erase();
     assert_eq!(ssa.op(j).get::<Jr>().as_ref(), Some(&ret));
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("riscv.call @foo implicit(") && ir.contains("-> !riscv.x<1>, !riscv.x<10>, !riscv.f<10>"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
 
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
     assert_eq!(ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts().0, plain);
 
     // 隐式写须为物理寄存器
     let bad = ir.replace("!riscv.x<1>, !riscv.x<10>, !riscv.f<10>", "!riscv.x<1>, !riscv.x, !riscv.f<10>");
-    assert!(ds.parse(&ctx, &bad, &crate::test_exec()).is_err());
+    assert!(ds.parse((&crate::test_exec(), &ctx), &bad).is_err());
 }
 
 /// RV32（`Riscv<Rv32>` + C / Zba / Zbb / Zbs）：整段汇编编码逐字节同 llvm-mc
@@ -591,8 +591,8 @@ fn rv32() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
 
@@ -657,11 +657,11 @@ fn zicsr() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("riscv.csrrwi [csr = 768, uimm = 5] : -> !riscv.x<10>"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
 
     let mut cfg = ControlFlowGraph::new(&ctx);
@@ -686,7 +686,7 @@ fn frm() {
     });
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
     let bytes = mc_bytes(&ds, &ctx, &ssa, r);
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     for want in [
         "%0 = riscv.fadd_s %arg0, %arg1 implicit(%arg2) : !riscv.f<11>, !riscv.f<12>, !riscv.frm -> !riscv.f<10>",
         "%1:2 = riscv.csrrw %arg3 [csr = 2] : !riscv.x<10> -> !riscv.x<0>, !riscv.frm",
@@ -700,9 +700,9 @@ fn frm() {
     ] {
         assert!(ir.contains(want), "{want}\n{ir}");
     }
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), bytes);
 
     let mut cfg = ControlFlowGraph::new(&ctx);
@@ -732,10 +732,10 @@ fn bitmanip_zicond() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
 
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut m = StaticSingleAssignment::new(&mut cfg);
@@ -755,10 +755,10 @@ fn branch_condition_checked() {
     in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, "bne a0, a1, .L\nnop\n.L:\nret\n").unwrap();
     });
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("[cond = 1]"), "{ir}");
     let verify = |ir: &str| {
-        let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
         let s = StaticSingleAssignment::new(&mut cfg);
         ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
     };
@@ -786,16 +786,16 @@ fn branch_args_kept_apart() {
             params(dest, "%0", 10),
             params(fall, "%1", if dest == 1 { 11 } else { 10 }),
         );
-        let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}
 {ir}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let entry = ssa.region(func_body(&ssa)).blocks()[0];
         let b = ssa.op(ssa.block(entry).first_op().unwrap()).get::<Bcond>().unwrap();
         assert_eq!((b.dest_args.len(), b.fall_args.len()), (dest, fall), "{ir}");
-        let text = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        let text = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert!(text.contains(args) && text.contains(types), "{text}");
-        let mut cfg = ds.parse(&ctx, &text, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), &text).unwrap();
         let back = StaticSingleAssignment::new(&mut cfg);
-        assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), text);
+        assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), text);
     }
 }

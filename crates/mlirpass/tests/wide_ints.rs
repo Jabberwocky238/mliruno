@@ -6,7 +6,7 @@ use mlirformat::dialects::{aarch64::Aarch64, func::FuncOp, riscv::{Riscv, Rv64},
 use mlirformat::{Dialects, dialect};
 use mlirpass::{Aarch64RegAlloc, LlvmToAarch64, LlvmToRiscv, LlvmToX86, PassCx, PassManager, RiscvRegAlloc, X86RegAlloc};
 
-fn asm(k: i128, target: impl FnOnce(&mut Dialects), pm: PassManager) -> String {
+fn asm(k: i128, target: impl FnOnce(&mut Dialects), pm: PassManager<functable::MultiThreadExecutor>) -> String {
     let ir = format!("module {{\n  llvm.func @f() -> i128 {{\n  %k = llvm.mlir.constant({k} : i128) : i128\n  llvm.return %k : i128\n  }}\n}}\n");
     let mut ds = Dialects::new();
     ds.add(dialect!(Builtin));
@@ -16,9 +16,9 @@ fn asm(k: i128, target: impl FnOnce(&mut Dialects), pm: PassManager) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    pm.run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    pm.run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
     ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
 }

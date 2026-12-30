@@ -11,7 +11,7 @@ use crate::consts::{CtxBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, ShapedKind, Ty, Context, AttrTrait};
 use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::func;
@@ -36,12 +36,12 @@ impl Default for NormalizeMemRefs {
     }
 }
 
-impl Pass for NormalizeMemRefs {
+impl<E: Executor + Sync> Pass<E> for NormalizeMemRefs {
     fn name(&self) -> &str {
         "normalize-memrefs"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         // 被调用到的函数名

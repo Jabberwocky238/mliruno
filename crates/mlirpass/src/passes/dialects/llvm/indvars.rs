@@ -18,7 +18,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, RegionId, Traits, ValueId, Ty};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
@@ -58,7 +58,7 @@ impl IndVarSimplify {
     }
 }
 
-impl Pass for IndVarSimplify {
+impl<E: Executor + Sync> Pass<E> for IndVarSimplify {
     fn name(&self) -> &str {
         "llvm-indvars"
     }
@@ -67,11 +67,11 @@ impl Pass for IndVarSimplify {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             // 同步步进的归纳变量合并成一个：改一处就重算 CFG
@@ -363,10 +363,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 旋转之后的滞后形状：j 回边上传 i 的旧值（初值 0），i 从 1 起每圈加 1：j 恒等于 i - 1

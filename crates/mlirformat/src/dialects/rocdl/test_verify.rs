@@ -18,7 +18,7 @@ fn dialects() -> Dialects {
 fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
     let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
@@ -109,7 +109,7 @@ fn sched_barrier_mask() {
     let d = dialects();
     let mut ctx = Context::new();
     d.declare(&mut ctx);
-    let e = d.parse(&ctx, r#""rocdl.sched.barrier"() <{mask = 3 : i32}> : () -> ()"#, &crate::test_exec()).map(|_| ()).unwrap_err();
+    let e = d.parse((&crate::test_exec(), &ctx), r#""rocdl.sched.barrier"() <{mask = 3 : i32}> : () -> ()"#).map(|_| ()).unwrap_err();
     assert!(e.message().contains("Invalid attribute `mask` in property conversion: 3 : i32"), "{e}");
 }
 

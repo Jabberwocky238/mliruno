@@ -11,7 +11,7 @@ use mlirformat::dialects::amdgpu;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, scf, vector};
@@ -46,13 +46,13 @@ impl AmdgpuMaskedloadToLoad {
     }
 }
 
-impl Pass for AmdgpuMaskedloadToLoad {
+impl<E: Executor + Sync> Pass<E> for AmdgpuMaskedloadToLoad {
     fn name(&self) -> &str {
         "amdgpu-maskedload-to-load"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

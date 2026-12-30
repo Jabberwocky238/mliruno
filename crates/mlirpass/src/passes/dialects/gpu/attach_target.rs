@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId};
 use mlirformat::dialects::{gpu, nvvm::NVVMTarget, rocdl::ROCDLTarget, xevm::XeVMTarget};
 use mlircontext::StaticSingleAssignment;
@@ -164,13 +164,13 @@ fn regex_here(re: &[u8], text: &[u8]) -> bool {
     }
 }
 
-impl Pass for AttachTarget {
+impl<E: Executor + Sync> Pass<E> for AttachTarget {
     fn name(&self) -> &str {
         self.name_of()
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let ctx = _cx.ctx();
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let target = self.target(ctx);
         let regions: Vec<_> = ssa.op(root).regions().to_vec();
         let mut modules = Vec::new();

@@ -28,14 +28,14 @@ fn setup(rv32: bool) -> (Context, Dialects) {
 
 fn lower(src: &str, rv32: bool) -> String {
     let (ctx, ds) = setup(rv32);
-    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let cx = PassCx::new(&ctx, &ds);
-    if rv32 { ArithToRiscv::rv32().run(cx, &mut ssa, top, &crate::test_exec()) } else { ArithToRiscv::rv64().run(cx, &mut ssa, top, &crate::test_exec()) }.unwrap();
-    let text = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    if rv32 { ArithToRiscv::rv32().run((&crate::test_exec(), cx), &mut ssa, top) } else { ArithToRiscv::rv64().run((&crate::test_exec(), cx), &mut ssa, top) }.unwrap();
+    let text = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     // 选出的 op 都在该 XLEN 的 riscv 方言里注册了：读得回来
-    ds.parse(&ctx, &text, &crate::test_exec()).unwrap();
+    ds.parse((&crate::test_exec(), &ctx), &text).unwrap();
     text
 }
 

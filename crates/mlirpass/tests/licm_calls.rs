@@ -17,10 +17,10 @@ fn run(ir: &str) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LoopHoist::<P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    ds.print(&ctx, &ssa, false, &exec)
+    PassManager::new().add(LoopHoist::<P64>::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    ds.print((&exec, &ctx), &ssa, false)
 }
 
 /// 循环体：不变的 `add_imm %0, 3`，`call` 为真时循环里再调用一次 `@g`

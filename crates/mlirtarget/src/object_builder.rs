@@ -6,7 +6,7 @@
 //!   或指定的节，成为对象符号；数据里的地址成为 `abs64` / `abs32` 重定位。
 //! - 其他 op 报错。
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use mlircontext::{AttrData, BlockId, OpId, OpRef, StaticSingleAssignment};
 use mlirformat::FixupKind;
 use alloc::format;
@@ -95,7 +95,7 @@ impl ObjectBuilder {
     }
 
     /// 把模块里的函数与全局数据编码成目标文件；函数由 `exec` 并行编码
-    pub fn build(&self, exec: &MultiThreadExecutor, input: Module<'_, '_>, layout: &Layout) -> Result<Object, TargetError> {
+    pub fn build(&self, exec: &impl Executor, input: Module<'_, '_>, layout: &Layout) -> Result<Object, TargetError> {
         let layout = &self.code_layout(layout);
         let mut obj = Object::new();
         let text = obj.add_section(".text", SectionKind::Text, layout.code_align);
@@ -112,7 +112,7 @@ impl ObjectBuilder {
     /// 各自成节时每个函数的 `.text.<名字>` 在文件里一个接一个
     pub(crate) fn stream(
         &self,
-        exec: &MultiThreadExecutor,
+        exec: &impl Executor,
         input: Module<'_, '_>,
         layout: &Layout,
         text_offset: u64,
@@ -144,7 +144,7 @@ impl ObjectBuilder {
     /// 全局数据先按顺序放好；函数交给 `exec` 并行编码，按顺序经 `place`（参数：函数名、字节；返回放进的节与偏移）放好
     fn fill(
         &self,
-        exec: &MultiThreadExecutor,
+        exec: &impl Executor,
         input: Module<'_, '_>,
         layout: &Layout,
         obj: &mut Object,

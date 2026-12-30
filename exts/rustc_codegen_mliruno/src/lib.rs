@@ -79,14 +79,14 @@ struct Job {
 impl Job {
     /// pass → 发射；`--emit=llvm-ir` 时先按 custom 形式打印
     /// `machine`：目标机器；只出 `.ll` 时为 `None`。`dialects`：建模块时登记的方言（整个后端建一次）
-    fn run(&mut self, machine: Option<&target::Machine>, dialects: &Dialects, exec: &MultiThreadExecutor, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
+    fn run(&mut self, exec: &(impl Executor + Sync + 'static), machine: Option<&target::Machine>, dialects: &Dialects, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
         let Some(mut m) = self.module.take() else { return Ok(()) };
         if let Some(path) = &self.ir {
-            let printed = m.print(dialects, exec);
+            let printed = m.print(exec, dialects);
             std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         }
         if let (Some(machine), Some(path)) = (machine, &self.obj) {
-            machine.object(dialects, m, path, exec, own_sections, pic, optimize)?;
+            machine.object(exec, dialects, m, path, own_sections, pic, optimize)?;
         }
         Ok(())
     }
@@ -181,7 +181,7 @@ impl CodegenBackend for MlirunoBackend {
             let exec = &exec;
             let put = IntoDynSyncSend(|out, mut job: Job, here: bool| {
                 let task = move || {
-                    let result = job.run(machine, dialects.0, exec, own_sections, pic, optimize);
+                    let result = job.run(exec, machine, dialects.0, own_sections, pic, optimize);
                     _ = Option::insert(out, (job, result));
                 };
                 if here {

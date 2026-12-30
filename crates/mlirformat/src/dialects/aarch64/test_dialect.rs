@@ -99,7 +99,7 @@ fn walkthrough() {
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), "add x0, x1, #16\nadd x2, x0, #1, lsl #12\nmov sp, x2\n");
 
     // 4. 出 IR 文字：寄存器写在类型上
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("aarch64.add_imm %0, 1, lsl 12 : !aarch64.x<0> -> !aarch64.x<2>"), "{ir}");
 
     // 5. 机器码读回来：同样的 IR 结构
@@ -109,7 +109,7 @@ fn walkthrough() {
         ds.parse_mc("aarch64", &ctx, s, r, &mc).unwrap();
     });
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
 }
 
 /// 寄存器分配：结果先是虚拟寄存器，编不出机器码；把结果值的类型改成物理寄存器后就能编。
@@ -211,12 +211,12 @@ fn ir_round_trip() {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(!ir.contains("UNKNOWN"), "{ir}");
 
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), ds.print_asm(&ctx, &ssa, r).unwrap());
@@ -275,11 +275,11 @@ fn branches() {
     );
 
     // IR 文字往返：successor 带块参数
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("aarch64.cbz"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0, 0).unwrap().into_parts().0, expect);
 
     // 机器码读回：块结构相同；bl 不知道符号，读成相对偏移
@@ -362,11 +362,11 @@ fn symbols() {
     }
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("aarch64.adrp @foo+16 : -> !aarch64.x<0>"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), src);
 
     // 机器码读回只能得到数值形式（不知道符号）
@@ -445,11 +445,11 @@ fn fp_round_trip() {
     assert_eq!(asm, src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("aarch64.fcsel") && ir.contains("!aarch64.nzcv"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
@@ -493,11 +493,11 @@ fn ldst_merged() {
         ]
     );
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("[offset = 8] unscaled") && ir.contains("[kind = d, offset = @bar+8]") && ir.contains("[kind = s, offset = 4] unscaled"), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0, 0).unwrap().into_parts().0, bytes);
 
     // 机器码读回：符号变成 0 偏移，`ldur x0, [x1, #8]` 仍是 ldur
@@ -572,19 +572,19 @@ fn implicit_operands() {
     ssa.op_mut(ops[3]).erase();
     assert_eq!(ssa.op(j).get::<Ret>().as_ref(), Some(&ret));
 
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(ir.contains("aarch64.bl @foo implicit(") && ir.contains("-> !aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>"), "{ir}");
     assert!(ir.contains("aarch64.ret") && ir.contains("implicit("), "{ir}");
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
 
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
     assert_eq!(ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts().0, plain);
 
     // 隐式写须为物理寄存器
     let bad = ir.replace("!aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>", "!aarch64.x<30>, !aarch64.x, !aarch64.d<0>");
-    assert!(ds.parse(&ctx, &bad, &crate::test_exec()).is_err());
+    assert!(ds.parse((&crate::test_exec(), &ctx), &bad).is_err());
 }
 
 /// 算术、逻辑、位段、宽立即数、取反字节、拼接的 IR 文字：打印成约定的写法，读回后打印、编码都不变；
@@ -602,7 +602,7 @@ fn alu_ir_text() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     // 值编号不入比对
     let text: String = ir.split('%').enumerate().map(|(i, t)| if i == 0 { t } else { t.trim_start_matches(|c: char| c.is_ascii_alphanumeric()) }).collect();
     for want in [
@@ -625,14 +625,14 @@ fn alu_ir_text() {
         assert!(text.contains(want), "没有 {want}{text}");
     }
     let verify = |ir: &str| {
-        let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
         let s = StaticSingleAssignment::new(&mut cfg);
         ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
     };
     assert!(verify(&ir));
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap();
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), mc_bytes(&ds, &ctx, &ssa, r));
 
     for (good, bad) in [
@@ -669,7 +669,7 @@ fn ldst_ir_text() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     // 值编号不入比对
     let text: String = ir.split('%').enumerate().map(|(i, t)| if i == 0 { t } else { t.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '#') }).collect();
     for want in [
@@ -704,14 +704,14 @@ fn ldst_ir_text() {
         assert!(text.contains(want), "没有 {want}{text}");
     }
     let verify = |ir: &str| {
-        let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
         let s = StaticSingleAssignment::new(&mut cfg);
         ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
     };
     assert!(verify(&ir));
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap();
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     // 重定位里带的 op 编号读回后不同，不比
     let mc = |s: &StaticSingleAssignment<'_>, r| {
         let (bytes, fixups) = ds.print_mc(&ctx, s, r, 0, 0).unwrap().into_parts();
@@ -735,7 +735,7 @@ fn ldst_ir_text() {
         assert!(ir.contains(good), "{good}\n{ir}");
         // 偏移的范围在字段类型上，读入时就拒收；其余由 verify 拒收
         let ir = ir.replace(good, bad);
-        let accepted = ds.parse(&ctx, &ir, &crate::test_exec()).is_ok_and(|mut cfg| {
+        let accepted = ds.parse((&crate::test_exec(), &ctx), &ir).is_ok_and(|mut cfg| {
             let s = StaticSingleAssignment::new(&mut cfg);
             ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
         });
@@ -758,7 +758,7 @@ fn convert_ir_text() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
-    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     // 值编号不入比对
     let text: String = ir.split('%').enumerate().map(|(i, t)| if i == 0 { t } else { t.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '#') }).collect();
     for want in [
@@ -784,14 +784,14 @@ fn convert_ir_text() {
         assert!(text.contains(want), "没有 {want}{text}");
     }
     let verify = |ir: &str| {
-        let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
         let s = StaticSingleAssignment::new(&mut cfg);
         ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
     };
     assert!(verify(&ir));
-    let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap();
     let back = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), ir);
     // 重定位里带的 op 编号读回后不同，不比
     let mc = |s: &StaticSingleAssignment<'_>, r| {
         let (bytes, fixups) = ds.print_mc(&ctx, s, r, 0, 0).unwrap().into_parts();

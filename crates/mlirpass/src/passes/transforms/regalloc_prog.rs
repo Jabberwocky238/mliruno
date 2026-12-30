@@ -556,7 +556,7 @@ mod tests {
         ds.declare(&mut ctx);
         let text = body.replace("CALL", CALL).replace("RET", RET);
         let text = format!("module {{\n  func.func private @f(%arg0: !aarch64.x<0>, %arg1: !aarch64.x<30>) {{\n{text}\n  }}\n}}\n");
-        let mut cfg = ds.parse(&ctx, &text, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), &text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let top = ssa.block(ssa.cfg().top()).ops().next().unwrap();
         let f = ssa.op(top).preorder().find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();

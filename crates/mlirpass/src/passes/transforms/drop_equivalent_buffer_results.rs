@@ -9,7 +9,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{func, memref};
 use mlircontext::StaticSingleAssignment;
@@ -36,7 +36,7 @@ impl DropEquivalentBufferResults {
     }
 }
 
-impl Pass for DropEquivalentBufferResults {
+impl<E: Executor + Sync> Pass<E> for DropEquivalentBufferResults {
     fn name(&self) -> &str {
         "drop-equivalent-buffer-results"
     }
@@ -45,7 +45,7 @@ impl Pass for DropEquivalentBufferResults {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         Dropping { pass: self, rw: &mut rw }.run(ctx, op);

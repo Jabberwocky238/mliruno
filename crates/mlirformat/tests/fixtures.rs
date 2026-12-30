@@ -906,9 +906,9 @@ fn first_diff(want: &str, got: &str) -> String {
 }
 
 fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str, exec: &functable::MultiThreadExecutor) -> Result<(), String> {
-    let mut g = d.parse(ctx, generic, exec).map_err(|e| format!("parse generic: {e}"))?;
+    let mut g = d.parse((exec, ctx), generic).map_err(|e| format!("parse generic: {e}"))?;
     let g = StaticSingleAssignment::new(&mut g);
-    let out = d.print(ctx, &g, true, exec);
+    let out = d.print((exec, ctx), &g, true);
     if out != generic {
         return Err(format!("generic -> generic {}", first_diff(generic, &out)));
     }
@@ -921,17 +921,17 @@ fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str, exec: &functa
         None => String::from(custom),
     };
     let custom = owned.as_str();
-    let out = d.print(ctx, &g, false, exec);
+    let out = d.print((exec, ctx), &g, false);
     if out != custom {
         return Err(format!("generic -> custom {}", first_diff(custom, &out)));
     }
-    let mut c = d.parse(ctx, custom, exec).map_err(|e| format!("parse custom: {e}"))?;
+    let mut c = d.parse((exec, ctx), custom).map_err(|e| format!("parse custom: {e}"))?;
     let c = StaticSingleAssignment::new(&mut c);
-    let out = d.print(ctx, &c, false, exec);
+    let out = d.print((exec, ctx), &c, false);
     if out != custom {
         return Err(format!("custom -> custom {}", first_diff(custom, &out)));
     }
-    let out = d.print(ctx, &c, true, exec);
+    let out = d.print((exec, ctx), &c, true);
     if out != generic {
         return Err(format!("custom -> generic {}", first_diff(generic, &out)));
     }

@@ -12,7 +12,7 @@ use crate::consts::{CtxBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, Dim, FloatKind, TypeData, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, func, vector};
@@ -71,7 +71,7 @@ const TABLE: &[(&str, &str)] = &[
 /// 用到的 libm 函数（名字、签名），按第一次用到的先后（同名只记第一次）
 type Needed = Vec<(String, Signature)>;
 
-impl Pass for MathToLibm {
+impl<E: Executor + Sync> Pass<E> for MathToLibm {
     fn name(&self) -> &str {
         "convert-math-to-libm"
     }
@@ -81,9 +81,9 @@ impl Pass for MathToLibm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let name = self.name();
-        let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let name = Pass::<E>::name(self);
+        let needed = Split::run_with((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
             let mut need = Self::work(cx, ssa, root, skip);
             // 子任务（各函数，按出现先后）在前，本层的在后
             let mut all: Needed = kids.into_iter().flatten().collect();

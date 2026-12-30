@@ -5,7 +5,7 @@
 //! 源维长加上下填充量（`arith.addi` 建出就折叠：加 0 消去、常量换到右边）。
 
 use crate::consts::CtxBuild;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -35,12 +35,12 @@ impl Default for TensorToLinalg {
     }
 }
 
-impl Pass for TensorToLinalg {
+impl<E: Executor + Sync> Pass<E> for TensorToLinalg {
     fn name(&self) -> &str {
         "convert-tensor-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let pads: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for p in pads {

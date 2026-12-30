@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::{ApInt, Const, Shaped};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
@@ -38,14 +38,14 @@ impl Default for BufferizationToMemRef {
     }
 }
 
-impl Pass for BufferizationToMemRef {
+impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
     fn name(&self) -> &str {
         "convert-bufferization-to-memref"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let fail = |m: String| PassError::new(self.name(), m);
+        let fail = |m: String| PassError::new(Pass::<E>::name(self), m);
         if !ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(op).is::<func::FuncOp>() {
             return Err(fail(String::from("root operation must be a builtin.module or a function")).at(op));
         }
@@ -94,7 +94,7 @@ impl Pass for BufferizationToMemRef {
             rw.create_at(&memref::CopyOp { source: x.input, target: alloc, ..Default::default() }, at);
             rw.replace(c, &[alloc]);
         }
-        LowerDeallocations::lower(&mut rw, op, true, self.name())?;
+        LowerDeallocations::lower(&mut rw, op, true, Pass::<E>::name(self))?;
         // 整个方言非法：还剩别的 bufferization op 就报错
         let left: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).dialect() == "bufferization").collect();
         if let Some(&o) = left.first() {

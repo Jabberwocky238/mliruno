@@ -8,7 +8,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, BlockId, Context, IdMap, OpId, Traits, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Dialects;
@@ -43,7 +43,7 @@ impl Sccp {
     }
 }
 
-impl Pass for Sccp {
+impl<E: Executor + Sync> Pass<E> for Sccp {
     fn name(&self) -> &str {
         "sccp"
     }
@@ -53,7 +53,7 @@ impl Pass for Sccp {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let lat = {
             let mut s = ConstProp::new(ctx, &self.behaviors, ssa);
@@ -164,10 +164,10 @@ mod tests {
         ds.add(dialect!(Scf));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Sccp::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(Sccp::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 与 `mlir-opt --sccp` 的输出一致：只走一条边的分支、块参数、跨函数（private 函数的实参与返回值）、

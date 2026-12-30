@@ -21,12 +21,12 @@ fn run(ir: &str) -> (String, Duration) {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let at = Instant::now();
-    PassManager::new().add(CommonSubexpressionElimination::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    PassManager::new().add(CommonSubexpressionElimination::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     let took = at.elapsed();
-    (ds.print(&ctx, &ssa, false, &exec), took)
+    (ds.print((&exec, &ctx), &ssa, false), took)
 }
 
 /// `body` 放进读 `%p` 的函数里，跑完还剩几个 `what`

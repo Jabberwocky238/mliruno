@@ -7,7 +7,7 @@
 //!
 //! 同上游是部分转换（arith 合法，只动上面这些 op；新建的这些 op 接着展开），不顺带折叠。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
@@ -82,17 +82,17 @@ const ILLEGAL: [&str; 13] = [
     "arith.maximumf", "arith.minimumf", "arith.maxnumf", "arith.minnumf", "arith.scaling_extf", "arith.scaling_truncf",
 ];
 
-impl Pass for ArithExpand {
+impl<E: Executor + Sync> Pass<E> for ArithExpand {
     fn name(&self) -> &str {
         "arith-expand"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.lowering.run(self.name(), cx, ssa, op, exec)?;
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)?;
         for o in ssa.op(op).postorder() {
             if o != op && self.illegal(ssa, o) {
                 let msg = alloc::format!("failed to legalize operation '{}' that was explicitly marked illegal", ssa.op(o).name());
-                return Err(PassError::new(self.name(), msg).at(o));
+                return Err(PassError::new(Pass::<E>::name(self), msg).at(o));
             }
         }
         Ok(())

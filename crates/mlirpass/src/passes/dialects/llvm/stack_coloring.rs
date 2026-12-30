@@ -14,7 +14,7 @@ use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, BlockId, IdMap, OpId, Ty, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
@@ -40,7 +40,7 @@ impl<P> StackColoring<P> {
     }
 }
 
-impl<P: PtrWidth> Pass for StackColoring<P> {
+impl<P: PtrWidth, E: Executor + Sync> Pass<E> for StackColoring<P> {
     fn name(&self) -> &str {
         "llvm-stack-coloring"
     }
@@ -49,7 +49,7 @@ impl<P: PtrWidth> Pass for StackColoring<P> {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
         let layout = LlvmLayout::<P>::new();
         for f in funcs {
@@ -220,10 +220,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(StackColoring::<P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(StackColoring::<P64>::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 两个栈对象的活跃范围（lifetime.start .. end）先后不重叠：合用一个槽，标记删掉

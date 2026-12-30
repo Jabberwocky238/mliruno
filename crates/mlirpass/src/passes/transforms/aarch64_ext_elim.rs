@@ -10,7 +10,7 @@
 //! 只替换类型相同的值（虚拟寄存器换虚拟寄存器），不碰物理寄存器。
 
 use mlirformat::Reg;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlirformat::dialects::aarch64::Gpr;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, ValueId};
@@ -36,7 +36,7 @@ impl Default for Aarch64ExtElim {
     }
 }
 
-impl Pass for Aarch64ExtElim {
+impl<E: Executor + Sync> Pass<E> for Aarch64ExtElim {
     fn name(&self) -> &str {
         "aarch64-ext-elim"
     }
@@ -45,7 +45,7 @@ impl Pass for Aarch64ExtElim {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         self.table.eliminate_funcs(ssa, op, &self.branches, replaceable);
         Ok(())
     }

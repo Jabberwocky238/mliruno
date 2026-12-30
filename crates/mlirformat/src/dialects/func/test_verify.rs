@@ -16,7 +16,7 @@ fn dialects() -> Dialects {
 fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
     let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
@@ -65,7 +65,7 @@ fn symbol_ref_attrs() {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
     let src = "func.func @f() {\n  \"func.call\"() <{callee = \"g\"}> : () -> ()\n  return\n}";
-    let e = d.parse(&ctx, src, &crate::test_exec()).map(|_| ()).expect_err("应报错");
+    let e = d.parse((&crate::test_exec(), &ctx), src).map(|_| ()).expect_err("应报错");
     let m = format!("{e}");
     assert!(m.contains("invalid properties {callee = \"g\"} for op func.call: Invalid attribute `callee` in property conversion: \"g\""), "{m}");
 }

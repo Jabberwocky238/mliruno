@@ -10,7 +10,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
 use mlirformat::{ApInt, Const, Shaped};
 use mlirformat::dialects::{arith, func, tensor};
@@ -31,7 +31,7 @@ impl Default for ScalarizeSingleElementTensorReturn {
     }
 }
 
-impl Pass for ScalarizeSingleElementTensorReturn {
+impl<E: Executor + Sync> Pass<E> for ScalarizeSingleElementTensorReturn {
     fn name(&self) -> &str {
         "scalarize-single-element-tensor-return"
     }
@@ -40,7 +40,7 @@ impl Pass for ScalarizeSingleElementTensorReturn {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let mut a = Analysis::new(ssa, op);
         let funcs = a.funcs.clone();
         for &f in &funcs {

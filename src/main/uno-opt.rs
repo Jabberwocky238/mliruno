@@ -52,6 +52,9 @@ use mliruno::pass::LoopVectorize;
 
 const SPLIT_MARKER: &str = "// -----";
 
+/// 整个工具用的执行器：入口在这里定，管线按它的类型建
+type Exec = MultiThreadExecutor;
+
 /// 命令行
 #[derive(Parser)]
 #[command(name = "uno-opt", about = "读入 IR 文字，按管线运行 pass 并打印（对应 mlir-opt）")]
@@ -440,7 +443,7 @@ impl Options {
 }
 
 /// 按名字建 pass 的构造函数：名字、`k=v` 选项
-type Ctor = for<'k> fn(&str, Vec<(&'k str, &'k str)>) -> Result<Box<dyn Pass>, String>;
+type Ctor = for<'k> fn(&str, Vec<(&'k str, &'k str)>) -> Result<Box<dyn Pass<Exec>>, String>;
 
 /// 没有选项的 pass 收到选项时报错
 fn no_opts(name: &str, kv: &[(&str, &str)]) -> Result<(), String> {
@@ -481,7 +484,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(c))
     });
     t.insert("cse", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("trivial-dce", |name, kv| {
         let mut p = TrivialDeadCodeElimination::new();
@@ -507,65 +510,65 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(Mem2Reg::new()))
     });
     t.insert("sroa", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(Sroa::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(Sroa::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("instcombine", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(InstCombine::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(InstCombine::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("gvn", |_, kv| {
         match kv.as_slice() {
-            [] | [("ptr-bits", "64")] => Ok(Box::new(GlobalValueNumbering::<P64>::new()) as Box<dyn Pass>),
-            [("ptr-bits", "32")] => Ok(Box::new(GlobalValueNumbering::<P32>::new()) as Box<dyn Pass>),
+            [] | [("ptr-bits", "64")] => Ok(Box::new(GlobalValueNumbering::<P64>::new()) as Box<dyn Pass<Exec>>),
+            [("ptr-bits", "32")] => Ok(Box::new(GlobalValueNumbering::<P32>::new()) as Box<dyn Pass<Exec>>),
             _ => Err(String::from("gvn 只认选项 ptr-bits=32|64")),
         }
     });
     t.insert("llvm-const-copy-elim", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ConstantCopyElim::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ConstantCopyElim::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-div-by-constant", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(DivByConstant::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(DivByConstant::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
     t.insert("llvm-loop-vectorize", |_, kv| {
         match kv.as_slice() {
         #[cfg(feature = "dialect-aarch64")]
-        [("target", "aarch64")] | [] => Ok(Box::new(LoopVectorize::aarch64()) as Box<dyn Pass>),
+        [("target", "aarch64")] | [] => Ok(Box::new(LoopVectorize::aarch64()) as Box<dyn Pass<Exec>>),
         #[cfg(feature = "dialect-x86")]
-        [("target", "x86")] => Ok(Box::new(LoopVectorize::x86()) as Box<dyn Pass>),
+        [("target", "x86")] => Ok(Box::new(LoopVectorize::x86()) as Box<dyn Pass<Exec>>),
         _ => Err(String::from("llvm-loop-vectorize 只认 target=aarch64|x86")),
     }
     });
     t.insert("llvm-switch-to-table", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(SwitchToTable::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(SwitchToTable::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-remat-constants", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(RematerializeConstants::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(RematerializeConstants::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-stack-coloring", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(StackColoring::<P64>::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(StackColoring::<P64>::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-float-const-pool", |_, kv| {
         match kv.as_slice() {
-        [("target", "x86")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::X86)) as Box<dyn Pass>),
-        [] | [("target", "aarch64")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::Aarch64)) as Box<dyn Pass>),
+        [("target", "x86")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::X86)) as Box<dyn Pass<Exec>>),
+        [] | [("target", "aarch64")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::Aarch64)) as Box<dyn Pass<Exec>>),
         _ => Err(String::from("llvm-float-const-pool 只认选项 target=aarch64|x86")),
     }
     });
     t.insert("llvm-constraint-elim", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ConstraintElimination::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ConstraintElimination::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-indvars", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(IndVarSimplify::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(IndVarSimplify::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-licm", |_, kv| {
         match kv.as_slice() {
-            [] | [("ptr-bits", "64")] => Ok(Box::new(LoopHoist::<P64>::new()) as Box<dyn Pass>),
-            [("ptr-bits", "32")] => Ok(Box::new(LoopHoist::<P32>::new()) as Box<dyn Pass>),
+            [] | [("ptr-bits", "64")] => Ok(Box::new(LoopHoist::<P64>::new()) as Box<dyn Pass<Exec>>),
+            [("ptr-bits", "32")] => Ok(Box::new(LoopHoist::<P32>::new()) as Box<dyn Pass<Exec>>),
             _ => Err(String::from("llvm-licm 只认选项 ptr-bits=32|64")),
         }
     });
     t.insert("llvm-tailcallelim", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TailCallElim::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TailCallElim::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-loop-rotate", |_, kv| {
         let mut p = LoopRotate::new();
@@ -575,11 +578,11 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("llvm-loop-rotate 不认识选项 {k}={v}")),
             };
         }
-        Ok(Box::new(p) as Box<dyn Pass>)
+        Ok(Box::new(p) as Box<dyn Pass<Exec>>)
     });
     // 流水线最后那遍只改出口用处的 LoopRotate（rustc 后端 target.rs 的 `LoopRotate::new().exit_uses_only()`）
     t.insert("llvm-loop-exit-iv", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LoopRotate::new().exit_uses_only()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LoopRotate::new().exit_uses_only()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-loop-unroll", |_, kv| {
         let mut p = LoopUnroll::new();
@@ -591,44 +594,44 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("llvm-loop-unroll 不认识选项 {k}={v}")),
             };
         }
-        Ok(Box::new(p) as Box<dyn Pass>)
+        Ok(Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-sroa", |_, kv| {
         match kv.as_slice() {
-            [] | [("ptr-bits", "64")] => Ok(Box::new(ScalarReplacementOfAggregates::<P64>::new()) as Box<dyn Pass>),
-            [("ptr-bits", "32")] => Ok(Box::new(ScalarReplacementOfAggregates::<P32>::new()) as Box<dyn Pass>),
+            [] | [("ptr-bits", "64")] => Ok(Box::new(ScalarReplacementOfAggregates::<P64>::new()) as Box<dyn Pass<Exec>>),
+            [("ptr-bits", "32")] => Ok(Box::new(ScalarReplacementOfAggregates::<P32>::new()) as Box<dyn Pass<Exec>>),
             _ => Err(String::from("llvm-sroa 只认选项 ptr-bits=32|64")),
         }
     });
     #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-sched", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(Aarch64Sched::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(Aarch64Sched::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-x86")]
     t.insert("x86-sched", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(X86Sched::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(X86Sched::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-peephole", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(Aarch64Peephole::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(Aarch64Peephole::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-ext-elim", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(Aarch64ExtElim::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(Aarch64ExtElim::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-x86")]
     t.insert("x86-ext-elim", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(X86ExtElim::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(X86ExtElim::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-post-ra", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(Aarch64PostRa::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(Aarch64PostRa::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-aarch64")]
-    t.insert("aarch64-post-ra-peephole", |name, kv| no_opts(name, &kv).map(|()| Box::new(Aarch64PostRaPeephole::new()) as Box<dyn Pass>));
+    t.insert("aarch64-post-ra-peephole", |name, kv| no_opts(name, &kv).map(|()| Box::new(Aarch64PostRaPeephole::new()) as Box<dyn Pass<Exec>>));
     #[cfg(feature = "dialect-riscv")]
     t.insert("riscv-sched", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(RiscvSched::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(RiscvSched::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-riscv")]
     t.insert("riscv-regalloc", |name, kv| riscv_alloc(name, &kv, AllocPass::Alloc));
@@ -650,7 +653,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
             }
             bases = pool_bases(name, k, v)?;
         }
-        riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { Box::new(RiscvConstPool::<Rv32>::new(&bases)) as Box<dyn Pass> } else { Box::new(RiscvConstPool::<Rv64>::new(&bases)) as Box<dyn Pass> })
+        riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { Box::new(RiscvConstPool::<Rv32>::new(&bases)) as Box<dyn Pass<Exec>> } else { Box::new(RiscvConstPool::<Rv64>::new(&bases)) as Box<dyn Pass<Exec>> })
     });
     t.insert("convert-arith-to-amdgpu", |name, kv| {
         let (mut sat, mut rtz) = (false, false);
@@ -662,74 +665,74 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => rest.push((k, v)),
             }
         }
-        chipset(name, &rest).map(|c| Box::new(ArithToAmdgpu::new(c, sat, rtz)) as Box<dyn Pass>)
+        chipset(name, &rest).map(|c| Box::new(ArithToAmdgpu::new(c, sat, rtz)) as Box<dyn Pass<Exec>>)
     });
     t.insert("amdgpu-maskedload-to-load", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AmdgpuMaskedloadToLoad::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AmdgpuMaskedloadToLoad::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("amdgpu-resolve-strided-metadata", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AmdgpuResolveStridedMetadata::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AmdgpuResolveStridedMetadata::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("nvgpu-optimize-shared-memory", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(NvgpuOptimizeSharedMemory::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(NvgpuOptimizeSharedMemory::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-amdgpu-to-rocdl", |name, kv| {
-        chipset(name, &kv).map(|c| Box::new(AmdgpuToRocdl::new(c)) as Box<dyn Pass>)
+        chipset(name, &kv).map(|c| Box::new(AmdgpuToRocdl::new(c)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-gpu-to-rocdl", |name, kv| {
-        gpu_to_rocdl(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+        gpu_to_rocdl(name, &kv).map(|p| Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-gpu-to-nvvm", |name, kv| {
-        gpu_to_nvvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+        gpu_to_nvvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-math-to-xevm", |name, kv| {
-        math_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+        math_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-xevm-to-llvm", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(XevmToLlvm::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(XevmToLlvm::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("gpu-to-llvm", |name, kv| {
-        gpu_to_llvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+        gpu_to_llvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-nvgpu-to-nvvm", |_, _| {
-        Ok(Box::new(mlirpass::NvgpuToNvvm::new(LlvmTypes::default())) as Box<dyn Pass>)
+        Ok(Box::new(mlirpass::NvgpuToNvvm::new(LlvmTypes::default())) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-nvvm-to-llvm", |_, _| {
-        Ok(Box::new(mlirpass::NvvmToLlvm::new()) as Box<dyn Pass>)
+        Ok(Box::new(mlirpass::NvvmToLlvm::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-xegpu-to-xevm", |name, kv| {
-        xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+        xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-x86")]
     t.insert("convert-vector-to-amx", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(mlirpass::VectorToAmx::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::VectorToAmx::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("arm-sme-vector-legalization", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSmeVectorLegalization::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSmeVectorLegalization::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-add-comdats", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(mlirpass::AddComdats::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::AddComdats::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("lower-vector-mask", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(mlirpass::LowerVectorMask::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::LowerVectorMask::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("arm-sve-legalize-vector-storage", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSveLegalizeVectorStorage::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSveLegalizeVectorStorage::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("arm-sme-outer-product-fusion", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSmeOuterProductFusion::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSmeOuterProductFusion::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("enable-arm-streaming", |name, kv| {
-        enable_arm_streaming(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+        enable_arm_streaming(name, &kv).map(|p| Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("amdgpu-emulate-atomics", |name, kv| {
-        chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass>)
+        chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-arith-to-llvm", |name, kv| {
-        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>)
+        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-cf-to-llvm", |name, kv| {
-        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>)
+        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-complex-to-llvm", |name, kv| {
         let mut range = ComplexRange::default();
@@ -741,7 +744,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}")),
             };
         }
-        Ok(Box::new(ComplexToLlvm::new(LlvmTypes::default(), range)) as Box<dyn Pass>)
+        Ok(Box::new(ComplexToLlvm::new(LlvmTypes::default(), range)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-complex-to-standard", |name, kv| {
         let mut range = ComplexRange::Improved;
@@ -753,13 +756,13 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}")),
             };
         }
-        Ok(Box::new(ComplexToStandard::new(range)) as Box<dyn Pass>)
+        Ok(Box::new(ComplexToStandard::new(range)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-func-to-llvm", |name, kv| {
-        llvm_types(name, &kv, &["use-bare-ptr-memref-call-conv"]).map(|(t, f)| Box::new(FuncToLlvm::new(t).bare_ptr_call_conv(f.contains(&"use-bare-ptr-memref-call-conv"))) as Box<dyn Pass>)
+        llvm_types(name, &kv, &["use-bare-ptr-memref-call-conv"]).map(|(t, f)| Box::new(FuncToLlvm::new(t).bare_ptr_call_conv(f.contains(&"use-bare-ptr-memref-call-conv"))) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-index-to-llvm", |name, kv| {
-        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(IndexToLlvm::new(t)) as Box<dyn Pass>)
+        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(IndexToLlvm::new(t)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-math-to-llvm", |name, kv| {
         let mut approximate = true;
@@ -772,13 +775,13 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(MathToLlvm::with_options(LlvmTypes::default(), approximate)))
     });
     t.insert("convert-math-to-libm", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(MathToLibm::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(MathToLibm::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-scf-to-cf", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ScfToCf::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ScfToCf::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-ub-to-llvm", |name, kv| {
-        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(UbToLlvm::new(t)) as Box<dyn Pass>)
+        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(UbToLlvm::new(t)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-to-llvm", |name, kv| {
         let mut filter: Vec<&str> = Vec::new();
@@ -793,7 +796,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
             }
         }
         let (t, _) = llvm_types(name, &rest, &[])?;
-        ConvertToLlvm::new(t).filter_dialects(&filter).map(|p| Box::new(p) as Box<dyn Pass>)
+        ConvertToLlvm::new(t).filter_dialects(&filter).map(|p| Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-vector-to-llvm", |name, kv| {
         let names = ["reassociate-fp-reductions", "force-32bit-vector-indices", "use-vector-alignment", "enable-gep-inbounds-nuw", "vector-contract-lowering", "vector-transpose-lowering"];
@@ -819,35 +822,35 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：{}）", names.join("、"))),
             }
         }
-        Ok(Box::new(VectorToLlvm::new(LlvmTypes::default(), o)) as Box<dyn Pass>)
+        Ok(Box::new(VectorToLlvm::new(LlvmTypes::default(), o)) as Box<dyn Pass<Exec>>)
     });
     t.insert("expand-strided-metadata", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ExpandStridedMetadata::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ExpandStridedMetadata::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("finalize-memref-to-llvm", |name, kv| {
         llvm_types(name, &kv, &["use-aligned-alloc", "use-generic-functions"]).map(|(t, f)| {
-        Box::new(MemRefToLlvm::new(t).use_aligned_alloc(f.contains(&"use-aligned-alloc")).use_generic_functions(f.contains(&"use-generic-functions"))) as Box<dyn Pass>
+        Box::new(MemRefToLlvm::new(t).use_aligned_alloc(f.contains(&"use-aligned-alloc")).use_generic_functions(f.contains(&"use-generic-functions"))) as Box<dyn Pass<Exec>>
     })
     });
     t.insert("lower-affine", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("reconcile-unrealized-casts", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-request-c-wrappers", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass<Exec>>)
     });
     #[cfg(feature = "dialect-riscv")]
     t.insert("convert-llvm-to-riscv", |name, kv| {
         riscv_target(name, &kv).map(|(rv32, abi, fpu)| {
-        if rv32 { Box::new(LlvmToRiscv::rv32_with(abi).fpu(fpu)) as Box<dyn Pass> } else { Box::new(LlvmToRiscv::rv64_with(abi).fpu(fpu)) as Box<dyn Pass> }
+        if rv32 { Box::new(LlvmToRiscv::rv32_with(abi).fpu(fpu)) as Box<dyn Pass<Exec>> } else { Box::new(LlvmToRiscv::rv64_with(abi).fpu(fpu)) as Box<dyn Pass<Exec>> }
     })
     });
     #[cfg(feature = "dialect-riscv")]
     t.insert("convert-arith-to-riscv", |name, kv| {
         riscv_target(name, &kv).map(|(rv32, abi, _)| {
-        if rv32 { Box::new(ArithToRiscv::rv32_with(abi)) as Box<dyn Pass> } else { Box::new(ArithToRiscv::rv64_with(abi)) as Box<dyn Pass> }
+        if rv32 { Box::new(ArithToRiscv::rv32_with(abi)) as Box<dyn Pass<Exec>> } else { Box::new(ArithToRiscv::rv64_with(abi)) as Box<dyn Pass<Exec>> }
     })
     });
     #[cfg(feature = "dialect-aarch64")]
@@ -859,14 +862,14 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 没有选项 {k}")),
             }
         }
-        Ok(if darwin { Box::new(LlvmToAarch64::darwin()) as Box<dyn Pass> } else { Box::new(LlvmToAarch64::new()) })
+        Ok(if darwin { Box::new(LlvmToAarch64::darwin()) as Box<dyn Pass<Exec>> } else { Box::new(LlvmToAarch64::new()) })
     });
     #[cfg(feature = "dialect-x86")]
     t.insert("convert-llvm-to-x86", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("shard-partition", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(mliruno::pass::ShardPartition::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(mliruno::pass::ShardPartition::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("tosa-layerwise-constant-fold", |name, kv| {
         let mut aggressive = false;
@@ -876,7 +879,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}")),
             }
         }
-        Ok(Box::new(TosaLayerwiseConstantFold::new(aggressive)) as Box<dyn Pass>)
+        Ok(Box::new(TosaLayerwiseConstantFold::new(aggressive)) as Box<dyn Pass<Exec>>)
     });
     t.insert("gpu-map-parallel-loops", |name, kv| {
         let mut policy = MappingPolicy::OutermostFirst;
@@ -886,7 +889,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}（可用：mapping-policy）")),
             }
         }
-        Ok(Box::new(GpuMapParallelLoops::new(policy)) as Box<dyn Pass>)
+        Ok(Box::new(GpuMapParallelLoops::new(policy)) as Box<dyn Pass<Exec>>)
     });
     let ctor_nvvm_attach_target: Ctor = |name, kv| {
         let kind = match name {
@@ -898,22 +901,22 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         for (k, v) in &kv {
             p = p.option(k, v.as_ref())?;
         }
-        Ok(Box::new(p) as Box<dyn Pass>)
+        Ok(Box::new(p) as Box<dyn Pass<Exec>>)
     };
     t.insert("nvvm-attach-target", ctor_nvvm_attach_target);
     t.insert("rocdl-attach-target", ctor_nvvm_attach_target);
     t.insert("xevm-attach-target", ctor_nvvm_attach_target);
     t.insert("xegpu-blocking", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(XeGPUBlocking::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(XeGPUBlocking::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("xegpu-wg-to-sg-distribute", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(XeGPUWgToSgDistribute::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(XeGPUWgToSgDistribute::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("xegpu-vector-linearize", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(XeGPUVectorLinearize::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(XeGPUVectorLinearize::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("xegpu-optimize-peephole", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(XeGPUPeepholeOptimizer::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(XeGPUPeepholeOptimizer::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-vector-to-gpu", |name, kv| {
         let mut nv = false;
@@ -923,34 +926,34 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}（可用：use-nvgpu）")),
             }
         }
-        Ok(Box::new(VectorToGpu::new(nv)) as Box<dyn Pass>)
+        Ok(Box::new(VectorToGpu::new(nv)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-vector-to-xegpu", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(VectorToXeGPU::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(VectorToXeGPU::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("tosa-to-mlprogram", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TosaToMLProgram::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TosaToMLProgram::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("tosa-to-linalg", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TosaToLinalg::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TosaToLinalg::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("tosa-to-tensor", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TosaToTensor::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TosaToTensor::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("tosa-arith-const-to-tosa-const", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TosaArithConstantToTosaConst::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TosaArithConstantToTosaConst::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("tosa-convert-integer-type-to-signless", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TosaConvertIntegerTypeToSignless::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TosaConvertIntegerTypeToSignless::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("tosa-downgrade-1-1-to-1-0", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TosaDowngrade1p1To1p0::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TosaDowngrade1p1To1p0::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("tosa-optional-decompositions", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TosaOptionalDecompositions::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TosaOptionalDecompositions::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("symbol-dce", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("ensure-debug-info-scope-on-llvm-func", |name, kv| {
         let mut p = DiScopeForLlvmFunc::new();
@@ -973,28 +976,28 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 没有选项 {k}")),
             }
         }
-        Ok(Box::new(DropEquivalentBufferResults::new(modify)) as Box<dyn Pass>)
+        Ok(Box::new(DropEquivalentBufferResults::new(modify)) as Box<dyn Pass<Exec>>)
     });
     t.insert("eliminate-empty-tensors", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(EliminateEmptyTensors::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(EliminateEmptyTensors::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("bufferization-lower-deallocations", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LowerDeallocations::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LowerDeallocations::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("buffer-deallocation-simplification", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(BufferDeallocationSimplification::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(BufferDeallocationSimplification::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("scf-forall-to-for", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ForallToForLoop::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ForallToForLoop::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("scf-forall-to-parallel", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ForallToParallelLoop::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ForallToParallelLoop::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("scf-parallel-for-to-nested-fors", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ParallelForToNestedFors::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ParallelForToNestedFors::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("scf-for-to-while", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ForToWhileLoop::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ForToWhileLoop::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("static-memory-planner-analysis", |name, kv| {
         let (mut algorithm, mut arena) = (MemoryPlannerAlgorithm::Trivial, ArenaMode::Allocate);
@@ -1005,7 +1008,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：algorithm、arena-mode）")),
             }
         }
-        Ok(Box::new(StaticMemoryPlanner::new(algorithm, arena)) as Box<dyn Pass>)
+        Ok(Box::new(StaticMemoryPlanner::new(algorithm, arena)) as Box<dyn Pass<Exec>>)
     });
     t.insert("expand-realloc", |name, kv| {
         let mut emit = true;
@@ -1015,13 +1018,13 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：emit-deallocs）")),
             }
         }
-        Ok(Box::new(ExpandRealloc::new(emit)) as Box<dyn Pass>)
+        Ok(Box::new(ExpandRealloc::new(emit)) as Box<dyn Pass<Exec>>)
     });
     t.insert("empty-tensor-to-alloc-tensor", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(EmptyTensorToAllocTensor::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(EmptyTensorToAllocTensor::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("buffer-loop-hoisting", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(BufferLoopHoisting::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(BufferLoopHoisting::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("buffer-results-to-out-params", |name, kv| {
         let mut p = BufferResultsToOutParams::default();
@@ -1035,34 +1038,34 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 没有选项 {k}")),
             }
         }
-        Ok(Box::new(p) as Box<dyn Pass>)
+        Ok(Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("linalg-generalize-named-ops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgGeneralize::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgGeneralize::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("linalg-specialize-generic-ops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass<Exec>>)
     });
     t.insert("linalg-inline-scalar-operands", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgInlineScalarOperands::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgInlineScalarOperands::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("linalg-fold-into-elementwise", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgFoldIntoElementwise::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgFoldIntoElementwise::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("affine-expand-index-ops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AffineExpandIndexOps::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AffineExpandIndexOps::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("affine-expand-index-ops-as-affine", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AffineExpandIndexOps::as_affine()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AffineExpandIndexOps::as_affine()) as Box<dyn Pass<Exec>>)
     });
     t.insert("scf-for-loop-range-folding", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ForLoopRangeFolding::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ForLoopRangeFolding::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("scf-for-loop-specialization", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ForLoopSpecialization::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ForLoopSpecialization::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("scf-parallel-loop-specialization", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ParallelLoopSpecialization::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ParallelLoopSpecialization::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("set-llvm-module-datalayout", |name, kv| {
         let mut layout = String::new();
@@ -1072,10 +1075,10 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}（可用：data-layout）")),
             }
         }
-        Ok(Box::new(SetLlvmModuleDataLayout::new(layout)) as Box<dyn Pass>)
+        Ok(Box::new(SetLlvmModuleDataLayout::new(layout)) as Box<dyn Pass<Exec>>)
     });
     t.insert("shape-to-shape-lowering", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ShapeToShapeLowering::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ShapeToShapeLowering::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("scf-for-loop-peeling", |name, kv| {
         let (mut front, mut skip) = (false, true);
@@ -1086,13 +1089,13 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}（可用：peel-front、skip-partial）")),
             }
         }
-        Ok(Box::new(ForLoopPeeling::new(front, skip)) as Box<dyn Pass>)
+        Ok(Box::new(ForLoopPeeling::new(front, skip)) as Box<dyn Pass<Exec>>)
     });
     t.insert("duplicate-function-elimination", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(DuplicateFunctionElimination::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(DuplicateFunctionElimination::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-async-to-llvm", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ConvertAsyncToLlvm::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ConvertAsyncToLlvm::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("async-parallel-for", |name, kv| {
         let (mut dispatch, mut workers, mut min_task) = (true, 8i32, 1000i32);
@@ -1105,16 +1108,16 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}（可用：async-dispatch、num-workers、min-task-size）")),
             }
         }
-        Ok(Box::new(AsyncParallelFor::new(dispatch, workers, min_task)) as Box<dyn Pass>)
+        Ok(Box::new(AsyncParallelFor::new(dispatch, workers, min_task)) as Box<dyn Pass<Exec>>)
     });
     t.insert("async-to-async-runtime", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AsyncToAsyncRuntime::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AsyncToAsyncRuntime::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("async-func-to-async-runtime", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AsyncFuncToAsyncRuntime::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AsyncFuncToAsyncRuntime::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("control-flow-sink", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ControlFlowSink::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ControlFlowSink::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("affine-loop-unroll", |name, kv| {
         let mut p = AffineLoopUnroll::new();
@@ -1129,7 +1132,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}（可用：unroll-factor、unroll-up-to-factor、unroll-num-reps、unroll-full-threshold、cleanup-unroll）")),
             };
         }
-        Ok(Box::new(p) as Box<dyn Pass>)
+        Ok(Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("affine-loop-normalize", |name, kv| {
         let mut promote = false;
@@ -1139,16 +1142,16 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}（可用：promote-single-iter）")),
             }
         }
-        Ok(Box::new(AffineLoopNormalize::new().promote_single_iter(promote)) as Box<dyn Pass>)
+        Ok(Box::new(AffineLoopNormalize::new().promote_single_iter(promote)) as Box<dyn Pass<Exec>>)
     });
     t.insert("affine-loop-invariant-code-motion", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AffineLoopInvariantCodeMotion::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AffineLoopInvariantCodeMotion::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("affine-fold-memref-alias-ops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AffineFoldMemRefAliasOps::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AffineFoldMemRefAliasOps::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("fold-memref-alias-ops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(FoldMemRefAliasOps::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(FoldMemRefAliasOps::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("promote-buffers-to-stack", |name, kv| {
         let mut p = PromoteBuffersToStack::new();
@@ -1195,16 +1198,16 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(LinalgBlockPackMatmul::new(o)))
     });
     t.insert("scalarize-single-element-tensor-return", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ScalarizeSingleElementTensorReturn::default()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ScalarizeSingleElementTensorReturn::default()) as Box<dyn Pass<Exec>>)
     });
     t.insert("memref-expand", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(MemRefExpand) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(MemRefExpand) as Box<dyn Pass<Exec>>)
     });
     t.insert("optimize-allocation-liveness", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(OptimizeAllocationLiveness::default()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(OptimizeAllocationLiveness::default()) as Box<dyn Pass<Exec>>)
     });
     t.insert("buffer-hoisting", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(BufferHoisting::default()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(BufferHoisting::default()) as Box<dyn Pass<Exec>>)
     });
     t.insert("arith-emulate-unsupported-floats", |name, kv| {
         let (mut sources, mut target) = (Vec::new(), "");
@@ -1215,7 +1218,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：source-types、target-type）")),
             }
         }
-        ArithEmulateUnsupportedFloats::new(&sources, target).map(|p| Box::new(p) as Box<dyn Pass>).map_err(|e| format!("{name}：{e}"))
+        ArithEmulateUnsupportedFloats::new(&sources, target).map(|p| Box::new(p) as Box<dyn Pass<Exec>>).map_err(|e| format!("{name}：{e}"))
     });
     t.insert("math-extend-to-supported-types", |name, kv| {
         let (mut extra, mut target) = (Vec::new(), "f32");
@@ -1226,31 +1229,31 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：extra-types、target-type）")),
             }
         }
-        MathExtendToSupportedTypes::new(&extra, target).map(|p| Box::new(p) as Box<dyn Pass>).map_err(|e| format!("{name}：{e}"))
+        MathExtendToSupportedTypes::new(&extra, target).map(|p| Box::new(p) as Box<dyn Pass<Exec>>).map_err(|e| format!("{name}：{e}"))
     });
     t.insert("math-uplift-to-fma", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(MathUpliftToFma::default()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(MathUpliftToFma::default()) as Box<dyn Pass<Exec>>)
     });
     t.insert("math-sincos-fusion", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(MathSincosFusion::default()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(MathSincosFusion::default()) as Box<dyn Pass<Exec>>)
     });
     t.insert("simplify-depthwise-conv", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(SimplifyDepthwiseConv::default()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(SimplifyDepthwiseConv::default()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-linalg-to-loops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::For)) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::For)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-linalg-to-affine-loops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::Affine)) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::Affine)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-linalg-to-parallel-loops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::Parallel)) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::Parallel)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-linalg-to-std", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgToStandard::default()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgToStandard::default()) as Box<dyn Pass<Exec>>)
     });
     t.insert("reify-result-shapes", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ReifyResultShapes::default()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ReifyResultShapes::default()) as Box<dyn Pass<Exec>>)
     });
     t.insert("sparse-assembler", |name, kv| {
         let mut direct = false;
@@ -1260,7 +1263,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：direct-out）")),
             }
         }
-        Ok(Box::new(SparseAssembler::new(direct)) as Box<dyn Pass>)
+        Ok(Box::new(SparseAssembler::new(direct)) as Box<dyn Pass<Exec>>)
     });
     t.insert("sparse-buffer-rewrite", |name, kv| {
         let mut init = false;
@@ -1270,7 +1273,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：enable-buffer-initialization）")),
             }
         }
-        Ok(Box::new(SparseBufferRewrite::new(init)) as Box<dyn Pass>)
+        Ok(Box::new(SparseBufferRewrite::new(init)) as Box<dyn Pass<Exec>>)
     });
     t.insert("generate-runtime-verification", |name, kv| {
         let mut verbose = 1;
@@ -1280,7 +1283,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：verbose-level）")),
             }
         }
-        Ok(Box::new(GenerateRuntimeVerification::new(verbose)) as Box<dyn Pass>)
+        Ok(Box::new(GenerateRuntimeVerification::new(verbose)) as Box<dyn Pass<Exec>>)
     });
     let ctor_ownership_based_buffer_deallocation: Ctor = |name, kv| {
         let mut private = false;
@@ -1290,12 +1293,12 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：private-function-dynamic-ownership）")),
             }
         }
-        Ok(if name == "buffer-deallocation-pipeline" { Box::new(BufferDeallocationPipeline::new(private)) as Box<dyn Pass> } else { Box::new(OwnershipBasedBufferDeallocation::new(private)) })
+        Ok(if name == "buffer-deallocation-pipeline" { Box::new(BufferDeallocationPipeline::new(private)) as Box<dyn Pass<Exec>> } else { Box::new(OwnershipBasedBufferDeallocation::new(private)) })
     };
     t.insert("ownership-based-buffer-deallocation", ctor_ownership_based_buffer_deallocation);
     t.insert("buffer-deallocation-pipeline", ctor_ownership_based_buffer_deallocation);
     t.insert("memref-elide-reinterpret-cast", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ElideReinterpretCast::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ElideReinterpretCast::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("arith-emulate-wide-int", |name, kv| {
         let mut widest = 32;
@@ -1305,7 +1308,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：widest-int-supported）")),
             }
         }
-        Ok(Box::new(ArithEmulateWideInt::new(widest)) as Box<dyn Pass>)
+        Ok(Box::new(ArithEmulateWideInt::new(widest)) as Box<dyn Pass<Exec>>)
     });
     t.insert("memref-emulate-wide-int", |name, kv| {
         let mut widest = 32;
@@ -1315,13 +1318,13 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：widest-int-supported）")),
             }
         }
-        Ok(Box::new(ArithEmulateWideInt::memref(widest)) as Box<dyn Pass>)
+        Ok(Box::new(ArithEmulateWideInt::memref(widest)) as Box<dyn Pass<Exec>>)
     });
     t.insert("int-range-optimizations", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(IntRangeOptimizations::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(IntRangeOptimizations::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("arith-unsigned-when-equivalent", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(UnsignedWhenEquivalent::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(UnsignedWhenEquivalent::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("arith-int-range-narrowing", |name, kv| {
         let mut widths = Vec::new();
@@ -1335,10 +1338,10 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：int-bitwidths-supported）")),
             }
         }
-        Ok(Box::new(IntRangeNarrowing::new(widths)) as Box<dyn Pass>)
+        Ok(Box::new(IntRangeNarrowing::new(widths)) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-legalize-for-export", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LegalizeForExport::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LegalizeForExport::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("llvm-use-default-visibility", |name, kv| {
         use mliruno::format::dialects::llvm::Visibility;
@@ -1351,10 +1354,10 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：visibility=default|hidden|protected）")),
             }
         }
-        Ok(Box::new(UseDefaultVisibility::new(vis)) as Box<dyn Pass>)
+        Ok(Box::new(UseDefaultVisibility::new(vis)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-tensor-to-linalg", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(TensorToLinalg::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(TensorToLinalg::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-math-to-emitc", |name, kv| {
         let mut target = mliruno::pass::LanguageTarget::C99;
@@ -1365,31 +1368,31 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：language-target=c99|cpp11）")),
             }
         }
-        Ok(Box::new(MathToEmitC::new(target)) as Box<dyn Pass>)
+        Ok(Box::new(MathToEmitC::new(target)) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-complex-to-libm", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ComplexToLibm::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ComplexToLibm::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-bufferization-to-memref", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(BufferizationToMemRef::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(BufferizationToMemRef::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("fold-tensor-subset-ops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(FoldTensorSubsetOps::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(FoldTensorSubsetOps::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("flatten-memref", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(FlattenMemRefs::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(FlattenMemRefs::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("normalize-memrefs", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(NormalizeMemRefs::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(NormalizeMemRefs::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-arith-to-apfloat", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ArithToApFloat::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ArithToApFloat::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-math-to-apfloat", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(MathToApFloat::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(MathToApFloat::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-arith-to-emitc", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ArithToEmitC::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ArithToEmitC::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-func-to-emitc", |name, kv| {
         let mut p = FuncToEmitC::new();
@@ -1421,13 +1424,13 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：filter-dialects=a,b、lower-to-cpp=true|false）")),
             }
         }
-        ConvertToEmitC::new(&filter, cpp).map(|p| Box::new(p) as Box<dyn Pass>)
+        ConvertToEmitC::new(&filter, cpp).map(|p| Box::new(p) as Box<dyn Pass<Exec>>)
     });
     t.insert("lift-cf-to-scf", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LiftControlFlowToScf::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LiftControlFlowToScf::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("lower-vector-to-from-elements-to-shuffle-tree", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LowerVectorToFromElementsToShuffleTree::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LowerVectorToFromElementsToShuffleTree::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("lower-vector-multi-reduction", |name, kv| {
         let mut s = MultiReductionLowering::InnerParallel;
@@ -1441,7 +1444,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(LowerVectorMultiReduction::new(s)))
     });
     t.insert("lower-quant-ops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LowerQuantOps::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LowerQuantOps::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("wrap-emitc-func-in-class", |name, kv| {
         let mut p = WrapFuncInClass::new();
@@ -1454,7 +1457,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(p))
     });
     t.insert("convert-elementwise-to-linalg", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ElementwiseToLinalg::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ElementwiseToLinalg::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("convert-math-to-funcs", |name, kv| {
         let mut p = MathToFuncs::new();
@@ -1484,7 +1487,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(p))
     });
     t.insert("affine-simplify-with-bounds", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(AffineSimplifyWithBounds::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(AffineSimplifyWithBounds::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("remove-dead-values", |name, kv| {
         let mut p = RemoveDeadValues::new();
@@ -1498,13 +1501,13 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(p))
     });
     t.insert("scf-for-loop-canonicalization", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ScfForLoopCanonicalization::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ScfForLoopCanonicalization::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("resolve-shaped-type-result-dims", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(false)) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(false)) as Box<dyn Pass<Exec>>)
     });
     t.insert("resolve-ranked-shaped-type-result-dims", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(true)) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(true)) as Box<dyn Pass<Exec>>)
     });
     t.insert("linalg-fold-unit-extent-dims", |name, kv| {
         let mut slices = false;
@@ -1514,7 +1517,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}")),
             }
         }
-        Ok(Box::new(LinalgFoldUnitExtentDims::new(slices)) as Box<dyn Pass>)
+        Ok(Box::new(LinalgFoldUnitExtentDims::new(slices)) as Box<dyn Pass<Exec>>)
     });
     t.insert("math-expand-ops", |name, kv| {
         let mut ops: Vec<&str> = Vec::new();
@@ -1524,7 +1527,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}")),
             }
         }
-        Ok(Box::new(MathExpandOps::new(&ops)) as Box<dyn Pass>)
+        Ok(Box::new(MathExpandOps::new(&ops)) as Box<dyn Pass<Exec>>)
     });
     t.insert("one-shot-bufferize", |_, kv| {
         let flag = |v: &str| matches!(v, "true" | "1");
@@ -1568,7 +1571,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         if o.unknown_layout == LayoutMap::Infer {
             return Err(String::from("Invalid option: 'infer-layout-map' is not a valid value for 'unknown-type-conversion'"));
         }
-        Ok(Box::new(OneShotBufferize::new(o)) as Box<dyn Pass>)
+        Ok(Box::new(OneShotBufferize::new(o)) as Box<dyn Pass<Exec>>)
     });
     t.insert("affine-super-vectorize", |name, kv| {
         let ints = |v: &str| v.split(',').filter(|x| !x.is_empty()).map(|x| x.trim().parse::<i64>().map_err(|_| format!("{name} 的选项应是整数列表：{v}"))).collect::<Result<Vec<i64>, String>>();
@@ -1581,10 +1584,10 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：virtual-vector-size、test-fastest-varying、vectorize-reductions）")),
             }
         }
-        Ok(Box::new(AffineVectorize::new(sizes).fastest_varying(fastest).reductions(red)) as Box<dyn Pass>)
+        Ok(Box::new(AffineVectorize::new(sizes).fastest_varying(fastest).reductions(red)) as Box<dyn Pass<Exec>>)
     });
     t.insert("linalg-fuse-elementwise-ops", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LinalgFuseElementwise::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LinalgFuseElementwise::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("linalg-morph-ops", |name, kv| {
         let mut d = MorphDirections::default();
@@ -1600,7 +1603,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
                 _ => return Err(format!("{name} 不认识选项 {k}={v}")),
             }
         }
-        Ok(Box::new(LinalgMorph::new(d)) as Box<dyn Pass>)
+        Ok(Box::new(LinalgMorph::new(d)) as Box<dyn Pass<Exec>>)
     });
     t.insert("inline", |_, kv| {
         let mut p = Inline::new();
@@ -1621,16 +1624,16 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         Ok(Box::new(p))
     });
     t.insert("loop-invariant-code-motion", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(LoopInvariantCodeMotion::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(LoopInvariantCodeMotion::new()) as Box<dyn Pass<Exec>>)
     });
     t.insert("sccp", |name, kv| {
-        no_opts(name, &kv).map(|()| Box::new(Sccp::new()) as Box<dyn Pass>)
+        no_opts(name, &kv).map(|()| Box::new(Sccp::new()) as Box<dyn Pass<Exec>>)
     });
     t
 }
 
 /// 按名字建一个 pass；`opts` 是 `k=v` 以空格分隔的选项
-fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
+fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass<Exec>>, String> {
     let kv: Vec<(&str, &str)> = opts
         .split_whitespace()
         // 同 MLIR：只写名字的布尔选项即为 true（`canonicalize{test-convergence}`）
@@ -1825,10 +1828,10 @@ fn llvm_types<'k>(name: &str, kv: &[(&'k str, &str)], bools: &[&'static str]) ->
     Ok((types, on))
 }
 
-/// 把 `Box<dyn Pass>` 加进管线
-struct Boxed(Box<dyn Pass>);
+/// 把 `Box<dyn Pass<Exec>>` 加进管线
+struct Boxed(Box<dyn Pass<Exec>>);
 
-impl Pass for Boxed {
+impl Pass<Exec> for Boxed {
     fn name(&self) -> &str {
         self.0.name()
     }
@@ -1841,8 +1844,8 @@ impl Pass for Boxed {
         self.0.needs_symbol_table()
     }
 
-    fn run(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: mliruno::context::OpId, exec: &MultiThreadExecutor) -> Result<(), mliruno::pass::PassError> {
-        self.0.run(cx, ssa, op, exec)
+    fn run(&self, exec: (&Exec, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: mliruno::context::OpId) -> Result<(), mliruno::pass::PassError> {
+        self.0.run(exec, ssa, op)
     }
 }
 
@@ -1854,7 +1857,7 @@ struct PipelineCursor<'s> {
 
 /// 管线里的一项
 enum Item {
-    Pass(Box<dyn Pass>),
+    Pass(Box<dyn Pass<Exec>>),
     /// 嵌套：锚点 op 名与它的子管线
     Nest(String, Vec<Item>),
 }
@@ -1923,7 +1926,7 @@ impl<'s> PipelineCursor<'s> {
 }
 
 /// 把管线项装进 `pm`
-fn fill(mut pm: PassManager, items: Vec<Item>) -> PassManager {
+fn fill(mut pm: PassManager<Exec>, items: Vec<Item>) -> PassManager<Exec> {
     for it in items {
         pm = match it {
             Item::Pass(p) => pm.add(Boxed(p)),
@@ -1936,7 +1939,7 @@ fn fill(mut pm: PassManager, items: Vec<Item>) -> PassManager {
 /// 建整条管线，返回依次运行的若干条。
 ///
 /// 最外层的 `op名(..)` 是根锚点（输入顶层总是恰好一个 module，见 [`implicit_module`]）。
-fn build_pipeline(o: &Options) -> Result<Vec<PassManager>, String> {
+fn build_pipeline(o: &Options) -> Result<Vec<PassManager<Exec>>, String> {
     let Some(text) = &o.pipeline else {
         let mut pm = PassManager::new();
         for (name, opts) in &o.passes {
@@ -1991,14 +1994,14 @@ impl From<String> for Failure {
 }
 
 /// 处理一段输入，返回打印结果
-fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, src: &str) -> Result<Vec<u8>, Failure> {
+fn process((exec, ctx): (&Exec, &Context), o: &Options, dialects: &Dialects, src: &str) -> Result<Vec<u8>, Failure> {
     let t = std::time::Instant::now();
     let report = |what: &str, t: std::time::Instant| {
         if o.timing {
             eprintln!("{:>10.3} ms  {what}", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let mut cfg: ControlFlowGraph = dialects.parse(ctx, src, exec).map_err(|e| {
+    let mut cfg: ControlFlowGraph = dialects.parse((exec, ctx), src).map_err(|e| {
         let (l, c) = line_col(src, e.offset());
         Failure::At(vec![(l, c, e.message().to_string())])
     })?;
@@ -2041,7 +2044,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
     let ran = (|| {
         for pm in build_pipeline(o)? {
             let t = std::time::Instant::now();
-            if let Err(e) = pm.run(PassCx::new(ctx, dialects), &mut ssa, exec) {
+            if let Err(e) = pm.run((exec, PassCx::new(ctx, dialects)), &mut ssa) {
                 // 各条错误的 op 都是读入的：报它们在源文本里的行列（同 mlir-opt 的 `file:line:col: error:`）
                 let at: Option<Vec<(usize, usize, String)>> = e
                     .errors()
@@ -2065,7 +2068,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
     check(&ssa)?;
     if let (Some(emit), Some(machine)) = (o.emit, o.machine) {
         let t = std::time::Instant::now();
-        let out = emit_machine(emit, machine, dialects, ctx, exec, &mut ssa)?;
+        let out = emit_machine((exec, ctx), emit, machine, dialects, &mut ssa)?;
         report("emit", t);
         core::mem::forget(cfg);
         return Ok(out);
@@ -2073,15 +2076,15 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
     let t = std::time::Instant::now();
     let file = o.input.as_deref().filter(|f| *f != "-").unwrap_or("<stdin>");
     let flags = PrintFlags { generic: o.generic, debuginfo: o.debuginfo, source: Some((file, src)), nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope, skip_regions: o.skip_regions };
-    let out = dialects.print_with(ctx, &ssa, &flags, exec);
+    let out = dialects.print_with((exec, ctx), &ssa, &flags);
     report("print", t);
     if o.verify_roundtrip {
         for generic in [false, true] {
             // 两次打印用同样的选项（局部作用域等），不带位置
             let same = PrintFlags { generic, debuginfo: false, source: None, nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope, skip_regions: false };
-            let first = dialects.print_with(ctx, &ssa, &same, exec);
-            let mut again = dialects.parse(ctx, &first, exec).map_err(|e| Failure::Plain(format!("--verify-roundtrip：{}格式的输出读不回来：{}", if generic { "通用" } else { "custom " }, e.message())))?;
-            if dialects.print_with(ctx, &StaticSingleAssignment::new(&mut again), &same, exec) != first {
+            let first = dialects.print_with((exec, ctx), &ssa, &same);
+            let mut again = dialects.parse((exec, ctx), &first).map_err(|e| Failure::Plain(format!("--verify-roundtrip：{}格式的输出读不回来：{}", if generic { "通用" } else { "custom " }, e.message())))?;
+            if dialects.print_with((exec, ctx), &StaticSingleAssignment::new(&mut again), &same) != first {
                 return Err(Failure::Plain(format!("--verify-roundtrip：{}格式的输出读回后再打印不一致", if generic { "通用" } else { "custom " })));
             }
         }
@@ -2092,13 +2095,13 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
 }
 
 /// 管线跑完的 IR 写成机器码：顶层的 `builtin.module` 先拆平，再经 `ElfObject`（`.o`）或 `AsmText`（`.s`）写进内存
-fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, ssa: &mut StaticSingleAssignment<'_>) -> Result<Vec<u8>, Failure> {
+fn emit_machine((exec, ctx): (&Exec, &Context), emit: Emit, machine: Machine, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>) -> Result<Vec<u8>, Failure> {
     flatten_modules(ssa);
     let module = Module::new(dialects, ctx, ssa, ssa.cfg().top());
     let mut out = Memory::new();
     let r = match emit {
-        Emit::Object => ElfObject::new(machine.writer(), &ObjectBuilder::new(), module).emit(&mut out, exec),
-        Emit::Asm => AsmText::new(module).emit(&mut out, exec),
+        Emit::Object => ElfObject::new(machine.writer(), &ObjectBuilder::new(), module).emit(exec, &mut out),
+        Emit::Asm => AsmText::new(module).emit(exec, &mut out),
     };
     r.map_err(|e| Failure::Plain(e.to_string()))?;
     Ok(out.into_bytes())
@@ -2155,7 +2158,7 @@ fn run(o: &Options) -> Result<(), String> {
     build_pipeline(o)?;
 
     // 入口选择执行器（SPEC 第 3 节）
-    let exec = &if o.single_thread { MultiThreadExecutor::from(NonZeroUsize::MIN) } else { MultiThreadExecutor::default() };
+    let exec = &if o.single_thread { Exec::from(NonZeroUsize::MIN) } else { Exec::default() };
 
     let mut out: Vec<u8> = Vec::new();
     let mut failed = Vec::new();
@@ -2167,14 +2170,14 @@ fn run(o: &Options) -> Result<(), String> {
                 out.extend_from_slice(SPLIT_MARKER.as_bytes());
                 out.push(b'\n');
             }
-            match finish(o, &name, chunk, line0, process(o, &dialects, &ctx, exec, chunk)) {
+            match finish(o, &name, chunk, line0, process((exec, &ctx), o, &dialects, chunk)) {
                 Ok(s) => out.extend_from_slice(&s),
                 Err(e) => failed.extend(e),
             }
             line0 += chunk.matches('\n').count() + 1;
         }
     } else {
-        match finish(o, &name, &src, 0, process(o, &dialects, &ctx, exec, &src)) {
+        match finish(o, &name, &src, 0, process((exec, &ctx), o, &dialects, &src)) {
             Ok(s) => out = s,
             Err(e) => failed.extend(e),
         }
@@ -2334,12 +2337,12 @@ enum AllocPass {
 }
 
 impl AllocPass {
-    fn of<A: Pass + 'static>(self, alloc: impl Fn() -> A) -> Box<dyn Pass>
+    fn of<A: Pass<Exec> + 'static>(self, alloc: impl Fn() -> A) -> Box<dyn Pass<Exec>>
     where
-        PreRegAlloc: From<A>,
-        RegAllocOnly: From<A>,
-        DeadSlotElim: From<A>,
-        PostRaForward: From<A>,
+        PreRegAlloc<A>: From<A> + Pass<Exec>,
+        RegAllocOnly<A>: From<A> + Pass<Exec>,
+        DeadSlotElim<A>: From<A> + Pass<Exec>,
+        PostRaForward<A>: From<A> + Pass<Exec>,
     {
         match self {
             Self::Alloc => Box::new(alloc()),
@@ -2352,7 +2355,7 @@ impl AllocPass {
 }
 
 /// 分配前后的通用 pass：target= 选目标，其余选项给那个目标的分配器
-fn around_alloc(name: &str, kv: &[(&str, &str)], pass: AllocPass) -> Result<Box<dyn Pass>, String> {
+fn around_alloc(name: &str, kv: &[(&str, &str)], pass: AllocPass) -> Result<Box<dyn Pass<Exec>>, String> {
     let rest: Vec<_> = kv.iter().copied().filter(|x| x.0 != "target").collect();
     match kv.iter().find(|x| x.0 == "target").map(|x| x.1) {
         #[cfg(feature = "dialect-aarch64")]
@@ -2387,7 +2390,7 @@ fn pool_bases(name: &str, k: &str, v: &str) -> Result<Vec<u8>, String> {
 
 /// riscv 分配器的选项：const-pool（只有完整的那一趟认，拆开的用 riscv-const-pool）、fast、fpr-spill（整数溢出进浮点寄存器），其余同选指令
 #[cfg(feature = "dialect-riscv")]
-fn riscv_alloc(name: &str, kv: &[(&str, &str)], pass: AllocPass) -> Result<Box<dyn Pass>, String> {
+fn riscv_alloc(name: &str, kv: &[(&str, &str)], pass: AllocPass) -> Result<Box<dyn Pass<Exec>>, String> {
     let (mut fast, mut spill, mut pool, mut rest) = (false, false, Vec::new(), Vec::new());
     for &(k, v) in kv {
         let to = match k {

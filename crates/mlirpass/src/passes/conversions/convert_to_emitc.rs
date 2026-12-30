@@ -7,7 +7,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::OpId;
 
@@ -59,7 +59,7 @@ impl ConvertToEmitC {
     }
 }
 
-impl Pass for ConvertToEmitC {
+impl<E: Executor + Sync> Pass<E> for ConvertToEmitC {
     fn name(&self) -> &str {
         "convert-to-emitc"
     }
@@ -68,10 +68,10 @@ impl Pass for ConvertToEmitC {
         self.func.is_some()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         if let Some(f) = &self.func {
-            f.run(cx, ssa, op, exec)?;
+            f.run((exec, cx), ssa, op)?;
         }
-        self.lowering.run(self.name(), cx, ssa, op, exec)
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
     }
 }

@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, Context, Dim, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, arith, memref};
@@ -59,18 +59,18 @@ impl ExpandStridedMetadata {
     }
 }
 
-impl Pass for ExpandStridedMetadata {
+impl<E: Executor + Sync> Pass<E> for ExpandStridedMetadata {
     fn name(&self) -> &str {
         "expand-strided-metadata"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let name = Pass::<E>::name(self);
+        Split::run((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
             self.work(cx, ssa, root, skip);
             Ok(())
         })?;
-        self.tidy.run(cx, ssa, op, exec)
+        self.tidy.run((exec, cx), ssa, op)
     }
 }
 

@@ -9,7 +9,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::{builtin, tensor};
 use mlircontext::{At, Def, StaticSingleAssignment};
@@ -30,20 +30,20 @@ impl EliminateEmptyTensors {
     }
 }
 
-impl Pass for EliminateEmptyTensors {
+impl<E: Executor + Sync> Pass<E> for EliminateEmptyTensors {
     fn name(&self) -> &str {
         "eliminate-empty-tensors"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let pass = OneShotBufferize::new(BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() });
         let state = if module {
-            OneShotModule::new(ssa, pass.config(), cx.ctx()).run(ctx, op).map_err(|f| f.pass_error(self.name()))?.0
+            OneShotModule::new(ssa, pass.config(), cx.ctx()).run(ctx, op).map_err(|f| f.pass_error(Pass::<E>::name(self)))?.0
         } else {
             let mut an = OneShotAnalyzer::new(ssa, pass.config(), cx.ctx());
-            an.run(ctx, op).map_err(|f| f.pass_error(self.name()))?;
+            an.run(ctx, op).map_err(|f| f.pass_error(Pass::<E>::name(self)))?;
             an.into_state()
         };
         let inserts: Vec<OpId> = {

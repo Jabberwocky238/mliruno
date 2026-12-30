@@ -20,7 +20,7 @@
 //! 4. 套用重定位（[`LinkArch::apply`]），写出：文件头、程序头（三个 `PT_LOAD`、`PT_TLS` 与 `PT_GNU_STACK`）、各节（节头表按输出次序）、
 //!    `.symtab`、节头表。
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use crate::Arch;
 use std::collections::{HashMap, HashSet};
 
@@ -306,9 +306,9 @@ impl<A: LinkArch> Linker<A> {
 
 }
 
-impl<A: LinkArch> Target for Linker<A> {
+impl<A: LinkArch, E: Executor> Target<E> for Linker<A> {
     /// 链接，写出可执行文件（输入先经 [`Linker::add_object`] / [`Linker::add_elf`] / [`Linker::add_archive`] 给；节的内容按输入节并行写）
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
+    fn emit(&self, exec: &E, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         let mut s = Session {
             arch: &self.arch,
             files: Vec::new(),
@@ -346,7 +346,7 @@ impl<A: LinkArch> Target for Linker<A> {
         });
         let name = self.entry.as_deref().or(script_entry).unwrap_or("_start");
         let entry = s.address_of(&image, name).ok_or_else(|| TargetError::new(format!("没有入口符号 `{name}`")))?;
-        s.write(&image, entry, out, exec)?;
+        s.write(exec, &image, entry, out)?;
         out.flush()?;
         Ok(())
     }
@@ -1152,7 +1152,7 @@ impl<'l, A: LinkArch> Session<'l, A> {
     }
 
     /// 文件里从开头到最后一个节末尾的内容，重定位已套用；文件头留空。占一整块的输入节各写各的那一段，按 `exec` 并行
-    fn contents(&self, img: &Image, exec: &MultiThreadExecutor) -> Result<Vec<u8>, TargetError> {
+    fn contents(&self, exec: &impl Executor, img: &Image) -> Result<Vec<u8>, TargetError> {
         let a = self.arch;
         let outs = &img.outs;
         let end = outs.iter().filter(|s| !s.nobits).map(|s| s.offset + s.size).fold(img.headers, u64::max);
@@ -1357,12 +1357,12 @@ impl<'l, A: LinkArch> Session<'l, A> {
         Ok(())
     }
 
-    fn write(&self, img: &Image, entry: u64, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
+    fn write(&self, exec: &impl Executor, img: &Image, entry: u64, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         let a = self.arch;
         let c64 = a.class64();
         let w = if c64 { 8 } else { 4 };
         // 节内容；其后的符号表、节头表另放一块，先后写出
-        let mut file = self.contents(img, exec)?;
+        let mut file = self.contents(exec, img)?;
         let start = file.len();
         let mut tail = Vec::new();
         let pad = |tail: &mut Vec<u8>| tail.resize((start + tail.len()).next_multiple_of(w) - start, 0);

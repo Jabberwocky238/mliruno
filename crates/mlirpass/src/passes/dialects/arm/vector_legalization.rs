@@ -18,7 +18,7 @@ use crate::consts::{CtxBuild, Signature};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, FloatKind, TypeData, IdMap, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped, Const};
 use mlirformat::dialects::{arith, arm, func, index, memref, scf, vector};
@@ -50,13 +50,13 @@ impl ArmSmeVectorLegalization {
     }
 }
 
-impl Pass for ArmSmeVectorLegalization {
+impl<E: Executor + Sync> Pass<E> for ArmSmeVectorLegalization {
     fn name(&self) -> &str {
         "arm-sme-vector-legalization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.pre.run(cx, ssa, op, exec)?;
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.pre.run((exec, cx), ssa, op)?;
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if convertible(ssa, f) {

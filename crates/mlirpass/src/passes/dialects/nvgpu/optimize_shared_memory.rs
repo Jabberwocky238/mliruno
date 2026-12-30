@@ -5,7 +5,7 @@
 use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
 use crate::consts::CtxBuild;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlirformat::{ApInt, Shaped};
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
@@ -194,12 +194,12 @@ fn optimize(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, root: OpId, mem: ValueId)
     true
 }
 
-impl Pass for NvgpuOptimizeSharedMemory {
+impl<E: Executor + Sync> Pass<E> for NvgpuOptimizeSharedMemory {
     fn name(&self) -> &str {
         "nvgpu-optimize-shared-memory"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ctx, a.memref)).map(|_| ssa.op(o).results()[0])).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);

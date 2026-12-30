@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Op, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
@@ -153,7 +153,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
     }
 }
 
-impl<T: SelectTarget> Pass for InstructionSelect<T> {
+impl<T: SelectTarget, E: Executor + Sync> Pass<E> for InstructionSelect<T> {
     fn name(&self) -> &str {
         self.target.name()
     }
@@ -164,20 +164,20 @@ impl<T: SelectTarget> Pass for InstructionSelect<T> {
         self.target.per_function()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         if self.target.is_func(ssa, op) {
-            return self.one(cx, ssa, op, exec);
+            return self.one((exec, cx), ssa, op);
         }
-        let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
-        self.finish(cx, ssa, op, exec)
+        let name = Pass::<E>::name(self);
+        Split::run((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
+        self.finish((exec, cx), ssa, op)
     }
 }
 
 impl<T: SelectTarget> InstructionSelect<T> {
     /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
-    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let name = self.name();
+    fn one(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<(), PassError> {
+        let name = self.target.name();
         self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
         let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
         self.target.header(cx, ssa, f, true);
@@ -187,7 +187,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
             None => block.and_then(|b| ssa.block(b).first_op()),
         };
         if let Some(n) = at.filter(|&n| Some(n) != next) {
-            self.finish(cx, ssa, n, exec)?;
+            self.finish((exec, cx), ssa, n)?;
         }
         Ok(())
     }
@@ -231,9 +231,9 @@ impl<T: SelectTarget> InstructionSelect<T> {
     }
 
     /// 收尾：目标的成对转换、[`ReconcileUnrealizedCasts`]、删死指令
-    fn finish(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn finish(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         self.target.join(ssa, root);
-        ReconcileUnrealizedCasts::new().run(cx, ssa, root, exec)?;
+        ReconcileUnrealizedCasts::new().run((exec, cx), ssa, root)?;
         dead_code(ssa, root, |name| self.target.removable(name));
         Ok(())
     }

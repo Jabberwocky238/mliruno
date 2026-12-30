@@ -7,11 +7,11 @@ use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{Canonicalize, LlvmToAarch64, LlvmToX86, Pass, PassCx, PassError, PassManager, X86Sched};
 
-fn run(pass: impl Pass + 'static, ir: &str) -> String {
+fn run(pass: impl Pass<functable::MultiThreadExecutor> + 'static, ir: &str) -> String {
     pipeline(PassManager::new().add(pass), ir).unwrap()
 }
 
-fn pipeline(passes: PassManager, ir: &str) -> Result<String, PassError> {
+fn pipeline(passes: PassManager<functable::MultiThreadExecutor>, ir: &str) -> Result<String, PassError> {
     let mut ds = Dialects::new();
     ds.add(dialect!(Builtin));
     ds.add(dialect!(Func));
@@ -21,10 +21,10 @@ fn pipeline(passes: PassManager, ir: &str) -> Result<String, PassError> {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    passes.run(PassCx::new(&ctx, &ds), &mut ssa, &exec)?;
-    Ok(ds.print(&ctx, &ssa, false, &exec))
+    passes.run((&exec, PassCx::new(&ctx, &ds)), &mut ssa)?;
+    Ok(ds.print((&exec, &ctx), &ssa, false))
 }
 
 fn count(out: &str, op: &str) -> usize {

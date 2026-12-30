@@ -9,7 +9,7 @@
 //!
 //! 常量都现建，不复用已有的（同上游 `arith::ConstantIndexOp::create`）。块大小为 0 时报错。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::consts::ConstQuery;
 use crate::consts::IrBuild;
 use alloc::vec;
@@ -73,14 +73,14 @@ fn innermost(ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut Vec<OpId>) ->
     any
 }
 
-impl Pass for ScfParallelLoopTiling {
+impl<E: Executor + Sync> Pass<E> for ScfParallelLoopTiling {
     fn name(&self) -> &str {
         "scf-parallel-loop-tiling"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         if self.tile_sizes.contains(&0) {
-            return Err(PassError::new(self.name(), "tile size cannot be 0"));
+            return Err(PassError::new(Pass::<E>::name(self), "tile size cannot be 0"));
         }
         let mut loops = Vec::new();
         innermost(ssa, root, &mut loops);

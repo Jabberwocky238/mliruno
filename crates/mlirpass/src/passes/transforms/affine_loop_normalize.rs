@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::affine;
@@ -135,12 +135,12 @@ impl AffineLoopNormalize {
     }
 }
 
-impl Pass for AffineLoopNormalize {
+impl<E: Executor + Sync> Pass<E> for AffineLoopNormalize {
     fn name(&self) -> &str {
         "affine-loop-normalize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         // 上游 walk 是后序：内层先
         for lp in ssa.op(root).postorder() {
             if let Some(p) = ssa.op(lp).get::<affine::ParallelOp>() {

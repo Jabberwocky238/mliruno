@@ -12,7 +12,7 @@
 //!
 //! 宿主的插件方言（扩展启用 = op 注册）把自己的 op 用 [`RiscvSched::pure`] 等登记进同一张表。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlirformat::dialects::riscv;
 use mlircontext::{StaticSingleAssignment, Context};
 use mlircontext::{Op, OpId, Ty};
@@ -68,7 +68,7 @@ impl RiscvSched {
     }
 }
 
-impl Pass for RiscvSched {
+impl<E: Executor + Sync> Pass<E> for RiscvSched {
     fn name(&self) -> &str {
         "riscv-sched"
     }
@@ -77,8 +77,8 @@ impl Pass for RiscvSched {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
 
@@ -205,10 +205,10 @@ mod tests {
         ds.add(dialect!(Riscv));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(RiscvSched::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())?;
-        Ok(ds.print(&ctx, &ssa, false, &crate::test_exec()))
+        PassManager::new().add(RiscvSched::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa)?;
+        Ok(ds.print((&crate::test_exec(), &ctx), &ssa, false))
     }
 
     /// 第二次读内存提到第一次读的使用之前，填进读内存的延迟

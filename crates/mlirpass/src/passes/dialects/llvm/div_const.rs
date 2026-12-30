@@ -12,10 +12,11 @@
 //!   33..=64 位的乘法高半经 i128（两边都是 `sext` 来的，选指令时成 `smulh`）。|d| 是 2 的幂时（同 `BuildSDIVPow2`）：
 //!   `q = (x + ((x >>a (w-1)) >>l (w-k))) >>a k`，除数为负再取负。`srem x, d` = `x - (x / d)·d`。除数 0、±1 不动。
 
+use functable::Executor;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+
 use mlircontext::{AttrData, OpId, Traits, Ty, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -433,7 +434,7 @@ impl DivByConstant {
     }
 }
 
-impl Pass for DivByConstant {
+impl<E: Executor + Sync> Pass<E> for DivByConstant {
     fn name(&self) -> &str {
         "llvm-div-by-constant"
     }
@@ -442,11 +443,11 @@ impl Pass for DivByConstant {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         // 已经展开掉的 urem / udiv 的结果 → 原来的上界

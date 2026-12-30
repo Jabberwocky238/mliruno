@@ -4,7 +4,7 @@
 mod load;
 mod store;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use load::LoadOfAlias;
 use store::StoreOfAlias;
 
@@ -34,12 +34,12 @@ impl AffineFoldMemRefAliasOps {
     }
 }
 
-impl Pass for AffineFoldMemRefAliasOps {
+impl<E: Executor + Sync> Pass<E> for AffineFoldMemRefAliasOps {
     fn name(&self) -> &str {
         "affine-fold-memref-alias-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, root, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, root)
     }
 }

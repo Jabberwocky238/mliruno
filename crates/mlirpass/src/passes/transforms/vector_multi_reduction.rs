@@ -5,7 +5,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::{Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, vector};
@@ -57,13 +57,13 @@ impl LowerVectorMultiReduction {
     }
 }
 
-impl Pass for LowerVectorMultiReduction {
+impl<E: Executor + Sync> Pass<E> for LowerVectorMultiReduction {
     fn name(&self) -> &str {
         "lower-vector-multi-reduction"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.stages.iter().try_for_each(|s| s.run(cx, ssa, op, exec))
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.stages.iter().try_for_each(|s| s.run((exec, cx), ssa, op))
     }
 }
 

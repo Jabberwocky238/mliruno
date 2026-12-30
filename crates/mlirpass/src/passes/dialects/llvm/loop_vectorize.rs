@@ -23,7 +23,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, RegionId, Traits, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApInt, Shaped, Printer};
 use mlirformat::ConstQuery;
@@ -145,7 +145,7 @@ impl LoopVectorize {
     }
 }
 
-impl Pass for LoopVectorize {
+impl<E: Executor + Sync> Pass<E> for LoopVectorize {
     fn name(&self) -> &str {
         "llvm-loop-vectorize"
     }
@@ -154,11 +154,11 @@ impl Pass for LoopVectorize {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             match self.target {
@@ -2082,10 +2082,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 环里一串五千个运算：照样向量化，只占一点栈（分类时用到的值先分好，不逐个往下递归）

@@ -8,7 +8,7 @@ use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::llvm::{self, Comdat};
 use mlircontext::{At, StaticSingleAssignment};
@@ -44,7 +44,7 @@ fn symbol_name(ctx: &Context, a: Attr) -> Option<String> {
     }
 }
 
-impl Pass for AddComdats {
+impl<E: Executor + Sync> Pass<E> for AddComdats {
     fn name(&self) -> &str {
         "llvm-add-comdats"
     }
@@ -53,7 +53,7 @@ impl Pass for AddComdats {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };

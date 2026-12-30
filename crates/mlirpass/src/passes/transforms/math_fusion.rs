@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::{arith, math};
 use mlircontext::StaticSingleAssignment;
@@ -32,13 +32,13 @@ impl Default for MathUpliftToFma {
     }
 }
 
-impl Pass for MathUpliftToFma {
+impl<E: Executor + Sync> Pass<E> for MathUpliftToFma {
     fn name(&self) -> &str {
         "math-uplift-to-fma"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 
@@ -82,13 +82,13 @@ impl Default for MathSincosFusion {
     }
 }
 
-impl Pass for MathSincosFusion {
+impl<E: Executor + Sync> Pass<E> for MathSincosFusion {
     fn name(&self) -> &str {
         "math-sincos-fusion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

@@ -17,7 +17,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Sym, OpId, Traits, ValueId, Context};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
@@ -55,7 +55,7 @@ fn with_nocapture(ctx: &Context, old: &[(Sym, Attr)]) -> Attr {
     ctx.attr(AttrData::Dict(old.iter().copied().chain([(ctx.sym(NOCAPTURE), Attr::UNIT)]).collect()))
 }
 
-impl Pass for FunctionAttrs {
+impl<E: Executor + Sync> Pass<E> for FunctionAttrs {
     fn name(&self) -> &str {
         "llvm-function-attrs"
     }
@@ -64,7 +64,7 @@ impl Pass for FunctionAttrs {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };
@@ -163,10 +163,10 @@ mod tests {
         ds.add(llvm::LlvmDialect::all());
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(FunctionAttrs::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(FunctionAttrs::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 只读写经参数的地址：不捕获；把参数存进内存：捕获；调用不捕获的函数：也不捕获（下一轮接上）

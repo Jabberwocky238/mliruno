@@ -14,7 +14,7 @@ mod mem;
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::OpId;
 
@@ -44,7 +44,7 @@ impl Default for Aarch64Peephole {
     }
 }
 
-impl Pass for Aarch64Peephole {
+impl<E: Executor + Sync> Pass<E> for Aarch64Peephole {
     fn name(&self) -> &str {
         "aarch64-peephole"
     }
@@ -53,7 +53,7 @@ impl Pass for Aarch64Peephole {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         // 各步是 #[inline(never)] 的独立函数：每步只在这里调一次，全内联进 run 时单个函数 97 KB，拖慢 mliruno 自身的 release 编译
         let (table, branches) = (&self.table, &self.branches);

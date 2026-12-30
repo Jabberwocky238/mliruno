@@ -5,7 +5,7 @@
 //! 贪心驱动只跑 [`Reifier::register_resolve`] 的规则（连同折叠），同上游 `applyPatternsGreedily`。
 //! 推形状的 op 覆盖见 `passes/reify.rs`。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::{scf, tensor};
 use mlircontext::{Def, StaticSingleAssignment};
@@ -32,13 +32,13 @@ impl ResolveShapedTypeResultDims {
     }
 }
 
-impl Pass for ResolveShapedTypeResultDims {
+impl<E: Executor + Sync> Pass<E> for ResolveShapedTypeResultDims {
     fn name(&self) -> &str {
         self.name
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, root, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, root)
     }
 }
 

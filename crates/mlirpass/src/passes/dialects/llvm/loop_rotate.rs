@@ -17,7 +17,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId, AttrData, Ty};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
@@ -62,7 +62,7 @@ impl LoopRotate {
     }
 }
 
-impl Pass for LoopRotate {
+impl<E: Executor + Sync> Pass<E> for LoopRotate {
     fn name(&self) -> &str {
         if self.exit_only { "llvm-loop-exit-iv" } else { "llvm-loop-rotate" }
     }
@@ -71,11 +71,11 @@ impl Pass for LoopRotate {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             if self.exit_only {
@@ -968,10 +968,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(LoopRotate::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     #[test]
@@ -1000,10 +1000,10 @@ llvm.func @f(%r0: i64) -> i64 {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert!(got.contains("llvm.lshr %arg0") && got.contains("llvm.and %arg0") && got.contains(r#"llvm.icmp "ne""#), "{got}");
     }
 
@@ -1034,10 +1034,10 @@ llvm.func @f(%r0: i64) -> i64 {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         // 头参数：向下数的 c 与两个指针（长度计数没了）
         let hdr = got.lines().find(|l| l.trim_start().starts_with("^bb1(")).unwrap_or("");
         assert_eq!(hdr.matches("!llvm.ptr").count(), 2, "{got}");
@@ -1066,10 +1066,10 @@ llvm.func @f(%p0: !llvm.ptr) {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert!(got.contains("[-8]"), "出口用 q - 8：{got}");
         assert!(!got.contains("inbounds|nuw %3[-8]") && !got.lines().any(|l| l.contains("[-8]") && l.contains("nuw")), "负偏移不带 nuw：{got}");
     }

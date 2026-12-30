@@ -15,7 +15,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, BlockId, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Scalar, Shaped, Printer};
 use mlirformat::dialects::{arith, cf, func, math, scf, vector};
@@ -100,12 +100,12 @@ impl MathToFuncs {
     }
 }
 
-impl Pass for MathToFuncs {
+impl<E: Executor + Sync> Pass<E> for MathToFuncs {
     fn name(&self) -> &str {
         "convert-math-to-funcs"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let Some(&r) = ssa.op(root).regions().first() else { return Ok(()) };
         let Some(&body) = ssa.region(r).blocks().first() else { return Ok(()) };
         let ops: Vec<(OpId, Kind, String, Signature)> =

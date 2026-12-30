@@ -189,9 +189,9 @@ fn dialects() -> (Dialects, Context) {
 
 /// 模块 `ir` 编好装进 JIT；选不了指令时给出原因
 fn compile(ds: &Dialects, ctx: &Context, ir: &str) -> Result<JitEngine, String> {
-    let mut cfg = ds.parse(ctx, ir, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&one_thread(), ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Select::new()).add(Alloc::new()).run(PassCx::new(ctx, ds), &mut ssa, &one_thread()).map_err(|e| e.to_string())?;
+    PassManager::new().add(Select::new()).add(Alloc::new()).run((&one_thread(), PassCx::new(ctx, ds)), &mut ssa).map_err(|e| e.to_string())?;
     let m = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(m).regions()[0]).blocks()[0];
     let b = ObjectBuilder::new();
@@ -202,7 +202,7 @@ fn compile(ds: &Dialects, ctx: &Context, ir: &str) -> Result<JitEngine, String> 
         "sext_arg" => Some(sext_arg as *const () as u64),
         _ => None,
     };
-    jit.add(&obj, &one_thread(), &resolve).unwrap();
+    jit.add(&one_thread(), &obj, &resolve).unwrap();
     Ok(jit)
 }
 

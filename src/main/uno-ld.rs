@@ -209,7 +209,7 @@ fn run(o: &Options) -> Result<(), String> {
         linker.script(&text).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let mut out = OsFile::create(&o.output).map_err(|e| format!("写 {} 失败：{e}", o.output.display()))?;
-    linker.emit(&mut out, &MultiThreadExecutor::from(NonZeroUsize::MIN)).map_err(|e| format!("链接失败：{e}"))?;
+    linker.emit(&MultiThreadExecutor::from(NonZeroUsize::MIN), &mut out).map_err(|e| format!("链接失败：{e}"))?;
     drop(out);
     #[cfg(unix)]
     {

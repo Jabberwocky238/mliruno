@@ -14,7 +14,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
 use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
@@ -47,19 +47,19 @@ impl Default for GenerateRuntimeVerification {
     }
 }
 
-impl Pass for GenerateRuntimeVerification {
+impl<E: Executor + Sync> Pass<E> for GenerateRuntimeVerification {
     fn name(&self) -> &str {
         "generate-runtime-verification"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         if self.verbose > 1 {
-            return Err(PassError::new(self.name(), "generate-runtime-verification pass: set verboseLevel to 0 or 1"));
+            return Err(PassError::new(Pass::<E>::name(self), "generate-runtime-verification pass: set verboseLevel to 0 or 1"));
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
-            let mut g = Gen { rw: &mut rw, behaviors: &self.behaviors, dialects: cx.dialects(), exec, verbose: self.verbose, op: o, at: At::Before(o) };
+            let mut g = Gen { rw: &mut rw, behaviors: &self.behaviors, dialects: cx.dialects(), verbose: self.verbose, op: o, at: At::Before(o) };
             g.verify(&self.table);
         }
         Ok(())
@@ -73,7 +73,6 @@ struct Gen<'r, 's, 'a> {
     op: OpId,
     at: At,
     dialects: &'r Dialects,
-    exec: &'r MultiThreadExecutor,
     verbose: u32,
 }
 
@@ -82,7 +81,7 @@ impl Gen<'_, '_, '_> {
     fn msg(&self, m: &str) -> String {
         let loc = self.rw.ssa().op(self.op).data().loc().map_or_else(|| String::from("loc(unknown)"), |l| alloc::format!("loc({})", self.rw.ctx().sym_str(l)));
         // 1 级时写出 op 本身（region 只写 `{...}`）
-        let op = if self.verbose > 0 { alloc::format!("{}\n", self.dialects.op_text(self.rw.ctx(), self.rw.ssa(), self.op, self.exec)) } else { String::new() };
+        let op = if self.verbose > 0 { alloc::format!("{}\n", self.dialects.op_text(self.rw.ctx(), self.rw.ssa(), self.op)) } else { String::new() };
         alloc::format!("ERROR: Runtime op verification failed\n{op}^ {m}\nLocation: {loc}")
     }
 

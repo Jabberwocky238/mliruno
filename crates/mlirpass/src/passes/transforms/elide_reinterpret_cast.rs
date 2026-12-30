@@ -8,7 +8,7 @@
 //! 同上游（一次 partial conversion）：按先序访问各 op，只改写一次，不折叠、不删死代码。
 
 use crate::consts::CtxBuild;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -38,12 +38,12 @@ impl Default for ElideReinterpretCast {
     }
 }
 
-impl Pass for ElideReinterpretCast {
+impl<E: Executor + Sync> Pass<E> for ElideReinterpretCast {
     fn name(&self) -> &str {
         "memref-elide-reinterpret-cast"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::CopyOp>() || ssa.op(o).is::<memref::LoadOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {

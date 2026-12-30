@@ -27,14 +27,14 @@ fn round_trip(text: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, text, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), text).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), text);
-    let generic = ds.print(&ctx, &ssa, true, &crate::test_exec());
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), text);
+    let generic = ds.print((&crate::test_exec(), &ctx), &ssa, true);
     {
-        let mut back = ds.parse(&ctx, &generic, &crate::test_exec()).unwrap();
+        let mut back = ds.parse((&crate::test_exec(), &ctx), &generic).unwrap();
         let back = StaticSingleAssignment::new(&mut back);
-        assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), text);
+        assert_eq!(ds.print((&crate::test_exec(), &ctx), &back, false), text);
     }
     generic
 }

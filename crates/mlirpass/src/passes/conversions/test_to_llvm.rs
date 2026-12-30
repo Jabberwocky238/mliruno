@@ -21,15 +21,15 @@ fn lower(src: &str) -> String {
     ds.add(arith::ArithDialect::all());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let cx = PassCx::new(&ctx, &ds);
     let t = LlvmTypes::default();
-    MemRefToLlvm::new(t).run(cx, &mut ssa, top, &crate::test_exec()).unwrap();
-    FuncToLlvm::new(t).run(cx, &mut ssa, top, &crate::test_exec()).unwrap();
-    ReconcileUnrealizedCasts::new().run(cx, &mut ssa, top, &crate::test_exec()).unwrap();
-    ds.print(&ctx, &ssa, true, &crate::test_exec())
+    MemRefToLlvm::new(t).run((&crate::test_exec(), cx), &mut ssa, top).unwrap();
+    FuncToLlvm::new(t).run((&crate::test_exec(), cx), &mut ssa, top).unwrap();
+    ReconcileUnrealizedCasts::new().run((&crate::test_exec(), cx), &mut ssa, top).unwrap();
+    ds.print((&crate::test_exec(), &ctx), &ssa, true)
 }
 
 /// `name` 的函数类型与链接

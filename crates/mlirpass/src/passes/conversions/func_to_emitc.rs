@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, AttrTrait, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, emitc, func};
 use mlircontext::{At, StaticSingleAssignment};
@@ -50,7 +50,7 @@ impl FuncToEmitC {
     }
 }
 
-impl Pass for FuncToEmitC {
+impl<E: Executor + Sync> Pass<E> for FuncToEmitC {
     fn name(&self) -> &str {
         "convert-func-to-emitc"
     }
@@ -60,7 +60,7 @@ impl Pass for FuncToEmitC {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let old_casts: mlircontext::IdSet<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<UnrealizedConversionCast>()).collect();
         let mut b = Build::new(ssa, cx.dialects());
         let funcs: Vec<OpId> = b.ssa.op(op).preorder().filter(|&o| b.ssa.op(o).is::<func::FuncOp>()).collect();

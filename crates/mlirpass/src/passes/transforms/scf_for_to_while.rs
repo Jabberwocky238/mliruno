@@ -16,7 +16,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, Ty};
 use mlirformat::dialects::{arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
@@ -45,13 +45,13 @@ impl ForToWhileLoop {
     }
 }
 
-impl Pass for ForToWhileLoop {
+impl<E: Executor + Sync> Pass<E> for ForToWhileLoop {
     fn name(&self) -> &str {
         "scf-for-to-while"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, root, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, root)
     }
 }
 

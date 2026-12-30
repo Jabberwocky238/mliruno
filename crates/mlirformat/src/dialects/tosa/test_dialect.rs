@@ -36,10 +36,10 @@ fn round_trip(generic: &str, custom: &str) {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse {what}: {e}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);
-        assert_eq!(d.print(&ctx, &ssa, true, &crate::test_exec()), generic, "{what} -> generic");
-        assert_eq!(d.print(&ctx, &ssa, false, &crate::test_exec()), custom, "{what} -> custom");
+        assert_eq!(d.print((&crate::test_exec(), &ctx), &ssa, true), generic, "{what} -> generic");
+        assert_eq!(d.print((&crate::test_exec(), &ctx), &ssa, false), custom, "{what} -> custom");
     }
 }
 
@@ -114,9 +114,9 @@ fn enum_full_form() {
   %0 = tosa.clamp %arg0 {max_val = 1.000000e+00 : f32, min_val = 0.000000e+00 : f32, nan_mode = #tosa.nan_mode<PROPAGATE>} : (tensor<4xf32>) -> tensor<4xf32>
   return %0 : tensor<4xf32>
 }"#;
-    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap();
     let ssa = StaticSingleAssignment::new(&mut cfg);
-    let out = d.print(&ctx, &ssa, false, &crate::test_exec());
+    let out = d.print((&crate::test_exec(), &ctx), &ssa, false);
     assert!(out.contains("tosa.clamp %arg0 {max_val = 1.000000e+00 : f32, min_val = 0.000000e+00 : f32} :"), "{out}");
 }
 
@@ -129,5 +129,5 @@ fn bare_only_for_own_enum() {
   %0 = tosa.maximum %arg0, %arg0 {rounding_mode = SINGLE_ROUND} : (tensor<4xf32>, tensor<4xf32>) -> tensor<4xf32>
   return %0 : tensor<4xf32>
 }"#;
-    assert!(d.parse(&ctx, src, &crate::test_exec()).is_err());
+    assert!(d.parse((&crate::test_exec(), &ctx), src).is_err());
 }

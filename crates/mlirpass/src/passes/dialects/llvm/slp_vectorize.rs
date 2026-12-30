@@ -15,7 +15,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, Traits, Ty, TypeData, ValueId, AttrData};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
@@ -64,7 +64,7 @@ impl SlpVectorize {
     }
 }
 
-impl Pass for SlpVectorize {
+impl<E: Executor + Sync> Pass<E> for SlpVectorize {
     fn name(&self) -> &str {
         "llvm-slp-vectorize"
     }
@@ -73,11 +73,11 @@ impl Pass for SlpVectorize {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         if !ssa.op(op).is::<llvm::LLVMFuncOp>() {
             return Ok(());
@@ -822,10 +822,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(SlpVectorize::aarch64()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(SlpVectorize::aarch64()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// matmul4 一行（j、k 展开后）：r[0..4] = m0·a[0][0..4] + m1·a[1][0..4]（m 各道相同铺满，a 的行整向量读），
@@ -921,10 +921,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, ADLER, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), ADLER).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(SlpVectorize::aarch64()).add(crate::InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(SlpVectorize::aarch64()).add(crate::InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let header = got.lines().find(|l| l.starts_with("^bb1(")).expect("循环头");
         assert!(header.contains("vector<4xi32>") && !header.contains(": i32"), "标量 i32 块参数删光：{got}");
     }

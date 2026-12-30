@@ -79,10 +79,10 @@ fn setup() -> (Context, Dialects) {
 
 fn check(src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::on("builtin.module").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-    assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), want);
+    PassManager::on("builtin.module").add(Canonicalize::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), want);
 }
 
 #[test]

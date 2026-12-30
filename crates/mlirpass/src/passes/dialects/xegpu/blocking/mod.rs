@@ -12,7 +12,7 @@ mod unroll;
 use crate::analysis::{LayoutOps, XeGpuLayouts, fixed_vector_dims, is_layout_anchor};
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, Traits, Ty, ValueId, Attr, TypeTrait};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlircontext::{At, Def, StaticSingleAssignment};
@@ -355,12 +355,12 @@ fn drop_inst_data(rw: &mut Rewriter<'_, '_>, root: OpId) {
     }
 }
 
-impl Pass for XeGPUBlocking {
+impl<E: Executor + Sync> Pass<E> for XeGPUBlocking {
     fn name(&self) -> &str {
         "xegpu-blocking"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let mut st = State::default();
@@ -449,7 +449,7 @@ impl Pass for XeGPUBlocking {
             let name = alloc::format!("layout_result_{i}");
             ssa.op_mut(o).edit(|op, ctx| op.set_attr(ctx.sym(&name), a));
         }
-        self.cleanup.run(cx, ssa, op, exec)?;
+        self.cleanup.run((exec, cx), ssa, op)?;
         // 上游拼回整值是在展开（已折叠、提前常量）之后，最后一轮折叠时这些 0 常量才被提到所在函数开头
         for z in zeros {
             if !ssa.op(z).exists() {

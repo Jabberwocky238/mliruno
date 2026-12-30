@@ -4,19 +4,18 @@ A pass is a struct implementing `Pass`. It runs on one op (and everything nested
 called on several ops **at the same time** from different threads — hence `Send + Sync` and `&self`.
 
 ```rust
-use functable::MultiThreadExecutor;
-use mliruno::context::OpId;
-use mliruno::format::SsaCfg;
+use functable::Executor;
+use mliruno::context::{OpId, StaticSingleAssignment};
 use mliruno::pass::{Pass, PassCx, PassError};
 
 pub struct CountOps;
 
-impl Pass for CountOps {
+impl<E: Executor + Sync> Pass<E> for CountOps {
     fn name(&self) -> &str { "count-ops" }
 
     fn anchor(&self) -> Option<&str> { Some("func.func") }   // None: any op
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor)
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId)
         -> Result<(), PassError>
     {
         let n = ssa.op(op).preorder().count();
@@ -26,7 +25,7 @@ impl Pass for CountOps {
 }
 ```
 
-Report failures on the op they belong to: `Err(PassError::new(self.name(), "why").at(op))`. `uno-opt` turns that into
+Report failures on the op they belong to: `Err(PassError::new(Pass::<E>::name(self), "why").at(op))`. `uno-opt` turns that into
 `file:line:col: error: ..`.
 
 If your pass changes one function at a time and never looks at the others, return `true` from `per_function`: the manager then
@@ -39,7 +38,7 @@ let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CountOps)
     .add(MySelect::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &exec)?;
+pm.run((&exec, PassCx::new(&ctx, &dialects)), &mut ssa)?;
 ```
 
 `PassManager` is a `Pass` too; build nested pipelines with `nest(anchor, inner)`. The manager lends
@@ -61,8 +60,8 @@ exec.scope(|s| {
 });
 ```
 
-Use `SsaCfg::lend` / `unlend` (isolated ops) or `fork` / `absorb` (newly built IR) to give each task
-its own `SsaCfg`. Do not introduce locks.
+Use `StaticSingleAssignment::lend` / `unlend` (isolated ops) or `fork` / `absorb` (newly built IR) to give each task
+its own `ControlFlowGraph`. Do not introduce locks.
 
 ## Pass state and options
 

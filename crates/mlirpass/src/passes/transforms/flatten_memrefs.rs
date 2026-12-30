@@ -13,7 +13,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, StridedLayout, Shaped};
 use mlirformat::dialects::{memref, vector};
@@ -36,18 +36,18 @@ impl FlattenMemRefs {
     }
 }
 
-impl Pass for FlattenMemRefs {
+impl<E: Executor + Sync> Pass<E> for FlattenMemRefs {
     fn name(&self) -> &str {
         "flatten-memref"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let mut d = Canonicalize::new().top_down(false);
         let mut t = RuleTable::new();
         t.add(LoadFlatten).add(StoreFlatten).add(VectorLoadFlatten).add(VectorStoreFlatten).add(TransferReadFlatten).add(TransferWriteFlatten).add(AllocFlatten).add(AllocaFlatten);
         t.add(MaskedLoadFlatten).add(MaskedStoreFlatten).add(PrefetchFlatten);
         *d.rules_mut() = t;
-        d.run(cx, ssa, op, exec)
+        d.run((exec, cx), ssa, op)
     }
 }
 

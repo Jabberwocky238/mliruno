@@ -47,9 +47,9 @@ impl ModuleIr {
     }
 
     /// `--emit=llvm-ir`：按 custom 形式打印整个模块（同原来读入文本再打印的 `validate`）
-    pub(crate) fn print(&mut self, dialects: &Dialects, exec: &functable::MultiThreadExecutor) -> String {
+    pub(crate) fn print(&mut self, exec: &(impl functable::Executor + Sync), dialects: &Dialects) -> String {
         let ctx = self.cfg.ctx().clone();
-        dialects.print(&ctx, &StaticSingleAssignment::new(&mut self.cfg), false, exec)
+        dialects.print((exec, &ctx), &StaticSingleAssignment::new(&mut self.cfg), false)
     }
 }
 

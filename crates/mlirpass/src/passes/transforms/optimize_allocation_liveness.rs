@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::func;
 use mlircontext::{At, StaticSingleAssignment};
@@ -28,12 +28,12 @@ impl Default for OptimizeAllocationLiveness {
     }
 }
 
-impl Pass for OptimizeAllocationLiveness {
+impl<E: Executor + Sync> Pass<E> for OptimizeAllocationLiveness {
     fn name(&self) -> &str {
         "optimize-allocation-liveness"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         // 上游锚定 func.func；这里对 `op` 里（含自身）的每个有函数体的函数各做一遍
         let funcs: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some_and(|f| !ssa.region(f.body).blocks().is_empty())).collect();
         for f in funcs {

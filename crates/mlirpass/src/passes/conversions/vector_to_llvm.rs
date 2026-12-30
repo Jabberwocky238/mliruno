@@ -16,7 +16,7 @@ use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::{llvm, vector};
@@ -103,7 +103,7 @@ impl VectorToLlvm {
     }
 }
 
-impl Pass for VectorToLlvm {
+impl<E: Executor + Sync> Pass<E> for VectorToLlvm {
     fn name(&self) -> &str {
         "convert-vector-to-llvm"
     }
@@ -113,12 +113,12 @@ impl Pass for VectorToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         if let Some(pre) = &self.pre {
-            pre.run(cx, ssa, op, exec)?;
+            pre.run((exec, cx), ssa, op)?;
         }
         lower_prints(cx, ssa, op, &self.types);
-        self.lowering.run(self.name(), cx, ssa, op, exec)
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
     }
 }
 

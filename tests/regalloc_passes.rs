@@ -65,12 +65,12 @@ const IR: &str = r#"module {
 /// 分配前后跑哪些；`whole` 是只写分配器
 const MODES: [&str; 6] = ["alone", "pre", "pre-twice", "post", "all", "whole"];
 
-fn pipeline<A: Pass + 'static>(select: impl Pass + 'static, alloc: impl Fn() -> A, mode: &str) -> PassManager
+fn pipeline<A: Pass<functable::MultiThreadExecutor> + 'static>(select: impl Pass<functable::MultiThreadExecutor> + 'static, alloc: impl Fn() -> A, mode: &str) -> PassManager<functable::MultiThreadExecutor>
 where
-    PreRegAlloc: From<A>,
-    RegAllocOnly: From<A>,
-    PostRaForward: From<A>,
-    DeadSlotElim: From<A>,
+    PreRegAlloc<A>: From<A> + Pass<functable::MultiThreadExecutor>,
+    RegAllocOnly<A>: From<A> + Pass<functable::MultiThreadExecutor>,
+    PostRaForward<A>: From<A> + Pass<functable::MultiThreadExecutor>,
+    DeadSlotElim<A>: From<A> + Pass<functable::MultiThreadExecutor>,
 {
     let mut pm = PassManager::new().add(select);
     if mode == "whole" {
@@ -91,15 +91,15 @@ where
     pm
 }
 
-fn x86(mode: &str) -> PassManager {
+fn x86(mode: &str) -> PassManager<functable::MultiThreadExecutor> {
     pipeline(LlvmToX86::new(), X86RegAlloc::new, mode)
 }
 
-fn aarch64(mode: &str) -> PassManager {
+fn aarch64(mode: &str) -> PassManager<functable::MultiThreadExecutor> {
     pipeline(LlvmToAarch64::new(), Aarch64RegAlloc::new, mode)
 }
 
-fn riscv(mode: &str) -> PassManager {
+fn riscv(mode: &str) -> PassManager<functable::MultiThreadExecutor> {
     pipeline(<LlvmToRiscv>::rv64(), <RiscvRegAlloc>::new, mode)
 }
 
@@ -115,14 +115,14 @@ fn dialects(target: impl Dialect + 'static) -> (Dialects, Context) {
 }
 
 /// 每种跑法编出的 `f` 的汇编（有虚拟寄存器就打印不出来）
-fn asm(target: impl Dialect + 'static, passes: fn(&str) -> PassManager) -> Vec<String> {
+fn asm(target: impl Dialect + 'static, passes: fn(&str) -> PassManager<functable::MultiThreadExecutor>) -> Vec<String> {
     let (ds, ctx) = dialects(target);
     MODES
         .iter()
         .map(|mode| {
-            let mut cfg = ds.parse(&ctx, IR, &one_thread()).unwrap();
+            let mut cfg = ds.parse((&one_thread(), &ctx), IR).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            passes(mode).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{mode}: {e}"));
+            passes(mode).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{mode}: {e}"));
             let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>() && !ssa.region(ssa.op(o).regions()[0]).blocks().is_empty()).unwrap();
             ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap_or_else(|e| panic!("{mode}: {e}"))
         })
@@ -188,15 +188,15 @@ mod run {
     fn same_result_in_every_mode() {
         let (ds, ctx) = dialects(<Isa>::default());
         for mode in MODES {
-            let mut cfg = ds.parse(&ctx, IR, &one_thread()).unwrap();
+            let mut cfg = ds.parse((&one_thread(), &ctx), IR).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            passes(mode).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{mode}: {e}"));
+            passes(mode).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{mode}: {e}"));
             let module = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
             let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];
             let b = ObjectBuilder::new();
             let obj = ElfObject::new(ElfWriter::new(arch()), &b, Module::new(&ds, &ctx, &ssa, body));
             let mut jit = JitEngine::new(arch()).unwrap();
-            jit.add(&obj, &one_thread(), &|n: &str| (n == "host").then_some(host as *const () as u64)).unwrap();
+            jit.add(&one_thread(), &obj, &|n: &str| (n == "host").then_some(host as *const () as u64)).unwrap();
             // SAFETY: 装进去的 f 就是这个签名
             let f = unsafe { core::mem::transmute::<usize, F>(jit.function("f").unwrap().addr() as usize) };
             for x in [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [-1, i64::MAX, 0, i64::MIN, 77, -5, 1 << 40, 3, -9, 65537]] {

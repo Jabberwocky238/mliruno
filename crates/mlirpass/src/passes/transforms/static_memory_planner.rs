@@ -11,7 +11,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, func, memref};
@@ -58,16 +58,16 @@ impl StaticMemoryPlanner {
     }
 }
 
-impl Pass for StaticMemoryPlanner {
+impl<E: Executor + Sync> Pass<E> for StaticMemoryPlanner {
     fn name(&self) -> &str {
         "static-memory-planner-analysis"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            Planning { rw: &mut rw, func: f, algorithm: self.algorithm, arena: self.arena }.run().map_err(|m| PassError::new(self.name(), m).at(f))?;
+            Planning { rw: &mut rw, func: f, algorithm: self.algorithm, arena: self.arena }.run().map_err(|m| PassError::new(Pass::<E>::name(self), m).at(f))?;
         }
         Ok(())
     }

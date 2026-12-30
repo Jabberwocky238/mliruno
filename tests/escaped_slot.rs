@@ -56,7 +56,7 @@ fn module(body: &str) -> String {
 }
 
 /// 各组优化；空的那组只选指令和分配寄存器
-fn passes(set: usize) -> PassManager {
+fn passes(set: usize) -> PassManager<functable::MultiThreadExecutor> {
     let pm = PassManager::new();
     match set {
         0 => pm,
@@ -81,15 +81,15 @@ fn run(ir: &str, set: usize, v: u64, n: u64) -> u64 {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, ir, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let mut cfg = ds.parse((&one_thread(), &ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    passes(set).add(Select::new()).add(Alloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    passes(set).add(Select::new()).add(Alloc::new()).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let m = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(m).regions()[0]).blocks()[0];
     let b = ObjectBuilder::new();
     let obj = ElfObject::new(ElfWriter::new(arch()), &b, Module::new(&ds, &ctx, &ssa, body));
     let mut jit = JitEngine::new(arch()).unwrap();
-    jit.add(&obj, &one_thread(), &|name: &str| (name == "bump").then_some(bump as *const () as u64)).unwrap();
+    jit.add(&one_thread(), &obj, &|name: &str| (name == "bump").then_some(bump as *const () as u64)).unwrap();
     // SAFETY: 装进去的 f 收两个 i64、返回 i64；@bump 就是上面的 bump
     let f = unsafe { core::mem::transmute::<usize, extern "C" fn(u64, u64) -> u64>(jit.function("f").unwrap().addr() as usize) };
     f(v, n)

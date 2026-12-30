@@ -11,7 +11,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, Sym, OpId, Ty, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::func;
@@ -151,14 +151,14 @@ fn unit(ctx: &Context, name: &str) -> (Sym, Attr) {
     (ctx.sym(&alloc::string::String::from(name)), Attr::UNIT)
 }
 
-impl Pass for EnableArmStreaming {
+impl<E: Executor + Sync> Pass<E> for EnableArmStreaming {
     fn name(&self) -> &str {
         "enable-arm-streaming"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         if self.if_required_by_ops && self.if_scalable_and_supported {
-            return Err(PassError::new(self.name(), "`if-required-by-ops` and `if-scalable-and-supported` are mutually exclusive"));
+            return Err(PassError::new(Pass::<E>::name(self), "`if-required-by-ops` and `if-scalable-and-supported` are mutually exclusive"));
         }
         let Some(streaming) = self.streaming.attr() else { return Ok(()) };
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();

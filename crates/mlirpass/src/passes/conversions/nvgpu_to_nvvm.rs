@@ -9,7 +9,7 @@ use mlirformat::Shaped;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{FloatKind, Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, llvm, nvgpu, nvvm, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -29,12 +29,12 @@ impl NvgpuToNvvm {
     }
 }
 
-impl Pass for NvgpuToNvvm {
+impl<E: Executor + Sync> Pass<E> for NvgpuToNvvm {
     fn name(&self) -> &str {
         "convert-nvgpu-to-nvvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| matches!(ssa.op(o).name(), "nvgpu.truncf" | "nvgpu.extf")).collect();
         let mut b = Build::new(ssa, cx.dialects());
         let t = self.types;

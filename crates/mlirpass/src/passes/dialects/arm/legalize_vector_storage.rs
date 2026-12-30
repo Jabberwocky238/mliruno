@@ -12,7 +12,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, OpId, Ty, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
@@ -41,13 +41,13 @@ impl ArmSveLegalizeVectorStorage {
     }
 }
 
-impl Pass for ArmSveLegalizeVectorStorage {
+impl<E: Executor + Sync> Pass<E> for ArmSveLegalizeVectorStorage {
     fn name(&self) -> &str {
         "arm-sve-legalize-vector-storage"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

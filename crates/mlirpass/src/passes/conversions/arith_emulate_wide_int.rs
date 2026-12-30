@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, ShapedKind, Signedness, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
@@ -47,14 +47,14 @@ impl Default for ArithEmulateWideInt {
     }
 }
 
-impl Pass for ArithEmulateWideInt {
+impl<E: Executor + Sync> Pass<E> for ArithEmulateWideInt {
     fn name(&self) -> &str {
         if self.memref { "memref-emulate-wide-int" } else { "arith-emulate-wide-int" }
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         if !self.widest.is_power_of_two() || self.widest < 2 {
-            return Err(PassError::new(self.name(), "widest-int-supported must be a power of two, at least 2"));
+            return Err(PassError::new(Pass::<E>::name(self), "widest-int-supported must be a power of two, at least 2"));
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
@@ -65,7 +65,7 @@ impl Pass for ArithEmulateWideInt {
                 continue;
             }
             if !self.memref && e.rw.ssa().op(o).is::<func::FuncOp>() {
-                e.signature(o).map_err(|m| PassError::new(self.name(), m).at(o))?;
+                e.signature(o).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(o))?;
                 continue;
             }
             if !e.illegal(o) {
@@ -82,7 +82,7 @@ impl Pass for ArithEmulateWideInt {
                     done.push(o);
                 }
                 Some(Done::Updated) => {}
-                None => return Err(PassError::new(self.name(), alloc::format!("failed to legalize operation '{name}' that was explicitly marked illegal")).at(o)),
+                None => return Err(PassError::new(Pass::<E>::name(self), alloc::format!("failed to legalize operation '{name}' that was explicitly marked illegal")).at(o)),
             }
         }
         e.finish(&done);

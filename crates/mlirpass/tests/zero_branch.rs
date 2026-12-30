@@ -7,7 +7,7 @@ use mlirformat::{dialect, Dialects};
 use mlirpass::{LlvmToAarch64, LlvmToX86, Pass, PassCx, PassManager};
 
 /// `trunc` 时先把 `i64` 截成 `i32`；选完指令后跳转和它前面判零的那些行
-fn select(pass: impl Pass + 'static, trunc: bool) -> String {
+fn select(pass: impl Pass<functable::MultiThreadExecutor> + 'static, trunc: bool) -> String {
     let (cast, v, ty) = if trunc { ("  %t = llvm.trunc %a : i64 to i32\n", "%t", "i32") } else { ("", "%a", "i64") };
     let ir = format!(
         "module {{
@@ -32,10 +32,10 @@ fn select(pass: impl Pass + 'static, trunc: bool) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    let out = ds.print(&ctx, &ssa, false, &exec);
+    PassManager::new().add(pass).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    let out = ds.print((&exec, &ctx), &ssa, false);
     out.lines().filter(|l| ["aarch64.cb", "x86.test", "x86.cmp"].iter().any(|op| l.contains(op))).map(str::trim).collect::<Vec<_>>().join("\n")
 }
 

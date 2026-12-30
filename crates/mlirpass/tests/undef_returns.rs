@@ -8,7 +8,7 @@ use mlirformat::{dialect, Dialects};
 use mlirpass::{LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager};
 
 /// 选完指令后函数体里的 op 数
-fn select(pass: impl Pass + 'static, body: &str) -> usize {
+fn select(pass: impl Pass<functable::MultiThreadExecutor> + 'static, body: &str) -> usize {
     let mut ds = Dialects::new();
     ds.add(dialect!(Builtin));
     ds.add(dialect!(Func));
@@ -20,9 +20,9 @@ fn select(pass: impl Pass + 'static, body: &str) -> usize {
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
     let ir = format!("llvm.func @f(%a: i64) -> !llvm.struct<(i64, i64)> {{\n  %u = llvm.mlir.undef : !llvm.struct<(i64, i64)>\n{body}\n}}\n");
-    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    PassManager::new().add(pass).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     let func = ssa.block(ssa.cfg().top()).ops().next().unwrap();
     let entry = ssa.region(ssa.op(func).regions()[0]).blocks()[0];
     ssa.block(entry).ops().count()

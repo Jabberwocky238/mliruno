@@ -7,13 +7,13 @@
 实现 `Target`。输入放进结构体，`emit` 只管写：
 
 ```rust
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mliruno::target::{Module, Target, TargetEmitter, TargetError};
 
 pub struct MyFormat<'i, 'a> { module: Module<'i, 'a> }
 
-impl Target for MyFormat<'_, '_> {
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
+impl<E: Executor> Target<E> for MyFormat<'_, '_> {
+    fn emit(&self, exec: &E, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         // 接收执行器，把各函数编码成有序任务，完成一个写一个，
         // 最后回头修正文件头
         todo!()

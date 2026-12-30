@@ -13,7 +13,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, Ty, ValueId};
 use mlirformat::dialects::memref::GlobalOp;
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12, Symbol};
@@ -45,13 +45,13 @@ impl<X> RiscvConstPool<X> {
 }
 
 /// 池在模块里、基址寄存器整个模块共用：不按函数跑
-impl<X: RvXlen> Pass for RiscvConstPool<X> {
+impl<X: RvXlen, E: Executor + Sync> Pass<E> for RiscvConstPool<X> {
     fn name(&self) -> &str {
         "riscv-const-pool"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        run::<X>(ssa, cx.dialects(), op, &self.bases).map_err(|e| PassError::new(self.name(), e))
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        run::<X>(ssa, cx.dialects(), op, &self.bases).map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
 

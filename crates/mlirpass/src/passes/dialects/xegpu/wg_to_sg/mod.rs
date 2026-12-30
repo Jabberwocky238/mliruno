@@ -12,7 +12,7 @@ use crate::analysis::{LayoutOps, LayoutSnapshot, fixed_vector_dims};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, Ty, ValueId, Context, Attr, TypeTrait};
 use mlirformat::dialects::{builtin, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
@@ -304,12 +304,12 @@ fn is_layout(ctx: &Context, v: Attr) -> bool {
     Layout::of(v, ctx).is_some()
 }
 
-impl Pass for XeGPUWgToSgDistribute {
+impl<E: Executor + Sync> Pass<E> for XeGPUWgToSgDistribute {
     fn name(&self) -> &str {
         "xegpu-wg-to-sg-distribute"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let info = LayoutSnapshot::collect(ssa, &ops);

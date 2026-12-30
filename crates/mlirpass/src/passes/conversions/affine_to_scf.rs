@@ -18,7 +18,7 @@
 use mlirformat::dialects::arith::IntegerOverflowFlags;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineBin, AffineExpr, AffineMap, AffineSet, Shaped, Const};
 use mlirformat::dialects::{affine, arith, memref, scf, vector};
@@ -37,15 +37,15 @@ impl AffineToScf {
     }
 }
 
-impl Pass for AffineToScf {
+impl<E: Executor + Sync> Pass<E> for AffineToScf {
     fn name(&self) -> &str {
         "lower-affine"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let name = self.name();
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let name = Pass::<E>::name(self);
         let behaviors = crate::behaviors::Behaviors::upstream();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
+        Split::run((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
             // 同 MLIR 的部分转换：合法方言（arith / memref / scf / vector）以外、也不是 affine 的 op 先试折叠（见
             // `fold_first`），例如 `llvm.extractvalue` 沿 `insertvalue` 链取到的值；affine op 照上游只展开不折
             for o in Split::ops_within(ssa, root, skip) {

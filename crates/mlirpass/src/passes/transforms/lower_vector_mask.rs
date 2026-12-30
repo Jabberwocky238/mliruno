@@ -6,7 +6,7 @@
 
 use alloc::vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, TypeData};
 use mlirformat::dialects::{arith, vector};
 use mlircontext::StaticSingleAssignment;
@@ -36,13 +36,13 @@ impl LowerVectorMask {
     }
 }
 
-impl Pass for LowerVectorMask {
+impl<E: Executor + Sync> Pass<E> for LowerVectorMask {
     fn name(&self) -> &str {
         "lower-vector-mask"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

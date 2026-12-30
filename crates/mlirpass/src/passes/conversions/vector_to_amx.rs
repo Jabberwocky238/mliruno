@@ -14,7 +14,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped, Printer};
 use mlirformat::dialects::{arith, memref, ub, vector, x86};
@@ -44,13 +44,13 @@ impl VectorToAmx {
     }
 }
 
-impl Pass for VectorToAmx {
+impl<E: Executor + Sync> Pass<E> for VectorToAmx {
     fn name(&self) -> &str {
         "convert-vector-to-amx"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

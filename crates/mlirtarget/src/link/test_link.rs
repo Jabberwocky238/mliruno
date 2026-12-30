@@ -84,14 +84,14 @@ impl Exe {
 
 fn link(l: &Linker) -> Result<Exe, crate::TargetError> {
     let mut out = Memory::new();
-    l.emit(&mut out, &crate::test_exec())?;
+    l.emit(&crate::test_exec(), &mut out)?;
     Ok(read(out.into_bytes()))
 }
 
 fn dump(name: &str, l: &Linker) {
     if let Ok(dir) = std::env::var("MLIRTARGET_DUMP") {
         let mut out = Memory::new();
-        l.emit(&mut out, &crate::test_exec()).unwrap();
+        l.emit(&crate::test_exec(), &mut out).unwrap();
         std::fs::write(format!("{dir}/{name}"), out.into_bytes()).unwrap();
     }
 }

@@ -12,10 +12,10 @@ fn canon(ir: &str) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    ds.print(&ctx, &ssa, false, &exec)
+    PassManager::new().add(InstCombine::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    ds.print((&exec, &ctx), &ssa, false)
 }
 
 /// `n` 个分支都去 `^m(%a, 分支各自的值)`；`odd` 是最后一个分支传的第一个实参

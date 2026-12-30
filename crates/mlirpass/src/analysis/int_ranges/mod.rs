@@ -428,7 +428,7 @@ mod tests {
   }
 }
 "#;
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let root = ssa.block(ssa.cfg().top()).ops().next().unwrap();
         let func = ssa.op(root).preorder().find(|&o| !ssa.op(o).regions().is_empty() && o != root).unwrap();

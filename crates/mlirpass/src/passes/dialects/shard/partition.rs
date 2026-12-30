@@ -11,7 +11,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{TypeData, OpId, Traits, Ty, ValueId, Context};
 use mlirformat::dialects::{func, shard};
 use mlircontext::BlockId;
@@ -214,7 +214,7 @@ fn partition_op(cx: PassCx<'_>, table: &PartitionTable, p: &mut Partitioner<'_, 
     Ok(())
 }
 
-impl Pass for ShardPartition {
+impl<E: Executor + Sync> Pass<E> for ShardPartition {
     fn name(&self) -> &str {
         NAME
     }
@@ -228,7 +228,7 @@ impl Pass for ShardPartition {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let Some(mut f) = ssa.op(op).get::<func::FuncOp>() else { return Ok(()) };
         let module = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<mlirformat::dialects::builtin::ModuleOp>());

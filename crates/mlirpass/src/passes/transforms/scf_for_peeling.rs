@@ -10,7 +10,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Sym, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, scf};
@@ -47,14 +47,14 @@ impl ForLoopPeeling {
     }
 }
 
-impl Pass for ForLoopPeeling {
+impl<E: Executor + Sync> Pass<E> for ForLoopPeeling {
     fn name(&self) -> &str {
         "scf-for-loop-peeling"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        self.driver.run(cx, ssa, root, exec)?;
+        self.driver.run((exec, cx), ssa, root)?;
         // 删掉标记
         for o in ssa.op(root).preorder().collect::<Vec<_>>() {
             let Some(mut f) = ssa.op(o).get::<scf::For>() else { continue };

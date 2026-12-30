@@ -21,7 +21,7 @@ use mlirformat::Const;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, cf, scf};
 use mlircontext::{At, StaticSingleAssignment};
@@ -39,14 +39,14 @@ impl ScfToCf {
     }
 }
 
-impl Pass for ScfToCf {
+impl<E: Executor + Sync> Pass<E> for ScfToCf {
     fn name(&self) -> &str {
         "convert-scf-to-cf"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| Self::work(name, cx, ssa, root, skip))
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let name = Pass::<E>::name(self);
+        Split::run((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| Self::work(name, cx, ssa, root, skip))
     }
 }
 

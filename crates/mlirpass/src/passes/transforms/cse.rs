@@ -9,7 +9,7 @@
 
 use core::hash::{BuildHasher, BuildHasherDefault};
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Context, IdHasher, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use smallvec::SmallVec;
 use mlircontext::StaticSingleAssignment;
@@ -30,7 +30,7 @@ impl CommonSubexpressionElimination {
     }
 }
 
-impl Pass for CommonSubexpressionElimination {
+impl<E: Executor + Sync> Pass<E> for CommonSubexpressionElimination {
     fn name(&self) -> &str {
         "cse"
     }
@@ -39,14 +39,14 @@ impl Pass for CommonSubexpressionElimination {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出并行处理：进入隔离的 op 本来就换新表，互不影响；
         // 之后这里的遍历仍按原顺序判断它们是否 trivially dead，但不再进入
         // 单线程也同样先逐个借出处理（不看线程数），任何线程数产物逐字节相同
         let mut skip = IdSet::default();
         let children = isolated_children(cx.ctx(), ssa, op);
         if children.len() > 1 {
-            run_each(self, cx, ssa, children.clone(), exec)?;
+            run_each((exec, cx), self, ssa, children.clone())?;
             skip.extend(children);
         }
         eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
@@ -54,7 +54,7 @@ impl Pass for CommonSubexpressionElimination {
     }
 
     /// 成组按函数跑完各函数之后：模块顶层再消除一遍，不进入各函数（顶层没人用的常量等）
-    fn run_top<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run_top(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let skip: IdSet<OpId> = isolated_children(cx.ctx(), ssa, op).into_iter().collect();
         eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
         Ok(())
@@ -288,12 +288,12 @@ mod tests {
         (ctx, d)
     }
 
-    fn run(pm: PassManager, src: &str) -> String {
+    fn run(pm: PassManager<functable::MultiThreadExecutor>, src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        pm.run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        pm.run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 相同的常量与运算合并，属性不同的不合并
@@ -401,11 +401,11 @@ func.func @f() -> i32 {
         let body: String = (1..=N).map(|i| alloc::format!("  cf.br ^b{i}\n^b{i}:\n")).collect();
         let src = alloc::format!("func.func @f(%a: i32) -> i32 {{\n  %0 = arith.addi %a, %a : i32\n{body}  %1 = arith.addi %a, %a : i32\n  %2 = arith.muli %0, %1 : i32\n  return %2 : i32\n}}\n");
         let (ctx, ds) = setup();
-        let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let cse = || eliminate(&ds, &ctx, &mut ssa, f, &IdSet::default());
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, cse).unwrap().join().unwrap());
-        assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()).matches("arith.addi").count(), 1);
+        assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false).matches("arith.addi").count(), 1);
     }
 }

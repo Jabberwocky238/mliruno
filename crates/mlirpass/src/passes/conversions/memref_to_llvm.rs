@@ -30,7 +30,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Ty, ValueId, Context, TypeTrait, AttrTrait};
 use mlirformat::{Shaped, Scalar, Const, Printer, AffineMap};
 use mlirformat::dialects::{llvm, memref};
@@ -86,7 +86,7 @@ impl MemRefToLlvm {
 /// 用到的运行时函数（`malloc` / `free`）
 type Needed = BTreeSet<&'static str>;
 
-impl Pass for MemRefToLlvm {
+impl<E: Executor + Sync> Pass<E> for MemRefToLlvm {
     fn name(&self) -> &str {
         "finalize-memref-to-llvm"
     }
@@ -96,14 +96,14 @@ impl Pass for MemRefToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let name = self.name();
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let name = Pass::<E>::name(self);
         // `index` 位宽没指定时取数据布局里的（同 MLIR `dataLayoutAnalysis.getAtOrAbove(op)`）
         let this = Self { types: self.types.data_layout(ssa, op), ..*self };
         // 各任务可能在拆出去的函数上跑，看不到模块：模块里已有的 `func.func` 名先在这里取好
         let taken = user_funcs(ssa, op);
         let behaviors = Behaviors::upstream();
-        let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
+        let needed = Split::run_with((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
             let mut need = this.work(cx, &behaviors, ssa, root, skip, &taken);
             for k in kids {
                 need.extend(k);

@@ -1,6 +1,6 @@
 //! ELF 目标文件（`.o`）这种输出类型
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use super::{ElfArch, ElfWriter};
 use crate::{Arch, Module, ObjectBuilder, Target, TargetEmitter, TargetError};
 
@@ -18,8 +18,8 @@ impl<'i, 'a, A: ElfArch> ElfObject<'i, 'a, A> {
     }
 }
 
-impl<A: ElfArch> Target for ElfObject<'_, '_, A> {
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
-        self.writer.write_module(self.builder, exec, self.module, out)
+impl<A: ElfArch, E: Executor> Target<E> for ElfObject<'_, '_, A> {
+    fn emit(&self, exec: &E, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
+        self.writer.write_module(exec, self.builder, self.module, out)
     }
 }

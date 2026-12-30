@@ -1,7 +1,7 @@
 //! `RequestCWrappers`：给每个 `func.func` 加上 `llvm.emit_c_interface`（对应 MLIR 的 `-llvm-request-c-wrappers`），
 //! 之后 `convert-func-to-llvm` 会为它们生成 `_mlir_ciface_<名字>` 包装函数。已有这个属性的不重复加。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, OpId};
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
@@ -22,12 +22,12 @@ impl RequestCWrappers {
     }
 }
 
-impl Pass for RequestCWrappers {
+impl<E: Executor + Sync> Pass<E> for RequestCWrappers {
     fn name(&self) -> &str {
         "llvm-request-c-wrappers"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let funcs: alloc::vec::Vec<OpId> = core::iter::once(op).chain(Split::ops_within(ssa, op, &[])).filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if !ssa.op(f).data().has_attr(ssa.ctx(), EMIT_C_INTERFACE) {

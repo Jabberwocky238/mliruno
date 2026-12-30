@@ -18,7 +18,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, func, memref};
@@ -58,7 +58,7 @@ impl OneShotBufferize {
     }
 }
 
-impl Pass for OneShotBufferize {
+impl<E: Executor + Sync> Pass<E> for OneShotBufferize {
     fn name(&self) -> &str {
         "one-shot-bufferize"
     }
@@ -67,15 +67,15 @@ impl Pass for OneShotBufferize {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let fail = |m: String| PassError::new(self.name(), m);
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let fail = |m: String| PassError::new(Pass::<E>::name(self), m);
         if self.options.copy_before_write && self.options.test_analysis_only {
             return Err(fail(String::from("Invalid option: 'copy-before-write' cannot be used with 'test-analysis-only'")));
         }
         if self.options.dump_alias_sets && !self.options.test_analysis_only {
             return Err(fail(String::from("Invalid option: 'dump-alias-sets' requires 'test-analysis-only'")));
         }
-        Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op, exec).map_err(|f| f.pass_error(self.name()))
+        Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op).map_err(|f| f.pass_error(Pass::<E>::name(self)))
     }
 }
 
@@ -119,7 +119,7 @@ impl<'p, 'c> Run<'p, 'c> {
         (out, inserted)
     }
 
-    fn run(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), Failure> {
+    fn run(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), Failure> {
         let ctx = &ssa.ctx().clone();
         let options = &self.pass.options;
         if !options.copy_before_write {
@@ -139,7 +139,7 @@ impl<'p, 'c> Run<'p, 'c> {
                 }
                 if options.dump_alias_sets {
                     for &f in &analyzed {
-                        self.annotate_aliases(ssa, f, &state, exec);
+                        self.annotate_aliases(ssa, f, &state);
                     }
                 }
                 return Ok(());
@@ -390,7 +390,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 把各张量结果、块参数的别名集合（打印出的值名）标在 op 上：`__opresult_alias_set_attr__ = [[..], ..]`、
     /// `__bbarg_alias_set_attr__ = [[[..], ..], ..]`（每个 region 每个块一组）（上游 `annotateOpsWithAliasSets`）
-    fn annotate_aliases(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, state: &OneShotState, exec: &MultiThreadExecutor) {
+    fn annotate_aliases(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, state: &OneShotState) {
         let ctx = &ssa.ctx().clone();
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut wanted: Vec<ValueId> = Vec::new();
@@ -412,7 +412,7 @@ impl<'p, 'c> Run<'p, 'c> {
         }
         wanted.sort();
         wanted.dedup();
-        let texts = self.cx.dialects().value_names(ssa, &wanted, exec);
+        let texts = self.cx.dialects().value_names(ssa, &wanted);
         let name = |v: ValueId| wanted.binary_search(&v).map_or_else(|_| String::new(), |i| texts[i].clone());
         let set = |v: ValueId| AttrData::Array(state.aliases_of(v).into_iter().map(|a| ctx.str_attr(&name(a))).collect());
         let mut marks: Vec<(OpId, &str, Attr)> = Vec::new();

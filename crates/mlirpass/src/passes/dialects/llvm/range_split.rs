@@ -16,7 +16,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, ValueId, AttrData};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
@@ -42,7 +42,7 @@ impl RangeCheckSplit {
     }
 }
 
-impl Pass for RangeCheckSplit {
+impl<E: Executor + Sync> Pass<E> for RangeCheckSplit {
     fn name(&self) -> &str {
         "llvm-range-check-split"
     }
@@ -51,11 +51,11 @@ impl Pass for RangeCheckSplit {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             for _ in 0..64 {
@@ -270,14 +270,14 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(RangeCheckSplit::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(RangeCheckSplit::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
         // 复制出来的主循环要支配正确（回边上传的值是复制品，不是原循环里的）
         let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
         crate::Verifier::new().verify(&ctx, &ssa, top).unwrap();
-        PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// op_bounds：`for i in 0..n { s += d[i] * d[i + 3] }`，两次越界检查。主循环不检查，原循环照旧接在后面

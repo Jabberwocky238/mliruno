@@ -5,7 +5,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, ValueId};
 use mlirformat::{ApInt, Const, Shaped};
 use mlirformat::dialects::{arith, memref};
@@ -18,12 +18,12 @@ use crate::{Pass, PassCx, PassError};
 #[derive(Default)]
 pub struct MemRefExpand;
 
-impl Pass for MemRefExpand {
+impl<E: Executor + Sync> Pass<E> for MemRefExpand {
     fn name(&self) -> &str {
         "memref-expand"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let reshapes: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| ssa.op(o).is::<memref::ReshapeOp>()).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for r in reshapes {

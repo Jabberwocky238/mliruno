@@ -1,6 +1,6 @@
 //! `PassManager`：按顺序运行一串 pass；嵌套的管线按 op 并行。
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use mlircontext::{Lend, Context, Op, OpId, Traits, AttrData, ControlFlowGraph};
 use mlirformat::dialects::builtin;
 use mlircontext::{At, StaticSingleAssignment, LendError};
@@ -11,11 +11,11 @@ use crate::{Pass, PassCx, PassError};
 ///
 /// ```ignore
 /// let pm = PassManager::new().nest("func.func", PassManager::new().add(Canonicalize).add(CommonSubexpressionElimination));
-/// pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
+/// pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa)?;
 /// ```
-pub struct PassManager {
+pub struct PassManager<E> {
     anchor: Option<String>,
-    passes: Vec<Box<dyn Pass>>,
+    passes: Vec<Box<dyn Pass<E>>>,
     /// 每个 pass 跑完往 stderr 打一行耗时（`MLIRUNO_TIME\t<pass>\t<微秒>`，按函数的 pass 每个函数一行）：环境变量
     /// MLIRUNO_TIME_PASSES 设了时为真，建管线时读一次（查编译慢在哪个 pass，SPEC 12.18.1）
     timing: bool,
@@ -24,13 +24,13 @@ pub struct PassManager {
     stats: bool,
 }
 
-impl Default for PassManager {
+impl<E> Default for PassManager<E> {
     fn default() -> Self {
         Self { anchor: None, passes: Vec::new(), timing: std::env::var_os("MLIRUNO_TIME_PASSES").is_some(), stats: std::env::var_os("MLIRUNO_PASS_STATS").is_some() }
     }
 }
 
-impl PassManager {
+impl<E: Executor + Sync> PassManager<E> {
     /// 不限定 op 的空管线
     pub fn new() -> Self {
         Self::default()
@@ -43,14 +43,17 @@ impl PassManager {
 
     /// 追加一个 pass
     #[allow(clippy::should_implement_trait)]
-    pub fn add(mut self, pass: impl Pass + 'static) -> Self {
+    pub fn add(mut self, pass: impl Pass<E> + 'static) -> Self {
         self.passes.push(Box::new(pass));
         self
     }
 
     /// 追加嵌套管线：对当前 op 的直接子 op 中名为 `anchor` 的每一个，并行运行 `inner`；
     /// `anchor` 为 `any` 时（MLIR 的不限 op 的管线）对每个与外隔离的直接子 op 运行
-    pub fn nest(self, anchor: impl Into<String>, inner: PassManager) -> Self {
+    pub fn nest(self, anchor: impl Into<String>, inner: PassManager<E>) -> Self
+    where
+        E: 'static,
+    {
         let anchor = anchor.into();
         let inner = PassManager {
             anchor: (anchor != ANY).then(|| anchor.clone()),
@@ -63,24 +66,24 @@ impl PassManager {
 
     /// 拆成逐个 pass 的子管线（锚点不变），各带 pass 名：查错时逐个跑、每个之后看 IR。
     /// 子管线之间没有按函数成组并行，正常编译不用它
-    pub fn split(self) -> Vec<(String, PassManager)> {
+    pub fn split(self) -> Vec<(String, PassManager<E>)> {
         let anchor = self.anchor;
         let (timing, stats) = (self.timing, self.stats);
         self.passes.into_iter().map(|p| (String::from(p.name()), PassManager { anchor: anchor.clone(), passes: alloc::vec![p], timing, stats })).collect()
     }
 
     /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
-    pub fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    pub fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>) -> Result<(), PassError> {
         let top = ssa.cfg().top();
         if self.anchor.is_none() && self.needs_symbol_table() && ssa.block(top).ops().any(|o| !cx.ctx().has_trait(ssa.op(o).data(), Traits::SYMBOL_TABLE)) {
-            return self.run_in_implicit_module(cx, ssa, exec);
+            return self.run_in_implicit_module((exec, cx), ssa);
         }
         let ops: Vec<OpId> = ssa.block(top).ops().filter(|&o| self.anchor.as_deref().is_none_or(|a| matches_anchor(cx, ssa, o, a))).collect();
-        run_each(self, cx, ssa, ops, exec)
+        run_each((exec, cx), self, ssa, ops)
     }
 
     /// 顶层的 op 临时套进一个 `builtin.module`（mlir-opt 的隐式 module），在它上面跑本管线，再把 op 放回顶层
-    fn run_in_implicit_module<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run_in_implicit_module(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>) -> Result<(), PassError> {
         let top = ssa.cfg().top();
         let module = builtin::ModuleOp::default();
         let name = alloc::format!("{}.{}", <builtin::ModuleOp as Op>::DIALECT, <builtin::ModuleOp as Op>::NAME);
@@ -90,7 +93,7 @@ impl PassManager {
         let body = ssa.region_mut(ssa.op(m).regions()[0]).add_block();
         ssa.block_mut(top).splice(At::End(body));
         ssa.op_mut(m).insert(At::End(top));
-        let r = self.run_on(cx, ssa, m, exec);
+        let r = self.run_on((exec, cx), ssa, m);
         if ssa.op(m).exists() {
             ssa.block_mut(body).splice(At::Before(m));
             ssa.op_mut(m).erase();
@@ -99,7 +102,7 @@ impl PassManager {
     }
 
     /// 在 `op` 上依次跑各个 pass（查锚点）；`op` 是模块时，相邻的按函数的 pass（[`Pass::per_function`]）成组按函数并行
-    fn run_on<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run_on(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let mut i = 0;
@@ -112,15 +115,15 @@ impl PassManager {
             }
             let n = if module { self.passes[i..].iter().take_while(|q| q.per_function() && q.anchor().is_none()).count() } else { 0 };
             if n == 0 {
-                timed((self.timing, self.stats), p.name(), ssa, op, |ssa| p.run(cx, ssa, op, exec))?;
+                timed((self.timing, self.stats), p.name(), ssa, op, |ssa| p.run((exec, cx), ssa, op))?;
                 i += 1;
                 continue;
             }
             let children = isolated_children(cx.ctx(), ssa, op);
-            run_each(&Group(&self.passes[i..i + n], (self.timing, self.stats)), cx, ssa, children, exec)?;
+            run_each((exec, cx), &Group(&self.passes[i..i + n], (self.timing, self.stats)), ssa, children)?;
             // 各函数跑完后，模块顶层（隔离的子 op 以外）由要管它的 pass 再看一遍（Pass::run_top）
             for q in &self.passes[i..i + n] {
-                q.run_top(cx, ssa, op, exec)?;
+                q.run_top((exec, cx), ssa, op)?;
             }
             i += n;
         }
@@ -169,9 +172,9 @@ fn fingerprint(ssa: &StaticSingleAssignment<'_>, op: OpId) -> u64 {
 }
 
 /// 一组按函数的 pass：在一个函数上依次跑完（第二项：是否计时，见 [`PassManager::timing`]）
-struct Group<'p>(&'p [Box<dyn Pass>], (bool, bool));
+struct Group<'p, E>(&'p [Box<dyn Pass<E>>], (bool, bool));
 
-impl Pass for Group<'_> {
+impl<E: Executor + Sync> Pass<E> for Group<'_, E> {
     fn name(&self) -> &str {
         self.0.first().map_or("group", |p| p.name())
     }
@@ -182,11 +185,11 @@ impl Pass for Group<'_> {
 
     /// 依次跑；某个 pass 把函数换成了新 op（如选指令把 `llvm.func` 换成 `func.func`）时，后面的跑在新 op 上（按位置找：原来的
     /// 前一个之后、块首），删掉了（如删掉声明）时后面的不跑
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let mut op = op;
         for p in self.0 {
             let (block, prev, next) = (ssa.op(op).parent_block(), ssa.op(op).prev(), ssa.op(op).next());
-            timed(self.1, p.name(), ssa, op, |ssa| p.run(cx, ssa, op, exec))?;
+            timed(self.1, p.name(), ssa, op, |ssa| p.run((exec, cx), ssa, op))?;
             if ssa.op(op).exists() {
                 continue;
             }
@@ -204,7 +207,7 @@ impl Pass for Group<'_> {
     }
 }
 
-impl Pass for PassManager {
+impl<E: Executor + Sync> Pass<E> for PassManager<E> {
     fn name(&self) -> &str {
         "pass-manager"
     }
@@ -221,8 +224,8 @@ impl Pass for PassManager {
         self.passes.iter().any(|p| p.reads_outer_symbols())
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.run_on(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.run_on((exec, cx), ssa, op)
     }
 }
 
@@ -239,24 +242,24 @@ fn matches_anchor(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, anc
 }
 
 /// 嵌套：对直接子 op 中名为 `anchor` 的每一个运行 `inner`
-struct Nest {
+struct Nest<E> {
     anchor: String,
-    inner: PassManager,
+    inner: PassManager<E>,
 }
 
-impl Pass for Nest {
+impl<E: Executor + Sync> Pass<E> for Nest<E> {
     fn name(&self) -> &str {
         "nest"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let mut ops = Vec::new();
         for &r in ssa.op(op).regions() {
             for &b in ssa.region(r).blocks() {
                 ops.extend(ssa.block(b).ops().filter(|&o| matches_anchor(cx, ssa, o, &self.anchor)));
             }
         }
-        run_each(&self.inner, cx, ssa, ops, exec)
+        run_each((exec, cx), &self.inner, ssa, ops)
     }
 }
 
@@ -264,11 +267,11 @@ impl Pass for Nest {
 ///
 /// 分批借出（每批是线程数的若干倍）：同一时刻只有少数 op 在单独的图里。检查能不能借出、把 op 搬成单独的图都在各自的任务里做，
 /// 只有归还要独占原来的 IR，一批做完后依次归还
-pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, ops: Vec<OpId>, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+pub(super) fn run_each<E: Executor + Sync>((exec, cx): (&E, PassCx<'_>), pass: &dyn Pass<E>, ssa: &mut StaticSingleAssignment<'_>, ops: Vec<OpId>) -> Result<(), PassError> {
     // 单线程也照样借出（只是不并行）：原地跑与借出跑的编号次序不同，后面按编号排序的地方产物会分叉；借出与否只看 op，
     // 不看线程数，任何线程数产物逐字节相同
     if ops.len() <= 1 || pass.reads_outer_symbols() {
-        return ops.into_iter().try_for_each(|op| pass.run(cx, ssa, op, exec));
+        return ops.into_iter().try_for_each(|op| pass.run((exec, cx), ssa, op));
     }
     for chunk in ops.chunks(exec.threads() * 32) {
         let mut results: Vec<Option<Result<(ControlFlowGraph, Result<(), PassError>), LendError>>> = chunk.iter().map(|_| None).collect();
@@ -277,7 +280,7 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut StaticSing
                 s.execute(move || {
                     let op = loan.op();
                     *out = Some(loan.take().map(|mut child| {
-                        let ran = pass.run(cx, &mut StaticSingleAssignment::new(&mut child), op, exec);
+                        let ran = pass.run((exec, cx), &mut StaticSingleAssignment::new(&mut child), op);
                         (child, ran)
                     }));
                 }, None);
@@ -318,6 +321,7 @@ pub(super) fn isolated_children(ctx: &Context, ssa: &StaticSingleAssignment<'_>,
 
 #[cfg(test)]
 mod tests {
+    use functable::MultiThreadExecutor;
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func};
     use mlirformat::{Dialect, Dialects};
@@ -328,7 +332,7 @@ mod tests {
     /// 测试用的小 pass：删掉函数里结果没被使用的 `arith.constant`
     struct DeadConstants;
 
-    impl Pass for DeadConstants {
+    impl<E: Executor + Sync> Pass<E> for DeadConstants {
         fn name(&self) -> &str {
             "dead-constants"
         }
@@ -337,7 +341,7 @@ mod tests {
             Some("func.func")
         }
 
-        fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
             let dead: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<arith::Constant>() && !ssa.value(ssa.op(o).results()[0]).has_uses()).collect();
             for o in dead {
                 ssa.op_mut(o).erase();
@@ -396,10 +400,10 @@ func.func @h() -> i32 {
         let ds = dialects();
         let pm = PassManager::on("func.func").add(DeadConstants);
         for exec in &[MultiThreadExecutor::from(NonZeroUsize::MIN), MultiThreadExecutor::default()] {
-            let mut cfg = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+            let mut cfg = ds.parse((&crate::test_exec(), &ctx), SRC).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            pm.run(PassCx::new(&ctx, &ds), &mut ssa, exec).unwrap();
-            assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), WANT, "threads = {}", exec.threads());
+            pm.run((exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+            assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), WANT, "threads = {}", exec.threads());
         }
     }
 
@@ -408,12 +412,12 @@ func.func @h() -> i32 {
     fn panic_in_a_task_reaches_the_caller() {
         use core::sync::atomic::{AtomicUsize, Ordering};
         struct Trap<'n>(&'n AtomicUsize);
-        impl Pass for Trap<'_> {
+        impl<E: Executor + Sync> Pass<E> for Trap<'_> {
             fn name(&self) -> &str {
                 "trap"
             }
 
-            fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+            fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
                 assert!(ssa.op(op).get::<func::FuncOp>().is_some_and(|f| &*f.sym_name != "f"), "在 @f 上出错");
                 self.0.fetch_add(1, Ordering::Relaxed);
                 Ok(())
@@ -423,18 +427,18 @@ func.func @h() -> i32 {
         let ds = dialects();
         for threads in [1, 4] {
             let exec = MultiThreadExecutor::from(NonZeroUsize::new(threads).unwrap());
-            let mut cfg = ds.parse(&ctx, SRC, &exec).unwrap();
+            let mut cfg = ds.parse((&exec, &ctx), SRC).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let ran = AtomicUsize::new(0);
             let ops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
-            let run = core::panic::AssertUnwindSafe(|| run_each(&Trap(&ran), PassCx::new(&ctx, &ds), &mut ssa, ops, &exec));
+            let run = core::panic::AssertUnwindSafe(|| run_each((&exec, PassCx::new(&ctx, &ds)), &Trap(&ran), &mut ssa, ops));
             let panic = std::panic::catch_unwind(run).unwrap_err();
             assert_eq!(panic.downcast_ref::<&str>(), Some(&"在 @f 上出错"), "threads = {threads}");
             assert_eq!(ran.into_inner(), 2, "threads = {threads}");
             // 执行器还能接着用
-            let mut again_cfg = ds.parse(&ctx, SRC, &exec).unwrap();
+            let mut again_cfg = ds.parse((&exec, &ctx), SRC).unwrap();
             let again = StaticSingleAssignment::new(&mut again_cfg);
-            assert_eq!(ds.print(&ctx, &again, false, &exec), SRC, "threads = {threads}");
+            assert_eq!(ds.print((&exec, &ctx), &again, false), SRC, "threads = {threads}");
         }
     }
 
@@ -443,16 +447,16 @@ func.func @h() -> i32 {
     fn anchor_mismatch_is_an_error() {
         let ctx = Context::new();
         let ds = dialects();
-        let mut cfg = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), SRC).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new()
             .add(DeadConstants)
-            .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
+            .run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa)
             .expect("顶层 op 都是 func.func，应当能跑");
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let ret = ssa.block(ssa.region(ssa.op(f).regions()[0]).blocks()[0]).last_op().unwrap();
         let pm = PassManager::new().add(DeadConstants);
-        let err = Pass::run(&pm, PassCx::new(&ctx, &ds), &mut ssa, ret, &crate::test_exec()).unwrap_err();
+        let err = Pass::run(&pm, (&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa, ret).unwrap_err();
         assert_eq!(err.pass(), "dead-constants");
     }
 }

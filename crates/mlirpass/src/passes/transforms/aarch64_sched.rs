@@ -5,7 +5,7 @@
 //! 变量移位与位域提取 2 拍；32 位乘 3、64 位乘与 `umulh` 5；32 位除 8、64 位 16；浮点运算与转换 4、比较 / 条件选择 /
 //! 搬运 3、除法 22；NEON 整数运算 3、乘 / 重排 / 浮点 4、向量除法 13 / 22、开方 12 / 22。跳转、调用、返回、`dmb`、`brk` 是屏障。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlirformat::dialects::aarch64;
 use mlircontext::{StaticSingleAssignment, Context};
 use mlircontext::{OpId, Ty};
@@ -31,7 +31,7 @@ impl Aarch64Sched {
     }
 }
 
-impl Pass for Aarch64Sched {
+impl<E: Executor + Sync> Pass<E> for Aarch64Sched {
     fn name(&self) -> &str {
         "aarch64-sched"
     }
@@ -40,8 +40,8 @@ impl Pass for Aarch64Sched {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
 

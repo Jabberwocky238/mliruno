@@ -63,12 +63,12 @@ fn dialects() -> Dialects {
 fn round_trip(custom: &str, generic: &str) {
     let (d, mut ctx) = (dialects(), Context::new());
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, custom, &crate::test_exec()).unwrap_or_else(|e| panic!("parse custom: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), custom).unwrap_or_else(|e| panic!("parse custom: {e}"));
     let ir = StaticSingleAssignment::new(&mut cfg);
-    assert_eq!(d.print(&ctx, &ir, false, &crate::test_exec()), custom);
-    assert_eq!(d.print(&ctx, &ir, true, &crate::test_exec()), generic);
-    let mut cfg = d.parse(&ctx, generic, &crate::test_exec()).unwrap_or_else(|e| panic!("parse generic: {e}"));
-    assert_eq!(d.print(&ctx, &StaticSingleAssignment::new(&mut cfg), false, &crate::test_exec()), custom);
+    assert_eq!(d.print((&crate::test_exec(), &ctx), &ir, false), custom);
+    assert_eq!(d.print((&crate::test_exec(), &ctx), &ir, true), generic);
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), generic).unwrap_or_else(|e| panic!("parse generic: {e}"));
+    assert_eq!(d.print((&crate::test_exec(), &ctx), &StaticSingleAssignment::new(&mut cfg), false), custom);
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn traits_bitmap() {
     let d = dialects();
     let mut ctx = Context::new();
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &crate::test_exec()).unwrap();
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n").unwrap();
     let ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();
     assert!(!ctx.has_trait(ir.op(ops[0]).data(), Traits::IS_COMMUTATIVE));
@@ -115,7 +115,7 @@ fn pure_sets_speculatable_and_no_memory_effect() {
     let d = dialects();
     let mut ctx = Context::new();
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.neg %0 : i32\n", &crate::test_exec()).unwrap();
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), "%0 = t.arg : i32\n%1 = t.neg %0 : i32\n").unwrap();
     let ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();
     assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::ALWAYS_SPECULATABLE_IMPL_TRAIT));
@@ -130,7 +130,7 @@ fn without_pure_neither_bit() {
     let d = dialects();
     let mut ctx = Context::new();
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &crate::test_exec()).unwrap();
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n").unwrap();
     let ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();
     assert!(!ctx.has_trait(ir.op(ops[1]).data(), Traits::ALWAYS_SPECULATABLE_IMPL_TRAIT));
@@ -244,7 +244,7 @@ fn field_readers_read_the_field() {
     let (d, mut ctx) = (dialects(), Context::new());
     d.declare(&mut ctx);
     let src = "%0 = t.arg : !aarch64.x<0>\n%1 = t.arg : !aarch64.nzcv\n%2 = t.fsel %0 dyn implicit(%1) : !aarch64.x<0>, !aarch64.nzcv -> !aarch64.x<2>\n%3 = t.fsel %0 : !aarch64.x<0> -> !aarch64.x<2>\n%4 = t.arg : i32\n%5 = t.addi %4, %4 overflow<nsw> : i32\nt.ret %2, %3 : !aarch64.x<2>, !aarch64.x<2>\n";
-    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse: {e}"));
     let mut ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();
     let v: Vec<ValueId> = ops[..6].iter().map(|&o| ir.op(o).results()[0]).collect();
@@ -266,7 +266,7 @@ fn field_readers_read_the_field() {
 fn field_readers_refuse_another_op() {
     let (d, mut ctx) = (dialects(), Context::new());
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.cmpi slt, %0, %0 : i32\nt.ret %0 : i32\n", &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), "%0 = t.arg : i32\n%1 = t.cmpi slt, %0, %0 : i32\nt.ret %0 : i32\n").unwrap_or_else(|e| panic!("parse: {e}"));
     let ir = StaticSingleAssignment::new(&mut cfg);
     let ops: Vec<_> = ir.block(ir.cfg().top()).ops().collect();
     assert_eq!((AddI::lhs_of(&ir, ops[1]), AddI::rhs_of(&ir, ops[1])), (None, None));

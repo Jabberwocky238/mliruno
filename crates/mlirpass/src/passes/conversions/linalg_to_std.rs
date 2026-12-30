@@ -13,7 +13,7 @@ use mlirformat::{Shaped, Printer};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{func, linalg, memref};
 use mlircontext::{At, StaticSingleAssignment};
@@ -69,7 +69,7 @@ fn mangle(ctx: &Context, t: Ty) -> Option<String> {
     }
 }
 
-impl Pass for LinalgToStandard {
+impl<E: Executor + Sync> Pass<E> for LinalgToStandard {
     fn name(&self) -> &str {
         "convert-linalg-to-std"
     }
@@ -78,7 +78,7 @@ impl Pass for LinalgToStandard {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && (ssa.op(o).is::<linalg::Generic>() || self.table.contains(ssa.op(o).name()))).collect();
         let Some(&top) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Ok(()) };
@@ -87,20 +87,20 @@ impl Pass for LinalgToStandard {
             let name = match b.ssa.op(o).get::<linalg::Generic>() {
                 Some(g) => match g.library_call.map(|x| ctx.attr_data(x)) {
                     Some(AttrData::Str { text: lit, .. }) => String::from(ctx.sym_str(*lit)),
-                    _ => return Err(PassError::new(self.name(), "No library call defined for op").at(o)),
+                    _ => return Err(PassError::new(Pass::<E>::name(self), "No library call defined for op").at(o)),
                 },
                 None => {
                     let n = b.ssa.op(o).name().replace('.', "_");
                     let mut parts = Vec::new();
                     for &v in b.ssa.op(o).operands() {
-                        let Some(m) = mangle(ctx, b.ssa.value(v).ty()) else { return Err(PassError::new(self.name(), "No library call defined for op").at(o)) };
+                        let Some(m) = mangle(ctx, b.ssa.value(v).ty()) else { return Err(PassError::new(Pass::<E>::name(self), "No library call defined for op").at(o)) };
                         parts.push(m);
                     }
                     alloc::format!("{n}_{}", parts.join("_"))
                 }
             };
             if !b.ssa.op(o).results().is_empty() {
-                return Err(PassError::new(self.name(), "Library call for linalg operation can be generated only for ops that have void return types").at(o));
+                return Err(PassError::new(Pass::<E>::name(self), "Library call for linalg operation can be generated only for ops that have void return types").at(o));
             }
             let operands = b.ssa.op(o).operands().to_vec();
             let types: Vec<Ty> = operands.iter().map(|&v| dynamic_layout(ctx, b.ssa.value(v).ty())).collect();

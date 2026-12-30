@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, RegionId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
@@ -60,12 +60,12 @@ impl ForLoopSpecialization {
     }
 }
 
-impl Pass for ForLoopSpecialization {
+impl<E: Executor + Sync> Pass<E> for ForLoopSpecialization {
     fn name(&self) -> &str {
         "scf-for-loop-specialization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         for op in ssa.op(root).postorder() {
             let Some(f) = ssa.op(op).get::<scf::For>() else { continue };
             if !ssa.op(op).results().is_empty() {
@@ -91,12 +91,12 @@ impl ParallelLoopSpecialization {
     }
 }
 
-impl Pass for ParallelLoopSpecialization {
+impl<E: Executor + Sync> Pass<E> for ParallelLoopSpecialization {
     fn name(&self) -> &str {
         "scf-parallel-loop-specialization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         for op in ssa.op(root).postorder() {
             let Some(p) = ssa.op(op).get::<scf::ParallelOp>() else { continue };
             if !ssa.op(op).results().is_empty() {
@@ -145,12 +145,12 @@ fn positive_const(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
     ctx.attr_data(c.value).as_i64().is_some_and(|i| i > 0)
 }
 
-impl Pass for ForLoopRangeFolding {
+impl<E: Executor + Sync> Pass<E> for ForLoopRangeFolding {
     fn name(&self) -> &str {
         "scf-for-loop-range-folding"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         for lp in ssa.op(root).postorder() {
             let Some(f) = ssa.op(lp).get::<scf::For>() else { continue };
             let Some(&body) = ssa.region(f.region).blocks().first() else { continue };

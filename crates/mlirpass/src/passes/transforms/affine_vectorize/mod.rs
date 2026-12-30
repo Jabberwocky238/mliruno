@@ -15,7 +15,7 @@ mod matched;
 mod pattern;
 mod vectorizer;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::analysis::{AffineLoops, Reduction};
 use cursor::Cursor;
 use crate::behaviors::Combiner as Kind;
@@ -64,20 +64,20 @@ impl AffineVectorize {
     }
 }
 
-impl Pass for AffineVectorize {
+impl<E: Executor + Sync> Pass<E> for AffineVectorize {
     fn name(&self) -> &str {
         "affine-super-vectorize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         if !self.fastest.is_empty() && self.fastest.len() != self.sizes.len() {
-            return Err(PassError::new(self.name(), "Fastest varying pattern specified with different size than the vector size."));
+            return Err(PassError::new(Pass::<E>::name(self), "Fastest varying pattern specified with different size than the vector size."));
         }
         if self.reductions && self.sizes.len() != 1 {
-            return Err(PassError::new(self.name(), "Vectorizing reductions is supported only for 1-D vectors."));
+            return Err(PassError::new(Pass::<E>::name(self), "Vectorizing reductions is supported only for 1-D vectors."));
         }
         if self.sizes.iter().any(|&s| s <= 0) {
-            return Err(PassError::new(self.name(), "Vectorization factor must be greater than zero."));
+            return Err(PassError::new(Pass::<E>::name(self), "Vectorization factor must be greater than zero."));
         }
         if self.sizes.is_empty() || self.sizes.len() > 3 {
             return Ok(());

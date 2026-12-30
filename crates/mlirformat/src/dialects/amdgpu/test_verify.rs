@@ -20,7 +20,7 @@ fn dialects() -> Dialects {
 fn verify<T: Op + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
-    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse: {e}"));
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let id = ssa.block(ssa.cfg().top()).ops().flat_map(|top| ssa.op(top).preorder().collect::<Vec<_>>()).find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
     ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op>::NAME))

@@ -43,7 +43,7 @@ fn main() {
         let mut c = CodeCache::new(native()).unwrap();
         let t = Instant::now();
         for b in &blocks {
-            c.install(CodeTier::Baseline, b, &no_host).unwrap();
+            c.install(&MultiThreadExecutor::from(NonZeroUsize::MIN), CodeTier::Baseline, b, &no_host).unwrap();
         }
         t.elapsed()
     });
@@ -55,7 +55,7 @@ fn main() {
                 best(&format!("{name}，{threads} 线程"), n, || {
                     let mut c = CodeCache::new(native()).unwrap();
                     let t = Instant::now();
-                    c.install_module(CodeTier::Baseline, blocks, &[], &no_host, &exec).unwrap();
+                    c.install_module(&exec, CodeTier::Baseline, blocks, &[], &no_host).unwrap();
                     t.elapsed()
                 });
             }

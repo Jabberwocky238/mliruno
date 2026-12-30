@@ -13,7 +13,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, TypeData, Sym, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{Shaped, AffineMap};
 use mlirformat::dialects::{func, memref};
@@ -41,7 +41,7 @@ impl Default for BufferResultsToOutParams {
     }
 }
 
-impl Pass for BufferResultsToOutParams {
+impl<E: Executor + Sync> Pass<E> for BufferResultsToOutParams {
     fn name(&self) -> &str {
         "buffer-results-to-out-params"
     }
@@ -50,10 +50,10 @@ impl Pass for BufferResultsToOutParams {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-        OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(ctx, op).map_err(|(o, m)| PassError::new(self.name(), m).at(o))
+        OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(ctx, op).map_err(|(o, m)| PassError::new(Pass::<E>::name(self), m).at(o))
     }
 }
 

@@ -10,7 +10,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, Ty};
 use mlircontext::StaticSingleAssignment;
 
@@ -29,14 +29,14 @@ impl ReconcileUnrealizedCasts {
 
 const NAME: &str = "builtin.unrealized_conversion_cast";
 
-impl Pass for ReconcileUnrealizedCasts {
+impl<E: Executor + Sync> Pass<E> for ReconcileUnrealizedCasts {
     fn name(&self) -> &str {
         "reconcile-unrealized-casts"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let name = Pass::<E>::name(self);
+        Split::run((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
             Self::work(ssa, root, skip);
             Ok(())
         })

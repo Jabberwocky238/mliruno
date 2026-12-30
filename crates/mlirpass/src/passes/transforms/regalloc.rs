@@ -29,7 +29,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use mlircontext::{BlockId, TypeData, IdMap, IdSet, Op, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::func;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -362,8 +362,8 @@ pub(super) trait Config: Send + Sync {
     /// 用 Fastalloc（见 [`run`]）
     fn is_fast(&self) -> bool;
     /// 只分配、建栈帧
-    fn allocate(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), String> {
-        run(ssa, cx.dialects(), op, &self.isa(), self.is_fast(), exec)
+    fn allocate(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), String> {
+        run(exec, ssa, cx.dialects(), op, &self.isa(), self.is_fast())
     }
 }
 
@@ -387,7 +387,7 @@ pub(super) fn bodies(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<RegionId
 /// 各函数分三相：准备（改 SSA，到 [`Prog`] 建好为止）→ 分配（只读 [`Prog`]，纯计算）→ 收尾（按分配结果改写、建帧）。
 /// 先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾。函数之间没有共享状态（各函数只改自己的区域、
 /// 编号只增不复用），产物与逐个函数串行做逐字节相同（统筹核过：开 / 关、线程数 1 / 4，release、dev 全 bench）
-pub(super) fn run<I: Isa>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exec: &MultiThreadExecutor) -> Result<(), String> {
+pub(super) fn run<I: Isa>(exec: &(impl Executor + Sync), ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool) -> Result<(), String> {
     let ctx = &ssa.ctx().clone();
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();

@@ -14,7 +14,7 @@ use crate::consts::CtxBuild;
 use mlirformat::Shaped;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, FloatKind, OpId, Signedness, Ty, TypeData, ValueId, Sym, Context};
 use mlirformat::dialects::{amdgpu, arith, cf, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -54,12 +54,12 @@ impl AmdgpuEmulateAtomics {
     }
 }
 
-impl Pass for AmdgpuEmulateAtomics {
+impl<E: Executor + Sync> Pass<E> for AmdgpuEmulateAtomics {
     fn name(&self) -> &str {
         "amdgpu-emulate-atomics"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut b = Build::new(ssa, cx.dialects());

@@ -6,7 +6,7 @@
 use crate::consts::Signature;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, ShapedKind, Signedness, Ty, TypeData, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{func, tosa};
@@ -41,13 +41,13 @@ fn signless_function(ctx: &Context, ty: Ty) -> Option<Ty> {
     Some(ctx.ty(new)).filter(|n| *n != ty)
 }
 
-impl Pass for TosaConvertIntegerTypeToSignless {
+impl<E: Executor + Sync> Pass<E> for TosaConvertIntegerTypeToSignless {
     fn name(&self) -> &str {
         "tosa-convert-integer-type-to-signless"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let ctx = _cx.ctx();
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         for op in ops {
             if let Some(f) = ssa.op(op).get::<func::FuncOp>()

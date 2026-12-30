@@ -68,16 +68,16 @@ fn run(ir: &str, optimize: bool, args: [u64; 4]) -> u64 {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, ir, &one_thread()).unwrap_or_else(|e| panic!("{e}"));
+    let mut cfg = ds.parse((&one_thread(), &ctx), ir).unwrap_or_else(|e| panic!("{e}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let pm = if optimize { PassManager::new().add(JumpThreading::new()) } else { PassManager::new() };
-    pm.add(Select::new()).add(Alloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{e}"));
+    pm.add(Select::new()).add(Alloc::new()).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{e}"));
     let m = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(m).regions()[0]).blocks()[0];
     let b = ObjectBuilder::new();
     let obj = ElfObject::new(ElfWriter::new(arch()), &b, Module::new(&ds, &ctx, &ssa, body));
     let mut jit = JitEngine::new(arch()).unwrap();
-    jit.add(&obj, &one_thread(), &|_: &str| None).unwrap();
+    jit.add(&one_thread(), &obj, &|_: &str| None).unwrap();
     // SAFETY: 装进去的 f 收四个 i64、返回 i64
     let f = unsafe { core::mem::transmute::<usize, extern "C" fn(u64, u64, u64, u64) -> u64>(jit.function("f").unwrap().addr() as usize) };
     let [c, x, d, y] = args;

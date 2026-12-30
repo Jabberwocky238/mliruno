@@ -8,11 +8,11 @@ to aarch64 instructions — always on `SsaCfg`.
 Each pass is a struct. `PassManager` is itself a `Pass`, so managers nest.
 
 ```rust
-pub trait Pass: Send + Sync {
+pub trait Pass<E: Executor + Sync>: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }   // e.g. Some("func.func")
     fn per_function(&self) -> bool { false }    // only touches one function at a time
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId)
         -> Result<(), PassError>;
 }
 ```
@@ -32,7 +32,7 @@ pub trait Pass: Send + Sync {
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
+pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa)?;
 ```
 
 - `PassManager::on(anchor)` runs its passes, in order, on every top-level op named `anchor`.

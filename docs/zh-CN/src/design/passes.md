@@ -7,11 +7,11 @@
 每个 pass 是一个结构体。`PassManager` 本身也是 `Pass`，所以可以嵌套。
 
 ```rust
-pub trait Pass: Send + Sync {
+pub trait Pass<E: Executor + Sync>: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }   // 例如 Some("func.func")
     fn per_function(&self) -> bool { false }    // 只改单个函数内部
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId)
         -> Result<(), PassError>;
 }
 ```
@@ -28,7 +28,7 @@ pub trait Pass: Send + Sync {
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
+pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa)?;
 ```
 
 - `PassManager::on(anchor)` 对每个名为 `anchor` 的顶层 op 依次运行各 pass。`nest(anchor, inner)` 对当前 op 的

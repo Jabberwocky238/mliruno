@@ -353,7 +353,7 @@ mod tests {
     fn lookup_insert_erase() {
         let (mut ctx, ds) = (Context::new(), dialects());
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), SRC).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let symbols: Table<dyn SymbolOp> = Table::symbols();
         let m = ssa.block(ssa.cfg().top()).first_op().unwrap();
@@ -388,7 +388,7 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
         let src = "module {\n  module @inner {\n    func.func @h(%arg0: i32) -> i32 {\n      %0 = arith.addi %arg0, %arg0 : i32\n      return %0 : i32\n    }\n  }\n  func.func @g() {\n    return\n  }\n}\n";
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let symbols: Table<dyn SymbolOp> = Table::symbols();
         let add = ssa.cfg().all_ops().find(|&o| ssa.op(o).is::<arith::AddI>()).unwrap();

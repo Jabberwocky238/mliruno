@@ -1143,10 +1143,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 两万个 `or` 连成一串：在小栈的线程上也走得完（读合并要收整棵 `or` 树的叶子）
@@ -1159,7 +1159,7 @@ mod tests {
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let ctx = Context::new();
-        let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];

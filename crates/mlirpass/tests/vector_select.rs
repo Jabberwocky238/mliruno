@@ -239,7 +239,7 @@ fn converts(out: &mut Vec<Case>) {
 }
 
 /// 全部用例选出的 op 依次排开（去掉方言名，搬参数与返回的也在内；选不出来为"不支持"），与记下的逐行比；不同时报出是哪几行
-fn check<P: Pass + 'static>(dialect: &str, expected: &str, pass: impl Fn() -> P) {
+fn check<P: Pass<functable::MultiThreadExecutor> + 'static>(dialect: &str, expected: &str, pass: impl Fn() -> P) {
     let mut ds = Dialects::new();
     ds.add(dialect!(Builtin));
     ds.add(dialect!(Func));
@@ -262,11 +262,11 @@ fn check<P: Pass + 'static>(dialect: &str, expected: &str, pass: impl Fn() -> P)
     let (mut got, mut full) = (Vec::with_capacity(cases.len()), String::new());
     for c in &cases {
         let ir = c.ir();
-        let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap_or_else(|e| panic!("{}：{e:?}\n{ir}", c.name));
+        let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap_or_else(|e| panic!("{}：{e:?}\n{ir}", c.name));
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        let ops = match PassManager::new().add(pass()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec) {
+        let ops = match PassManager::new().add(pass()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa) {
             Ok(_) => {
-                let out = ds.print(&ctx, &ssa, false, &exec);
+                let out = ds.print((&exec, &ctx), &ssa, false);
                 writeln!(full, "=== {dialect} {}\n{out}", c.name).unwrap();
                 out.lines().filter_map(op).collect::<Vec<_>>().join(" ")
             }

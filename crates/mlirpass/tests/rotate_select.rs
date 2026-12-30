@@ -25,10 +25,10 @@ fn select(op: &str, w: u32, second: &str, fixed: bool) -> (usize, usize) {
     let exec = one_thread();
     let (k, n) = if fixed { (format!("%k = llvm.mlir.constant(5 : i{w}) : i{w}\n"), "%k") } else { (String::new(), "%n") };
     let ir = format!("module {{\nllvm.func @f(%a: i{w}, %b: i{w}, %n: i{w}) -> i{w} {{\n{k}%r = llvm.intr.{op}(%a, {second}, {n}) : (i{w}, i{w}, i{w}) -> i{w}\nllvm.return %r : i{w}\n}}\n}}\n");
-    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToX86::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    let out = ds.print(&ctx, &ssa, false, &exec);
+    PassManager::new().add(LlvmToX86::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    let out = ds.print((&exec, &ctx), &ssa, false);
     (out.matches("x86.rol_").count() + out.matches("x86.ror_").count(), out.matches("x86.or_").count())
 }
 

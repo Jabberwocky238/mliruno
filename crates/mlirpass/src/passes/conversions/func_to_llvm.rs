@@ -20,7 +20,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, Sym, OpId, Ty, ValueId, Context, TypeTrait, AttrTrait};
 use mlirformat::{Shaped, Printer, AffineMap};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
@@ -57,7 +57,7 @@ const BARE_PTR: &str = "llvm.bareptr";
 const EMIT_C_INTERFACE: &str = "llvm.emit_c_interface";
 const VARARGS: &str = "func.varargs";
 
-impl Pass for FuncToLlvm {
+impl<E: Executor + Sync> Pass<E> for FuncToLlvm {
     fn name(&self) -> &str {
         "convert-func-to-llvm"
     }
@@ -67,15 +67,15 @@ impl Pass for FuncToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         // 指针位宽取模块上的 `llvm.data_layout`（同 MLIR `ConvertFuncToLLVMPass`）
         let me = Self { types: self.types.llvm_data_layout(ssa, op), ..*self };
         let this = &me;
         if ssa.op(op).is::<func::FuncOp>() {
-            return Err(PassError::new(this.name(), "须跑在模块上（要把 func.func 换成 llvm.func）").at(op));
+            return Err(PassError::new(Pass::<E>::name(this), "须跑在模块上（要把 func.func 换成 llvm.func）").at(op));
         }
-        let name = this.name();
+        let name = Pass::<E>::name(this);
         // 调用处要知道被调函数是否 bare-ptr：先记下模块里带 `llvm.bareptr` 的函数（任务里只看得到自己的函数）
         let mut bare_fns: Vec<String> = Vec::new();
         for &r in ssa.op(op).regions() {
@@ -91,7 +91,7 @@ impl Pass for FuncToLlvm {
         }
         // 转换前已有的 `unrealized_conversion_cast`（转换后没人用的只删本 pass 建的，同上游的物化清理）
         let old_casts: mlircontext::IdSet<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<UnrealizedConversionCast>()).collect();
-        let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
+        let needed = Split::run_with((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
             let mut need = this.work(name, cx, ssa, root, skip, &bare_fns)?;
             for k in kids {
                 need.extend(k);

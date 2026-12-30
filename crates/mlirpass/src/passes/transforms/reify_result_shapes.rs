@@ -5,7 +5,7 @@ use mlirformat::Shaped;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::tensor;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -24,12 +24,12 @@ impl Default for ReifyResultShapes {
     }
 }
 
-impl Pass for ReifyResultShapes {
+impl<E: Executor + Sync> Pass<E> for ReifyResultShapes {
     fn name(&self) -> &str {
         "reify-result-shapes"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>() || ssa.op(o).is::<tensor::ConcatOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);

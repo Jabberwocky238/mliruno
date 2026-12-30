@@ -15,7 +15,7 @@ use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{cf, llvm};
 use mlircontext::{At, StaticSingleAssignment};
@@ -37,7 +37,7 @@ impl CfToLlvm {
     }
 }
 
-impl Pass for CfToLlvm {
+impl<E: Executor + Sync> Pass<E> for CfToLlvm {
     fn name(&self) -> &str {
         "convert-cf-to-llvm"
     }
@@ -47,9 +47,9 @@ impl Pass for CfToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let name = self.name();
-        let sites = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Sites>| {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let name = Pass::<E>::name(self);
+        let sites = Split::run_with((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Sites>| {
             let mut sites: Sites = kids.into_iter().flatten().collect();
             sites.extend(self.work(name, cx, ssa, root, skip)?);
             Ok(sites)

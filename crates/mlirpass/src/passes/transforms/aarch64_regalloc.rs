@@ -14,7 +14,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
 use mlircontext::StaticSingleAssignment;
@@ -75,7 +75,7 @@ impl Config for Aarch64RegAlloc {
     }
 }
 
-impl Pass for Aarch64RegAlloc {
+impl<E: Executor + Sync> Pass<E> for Aarch64RegAlloc {
     fn name(&self) -> &str {
         "aarch64-regalloc"
     }
@@ -85,13 +85,13 @@ impl Pass for Aarch64RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         // 死写在这里先删一次：跨调用的（溢出后读回改成重算的常量）这时就能删；aarch64-post-ra 再删它前面几步新产生的，
         // 记在函数上的出参区也由它用完后删
-        PreRegAllocStep::run(cx, ssa, op, self, exec)
-            .and_then(|()| self.allocate(cx, ssa, op, exec))
-            .and_then(|()| DeadSlotElimStep::run(cx, ssa, op, self, exec))
-            .map_err(|e| PassError::new(self.name(), e))
+        PreRegAllocStep::run((exec, cx), ssa, op, self)
+            .and_then(|()| self.allocate((exec, cx), ssa, op))
+            .and_then(|()| DeadSlotElimStep::run((exec, cx), ssa, op, self))
+            .map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
 

@@ -239,7 +239,7 @@ mod tests {
         ds.add(cf::CfDialect::all());
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
         Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))

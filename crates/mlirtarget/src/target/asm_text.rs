@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use mlirformat::dialects::func::FuncOp;
 
 use super::{Module, Target};
@@ -23,8 +23,8 @@ impl<'i, 'a> AsmText<'i, 'a> {
     }
 }
 
-impl Target for AsmText<'_, '_> {
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
+impl<E: Executor> Target<E> for AsmText<'_, '_> {
+    fn emit(&self, exec: &E, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         let m = self.module;
         let funcs: Vec<_> = m.ops().into_iter().filter_map(|op| m.ssa.op(op).get::<FuncOp>()).filter(|f| !m.ssa.region(f.body).blocks().is_empty()).collect();
         out.write_all(b"\t.text\n")?;

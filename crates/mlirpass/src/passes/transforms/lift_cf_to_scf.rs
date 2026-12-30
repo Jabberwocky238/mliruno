@@ -14,7 +14,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, cf, func, scf, ub};
@@ -42,12 +42,12 @@ impl LiftControlFlowToScf {
     }
 }
 
-impl Pass for LiftControlFlowToScf {
+impl<E: Executor + Sync> Pass<E> for LiftControlFlowToScf {
     fn name(&self) -> &str {
         "lift-cf-to-scf"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let funcs: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
@@ -61,7 +61,7 @@ impl Pass for LiftControlFlowToScf {
                 }
                 for r in ssa.op(o).regions().to_vec() {
                     let mut l = Lift { b: Build::new(ssa, cx.dialects()), branch: &self.branch, region: r, results: &results, undef: Vec::new(), switch: Vec::new(), exits: Vec::new() };
-                    l.run(ctx).map_err(|m| PassError::new(self.name(), m))?;
+                    l.run(ctx).map_err(|m| PassError::new(Pass::<E>::name(self), m))?;
                 }
             }
         }

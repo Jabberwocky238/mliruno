@@ -20,7 +20,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Context, IdMap, IdSet, Sym, OpId, RegionId, Traits, Ty, ValueId, AttrTrait, TypeTrait};
 use mlirformat::dialects::{cf, func, llvm};
 use mlirformat::dialects::dlti::DlSpec;
@@ -191,7 +191,7 @@ impl Inline {
     }
 }
 
-impl Pass for Inline {
+impl<E: Executor + Sync> Pass<E> for Inline {
     fn name(&self) -> &str {
         "inline"
     }
@@ -200,10 +200,10 @@ impl Pass for Inline {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
-            return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.ctx().sym_str(ssa.op(op).data().name()))).at(op));
+            return Err(PassError::new(Pass::<E>::name(self), alloc::format!("{} 不是符号表，不能跑 inline", ssa.ctx().sym_str(ssa.op(op).data().name()))).at(op));
         }
         let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), graph: CallGraph::new(), distinct_next: None, refs: None, growth: IdMap::default(), cyclic: IdSet::default(), sizes: IdMap::default() };
         st.find_discardable(ctx, ssa);
@@ -214,7 +214,7 @@ impl Pass for Inline {
         }
         for scc in all {
             for _ in 0..self.max_iterations.max(1) {
-                self.optimize(cx, ssa, &scc, &st, exec)?;
+                self.optimize((exec, cx), ssa, &scc, &st)?;
                 if self.canonicalize {
                     // 规范化会删改 op，引用计数下次重建
                     st.refs = None;
@@ -556,7 +556,7 @@ fn count_ops_at(ssa: &StaticSingleAssignment<'_>, call: OpId, target: OpId) -> (
 
 impl Inline {
     /// 整理分量里的函数（MLIR `optimizeSCC`）：跳过已死的、含嵌套函数的
-    fn optimize<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, scc: &[OpId], st: &State, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn optimize(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, scc: &[OpId], st: &State) -> Result<(), PassError> {
         if !self.canonicalize {
             return Ok(());
         }
@@ -565,7 +565,7 @@ impl Inline {
             if st.dead.contains(&f) || !ssa.op(f).exists() || ssa.op(f).preorder().skip(1).any(|o| is_node(ssa, o)) {
                 continue;
             }
-            canon.run(cx, ssa, f, exec)?;
+            canon.run((exec, cx), ssa, f)?;
         }
         Ok(())
     }
@@ -1757,10 +1757,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(Inline::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 多块的被调者返回字面结构体（Rust 的标量对）：后一半按字段拆成两个块参数，开头拼回结构体；不留结构体块参数
@@ -2068,10 +2068,10 @@ func.func @caller() -> i32 {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(200))).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(Inline::new().callee_limit(Some(200))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..];
         assert!(f.contains("llvm.call @slow"), "{got}");
     }
@@ -2109,10 +2109,10 @@ func.func @caller() -> i32 {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(30))).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(Inline::new().callee_limit(Some(30))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..got.find("llvm.func @g").expect("g")];
         assert!(f.contains("llvm.call @name"), "{got}");
         let g = &got[got.find("llvm.func @g").expect("g")..];
@@ -2204,10 +2204,10 @@ func.func @caller() -> i32 {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(200))).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(Inline::new().callee_limit(Some(200))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..];
         assert_eq!(f.matches("llvm.call @big").count(), 1, "冷路径上的那次留着、热路径上的内联：{got}");
     }

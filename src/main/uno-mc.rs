@@ -253,7 +253,7 @@ fn run(cli: &Cli) -> Result<bool, String> {
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let mut obj = Memory::new();
         ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module::new(&arch.dialects, &ctx, &ssa, ssa.cfg().top()))
-            .emit(&mut obj, &exec)
+            .emit(&exec, &mut obj)
             .map_err(|e| format!("{name}: {e}"))?;
         write_out(&cli.output, obj.bytes())?;
         return Ok(true);

@@ -150,15 +150,15 @@ fn compile(jit: &mut JitEngine, ir: &str) -> CodeId {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Select::new()).add(RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    PassManager::new().add(Select::new()).add(RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     let top = ssa.cfg().top();
     let module = ssa.block(top).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];
     let b = ObjectBuilder::new();
     let obj = ElfObject::new(ElfWriter::new(machine()), &b, Module::new(&ds, &ctx, &ssa, body));
-    let ids = jit.add(&obj, &exec, &|_| None).unwrap();
+    let ids = jit.add(&exec, &obj, &|_| None).unwrap();
     assert_eq!(ids.len(), 1);
     ids[0]
 }

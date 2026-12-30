@@ -7,7 +7,7 @@
 //! op 的创建顺序与上游一致，输出逐行对得上。
 
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar};
 use mlirformat::dialects::arith::{self, CmpFPredicate};
@@ -39,13 +39,13 @@ impl ComplexToStandard {
     }
 }
 
-impl Pass for ComplexToStandard {
+impl<E: Executor + Sync> Pass<E> for ComplexToStandard {
     fn name(&self) -> &str {
         "convert-complex-to-standard"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.lowering.run(self.name(), cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
     }
 }
 

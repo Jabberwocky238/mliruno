@@ -14,7 +14,7 @@ use crate::consts::{CtxBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::{arith, async_, builtin, func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
@@ -452,12 +452,12 @@ fn value_inner(ctx: &Context, t: Ty) -> Option<Ty> {
     async_::ValueType::of(t, ctx).map(|v| v.value)
 }
 
-impl Pass for ConvertAsyncToLlvm {
+impl<E: Executor + Sync> Pass<E> for ConvertAsyncToLlvm {
     fn name(&self) -> &str {
         "convert-async-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let Some(body) = module_body(ssa, root) else { return Ok(()) };
         let c = Conv { cx, module: root, body, types: LlvmTypes::default() };
         c.declare_api(ssa);
@@ -467,7 +467,7 @@ impl Pass for ConvertAsyncToLlvm {
             }
         }
         if let Some(o) = ssa.op(root).preorder().find(|&o| ssa.op(o).dialect() == "async") {
-            return Err(PassError::new(self.name(), alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
+            return Err(PassError::new(Pass::<E>::name(self), alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
         }
         c.retype(ssa);
         Ok(())

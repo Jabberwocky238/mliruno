@@ -7,7 +7,7 @@
 use crate::consts::CtxBuild;
 use alloc::string::String;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::builtin;
 use mlircontext::StaticSingleAssignment;
@@ -29,25 +29,25 @@ impl SetLlvmModuleDataLayout {
 /// LLVM 数据布局各段的开头（`LangRef` 的 Data Layout）
 const SPEC_HEADS: &[&str] = &["e", "E", "m:", "p", "i", "f", "v", "a", "n", "S", "A", "P", "G", "F", "ni:", "s"];
 
-impl Pass for SetLlvmModuleDataLayout {
+impl<E: Executor + Sync> Pass<E> for SetLlvmModuleDataLayout {
     fn name(&self) -> &str {
         "set-llvm-module-datalayout"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let ctx = _cx.ctx();
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         if let Some(bad) = self.layout.split('-').filter(|_| !self.layout.is_empty()).find(|s| !SPEC_HEADS.iter().any(|h| s.starts_with(h))) {
-            return Err(PassError::new(self.name(), alloc::format!("数据布局里不认识的一段：`{bad}`")).at(root));
+            return Err(PassError::new(Pass::<E>::name(self), alloc::format!("数据布局里不认识的一段：`{bad}`")).at(root));
         }
         let Some(mut m) = ssa.op(root).get::<builtin::ModuleOp>() else {
-            return Err(PassError::new(self.name(), "只能跑在 builtin.module 上").at(root));
+            return Err(PassError::new(Pass::<E>::name(self), "只能跑在 builtin.module 上").at(root));
         };
         let value = ctx.str_attr(&self.layout);
         match m.attrs.iter_mut().find(|a| ctx.sym_str(a.0) == "llvm.data_layout") {
             Some(a) => a.1 = value,
             None => m.attrs.push((ctx.sym("llvm.data_layout"), value)),
         }
-        ssa.op_mut(root).update(&m).map_err(|e| PassError::new(self.name(), alloc::format!("{e:?}")))?;
+        ssa.op_mut(root).update(&m).map_err(|e| PassError::new(Pass::<E>::name(self), alloc::format!("{e:?}")))?;
         Ok(())
     }
 }

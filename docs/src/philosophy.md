@@ -10,7 +10,7 @@ forces in the code.
 Compilers are usually written sequentially and parallelised later, one hot spot at a time. mliruno
 inverts that: the unit of work is designed to be split from the start.
 
-- Every parse, translation and pass **receives an executor** (`&functable::MultiThreadExecutor`).
+- Every parse, translation and pass **receives an executor** (`&impl functable::Executor`).
   The library never makes one; only an entry point (a tool's `main`) does, and decides how many
   threads it has. There are no parallel `_in` variants of functions — the executor
   is part of the one and only signature.

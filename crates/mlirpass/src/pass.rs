@@ -1,6 +1,7 @@
 //! `Pass` trait 与 pass 运行时可用的上下文。
 
-use functable::MultiThreadExecutor;
+
+use functable::Executor;
 use mlircontext::{Context, OpId};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Dialects;
@@ -29,7 +30,9 @@ impl<'c> PassCx<'c> {
 }
 
 /// 一个 pass：在一个 op（及其内部）上做变换。会被多个线程同时调用（各自处理不同的 op），所以要 `Send + Sync`。
-pub trait Pass: Send + Sync {
+///
+/// `E` 是执行器的类型：放在 trait 上，`dyn Pass<E>` 才成立
+pub trait Pass<E: Executor + Sync>: Send + Sync {
     /// pass 名（报错、流水线描述用）
     fn name(&self) -> &str;
 
@@ -60,10 +63,10 @@ pub trait Pass: Send + Sync {
 
     /// 成组按函数跑完模块里各个隔离的子 op 之后，在模块 `op` 上只处理顶层（不进入那些子 op）；缺省什么都不做。
     /// 也会处理模块顶层 op 的按函数 pass（如 cse 删顶层没人用的常量）实现它
-    fn run_top<'a>(&self, _cx: PassCx<'_>, _ssa: &mut StaticSingleAssignment<'_>, _op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run_top(&self, _: (&E, PassCx<'_>), _ssa: &mut StaticSingleAssignment<'_>, _op: OpId) -> Result<(), PassError> {
         Ok(())
     }
 
-    /// 在 `ssa` 中的 `op` 上运行；需要并行时把子任务交给 `exec`
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError>;
+    /// 在 `ssa` 中的 `op` 上运行；需要并行时把子任务交给执行器
+    fn run(&self, exec: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError>;
 }

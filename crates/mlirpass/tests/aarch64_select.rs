@@ -23,10 +23,10 @@ fn select(ir: &str) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    ds.print(&ctx, &ssa, false, &exec)
+    PassManager::new().add(LlvmToAarch64::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    ds.print((&exec, &ctx), &ssa, false)
 }
 
 /// `((x ^ y) & m) ^ y`；`m` 为 `None` 时掩码是常量 0xff；`reuse` 时内层 `xor` 还另有用处（加到结果上）
@@ -328,10 +328,10 @@ fn select_peephole(ir: &str) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::new()).add(mlirpass::Aarch64Peephole::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    ds.print(&ctx, &ssa, false, &exec)
+    PassManager::new().add(LlvmToAarch64::new()).add(mlirpass::Aarch64Peephole::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    ds.print((&exec, &ctx), &ssa, false)
 }
 
 /// `(a & 0xf0) <p> k` 的结果给 `cond_br`
@@ -498,11 +498,11 @@ fn select_on_a_small_stack(ir: &str) -> String {
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, ir, &one_thread()).unwrap();
+    let mut cfg = ds.parse((&one_thread(), &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    let go = || PassManager::new().add(LlvmToAarch64::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap();
+    let go = || PassManager::new().add(LlvmToAarch64::new()).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
-    ds.print(&ctx, &ssa, false, &one_thread())
+    ds.print((&one_thread(), &ctx), &ssa, false)
 }
 
 /// `switch` 的条件是一万个 `and` 连成的一串：上界逐个往上看，在小栈的线程上也选得完；上界取其中最小的掩码（3），

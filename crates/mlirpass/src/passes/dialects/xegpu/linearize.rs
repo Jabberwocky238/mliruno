@@ -11,7 +11,7 @@ use crate::analysis::{fixed_vector_dims, tile_offsets};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, OpId, Traits, Ty, ValueId, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{affine, arith, memref, scf, ub, vector};
@@ -49,14 +49,14 @@ impl XeGPUVectorLinearize {
     }
 }
 
-impl Pass for XeGPUVectorLinearize {
+impl<E: Executor + Sync> Pass<E> for XeGPUVectorLinearize {
     fn name(&self) -> &str {
         "xegpu-vector-linearize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.lower.run(cx, ssa, op, exec)?;
-        self.unroll.run(cx, ssa, op, exec)?;
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.lower.run((exec, cx), ssa, op)?;
+        self.unroll.run((exec, cx), ssa, op)?;
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let mut casts = Casts::default();
         for o in ops {

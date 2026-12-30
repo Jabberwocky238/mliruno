@@ -13,7 +13,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{FloatKind, OpId, ShapedKind, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, Const, Scalar, Shaped};
 use mlirformat::dialects::{amdgpu, arith, llvm, rocdl, vector};
@@ -48,13 +48,13 @@ impl ArithToAmdgpu {
     }
 }
 
-impl Pass for ArithToAmdgpu {
+impl<E: Executor + Sync> Pass<E> for ArithToAmdgpu {
     fn name(&self) -> &str {
         "convert-arith-to-amdgpu"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

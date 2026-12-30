@@ -21,7 +21,7 @@ use mliruno::format::dialects::riscv::{FloatAbi as RiscvFloatAbi, Riscv as Riscv
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::context::StaticSingleAssignment;
 use mliruno::format::{Dialects, SymbolOp, Table};
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, Aarch64RegAlloc, X86Sched, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
@@ -188,12 +188,12 @@ impl Machine {
 
     /// llvm 方言 → 机器指令；指针宽度按目标实例化（RV32 为 [`P32`]，其余 [`P64`]）
     /// `optimize`：`-Copt-level` 不是 0；是 0 时走 [`Self::passes_debug`]
-    fn passes(&self, optimize: bool) -> PassManager {
+    fn passes<E: Executor + Sync + 'static>(&self, optimize: bool) -> PassManager<E> {
         match (self, optimize) {
-            (Machine::Riscv32 { .. }, true) => self.passes_for::<P32>(),
-            (Machine::Riscv32 { .. }, false) => self.passes_debug::<P32>(),
-            (_, true) => self.passes_for::<P64>(),
-            (_, false) => self.passes_debug::<P64>(),
+            (Machine::Riscv32 { .. }, true) => self.passes_for::<P32, E>(),
+            (Machine::Riscv32 { .. }, false) => self.passes_debug::<P32, E>(),
+            (_, true) => self.passes_for::<P64, E>(),
+            (_, false) => self.passes_debug::<P64, E>(),
         }
     }
 
@@ -215,7 +215,7 @@ impl Machine {
     /// 不跑：常规内联、去虚化、函数属性、跳转穿透、switch 查表、GVN、尾调用、归纳变量、约束消除、循环展开 / 向量化 / unswitch /
     /// LICM / 旋转、重结合、SLP、除常量、CSE、常量重算、栈着色、调度——都是优化，选指令不依赖它们（lifetime 标记由选指令自己删，
     /// noalias.scope.decl 由 llvm_lower 的 prepare 删）
-    fn passes_debug<P: PtrWidth>(&self) -> PassManager {
+    fn passes_debug<P: PtrWidth, E: Executor + Sync + 'static>(&self) -> PassManager<E> {
         let pm = PassManager::new().add(Inline::new().canonicalize(false).always_only(true)).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
         let pm = match self.pool() {
             Some(t) => pm.add(FloatConstantPool::new(t)),
@@ -229,7 +229,7 @@ impl Machine {
         }
     }
 
-    fn passes_for<P: PtrWidth>(&self) -> PassManager {
+    fn passes_for<P: PtrWidth, E: Executor + Sync + 'static>(&self) -> PassManager<E> {
         let pool = self.pool();
         let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
             // 第一轮内联把 always_inline 的小函数（NEON 内建、迭代器适配器）展进来之后先清一遍：被调者的栈槽（NEON 值按 i128
@@ -324,12 +324,12 @@ impl Machine {
     /// 时只写含这个子串（如函数名）的模块；`MLIRUNO_DUMP_PASSES=<序号,..>` 时只写这几步（大模块逐步全打很慢）。`MLIRUNO_SKIP_PASS=<a,b,..>` 跳过这些 pass（二分查错用）：一项是 pass 名
     /// （`llvm-sroa`，跳过它的每一次）或带序号的 `<序号>-<pass 名>`（`19-llvm-sroa`，序号同 dump 的文件名，只跳这一次）。
     /// 都没设时整条管线一起跑（按函数的 pass 成组并行）
-    fn run_passes(&self, dialects: &Dialects, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, path: &Path, exec: &MultiThreadExecutor, optimize: bool) -> Result<(), mliruno::pass::PassError> {
+    fn run_passes(&self, (exec, ctx): (&(impl Executor + Sync + 'static), &Context), dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, path: &Path, optimize: bool) -> Result<(), mliruno::pass::PassError> {
         let cx = PassCx::new(ctx, dialects);
         let dir = std::env::var_os("MLIRUNO_DUMP_DIR").map(std::path::PathBuf::from);
         let skip: Vec<String> = std::env::var("MLIRUNO_SKIP_PASS").map(|s| s.split(',').map(|x| String::from(x.trim())).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
         if dir.is_none() && skip.is_empty() {
-            return self.passes(optimize).run(cx, ssa, exec);
+            return self.passes(optimize).run((exec, cx), ssa);
         }
         let filter = std::env::var("MLIRUNO_DUMP_FILTER").ok();
         let only: Option<Vec<usize>> = std::env::var("MLIRUNO_DUMP_PASSES").ok().map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect());
@@ -346,7 +346,7 @@ impl Machine {
             if filter.as_deref().is_some_and(|f| !mentions(ssa, f)) {
                 return;
             }
-            let text = dialects.print(ctx, ssa, false, exec);
+            let text = dialects.print((exec, ctx), ssa, false);
             let _ = std::fs::write(d.join(format!("{cgu}.{n:02}-{name}.mlir")), text);
         };
         dump(ssa, 0, "input");
@@ -355,7 +355,7 @@ impl Machine {
             if skip.iter().any(|x| *x == name || *x == numbered) {
                 continue;
             }
-            let r = pm.run(cx, ssa, exec);
+            let r = pm.run((exec, cx), ssa);
             dump(ssa, i + 1, &name);
             r?;
         }
@@ -367,16 +367,16 @@ impl Machine {
     /// `pic`：位置无关（`-Crelocation-model` 不是 static），带地址的只读数据放 `.data.rel.ro`；
     /// `optimize`：`-Copt-level` 不是 0（是 0 时走短流水线，见 [`Self::passes_debug`]）
     /// `dialects`：[`Self::dialects`]，整个后端共用一份
-    pub(crate) fn object(&self, dialects: &Dialects, m: ModuleIr, path: &Path, exec: &MultiThreadExecutor, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
+    pub(crate) fn object(&self, exec: &(impl Executor + Sync + 'static), dialects: &Dialects, m: ModuleIr, path: &Path, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
         let ModuleIr { mut cfg, module, .. } = m;
         let ctx = cfg.ctx().clone();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         // 建模块时 op 没记注册编号（宿主 `create` 的）：按本目标的方言表补上编号，pass 才查得到 trait
         dialects.stamp_kinds(&mut ssa, module);
-        self.run_passes(dialects, &ctx, &mut ssa, path, exec, optimize).map_err(|e| {
+        self.run_passes((exec, &ctx), dialects, &mut ssa, path, optimize).map_err(|e| {
             // 出错那一刻的 IR（各 pass 已做到的地方）写到目标文件旁的 `.failed.mlir`，查错时静态读
             let failed = path.with_extension("failed.mlir");
-            let dumped = match std::fs::write(&failed, dialects.print(&ctx, &ssa, false, exec)) {
+            let dumped = match std::fs::write(&failed, dialects.print((exec, &ctx), &ssa, false)) {
                 Ok(()) => format!("；出错时的 IR 已写到 {}", failed.display()),
                 Err(_) => String::new(),
             };
@@ -397,7 +397,7 @@ impl Machine {
         let builder = ObjectBuilder::new().function_sections(own_sections).position_independent(pic);
         let target = ElfObject::new(self.writer(), &builder, Module::new(dialects, &ctx, &ssa, body));
         let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
-        target.emit(&mut out, exec).map_err(|e| e.to_string())
+        target.emit(exec, &mut out).map_err(|e| e.to_string())
     }
 }
 

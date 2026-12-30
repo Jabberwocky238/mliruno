@@ -42,6 +42,7 @@ mod llvm_const;
 mod llvm_lower;
 pub(crate) use self::llvm_lower::{case_values, case_values_wide, normalize};
 mod instruction_select;
+use functable::Executor;
 use mlircontext::TypeTrait;
 use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
@@ -86,7 +87,7 @@ mod vector_to_llvm;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::{Executor, MultiThreadExecutor};
+
 use mlircontext::{Lend, Attr, AttrData, BlockId, TypeData, FloatKind, Op, OpId, ShapedKind, Sym, Traits, Ty, ValueId, Context, ControlFlowGraph};
 use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
@@ -872,8 +873,8 @@ impl Lowering {
 
     /// 对 `root` 内部的每个 op 试一次规则（隔离的子 op 各自一个任务，经 `exec` 并行）；完了还有源方言的 op 就报错。
     /// 不合法的 op（目标方言以外的）先试折叠（[`fold_first`]）
-    pub(super) fn run<'a>(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        Split::run(pass, cx, ssa, root, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
+    pub(super) fn run(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), pass: &str, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        Split::run((exec, cx), pass, ssa, root, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
             // 转换前已有的 cast（用户写的）不动
             let before = casts_before(ssa, root, skip);
             // 先折叠全部源 op（见 [`fold_first`]），再逐个套规则（新物化的常量也在内）
@@ -983,12 +984,12 @@ pub(super) type WorkWith<'f, T> = dyn Fn(&mut StaticSingleAssignment<'_>, OpId, 
 pub(super) struct Split;
 
 impl Split {
-    pub(super) fn run(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor, work: &Work<'_>) -> Result<(), PassError> {
-        Self::run_with(pass, cx, ssa, root, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], _: Vec<()>| work(ssa, root, skip))
+    pub(super) fn run((exec, cx): (&(impl Executor + Sync), PassCx<'_>), pass: &str, ssa: &mut StaticSingleAssignment<'_>, root: OpId, work: &Work<'_>) -> Result<(), PassError> {
+        Self::run_with((exec, cx), pass, ssa, root, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], _: Vec<()>| work(ssa, root, skip))
     }
 
     /// 同 [`Split::run`]，各任务有产出：子任务的产出交给外层任务，外层的产出返回
-    pub(super) fn run_with<T: Send>(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor, work: &WorkWith<'_, T>) -> Result<T, PassError> {
+    pub(super) fn run_with<T: Send>((exec, cx): (&(impl Executor + Sync), PassCx<'_>), pass: &str, ssa: &mut StaticSingleAssignment<'_>, root: OpId, work: &WorkWith<'_, T>) -> Result<T, PassError> {
         let mut units = Vec::new();
         for &r in ssa.op(root).regions() {
             for &b in ssa.region(r).blocks() {
@@ -1006,7 +1007,7 @@ impl Split {
                 s.execute(move || {
                     let op = loan.op();
                     if let Ok(mut child) = loan.take() {
-                        let ran = Self::run_with(pass, cx, &mut StaticSingleAssignment::new(&mut child), op, exec, work);
+                        let ran = Self::run_with((exec, cx), pass, &mut StaticSingleAssignment::new(&mut child), op, work);
                         *out = Some((child, ran));
                     }
                 }, None);

@@ -23,7 +23,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::analysis::{Backedges, BlockLiveness};
 use crate::consts::ConstQuery;
 use mlircontext::{AttrData, BlockId, OpId, RegionId, Ty, ValueId, Context};
@@ -55,12 +55,12 @@ impl Default for OwnershipBasedBufferDeallocation {
     }
 }
 
-impl Pass for OwnershipBasedBufferDeallocation {
+impl<E: Executor + Sync> Pass<E> for OwnershipBasedBufferDeallocation {
     fn name(&self) -> &str {
         "ownership-based-buffer-deallocation"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for f in funcs {
@@ -69,7 +69,7 @@ impl Pass for OwnershipBasedBufferDeallocation {
                 continue;
             }
             let state = State::new(rw.ssa(), f);
-            let mut d = Dealloc { rw: &mut rw, st: state, private_dynamic: self.private_dynamic, name: self.name() };
+            let mut d = Dealloc { rw: &mut rw, st: state, private_dynamic: self.private_dynamic, name: Pass::<E>::name(self) };
             d.function(f)?;
         }
         Ok(())
@@ -94,7 +94,7 @@ impl Default for BufferDeallocationPipeline {
     }
 }
 
-impl Pass for BufferDeallocationPipeline {
+impl<E: Executor + Sync> Pass<E> for BufferDeallocationPipeline {
     fn name(&self) -> &str {
         "buffer-deallocation-pipeline"
     }
@@ -103,15 +103,15 @@ impl Pass for BufferDeallocationPipeline {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        ExpandRealloc::new(false).run(cx, ssa, op, exec)?;
-        Canonicalize::new().run(cx, ssa, op, exec)?;
-        OwnershipBasedBufferDeallocation::new(self.private_dynamic).run(cx, ssa, op, exec)?;
-        Canonicalize::new().run(cx, ssa, op, exec)?;
-        BufferDeallocationSimplification::new().run(cx, ssa, op, exec)?;
-        LowerDeallocations::new().run(cx, ssa, op, exec)?;
-        CommonSubexpressionElimination::new().run(cx, ssa, op, exec)?;
-        Canonicalize::new().run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        ExpandRealloc::new(false).run((exec, cx), ssa, op)?;
+        Canonicalize::new().run((exec, cx), ssa, op)?;
+        OwnershipBasedBufferDeallocation::new(self.private_dynamic).run((exec, cx), ssa, op)?;
+        Canonicalize::new().run((exec, cx), ssa, op)?;
+        BufferDeallocationSimplification::new().run((exec, cx), ssa, op)?;
+        LowerDeallocations::new().run((exec, cx), ssa, op)?;
+        CommonSubexpressionElimination::new().run((exec, cx), ssa, op)?;
+        Canonicalize::new().run((exec, cx), ssa, op)
     }
 }
 

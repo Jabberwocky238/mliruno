@@ -35,10 +35,10 @@ fn loads(body: &[&str]) -> usize {
         }
     }
     text += &format!("    %r = aarch64.add_imm %s{n}, 0 : !aarch64.x -> !aarch64.x<0>\n    aarch64.ret %arg1 implicit(%r) : !aarch64.x<30>, !aarch64.x<0>\n  }}\n}}\n");
-    let mut cfg = ds.parse(&ctx, &text, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let mut cfg = ds.parse((&one_thread(), &ctx), &text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    let out = ds.print(&ctx, &ssa, false, &one_thread());
+    PassManager::new().add(Aarch64RegAlloc::new()).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let out = ds.print((&one_thread(), &ctx), &ssa, false);
     out.matches("aarch64.movz").count()
 }
 

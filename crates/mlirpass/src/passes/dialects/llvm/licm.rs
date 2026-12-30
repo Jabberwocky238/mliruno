@@ -19,7 +19,7 @@ use crate::consts::CtxBuild;
 use core::marker::PhantomData;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, RegionId, Traits, Ty, TypeData, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
@@ -53,7 +53,7 @@ impl<P> LoopHoist<P> {
     }
 }
 
-impl<P: PtrWidth> Pass for LoopHoist<P> {
+impl<P: PtrWidth, E: Executor + Sync> Pass<E> for LoopHoist<P> {
     fn name(&self) -> &str {
         "llvm-licm"
     }
@@ -62,11 +62,11 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             // 先给缺前置块的循环插前置块：一轮插完所有循环（各自只改进自己头的入边，互不影响），改了结构就重算再查一遍
@@ -484,10 +484,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopHoist::<crate::layout::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(LoopHoist::<crate::layout::P64>::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 不变的乘法、按常量除提到前置块；循环里没有写、在头里必定执行的读也提（同 [`hoist_load_that_always_runs`]）；

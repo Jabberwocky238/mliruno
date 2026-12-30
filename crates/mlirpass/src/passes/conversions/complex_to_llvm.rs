@@ -7,7 +7,7 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{complex, llvm};
 use mlircontext::StaticSingleAssignment;
@@ -54,13 +54,13 @@ impl ComplexToLlvm {
     }
 }
 
-impl Pass for ComplexToLlvm {
+impl<E: Executor + Sync> Pass<E> for ComplexToLlvm {
     fn name(&self) -> &str {
         "convert-complex-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.lowering.run(self.name(), cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
     }
 }
 

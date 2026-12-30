@@ -32,12 +32,12 @@ fn setup() -> (Context, Dialects) {
 
 fn check(level: RegionSimplify, src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let mut c = Canonicalize::new().region_simplify(level);
     *c.rules_mut() = RuleTable::new();
-    PassManager::on("func.func").add(c).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-    assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), want);
+    PassManager::on("func.func").add(c).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), want);
 }
 
 #[test]

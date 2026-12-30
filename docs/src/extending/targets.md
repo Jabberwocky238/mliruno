@@ -7,13 +7,13 @@
 Implement `Target`. The inputs go into the struct; `emit` only writes:
 
 ```rust
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mliruno::target::{Module, Target, TargetEmitter, TargetError};
 
 pub struct MyFormat<'i, 'a> { module: Module<'i, 'a> }
 
-impl Target for MyFormat<'_, '_> {
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
+impl<E: Executor> Target<E> for MyFormat<'_, '_> {
+    fn emit(&self, exec: &E, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         // take an executor, encode functions as ordered tasks, write them as they finish,
         // then seek back and patch the header
         todo!()

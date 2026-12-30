@@ -18,10 +18,10 @@ fn canon(index: &str) -> String {
     let ir = format!(
         "llvm.func @f(%p: !llvm.ptr, %i: i64) -> !llvm.ptr {{\n  %z = llvm.mlir.constant(0 : i64) : i64\n  %k = llvm.mlir.constant(3 : i64) : i64\n  %r = llvm.getelementptr %p[{index}] : {ty} -> !llvm.ptr, i32\n  llvm.return %r : !llvm.ptr\n}}\n"
     );
-    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    ds.print(&ctx, &ssa, false, &exec)
+    PassManager::new().add(Canonicalize::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    ds.print((&exec, &ctx), &ssa, false)
 }
 
 #[test]

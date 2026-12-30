@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, func};
@@ -83,14 +83,14 @@ impl AffineLoopUnroll {
     }
 }
 
-impl Pass for AffineLoopUnroll {
+impl<E: Executor + Sync> Pass<E> for AffineLoopUnroll {
     fn name(&self) -> &str {
         "affine-loop-unroll"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         if !(self.factor > 0 || self.factor == -1) {
-            return Err(PassError::new(self.name(), "Invalid option: 'unroll-factor' should be greater than 0 or equal to -1"));
+            return Err(PassError::new(Pass::<E>::name(self), "Invalid option: 'unroll-factor' should be greater than 0 or equal to -1"));
         }
         let u = Unroller { cx, behaviors: &self.behaviors };
         if let (-1, Some(th)) = (self.factor, self.full_threshold) {

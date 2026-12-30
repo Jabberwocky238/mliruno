@@ -12,7 +12,7 @@ use mlirformat::Const;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
@@ -46,12 +46,12 @@ impl ParallelForToNestedFors {
     }
 }
 
-impl Pass for ParallelForToNestedFors {
+impl<E: Executor + Sync> Pass<E> for ParallelForToNestedFors {
     fn name(&self) -> &str {
         "scf-parallel-for-to-nested-fors"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
         for op in work {
             let Some(p) = ssa.op(op).get::<scf::ParallelOp>() else { continue };
@@ -91,12 +91,12 @@ impl ForallToParallelLoop {
     }
 }
 
-impl Pass for ForallToForLoop {
+impl<E: Executor + Sync> Pass<E> for ForallToForLoop {
     fn name(&self) -> &str {
         "scf-forall-to-for"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ForallOp>()).collect();
         for op in work {
             let Some(f) = ssa.op(op).get::<scf::ForallOp>() else { continue };
@@ -110,17 +110,17 @@ impl Pass for ForallToForLoop {
     }
 }
 
-impl Pass for ForallToParallelLoop {
+impl<E: Executor + Sync> Pass<E> for ForallToParallelLoop {
     fn name(&self) -> &str {
         "scf-forall-to-parallel"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ForallOp>()).collect();
         for op in work {
             let Some(f) = ssa.op(op).get::<scf::ForallOp>() else { continue };
             if !f.outputs.is_empty() {
-                return Err(PassError::new(self.name(), "only fully bufferized scf.forall ops can be lowered to scf.parallel").at(op));
+                return Err(PassError::new(Pass::<E>::name(self), "only fully bufferized scf.forall ops can be lowered to scf.parallel").at(op));
             }
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
             Lowering { rw: &mut rw, op }.to_parallel(&f);

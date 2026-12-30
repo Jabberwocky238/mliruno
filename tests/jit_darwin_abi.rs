@@ -94,9 +94,9 @@ fn darwin_calls() {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = one_thread();
-    let mut cfg = ds.parse(&ctx, IR, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), IR).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::darwin()).add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    PassManager::new().add(LlvmToAarch64::darwin()).add(Aarch64RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     let top = ssa.cfg().top();
     let module = ssa.block(top).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];
@@ -108,7 +108,7 @@ fn darwin_calls() {
         "snprintf" => Some(snprintf as *const () as u64),
         _ => None,
     };
-    jit.add(&obj, &exec, &resolve).unwrap();
+    jit.add(&exec, &obj, &resolve).unwrap();
     let addr = |n: &str| jit.function(n).unwrap().addr() as usize;
 
     // JIT 调宿主：栈上 i8 / i16 / i32 / i64 紧挨着放，i8 零扩展

@@ -23,11 +23,11 @@ fn run_asm(asm: &str) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), "module {\n  func.func private @f()\n}\n").unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let region = func_region(&ssa);
     ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
-    PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    PassManager::new().add(Aarch64PostRa::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     ds.print_asm(&ctx, &ssa, region).unwrap()
 }
 
@@ -37,9 +37,9 @@ fn run_ir(ir: &str) -> String {
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    PassManager::new().add(Aarch64PostRa::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     let region = func_region(&ssa);
     ds.print_asm(&ctx, &ssa, region).unwrap()
 }

@@ -13,7 +13,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{IdSet, OpId, Traits, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
@@ -69,12 +69,12 @@ impl Default for IntRangeOptimizations {
     }
 }
 
-impl Pass for IntRangeOptimizations {
+impl<E: Executor + Sync> Pass<E> for IntRangeOptimizations {
     fn name(&self) -> &str {
         "int-range-optimizations"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let mut ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
@@ -92,7 +92,7 @@ impl Pass for IntRangeOptimizations {
         drop(rw);
         let mut driver = Canonicalize::new().fold(false).region_simplify(RegionSimplify::Disabled).top_down(false);
         *driver.rules_mut() = RuleTable::new();
-        driver.run(cx, ssa, op, exec)
+        driver.run((exec, cx), ssa, op)
     }
 }
 
@@ -263,12 +263,12 @@ impl IntRangeNarrowing {
     }
 }
 
-impl Pass for IntRangeNarrowing {
+impl<E: Executor + Sync> Pass<E> for IntRangeNarrowing {
     fn name(&self) -> &str {
         "arith-int-range-narrowing"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let mut ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
@@ -296,7 +296,7 @@ impl Pass for IntRangeNarrowing {
         drop(rw);
         let mut driver = Canonicalize::new().top_down(false);
         *driver.rules_mut() = RuleTable::new();
-        driver.run(cx, ssa, op, exec)
+        driver.run((exec, cx), ssa, op)
     }
 }
 
@@ -447,12 +447,12 @@ impl Default for UnsignedWhenEquivalent {
     }
 }
 
-impl Pass for UnsignedWhenEquivalent {
+impl<E: Executor + Sync> Pass<E> for UnsignedWhenEquivalent {
     fn name(&self) -> &str {
         "arith-unsigned-when-equivalent"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let ops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| o != op).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);

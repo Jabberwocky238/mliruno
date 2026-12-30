@@ -24,7 +24,7 @@ use crate::consts::CtxBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::{Shaped, Const};
 use mlirformat::dialects::memref::ExtractStridedMetadataOp;
@@ -58,12 +58,12 @@ impl XegpuToXevm {
     }
 }
 
-impl Pass for XegpuToXevm {
+impl<E: Executor + Sync> Pass<E> for XegpuToXevm {
     fn name(&self) -> &str {
         "convert-xegpu-to-xevm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| {
             let n = ssa.op(o).name();

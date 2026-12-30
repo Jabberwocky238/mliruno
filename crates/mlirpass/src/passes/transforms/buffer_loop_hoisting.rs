@@ -11,7 +11,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId};
 use mlirformat::dialects::memref;
 use mlircontext::{At, StaticSingleAssignment};
@@ -47,12 +47,12 @@ impl Default for BufferHoisting {
     }
 }
 
-impl Pass for BufferHoisting {
+impl<E: Executor + Sync> Pass<E> for BufferHoisting {
     fn name(&self) -> &str {
         "buffer-hoisting"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         hoist(cx, ssa, op, &self.behaviors, Mode::Dominate);
         Ok(())
     }
@@ -87,13 +87,13 @@ fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, behavio
     }
 }
 
-impl Pass for BufferLoopHoisting {
+impl<E: Executor + Sync> Pass<E> for BufferLoopHoisting {
     fn name(&self) -> &str {
         "buffer-loop-hoisting"
     }
 
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         hoist(cx, ssa, op, &self.behaviors, Mode::Loop);
         Ok(())
     }

@@ -13,7 +13,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, arm, vector};
@@ -42,13 +42,13 @@ impl ArmSmeOuterProductFusion {
     }
 }
 
-impl Pass for ArmSmeOuterProductFusion {
+impl<E: Executor + Sync> Pass<E> for ArmSmeOuterProductFusion {
     fn name(&self) -> &str {
         "arm-sme-outer-product-fusion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

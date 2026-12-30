@@ -8,7 +8,7 @@
 //! 选项同上游：`recursive`（缺省开）关掉时只看 op 直接的 region，不进嵌套 region；`remove-blocks`（缺省开）关掉时不删
 //! 走不到的块。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{IdSet, OpId};
 use mlircontext::StaticSingleAssignment;
 
@@ -47,12 +47,12 @@ impl TrivialDeadCodeElimination {
     }
 }
 
-impl Pass for TrivialDeadCodeElimination {
+impl<E: Executor + Sync> Pass<E> for TrivialDeadCodeElimination {
     fn name(&self) -> &str {
         "trivial-dce"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let regions = ssa.op(op).regions().to_vec();
         // 不递归时只看直接的 region：它们块里的 op 都不再往里走
         let direct = |ssa: &StaticSingleAssignment<'_>| -> Vec<OpId> {
@@ -115,13 +115,13 @@ mod tests {
 
     fn run(src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::on("func.func")
             .add(TrivialDeadCodeElimination::new())
-            .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
+            .run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa)
             .unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 只供死代码使用的整条链一次删掉；被使用的、终结符留下

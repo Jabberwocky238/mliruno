@@ -17,7 +17,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, BlockId, Dim, Op as _, OpId, RegionId, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Const, Shaped};
 use mlirformat::dialects::{affine, arith, linalg, tensor};
@@ -56,13 +56,13 @@ impl LinalgFuseElementwise {
     }
 }
 
-impl Pass for LinalgFuseElementwise {
+impl<E: Executor + Sync> Pass<E> for LinalgFuseElementwise {
     fn name(&self) -> &str {
         "linalg-fuse-elementwise-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, root, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, root)
     }
 }
 

@@ -7,7 +7,7 @@
 
 use crate::consts::CtxBuild;
 use mlirformat::Shaped;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::tosa;
 use mlircontext::StaticSingleAssignment;
@@ -36,13 +36,13 @@ impl TosaDowngrade1p1To1p0 {
     }
 }
 
-impl Pass for TosaDowngrade1p1To1p0 {
+impl<E: Executor + Sync> Pass<E> for TosaDowngrade1p1To1p0 {
     fn name(&self) -> &str {
         "tosa-downgrade-1-1-to-1-0"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

@@ -33,10 +33,10 @@ fn round_trip(generic: &str, custom: &str) {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse {what}: {e}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);
-        assert_eq!(d.print(&ctx, &ssa, true, &crate::test_exec()), generic, "{what} -> generic");
-        assert_eq!(d.print(&ctx, &ssa, false, &crate::test_exec()), custom, "{what} -> custom");
+        assert_eq!(d.print((&crate::test_exec(), &ctx), &ssa, true), generic, "{what} -> generic");
+        assert_eq!(d.print((&crate::test_exec(), &ctx), &ssa, false), custom, "{what} -> custom");
     }
 }
 

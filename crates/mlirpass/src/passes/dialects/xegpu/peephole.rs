@@ -15,7 +15,7 @@ use crate::analysis::LayoutOps;
 use alloc::format;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{ApFloat, ApInt, Const, Shaped, Scalar};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
@@ -61,19 +61,19 @@ impl XeGPUPeepholeOptimizer {
     }
 }
 
-impl Pass for XeGPUPeepholeOptimizer {
+impl<E: Executor + Sync> Pass<E> for XeGPUPeepholeOptimizer {
     fn name(&self) -> &str {
         "xegpu-optimize-peephole"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let supported = ssa.op(op).preorder().any(|o| ssa.op(o).is::<gpu::Func>() && block_io(chip(ssa, o).as_deref()));
         if !supported {
             return Ok(());
         }
-        self.array_length.run(cx, ssa, op, exec)?;
-        self.peephole.run(cx, ssa, op, exec)?;
-        self.cleanup.run(cx, ssa, op, exec)?;
+        self.array_length.run((exec, cx), ssa, op)?;
+        self.peephole.run((exec, cx), ssa, op)?;
+        self.cleanup.run((exec, cx), ssa, op)?;
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         for o in ops {
             ssa.op_mut(o).edit(|op, ctx| op.retain_attrs(|_, v| Layout::of(v, ctx).is_none()));

@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{IdSet, OpId, Traits};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::SymbolVisibility;
@@ -26,7 +26,7 @@ impl SymbolDce {
     }
 }
 
-impl Pass for SymbolDce {
+impl<E: Executor + Sync> Pass<E> for SymbolDce {
     fn name(&self) -> &str {
         "symbol-dce"
     }
@@ -35,10 +35,10 @@ impl Pass for SymbolDce {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
-            return Err(PassError::new(self.name(), format!("{} 不是符号表，不能跑 symbol-dce", ssa.ctx().sym_str(ssa.op(op).data().name()))).at(op));
+            return Err(PassError::new(Pass::<E>::name(self), format!("{} 不是符号表，不能跑 symbol-dce", ssa.ctx().sym_str(ssa.op(op).data().name()))).at(op));
         }
         let mut dce = SymbolLiveness::new(ctx);
         // 顶层的符号表对外不可见；自己是符号且在别的 op 里时看它是不是 private
@@ -81,10 +81,10 @@ mod tests {
         ds.add(dialect!(Func));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(SymbolDce::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(SymbolDce::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 与 `mlir-opt --symbol-dce` 的输出一致：private / nested 且没人引用的删掉；没名字的 module 不是符号；

@@ -12,7 +12,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, RegionId, Ty, ValueId, AttrTrait, Context};
 use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::{affine, arith, linalg, memref, scf};
@@ -46,7 +46,7 @@ impl LinalgToLoops {
     }
 }
 
-impl Pass for LinalgToLoops {
+impl<E: Executor + Sync> Pass<E> for LinalgToLoops {
     fn name(&self) -> &str {
         match self.kind {
             LoopKind::For => "convert-linalg-to-loops",
@@ -55,7 +55,7 @@ impl Pass for LinalgToLoops {
         }
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
@@ -66,7 +66,7 @@ impl Pass for LinalgToLoops {
                 Lower { rw: &mut rw, kind: self.kind, op: o, s }.run();
             }
         }
-        self.tidy.run(cx, ssa, op, exec)
+        self.tidy.run((exec, cx), ssa, op)
     }
 }
 

@@ -51,10 +51,10 @@ fn round_trip(generic: &str, custom: &str) {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse {what}: {e}"));
         let ssa = StaticSingleAssignment::new(&mut cfg);
-        assert_eq!(d.print(&ctx, &ssa, true, &crate::test_exec()), generic, "{what} -> generic");
-        assert_eq!(d.print(&ctx, &ssa, false, &crate::test_exec()), custom, "{what} -> custom");
+        assert_eq!(d.print((&crate::test_exec(), &ctx), &ssa, true), generic, "{what} -> generic");
+        assert_eq!(d.print((&crate::test_exec(), &ctx), &ssa, false), custom, "{what} -> custom");
     }
 }
 
@@ -203,7 +203,7 @@ fn field_readers_follow_the_segments() {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare(&mut ctx);
     let src = "module {\n  func.func @f(%arg0: i1, %arg1: i32, %arg2: i64) {\n    cf.cond_br %arg0, ^bb1(%arg1, %arg2 : i32, i64), ^bb2(%arg2 : i64)\n  ^bb1(%0: i32, %1: i64):\n    return\n  ^bb2(%2: i64):\n    return\n  }\n}\n";
-    let mut cfg = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut cfg = d.parse((&crate::test_exec(), &ctx), src).unwrap_or_else(|e| panic!("parse: {e}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let module = ssa.block(ssa.cfg().top()).ops().next().expect("module");
     let br = ssa.op(module).preorder().find(|&o| ssa.op(o).name() == "cf.cond_br").expect("cf.cond_br");

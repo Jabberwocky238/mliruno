@@ -15,7 +15,7 @@ use crate::consts::CtxBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, scf, vector};
@@ -46,13 +46,13 @@ impl VectorToGpu {
     }
 }
 
-impl Pass for VectorToGpu {
+impl<E: Executor + Sync> Pass<E> for VectorToGpu {
     fn name(&self) -> &str {
         "convert-vector-to-gpu"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.prepare.run(cx, ssa, op, exec)?;
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.prepare.run((exec, cx), ssa, op)?;
         let ops = slice::ops_to_convert(cx, ssa, op, self.use_nvgpu);
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         let mut map = Mapping::default();

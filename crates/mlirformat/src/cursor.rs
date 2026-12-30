@@ -14,7 +14,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use mlircontext::{At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Fork, Def, Dim, FloatKind, IdMap, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Syntax, Traits, Ty, TypeData, ValueId, TypeTrait};
 use smallvec::SmallVec;
 use crate::{AffineMap, AffineSet, ApFloat, Const, Dialects, Location, ParseError, Printer, Scalar, StridedLayout};
@@ -45,7 +45,7 @@ impl Dialects {
     ///
     /// 多线程执行器下，隔离的函数一类 op（`func.func` 等；模块一类的容器除外）的 region 先跳过、记下位置，
     /// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
-    pub fn parse(&self, ctx: &Context, src: &str, exec: &MultiThreadExecutor) -> Result<ControlFlowGraph, ParseError> {
+    pub fn parse(&self, (exec, ctx): (&impl Executor, &Context), src: &str) -> Result<ControlFlowGraph, ParseError> {
         let mut cfg = ControlFlowGraph::new(ctx);
         // 文本大时按长度预留 op 表（每个 op 至少十几个字节）：一次分配到位，不倍增
         if src.len() >= RESERVE_FROM {
@@ -71,7 +71,7 @@ impl Dialects {
             return Err(first.unwrap_or(e));
         }
         if !deferred.is_empty() {
-            p.read_deferred(ctx, &mut cfg, deferred, exec)?;
+            p.read_deferred((exec, ctx), &mut cfg, deferred)?;
         }
         if let Some(value) = p.metadata.take() {
             cfg.set_resource(Resource { dialect: Sym::EMPTY, key: Sym::EMPTY, value });
@@ -1245,7 +1245,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     }
 
     /// 并行读入跳过的 region：分成若干段，每段读进一个 fork 出的 IR，再按顺序并回来接到各自的 op 上
-    fn read_deferred(&self, ctx: &Context, cfg: &mut ControlFlowGraph, deferred: Vec<Deferred<'s>>, exec: &MultiThreadExecutor) -> R<()> {
+    fn read_deferred(&self, (exec, ctx): (&impl Executor, &Context), cfg: &mut ControlFlowGraph, deferred: Vec<Deferred<'s>>) -> R<()> {
         let (dialects, src, aliases) = (self.dialects, self.src, &self.aliases);
         let chunk = deferred.len().div_ceil(exec.threads() * 4).max(1);
         let mut groups: Vec<Vec<Deferred<'s>>> = Vec::new();

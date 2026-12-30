@@ -23,7 +23,7 @@ use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::consts::ConstQuery;
 use mlircontext::{AttrData, BlockId, Context, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::ApInt;
@@ -56,7 +56,7 @@ impl<P> GlobalValueNumbering<P> {
     }
 }
 
-impl<P: PtrWidth> Pass for GlobalValueNumbering<P> {
+impl<P: PtrWidth, E: Executor + Sync> Pass<E> for GlobalValueNumbering<P> {
     fn name(&self) -> &str {
         "gvn"
     }
@@ -65,12 +65,12 @@ impl<P: PtrWidth> Pass for GlobalValueNumbering<P> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             // 模块一类：各函数分别处理（可并行）
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             let mut f = Func { gvn: self, ctx, cx, bidx: mlircontext::IdMap::default() };
@@ -930,10 +930,10 @@ mod tests {
         ds.add(llvm::LlvmDialect::all());
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 从入口走不到的块：谁也不支配它，条件的值不往里传；它自己的分支也不往下传。走得到的块照常传
@@ -961,10 +961,10 @@ llvm.func @f(%c: i1) {
         ds.add(llvm::LlvmDialect::all());
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert_eq!((got.matches("@g(%arg0)").count(), got.matches("call @g(").count()), (2, 3), "{got}");
     }
 
@@ -998,11 +998,11 @@ llvm.func @f(%n: i64, %out: !llvm.ptr) {
         ds.add(llvm::LlvmDialect::all());
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let gvn = GlobalValueNumbering::<crate::layout::P64>::new();
-        PassManager::new().add(gvn).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        PassManager::new().add(gvn).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let lines: Vec<&str> = got.lines().collect();
         let head = lines.iter().position(|l| l.trim_start().starts_with("^bb1(")).expect("环头");
         let body: Vec<&&str> = lines[head + 1..].iter().take_while(|l| !l.trim_start().starts_with('^')).collect();

@@ -7,7 +7,7 @@ Two traits split the work. A `Target` is *what* to write — `ElfObject`, `Linke
 `OsFile` or `Memory`. Any target works with any emitter; the JIT writes an object into `Memory` and loads it from there.
 
 ```rust
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }
+pub trait Target<E: Executor> { fn emit(&self, exec: &E, out: &mut dyn TargetEmitter) -> Result<(), TargetError>; }
 pub trait TargetEmitter: Write + Seek {}
 ```
 

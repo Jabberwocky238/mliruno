@@ -12,7 +12,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, ApFloat, ApInt, Scalar, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor, tosa};
@@ -42,13 +42,13 @@ impl TosaToLinalg {
     }
 }
 
-impl Pass for TosaToLinalg {
+impl<E: Executor + Sync> Pass<E> for TosaToLinalg {
     fn name(&self) -> &str {
         "tosa-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.lowering.run(self.name(), cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
     }
 }
 

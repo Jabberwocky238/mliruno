@@ -15,7 +15,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, AttrData};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
@@ -128,13 +128,13 @@ fn nested(scope: &str, callee: &Location) -> Location {
     Location::Fused { metadata: Some(block), locs: alloc::vec![inner] }
 }
 
-impl Pass for DiScopeForLlvmFunc {
+impl<E: Executor + Sync> Pass<E> for DiScopeForLlvmFunc {
     fn name(&self) -> &str {
         "ensure-debug-info-scope-on-llvm-func"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let ctx = _cx.ctx();
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let module_loc = loc_of(ssa, op);
         let mut distinct = next_distinct(ssa, op);
         let cu = match module_loc.fused_with("#llvm.di_compile_unit<") {

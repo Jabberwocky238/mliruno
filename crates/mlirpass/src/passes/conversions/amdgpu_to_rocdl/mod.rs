@@ -20,7 +20,7 @@ mod wmma;
 
 use crate::consts::CtxBuild;
 use mlirformat::Shaped;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use crate::consts::IrBuild;
 use mlircontext::{At, Context};
 use alloc::vec::Vec;
@@ -57,13 +57,13 @@ impl AmdgpuToRocdl {
     }
 }
 
-impl Pass for AmdgpuToRocdl {
+impl<E: Executor + Sync> Pass<E> for AmdgpuToRocdl {
     fn name(&self) -> &str {
         "convert-amdgpu-to-rocdl"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.lowering.run(self.name(), cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
     }
 }
 

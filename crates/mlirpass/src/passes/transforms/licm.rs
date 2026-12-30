@@ -13,7 +13,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -67,12 +67,12 @@ impl LoopInvariantCodeMotion {
     }
 }
 
-impl Pass for LoopInvariantCodeMotion {
+impl<E: Executor + Sync> Pass<E> for LoopInvariantCodeMotion {
     fn name(&self) -> &str {
         "loop-invariant-code-motion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         // 后序：内层先于外层
         let loops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| !self.loop_regions(ssa, o).is_empty()).collect();

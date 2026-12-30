@@ -15,7 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlircontext::StaticSingleAssignment;
@@ -69,14 +69,14 @@ impl Config for X86RegAlloc {
         self.fast
     }
 
-    fn allocate(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), String> {
-        regalloc::run(ssa, cx.dialects(), op, &self.isa(), self.fast, exec)?;
+    fn allocate(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), String> {
+        regalloc::run(exec, ssa, cx.dialects(), op, &self.isa(), self.fast)?;
         short_consts(ssa, op);
         Ok(())
     }
 }
 
-impl Pass for X86RegAlloc {
+impl<E: Executor + Sync> Pass<E> for X86RegAlloc {
     fn name(&self) -> &str {
         "x86-regalloc"
     }
@@ -86,12 +86,12 @@ impl Pass for X86RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        PreRegAllocStep::run(cx, ssa, op, self, exec)
-            .and_then(|()| self.allocate(cx, ssa, op, exec))
-            .and_then(|()| PostRaForwardStep::run(cx, ssa, op, self, exec))
-            .and_then(|()| DeadSlotElimStep::run(cx, ssa, op, self, exec))
-            .map_err(|e| PassError::new(self.name(), e))?;
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        PreRegAllocStep::run((exec, cx), ssa, op, self)
+            .and_then(|()| self.allocate((exec, cx), ssa, op))
+            .and_then(|()| PostRaForwardStep::run((exec, cx), ssa, op, self))
+            .and_then(|()| DeadSlotElimStep::run((exec, cx), ssa, op, self))
+            .map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
         finish(ssa, op);
         Ok(())
     }

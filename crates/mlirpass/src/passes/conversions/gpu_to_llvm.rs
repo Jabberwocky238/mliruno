@@ -9,7 +9,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{builtin, gpu, llvm};
@@ -52,7 +52,7 @@ impl GpuToLlvm {
     }
 }
 
-impl Pass for GpuToLlvm {
+impl<E: Executor + Sync> Pass<E> for GpuToLlvm {
     fn name(&self) -> &str {
         "gpu-to-llvm"
     }
@@ -61,14 +61,14 @@ impl Pass for GpuToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         // 同上游先跑的一轮贪婪改写（向量 transfer / from_elements 的展开）：驱动顺带折叠各 op（如全真掩码的 vector.mask）
         let mut pre = Canonicalize::new().top_down(true);
         let mut rules = RuleTable::new();
         crate::behaviors::register_mask_folds(&mut rules);
         *pre.rules_mut() = rules;
-        pre.run(cx, ssa, root, exec)?;
-        ConvertToLlvm::new(self.types).bare_ptr_call_conv(self.host_bare).run(cx, ssa, root, exec)?;
+        pre.run((exec, cx), ssa, root)?;
+        ConvertToLlvm::new(self.types).bare_ptr_call_conv(self.host_bare).run((exec, cx), ssa, root)?;
         let t = self.types.data_layout(ssa, root);
         let ops: Vec<OpId> = ssa
             .op(root)

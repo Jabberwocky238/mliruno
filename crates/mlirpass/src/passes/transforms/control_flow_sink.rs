@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, RegionId};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -57,12 +57,12 @@ impl ControlFlowSink {
     }
 }
 
-impl Pass for ControlFlowSink {
+impl<E: Executor + Sync> Pass<E> for ControlFlowSink {
     fn name(&self) -> &str {
         "control-flow-sink"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         // 上游 walk 是后序
         for op in ssa.op(root).postorder() {
             if !self.behaviors.region().regions_at_most_once(ssa, op) {

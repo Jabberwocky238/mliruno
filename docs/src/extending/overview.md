@@ -60,7 +60,7 @@ reach the macros as `mliruno::format::mlir`.
   macro-generated `Op::state` lay out operands; never hand-assemble an `Operation`.
 - **Traits are bits, behavior is a table.** Use `traits(..)` for yes/no properties. Put "how" in a
   behavior implementation registered into the pass that needs it.
-- **Take an executor, never choose one.** Your passes receive `&MultiThreadExecutor`; only your `main` makes
+- **Take an executor, never choose one.** Your passes receive `&impl Executor`; only your `main` makes
   one, and it decides how many threads there are.
 - **No locks, no globals.** Passes run concurrently on different ops.
 - **One op per file, written out by hand.** Don't wrap `#[mlir::op]` in `macro_rules!`. Generating

@@ -9,7 +9,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, Context, OpId};
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
@@ -27,12 +27,12 @@ impl DuplicateFunctionElimination {
     }
 }
 
-impl Pass for DuplicateFunctionElimination {
+impl<E: Executor + Sync> Pass<E> for DuplicateFunctionElimination {
     fn name(&self) -> &str {
         "duplicate-function-elimination"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         // 每个函数的代表（第一个与它等价的）；（被删的，代表的名字）
         let mut reps: Vec<OpId> = Vec::new();
@@ -51,7 +51,7 @@ impl Pass for DuplicateFunctionElimination {
         }
         let renames: Vec<(&str, &str)> = erase.iter().map(|(_, a, b)| (a.as_str(), b.as_str())).collect();
         for o in ssa.op(root).preorder().collect::<Vec<_>>() {
-            rename_uses(ssa, o, &renames).map_err(|e| PassError::new(self.name(), e).at(o))?;
+            rename_uses(ssa, o, &renames).map_err(|e| PassError::new(Pass::<E>::name(self), e).at(o))?;
         }
         for (f, _, _) in erase {
             ssa.op_mut(f).erase();

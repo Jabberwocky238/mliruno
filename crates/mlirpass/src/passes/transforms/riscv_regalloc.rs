@@ -25,7 +25,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
 use mlircontext::{At, StaticSingleAssignment};
@@ -110,14 +110,14 @@ impl<X: RvXlen> Config for RiscvRegAlloc<X> {
         self.fast
     }
 
-    fn allocate(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), String> {
-        regalloc::run(ssa, cx.dialects(), op, &self.isa(), self.fast, exec)?;
+    fn allocate(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), String> {
+        regalloc::run(exec, ssa, cx.dialects(), op, &self.isa(), self.fast)?;
         relax_branches(ssa, cx.dialects(), op);
         Ok(())
     }
 }
 
-impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
+impl<X: RvXlen, E: Executor + Sync> Pass<E> for RiscvRegAlloc<X> {
     fn name(&self) -> &str {
         "riscv-regalloc"
     }
@@ -128,11 +128,11 @@ impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
         self.pool.is_empty()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         if !self.pool.is_empty() {
-            riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(self.name(), e))?;
+            riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
         }
-        PreRegAllocStep::run(cx, ssa, op, self, exec).and_then(|()| self.allocate(cx, ssa, op, exec)).map_err(|e| PassError::new(self.name(), e))?;
+        PreRegAllocStep::run((exec, cx), ssa, op, self).and_then(|()| self.allocate((exec, cx), ssa, op)).map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
         finish(ssa, op);
         Ok(())
     }

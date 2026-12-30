@@ -33,9 +33,10 @@
 
 - 整个 mliruno 是**并行计算优先**的架构。
 - 性能要求：单线程不要求比谁快；**多线程必须快于所有编译器**。
-- 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构：接口都接收执行器参数 `exec: &impl functable::Executor`，
-  写 trait，不写具体的执行器类型，放在第一个；同时要 `Context` 的，两个打包成第一个参数 `(exec, ctx): (&impl Executor, &Context)`；直接在原签名上加这个参数，不另开 `_in` 之类的并行版本。要做成 `dyn` 的 trait（`Pass`、`Target`）方法不能带泛型，
-  它们与只供它们用的内部函数仍写 `&MultiThreadExecutor`；早先写成具体类型的其余接口逐步改过来。
+- 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构：接口都接收执行器参数 `exec: &impl functable::Executor`
+  （任务里还要用它的加 `+ Sync`），写 trait，不写具体的执行器类型，放在第一个；同时要 `Context`（或 `PassCx`）的，两个打包成第一个参数
+  `(exec, ctx): (&impl Executor, &Context)`。直接在原签名上加这个参数，不另开 `_in` 之类的并行版本。要做成 `dyn` 的 trait 把执行器的类型放在
+  trait 上：`Pass<E>`、`Target<E>`；实现写成 `impl<E: Executor + Sync> Pass<E> for ..`。
 - 只有入口（如命令行工具的 `main`）才建执行器，一路传下去；只要一个线程就 `MultiThreadExecutor::from(NonZeroUsize::MIN)`，它不起池线程。
 - 池线程的栈是 4 MiB：会随输入长度加深的递归改用堆上的待办表。
 - 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收执行器（见 6.2）。
@@ -122,7 +123,7 @@ pub trait IRPrint {
 - `Cursor`：文本位置、名字作用域（`%x` → `ValueId`、先用后定义的占位）、正在读的 op 的 region 帧；`SsaCfg` 不存名字。
 - `Printer`：值 / 块的名字（照 MLIR `SSANameState`）、region 打印、缩进。
 - op 读写的是 op 名之后的 custom 形式。
-- 入口是 `Dialects` 的方法：`dialects.parse(&ctx, src, exec)`、`dialects.print(&ctx, &ssa, generic, exec)`（mlirformat 不导出自由函数）。
+- 入口是 `Dialects` 的方法：`dialects.parse((exec, &ctx), src)`、`dialects.print((exec, &ctx), &ssa, generic)`（mlirformat 不导出自由函数）。
 - **解析必须落到具体 op 结构体**：custom 形式经结构体 `IRParse` 读出再经 `Op::state` 写回；通用格式读成 `Operation` 后也必须能
   经 `from_op` 转成已注册结构体。未注册的 op 是解析错误。
 
@@ -544,15 +545,15 @@ mlirpass 负责 **IR 变换**，包括任意形态的变换（在 6.5 所述的�
 接口（用户 2026-12-06 定：dyn + 执行器适配）：
 
 ```rust
-pub trait Pass: Send + Sync {
+pub trait Pass<E: Executor + Sync>: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }          // 只能跑在这个完整名字的 op 上，如 "func.func"
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError>;
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError>;
 }
 exec.scope(|s| for p in parts.iter_mut() { s.execute(move || work(p), None); });   // 同 thread::scope：返回时全部完成
 
 let pm = PassManager::on("func.func").add(Canonicalize).add(CommonSubexpressionElimination::new());   // 或 PassManager::new().nest("func.func", ..)
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
+pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa)?;
 ```
 
 - 并行一律经 `scope`（`functable::Executor::scope`，作用如 `std::thread::scope`）：闭包里 `s.execute(任务, None)` 加任务，任务可借用调用方的东西，
@@ -728,7 +729,7 @@ pub trait TargetEmitter: Write + Seek {}                 // 可 dyn
 pub struct OsFile { .. }    // OsFile::create(path)；内部带缓冲
 pub struct Memory { .. }    // Memory::new()；bytes() / into_bytes()
 // mlirtarget/src/target/：target.rs、module.rs、asm_text.rs
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }  // 可 dyn
+pub trait Target<E: Executor> { fn emit(&self, exec: &E, out: &mut dyn TargetEmitter) -> Result<(), TargetError>; }  // 可 dyn
 pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输入（原 module.rs 私有的 Input）
 ```
 
@@ -736,7 +737,7 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
     `Linker`（可执行文件：输入经 `add_object` / `add_elf` / `add_archive` 先给，`Linker` 自身实现 `Target`）、`AsmText<'i, 'a>`（`.s`：`AsmText::new(Module)`）。
     两个生命周期同 `Module`：`'i` 是各项输入的借用，`'a` 是 `StaticSingleAssignment<'a>` 对图的借用。
   - `ElfWriter::write(obj, &mut dyn TargetEmitter)` 仍公开（写已建好的 `Object`）；流式写出只经 `ElfObject`；
-    `ObjectBuilder::build(exec: &MultiThreadExecutor, Module, &Layout)`。
+    `ObjectBuilder::build(exec: &impl Executor, Module, &Layout)`。
 
 ### 8.5 JIT（用户 2026-12-09 定）
 

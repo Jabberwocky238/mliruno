@@ -20,7 +20,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{BlockId, IdSet, OpId, RegionId, Traits, ValueId, AttrData};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
@@ -34,7 +34,7 @@ use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
 
 /// 完全展开常量次数的循环
-pub struct LoopUnroll {
+pub struct LoopUnroll<E> {
     max_trip: u64,
     threshold: usize,
     trial_threshold: usize,
@@ -43,16 +43,16 @@ pub struct LoopUnroll {
     /// 完全展开不了的内层循环按运行时次数展开（[`LoopUnroll::full_only`] 关掉）
     runtime: bool,
     /// 真展开过循环的函数接着跑的 pass（[`LoopUnroll::then`]；没展开的函数不跑，省编译时间）
-    then: Vec<alloc::boxed::Box<dyn Pass>>,
+    then: Vec<alloc::boxed::Box<dyn Pass<E>>>,
 }
 
-impl Default for LoopUnroll {
+impl<E> Default for LoopUnroll<E> {
     fn default() -> Self {
         Self { max_trip: 32, threshold: 300, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true, then: Vec::new() }
     }
 }
 
-impl LoopUnroll {
+impl<E: Executor + Sync> LoopUnroll<E> {
     /// 最多 32 轮；展开后不超过 32 个 op 的直接展开，不超过 1024 个的试展开
     pub fn new() -> Self {
         Self::default()
@@ -77,7 +77,7 @@ impl LoopUnroll {
     }
 
     /// 真展开过循环的函数接着跑 `p`（按加的次序；没展开的函数跳过）：展开后才有用的清理（SROA 拆只剩常量下标的数组等）
-    pub fn then(mut self, p: alloc::boxed::Box<dyn Pass>) -> Self {
+    pub fn then(mut self, p: alloc::boxed::Box<dyn Pass<E>>) -> Self {
         self.then.push(p);
         self
     }
@@ -89,7 +89,7 @@ impl LoopUnroll {
     }
 }
 
-impl Pass for LoopUnroll {
+impl<E: Executor + Sync> Pass<E> for LoopUnroll<E> {
     fn name(&self) -> &str {
         "llvm-loop-unroll"
     }
@@ -98,24 +98,24 @@ impl Pass for LoopUnroll {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
-            return run_each(self, cx, ssa, children, exec);
+            return run_each((exec, cx), self, ssa, children);
         }
         let mut unrolled = false;
         for r in ssa.op(op).regions().to_vec() {
             // 每次展开一个循环后重算控制流图；外层循环可能因此成为可展开的。试过不划算的循环（按头块）不再试
             let mut rejected = IdSet::default();
             for _ in 0..64 {
-                if !self.unroll_one(cx, ssa, op, r, &mut rejected, exec) {
+                if !self.unroll_one((exec, cx), ssa, op, r, &mut rejected) {
                     break;
                 }
                 unrolled = true;
                 // 展开出的各份里出口判断都是常量（同 LLVM simplifyLoopAfterUnroll）：先折掉，外层循环才只剩一条回边
                 // （matmul4 的 k 展开后每份的 k < 4 判断都连回 j 的头，j 有 5 条回边、展开不了）
-                if self.combine.run(cx, ssa, op, exec).is_err() {
+                if self.combine.run((exec, cx), ssa, op).is_err() {
                     break;
                 }
             }
@@ -130,7 +130,7 @@ impl Pass for LoopUnroll {
         }
         if unrolled {
             for p in &self.then {
-                p.run(cx, ssa, op, exec)?;
+                p.run((exec, cx), ssa, op)?;
             }
         }
         Ok(())
@@ -321,15 +321,15 @@ fn pointer_counted(ssa: &StaticSingleAssignment<'_>, cmp: &llvm::ICmpOp, args: &
     Some(Counted { c0: 0, step, w: 64, pred: cmp.predicate, off: 0, k: n, exit_on_true, iv: None })
 }
 
-impl LoopUnroll {
+impl<E: Executor + Sync> LoopUnroll<E> {
     /// 展开 region `r` 里一个可展开的循环（里层先）；展开了返回真
-    fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>, exec: &MultiThreadExecutor) -> bool {
+    fn unroll_one(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             if rejected.contains(&cfg.blocks[l.header]) {
                 continue;
             }
-            if self.try_unroll(cx, ssa, func, r, &cfg, &l, rejected, exec) {
+            if self.try_unroll((exec, cx), ssa, func, r, &cfg, &l, rejected) {
                 return true;
             }
         }
@@ -337,7 +337,7 @@ impl LoopUnroll {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn try_unroll(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, rejected: &mut IdSet<BlockId>, exec: &MultiThreadExecutor) -> bool {
+    fn try_unroll(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, rejected: &mut IdSet<BlockId>) -> bool {
         let [latch] = l.latches[..] else { return false };
         let Some(entering) = l.entering(cfg) else { return false };
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
@@ -388,7 +388,7 @@ impl LoopUnroll {
         if total > if stack { self.trial_threshold.saturating_mul(STACK_FACTOR) } else { self.trial_threshold } {
             return false;
         }
-        if total > self.threshold && !stack && !self.folds(cx, ssa, func, r, cfg, l, latch, iters, exec) {
+        if total > self.threshold && !stack && !self.folds((exec, cx), ssa, func, r, cfg, l, latch, iters) {
             rejected.insert(hb);
             return false;
         }
@@ -401,7 +401,7 @@ impl LoopUnroll {
 
     /// 在函数的副本上展开、跑 instcombine：不比原来大
     #[allow(clippy::too_many_arguments)]
-    fn folds(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, latch: usize, iters: u64, exec: &MultiThreadExecutor) -> bool {
+    fn folds(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, latch: usize, iters: u64) -> bool {
         let Some(ri) = ssa.op(func).regions().iter().position(|&x| x == r) else { return false };
         let before = ssa.op(func).preorder().count();
         let mut map = Mapping::new();
@@ -412,7 +412,7 @@ impl LoopUnroll {
             Some(cfg2) if cfg2.blocks.len() == cfg.blocks.len() && self.route_live_outs(ssa, r2, &cfg2, l) => {
                 let (hb, lb) = (cfg2.blocks[l.header], cfg2.blocks[latch]);
                 self.expand(cx, ssa, r2, &cfg2, l, hb, lb, iters);
-                self.combine.run(cx, ssa, copy, exec).is_ok()
+                self.combine.run((exec, cx), ssa, copy).is_ok()
             }
             _ => false,
         };
@@ -619,7 +619,7 @@ fn runtime_disabled(a: &Option<llvm::LoopAnnotation>) -> bool {
     unroll || others.contains(&Some(true))
 }
 
-impl LoopUnroll {
+impl<E: Executor + Sync> LoopUnroll<E> {
     /// 在 region `r` 里按运行时次数展开一个循环；展开了返回真
     fn runtime_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, done: &mut IdSet<BlockId>) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
@@ -800,10 +800,10 @@ mod tests {
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
-        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopUnroll::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
+        PassManager::new().add(LoopUnroll::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
     /// 0..4 求平方和：展开后折成常量；出口块直接用循环里的值（改由块参数传出）

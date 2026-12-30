@@ -9,7 +9,7 @@ mod ptx;
 
 use mlirformat::Cases;
 use mlirformat::dialects::llvm::LlvmPtr;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -32,12 +32,12 @@ impl NvvmToLlvm {
     }
 }
 
-impl Pass for NvvmToLlvm {
+impl<E: Executor + Sync> Pass<E> for NvvmToLlvm {
     fn name(&self) -> &str {
         "convert-nvvm-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name().starts_with("nvvm.")).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {

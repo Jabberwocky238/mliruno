@@ -16,7 +16,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, BlockId, TypeData, FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{builtin, llvm};
 use mlircontext::{At, StaticSingleAssignment};
@@ -82,12 +82,12 @@ fn float_const(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(u64, FpWid
     Some((if fw == FpWidth::F64 { bits } else { bits & 0xffff_ffff }, fw))
 }
 
-impl Pass for FloatConstantPool {
+impl<E: Executor + Sync> Pass<E> for FloatConstantPool {
     fn name(&self) -> &str {
         "llvm-float-const-pool"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());

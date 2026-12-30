@@ -50,7 +50,7 @@ fn elf_module_runs() {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
-    let mut cfg = ds.parse(&ctx, "memref.global @counter : memref<1xi64> = dense<5>\nmemref.global \"private\" constant @k : memref<1xi64> = dense<100>\n", &crate::one_thread()).unwrap();
+    let mut cfg = ds.parse((&crate::one_thread(), &ctx), "memref.global @counter : memref<1xi64> = dense<5>\nmemref.global \"private\" constant @k : memref<1xi64> = dense<100>\n").unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     // inc(x) = x + 1（局部函数）
     func(&ds, &ctx, &mut ssa, "inc", true, "add x0, x0, #1\nret\n");
@@ -67,7 +67,7 @@ fn elf_module_runs() {
     let obj = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.cfg().top() });
     let mut jit = JitEngine::new(Aarch64::new()).unwrap();
     let resolve = |n: &str| (n == "host_triple").then_some(host_triple as extern "C" fn(i64) -> i64 as usize as u64);
-    jit.add(&obj, &crate::one_thread(), &resolve).unwrap();
+    jit.add(&crate::one_thread(), &obj, &resolve).unwrap();
     let f = jit.function("f").unwrap().addr();
     assert_eq!(call(f, 1), 3 * 2 + 100 + 5);
     assert_eq!(call(f, 1), 3 * 2 + 100 + 6);

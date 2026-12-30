@@ -36,13 +36,13 @@ fn foreign_architecture_is_refused() {
 #[test]
 fn install_call_replace_collect() {
     let mut c = CodeCache::new(native()).unwrap();
-    let f1 = c.install(CodeTier::Baseline, &ret("f", 42), &no_host).unwrap();
+    let f1 = c.install(&threads(1), CodeTier::Baseline, &ret("f", 42), &no_host).unwrap();
     assert_eq!(run(&c, "f"), 42);
-    let g = c.install(CodeTier::Optimized, &plus_one("g", "f"), &no_host).unwrap();
+    let g = c.install(&threads(1), CodeTier::Optimized, &plus_one("g", "f"), &no_host).unwrap();
     assert_eq!(run(&c, "g"), 43);
 
     // 换 f 的版本：g 经入口桩调到新版本，指令不改
-    let f2 = c.install(CodeTier::Baseline, &ret("f", 100), &no_host).unwrap();
+    let f2 = c.install(&threads(1), CodeTier::Baseline, &ret("f", 100), &no_host).unwrap();
     assert_eq!(c.state(f1), Some(CodeState::NotEntrant));
     assert_eq!(run(&c, "g"), 101);
 
@@ -58,7 +58,7 @@ fn install_call_replace_collect() {
     assert_eq!(c.state(g), Some(CodeState::Live));
 
     // 回收的空间被复用
-    let f3 = c.install(CodeTier::Baseline, &ret("f", 5), &no_host).unwrap();
+    let f3 = c.install(&threads(1), CodeTier::Baseline, &ret("f", 5), &no_host).unwrap();
     assert_eq!(c.range(f3).unwrap().0, addr);
     assert_eq!(run(&c, "g"), 6);
 }
@@ -67,17 +67,17 @@ fn install_call_replace_collect() {
 fn host_call_through_trampoline() {
     let mut c = CodeCache::new(native()).unwrap();
     let host = |n: &str| (n == "host_seven").then_some(host_seven as extern "C" fn() -> i32 as usize as u64);
-    c.install(CodeTier::Baseline, &plus_one("g", "host_seven"), &host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &plus_one("g", "host_seven"), &host).unwrap();
     assert_eq!(run(&c, "g"), 8);
-    assert!(c.install(CodeTier::Baseline, &plus_one("g", "nowhere"), &host).is_err(), "未定义的符号要报错");
+    assert!(c.install(&threads(1), CodeTier::Baseline, &plus_one("g", "nowhere"), &host).is_err(), "未定义的符号要报错");
     assert_eq!(run(&c, "g"), 8, "装入失败不影响旧版本");
 }
 
 #[test]
 fn data_object() {
     let mut c = CodeCache::new(native()).unwrap();
-    c.install_data(&i32_object("d", 99), &no_host).unwrap();
-    c.install(CodeTier::Baseline, &load("load", "d"), &no_host).unwrap();
+    c.install_data(&threads(1), &i32_object("d", 99), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &load("load", "d"), &no_host).unwrap();
     assert_eq!(run(&c, "load"), 99);
 }
 
@@ -85,11 +85,11 @@ fn data_object() {
 fn lazy_reserve_and_invalidate() {
     let mut c = CodeCache::new(native()).unwrap();
     // 先只有入口桩，槽指向"编译桩"（这里用一个返回 0xFFFF 的函数代替）
-    let resolver = c.install(CodeTier::Baseline, &ret("resolver", 0xFFFF), &no_host).unwrap();
+    let resolver = c.install(&threads(1), CodeTier::Baseline, &ret("resolver", 0xFFFF), &no_host).unwrap();
     let (r_addr, _) = c.range(resolver).unwrap();
     let stub = c.reserve("f", r_addr).unwrap();
     assert_eq!(call(stub), 0xFFFF);
-    let f = c.install(CodeTier::Baseline, &ret("f", 3), &no_host).unwrap();
+    let f = c.install(&threads(1), CodeTier::Baseline, &ret("f", 3), &no_host).unwrap();
     assert_eq!(call(stub), 3, "装入后同一个桩调到新代码");
     // f 依赖符号 `x`：别的前提变了不影响它，`x` 变了它不再可进
     let x = DependsOn::Symbol("x".into());
@@ -105,15 +105,15 @@ fn lazy_reserve_and_invalidate() {
 #[test]
 fn premise_invalidates_only_its_dependents() {
     let mut c = CodeCache::new(native()).unwrap();
-    let slow = c.install(CodeTier::Baseline, &ret("slow", 500), &no_host).unwrap();
+    let slow = c.install(&threads(1), CodeTier::Baseline, &ret("slow", 500), &no_host).unwrap();
     let slow = c.range(slow).unwrap().0;
     let mut add = |name: &str, n, on: &[u64]| {
-        let id = c.install(CodeTier::Optimized, &ret(name, n), &no_host).unwrap();
+        let id = c.install(&threads(1), CodeTier::Optimized, &ret(name, n), &no_host).unwrap();
         on.iter().for_each(|&p| c.add_dependency(Dependency::new(id, DependsOn::Premise(p))));
         id
     };
     let (a, b, other, free) = (add("a", 1, &[7]), add("b", 2, &[7, 8]), add("other", 3, &[8]), add("free", 4, &[]));
-    let caller = c.install(CodeTier::Optimized, &plus_one("caller", "a"), &no_host).unwrap();
+    let caller = c.install(&threads(1), CodeTier::Optimized, &plus_one("caller", "a"), &no_host).unwrap();
     assert_eq!(run(&c, "caller"), 2);
 
     // 没人依赖的编号，以及编号相同的别种前提：都不影响
@@ -127,7 +127,7 @@ fn premise_invalidates_only_its_dependents() {
     assert_eq!([a, b, other, free, caller].map(|id| c.state(id).unwrap()), [CodeState::NotEntrant, CodeState::NotEntrant, CodeState::Live, CodeState::Live, CodeState::Live]);
 
     // 换上不依赖它的新版本；旧的退役、释放后，前提再失效也碰不到新的
-    c.install(CodeTier::Optimized, &ret("a", 10), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Optimized, &ret("a", 10), &no_host).unwrap();
     c.retire(a);
     c.retire(b);
     assert_eq!(c.collect().len(), 2);
@@ -139,9 +139,9 @@ fn premise_invalidates_only_its_dependents() {
 #[test]
 fn exits_live_as_long_as_their_code() {
     let mut c = CodeCache::new(native()).unwrap();
-    let a = c.install(CodeTier::Baseline, &ret("a", 1), &no_host).unwrap();
-    let b = c.install(CodeTier::Baseline, &ret("b", 2), &no_host).unwrap();
-    let d = c.install_data(&i32_object("d", 3), &no_host).unwrap();
+    let a = c.install(&threads(1), CodeTier::Baseline, &ret("a", 1), &no_host).unwrap();
+    let b = c.install(&threads(1), CodeTier::Baseline, &ret("b", 2), &no_host).unwrap();
+    let d = c.install_data(&threads(1), &i32_object("d", 3), &no_host).unwrap();
     let one = Exit::new(1).value(ExitValue::new(0, ExitType::Int(64))).value(ExitValue::new(8, ExitType::Float(64)));
     c.add_exit(a, one.clone()).unwrap();
     c.add_exit(a, Exit::new(2)).unwrap();
@@ -152,7 +152,7 @@ fn exits_live_as_long_as_their_code() {
     assert_eq!((c.exit(a, 3), c.exit(b, 2), c.exit(d, 1)), (None, None, None));
     assert!(c.exit(b, 1).unwrap().values().is_empty());
 
-    c.install(CodeTier::Baseline, &ret("a", 5), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &ret("a", 5), &no_host).unwrap();
     assert_eq!((c.state(a), c.exit(a, 1)), (Some(CodeState::NotEntrant), Some(&one)));
     c.retire(a);
     assert_eq!(c.exit(a, 1), Some(&one));
@@ -167,7 +167,7 @@ fn module_with_eh_frame() {
     let mut c = CodeCache::new(native()).unwrap();
     // 代码块引用同一次装入的数据块；假的 `.eh_frame` 第 8 字节起是指向函数的绝对地址
     let f = load("load", "d").eh_frame(vec![0; 16], vec![CodeReloc::new(8, ABS64, "load", 0)]);
-    let ids = c.install_module(CodeTier::Optimized, &[f], &[i32_object("d", 7)], &no_host, &threads(1)).unwrap();
+    let ids = c.install_module(&threads(1), CodeTier::Optimized, &[f], &[i32_object("d", 7)], &no_host).unwrap();
     assert_eq!(run(&c, "load"), 7);
     let (eh, len) = c.eh_frame(ids[0]).unwrap();
     assert_eq!(len, 16);
@@ -185,14 +185,14 @@ fn module_with_eh_frame() {
 #[test]
 fn failed_install_publishes_nothing() {
     let mut c = CodeCache::new(native()).unwrap();
-    let a = c.install(CodeTier::Baseline, &ret("a", 1), &no_host).unwrap();
+    let a = c.install(&threads(1), CodeTier::Baseline, &ret("a", 1), &no_host).unwrap();
     let (at, size) = c.range(a).unwrap();
-    assert!(c.install_module(CodeTier::Baseline, &[ret("f", 1), plus_one("g", "missing")], &[], &no_host, &threads(1)).is_err());
+    assert!(c.install_module(&threads(1), CodeTier::Baseline, &[ret("f", 1), plus_one("g", "missing")], &[], &no_host).is_err());
     // 重定位填不进去（越过块尾）也一样
-    assert!(c.install(CodeTier::Baseline, &ret("h", 1).reloc(CodeReloc::new(1 << 20, ABS64, "a", 0)), &no_host).is_err());
+    assert!(c.install(&threads(1), CodeTier::Baseline, &ret("h", 1).reloc(CodeReloc::new(1 << 20, ABS64, "a", 0)), &no_host).is_err());
     assert!(c.function("f").is_none() && c.function("g").is_none() && c.function("h").is_none(), "没装成的函数不留入口");
     // 分配的都还回去了：下一块紧挨着 a
-    let f = c.install(CodeTier::Baseline, &ret("f", 2), &no_host).unwrap();
+    let f = c.install(&threads(1), CodeTier::Baseline, &ret("f", 2), &no_host).unwrap();
     assert_eq!(c.range(f).unwrap().0, at + size);
     assert_eq!(run(&c, "f"), 2);
 }
@@ -204,14 +204,14 @@ fn many_blocks_at_once() {
         let mut c = CodeCache::new(native()).unwrap();
         let mut blocks = vec![ret("f0", 0)];
         blocks.extend((1..5000).map(|i| plus_one(&format!("f{i}"), &format!("f{}", i - 1))));
-        let ids = c.install_module(CodeTier::Baseline, &blocks, &[], &no_host, &exec).unwrap();
+        let ids = c.install_module(&exec, CodeTier::Baseline, &blocks, &[], &no_host).unwrap();
         assert_eq!(ids.len(), 5000);
         assert_eq!(run(&c, "f4999"), 4999);
         // 中间一块的符号找不到，或重定位填不进去：整批都不发布
         let good = core::mem::replace(&mut blocks[2500], plus_one("f2500", "missing"));
-        assert!(c.install_module(CodeTier::Baseline, &blocks, &[], &no_host, &exec).is_err());
+        assert!(c.install_module(&exec, CodeTier::Baseline, &blocks, &[], &no_host).is_err());
         blocks[2500] = good.reloc(CodeReloc::new(1 << 20, ABS64, "f0", 0));
-        assert!(c.install_module(CodeTier::Baseline, &blocks, &[], &no_host, &exec).is_err());
+        assert!(c.install_module(&exec, CodeTier::Baseline, &blocks, &[], &no_host).is_err());
         assert!(ids.iter().all(|&id| c.state(id) == Some(CodeState::Live)));
         assert_eq!(run(&c, "f4999"), 4999);
     }
@@ -227,7 +227,7 @@ fn host_is_asked_once_per_name() {
     };
     let mut c = CodeCache::new(native()).unwrap();
     let blocks: Vec<_> = (0..3000).map(|i| plus_one(&format!("f{i}"), "host_seven")).collect();
-    c.install_module(CodeTier::Baseline, &blocks, &[], &host, &threads(4)).unwrap();
+    c.install_module(&threads(4), CodeTier::Baseline, &blocks, &[], &host).unwrap();
     assert_eq!(asked.get(), 1);
     assert_eq!(run(&c, "f0") + run(&c, "f2999"), 16);
 }
@@ -236,19 +236,19 @@ fn host_is_asked_once_per_name() {
 #[test]
 fn got_follows_redefinition() {
     let mut c = CodeCache::new(native()).unwrap();
-    c.install_module(CodeTier::Baseline, &[ret("f", 1), call_got("f1", "f")], &[i32_object("d", 10)], &no_host, &threads(1)).unwrap();
-    c.install(CodeTier::Baseline, &load_got("d1", "d"), &no_host).unwrap();
+    c.install_module(&threads(1), CodeTier::Baseline, &[ret("f", 1), call_got("f1", "f")], &[i32_object("d", 10)], &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &load_got("d1", "d"), &no_host).unwrap();
     assert_eq!((run(&c, "f1"), run(&c, "d1")), (1, 10));
-    c.install(CodeTier::Baseline, &ret("f", 2), &no_host).unwrap();
-    c.install_data(&i32_object("d", 20), &no_host).unwrap();
-    c.install(CodeTier::Baseline, &load_got("d2", "d"), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &ret("f", 2), &no_host).unwrap();
+    c.install_data(&threads(1), &i32_object("d", 20), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &load_got("d2", "d"), &no_host).unwrap();
     assert_eq!((run(&c, "f1"), run(&c, "d2")), (2, 20));
 
     let host = |n: &str| (n == "late").then_some(host_seven as extern "C" fn() -> i32 as usize as u64);
-    c.install(CodeTier::Baseline, &call_got("a", "late"), &host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &call_got("a", "late"), &host).unwrap();
     assert_eq!(run(&c, "a"), 7);
-    c.install(CodeTier::Baseline, &ret("late", 8), &no_host).unwrap();
-    c.install(CodeTier::Baseline, &call_got("b", "late"), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &ret("late", 8), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &call_got("b", "late"), &no_host).unwrap();
     assert_eq!(run(&c, "b"), 8);
 }
 
@@ -257,10 +257,10 @@ fn got_follows_redefinition() {
 fn got_of_own_function_is_its_stub() {
     let mut c = CodeCache::new(native()).unwrap();
     // 一块两个函数：`f` 在后面，前面的经 GOT 调它
-    c.install(CodeTier::Baseline, &call_got_own("caller", "f", 1), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &call_got_own("caller", "f", 1), &no_host).unwrap();
     assert_eq!(run(&c, "caller"), 1);
-    c.install(CodeTier::Baseline, &ret("f", 2), &no_host).unwrap();
-    c.install(CodeTier::Baseline, &call_got("other", "f"), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &ret("f", 2), &no_host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &call_got("other", "f"), &no_host).unwrap();
     assert_eq!((run(&c, "caller"), run(&c, "other")), (2, 2));
 }
 
@@ -268,7 +268,7 @@ fn got_of_own_function_is_its_stub() {
 #[test]
 fn locals_of_two_blocks_do_not_share_got() {
     let mut c = CodeCache::new(native()).unwrap();
-    c.install_module(CodeTier::Baseline, &[load_got_local("a", "x", 1), load_got_local("b", "x", 2)], &[], &no_host, &threads(1)).unwrap();
+    c.install_module(&threads(1), CodeTier::Baseline, &[load_got_local("a", "x", 1), load_got_local("b", "x", 2)], &[], &no_host).unwrap();
     assert_eq!((run(&c, "a"), run(&c, "b")), (1, 2));
 }
 
@@ -276,10 +276,10 @@ fn locals_of_two_blocks_do_not_share_got() {
 #[test]
 fn failed_install_leaves_no_got() {
     let mut c = CodeCache::new(native()).unwrap();
-    assert!(c.install_module(CodeTier::Baseline, &[load_got("a", "d"), plus_one("b", "missing")], &[i32_object("d", 1)], &no_host, &threads(1)).is_err());
+    assert!(c.install_module(&threads(1), CodeTier::Baseline, &[load_got("a", "d"), plus_one("b", "missing")], &[i32_object("d", 1)], &no_host).is_err());
     let seven = 7i32;
     let host = |n: &str| (n == "d").then_some(&raw const seven as u64);
-    c.install(CodeTier::Baseline, &load_got("a", "d"), &host).unwrap();
+    c.install(&threads(1), CodeTier::Baseline, &load_got("a", "d"), &host).unwrap();
     assert_eq!(run(&c, "a"), 7);
 }
 
@@ -289,8 +289,8 @@ fn failed_install_leaves_no_unwritten_got() {
     let mut c = CodeCache::new(native()).unwrap();
     let seven = 7i32;
     let host = |n: &str| (n == "d").then_some(&raw const seven as u64);
-    assert!(c.install_module(CodeTier::Baseline, &[load_got("a", "d"), plus_one("b", "missing")], &[], &host, &threads(1)).is_err());
-    c.install(CodeTier::Baseline, &load_got("a", "d"), &host).unwrap();
+    assert!(c.install_module(&threads(1), CodeTier::Baseline, &[load_got("a", "d"), plus_one("b", "missing")], &[], &host).is_err());
+    c.install(&threads(1), CodeTier::Baseline, &load_got("a", "d"), &host).unwrap();
     assert_eq!(run(&c, "a"), 7);
 }
 
@@ -302,8 +302,8 @@ fn caches_created_concurrently() {
             s.spawn(|| {
                 for i in 0..50 {
                     let mut c = CodeCache::new(native()).unwrap();
-                    c.install_data(&i32_object("d", i), &no_host).unwrap();
-                    c.install(CodeTier::Baseline, &load("load", "d"), &no_host).unwrap();
+                    c.install_data(&threads(1), &i32_object("d", i), &no_host).unwrap();
+                    c.install(&threads(1), CodeTier::Baseline, &load("load", "d"), &no_host).unwrap();
                     assert_eq!(run(&c, "load"), i);
                 }
             });

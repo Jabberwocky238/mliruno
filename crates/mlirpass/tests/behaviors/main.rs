@@ -38,24 +38,24 @@ fn exec() -> MultiThreadExecutor {
 }
 
 /// 解析 `src`、跑 `pass`、打印
-pub(crate) fn run(pass: impl Pass + 'static, src: &str) -> String {
+pub(crate) fn run(pass: impl Pass<functable::MultiThreadExecutor> + 'static, src: &str) -> String {
     try_run(pass, src).unwrap_or_else(|e| panic!("pass 失败：{e}"))
 }
 
 /// 同 [`run`]，pass 失败时返回错误
-pub(crate) fn try_run(pass: impl Pass + 'static, src: &str) -> Result<String, String> {
+pub(crate) fn try_run(pass: impl Pass<functable::MultiThreadExecutor> + 'static, src: &str) -> Result<String, String> {
     let ds = dialects();
     let ctx = context(&ds);
     let exec = exec();
-    let mut cfg = ds.parse(&ctx, src, &exec).unwrap();
+    let mut cfg = ds.parse((&exec, &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     // 锚在 func.func 上的 pass 嵌进 module
     let pm = match pass.anchor().map(String::from) {
         Some(f) if f == "func.func" && src.trim_start().starts_with("module") => PassManager::new().nest(f, PassManager::new().add(pass)),
         _ => PassManager::new().add(pass),
     };
-    pm.run(PassCx::new(&ctx, &ds), &mut ssa, &exec).map_err(|e| format!("{e:?}"))?;
-    Ok(ds.print(&ctx, &ssa, false, &exec))
+    pm.run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).map_err(|e| format!("{e:?}"))?;
+    Ok(ds.print((&exec, &ctx), &ssa, false))
 }
 
 /// `op` 那一行在不在循环体里（循环体的行比 `scf.for` 多缩进）
@@ -98,7 +98,7 @@ fn context(ds: &Dialects) -> Context {
 pub(crate) fn verify(src: &str) -> Result<(), String> {
     let ds = dialects();
     let ctx = context(&ds);
-    let mut cfg = ds.parse(&ctx, src, &exec()).map_err(|e| format!("{e:?}"))?;
+    let mut cfg = ds.parse((&exec(), &ctx), src).map_err(|e| format!("{e:?}"))?;
     let ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
     mlirpass::Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))

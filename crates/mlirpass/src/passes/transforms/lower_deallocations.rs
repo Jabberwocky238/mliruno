@@ -15,7 +15,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
@@ -39,18 +39,18 @@ impl LowerDeallocations {
     }
 }
 
-impl Pass for LowerDeallocations {
+impl<E: Executor + Sync> Pass<E> for LowerDeallocations {
     fn name(&self) -> &str {
         "bufferization-lower-deallocations"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let fail = |m: &str| PassError::new(self.name(), String::from(m));
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+        let fail = |m: &str| PassError::new(Pass::<E>::name(self), String::from(m));
         if !ssa.op(root).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(root).is::<func::FuncOp>() {
             return Err(fail("root operation must be a builtin.module or a function").at(root));
         }
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-        Self::lower(&mut rw, root, false, self.name())
+        Self::lower(&mut rw, root, false, Pass::<E>::name(self))
     }
 }
 

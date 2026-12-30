@@ -2,7 +2,7 @@
 //! `Dialect/Tosa/Transforms/TosaArithConstantToConst.cpp`）。元素须是浮点、无符号位 / 无符号整数、量化类型或 `!tosa.mxint8`。
 
 use mlirformat::Shaped;
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{OpId, Signedness, Ty, TypeData, AttrData, Context, TypeTrait};
 use mlirformat::dialects::{arith, tosa};
 use mlircontext::StaticSingleAssignment;
@@ -30,13 +30,13 @@ impl TosaArithConstantToTosaConst {
     }
 }
 
-impl Pass for TosaArithConstantToTosaConst {
+impl<E: Executor + Sync> Pass<E> for TosaArithConstantToTosaConst {
     fn name(&self) -> &str {
         "tosa-arith-const-to-tosa-const"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.driver.run(cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run((exec, cx), ssa, op)
     }
 }
 

@@ -10,7 +10,7 @@
 use alloc::string::String;
 use alloc::vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::{ml_program, tosa};
 use mlircontext::StaticSingleAssignment;
@@ -37,13 +37,13 @@ impl TosaToMLProgram {
     }
 }
 
-impl Pass for TosaToMLProgram {
+impl<E: Executor + Sync> Pass<E> for TosaToMLProgram {
     fn name(&self) -> &str {
         "tosa-to-mlprogram"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        self.lowering.run(self.name(), cx, ssa, op, exec)
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
     }
 }
 

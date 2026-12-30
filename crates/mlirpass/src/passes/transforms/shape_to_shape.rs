@@ -9,7 +9,7 @@
 use mlirformat::Shaped;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{AttrData, OpId, Ty};
 use mlirformat::dialects::{arith, shape};
 use mlircontext::{At, StaticSingleAssignment};
@@ -27,12 +27,12 @@ impl ShapeToShapeLowering {
     }
 }
 
-impl Pass for ShapeToShapeLowering {
+impl<E: Executor + Sync> Pass<E> for ShapeToShapeLowering {
     fn name(&self) -> &str {
         "shape-to-shape-lowering"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<shape::NumElementsOp>()).collect();
         for op in ops {

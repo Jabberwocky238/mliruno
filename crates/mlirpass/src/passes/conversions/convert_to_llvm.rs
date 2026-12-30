@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlircontext::StaticSingleAssignment;
 
@@ -49,7 +49,7 @@ impl ConvertToLlvm {
     }
 
     /// 方言 `name` 的那份转换
-    fn lowering(&self, name: &str) -> Option<Box<dyn Pass>> {
+    fn lowering<E: Executor + Sync>(&self, name: &str) -> Option<Box<dyn Pass<E>>> {
         let t = self.types;
         Some(match name {
             "func" => Box::new(FuncToLlvm::new(t).bare_ptr_call_conv(self.bare_ptr)),
@@ -76,7 +76,7 @@ impl ConvertToLlvm {
     }
 }
 
-impl Pass for ConvertToLlvm {
+impl<E: Executor + Sync> Pass<E> for ConvertToLlvm {
     fn name(&self) -> &str {
         "convert-to-llvm"
     }
@@ -86,10 +86,10 @@ impl Pass for ConvertToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         for d in self.dialects(ssa, op) {
             if let Some(p) = self.lowering(d) {
-                p.run(cx, ssa, op, exec)?;
+                p.run((exec, cx), ssa, op)?;
             }
         }
         Ok(())

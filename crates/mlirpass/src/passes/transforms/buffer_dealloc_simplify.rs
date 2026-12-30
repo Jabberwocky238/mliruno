@@ -4,7 +4,7 @@
 
 use alloc::sync::Arc;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::OpId;
 use mlircontext::StaticSingleAssignment;
 
@@ -29,17 +29,17 @@ impl BufferDeallocationSimplification {
     }
 }
 
-impl Pass for BufferDeallocationSimplification {
+impl<E: Executor + Sync> Pass<E> for BufferDeallocationSimplification {
     fn name(&self) -> &str {
         "buffer-deallocation-simplification"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let origin = Arc::new(BufferOrigin::new(ssa, &self.behaviors, op));
         let mut driver = Canonicalize::new();
         let rules = driver.rules_mut();
         *rules = RuleTable::new();
         rules.dealloc_simplification(origin).dealloc_canonicalization();
-        driver.run(cx, ssa, op, exec).map_err(|e| PassError::new(self.name(), e.to_string()))
+        driver.run((exec, cx), ssa, op).map_err(|e| PassError::new(Pass::<E>::name(self), e.to_string()))
     }
 }

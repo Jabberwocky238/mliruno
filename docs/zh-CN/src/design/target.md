@@ -7,7 +7,7 @@ Mach-O、COFF、DWARF、EmitC、SPIR-V、PIE、动态链接还没有。
 两者任意组合；JIT 就是把目标文件写进 `Memory`，再从那里装载。
 
 ```rust
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }
+pub trait Target<E: Executor> { fn emit(&self, exec: &E, out: &mut dyn TargetEmitter) -> Result<(), TargetError>; }
 pub trait TargetEmitter: Write + Seek {}
 ```
 

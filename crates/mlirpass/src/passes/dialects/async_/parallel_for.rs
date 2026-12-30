@@ -10,7 +10,7 @@
 //!   （`scf.while` + `async.execute`），再 `async.await_all`；`false` 时顺序循环提交第 1 块起的各块，第 0 块在本线程算。
 //! - 同上游的贪心驱动：改写后整个模块做一遍折叠（常量合并、提到作用域开头，删掉死 op）。
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlirformat::{ApInt, Const, Scalar};
 use crate::analysis::used_values_defined_above;
 use crate::consts::{ConstQuery, Signature};
@@ -53,12 +53,12 @@ impl AsyncParallelFor {
     }
 }
 
-impl Pass for AsyncParallelFor {
+impl<E: Executor + Sync> Pass<E> for AsyncParallelFor {
     fn name(&self) -> &str {
         "async-parallel-for"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let Some(body) = module_body(ssa, root) else { return Ok(()) };
         let mut r = Rewrite { cx, pass: self, module: body, names: Names::new(ssa, body) };
         let ops: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
@@ -67,7 +67,7 @@ impl Pass for AsyncParallelFor {
                 r.rewrite(ssa, op);
             }
         }
-        self.driver.run(cx, ssa, root, exec)
+        self.driver.run((exec, cx), ssa, root)
     }
 }
 

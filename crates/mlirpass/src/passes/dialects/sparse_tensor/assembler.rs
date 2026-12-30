@@ -12,7 +12,7 @@ use crate::consts::{CtxBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::sparse_tensor::{FieldKind, SparseEncoding};
 use mlirformat::dialects::{func, sparse_tensor};
@@ -56,7 +56,7 @@ fn data_fields(ctx: &Context, enc: &SparseEncoding, t: Ty, tensor: bool) -> Vec<
         .collect()
 }
 
-impl Pass for SparseAssembler {
+impl<E: Executor + Sync> Pass<E> for SparseAssembler {
     fn name(&self) -> &str {
         "sparse-assembler"
     }
@@ -65,7 +65,7 @@ impl Pass for SparseAssembler {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let Some(&top) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Ok(()) };
         let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         let mut b = Build::new(ssa, cx.dialects());
