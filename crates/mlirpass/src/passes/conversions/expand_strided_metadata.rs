@@ -135,20 +135,17 @@ impl<'a> Ex<'_, '_, 'a> {
     fn rewrite(&mut self, ctx: &Context, o: OpId) -> Option<Vec<ValueId>> {
         if let Some(x) = self.b.ssa.op(o).get::<memref::SubViewOp>() {
             let m = self.subview(ctx, &x)?;
-            let h3 = x.result.clone();
-            let v = self.reinterpret(ctx, &m, h3);
+            let v = self.reinterpret(ctx, &m, x.result);
             return Some(self.replace(o, &[v]));
         }
         if let Some(x) = self.b.ssa.op(o).get::<memref::ExpandShapeOp>() {
             let m = self.expand(ctx, &x)?;
-            let h2 = x.result.clone();
-            let v = self.reinterpret(ctx, &m, h2);
+            let v = self.reinterpret(ctx, &m, x.result);
             return Some(self.replace(o, &[v]));
         }
         if let Some(x) = self.b.ssa.op(o).get::<memref::CollapseShapeOp>() {
             let m = self.collapse(ctx, &x)?;
-            let h1 = x.result.clone();
-            let v = self.reinterpret(ctx, &m, h1);
+            let v = self.reinterpret(ctx, &m, x.result);
             return Some(self.replace(o, &[v]));
         }
         if let Some(x) = self.b.ssa.op(o).get::<memref::ExtractStridedMetadataOp>() {

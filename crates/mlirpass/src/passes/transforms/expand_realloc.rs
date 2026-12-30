@@ -88,7 +88,7 @@ impl Expansion<'_, '_, '_> {
     fn expand(&mut self, r: &memref::ReallocOp) -> Result<(), String> {
         let ctx = self.rw.ctx();
         let at = At::Before(self.op);
-        let dim0 = |t: Ty| match Shaped::of(t, ctx).and_then(|s| s.shape).and_then(|s| s.first().cloned()) {
+        let dim0 = |t: Ty| match Shaped::of(t, ctx).and_then(|s| s.shape).and_then(|s| s.first().copied()) {
             Some(Dim::Static(n)) => Some(Some(n)),
             Some(_) => Some(None),
             None => None,
@@ -117,7 +117,7 @@ impl Expansion<'_, '_, '_> {
         // 新分配、把旧内容拷进前一段、（释放旧的）
         let t = At::End(then_b);
         let memref_ty = r.result;
-        let new = { let o = self.rw.create_at(&memref::AllocOp { dynamic_sizes: r.dynamic_result_size.clone(), alignment: r.alignment.clone(), memref: memref_ty, ..Default::default() }, t); self.result(o) };
+        let new = { let o = self.rw.create_at(&memref::AllocOp { dynamic_sizes: r.dynamic_result_size.clone(), alignment: r.alignment, memref: memref_ty, ..Default::default() }, t); self.result(o) };
         let (sizes, static_size) = match in_size {
             Some(n) => (Vec::new(), n),
             None => (alloc::vec![curr], i64::MIN),
@@ -153,7 +153,7 @@ impl Expansion<'_, '_, '_> {
                 static_offsets: ctx.dense_i64(&[0]),
                 static_sizes: ctx.dense_i64(&[static_size]),
                 static_strides: ctx.dense_i64(&[1]),
-                result: r.result.clone(),
+                result: r.result,
                 ..Default::default()
             },
             e,

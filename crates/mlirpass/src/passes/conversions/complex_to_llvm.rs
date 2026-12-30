@@ -78,44 +78,36 @@ impl Emit<'_, '_, '_> {
     }
 
     fn fadd(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FAddOp { lhs, rhs, fastmath_flags: self.fm, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FAddOp { lhs, rhs, fastmath_flags: self.fm, res: self.ty, ..Default::default() })
     }
 
     fn fsub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FSubOp { lhs, rhs, fastmath_flags: self.fm, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FSubOp { lhs, rhs, fastmath_flags: self.fm, res: self.ty, ..Default::default() })
     }
 
     fn fmul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FMulOp { lhs, rhs, fastmath_flags: self.fm, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FMulOp { lhs, rhs, fastmath_flags: self.fm, res: self.ty, ..Default::default() })
     }
 
     fn fdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FDivOp { lhs, rhs, fastmath_flags: self.fm, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FDivOp { lhs, rhs, fastmath_flags: self.fm, res: self.ty, ..Default::default() })
     }
 
     fn fneg(&mut self, operand: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FNegOp { operand, fastmath_flags: self.fm, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FNegOp { operand, fastmath_flags: self.fm, res: self.ty, ..Default::default() })
     }
 
     fn fma(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FMAOp { a, b, c, fastmath_flags: self.fm, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FMAOp { a, b, c, fastmath_flags: self.fm, res: self.ty, ..Default::default() })
     }
 
     fn fabs(&mut self, in_: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FAbsOp { in_, fastmath_flags: self.fm, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FAbsOp { in_, fastmath_flags: self.fm, res: self.ty, ..Default::default() })
     }
 
     /// `copysign` 不带快速数学标志（同 MLIR）
     fn copysign(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::CopySignOp { a, b, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::CopySignOp { a, b, res: self.ty, ..Default::default() })
     }
 
     fn fcmp(&mut self, predicate: llvm::FCmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -131,26 +123,23 @@ impl Emit<'_, '_, '_> {
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
-        let res = self.ty.clone();
-        let h_res = res;
-        Cast::make(self.rw, self.op, &llvm::SelectOp { condition, true_value, false_value, res: h_res, ..Default::default() })
+        let res = self.ty;
+        Cast::make(self.rw, self.op, &llvm::SelectOp { condition, true_value, false_value, res, ..Default::default() })
     }
 
     /// 元素类型的浮点常量（`lit` 照 MLIR 打印的写）
     fn constant(&mut self, lit: &str) -> ValueId {
         let ctx = self.rw.ctx();
-        let ty = self.ty.clone();
-        let value = mlirformat::Scalar::parse(ctx, lit, ty).expect("浮点字面量").into_attr(ctx, ty.clone());
-        let h_res = ty;
-        Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: h_res, ..Default::default() })
+        let ty = self.ty;
+        let value = mlirformat::Scalar::parse(ctx, lit, ty).expect("浮点字面量").into_attr(ctx, ty);
+        Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: ty, ..Default::default() })
     }
 }
 
 /// 复数结构体的实部 / 虚部
 fn part(rw: &mut Rewriter<'_, '_>, s: ValueId, i: i64, elem: Ty, op: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let h_res = elem;
-    Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[i]), res: h_res, ..Default::default() })
+    Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[i]), res: elem, ..Default::default() })
 }
 
 /// 复数操作数转成结构体，取出（实部, 虚部）
@@ -171,10 +160,8 @@ fn types_of(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<(Ty, Ty)> {
 fn pack(rw: &mut Rewriter<'_, '_>, st: Ty, re: ValueId, im: ValueId, op: OpId) -> bool {
     let ctx = rw.ctx();
     let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
-    let h_res = st;
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(ctx, &[0]), res: h_res, ..Default::default() });
-    let h_res = st;
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: h_res, ..Default::default() });
+    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(ctx, &[0]), res: st, ..Default::default() });
+    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: st, ..Default::default() });
     Cast::replace(rw, op, &[s]);
     true
 }
@@ -191,13 +178,12 @@ impl<'a> Rule<'a> for Abs {
             return false;
         };
         let (re, im) = unpack(rw, &self.0, r.complex, elem, op);
-        let mut e = Emit::new(rw, op, elem.clone(), r.fastmath);
+        let mut e = Emit::new(rw, op, elem, r.fastmath);
         let rr = e.fmul(re, re);
         let ii = e.fmul(im, im);
         let sq = e.fadd(rr, ii);
         // `llvm.intr.sqrt` 不带快速数学标志（同 MLIR `replaceOpWithNewOp<LLVM::SqrtOp>(op, sqNorm)`）
-        let h_res = elem;
-        Cast::replace_with(rw, op, &llvm::SqrtOp { in_: sq, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SqrtOp { in_: sq, res: elem, ..Default::default() })
     }
 }
 
@@ -206,7 +192,7 @@ impl<'a> Rule<'a> for Constant {
     type Root = complex::ConstantOp;
     fn rewrite(&self, r: &complex::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: self.0.convert(ctx, r.complex), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value, res: self.0.convert(ctx, r.complex), ..Default::default() })
     }
 }
 
@@ -215,7 +201,7 @@ impl<'a> Rule<'a> for Create {
     type Root = complex::CreateOp;
     fn rewrite(&self, r: &complex::CreateOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let complex = r.complex.clone();
+        let complex = r.complex;
         let Some((_, st)) = types_of(ctx, &self.0, complex) else { return false };
         let re = Cast::operand(rw, &self.0, r.real, op);
         let im = Cast::operand(rw, &self.0, r.imaginary, op);
@@ -264,7 +250,7 @@ struct Add(LlvmTypes);
 impl<'a> Rule<'a> for Add {
     type Root = complex::AddOp;
     fn rewrite(&self, r: &complex::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = r.result.clone();
+        let result = r.result;
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
         let mut e = Emit::new(rw, op, elem, r.fastmath);
@@ -278,7 +264,7 @@ struct Sub(LlvmTypes);
 impl<'a> Rule<'a> for Sub {
     type Root = complex::SubOp;
     fn rewrite(&self, r: &complex::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = r.result.clone();
+        let result = r.result;
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
         let mut e = Emit::new(rw, op, elem, r.fastmath);
@@ -292,7 +278,7 @@ struct Mul(LlvmTypes);
 impl<'a> Rule<'a> for Mul {
     type Root = complex::MulOp;
     fn rewrite(&self, r: &complex::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = r.result.clone();
+        let result = r.result;
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
         let mut e = Emit::new(rw, op, elem, r.fastmath);
@@ -321,7 +307,7 @@ impl<'a> Rule<'a> for Div {
     type Root = complex::DivOp;
     fn rewrite(&self, r: &complex::DivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let result = r.result.clone();
+        let result = r.result;
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
         let mut e = Emit::new(rw, op, elem, r.fastmath);
@@ -336,10 +322,8 @@ impl<'a> Rule<'a> for Div {
 /// 把实部虚部插进 `p`（已建好的 poison）并替换 `op`
 fn finish(rw: &mut Rewriter<'_, '_>, st: Ty, p: ValueId, re: ValueId, im: ValueId, op: OpId) -> bool {
     let ctx = rw.ctx();
-    let h_res = st;
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(ctx, &[0]), res: h_res, ..Default::default() });
-    let h_res = st;
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: h_res, ..Default::default() });
+    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(ctx, &[0]), res: st, ..Default::default() });
+    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: st, ..Default::default() });
     Cast::replace(rw, op, &[s]);
     true
 }

@@ -86,7 +86,7 @@ pub(crate) fn tosa_const_shape(rw: &mut Rewriter<'_, '_>, values: &[i64], before
     let values: Vec<i64> = values.iter().map(|&v| if v == DYNAMIC { -1 } else { v }).collect();
     let ty = ctx.tensor(&[values.len() as i64], Ty::INDEX);
     let k = Const { ty, values: values.iter().map(|&v| Scalar::Int(mlirformat::ApInt::new(64, i128::from(v)))).collect(), elements: true };
-    let values_attr = if values.len() > 1 && values.iter().all(|&v| v == values[0]) { Const::splat(k.at(0), k.ty.clone()) } else { k };
+    let values_attr = if values.len() > 1 && values.iter().all(|&v| v == values[0]) { Const::splat(k.at(0), k.ty) } else { k };
     let op = tosa::ConstShapeOp { values: values_attr.into_attr(ctx), output: shape_type(ctx, values.len()), ..Default::default() };
     rw.create_value(&op, before)
 }
@@ -112,7 +112,7 @@ pub(crate) fn tosa_equalize_ranks(rw: &mut Rewriter<'_, '_>, a: ValueId, b: Valu
     }
     let s = tosa_const_shape(rw, &shape, before);
     let lower = if sa.len() > sb.len() { b } else { a };
-    let r = rw.create_value(&tosa::ReshapeOp { input1: lower, shape: s, output: ctx.tensor(&shape, ctx.elem(*low_ty).clone()), ..Default::default() }, before);
+    let r = rw.create_value(&tosa::ReshapeOp { input1: lower, shape: s, output: ctx.tensor(&shape, ctx.elem(*low_ty)), ..Default::default() }, before);
     Some(if sa.len() > sb.len() { (a, r) } else { (r, b) })
 }
 
@@ -285,8 +285,8 @@ impl<'a> Rule<'a> for AvgPool2dAdaptiveToAvgPool2d {
             kernel: ctx.dense_i64(&kernel),
             stride: ctx.dense_i64(&stride),
             pad: ctx.dense_i64(&pad),
-            acc_type: r.acc_type.clone(),
-            output: r.output.clone(),
+            acc_type: r.acc_type,
+            output: r.output,
             ..Default::default()
         };
         rw.replace_with(op, &new)
@@ -307,7 +307,7 @@ impl<'a> Rule<'a> for MaxPool2dAdaptiveToMaxPool2d {
             stride: ctx.dense_i64(&stride),
             pad: ctx.dense_i64(&pad),
             nan_mode: r.nan_mode,
-            output: r.output.clone(),
+            output: r.output,
             ..Default::default()
         };
         rw.replace_with(op, &new)
@@ -511,8 +511,8 @@ impl<'a> Rule<'a> for ClampClampOptimization {
         if !(al < bh && bl < ah) {
             return false;
         }
-        let min_val = if al >= bl { r.min_val.clone() } else { inner.min_val.clone() };
-        let max_val = if ah <= bh { r.max_val.clone() } else { inner.max_val.clone() };
+        let min_val = if al >= bl { r.min_val } else { inner.min_val };
+        let max_val = if ah <= bh { r.max_val } else { inner.max_val };
         let nan_mode = if r.nan_mode != inner.nan_mode { IGNORE } else { r.nan_mode };
         rw.replace_with(op, &tosa::ClampOp { input: inner.input, min_val, max_val, nan_mode, output: r.output, ..Default::default() })
     }
@@ -605,7 +605,7 @@ impl<'a> Rule<'a> for PadSliceOptimization {
             return false;
         }
         let padding = tosa_const_shape(rw, &new_pads, pad_op);
-        let new_pad_ty = ctx.tensor(&new_shape, ctx.elem(in_ty).clone());
+        let new_pad_ty = ctx.tensor(&new_shape, ctx.elem(in_ty));
         let output_ty = new_pad_ty;
         let new_pad = rw.create_value(&tosa::PadOp { input1: pad.input1, padding, pad_const: pad.pad_const, output: output_ty, ..Default::default() }, pad_op);
         let start = tosa_const_shape(rw, &new_starts, op);

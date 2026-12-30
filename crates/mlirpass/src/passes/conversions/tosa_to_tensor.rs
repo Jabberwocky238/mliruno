@@ -57,7 +57,7 @@ fn shape_of(ctx: &Context, ty: Ty) -> Vec<i64> {
 
 /// 同元素类型、形状为 `shape` 的张量
 fn with_shape(ctx: &Context, ty: Ty, shape: &[i64]) -> Ty {
-    ctx.tensor(shape, ctx.elem(ty).clone())
+    ctx.tensor(shape, ctx.elem(ty))
 }
 
 /// `tosa.const_shape` 的各值
@@ -128,7 +128,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId 
 fn signless(ctx: &Context, ty: Ty) -> Ty {
     match ctx.ty_data(ctx.elem(ty)) {
         TypeData::Integer { signedness: Signedness::Unsigned, width } => Shaped::with_elem(ty, ctx.int(*width), ctx),
-        _ => ty.clone(),
+        _ => ty,
     }
 }
 
@@ -137,13 +137,13 @@ fn materialize(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> V
     if rw.ty_of(v) == to {
         return v;
     }
-    rw.create_value(&UnrealizedConversionCast { inputs: vec![v], outputs: (&vec![to.clone()]).iter().map(|t| t).copied().collect(), ..Default::default() }, before)
+    rw.create_value(&UnrealizedConversionCast { inputs: vec![v], outputs: [to].to_vec(), ..Default::default() }, before)
 }
 
 /// 目标形状为空时，输入先 cast 成同秩全 1（避免动态形状直接收成零秩）
 fn reshape_input_type(ctx: &Context, input: Ty, new_shape: &[i64]) -> Ty {
     if !new_shape.is_empty() {
-        return input.clone();
+        return input;
     }
     with_shape(ctx, input, &vec![1; shape_of(ctx, input).len()])
 }
@@ -312,8 +312,7 @@ impl<'a> Rule<'a> for Reshape {
         let collapsed = collapse(rw, cast_input, collapsed_ty, op);
         let expanded = expand(rw, collapsed, expanded_ty, op);
         let result = cast(rw, expanded, result_ty, op);
-        let h1 = r.output.clone();
-        let result = materialize(rw, result, h1, op);
+        let result = materialize(rw, result, r.output, op);
         rw.replace(op, &[result]);
         true
     }
@@ -383,7 +382,7 @@ impl<'a> Rule<'a> for Pad {
         }
         let zero = index(rw, 0, op);
         let pad_ty = rw.ty_of(p.pad_const);
-        let elem = ctx.elem(pad_ty).clone();
+        let elem = ctx.elem(pad_ty);
         let folded = rw
             .ssa()
             .value(p.pad_const)
@@ -392,7 +391,7 @@ impl<'a> Rule<'a> for Pad {
             .and_then(|c| Const::elements(ctx, c.values))
             .map(|c| c.at(0));
         let pad_value = match folded {
-            Some(s) => rw.create_value(&arith::Constant { value: Const::scalar(s, elem.clone()).into_attr(ctx), result: elem, ..Default::default() }, op),
+            Some(s) => rw.create_value(&arith::Constant { value: Const::scalar(s, elem).into_attr(ctx), result: elem, ..Default::default() }, op),
             None => rw.create_value(&tensor::ExtractOp { tensor: p.pad_const, indices: vec![zero], result: elem, ..Default::default() }, op),
         };
         let (mut low, mut high) = (Vec::new(), Vec::new());

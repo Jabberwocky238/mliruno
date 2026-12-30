@@ -201,7 +201,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[B
             output_shape,
             reassociation: groups_attr(ctx, gs),
             static_output_shape,
-            result: result,
+            result,
             ..Default::default()
         },
         before,
@@ -216,7 +216,7 @@ fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: 
         &tensor::CollapseShapeOp {
             src,
             reassociation: groups_attr(ctx, gs),
-            result: result,
+            result,
             ..Default::default()
         },
         before,
@@ -245,7 +245,7 @@ impl<'a> Rule<'a> for ComposeExpandOfExpand {
         };
         let Some(gs) = compose(&a, &b) else { return false };
         let shape = mixed(ctx, r.static_output_shape, &r.output_shape);
-        let v = expand(rw, inner.src, &gs, &shape, r.result.clone(), op);
+        let v = expand(rw, inner.src, &gs, &shape, r.result, op);
         rw.replace(op, &[v]);
         true
     }
@@ -264,7 +264,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfCollapse {
             return false;
         };
         let Some(gs) = compose(&a, &b) else { return false };
-        let v = collapse(rw, inner.src, &gs, r.result.clone(), op);
+        let v = collapse(rw, inner.src, &gs, r.result, op);
         rw.replace(op, &[v]);
         true
     }
@@ -289,11 +289,11 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
         let (higher, lower) = if src.len() > res.len() { (&eg, &cg) } else { (&cg, &eg) };
         let Some(composed) = ReshapeCompose::collapse_of_expand(higher, lower) else { return false };
         let v = if src.len() > res.len() {
-            collapse(rw, e.src, &composed, r.result.clone(), op)
+            collapse(rw, e.src, &composed, r.result, op)
         } else if src.len() < res.len() {
             let orig = mixed(ctx, e.static_output_shape, &e.output_shape);
             let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
-            expand(rw, e.src, &composed, &shape, r.result.clone(), op)
+            expand(rw, e.src, &composed, &shape, r.result, op)
         } else {
             rw.create_value(&tensor::CastOp { source: e.src, dest: r.result, ..Default::default() }, op)
         };
@@ -362,11 +362,11 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapseOp {
         }
         let v = if src.len() > res.len() {
             let Some(gs) = collapsing_groups(&cg, &eg, &src, &res) else { return false };
-            collapse(rw, c.src, &gs, r.result.clone(), op)
+            collapse(rw, c.src, &gs, r.result, op)
         } else {
             let Some(gs) = collapsing_groups(&eg, &cg, &res, &src) else { return false };
             let shape = mixed(ctx, r.static_output_shape, &r.output_shape);
-            expand(rw, c.src, &gs, &shape, r.result.clone(), op)
+            expand(rw, c.src, &gs, &shape, r.result, op)
         };
         rw.replace(op, &[v]);
         true
@@ -419,8 +419,8 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
                 p
             })
             .collect();
-        let elem = ctx.elem(rw.ssa().value(r.src).ty()).clone();
-        let in_ty = ctx.tensor(&input, elem.clone());
+        let elem = ctx.elem(rw.ssa().value(r.src).ty());
+        let in_ty = ctx.tensor(&input, elem);
         let out_ty = ctx.tensor(&out, elem);
         let mut d = dynamic.into_iter();
         let shape: Vec<Bound> = out
@@ -473,7 +473,7 @@ fn reshape_from_elements(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, op
     let n = rw.create(
         &tensor::FromElementsOp {
             elements: f.elements,
-            result: result,
+            result,
             ..Default::default()
         },
         op,
@@ -489,7 +489,7 @@ impl<'a> Rule<'a> for FoldExpandWithSplat {
     type Root = tensor::ExpandShapeOp;
 
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = r.result.clone();
+        let rty = r.result;
         reshape_splat(rw, r.src, rty, op)
     }
 }
@@ -500,7 +500,7 @@ impl<'a> Rule<'a> for FoldCollapseWithSplat {
     type Root = tensor::CollapseShapeOp;
 
     fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = r.result.clone();
+        let rty = r.result;
         reshape_splat(rw, r.src, rty, op)
     }
 }
@@ -511,7 +511,7 @@ impl<'a> Rule<'a> for FoldExpandWithFromElements {
     type Root = tensor::ExpandShapeOp;
 
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = r.result.clone();
+        let rty = r.result;
         reshape_from_elements(rw, r.src, rty, op)
     }
 }
@@ -522,7 +522,7 @@ impl<'a> Rule<'a> for FoldCollapseWithFromElements {
     type Root = tensor::CollapseShapeOp;
 
     fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = r.result.clone();
+        let rty = r.result;
         reshape_from_elements(rw, r.src, rty, op)
     }
 }
@@ -547,7 +547,7 @@ impl<'a> Rule<'a> for FoldCollapseOfCastOp {
             collapsed.push(if band.contains(&DYNAMIC) { DYNAMIC } else { band.iter().product() });
             at += g.len();
         }
-        let elem = ctx.elem(rw.ssa().value(src).ty()).clone();
+        let elem = ctx.elem(rw.ssa().value(src).ty());
         let ty = ctx.tensor(&collapsed, elem);
         if ty == r.result {
             rw.set_operand(op, 0, src);

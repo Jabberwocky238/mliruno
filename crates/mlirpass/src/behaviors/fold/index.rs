@@ -122,13 +122,13 @@ fn shift_amount(b: ApInt) -> Option<u32> {
 
 impl<'a> Fold<'a> for index::ConstantOp {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.value.clone())])
+        Some(vec![Folded::Attr(self.value)])
     }
 }
 
 impl<'a> Fold<'a> for index::BoolConstantOp {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.value.clone())])
+        Some(vec![Folded::Attr(self.value)])
     }
 }
 
@@ -316,7 +316,7 @@ fn fold_cast(ctx: &Context, c: &[Option<Attr>], out: Ty, signed: bool) -> Option
         }
         r
     };
-    int_attr(ctx, r, out.clone())
+    int_attr(ctx, r, out)
 }
 
 impl<'a> Fold<'a> for index::CastSOp {
@@ -509,7 +509,7 @@ impl<'a> Materialize<'a> for index::BoolConstantOp {
             return None;
         }
         Some(Self {
-            value: value.clone(),
+            value,
             result: h,
             ..Default::default()
         })
@@ -525,7 +525,7 @@ impl<'a> Materialize<'a> for index::ConstantOp {
             return None;
         }
         Some(Self {
-            value: value.clone(),
+            value,
             result: h,
             ..Default::default()
         })

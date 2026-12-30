@@ -90,7 +90,7 @@ fn convert(ctx: &Context, t: Ty, size_t_index: bool) -> Option<Ty> {
         }
         return Some(emitc::ArrayType { shape: dims, elem }.ty(ctx));
     }
-    is_supported(ctx, t).then(|| t.clone())
+    is_supported(ctx, t).then_some(t)
 }
 
 /// 上游 `adaptIntegralTypeSignedness`：整数改成要的有无符号；`size_t` 与 `ptrdiff_t` 互换；其余原样
@@ -102,7 +102,7 @@ pub(super) fn with_signedness(ctx: &Context, t: Ty, unsigned: bool) -> Ty {
         _ if is_pointer_wide(ctx, t) && emitc::SizeTType::of(t, ctx).is_some() != unsigned => {
             if unsigned { size_t(ctx) } else { ptrdiff_t(ctx) }
         }
-        _ => t.clone(),
+        _ => t,
     }
 }
 

@@ -201,9 +201,8 @@ impl Lower<'_, '_, '_> {
     fn constant(&mut self, k: i64, ty: Ty) -> ValueId {
         let ctx = self.rw.ctx();
         let w = ctx.bit_width(ty).unwrap_or(64);
-        let value = Const::int(ApInt::new(w, i128::from(k)), ty.clone()).into_attr(ctx);
-        let h_result = ty;
-        let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
+        let value = Const::int(ApInt::new(w, i128::from(k)), ty).into_attr(ctx);
+        let o = self.rw.create_at(&arith::Constant { value, result: ty, ..Default::default() }, self.at);
         self.v(o)
     }
 
@@ -232,7 +231,7 @@ impl Lower<'_, '_, '_> {
     fn call(&mut self, name: &str, args: Vec<ValueId>, result: Ty) -> ValueId {
         let ctx = self.rw.ctx();
         let results = vec![result];
-        let c = func::Call { callee: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), operands: args, results, ..Default::default() };
+        let c = func::Call { callee: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into())), operands: args, results, ..Default::default() };
         let o = self.rw.create_at(&c, self.at);
         self.v(o)
     }
@@ -381,11 +380,11 @@ impl Lower<'_, '_, '_> {
 fn signature(ctx: &Context, kind: &Kind, n: usize) -> (String, Vec<Ty>, Ty) {
     let (i1, i32_, i64_) = (Ty::I1, int(ctx, 32), int(ctx, 64));
     match kind {
-        Kind::Float(name) => (alloc::format!("_mlir_apfloat_{name}"), core::iter::once(i32_).chain(core::iter::repeat_n(i64_.clone(), n)).collect(), i64_),
-        Kind::Convert => (String::from("_mlir_apfloat_convert"), vec![i32_.clone(), i32_, i64_.clone()], i64_),
-        Kind::ToInt(_) => (String::from("_mlir_apfloat_convert_to_int"), vec![i32_.clone(), i32_, i1, i64_.clone()], i64_),
-        Kind::FromInt(_) => (String::from("_mlir_apfloat_convert_from_int"), vec![i32_.clone(), i32_, i1, i64_.clone()], i64_),
-        Kind::Compare(_) => (String::from("_mlir_apfloat_compare"), vec![i32_, i64_.clone(), i64_], int(ctx, 8)),
+        Kind::Float(name) => (alloc::format!("_mlir_apfloat_{name}"), core::iter::once(i32_).chain(core::iter::repeat_n(i64_, n)).collect(), i64_),
+        Kind::Convert => (String::from("_mlir_apfloat_convert"), vec![i32_, i32_, i64_], i64_),
+        Kind::ToInt(_) => (String::from("_mlir_apfloat_convert_to_int"), vec![i32_, i32_, i1, i64_], i64_),
+        Kind::FromInt(_) => (String::from("_mlir_apfloat_convert_from_int"), vec![i32_, i32_, i1, i64_], i64_),
+        Kind::Compare(_) => (String::from("_mlir_apfloat_compare"), vec![i32_, i64_, i64_], int(ctx, 8)),
         Kind::Is(name) => (alloc::format!("_mlir_apfloat_is{name}"), vec![i32_, i64_], i1),
     }
 }
@@ -431,7 +430,7 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root
                     outs.push(l.scalar(&kind, &xs, elem_res));
                 }
                 let dest = Shaped::with_elem(l.rw.ssa().value(operands[0]).ty(), elem_res, ctx);
-                let f = l.rw.create_at(&vector::FromElementsOp { elements: outs, dest: dest, ..Default::default() }, l.at);
+                let f = l.rw.create_at(&vector::FromElementsOp { elements: outs, dest, ..Default::default() }, l.at);
                 l.v(f)
             }
             None => l.scalar(&kind, &operands, res),

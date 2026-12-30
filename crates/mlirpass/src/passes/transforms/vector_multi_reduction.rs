@@ -86,8 +86,8 @@ fn mask_op(rw: &mut Rewriter<'_, '_>, inner: OpId, mask: Option<ValueId>) -> Val
     let v = rw.ssa().op(inner).results()[0];
     let Some(mask) = mask else { return v };
     let ty = rw.ty_of(v);
-    let results_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| t).copied().collect();
-    let results_ty: Vec<Ty> = (&results_ty).iter().map(|t| *t).collect();
+    let results_ty: Vec<Ty> = alloc::vec![ty].to_vec();
+    let results_ty: Vec<Ty> = results_ty.clone();
     let m = rw.create(&vector::MaskOp { mask, results: results_ty, ..Default::default() }, inner);
     let b = rw.add_block(rw.ssa().op(m).regions()[0]);
     let y = rw.create_at(&vector::YieldOp { operands: alloc::vec![v], ..Default::default() }, At::End(b));
@@ -100,12 +100,12 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perm: &[i64], before: OpId) 
     let (d, s) = shape(ctx, rw.ssa().value(v).ty()).unwrap_or_default();
     let d: Vec<i64> = perm.iter().map(|&p| d[p as usize]).collect();
     let s: Vec<bool> = perm.iter().map(|&p| s[p as usize]).collect();
-    let result = ctx.scalable_vector(&d, &s, ctx.elem(rw.ty_of(v)).clone());
-    rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(perm), result: result, ..Default::default() }, before)
+    let result = ctx.scalable_vector(&d, &s, ctx.elem(rw.ty_of(v)));
+    rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(perm), result, ..Default::default() }, before)
 }
 
 fn shape_cast(rw: &mut Rewriter<'_, '_>, source: ValueId, result: Ty, before: OpId) -> ValueId {
-    rw.create_value(&vector::ShapeCastOp { source, result: result, ..Default::default() }, before)
+    rw.create_value(&vector::ShapeCastOp { source, result, ..Default::default() }, before)
 }
 
 /// `v[i]`
@@ -113,8 +113,8 @@ fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, i: i64, before: OpId) -> Value
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let (d, s) = shape(ctx, ty).unwrap_or_default();
-    let result = if d.len() <= 1 { ctx.elem(ty).clone() } else { ctx.scalable_vector(&d[1..], &s[1..], ctx.elem(ty).clone()) };
-    rw.create_value(&vector::ExtractOp { source: v, static_position: ctx.dense_i64(&[i]), result: result, ..Default::default() }, before)
+    let result = if d.len() <= 1 { ctx.elem(ty) } else { ctx.scalable_vector(&d[1..], &s[1..], ctx.elem(ty)) };
+    rw.create_value(&vector::ExtractOp { source: v, static_position: ctx.dense_i64(&[i]), result, ..Default::default() }, before)
 }
 
 /// 新的 `multi_reduction`（`red` 是各维是否归约），被遮罩时包进 `vector.mask`
@@ -123,7 +123,7 @@ fn multi_reduction(rw: &mut Rewriter<'_, '_>, r: &vector::MultiDimReductionOp, s
     let dims: Vec<i64> = red.iter().enumerate().filter(|&(_, &b)| b).map(|(i, _)| i as i64).collect();
     let dest = rw.ty_of(acc);
     let dest_ty = dest;
-    let o = rw.create(&vector::MultiDimReductionOp { source, acc, kind: r.kind.clone(), reduction_dims: ctx.dense_i64(&dims), dest: dest_ty, ..Default::default() }, before);
+    let o = rw.create(&vector::MultiDimReductionOp { source, acc, kind: r.kind, reduction_dims: ctx.dense_i64(&dims), dest: dest_ty, ..Default::default() }, before);
     mask_op(rw, o, mask)
 }
 
@@ -211,14 +211,14 @@ impl<'a> Rule<'a> for Flatten {
             shape2.reverse();
             scal2.reverse();
         }
-        let elem = ctx.elem(src_ty).clone();
+        let elem = ctx.elem(src_ty);
         let (root, mask) = root(rw, op);
         let mask = mask.map(|m| {
-            let mt = ctx.vector(&shape2, ctx.elem(rw.ty_of(m)).clone());
+            let mt = ctx.vector(&shape2, ctx.elem(rw.ty_of(m)));
             shape_cast(rw, m, mt, root)
         });
-        let cast = shape_cast(rw, r.source, ctx.scalable_vector(&shape2, &scal2, elem.clone()), root);
-        let acc = if par.is_empty() { r.acc } else { shape_cast(rw, r.acc, ctx.scalable_vector(&[par_len], &[par_scal.contains(&true)], elem.clone()), root) };
+        let cast = shape_cast(rw, r.source, ctx.scalable_vector(&shape2, &scal2, elem), root);
+        let acc = if par.is_empty() { r.acc } else { shape_cast(rw, r.acc, ctx.scalable_vector(&[par_len], &[par_scal.contains(&true)], elem), root) };
         let v = multi_reduction(rw, r, cast, acc, &flags, mask, root);
         let v = if par.is_empty() { v } else { shape_cast(rw, v, ctx.scalable_vector(&par_shape, &par_scal, elem), root) };
         rw.replace(root, &[v]);
@@ -263,19 +263,18 @@ impl<'a> Rule<'a> for TwoDimToReduction {
         if d.len() != 2 || Const::ints_of(ctx, r.reduction_dims).as_deref() != Some(&[1]) {
             return false;
         }
-        let dest = r.dest.clone();
+        let dest = r.dest;
         let Some(z) = Scalar::zero(ctx, ctx.elem(dest)) else { return false };
         let (root, mask) = root(rw, op);
-        let value = Const::splat(z, dest.clone()).into_attr(ctx);
-        let h_result = dest;
-        let mut result = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, root);
-        let elem = ctx.elem(dest).clone();
+        let value = Const::splat(z, dest).into_attr(ctx);
+        let mut result = rw.create_value(&arith::Constant { value, result: dest, ..Default::default() }, root);
+        let elem = ctx.elem(dest);
         for i in 0..d[0] {
             let v = extract(rw, r.source, i, root);
             let a = extract(rw, r.acc, i, root);
             let m = mask.map(|m| extract(rw, m, i, root));
             let dest_ty = elem;
-            let o = rw.create(&vector::ReductionOp { vector: v, acc: alloc::vec![a], kind: r.kind.clone(), dest: dest_ty, ..Default::default() }, root);
+            let o = rw.create(&vector::ReductionOp { vector: v, acc: alloc::vec![a], kind: r.kind, dest: dest_ty, ..Default::default() }, root);
             let x = mask_op(rw, o, m);
             result = rw.create_value(&vector::InsertOp { value_to_store: x, dest: result, static_position: ctx.dense_i64(&[i]), result: dest, ..Default::default() }, root);
         }
@@ -298,7 +297,7 @@ impl<'a> Rule<'a> for OneDimToReduction {
         }
         let (root, mask) = root(rw, op);
         let dest_ty = r.dest;
-        let o = rw.create(&vector::ReductionOp { vector: r.source, acc: alloc::vec![r.acc], kind: r.kind.clone(), dest: dest_ty, ..Default::default() }, root);
+        let o = rw.create(&vector::ReductionOp { vector: r.source, acc: alloc::vec![r.acc], kind: r.kind, dest: dest_ty, ..Default::default() }, root);
         let v = mask_op(rw, o, mask);
         rw.replace(root, &[v]);
         true

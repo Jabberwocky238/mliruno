@@ -65,8 +65,7 @@ fn zero(rw: &mut Rewriter<'_, '_>, ty: Ty, at: At) -> ValueId {
         TypeData::Float(k) => Scalar::Float(mlirformat::ApFloat::from_f64(*k, 0.0).expect("能表示 0")),
         _ => Scalar::Int(ApInt::new(Shaped::int_width_of(ty, ctx).map_or(64, |(w, _)| w), 0)),
     };
-    let h_result = ty;
-    let c = rw.create_at(&arith::Constant { value: Const::scalar(s, ty.clone()).into_attr(ctx), result: h_result, ..Default::default() }, at);
+    let c = rw.create_at(&arith::Constant { value: Const::scalar(s, ty).into_attr(ctx), result: ty, ..Default::default() }, at);
     rw.ssa().op(c).results()[0]
 }
 
@@ -88,10 +87,10 @@ fn subview(rw: &mut Rewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: Va
         offsets: vec![offset],
         sizes: vec![size],
         strides: vec![one],
-        static_offsets: dynamic.clone(),
-        static_sizes: dynamic.clone(),
+        static_offsets: dynamic,
+        static_sizes: dynamic,
         static_strides: dynamic,
-        result: result,
+        result,
         ..Default::default()
     };
     Some(value_at(rw, &v, at))
@@ -121,7 +120,7 @@ impl<'a> Rule<'a> for PushBack {
         let new_size = value_at(rw, &arith::AddI { lhs: r.cur_size, rhs: n, result: Ty::INDEX, ..Default::default() }, at);
         let n_is_one = rw.ssa().value(n).defining::<arith::Constant>().and_then(|c| Const::of(ctx, c.value)).and_then(|k| k.scalar_i64()) == Some(1);
         let elem = rw.ssa().value(r.value).ty();
-        let Some(s) = Shaped::of(ctx.tensor(&[i64::MIN], elem.clone()), ctx) else { return false };
+        let Some(s) = Shaped::of(ctx.tensor(&[i64::MIN], elem), ctx) else { return false };
         let buffer_ty = ctx.shaped(Shaped { kind: mlircontext::ShapedKind::MemRef, ..s });
         if !r.inbounds {
             let cond = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: capacity, result: Ty::I1, ..Default::default() }, at);

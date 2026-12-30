@@ -221,7 +221,7 @@ impl Flagged {
         let ctx = &b.ssa.ctx().clone();
         let (operand0, operand1, at) = (lhs, rhs, At::Before(at));
         let ty = b.ty(lhs);
-        let res = llvm_struct(ctx, &[ty.clone(), Ty::I1]);
+        let res = llvm_struct(ctx, &[ty, Ty::I1]);
         let p = match (sign, sub) {
             (Sign::Signed, false) => b.value(&llvm::SAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
             (Sign::Signed, true) => b.value(&llvm::SSubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),

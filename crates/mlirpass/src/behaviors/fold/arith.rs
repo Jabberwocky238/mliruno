@@ -25,7 +25,7 @@ use super::{Fold,  Folded, Materialize, poison};
 
 impl<'a> Fold<'a> for arith::Constant {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.value.clone())])
+        Some(vec![Folded::Attr(self.value)])
     }
 }
 
@@ -37,7 +37,7 @@ impl<'a> Materialize<'a> for arith::Constant {
             return None;
         }
         Some(Self {
-            value: value.clone(),
+            value,
             result: ty,
             ..Default::default()
         })
@@ -121,7 +121,7 @@ pub(super) fn filled(ctx: &Context, v: Scalar, ty: Ty) -> Option<Vec<Folded>> {
         return None;
     }
     attr(ctx, Const {
-        ty: ty.clone(),
+        ty,
         values: vec![v],
         elements: shaped})
 }
@@ -147,7 +147,7 @@ pub(super) fn binary(ctx: &Context, c: &[Option<Attr>], out: Ty, f: impl Fn(Scal
     }
     // 两个都是标量字面量（多数）：直接算，不做出 `Const`
     if let (Some((x, tx)), Some((y, ty))) = (literal_at(ctx, c, 0), literal_at(ctx, c, 1)) {
-        return if tx == ty { one(Folded::Attr(f(x, y)?.into_attr(ctx, out.clone()))) } else { None };
+        return if tx == ty { one(Folded::Attr(f(x, y)?.into_attr(ctx, out))) } else { None };
     }
     let (a, b) = (konst(ctx, c, 0)?, konst(ctx, c, 1)?);
     if a.elements != b.elements || a.ty != b.ty {
@@ -159,7 +159,7 @@ pub(super) fn binary(ctx: &Context, c: &[Option<Attr>], out: Ty, f: impl Fn(Scal
         (0..ctx.element_count(a.ty)?).map(|i| f(a.at(i), b.at(i))).collect::<Option<Vec<_>>>()?
     };
     attr(ctx, Const {
-        ty: out.clone(),
+        ty: out,
         values,
         elements: a.elements})
 }
@@ -170,9 +170,9 @@ pub(super) fn unary(ctx: &Context, c: &[Option<Attr>], out: Ty, f: impl Fn(Scala
         return Some(p);
     }
     if let Some((x, _)) = literal_at(ctx, c, 0) {
-        return one(Folded::Attr(f(x)?.into_attr(ctx, out.clone())));
+        return one(Folded::Attr(f(x)?.into_attr(ctx, out)));
     }
-    attr(ctx, konst(ctx, c, 0)?.map(out.clone(), f)?)
+    attr(ctx, konst(ctx, c, 0)?.map(out, f)?)
 }
 
 fn ints(f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> impl Fn(Scalar, Scalar) -> Option<Scalar> {
@@ -447,7 +447,7 @@ impl<'a> Fold<'a> for arith::OrI {
         let ctx = ssa.ctx();
         match int_at(ctx, c, 1) {
             Some(b) if b.is_zero() => return value(self.lhs),
-            Some(b) if b.is_all_ones() => return one(Folded::Attr(c[1]?.clone())),
+            Some(b) if b.is_all_ones() => return one(Folded::Attr(c[1]?)),
             _ => {}
         }
         // x | ~x → -1（取 xori 的那个 -1）
@@ -1385,7 +1385,7 @@ impl<'a> Fold<'a> for arith::Bitcast {
             return value(self.input);
         }
         // 常量（标量、dense 元素）逐元素按位重解释；poison → poison
-        let elem = ctx.elem(self.out).clone();
+        let elem = ctx.elem(self.out);
         unary(ctx, c, self.out, |s| bitcast_scalar(ctx, s, elem))
     }
 }

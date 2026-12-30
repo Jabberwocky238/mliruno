@@ -177,7 +177,7 @@ impl Combiner {
 
     /// 单位元做成类型为 `ty` 的标量常量属性；没有时为 `None`
     pub(crate) fn identity_attr(self, ctx: &Context, ty: Ty) -> Option<Attr> {
-        Some(self.identity(ctx, ty)?.into_attr(ctx, ty.clone()))
+        Some(self.identity(ctx, ty)?.into_attr(ctx, ty))
     }
 
     /// `shard` 方言的归约种类助记符（上游 `getReductionKind`；没有对应的为 `generic`）

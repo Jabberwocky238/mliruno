@@ -37,7 +37,7 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
             return None;
         }
         let AttrData::Type(elem) = ctx.attr_data(self.elem_type) else { return None };
-        Some((ssa.op(op).results()[0], elem.clone()))
+        Some((ssa.op(op).results()[0], *elem))
     }
 
     fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId> {
@@ -54,7 +54,7 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
 fn elem_of(ssa: &StaticSingleAssignment<'_>, slot: ValueId) -> Option<Ty> {
     let ctx = ssa.ctx();
     match ctx.attr_data(llvm::AllocaOp::elem_type_of(ssa, ssa.value(slot).defining_op()?)?) {
-        AttrData::Type(t) => Some(t.clone()),
+        AttrData::Type(t) => Some(*t),
         _ => None,
     }
 }
@@ -69,7 +69,7 @@ impl<'a> SlotAccess<'a> for llvm::LoadOp {
 
     fn loaded(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
         let ctx = &ssa.ctx().clone();
-        let res = self.res.clone();
+        let res = self.res;
         Conv { ssa, before: op }.extract(ctx, reaching, res)
     }
 }
@@ -171,7 +171,7 @@ fn is_ptr(ctx: &Context, t: Ty) -> bool {
 /// 外层最近的 `dlti.dl_spec`（文字；外层模块没写为空）。看不到外层模块时（pass 管理器把函数单独拆出去跑）为 `None`：
 /// 此时数据布局未知，依赖它的转换（指针宽度、宽窄不同的读写）一律不做
 /// （外层 `None`：布局未知；内层 `None`：在 module 里但没写 `dlti.dl_spec`，按缺省）
-fn layout<'s, 'a>(ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> Option<Option<Attr>> {
+fn layout<'a>(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Option<Attr>> {
     let mut cur = ssa.op(op).parent_op();
     let mut module = false;
     while let Some(p) = cur {
@@ -274,7 +274,7 @@ impl<'a> Conv<'_, 'a> {
     }
 
     fn ty(&self, v: ValueId) -> Ty {
-        self.ssa.value(v).ty().clone()
+        self.ssa.value(v).ty()
     }
 
     /// `bitcast`，顺带折叠（同 `createOrFold` 走 `foldChainableCast`）：同类型得原值，转回去得最初的值，连转并成一次
@@ -287,11 +287,11 @@ impl<'a> Conv<'_, 'a> {
             Some(prev) => prev.arg,
             None => arg,
         };
-        self.put(&llvm::BitcastOp { arg, res: res, ..Default::default() })
+        self.put(&llvm::BitcastOp { arg, res, ..Default::default() })
     }
 
     fn int_const(&mut self, ctx: &Context, ty: Ty, v: i128) -> ValueId {
-        let value = ctx.attr(AttrData::int(v, Some(ty.clone())));
+        let value = ctx.attr(AttrData::int(v, Some(ty)));
         self.put(&llvm::ConstantOp { value, res: ty, ..Default::default() })
     }
 
@@ -303,7 +303,7 @@ impl<'a> Conv<'_, 'a> {
         }
         let res = ctx.int(self.bits(t));
         if is_ptr(ctx, t) {
-            return self.put(&llvm::PtrToIntOp { arg: v, res: res, ..Default::default() });
+            return self.put(&llvm::PtrToIntOp { arg: v, res, ..Default::default() });
         }
         self.bitcast(v, res)
     }
@@ -313,9 +313,9 @@ impl<'a> Conv<'_, 'a> {
         if self.ssa.value(v).ty() == to {
             return v;
         }
-        let res = to.clone();
+        let res = to;
         if is_ptr(ctx, to) {
-            return self.put(&llvm::IntToPtrOp { arg: v, res: res, ..Default::default() });
+            return self.put(&llvm::IntToPtrOp { arg: v, res, ..Default::default() });
         }
         self.bitcast(v, res)
     }
@@ -343,7 +343,7 @@ impl<'a> Conv<'_, 'a> {
         let mut x = self.to_int(ctx, v);
         if big_endian(self.ssa, self.before) {
             let ity = self.ty(x);
-            let k = self.int_const(ctx, ity.clone(), i128::from(s - t));
+            let k = self.int_const(ctx, ity, i128::from(s - t));
             x = self.put(&llvm::LShrOp { lhs: x, rhs: k, res: ity, ..Default::default() });
         }
         let x = self.put(&llvm::TruncOp { arg: x, res: ctx.int(t), ..Default::default() });
@@ -365,14 +365,14 @@ impl<'a> Conv<'_, 'a> {
         let big = big_endian(self.ssa, self.before);
         let diff = s - w;
         if big {
-            let k = self.int_const(ctx, ity.clone(), i128::from(diff));
+            let k = self.int_const(ctx, ity, i128::from(diff));
             val = self.put(&llvm::ShlOp { lhs: val, rhs: k, res: ity, ..Default::default() });
         }
         // 保留的位：大端是低 diff 位，小端是写入宽度以上的位；按有符号打印
         let ones = |n: u32| if n >= 128 { u128::MAX } else { (1u128 << n) - 1 };
         let mask = if big { ones(diff) } else { !ones(w) & ones(s) };
         let signed = if s < 128 && mask >> (s - 1) & 1 == 1 { (mask | !ones(s)) as i128 } else { mask as i128 };
-        let m = self.int_const(ctx, ity.clone(), signed);
+        let m = self.int_const(ctx, ity, signed);
         let kept = self.put(&llvm::AndOp { lhs: def, rhs: m, res: ity, ..Default::default() });
         let all = self.put(&llvm::OrOp { lhs: kept, rhs: val, res: ity, ..Default::default() });
         self.from_int(ctx, all, slot)
@@ -406,21 +406,21 @@ impl Conv<'_, '_> {
                 x |= byte << (8 * k);
             }
             let signed = if w < 128 && x >> (w - 1) & 1 == 1 { (x | !((1u128 << w) - 1)) as i128 } else { x as i128 };
-            self.int_const(ctx, ity.clone(), signed)
+            self.int_const(ctx, ity, signed)
         } else if w == 8 {
             val
         } else {
             let mut cur = self.put(&llvm::ZExtOp { arg: val, res: ity, ..Default::default() });
             let mut covered = 8;
             while covered < w {
-                let k = self.int_const(ctx, ity.clone(), i128::from(covered));
+                let k = self.int_const(ctx, ity, i128::from(covered));
                 let sh = self.put(&llvm::ShlOp { lhs: cur, rhs: k, res: ity, ..Default::default() });
                 cur = self.put(&llvm::OrOp { lhs: cur, rhs: sh, res: ity, ..Default::default() });
                 covered *= 2;
             }
             cur
         };
-        if matches!(ctx.ty_data(ty), TypeData::Float(_)) { self.bitcast(v, ty.clone()) } else { v }
+        if matches!(ctx.ty_data(ty), TypeData::Float(_)) { self.bitcast(v, ty) } else { v }
     }
 
     /// 从 `src` 读出槽类型的值（`memcpy` 进槽）
@@ -442,7 +442,7 @@ impl<'a> SlotAccess<'a> for llvm::MemsetOp {
     }
 
     fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        let ty = ssa.value(reaching).ty().clone();
+        let ty = ssa.value(reaching).ty();
         Some(Conv { ssa, before: op }.splat_byte(self.val, ty))
     }
 }
@@ -454,7 +454,7 @@ impl<'a> SlotAccess<'a> for llvm::MemsetInlineOp {
     }
 
     fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        let ty = ssa.value(reaching).ty().clone();
+        let ty = ssa.value(reaching).ty();
         Some(Conv { ssa, before: op }.splat_byte(self.val, ty))
     }
 }
@@ -485,7 +485,7 @@ impl<'a> SlotAccess<'a> for llvm::MemcpyOp {
     }
 
     fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        let ty = ssa.value(reaching).ty().clone();
+        let ty = ssa.value(reaching).ty();
         Some(Conv { ssa, before: op }.load_from(self.src, ty))
     }
 }
@@ -502,7 +502,7 @@ impl<'a> SlotAccess<'a> for llvm::MemcpyInlineOp {
     }
 
     fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        let ty = ssa.value(reaching).ty().clone();
+        let ty = ssa.value(reaching).ty();
         Some(Conv { ssa, before: op }.load_from(self.src, ty))
     }
 }
@@ -518,7 +518,7 @@ impl<'a> SlotAccess<'a> for llvm::MemmoveOp {
     }
 
     fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        let ty = ssa.value(reaching).ty().clone();
+        let ty = ssa.value(reaching).ty();
         Some(Conv { ssa, before: op }.load_from(self.src, ty))
     }
 }

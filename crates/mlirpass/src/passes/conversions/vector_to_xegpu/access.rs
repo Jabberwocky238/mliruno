@@ -96,8 +96,7 @@ impl<'a> Rule<'a> for LoadLowering {
         if !store_load_ok(ctx, l.result, rw.ty_of(l.base)) {
             return false;
         }
-        let h1 = l.result.clone();
-        let Some((d, offsets, const_offsets)) = block_desc(rw, l.base, &l.indices, h1, op) else { return false };
+        let Some((d, offsets, const_offsets)) = block_desc(rw, l.base, &l.indices, l.result, op) else { return false };
         let value_ty = l.result;
         let v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: value_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);

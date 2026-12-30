@@ -169,7 +169,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
         static_offsets,
         static_sizes,
         static_strides: ctx.dense_i64(&vec![1; rank]),
-        result: x.result.clone(),
+        result: x.result,
         ..Default::default()
     };
     rw.replace_with(p, &ins);

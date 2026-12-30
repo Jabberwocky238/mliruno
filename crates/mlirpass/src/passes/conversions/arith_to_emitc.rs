@@ -175,7 +175,7 @@ fn bitwise(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make
         return true;
     }
     let arith_ty = with_signedness(ctx, ty, true);
-    let t2 = arith_ty.clone();
+    let t2 = arith_ty;
     in_type(rw, op, l, r, arith_ty, ty, |rw, l, r| make(rw, l, r, t2))
 }
 
@@ -188,7 +188,7 @@ fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, ma
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
     let arith_ty = with_signedness(ctx, ty, true);
-    let t2 = arith_ty.clone();
+    let t2 = arith_ty;
     in_type(rw, op, l, r, arith_ty, ty, |rw, l, r| make(rw, l, r, t2))
 }
 
@@ -206,8 +206,8 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
     let rhs_ty = with_signedness(ctx, rw.ty_of(r), true);
     let r = adapt(rw, r, rhs_ty, op);
     let width = if is_pointer_wide(ctx, ty) {
-        let eight = constant(rw, ctx.attr(AttrData::int(8, Some(Ty::INDEX))), rhs_ty.clone(), op);
-        let result_ty: Vec<Ty> = (&vec![rhs_ty.clone()]).iter().map(|t| t).copied().collect();
+        let eight = constant(rw, ctx.attr(AttrData::int(8, Some(Ty::INDEX))), rhs_ty, op);
+        let result_ty: Vec<Ty> = [rhs_ty].to_vec();
         let call = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), arg_operands: vec![eight], result: result_ty, ..Default::default() }, op);
         let size = value(rw, call);
         let result_ty = rhs_ty;
@@ -215,18 +215,18 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
         value(rw, m)
     } else {
         let TypeData::Integer { width, .. } = ctx.ty_data(ty) else { return false };
-        constant(rw, ctx.attr(AttrData::int((*width).into(), Some(rhs_ty.clone()))), rhs_ty.clone(), op)
+        constant(rw, ctx.attr(AttrData::int((*width).into(), Some(rhs_ty))), rhs_ty, op)
     };
     let cmp = rw.create(&emitc::CmpOp { predicate: emitc::CmpPredicate::lt, lhs: r, rhs: width, result: Ty::I1, ..Default::default() }, op);
     let excess = value(rw, cmp);
-    let zero = if matches!(ctx.ty_data(arith_ty), TypeData::Integer { .. }) { ctx.attr(AttrData::int(0, Some(arith_ty.clone()))) } else { ctx.attr(AttrData::int(0, Some(Ty::INDEX))) };
-    let poison = constant(rw, zero, arith_ty.clone(), op);
+    let zero = if matches!(ctx.ty_data(arith_ty), TypeData::Integer { .. }) { ctx.attr(AttrData::int(0, Some(arith_ty))) } else { ctx.attr(AttrData::int(0, Some(Ty::INDEX))) };
+    let poison = constant(rw, zero, arith_ty, op);
     let result_ty = arith_ty;
     let e = rw.create(&emitc::ExpressionOp { defs: vec![l, r, excess, poison], result: result_ty, ..Default::default() }, op);
     let region = rw.ssa().op(e).regions()[0];
     let b = rw.add_block(region);
-    let args: Vec<ValueId> = [arith_ty.clone(), rhs_ty, Ty::I1, arith_ty.clone()].into_iter().map(|t| { let h_ty = t; rw.add_arg(b, h_ty) }).collect();
-    let n = make(rw, args[0], args[1], arith_ty.clone(), At::End(b));
+    let args: Vec<ValueId> = [arith_ty, rhs_ty, Ty::I1, arith_ty].into_iter().map(|t| { let h_ty = t; rw.add_arg(b, h_ty) }).collect();
+    let n = make(rw, args[0], args[1], arith_ty, At::End(b));
     let res = value(rw, n);
     let result_ty = arith_ty;
     let c = rw.create_at(&emitc::ConditionalOp { condition: args[2], true_value: res, false_value: args[3], result: result_ty, ..Default::default() }, At::End(b));
@@ -252,8 +252,8 @@ fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool)
         return false;
     }
     if is_i1(ctx, ret) {
-        let attr_ty = if is_pointer_wide(ctx, in_ty) { Ty::INDEX } else { in_ty.clone() };
-        let one = constant(rw, ctx.attr(AttrData::int(1, Some(attr_ty))), in_ty.clone(), op);
+        let attr_ty = if is_pointer_wide(ctx, in_ty) { Ty::INDEX } else { in_ty };
+        let one = constant(rw, ctx.attr(AttrData::int(1, Some(attr_ty))), in_ty, op);
         let result_ty = in_ty;
         let and = rw.create(&emitc::BitwiseAndOp { lhs: input, rhs: one, result: result_ty, ..Default::default() }, op);
         let and = value(rw, and);
@@ -307,7 +307,7 @@ fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
     if !is_supported_int(ctx, dst) || *width == 1 {
         return false;
     }
-    let actual = if unsigned { ctx.ty(TypeData::Integer { signedness: Signedness::Unsigned, width: *width }) } else { dst.clone() };
+    let actual = if unsigned { ctx.ty(TypeData::Integer { signedness: Signedness::Unsigned, width: *width }) } else { dst };
     let dest_ty = actual;
     let c = rw.create(&emitc::CastOp { source: input, dest: dest_ty, ..Default::default() }, op);
     let mut v = value(rw, c);
@@ -345,7 +345,7 @@ impl<'a> Rule<'a> for ConstantRule {
             return false;
         }
         let Some(ty) = convert(ctx, r.result) else { return false };
-        Cast::replace_with(rw, op, &emitc::ConstantOp { value: r.value.clone(), result: ty, ..Default::default() })
+        Cast::replace_with(rw, op, &emitc::ConstantOp { value: r.value, result: ty, ..Default::default() })
     }
 }
 

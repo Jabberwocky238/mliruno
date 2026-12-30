@@ -128,8 +128,7 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
         let Some(init_block) = b.ssa.op(o).parent_block() else { continue };
         let Some(next) = b.ssa.op(o).next() else { continue };
         let loop_block = b.ssa.op_mut(o).split_block();
-        let h_ty = ty;
-        let old = b.ssa.block_mut(loop_block).add_arg(h_ty, None);
+        let old = b.ssa.block_mut(loop_block).add_arg(ty, None);
         let end_block = b.ssa.op_mut(next).split_block();
         let t = ty;
         // 前半块：读旧值，跳进循环
@@ -147,7 +146,7 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
             (AtomicBinOp::Xor, _) => b.value(&llvm::XOrOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at),
             _ => {
                 let a = b.value(&llvm::AndOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at);
-                let m1 = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(-1, Some(ty.clone()))), res: t, ..Default::default() }, at);
+                let m1 = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(-1, Some(ty))), res: t, ..Default::default() }, at);
                 b.value(&llvm::XOrOp { lhs: a, rhs: m1, res: t, ..Default::default() }, at)
             }
         };
@@ -157,7 +156,7 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
             llvm::AtomicOrdering::AcqRel => llvm::AtomicOrdering::Acquire,
             o => o,
         };
-        let pair = crate::passes::conversions::arith_to_llvm::llvm_struct(ctx, &[ty.clone(), Ty::I1]);
+        let pair = crate::passes::conversions::arith_to_llvm::llvm_struct(ctx, &[ty, Ty::I1]);
         let pair = pair;
         let cx = b.value(&llvm::AtomicCmpXchgOp { ptr: r.ptr, cmp: old, val: new, success_ordering: r.ordering, failure_ordering: failure, res: pair, ..Default::default() }, at);
         let seen = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(ctx, &[0]), res: t, ..Default::default() }, at);

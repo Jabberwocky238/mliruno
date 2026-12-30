@@ -43,7 +43,7 @@ impl<'a> Rule<'a> for FoldComponentNegRe {
 
     fn rewrite(&self, r: &complex::ReOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((a, _)) = neg_of_create(rw, r.complex) else { return false };
-        let ty = r.real.clone();
+        let ty = r.real;
         replace_with_negf(rw, op, a, ty)
     }
 }
@@ -56,7 +56,7 @@ impl<'a> Rule<'a> for FoldComponentNegIm {
 
     fn rewrite(&self, r: &complex::ImOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, b)) = neg_of_create(rw, r.complex) else { return false };
-        let ty = r.imaginary.clone();
+        let ty = r.imaginary;
         replace_with_negf(rw, op, b, ty)
     }
 }
@@ -73,7 +73,7 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
         let ssa = rw.ssa();
         let Some(d) = ssa.value(r.operand).defining_op() else { return false };
         let n = if let Some(inner) = ssa.op(d).get::<complex::BitcastOp>() {
-            let result = r.result.clone();
+            let result = r.result;
             if matches!(ctx.ty_data(result), TypeData::Complex(_)) || matches!(ctx.ty_data(ssa.value(inner.operand).ty()), TypeData::Complex(_)) {
                 rw.create(
                     &complex::BitcastOp {

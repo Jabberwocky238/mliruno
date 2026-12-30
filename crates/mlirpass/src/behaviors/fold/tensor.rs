@@ -62,7 +62,7 @@ fn elements<'c>(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<Const> {
 
 /// 标量常量 `v`、元素类型 `ty`
 fn scalar_attr(ctx: &Context, v: Scalar, ty: Ty) -> Folded {
-    Folded::Attr(Const::scalar(v, ty.clone()).into_attr(ctx))
+    Folded::Attr(Const::scalar(v, ty).into_attr(ctx))
 }
 
 /// `v` 由 `arith.constant` 定义时的整数值
@@ -143,7 +143,7 @@ impl<'a> Fold<'a> for tensor::FromElementsOp {
             })
             .collect();
         let k = Const {
-            ty: self.result.clone(),
+            ty: self.result,
             values: values?,
             elements: true};
         Some(alloc::vec![Folded::Attr(k.into_attr(ctx))])
@@ -156,8 +156,8 @@ impl<'a> Fold<'a> for tensor::InsertOp {
         let ctx = ssa.ctx();
         let scalar = Const::of(ctx, (*c.first()?)?).filter(|k| !k.elements)?;
         let dest = elements(ctx, c, 1).filter(|k| k.values.len() == 1)?;
-        let a = c.get(1)?.clone()?;
-        (scalar.values.first() == dest.values.first()).then(|| alloc::vec![Folded::Attr(a.clone())])
+        let a = (*c.get(1)?)?;
+        (scalar.values.first() == dest.values.first()).then(|| alloc::vec![Folded::Attr(a)])
     }
 }
 
@@ -174,7 +174,7 @@ impl<'a> Fold<'a> for tensor::RankOp {
 fn reshape_splat(ctx: &Context, c: &[Option<Attr>], ty: Ty) -> Option<Folded> {
     let k = elements(ctx, c, 0).filter(|k| k.values.len() == 1)?;
     ctx.element_count(ty)?;
-    Some(Folded::Attr(Const::splat(k.values[0], ty.clone()).into_attr(ctx)))
+    Some(Folded::Attr(Const::splat(k.values[0], ty).into_attr(ctx)))
 }
 
 impl<'a> Fold<'a> for tensor::ReshapeOp {
@@ -222,7 +222,7 @@ impl<'a> Fold<'a> for tensor::SplatOp {
             return None;
         }
         ctx.element_count(self.aggregate)?;
-        Some(alloc::vec![Folded::Attr(Const::splat(*k.values.first()?, self.aggregate.clone()).into_attr(ctx))])
+        Some(alloc::vec![Folded::Attr(Const::splat(*k.values.first()?, self.aggregate).into_attr(ctx))])
     }
 }
 
@@ -377,7 +377,7 @@ fn fold_reshape(
     if let Some(k) = elements(ctx, c, 0)
         && ctx.element_count(result).is_some()
     {
-        return Some(alloc::vec![Folded::Attr(Const { ty: result.clone(), ..k }.into_attr(ctx))]);
+        return Some(alloc::vec![Folded::Attr(Const { ty: result, ..k }.into_attr(ctx))]);
     }
     let (inner_src, inner_reassoc, inner_result) = inverse?;
     let src_ty = ssa.value(inner_src).ty();

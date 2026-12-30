@@ -54,7 +54,7 @@ impl<E: Executor + Sync> Pass<E> for LiftControlFlowToScf {
             if ssa.op(f).regions().first().is_none_or(|&r| ssa.region(r).blocks().is_empty()) {
                 continue;
             }
-            let results: Vec<Ty> = ssa.op(f).get::<func::FuncOp>().and_then(|f| Signature::of(ctx, f.function_type).map(|t| t.results.clone())).unwrap_or_default();
+            let results: Vec<Ty> = ssa.op(f).get::<func::FuncOp>().and_then(|f| Signature::of(ctx, f.function_type).map(|t| t.results)).unwrap_or_default();
             for o in ssa.op(f).postorder() {
                 if !ssa.op(o).exists() {
                     continue;
@@ -144,7 +144,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
     }
 
     fn ty(&self, v: ValueId) -> Ty {
-        self.ssa().value(v).ty().clone()
+        self.ssa().value(v).ty()
     }
 
     fn add_arg(&mut self, b: BlockId, ty: Ty) -> ValueId {
@@ -170,10 +170,9 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             return *c;
         }
         let ty = Ty::I32;
-        let value = Const::int(ApInt::new(32, i128::from(v)), ty.clone()).into_attr(ctx);
+        let value = Const::int(ApInt::new(32, i128::from(v)), ty).into_attr(ctx);
         let at = At::Start(self.front());
-        let h_result = ty;
-        let c = self.b.value(&arith::Constant { value, result: h_result, ..Default::default() }, at);
+        let c = self.b.value(&arith::Constant { value, result: ty, ..Default::default() }, at);
         if self.switch.len() <= v as usize {
             self.switch.resize(v as usize + 1, None);
         }
@@ -187,8 +186,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             return *v;
         }
         let at = At::Start(self.front());
-        let h_result = ty;
-        let v = self.b.value(&ub::PoisonOp { result: h_result, ..Default::default() }, at);
+        let v = self.b.value(&ub::PoisonOp { result: ty, ..Default::default() }, at);
         self.undef.push((ty, v));
         v
     }
@@ -212,8 +210,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             map.push((e, self.ssa().block(block).args().len()));
             for a in self.args(e) {
                 let t = self.ty(a);
-                let h_ty = t;
-                self.add_arg(block, h_ty);
+                self.add_arg(block, t);
             }
         }
         let discriminator = if map.len() > 1 {
@@ -224,8 +221,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             None
         };
         for t in extra {
-            let h_ty = t;
-            self.add_arg(block, *h_ty);
+            self.add_arg(block, *t);
         }
         Mux { block, entries: map, discriminator }
     }
@@ -308,8 +304,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                 self.b.ssa.block_mut(b).move_to(self.region, n);
                 for &v in &operands {
                     let t = self.ty(v);
-                    let h_ty = t;
-                    self.add_arg(b, h_ty);
+                    self.add_arg(b, t);
                 }
                 self.exits.push((ret, b));
                 b
@@ -396,13 +391,12 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             self.b.ssa.block_mut(parent).move_to(r, hi);
             for a in self.args(header) {
                 let t = self.ty(a);
-                let h_ty = t;
-                self.add_arg(parent, h_ty);
+                self.add_arg(parent, t);
             }
             let inits = self.args(parent);
             let types: Vec<Ty> = inits.iter().map(|&v| self.ty(v)).collect();
-            let results_ty: Vec<Ty> = (&types).iter().map(|t| t).copied().collect();
-            let w = self.b.op(&scf::While { inits: inits.clone(), results: results_ty, ..Default::default() }, At::Start(parent));
+            let results_ty: Vec<Ty> = types.clone();
+            let w = self.b.op(&scf::While { inits, results: results_ty, ..Default::default() }, At::Start(parent));
             let (before, after) = (self.ssa().op(w).regions()[0], self.ssa().op(w).regions()[1]);
             let mut body = vec![header];
             body.extend(set.iter().copied().filter(|&b| b != latch && b != header));
@@ -477,8 +471,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let block_of = |ssa: &StaticSingleAssignment<'_>, op: OpId| ssa.op(op).parent_block();
         for &arg in &header_ops.clone() {
             let t = self.ty(arg);
-            let h_ty = t;
-            let ea = self.add_arg(exit, h_ty);
+            let ea = self.add_arg(exit, t);
             let mut ops = self.edge_ops(ee);
             ops.push(arg);
             self.set_edge_ops(ee, ops);
@@ -522,16 +515,14 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                         Some(a) => a,
                         None => {
                             let t = self.ty(v);
-                            let h_ty = t;
-                            let a = self.add_arg(exit, h_ty);
-                            let h_ty = t;
-                            self.add_arg(header, h_ty);
+                            let a = self.add_arg(exit, t);
+                            self.add_arg(header, t);
                             let mut argument = v;
                             let vblock = self.ssa().value(v).block();
                             if vblock != Some(latch) && self.preds(latch).iter().any(|p| !dom.dominates(lb, p.from)) {
                                 argument = { let h_ty = t; self.add_arg(latch, h_ty) };
                                 for p in self.preds(latch) {
-                                    let x = if dom.dominates(lb, p.from) { v } else { self.undef(t.clone()) };
+                                    let x = if dom.dominates(lb, p.from) { v } else { self.undef(t) };
                                     let mut ops = self.edge_ops(p);
                                     ops.push(x);
                                     self.set_edge_ops(p, ops);
@@ -665,7 +656,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
 
         let term = self.term(entry).expect("终结符");
         let types: Vec<Ty> = self.args(cont).into_iter().map(|a| self.ty(a)).collect();
-        let types_ty: Vec<Ty> = types.iter().map(|t| t).copied().collect();
+        let types_ty: Vec<Ty> = types.clone();
         let cond_op = if let Some(c) = self.ssa().op(term).get::<cf::CondBr>() {
             self.b.op(&scf::If { condition: c.condition, results: types_ty, ..Default::default() }, At::Before(term))
         } else if let Some(s) = self.ssa().op(term).get::<cf::Switch>() {
@@ -728,8 +719,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                         let s = self.b.ssa.create_block();
                         let vs: Vec<ValueId> = self.args(cont).into_iter().map(|a| {
                             let t = self.ty(a);
-                            let h_ty = t;
-                            self.add_arg(s, h_ty)
+                            self.add_arg(s, t)
                         }).collect();
                         self.set_succ(p, s);
                         empties.push((s, vs));

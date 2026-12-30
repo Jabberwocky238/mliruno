@@ -37,7 +37,7 @@ impl<'a> Rule<'a> for LinearizeAsAffine {
         if vty.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_)))) {
             return false;
         }
-        let mut u = VectorUnroll::new(rw, op, ty.clone());
+        let mut u = VectorUnroll::new(rw, op, ty);
         let mut result = u.poison();
         for pos in u.positions(ctx) {
             let scalars: Vec<Ofr> = x.multi_index.iter().map(|&v| Ofr::V(u.extract(ctx, v, &pos))).collect();

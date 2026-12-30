@@ -79,15 +79,15 @@ impl Lower {
     fn prepare(ssa: &mut StaticSingleAssignment<'_>, m: OpId, v: Vendor) {
         let ctx = &ssa.ctx().clone();
         if matches!(v, Vendor::Rocdl(_)) && !ssa.op(m).data().has_attr(ssa.ctx(), DATA_LAYOUT) {
-            let dl = ctx.str_attr(&AMDGCN_DATA_LAYOUT);
-            ssa.op_mut(m).edit(|o, ctx| o.push_attr(ctx.sym(&DATA_LAYOUT), dl));
+            let dl = ctx.str_attr(AMDGCN_DATA_LAYOUT);
+            ssa.op_mut(m).edit(|o, ctx| o.push_attr(ctx.sym(DATA_LAYOUT), dl));
         }
         let Some(&r) = ssa.op(m).regions().first() else { return };
         let Some(&top) = ssa.region(r).blocks().first() else { return };
         let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if !ssa.op(f).data().has_attr(ssa.ctx(), EMIT_C_INTERFACE) {
-                ssa.op_mut(f).edit(|o, ctx| o.push_attr(ctx.sym(&EMIT_C_INTERFACE), Attr::UNIT));
+                ssa.op_mut(f).edit(|o, ctx| o.push_attr(ctx.sym(EMIT_C_INTERFACE), Attr::UNIT));
             }
         }
     }

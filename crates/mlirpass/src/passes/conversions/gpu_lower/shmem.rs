@@ -38,10 +38,10 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
         .map(|g| {
             let space = g.addr_space.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).map_or(0, |v| v as u32);
             if LlvmArray::of(g.global_type, ctx).map(|a| a.len) == Some(0) {
-                let align = g.alignment.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).map_or(0, |v| v as i64);
-                globals.push((g.sym_name.clone(), space, g.global_type.clone(), align));
+                let align = g.alignment.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).unwrap_or(0);
+                globals.push((g.sym_name.clone(), space, g.global_type, align));
             }
-            g.sym_name.clone()
+            g.sym_name
         })
         .collect();
     let desc = FuncToLlvm::new(*t);
@@ -70,7 +70,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                 let linkage = mlirformat::Linkage::Internal;
                 b.op(
                     &llvm::GlobalOp {
-                        global_type: arr.clone(),
+                        global_type: arr,
                         sym_name: n.clone(),
                         linkage,
                         addr_space: Some(ctx.attr(AttrData::int(i64::from(space).into(), Some(Ty::I32)))),
@@ -80,17 +80,15 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                     At::Start(top),
                 );
                 names.push(n.clone());
-                globals.push((n.clone(), space, arr.clone(), align));
+                globals.push((n.clone(), space, arr, align));
                 n
             }
         };
         let at = At::Before(o);
         let pty = t.ptr_in(ctx, space);
-        let h_res = pty;
-        let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: h_res, ..Default::default() }, at);
+        let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: pty, ..Default::default() }, at);
         let zero = ctx.dense_array(32, &[0]);
-        let h_res = pty;
-        let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(elem)), res: h_res, ..Default::default() }, at);
+        let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(elem)), res: pty, ..Default::default() }, at);
         let ty0 = Cursor::fixed_type(ctx, &Printer::type_text(ctx, ty).replacen("?x", "0x", 1));
         let d = desc.from_static_shape(&mut b, ty0, p, at);
         let h_outputs = alloc::vec![ty];

@@ -332,7 +332,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCollapse {
     type Root = tensor::CollapseShapeOp;
 
     fn rewrite(&self, x: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = x.result.clone();
+        let rty = x.result;
         empty_of_reshape(rw, op, x.src, rty)
     }
 }
@@ -343,7 +343,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithExpand {
     type Root = tensor::ExpandShapeOp;
 
     fn rewrite(&self, x: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = x.result.clone();
+        let rty = x.result;
         empty_of_reshape(rw, op, x.src, rty)
     }
 }

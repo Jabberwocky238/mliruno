@@ -65,7 +65,8 @@ impl LinalgFoldIntoElementwise {
             let producer = ssa.value(v).defining_op().filter(|_| maps[i].is_projected_permutation());
             // 生产者的输入及其 map
             let from = producer.and_then(|d| {
-                let p = if let Some(t) = ssa.op(d).get::<linalg::Transpose>() {
+                
+                if let Some(t) = ssa.op(d).get::<linalg::Transpose>() {
                     {
                         let q = t.parts(ssa);
                         q.maps.map(|m| (q.inputs[0], m[0].clone()))
@@ -77,8 +78,7 @@ impl LinalgFoldIntoElementwise {
                     }
                 } else {
                     None
-                };
-                p
+                }
             });
             match from {
                 Some((input, m)) => {
@@ -96,7 +96,7 @@ impl LinalgFoldIntoElementwise {
             return None;
         }
         new_maps.extend(maps.last().cloned());
-        let new = linalg::Elementwise { inputs, outputs: e.outputs.clone(), kind: e.kind.clone(), indexing_maps: Some(maps_attr(ctx, &new_maps)), result_tensors: e.result_tensors.clone(), ..Default::default() };
+        let new = linalg::Elementwise { inputs, outputs: e.outputs.clone(), kind: e.kind, indexing_maps: Some(maps_attr(ctx, &new_maps)), result_tensors: e.result_tensors.clone(), ..Default::default() };
         let new = place(cx, ssa, new.to_op(ssa.ctx()), op);
         move_body(ssa, e.region, new);
         replace(ssa, op, new);

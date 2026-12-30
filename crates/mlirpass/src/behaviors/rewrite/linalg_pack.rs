@@ -46,7 +46,7 @@ fn invert(p: &[i64]) -> Vec<i64> {
 }
 
 fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
-    rw.ssa().value(v).ty().clone()
+    rw.ssa().value(v).ty()
 }
 
 fn is_tensor(ctx: &Context, t: Ty) -> bool {
@@ -197,7 +197,7 @@ impl<'a> Rule<'a> for PackCanonicalize {
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
         let new_ty = ty(rw, dest);
-        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| t).copied().collect();
+        let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::PackOp { source, dest, result: result_ty, ..r.clone() }, op);
         let dest_ty = dest_ty;
         let v = if new_ty == dest_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
@@ -252,7 +252,7 @@ impl<'a> Rule<'a> for FoldTensorCastPack {
             return false;
         }
         let (inner_tiles, static_inner_tiles) = split(ctx, &tiles);
-        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| t).copied().collect();
+        let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::PackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
         let dest_ty = old_ty;
         let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
@@ -280,7 +280,7 @@ impl<'a> Rule<'a> for PackSplat {
                 return false;
             }
         }
-        rw.replace_with(op, &arith::Constant { value: Const::splat(s, t.clone()).into_attr(ctx), result: t, ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Const::splat(s, t).into_attr(ctx), result: t, ..Default::default() })
     }
 }
 
@@ -361,7 +361,7 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
                 && can_fold_slice(rw, r, &s)
             {
                 let new_dest = rw.create_value(&tensor::ExtractSliceOp { source: r.dest, ..s.clone() }, op);
-                let result_ty: Vec<Ty> = (&vec![s.result.clone()]).iter().map(|t| t).copied().collect();
+                let result_ty: Vec<Ty> = [s.result].to_vec();
                 let v = rw.create_value(&linalg::UnPackOp { dest: new_dest, result: result_ty, ..r.clone() }, op);
                 rw.replace(user, &[v]);
                 rw.erase(op);
@@ -375,7 +375,7 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
         let new_ty = ty(rw, dest);
-        let result_ty: Vec<Ty> = (&vec![new_ty]).iter().map(|t| t).copied().collect();
+        let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::UnPackOp { source, dest, result: result_ty, ..r.clone() }, op);
         rw.replace_with(op, &tensor::CastOp { source: v, dest: dest_ty, ..Default::default() })
     }
@@ -400,7 +400,7 @@ impl<'a> Rule<'a> for FoldTensorCastUnPack {
         let Some(tiles) = new_tiles(ctx, ty(rw, source), &mixed(ctx, r.static_inner_tiles, &r.inner_tiles)) else { return false };
         let (inner_tiles, static_inner_tiles) = split(ctx, &tiles);
         let new_ty = ty(rw, dest);
-        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| t).copied().collect();
+        let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::UnPackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
         let dest_ty = old_ty;
         let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
@@ -421,6 +421,6 @@ impl<'a> Rule<'a> for UnPackSplat {
             return false;
         }
         let Some(s) = rw.ssa().const_splat(r.source) else { return false };
-        rw.replace_with(op, &arith::Constant { value: Const::splat(s, t.clone()).into_attr(ctx), result: t, ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Const::splat(s, t).into_attr(ctx), result: t, ..Default::default() })
     }
 }

@@ -76,11 +76,11 @@ pub(super) fn fold_bin(rw: &mut Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId
 pub(super) fn bin(rw: &mut Rewriter<'_, '_>, k: Bin, lhs: ValueId, rhs: ValueId, before: OpId) -> ValueId {
     let result = Ty::INDEX;
     match k {
-        Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result: result, ..Default::default() }, before),
-        Bin::Sub => rw.create_value(&arith::SubI { lhs, rhs, result: result, ..Default::default() }, before),
-        Bin::Mul => rw.create_value(&arith::MulI { lhs, rhs, result: result, ..Default::default() }, before),
-        Bin::RemU => rw.create_value(&arith::RemUI { lhs, rhs, result: result, ..Default::default() }, before),
-        Bin::DivU => rw.create_value(&arith::DivUI { lhs, rhs, result: result, ..Default::default() }, before),
+        Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result, ..Default::default() }, before),
+        Bin::Sub => rw.create_value(&arith::SubI { lhs, rhs, result, ..Default::default() }, before),
+        Bin::Mul => rw.create_value(&arith::MulI { lhs, rhs, result, ..Default::default() }, before),
+        Bin::RemU => rw.create_value(&arith::RemUI { lhs, rhs, result, ..Default::default() }, before),
+        Bin::DivU => rw.create_value(&arith::DivUI { lhs, rhs, result, ..Default::default() }, before),
     }
 }
 
@@ -127,7 +127,7 @@ fn range_of(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(i64, i64)> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     ssa.op(op).ancestors().filter(|&p| ssa.op(p).is::<scf::If>()).find_map(|p| {
-        let a = ssa.op(p).data().attr(ssa.ctx(), "sg_id_range")?.clone();
+        let a = ssa.op(p).data().attr(ssa.ctx(), "sg_id_range")?;
         let text = Printer::attr_text(ctx, a);
         let body = text.strip_prefix("#xegpu.range")?;
         let inner = body.trim().strip_prefix("<[")?.strip_suffix("]>")?;

@@ -2117,7 +2117,7 @@ impl<'a> Select<'a> for arith::Constant {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: self.result, ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value, res: self.result, ..Default::default() }.select(op, e)
     }
 }
 
@@ -2126,7 +2126,7 @@ impl<'a> Select<'a> for index::ConstantOp {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: self.result, ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value, res: self.result, ..Default::default() }.select(op, e)
     }
 }
 
@@ -2135,7 +2135,7 @@ impl<'a> Select<'a> for index::BoolConstantOp {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: self.result, ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value, res: self.result, ..Default::default() }.select(op, e)
     }
 }
 

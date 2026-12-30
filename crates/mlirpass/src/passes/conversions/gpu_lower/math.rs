@@ -256,13 +256,11 @@ pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, ro
         let at = At::Before(o);
         let v = if Shaped::vector(ty, ctx).is_some() {
             let Some(&[Dim::Static(n)]) = Shaped::of(ty, ctx).and_then(|s| s.shape) else { continue };
-            let elem = ctx.elem(ty).clone();
+            let elem = ctx.elem(ty);
             let Some((name, promote)) = fs.pick(ctx, elem, fast) else { continue };
-            let h_res = ty;
-            let mut acc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
+            let mut acc = b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, at);
             for i in 0..n {
-                let h_res = t.index(ctx);
-                let idx = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i.into(), Some(t.index(ctx)))), res: h_res, ..Default::default() }, at);
+                let idx = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i.into(), Some(t.index(ctx)))), res: t.index(ctx), ..Default::default() }, at);
                 let scalars: Vec<ValueId> = operands
                     .iter()
                     .map(|&v| if Shaped::vector(b.ty(v), ctx).is_some() { b.value(&llvm::ExtractElementOp { vector: v, position: idx, res: elem, ..Default::default() }, at) } else { v })
@@ -291,7 +289,7 @@ fn declare(b: &mut Build<'_, '_>, block: mlircontext::BlockId, name: &str, fty: 
     if declared(b.ssa, block, name) {
         return;
     }
-    b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(fty)), c_conv, ..Default::default() }, at);
+    b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(fty)), c_conv, ..Default::default() }, at);
 }
 
 /// 标量调用 `name`；`promote` 时 f16 / bf16 的操作数先提升到 `f32`，结果再截回
@@ -299,7 +297,7 @@ fn declare(b: &mut Build<'_, '_>, block: mlircontext::BlockId, name: &str, fty: 
 fn call(b: &mut Build<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool, ty: Ty, operands: &[ValueId], at: At, t: &LlvmTypes) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
     let f32 = Ty::F32;
-    let cty = if promote { f32.clone() } else { ty.clone() };
+    let cty = if promote { f32 } else { ty };
     let args: Vec<ValueId> = operands
         .iter()
         .map(|&v| {
@@ -310,7 +308,7 @@ fn call(b: &mut Build<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool
     let name = String::from(name);
     let arg_tys: Vec<Ty> = args.iter().map(|&v| b.ty(v)).collect();
     if let Some(block) = b.ssa.op(parent).parent_block() {
-        let fty = t.func_type(ctx, &arg_tys, &[cty.clone()]);
+        let fty = t.func_type(ctx, &arg_tys, std::slice::from_ref(&cty));
         declare(b, block, &name, fty, lib.cconv(), At::Before(parent));
     }
     let h_result: Vec<mlircontext::Ty> = alloc::vec![cty];
@@ -346,7 +344,7 @@ fn mangle(ctx: &Context, t: Ty) -> String {
 fn fastmath(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<Attr> {
     let d = ssa.op(o).data();
     let a = d.prop_or_attr(ssa.ctx(), "fastmath")?;
-    Some(a.clone())
+    Some(a)
 }
 
 /// xevm：fastmath 含 `afn` 的 math（及 `convert_arith` 时的 `arith.divf`）→ 调 `__spirv_ocl_native_*`
@@ -379,7 +377,7 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
         let Some(table) = b.ssa.op(o).ancestors().find(|&p| b.ssa.op(p).is::<builtin::ModuleOp>() || b.ssa.op(p).is::<gpu::GPUModuleOp>()) else { continue };
         let Some(&r) = b.ssa.op(table).regions().first() else { continue };
         let Some(&top) = b.ssa.region(r).blocks().first() else { continue };
-        let fty = llvm::LlvmFunc { inputs: tys.clone(), result: Some(ty), variadic: false }.ty(ctx);
+        let fty = llvm::LlvmFunc { inputs: tys, result: Some(ty), variadic: false }.ty(ctx);
         declare(&mut b, top, &fname, fty, None, At::Start(top));
         let flags = crate::passes::conversions::llvm_fastmath(fm.and_then(|a| mlirformat::dialects::arith::FastMathFlags::of(a, ctx)));
         let h_result: Vec<mlircontext::Ty> = alloc::vec![ty];

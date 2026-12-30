@@ -330,8 +330,7 @@ impl<'a, X: RvXlen> Rule<'a> for CastOp<X> {
     type Root = memref::CastOp;
 
     fn rewrite(&self, r: &memref::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h3 = r.dest.clone();
-        same::<X>(rw, op, r.source, h3)
+        same::<X>(rw, op, r.source, r.dest)
     }
 }
 
@@ -344,8 +343,7 @@ impl<'a, X: RvXlen> Rule<'a> for MemorySpaceCast<X> {
     type Root = memref::MemorySpaceCastOp;
 
     fn rewrite(&self, r: &memref::MemorySpaceCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = r.dest.clone();
-        same::<X>(rw, op, r.source, h2)
+        same::<X>(rw, op, r.source, r.dest)
     }
 }
 
@@ -358,8 +356,7 @@ impl<'a, X: RvXlen> Rule<'a> for AssumeAlignment<X> {
     type Root = memref::AssumeAlignmentOp;
 
     fn rewrite(&self, r: &memref::AssumeAlignmentOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h1 = r.result.clone();
-        same::<X>(rw, op, r.memref, h1)
+        same::<X>(rw, op, r.memref, r.result)
     }
 }
 

@@ -43,7 +43,7 @@ impl Transfer for vector::TransferReadOp {
         !self.mask.is_empty()
     }
     fn vector_type(&self, _: &Rewriter<'_, '_>) -> Ty {
-        self.vector.clone()
+        self.vector
     }
     fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attr) -> Self {
         Self { base, indices, permutation_map, ..self.clone() }
@@ -67,7 +67,7 @@ impl Transfer for vector::TransferWriteOp {
         !self.mask.is_empty()
     }
     fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Ty {
-        rw.ssa().value(self.value_to_store).ty().clone()
+        rw.ssa().value(self.value_to_store).ty()
     }
     fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attr) -> Self {
         Self { base, indices, permutation_map, ..self.clone() }
@@ -117,7 +117,7 @@ where
         }
         let Some(vec_rank) = rank_of(ctx, r.vector_type(rw)) else { return false };
         let ty_of = |rw: &Rewriter<'_, 'a>, v: ValueId| {
-            rw.ssa().value(v).ty().clone()
+            rw.ssa().value(v).ty()
         };
         let def = rw.ssa().op(d);
         let (source, indices, map) = if let Some(x) = def.get::<memref::SubViewOp>() {

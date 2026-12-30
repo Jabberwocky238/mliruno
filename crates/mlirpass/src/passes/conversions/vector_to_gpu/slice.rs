@@ -94,7 +94,7 @@ fn forward_impl(ssa: &StaticSingleAssignment<'_>, op: OpId, visited: &mut BTreeS
             visited.remove(&n);
         }
     }
-    users_forward(ssa, &ssa.op(op).results().to_vec(), visited, out);
+    users_forward(ssa, ssa.op(op).results(), visited, out);
     out.insert(op);
 }
 
@@ -216,9 +216,9 @@ fn xfer_ok_nvgpu(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let ctx = ssa.ctx();
     let r = ssa.op(o);
     let (base, vec_ty, map, mask, in_bounds, write) = if let Some(x) = r.get::<vector::TransferReadOp>() {
-        (x.base, x.vector.clone(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), false)
+        (x.base, x.vector, x.permutation_map, x.mask.clone(), x.in_bounds, false)
     } else if let Some(x) = r.get::<vector::TransferWriteOp>() {
-        (x.base, ssa.value(x.value_to_store).ty(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), true)
+        (x.base, ssa.value(x.value_to_store).ty(), x.permutation_map, x.mask.clone(), x.in_bounds, true)
     } else {
         return false;
     };

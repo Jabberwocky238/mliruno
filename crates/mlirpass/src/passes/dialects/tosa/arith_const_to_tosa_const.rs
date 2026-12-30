@@ -66,6 +66,6 @@ impl<'a> Rule<'a> for ArithConstantToTosaConst {
         if *ty != r.result {
             return false;
         }
-        rw.replace_with(op, &tosa::ConstOp { values: r.value.clone(), output: r.result, ..Default::default() })
+        rw.replace_with(op, &tosa::ConstOp { values: r.value, output: r.result, ..Default::default() })
     }
 }

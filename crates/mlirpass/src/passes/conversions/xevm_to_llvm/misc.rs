@@ -71,10 +71,9 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
     let bv = repack(b, r.b, ctx.ty(pb), at);
     let c_orig = b.ty(c);
     let bf16 = matches!(ctx.ty_data(ctx.elem(c_orig)), TypeData::Float(mlircontext::FloatKind::BF16));
-    let c_ty = if bf16 { ctx.vector(&[lanes(ctx, c_orig)], Ty::I16) } else { c_orig.clone() };
-    let h_res = c_ty;
-    let cv = if bf16 { b.value(&llvm::BitcastOp { arg: c, res: h_res, ..Default::default() }, at) } else { c };
-    let arg_tys = vec![b.ty(a), b.ty(bv), c_ty.clone()];
+    let c_ty = if bf16 { ctx.vector(&[lanes(ctx, c_orig)], Ty::I16) } else { c_orig };
+    let cv = if bf16 { b.value(&llvm::BitcastOp { arg: c, res: c_ty, ..Default::default() }, at) } else { c };
+    let arg_tys = vec![b.ty(a), b.ty(bv), c_ty];
     let name = mangle(ctx, &format!("intel_sub_group_{}_{}_matrix_mad_k{}", ta.word(), tb.word(), 8 * k), &arg_tys, &[]);
     let fa = FuncAttrs { convergent: true, no_unwind: true, will_return: true, mem: Some(llvm::MemoryEffects::default()), ..Default::default() };
     let Some(call) = device_call(b, o, &name, Some(c_ty), &arg_tys, vec![a, bv, cv], &[], fa, false) else { return };
@@ -88,8 +87,7 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
 fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp, ann: &mut Annotator) {
     let ctx = &b.ssa.ctx().clone();
     let at = At::Before(o);
-    let h_res = mlircontext::Ty::I64;
-    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1.into(), Some(Ty::I64))), res: h_res, ..Default::default() }, at);
+    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1.into(), Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() }, at);
     let ptr = ann.annotate(b, o, r.ptr, r.cache_control.map_or_else(Levels::default, Levels::load), true, at);
     let args = vec![ptr, one];
     let tys: Vec<Ty> = args.iter().map(|&a| b.ty(a)).collect();
@@ -112,7 +110,7 @@ fn memfence(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MemfenceOp) {
         _ => return,
     };
     let at = At::Before(o);
-    let acq_rel = b.llvm_const_bits(ctx, 32, (4) as u64, at);
+    let acq_rel = b.llvm_const_bits(ctx, 32, 4_u64, at);
     let sc = b.llvm_const_bits(ctx, 32, (scope) as u64, at);
     let sp = b.llvm_const_bits(ctx, 32, (space) as u64, at);
     let tys = vec![Ty::I32; 3];

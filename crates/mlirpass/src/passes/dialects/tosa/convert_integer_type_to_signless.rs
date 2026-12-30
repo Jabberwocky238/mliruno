@@ -35,7 +35,7 @@ fn signless(ctx: &Context, ty: Ty) -> Option<Ty> {
 /// 函数类型的各输入、结果都换
 fn signless_function(ctx: &Context, ty: Ty) -> Option<Ty> {
     let Some(f) = Signature::of(ctx, ty) else { return None };
-    let conv = |ts: &[Ty]| ts.iter().map(|t| signless(ctx, *t).unwrap_or_else(|| t.clone())).collect::<Vec<_>>();
+    let conv = |ts: &[Ty]| ts.iter().map(|t| signless(ctx, *t).unwrap_or(*t)).collect::<Vec<_>>();
     let (inputs, results) = (conv(&f.inputs), conv(&f.results));
     let new = TypeData::Function { inputs: inputs.into(), results: results.into() };
     Some(ctx.ty(new)).filter(|n| *n != ty)
@@ -61,12 +61,11 @@ impl<E: Executor + Sync> Pass<E> for TosaConvertIntegerTypeToSignless {
                 let values = match Const::elements(ctx, c.values) {
                     Some(k) => match signless(ctx, k.ty) {
                         Some(vt) => Const { ty: vt, values: k.values, elements: true }.into_attr(ctx),
-                        None => c.values.clone(),
+                        None => c.values,
                     },
-                    None => c.values.clone(),
+                    None => c.values,
                 };
-                let h1 = ty;
-                let _ = ssa.op_mut(op).update(&tosa::ConstOp { values, output: h1, ..c });
+                let _ = ssa.op_mut(op).update(&tosa::ConstOp { values, output: ty, ..c });
             }
             let mut values: Vec<_> = ssa.op(op).results().to_vec();
             for &r in ssa.op(op).regions() {
@@ -76,8 +75,7 @@ impl<E: Executor + Sync> Pass<E> for TosaConvertIntegerTypeToSignless {
             }
             for v in values {
                 if let Some(ty) = signless(ctx, ssa.value(v).ty()) {
-                    let h_ty = ty;
-                    ssa.value_mut(v).set_ty(h_ty);
+                    ssa.value_mut(v).set_ty(ty);
                 }
             }
         }

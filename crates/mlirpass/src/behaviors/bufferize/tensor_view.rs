@@ -100,7 +100,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
                     ctx.shaped(Shaped { extras: &extras, ..s })
                 })
             };
-            b.replace_with(ctx, op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result: result, ..Default::default() });
+            b.replace_with(ctx, op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation, result, ..Default::default() });
             return Ok(());
         }
         let result = match ViewTypes::collapsed(ctx, src_ty, &groups) {
@@ -115,7 +115,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
                 ViewTypes::collapsed(ctx, ty, &groups).ok_or_else(|| BufferizeError::from(""))?
             }
         };
-        b.replace_with(ctx, op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result: result, ..Default::default() });
+        b.replace_with(ctx, op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation, result, ..Default::default() });
         Ok(())
     }
 }
@@ -154,9 +154,9 @@ impl<'a> Bufferize<'a> for tensor::ExpandShapeOp {
         let e = memref::ExpandShapeOp {
             src: buffer,
             output_shape: self.output_shape.clone(),
-            reassociation: self.reassociation.clone(),
-            static_output_shape: self.static_output_shape.clone(),
-            result: result,
+            reassociation: self.reassociation,
+            static_output_shape: self.static_output_shape,
+            result,
             ..Default::default()
         };
         b.replace_with(ctx, op, &e);
@@ -197,10 +197,10 @@ impl<'a> Bufferize<'a> for tensor::ExtractSliceOp {
             offsets: self.offsets.clone(),
             sizes: self.sizes.clone(),
             strides: self.strides.clone(),
-            static_offsets: self.static_offsets.clone(),
-            static_sizes: self.static_sizes.clone(),
-            static_strides: self.static_strides.clone(),
-            result: result,
+            static_offsets: self.static_offsets,
+            static_sizes: self.static_sizes,
+            static_strides: self.static_strides,
+            result,
             ..Default::default()
         };
         b.replace_with(ctx, op, &v);
@@ -251,10 +251,10 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
             offsets: self.offsets.clone(),
             sizes: self.sizes.clone(),
             strides: self.strides.clone(),
-            static_offsets: self.static_offsets.clone(),
-            static_sizes: self.static_sizes.clone(),
-            static_strides: self.static_strides.clone(),
-            result: result,
+            static_offsets: self.static_offsets,
+            static_sizes: self.static_sizes,
+            static_strides: self.static_strides,
+            result,
             ..Default::default()
         };
         let view = b.rw().create_value(&v, op);
@@ -318,10 +318,10 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
             offsets: self.offsets.clone(),
             sizes: self.sizes.clone(),
             strides: self.strides.clone(),
-            static_offsets: self.static_offsets.clone(),
-            static_sizes: self.static_sizes.clone(),
-            static_strides: self.static_strides.clone(),
-            result: result,
+            static_offsets: self.static_offsets,
+            static_sizes: self.static_sizes,
+            static_strides: self.static_strides,
+            result,
             ..Default::default()
         };
         let view = b.rw().create_value(&v, at);
@@ -388,7 +388,7 @@ impl<'a> Bufferize<'a> for tensor::ReshapeOp {
             let buffer = buffer;
             src = b.rw().create_value(&bufferization::ToBufferOp { tensor: copy, buffer, ..Default::default() }, op);
         }
-        b.replace_with(ctx, op, &memref::ReshapeOp { source: src, shape, result: result, ..Default::default() });
+        b.replace_with(ctx, op, &memref::ReshapeOp { source: src, shape, result, ..Default::default() });
         Ok(())
     }
 }

@@ -39,7 +39,7 @@ impl Default for LoopUnswitch {
 
 impl LoopUnswitch {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 }
 
@@ -242,9 +242,9 @@ fn try_trivial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
         hoist_cond(ssa, hoist, pt);
         let p = ssa.op(pt).get::<llvm::BrOp>().expect("前面查过");
         let n = if exit_true {
-            llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights.clone(), true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands.clone(), ..Default::default() }
+            llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights, true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands, ..Default::default() }
         } else {
-            llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights.clone(), true_dest: p.dest, true_dest_operands: p.dest_operands.clone(), false_dest: exit, false_dest_operands: exit_ops, ..Default::default() }
+            llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights, true_dest: p.dest, true_dest_operands: p.dest_operands, false_dest: exit, false_dest_operands: exit_ops, ..Default::default() }
         };
         let dialects = cx.dialects();
         Build::new(ssa, dialects).op(&n, At::Before(pt));
@@ -354,9 +354,9 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
         hoist_cond(ssa, hoist, pt);
         let p = ssa.op(pt).get::<llvm::BrOp>().expect("前面查过");
         let n = if and_tree {
-            llvm::CondBrOp { condition: inv, true_dest: p.dest, true_dest_operands: p.dest_operands.clone(), false_dest: exit, false_dest_operands: exit_ops, ..Default::default() }
+            llvm::CondBrOp { condition: inv, true_dest: p.dest, true_dest_operands: p.dest_operands, false_dest: exit, false_dest_operands: exit_ops, ..Default::default() }
         } else {
-            llvm::CondBrOp { condition: inv, true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands.clone(), ..Default::default() }
+            llvm::CondBrOp { condition: inv, true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands, ..Default::default() }
         };
         let dialects = cx.dialects();
         let k = Build::new(ssa, dialects).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(and_tree)), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(pt));
@@ -465,13 +465,13 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
     let ncb = ssa.op(nt).get::<llvm::CondBrOp>().expect("复制的 cond_br");
     Build::new(ssa, dialects).op(&llvm::BrOp { dest: cb.true_dest, dest_operands: cb.true_dest_operands.clone(), ..Default::default() }, At::Before(t));
     ssa.op_mut(t).erase();
-    Build::new(ssa, dialects).op(&llvm::BrOp { dest: ncb.false_dest, dest_operands: ncb.false_dest_operands.clone(), ..Default::default() }, At::Before(nt));
+    Build::new(ssa, dialects).op(&llvm::BrOp { dest: ncb.false_dest, dest_operands: ncb.false_dest_operands, ..Default::default() }, At::Before(nt));
     ssa.op_mut(nt).erase();
     // 入口按条件选
     let p = ssa.op(pt).get::<llvm::BrOp>().expect("前面查过");
     let nh = map.block(hb);
     Build::new(ssa, dialects).op(
-        &llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights.clone(), true_dest: hb, true_dest_operands: p.dest_operands.clone(), false_dest: nh, false_dest_operands: p.dest_operands.clone(), ..Default::default() },
+        &llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights, true_dest: hb, true_dest_operands: p.dest_operands.clone(), false_dest: nh, false_dest_operands: p.dest_operands, ..Default::default() },
         At::Before(pt),
     );
     ssa.op_mut(pt).erase();

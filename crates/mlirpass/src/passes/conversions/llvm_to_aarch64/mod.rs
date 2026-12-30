@@ -136,10 +136,8 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
                 }
                 // `i128`：低半用原参数，高半添在后面，拼回给还没转换的使用者
                 let g: Ty = XV.ty(ctx);
-                let h_ty = g;
-                b.ssa.value_mut(a).set_ty(h_ty);
-                let h_ty = g;
-                let hi = b.ssa.block_mut(blk).add_arg(h_ty, None);
+                b.ssa.value_mut(a).set_ty(g);
+                let hi = b.ssa.block_mut(blk).add_arg(g, None);
                 let h_outputs = alloc::vec![ty];
                 let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
                 let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
@@ -283,8 +281,7 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     }
                     let sp = *sp.get_or_insert_with(|| {
                         let sp_ty: Ty = Gpr::x(R31).ty(ctx);
-                        let h_ty = sp_ty;
-                        b.ssa.block_mut(entry).add_arg(h_ty, None)
+                        b.ssa.block_mut(entry).add_arg(sp_ty, None)
                     });
                     let offset = Lo12::Imm(off);
                     let rt = DataReg::Gpr(XV);

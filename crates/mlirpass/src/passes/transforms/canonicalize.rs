@@ -380,7 +380,7 @@ impl Driver<'_> {
             let ty = ssa.value(ssa.op(o).results()[0]).ty();
             let key = (block, BuildHasherDefault::<IdHasher>::default().hash_one((&a, ty)));
             let found = self.known.by_value.get(&key).and_then(|cs| cs.iter().find(|c| c.0 == a && c.1 == ty)).map(|c| c.2);
-            (key, found.ok_or_else(|| (a, ty.clone())))
+            (key, found.ok_or((a, ty)))
         };
         let (a, ty) = match found {
             Ok(keep) => {

@@ -68,7 +68,7 @@ fn scalable(ctx: &Context, ty: Ty) -> bool {
 }
 
 fn elem(ctx: &Context, ty: Ty) -> Ty {
-    ctx.elem(ty).clone()
+    ctx.elem(ty)
 }
 
 /// 去掉前 `n` 维的向量类型；全去掉时是元素类型（`extract` 的结果类型）
@@ -100,13 +100,13 @@ fn value<'a, T: Op>(rw: &mut Rewriter<'_, 'a>, t: &T, at: OpId) -> ValueId {
 fn extract(rw: &mut Rewriter<'_, '_>, source: ValueId, pos: &[i64], at: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = drop_front(ctx, rw.ssa().value(source).ty(), pos.len());
-    value(rw, &vector::ExtractOp { source, static_position: ctx.dense_i64(pos), result: result, ..Default::default() }, at)
+    value(rw, &vector::ExtractOp { source, static_position: ctx.dense_i64(pos), result, ..Default::default() }, at)
 }
 
 fn insert(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, pos: &[i64], at: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = rw.ty_of(dest);
-    value(rw, &vector::InsertOp { value_to_store: v, dest, static_position: ctx.dense_i64(pos), result: result, ..Default::default() }, at)
+    value(rw, &vector::InsertOp { value_to_store: v, dest, static_position: ctx.dense_i64(pos), result, ..Default::default() }, at)
 }
 
 fn poison(rw: &mut Rewriter<'_, '_>, ty: Ty, at: OpId) -> ValueId {
@@ -128,7 +128,7 @@ fn zero(rw: &mut Rewriter<'_, '_>, ty: Ty, at: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let z = Scalar::zero(ctx, ctx.elem(ty))?;
     let elements = Shaped::of(ty, ctx).is_some();
-    Some(constant(rw, Const { ty: ty.clone(), values: vec![z], elements }, at))
+    Some(constant(rw, Const { ty, values: vec![z], elements }, at))
 }
 
 fn bool_scalar(b: bool) -> Scalar {
@@ -186,7 +186,7 @@ impl<'a> Rule<'a> for UnrollBitCast {
         let ctx = rw.ctx();
         let Some(lead) = unroll_lead(ctx, r.result, 1) else { return false };
         let sub = drop_front(ctx, r.result, lead.len());
-        let result = r.result.clone();
+        let result = r.result;
         let mut res = poison(rw, result, op);
         for p in all_positions(&lead) {
             let e = extract(rw, r.source, &p, op);
@@ -212,7 +212,7 @@ impl<'a> Rule<'a> for BroadcastLowering {
         let Some((dd, ds)) = shape(ctx, *dst) else { return false };
         if product(&sd) == 1 && !scalable(ctx, src_ty) {
             let e = extract(rw, r.source, &vec![0; sd.len()], op);
-            let h17 = dst.clone();
+            let h17 = *dst;
             let b = broadcast(rw, h17, e, op);
             rw.replace(op, &[b]);
             return true;
@@ -220,7 +220,7 @@ impl<'a> Rule<'a> for BroadcastLowering {
         if sd.len() < dd.len() {
             let res_ty = drop_front(ctx, *dst, 1);
             let b = broadcast(rw, res_ty, r.source, op);
-            let h16 = dst.clone();
+            let h16 = *dst;
             let mut res = poison(rw, h16, op);
             for d in 0..dd[0] {
                 res = insert(rw, b, res, &[d], op);
@@ -236,7 +236,7 @@ impl<'a> Rule<'a> for BroadcastLowering {
             return false;
         }
         let res_ty = drop_front(ctx, *dst, 1);
-        let h15 = dst.clone();
+        let h15 = *dst;
         let mut res = poison(rw, h15, op);
         if m == 0 {
             let e = extract(rw, r.source, &[0], op);
@@ -315,7 +315,7 @@ impl<'a> Rule<'a> for OuterProductLowering {
             rw.replace(root, &[m]);
             return true;
         }
-        let res_t = res_ty.clone();
+        let res_t = *res_ty;
         let Some(mut res) = zero(rw, res_t, root) else { return false };
         for d in 0..rd[0] {
             let x = extract(rw, r.lhs, &[d], root);
@@ -348,7 +348,7 @@ impl<'a> Rule<'a> for CreateMaskLowering {
         let low = drop_front(ctx, r.result, 1);
         let t = value(rw, &vector::CreateMaskOp { mask_dim_sizes: r.mask_dim_sizes[1..].to_vec(), result: low, ..Default::default() }, op);
         let Some(f) = zero(rw, low, op) else { return false };
-        let result = r.result.clone();
+        let result = r.result;
         let Some(mut res) = zero(rw, result, op) else { return false };
         for i in 0..d[0] {
             let bnd = rw.index_const(ctx, i, At::Before(op));
@@ -373,15 +373,15 @@ impl<'a> Rule<'a> for ConstantMaskLowering {
         let Some((d, s)) = shape(ctx, r.result) else { return false };
         let sizes = dense(ctx, r.mask_dim_sizes);
         let Some(&t) = sizes.first() else { return false };
-        let ty = r.result.clone();
+        let ty = r.result;
         if d.is_empty() {
-            let v = constant(rw, Const { ty: ty.clone(), values: vec![bool_scalar(t == 1)], elements: true }, op);
+            let v = constant(rw, Const { ty, values: vec![bool_scalar(t == 1)], elements: true }, op);
             rw.replace(op, &[v]);
             return true;
         }
         if d.len() == 1 {
             let values = if t == 0 || t == d[0] { vec![bool_scalar(t != 0)] } else { (0..d[0]).map(|i| bool_scalar(i < t)).collect() };
-            let v = constant(rw, Const { ty: ty.clone(), values, elements: true }, op);
+            let v = constant(rw, Const { ty, values, elements: true }, op);
             rw.replace(op, &[v]);
             return true;
         }
@@ -390,7 +390,7 @@ impl<'a> Rule<'a> for ConstantMaskLowering {
         }
         let low = drop_front(ctx, r.result, 1);
         let tv = value(rw, &vector::ConstantMaskOp { mask_dim_sizes: ctx.dense_i64(&sizes[1..]), result: low, ..Default::default() }, op);
-        let ty_ty = ty.clone();
+        let ty_ty = ty;
         let Some(mut res) = zero(rw, ty_ty, op) else { return false };
         for i in 0..t {
             res = insert(rw, tv, res, &[i], op);
@@ -414,7 +414,7 @@ impl<'a> Rule<'a> for CreateMaskToCompare {
             return false;
         }
         let Some(&b) = r.mask_dim_sizes.first() else { return false };
-        let result = r.result.clone();
+        let result = r.result;
         let v = vector_comparison(rw, self.0, d.first().copied(), b, op, result);
         rw.replace(op, &[v]);
         true
@@ -427,10 +427,10 @@ fn vector_comparison(rw: &mut Rewriter<'_, '_>, force32: bool, dim: Option<i64>,
     let bits = if force32 { 32 } else { 64 };
     let idx = ctx.int(bits);
     let (ty, values) = match dim {
-        None => (ctx.vector(&[], idx.clone()), vec![Scalar::Int(ApInt::new(bits, 0))]),
-        Some(n) => (ctx.vector(&[n], idx.clone()), (0..n).map(|i| Scalar::Int(ApInt::new(bits, i128::from(i)))).collect()),
+        None => (ctx.vector(&[], idx), vec![Scalar::Int(ApInt::new(bits, 0))]),
+        Some(n) => (ctx.vector(&[n], idx), (0..n).map(|i| Scalar::Int(ApInt::new(bits, i128::from(i)))).collect()),
     };
-    let indices = constant(rw, Const { ty: ty.clone(), values, elements: true }, at);
+    let indices = constant(rw, Const { ty, values, elements: true }, at);
     if force32 {
         let max = rw.index_const(ctx, (1 << 31) - 1, At::Before(at));
         b = value(rw, &arith::MinSI { lhs: b, rhs: max, result: Ty::INDEX, ..Default::default() }, at);
@@ -484,7 +484,7 @@ impl<'a> Rule<'a> for ShapeCastLowering {
     fn rewrite(&self, r: &vector::ShapeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src_ty = rw.ty_of(r.source);
-        let res_ty = r.result.clone();
+        let res_ty = r.result;
         let (Some((sd, _)), Some((rd, _))) = (shape(ctx, src_ty), shape(ctx, res_ty)) else { return false };
         if scalable(ctx, src_ty) || scalable(ctx, res_ty) {
             return false;
@@ -499,8 +499,7 @@ impl<'a> Rule<'a> for ShapeCastLowering {
             // 只差前面的 1
             let delta = srank as i64 - rrank as i64;
             let (sl, rl) = (delta.max(0) as usize, (-delta).max(0) as usize);
-            let h11 = res_ty.clone();
-            let p = poison(rw, h11, op);
+            let p = poison(rw, res_ty, op);
             let e = extract(rw, r.source, &vec![0; sl], op);
             let v = insert(rw, e, p, &vec![0; rl], op);
             rw.replace(op, &[v]);
@@ -513,8 +512,7 @@ impl<'a> Rule<'a> for ShapeCastLowering {
             let (sdim, rdim) = (si + 1, ri + 1);
             let mut ext = vec![0; sdim];
             let mut ins = vec![0; rdim];
-            let h10 = res_ty.clone();
-            let mut res = poison(rw, h10, op);
+            let mut res = poison(rw, res_ty, op);
             for _ in 0..product(&sd[..sdim]) {
                 let e = extract(rw, r.source, &ext, op);
                 res = insert(rw, e, res, &ins, op);
@@ -530,15 +528,14 @@ impl<'a> Rule<'a> for ShapeCastLowering {
         atomic[0] = g;
         let slices = product(&sd) / product(&atomic);
         let el = elem(ctx, res_ty);
-        let part_ty = ctx.vector(&rd[ri..], el.clone());
+        let part_ty = ctx.vector(&rd[ri..], el);
         let atomic_ty = ctx.vector(&atomic, el);
         let mut ext = vec![0; si];
         let mut ins = vec![0; ri];
         let mut ext_off = vec![0; strided_rank];
         let mut ins_off = vec![0; strided_rank];
         let ones = vec![1; strided_rank];
-        let h9 = res_ty.clone();
-        let mut res = poison(rw, h9, op);
+        let mut res = poison(rw, res_ty, op);
         let part = poison(rw, part_ty, op);
         let (mut extracted, mut inserted) = (r.source, part);
         for i in 0..slices {
@@ -591,7 +588,7 @@ impl<'a> Rule<'a> for UnrollInterleave {
         let ctx = rw.ctx();
         let Some(lead) = unroll_lead(ctx, r.result, 1) else { return false };
         let sub = drop_front(ctx, r.result, lead.len());
-        let result = r.result.clone();
+        let result = r.result;
         let Some(mut res) = zero(rw, result, op) else { return false };
         for p in all_positions(&lead) {
             let l = extract(rw, r.lhs, &p, op);
@@ -614,7 +611,7 @@ impl<'a> Rule<'a> for UnrollDeinterleave {
         let ctx = rw.ctx();
         let Some(lead) = unroll_lead(ctx, r.res1, 1) else { return false };
         let sub = drop_front(ctx, r.res1, lead.len());
-        let res1 = r.res1.clone();
+        let res1 = r.res1;
         let Some(empty) = zero(rw, res1, op) else { return false };
         let (mut even, mut odd) = (empty, empty);
         for p in all_positions(&lead) {
@@ -643,7 +640,7 @@ impl<'a> Rule<'a> for TransposeUnitDimToShapeCast {
         if d.len() != 2 || dense(ctx, r.permutation) != [1, 0] || !((d[0] == 1 && !s[0]) || (d[1] == 1 && !s[1])) {
             return false;
         }
-        let v = value(rw, &vector::ShapeCastOp { source: r.vector, result: r.result.clone(), ..Default::default() }, op);
+        let v = value(rw, &vector::ShapeCastOp { source: r.vector, result: r.result, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -676,7 +673,7 @@ impl<'a> Rule<'a> for TransposeLowering {
         for i in (0..n.saturating_sub(1)).rev() {
             strides[i] = strides[i + 1] * in_shape[i + 1];
         }
-        let res_ty = r.result.clone();
+        let res_ty = r.result;
         let mut res = poison(rw, res_ty, op);
         for linear in 0..product(in_shape) {
             let mut rest = linear;
@@ -729,9 +726,8 @@ impl<'a> Rule<'a> for TransposeToMatrixTranspose {
         }
         let ft = flat(ctx, product(&d), elem(ctx, r.result));
         let m = value(rw, &vector::ShapeCastOp { source: r.vector, result: ft, ..Default::default() }, op);
-        let h_res = ft;
-        let t = value(rw, &llvm::MatrixTransposeOp { matrix: m, rows: i32_attr(ctx, d[0]), columns: i32_attr(ctx, d[1]), res: h_res, ..Default::default() }, op);
-        let v = value(rw, &vector::ShapeCastOp { source: t, result: r.result.clone(), ..Default::default() }, op);
+        let t = value(rw, &llvm::MatrixTransposeOp { matrix: m, rows: i32_attr(ctx, d[0]), columns: i32_attr(ctx, d[1]), res: ft, ..Default::default() }, op);
+        let v = value(rw, &vector::ShapeCastOp { source: t, result: r.result, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -797,22 +793,22 @@ impl<'a> Rule<'a> for ContractToMatrixMultiply {
         let transpose = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
             let (d, _) = shape(ctx, rw.ty_of(v)).unwrap_or_default();
             let result = ctx.vector(&[d[1], d[0]], elem(ctx, rw.ty_of(v)));
-            value(rw, &vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result: result, ..Default::default() }, op)
+            value(rw, &vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result, ..Default::default() }, op)
         };
         let lhs = if lhs_t { transpose(rw, r.lhs) } else { r.lhs };
         let rhs = if rhs_t { transpose(rw, r.rhs) } else { r.rhs };
         let (Some((ld, _)), Some((rd, _))) = (shape(ctx, rw.ty_of(lhs)), shape(ctx, rw.ty_of(rhs))) else { return false };
         let (rows, cols, rcols) = (ld[0], ld[1], rd[1]);
-        let lf = value(rw, &vector::ShapeCastOp { source: lhs, result: flat(ctx, rows * cols, e.clone()), ..Default::default() }, op);
-        let rf = value(rw, &vector::ShapeCastOp { source: rhs, result: flat(ctx, product(&rd), e.clone()), ..Default::default() }, op);
-        let h_res = flat(ctx, rows * rcols, e.clone());
+        let lf = value(rw, &vector::ShapeCastOp { source: lhs, result: flat(ctx, rows * cols, e), ..Default::default() }, op);
+        let rf = value(rw, &vector::ShapeCastOp { source: rhs, result: flat(ctx, product(&rd), e), ..Default::default() }, op);
+        let h_res = flat(ctx, rows * rcols, e);
         let mul = llvm::MatrixMultiplyOp { lhs: lf, rhs: rf, lhs_rows: i32_attr(ctx, rows), lhs_columns: i32_attr(ctx, cols), rhs_columns: i32_attr(ctx, rcols), res: h_res, ..Default::default() };
         let mul = value(rw, &mul, op);
         let mut mul = value(rw, &vector::ShapeCastOp { source: mul, result: ctx.vector(&[rows, rcols], elem(ctx, rw.ty_of(r.acc))), ..Default::default() }, op);
         if acc_t {
             mul = transpose(rw, mul);
         }
-        let result = r.result.clone();
+        let result = r.result;
         let res = if matches!(ctx.ty_data(e), TypeData::Integer { .. }) {
             value(rw, &arith::AddI { lhs: r.acc, rhs: mul, result, ..Default::default() }, op)
         } else {
@@ -850,7 +846,7 @@ fn last_dim_unit_stride(ctx: &Context, ty: Ty) -> bool {
 
 /// `in_bounds` 各项（广播的维总在界内）有越界的。MLIR `hasOutOfBoundsDim`
 fn out_of_bounds(ctx: &Context, map: Attr, in_bounds: Attr) -> bool {
-    AffineMap::of(map, ctx).map_or(true, |m| m.has_out_of_bounds_dim(ctx, in_bounds))
+    AffineMap::of(map, ctx).is_none_or(|m| m.has_out_of_bounds_dim(ctx, in_bounds))
 }
 
 /// 秩不超过上限（`None` 不限）、不越界、最内维步长 1 的 `transfer_read` → `load` / `maskedload`（再 `broadcast`）。
@@ -894,7 +890,7 @@ impl<'a> Rule<'a> for TransferReadToLoad {
             value(rw, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: unb, ..Default::default() }, op)
         };
         if !bdims.is_empty() {
-            let vector_ty = r.vector.clone();
+            let vector_ty = r.vector;
             v = broadcast(rw, vector_ty, v, op);
         }
         rw.replace(op, &[v]);
@@ -974,7 +970,7 @@ impl<'a> Rule<'a> for MaterializeReadMask {
         if !out_of_bounds(ctx, r.permutation_map, r.in_bounds) || shape(ctx, r.vector).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !Shaped::memref(rw.ssa().value(r.base).ty(), ctx).is_some() {
             return false;
         }
-        let vec_ty = r.vector.clone();
+        let vec_ty = r.vector;
         let Some(mask) = transfer_mask(rw, r.base, &r.indices, r.mask.first().copied(), vec_ty, op) else { return false };
         rw.update(op, &vector::TransferReadOp { mask: vec![mask], in_bounds: ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Bool(true))]).into())), ..r.clone() })
     }
@@ -1024,7 +1020,7 @@ impl<'a> Rule<'a> for DecomposeDifferentRankInsertStridedSlice {
         let ety = rw.ty_of(e);
         let inner = value(
             rw,
-            &vector::InsertStridedSliceOp { value_to_store: r.value_to_store, dest: e, offsets: ctx.int_array(&offsets[diff..]), strides: r.strides.clone(), result: ety, ..Default::default() },
+            &vector::InsertStridedSliceOp { value_to_store: r.value_to_store, dest: e, offsets: ctx.int_array(&offsets[diff..]), strides: r.strides, result: ety, ..Default::default() },
             op,
         );
         let v = insert(rw, inner, r.dest, &offsets[..diff], op);
@@ -1065,7 +1061,7 @@ impl<'a> Rule<'a> for SameRankInsertStridedSliceToShuffle {
             let scaled = value(rw, &vector::Shuffle { v1: r.value_to_store, v2: r.value_to_store, mask: ctx.dense_i64(&mask), vector: scaled_ty, ..Default::default() }, op);
             let end = offset + size * stride;
             let mask: Vec<i64> = (0..nd).map(|i| if i < offset || i >= end || (i - offset) % stride != 0 { nd + i } else { (i - offset) / stride }).collect();
-            let v = value(rw, &vector::Shuffle { v1: scaled, v2: r.dest, mask: ctx.dense_i64(&mask), vector: r.result.clone(), ..Default::default() }, op);
+            let v = value(rw, &vector::Shuffle { v1: scaled, v2: r.dest, mask: ctx.dense_i64(&mask), vector: r.result, ..Default::default() }, op);
             rw.replace(op, &[v]);
             return true;
         }
@@ -1104,7 +1100,7 @@ impl<'a> Rule<'a> for ExtractStridedSlice1dToShuffle {
         }
         let Some((offset, size, stride)) = slice_1d(ctx, r) else { return false };
         let mask: Vec<i64> = (0..size).map(|i| offset + i * stride).collect();
-        let v = value(rw, &vector::Shuffle { v1: r.source, v2: r.source, mask: ctx.dense_i64(&mask), vector: r.result.clone(), ..Default::default() }, op);
+        let v = value(rw, &vector::Shuffle { v1: r.source, v2: r.source, mask: ctx.dense_i64(&mask), vector: r.result, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -1129,7 +1125,7 @@ impl<'a> Rule<'a> for ExtractStridedSlice1dToChain {
         }
         let Some((offset, size, stride)) = slice_1d(ctx, r) else { return false };
         let elems: Vec<ValueId> = (0..size).map(|i| extract(rw, r.source, &[offset + i * stride], op)).collect();
-        let result = r.result.clone();
+        let result = r.result;
         let Some(mut res) = zero(rw, result, op) else { return false };
         for (i, e) in elems.into_iter().enumerate() {
             res = insert(rw, e, res, &[i as i64], op);
@@ -1153,7 +1149,7 @@ impl<'a> Rule<'a> for DecomposeNdExtractStridedSlice {
         }
         let el = elem(ctx, r.result);
         let Some(z) = zero(rw, el, op) else { return false };
-        let result = r.result.clone();
+        let result = r.result;
         let mut res = broadcast(rw, result, z, op);
         let (offset, size, stride) = (offsets[0], sizes[0], strides[0]);
         let (mut off, mut idx) = (offset, 0);
@@ -1162,7 +1158,7 @@ impl<'a> Rule<'a> for DecomposeNdExtractStridedSlice {
             let one_ty = rw.ty_of(one);
             let Some((od, os)) = shape(ctx, one_ty) else { return false };
             let dims: Vec<i64> = od.iter().enumerate().map(|(i, &d)| sizes.get(i + 1).copied().unwrap_or(d)).collect();
-            let ety = ctx.scalable_vector(&dims, &os, el.clone());
+            let ety = ctx.scalable_vector(&dims, &os, el);
             let e = value(
                 rw,
                 &vector::ExtractStridedSliceOp { source: one, offsets: ctx.int_array(&offsets[1..]), sizes: ctx.int_array(&sizes[1..]), strides: ctx.int_array(&strides[1..]), result: ety, ..Default::default() },
@@ -1192,7 +1188,7 @@ impl<'a> Rule<'a> for FmaNd {
             return false;
         }
         let Some(z) = zero(rw, elem(ctx, r.result), op) else { return false };
-        let result = r.result.clone();
+        let result = r.result;
         let mut res = broadcast(rw, result, z, op);
         let sub = drop_front(ctx, r.result, 1);
         for i in 0..d[0] {
@@ -1231,7 +1227,7 @@ impl<'a> Rule<'a> for UnrollGather {
     type Root = vector::GatherOp;
 
     fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = r.result.clone();
+        let result = r.result;
         unroll_rows(rw, op, result, &mut |rw, sub, i| {
             let idx = extract(rw, r.indices, &[i], op);
             let m = extract(rw, r.mask, &[i], op);
@@ -1249,7 +1245,7 @@ impl<'a> Rule<'a> for UnrollFromElements {
 
     fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let dest = r.dest.clone();
+        let dest = r.dest;
         unroll_rows(rw, op, dest, &mut |rw, sub, i| {
             let n = ctx.element_count(sub).unwrap_or(1);
             let at = i as usize * n;
@@ -1277,8 +1273,8 @@ impl<'a> Rule<'a> for UnrollToElements {
         let mut out = Vec::new();
         for v in rows {
             let n = ctx.element_count(rw.ssa().value(v).ty()).unwrap_or(1);
-            let elements_ty: Vec<Ty> = (&vec![el.clone(); n]).iter().map(|t| t).copied().collect();
-            let elements_ty: Vec<Ty> = (&elements_ty).iter().map(|t| *t).collect();
+            let elements_ty: Vec<Ty> = vec![el; n].to_vec();
+            let elements_ty: Vec<Ty> = elements_ty.clone();
             let o = rw.create(&vector::ToElementsOp { source: v, elements: elements_ty, ..Default::default() }, op);
             out.extend((0..n).map(|k| rw.ssa().op(o).results()[k]));
         }

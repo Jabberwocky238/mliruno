@@ -72,7 +72,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
                     static_offsets: ctx.dense_i64(&[0]),
                     static_sizes: ctx.dense_i64(&[]),
                     static_strides: ctx.dense_i64(&[]),
-                    result: m.base_buffer.clone(),
+                    result: m.base_buffer,
                     ..Default::default()
                 };
                 results.push(Some(rw.create_value(&rc, op)));

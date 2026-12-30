@@ -109,7 +109,7 @@ impl<'a> Rule<'a> for SincosFusion {
         let first = if sin_at < cos_at { op } else { cos };
         let sin_ty = r.result;
         let cos_ty = r.result;
-        let s = rw.create(&math::SincosOp { operand: r.operand, fastmath: r.fastmath.clone(), sin: sin_ty, cos: cos_ty, ..Default::default() }, first);
+        let s = rw.create(&math::SincosOp { operand: r.operand, fastmath: r.fastmath, sin: sin_ty, cos: cos_ty, ..Default::default() }, first);
         let (sv, cv) = (rw.ssa().op(s).results()[0], rw.ssa().op(s).results()[1]);
         rw.replace(op, &[sv]);
         rw.replace(cos, &[cv]);

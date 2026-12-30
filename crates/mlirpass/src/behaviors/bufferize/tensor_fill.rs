@@ -27,12 +27,11 @@ impl GenerateBody {
         let ty = b.ssa().value(self.dest).ty();
         let elem = ctx.elem(ty);
         let rank = Shaped::of(ty, ctx).and_then(|s| s.shape).map_or(0, <[Dim]>::len);
-        let result_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| t).copied().collect();
+        let result_ty: Vec<Ty> = alloc::vec![ty].to_vec();
         let map = b.rw().create(&linalg::Map { inputs: Vec::new(), init: self.dest, result: result_ty, ..Default::default() }, before);
         let r = b.ssa().op(map).regions()[0];
         let blk: BlockId = b.rw().add_block(r);
-        let h_ty = elem;
-        b.rw().add_arg(blk, h_ty);
+        b.rw().add_arg(blk, elem);
         match body {
             Some(src) => {
                 let mut indices = Vec::with_capacity(rank);
@@ -190,10 +189,10 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
             offsets: self.low.clone(),
             sizes,
             strides: Vec::new(),
-            static_offsets: self.static_low.clone(),
+            static_offsets: self.static_low,
             static_sizes: ctx.dense_i64(&static_sizes),
             static_strides: ctx.dense_i64(&alloc::vec![1; src_shape.len()]),
-            result: self.result.clone(),
+            result: self.result,
             ..Default::default()
         };
         let v = b.rw().create_value(&insert, op);

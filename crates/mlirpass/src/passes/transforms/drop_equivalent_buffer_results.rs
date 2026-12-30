@@ -125,8 +125,8 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
             }
         }
         let keep = |i: &usize| !to_arg.contains_key(i);
-        let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, t)| t.clone()).collect();
-        fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.clone().into(), results: results.clone().into() });
+        let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, t)| *t).collect();
+        fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.into(), results: results.clone().into() });
         if let Some(AttrData::Array(ds)) = fo.res_attrs.take().map(|x| ctx.attr_data(x)) {
             let ds: Vec<_> = ds.into_iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| if let AttrData::Dict(d) = ctx.attr_data(*d) { d.to_vec() } else { Vec::new() }).collect();
             fo.res_attrs = ctx.dicts(ds);
@@ -139,8 +139,8 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         }
         for c in calls {
             let Some(call) = self.ssa().op(c).get::<func::Call>() else { continue };
-            let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
-            let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands: call.operands.clone(), results: results_ty, ..Default::default() }, c);
+            let results_ty: Vec<Ty> = results.clone();
+            let new = self.rw.create(&func::Call { callee: call.callee, operands: call.operands.clone(), results: results_ty, ..Default::default() }, c);
             let new_results = self.ssa().op(new).results().to_vec();
             let old_results = self.ssa().op(c).results().to_vec();
             let mut next = new_results.into_iter();

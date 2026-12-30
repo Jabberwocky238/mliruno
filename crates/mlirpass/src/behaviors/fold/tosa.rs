@@ -76,7 +76,7 @@ fn attr(ctx: &Context, k: Const) -> Folded {
 
 /// `ty` 形状的 splat 常量
 fn splat(ctx: &Context, ty: Ty, v: Scalar) -> Folded {
-    attr(ctx, Const::splat(v, ty.clone()))
+    attr(ctx, Const::splat(v, ty))
 }
 
 fn value(v: ValueId) -> Option<Vec<Folded>> {
@@ -270,20 +270,20 @@ fn binary<B: Binary>(ctx: &Context, lhs: &Const, rhs: &Const, ret: Ty, dense: bo
     }
     let n = ctx.element_count(lhs.ty)?;
     let values = (0..n).map(|i| one(lhs.at(i), rhs.at(i), false)).collect::<Option<Vec<_>>>()?;
-    Some(vec![attr(ctx, Const { ty: ret.clone(), values, elements: true })])
+    Some(vec![attr(ctx, Const { ty: ret, values, elements: true })])
 }
 
 // ---------------------------------------------------------------- 常量
 
 impl<'a> Fold<'a> for tosa::ConstOp {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.values.clone())])
+        Some(vec![Folded::Attr(self.values)])
     }
 }
 
 impl<'a> Fold<'a> for tosa::ConstShapeOp {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.values.clone())])
+        Some(vec![Folded::Attr(self.values)])
     }
 }
 
@@ -593,8 +593,8 @@ impl<'a> Fold<'a> for tosa::ReshapeOp {
             return None;
         }
         let shape = shape_const(ssa, self.shape)?.ints(ctx)?;
-        let ty = ctx.tensor(&shape, ctx.elem(k.ty).clone());
-        Some(vec![attr(ctx, Const { ty, values: k.values.clone(), elements: true })])
+        let ty = ctx.tensor(&shape, ctx.elem(k.ty));
+        Some(vec![attr(ctx, Const { ty, values: k.values, elements: true })])
     }
 
     /// `reshape(reshape(x))` → `reshape(x)`
@@ -789,7 +789,7 @@ impl<'a> Fold<'a> for tosa::DimOp {
 fn shape_binary<B: Binary>(ssa: &StaticSingleAssignment<'_>, a: ValueId, b: ValueId) -> Option<Vec<Folded>> {
     let ctx = ssa.ctx();
     let (l, r) = (shape_const(ssa, a)?, shape_const(ssa, b)?);
-    let ty = l.ty.clone();
+    let ty = l.ty;
     binary::<B>(ctx, &l, &r, ty, true)
 }
 
@@ -799,7 +799,7 @@ fn shape_unary(ssa: &StaticSingleAssignment<'_>, a: ValueId, f: impl Fn(ApInt) -
     let k = shape_const(ssa, a)?;
     let n = ctx.element_count(k.ty)?;
     let values = (0..n).map(|i| f(k.at(i).int()?).map(Scalar::Int)).collect::<Option<Vec<_>>>()?;
-    let ty = k.ty.clone();
+    let ty = k.ty;
     Some(vec![attr(ctx, Const { ty, values, elements: true })])
 }
 
@@ -937,7 +937,7 @@ impl<'a> Materialize<'a> for tosa::ConstShapeOp {
         if !is_shape_type(ctx, ty) || !is_elements(ctx, value) {
             return None;
         }
-        Some(Self { values: value.clone(), output: h, ..Default::default() })
+        Some(Self { values: value, output: h, ..Default::default() })
     }
 }
 
@@ -948,6 +948,6 @@ impl<'a> Materialize<'a> for tosa::ConstOp {
         if is_shape_type(ctx, ty) || !is_elements(ctx, value) {
             return None;
         }
-        Some(Self { values: value.clone(), output: h, ..Default::default() })
+        Some(Self { values: value, output: h, ..Default::default() })
     }
 }

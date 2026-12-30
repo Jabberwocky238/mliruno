@@ -289,7 +289,7 @@ impl LlvmTypes {
         while let Some(o) = cur {
             let spec = ssa.op(o).data().attr(ssa.ctx(), "dlti.dl_spec");
             if let Some(spec) = spec {
-                if let Some(bits) = dl_index_bits(&alloc::format!("{spec}", spec = Printer::attr_text(ctx, spec))) {
+                if let Some(bits) = dl_index_bits(&Printer::attr_text(ctx, spec)) {
                     self.index = bits;
                 }
                 return self;
@@ -400,7 +400,7 @@ impl LlvmTypes {
     pub fn packed(&self, ctx: &Context, tys: &[Ty]) -> Option<Ty> {
         match tys {
             [] => None,
-            [t] => Some(t.clone()),
+            [t] => Some(*t),
             _ => Some(llvm::LlvmStruct { fields: Some(tys.to_vec()), ..Default::default() }.ty(ctx)),
         }
     }
@@ -408,7 +408,7 @@ impl LlvmTypes {
     /// 转换后的类型；不需要转的原样返回
     pub fn convert(&self, ctx: &Context, ty: Ty) -> Ty {
         if Shaped::memref(ty, ctx).is_some() {
-            return self.memref_descriptor(ctx, ty).unwrap_or_else(|| ty.clone());
+            return self.memref_descriptor(ctx, ty).unwrap_or(ty);
         }
         match ctx.ty_data(ty) {
             &TypeData::Index => self.index(ctx),
@@ -427,7 +427,7 @@ impl LlvmTypes {
                 let e = self.convert(ctx, *e);
                 llvm::LlvmStruct { fields: Some(alloc::vec![e, e]), ..Default::default() }.ty(ctx)
             }
-            _ => ty.clone(),
+            _ => ty,
         }
     }
 
@@ -449,7 +449,7 @@ impl LlvmTypes {
     /// 嵌套 `!llvm.array<d0 x array<.. x vector<dn x T>>>`
     fn vector(&self, ctx: &Context, s: &mlirformat::Shaped<'_>) -> Ty {
         let elem = self.convert(ctx, s.elem);
-        let dims = s.shape.as_deref().unwrap_or(&[]);
+        let dims = s.shape.unwrap_or(&[]);
         let one = |n: mlircontext::Dim| ctx.shaped(mlirformat::Shaped { shape: Some(&[n]), elem, ..*s });
         match dims {
             [] => one(mlircontext::Dim::Static(1)),
@@ -515,7 +515,7 @@ impl LlvmTypes {
 
 /// 多级位置属性 `array<i64: i, j, ..>`
 pub(super) fn positions(ctx: &Context, p: &[i64]) -> Attr {
-    ctx.dense_array(64, &p[..])
+    ctx.dense_array(64, p)
 }
 
 /// n 维（≥ 2）向量；前几维都是固定长度时给出前几维
@@ -530,7 +530,7 @@ pub(super) fn nd_lead(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
 /// n 维向量的一行（最后一维的一维向量），转换后的类型
 fn nd_row(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Ty {
     let Some(s) = Shaped::of(ty, ctx) else { return t.convert(ctx, ty) };
-    let last = s.shape.as_deref().and_then(|d| d.last()).cloned().unwrap_or(mlircontext::Dim::Static(1));
+    let last = s.shape.and_then(|d| d.last()).copied().unwrap_or(mlircontext::Dim::Static(1));
     let row = ctx.shaped(Shaped { kind: ShapedKind::Vector, shape: Some(&[last]), ..s });
     t.convert(ctx, row)
 }
@@ -551,8 +551,7 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
     let arrays: Vec<ValueId> = operands.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
     let res_array = t.convert(ctx, res_ty);
     let res_row = nd_row(ctx, t, res_ty);
-    let h_res = res_array;
-    let mut desc = Cast::make(rw, op, &mlirformat::dialects::llvm::PoisonOp { res: h_res, ..Default::default() });
+    let mut desc = Cast::make(rw, op, &mlirformat::dialects::llvm::PoisonOp { res: res_array, ..Default::default() });
     let total: i64 = lead.iter().product();
     for k in 0..total {
         // 行主序的第 k 个位置
@@ -564,18 +563,15 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
         }
         let at = positions(ctx, &pos);
         let parts: Vec<ValueId> = arrays.iter().zip(&rows).map(|(&a, row)| {
-            let h_res = row;
-            Cast::make(rw, op, &mlirformat::dialects::llvm::ExtractValueOp { container: a, position: at.clone(), res: *h_res, ..Default::default() })
+            Cast::make(rw, op, &mlirformat::dialects::llvm::ExtractValueOp { container: a, position: at, res: *row, ..Default::default() })
         }).collect();
         let c = rw.clone(op, &mut mlircontext::Mapping::new(), At::Before(op));
         for (i, &v) in parts.iter().enumerate() {
             rw.set_operand(c, i, v);
         }
         let cr = rw.ssa().op(c).results()[0];
-        let h_ty = res_row;
-        rw.set_result_type(c, cr, h_ty);
-        let h_res = res_array;
-        desc = Cast::make(rw, op, &mlirformat::dialects::llvm::InsertValueOp { container: desc, value: cr, position: at, res: h_res, ..Default::default() });
+        rw.set_result_type(c, cr, res_row);
+        desc = Cast::make(rw, op, &mlirformat::dialects::llvm::InsertValueOp { container: desc, value: cr, position: at, res: res_array, ..Default::default() });
     }
     Cast::replace(rw, op, &[desc]);
     true
@@ -679,7 +675,7 @@ impl Cast {
             }
             next = rw.ssa().op(o).next();
         }
-        let h_outputs: Vec<mlircontext::Ty> = to.iter().map(|t| t).copied().collect();
+        let h_outputs: Vec<mlircontext::Ty> = to.to_vec();
         let c = rw.create_at(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: h_outputs, ..Default::default() }, at);
         rw.ssa().op(c).results().to_vec()
     }
@@ -814,7 +810,7 @@ pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'
                 "memrefCopy" => t.func_type(ctx, &[t.index(ctx), t.ptr(ctx), t.ptr(ctx)], &[]),
                 _ => t.func_type(ctx, &[t.ptr(ctx)], &[]),
             };
-            b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
+            b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
         }
     }
 }
@@ -1101,7 +1097,7 @@ impl<'s, 'a> Build<'s, 'a> {
 
     /// 值的类型（'static 副本）
     pub(super) fn ty(&self, v: ValueId) -> Ty {
-        self.ssa.value(v).ty().clone()
+        self.ssa.value(v).ty()
     }
 
     /// 块 `b` 在它所在 region 里的位置
@@ -1151,8 +1147,7 @@ impl<'s, 'a> Build<'s, 'a> {
             mlircontext::Def::Arg(b, _) => b,
             _ => return,
         };
-        let h_ty = to;
-        self.ssa.value_mut(a).set_ty(h_ty);
+        self.ssa.value_mut(a).set_ty(to);
         if !self.ssa.value(a).has_uses() {
             return;
         }

@@ -147,19 +147,17 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
     }
     let target = mlirformat::Cursor::fixed_type(ctx, "!llvm.target<\"amdgcn.named.barrier\", 0>");
     let linkage = mlirformat::Linkage::Internal;
-    let g = rw.create_at(&llvm::GlobalOp { global_type: target.clone(), sym_name: name.clone(), linkage, addr_space: Some(ctx.attr(AttrData::int(i128::from(3), Some(Ty::I32)))), ..Default::default() }, mlircontext::At::End(body));
+    let g = rw.create_at(&llvm::GlobalOp { global_type: target, sym_name: name.clone(), linkage, addr_space: Some(ctx.attr(AttrData::int(i128::from(3), Some(Ty::I32)))), ..Default::default() }, mlircontext::At::End(body));
     let init = rw.ssa().op(g).get::<llvm::GlobalOp>().map(|x| x.initializer);
     if let Some(reg) = init {
         let b = rw.add_block(reg);
-        let h_res = target;
-        let p = rw.create_at(&llvm::PoisonOp { res: h_res, ..Default::default() }, mlircontext::At::End(b));
+        let p = rw.create_at(&llvm::PoisonOp { res: target, ..Default::default() }, mlircontext::At::End(b));
         let pv = rw.ssa().op(p).results()[0];
         rw.create_at(&llvm::ReturnOp { arg: alloc::vec![pv], ..Default::default() }, mlircontext::At::End(b));
     }
     let ptr = mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr<3>");
-    let h_res = ptr;
-    let addr = rw.create_value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), res: h_res, ..Default::default() }, op);
-    rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: ctx.attr(AttrData::int(i128::from(count as i64), Some(Ty::I32))), ..Default::default() }, op);
+    let addr = rw.create_value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), res: ptr, ..Default::default() }, op);
+    rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: ctx.attr(AttrData::int(i128::from(count), Some(Ty::I32))), ..Default::default() }, op);
     rw.replace(op, &[addr]);
     true
 }

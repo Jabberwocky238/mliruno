@@ -193,8 +193,7 @@ fn workgroup_buffer(rw: &mut Rewriter<'_, '_>, func: OpId, ty: Ty) -> Option<Val
     let ctx = rw.ctx();
     let f = rw.ssa().op(func).get::<gpu::Func>()?;
     let entry = *rw.ssa().region(f.body).blocks().first()?;
-    let h_ty = ty;
-    let v = rw.add_arg(entry, h_ty);
+    let v = rw.add_arg(entry, ty);
     let n = f.workgroup_attributions.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).map_or(0, i128::from) + 1;
     rw.update(func, &gpu::Func { workgroup_attributions: Some(ctx.integer(n, Ty::I64)), ..f });
     Some(v)
@@ -222,14 +221,14 @@ impl<'a> Rule<'a> for AllReduce {
 fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let ctx = rw.ctx();
     let Some(r) = rw.ssa().op(op).get::<gpu::AllReduceOp>() else { return false };
-    let has_body = rw.ssa().region(r.body).blocks().first().is_some();
+    let has_body = !rw.ssa().region(r.body).blocks().is_empty();
     let kind = r.op.map(combining_kind);
     if kind.is_none() && !has_body {
         return false;
     }
-    let value_ty = r.result.clone();
-    let value_t = value_ty.clone();
-    let mut g = Gen { rw, i32: Ty::I32, value: value_t.clone(), kind: kind.unwrap_or_default(), body: has_body.then_some(op) };
+    let value_ty = r.result;
+    let value_t = value_ty;
+    let mut g = Gen { rw, i32: Ty::I32, value: value_t, kind: kind.unwrap_or_default(), body: has_body.then_some(op) };
     let at = op;
     let dim_x = g.dim(true, gpu::Dimension::x, at);
     let dim_y = g.dim(true, gpu::Dimension::y, at);

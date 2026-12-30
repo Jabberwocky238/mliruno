@@ -15,7 +15,7 @@ use super::table_block;
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
     let ctx = &b.ssa.ctx().clone();
     let Some(a) = b.ssa.op(o).get::<llvm::AllocaOp>() else { return false };
-    let ptr = a.res.clone();
+    let ptr = a.res;
     if LlvmPtr::of(ptr, ctx).map(|p| p.space) != Some(3) {
         return false;
     }
@@ -28,13 +28,12 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
         global_type: ctx.ty(LlvmArray { len: u64::try_from(n).unwrap_or(0), elem: *elem }.to_type(ctx)),
         sym_name: name.clone(),
         linkage: mlirformat::Linkage::Internal,
-        alignment: Some(a.alignment.clone().unwrap_or_else(|| ctx.attr(AttrData::int(0.into(), Some(Ty::I64))))),
+        alignment: Some(a.alignment.unwrap_or_else(|| ctx.attr(AttrData::int(0.into(), Some(Ty::I64))))),
         addr_space: Some(ctx.attr(AttrData::int(3.into(), Some(Ty::I32)))),
         ..Default::default()
     };
     b.op(&g, At::Start(top));
-    let h_res = ptr;
-    let v = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: h_res, ..Default::default() }, At::Before(o));
+    let v = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: ptr, ..Default::default() }, At::Before(o));
     b.ssa.op_mut(o).replace(&[v]);
     true
 }

@@ -93,11 +93,11 @@ impl<E: Executor + Sync> Pass<E> for ComplexToLibm {
             if let Some(top) = top
                 && !ssa.block(top).ops().any(|x| ssa.op(x).get::<func::FuncOp>().is_some_and(|y| y.sym_name == name))
             {
-                let sig = Signature { inputs, results: vec![res.clone()] };
+                let sig = Signature { inputs, results: vec![res] };
                 rw.create_at(&func::FuncOp { sym_name: String::from(name), function_type: sig.ty(ctx), sym_visibility: Some(String::from("private")), ..Default::default() }, At::Start(top));
             }
             let results = vec![res_id];
-            let call = func::Call { callee: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), operands, results, ..Default::default() };
+            let call = func::Call { callee: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into())), operands, results, ..Default::default() };
             rw.replace_with(o, &call);
         }
         Ok(())

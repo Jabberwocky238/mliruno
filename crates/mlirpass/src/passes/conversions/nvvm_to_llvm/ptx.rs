@@ -59,7 +59,7 @@ fn reg_of_type(ctx: &Context, t: Ty) -> Option<char> {
         4 if !float && eb == 8 => ctx.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 32 }),
         4 if float && eb == 8 => ctx.ty(TypeData::Float(mlircontext::FloatKind::F32)),
         4 if float && eb == 4 => ctx.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 16 }),
-        _ => e.clone(),
+        _ => e,
     };
     scalar_reg(ctx, widened)
 }
@@ -93,8 +93,7 @@ impl Ptx {
             }
             for (i, t) in fields.iter().enumerate() {
                 if m != Mod::Write {
-                    let h_res = t;
-                    let x = b.value(&llvm::ExtractValueOp { container: v?, position: ctx.dense_array(64, &[i as i64]), res: *h_res, ..Default::default() }, at);
+                    let x = b.value(&llvm::ExtractValueOp { container: v?, position: ctx.dense_array(64, &[i as i64]), res: *t, ..Default::default() }, at);
                     self.add(x, m);
                 }
                 if m == Mod::ReadWrite {
@@ -141,7 +140,7 @@ impl Ptx {
         let _ = rw_mods;
         let res_ty: Vec<Ty> = if !pack {
             if results.len() == 1 {
-                alloc::vec![results[0].clone()]
+                alloc::vec![results[0]]
             } else if let Some(&v) = rw_vals.first() {
                 alloc::vec![b.ty(v)]
             } else {
@@ -149,7 +148,7 @@ impl Ptx {
             }
         } else {
             let mut packed: Vec<Ty> = rw_vals.iter().map(|&v| b.ty(v)).collect();
-            packed.extend(results.iter().cloned());
+            packed.extend(results.iter().copied());
             alloc::vec![ctx.ty(LlvmStruct { name: None, packed: false, opaque: false, fields: Some(packed) }.to_type(ctx))]
         };
         if self.constraints.ends_with(',') {
@@ -177,7 +176,7 @@ impl Ptx {
             constraints: ctx.str_attr(&constraints),
             has_side_effects: side,
             asm_dialect: Some(llvm::AsmDialect::Att),
-            res: res_ty.iter().map(|t| t).copied().collect(),
+            res: res_ty.clone(),
             ..Default::default()
         };
         let n = b.op(&asm, at);
@@ -200,8 +199,7 @@ impl Ptx {
         let st = b.ty(outs[0]);
         let fields = struct_body(ctx, st).unwrap_or_default();
         let unpacked: Vec<ValueId> = fields.into_iter().enumerate().map(|(i, t)| {
-            let h_res = t;
-            b.value(&llvm::ExtractValueOp { container: outs[0], position: ctx.dense_array(64, &[i as i64]), res: h_res, ..Default::default() }, at)
+            b.value(&llvm::ExtractValueOp { container: outs[0], position: ctx.dense_array(64, &[i as i64]), res: t, ..Default::default() }, at)
         }).collect();
         for (k, &v) in rw_vals.iter().enumerate() {
             replace_other_uses(b, v, unpacked[k], n);

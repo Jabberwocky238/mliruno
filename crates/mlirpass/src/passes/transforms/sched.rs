@@ -176,7 +176,7 @@ fn resource(ctx: &Context, t: &dyn Target, ty: Ty) -> Option<Res> {
     match t.reg_of(ctx, ty) {
         Some((_, None)) => None,
         Some((c, Some(n))) => Some(Res::Phys(c.index() as u8, n)),
-        None => Some(Res::Other(format!("{ty}", ty = Printer::type_text(ctx, ty)))),
+        None => Some(Res::Other(Printer::type_text(ctx, ty))),
     }
 }
 

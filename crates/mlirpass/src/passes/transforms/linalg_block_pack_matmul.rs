@@ -411,7 +411,7 @@ impl Packer {
             static_inner_tiles,
             inner_dims_pos: ctx.dense_i64(&packs[2].inner_pos),
             outer_dims_perm: None,
-            result: mm.result.clone(),
+            result: mm.result,
             ..Default::default()
         };
         let v = rw.create_value(&un, op);
@@ -441,7 +441,7 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let shape = Shaped::dims_of(ty, ctx)?;
-    let elem = ctx.elem(ty).clone();
+    let elem = ctx.elem(ty);
     let mut sizes = Vec::new();
     for i in 0..shape.len() {
         sizes.push(dim_of(rw, v, i, op)?);
@@ -457,7 +457,7 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
     sizes.extend(spec.tiles.iter().copied());
     let dims: Vec<i64> = sizes.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect();
     let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|x| if let Ofr::V(d) = x { Some(*d) } else { None }).collect();
-    let dest_ty = ctx.tensor(&dims, elem.clone());
+    let dest_ty = ctx.tensor(&dims, elem);
     let result_ty = dest_ty;
     let dest = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
     // 要不要填充（上游 `requirePaddingValue`；块大小非常量或形状动态时一律填充）
@@ -471,7 +471,7 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
             TypeData::Float(k) => Scalar::Float(ApFloat::from_f64(*k, 0.0)?),
             _ => Scalar::Int(ApInt::new(Shaped::int_width_of(elem, ctx).map_or(64, |(w, _)| w), 0)),
         };
-        vec![rw.create_value(&arith::Constant { value: Const::scalar(zero, elem.clone()).into_attr(ctx), result: elem, ..Default::default() }, op)]
+        vec![rw.create_value(&arith::Constant { value: Const::scalar(zero, elem).into_attr(ctx), result: elem, ..Default::default() }, op)]
     } else {
         Vec::new()
     };

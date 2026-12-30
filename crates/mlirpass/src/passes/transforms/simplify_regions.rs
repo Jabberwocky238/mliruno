@@ -349,7 +349,7 @@ impl Cluster {
     /// 块 `data` 与领头块相同就加进来
     fn add(&mut self, ssa: &StaticSingleAssignment<'_>, data: &BlockNumbering) -> bool {
         let (lb, rb) = (self.leader.block, data.block);
-        let types = |b: BlockId| ssa.block(b).args().iter().map(|&a| ssa.value(a).ty().clone()).collect::<Vec<_>>();
+        let types = |b: BlockId| ssa.block(b).args().iter().map(|&a| ssa.value(a).ty()).collect::<Vec<_>>();
         if types(lb) != types(rb) {
             return false;
         }

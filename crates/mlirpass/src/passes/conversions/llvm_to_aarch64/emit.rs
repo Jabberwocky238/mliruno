@@ -56,7 +56,7 @@ impl Class {
             &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
             _ if mlirformat::dialects::llvm::LlvmPtr::of(t, ctx).is_some() => Some(Self::X(64)),
             _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
-                let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
+                let [Dim::Static(n)] = s.shape? else { return None };
                 let n = u32::try_from(*n).ok()?;
                 let (bits, float) = match ctx.ty_data(s.elem) {
                     TypeData::Integer { width: 1, .. } => (128 / n.max(1), false),
@@ -1056,7 +1056,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         }
         let g: Ty = XV.ty(ctx);
         let at = self.at;
-        let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
+        let p = Cast::to_many(self.rw, v, &[g, g], at);
         Some((p[0], p[1]))
     }
 

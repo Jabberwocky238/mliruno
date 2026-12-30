@@ -121,7 +121,7 @@ impl<'a> Rule<'a> for Constant {
             return false;
         }
         // 属性原样搬（`42 : index` 留着 index，同 MLIR 的 `oneToOneRewrite`），只转结果类型
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: self.0.convert(ctx, r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value, res: self.0.convert(ctx, r.result), ..Default::default() })
     }
 }
 
@@ -137,10 +137,9 @@ impl<'a> Rule<'a> for AddI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::AddOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::AddOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
     }
 }
 
@@ -154,10 +153,9 @@ impl<'a> Rule<'a> for SubI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SubOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SubOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
     }
 }
 
@@ -171,10 +169,9 @@ impl<'a> Rule<'a> for MulI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MulOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MulOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
     }
 }
 
@@ -188,10 +185,9 @@ impl<'a> Rule<'a> for DivSI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SDivOp { lhs, rhs, is_exact: r.is_exact, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SDivOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
     }
 }
 
@@ -205,10 +201,9 @@ impl<'a> Rule<'a> for DivUI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::UDivOp { lhs, rhs, is_exact: r.is_exact, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::UDivOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
     }
 }
 
@@ -222,10 +217,9 @@ impl<'a> Rule<'a> for RemSI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SRemOp { lhs, rhs, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SRemOp { lhs, rhs, res, ..Default::default() })
     }
 }
 
@@ -239,10 +233,9 @@ impl<'a> Rule<'a> for RemUI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::URemOp { lhs, rhs, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::URemOp { lhs, rhs, res, ..Default::default() })
     }
 }
 
@@ -256,10 +249,9 @@ impl<'a> Rule<'a> for AndI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::AndOp { lhs, rhs, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::AndOp { lhs, rhs, res, ..Default::default() })
     }
 }
 
@@ -273,10 +265,9 @@ impl<'a> Rule<'a> for OrI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::OrOp { lhs, rhs, is_disjoint: false, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::OrOp { lhs, rhs, is_disjoint: false, res, ..Default::default() })
     }
 }
 
@@ -290,10 +281,9 @@ impl<'a> Rule<'a> for XOrI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::XOrOp { lhs, rhs, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::XOrOp { lhs, rhs, res, ..Default::default() })
     }
 }
 
@@ -307,10 +297,9 @@ impl<'a> Rule<'a> for ShLI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ShlOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ShlOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
     }
 }
 
@@ -324,10 +313,9 @@ impl<'a> Rule<'a> for ShRSI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::AShrOp { lhs, rhs, is_exact: r.is_exact, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::AShrOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
     }
 }
 
@@ -341,10 +329,9 @@ impl<'a> Rule<'a> for ShRUI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::LShrOp { lhs, rhs, is_exact: r.is_exact, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::LShrOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
     }
 }
 
@@ -358,10 +345,9 @@ impl<'a> Rule<'a> for MaxSI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SMaxOp { a, b, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SMaxOp { a, b, res, ..Default::default() })
     }
 }
 
@@ -375,10 +361,9 @@ impl<'a> Rule<'a> for MaxUI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::UMaxOp { a, b, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::UMaxOp { a, b, res, ..Default::default() })
     }
 }
 
@@ -392,10 +377,9 @@ impl<'a> Rule<'a> for MinSI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SMinOp { a, b, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SMinOp { a, b, res, ..Default::default() })
     }
 }
 
@@ -409,10 +393,9 @@ impl<'a> Rule<'a> for MinUI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::UMinOp { a, b, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::UMinOp { a, b, res, ..Default::default() })
     }
 }
 
@@ -434,10 +417,9 @@ impl<'a> Rule<'a> for AddF {
         if r.roundingmode.is_some() {
             return false;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FAddOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FAddOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -457,10 +439,9 @@ impl<'a> Rule<'a> for SubF {
         if r.roundingmode.is_some() {
             return false;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FSubOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FSubOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -480,10 +461,9 @@ impl<'a> Rule<'a> for MulF {
         if r.roundingmode.is_some() {
             return false;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FMulOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FMulOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -503,10 +483,9 @@ impl<'a> Rule<'a> for DivF {
         if r.roundingmode.is_some() {
             return false;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FDivOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FDivOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -523,10 +502,9 @@ impl<'a> Rule<'a> for RemF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FRemOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FRemOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -543,10 +521,9 @@ impl<'a> Rule<'a> for NegF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((operand, _, res)) = unary(rw, &self.0, r.operand, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FNegOp { operand, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FNegOp { operand, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -563,10 +540,9 @@ impl<'a> Rule<'a> for MaximumF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MaximumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaximumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -583,10 +559,9 @@ impl<'a> Rule<'a> for MinimumF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MinimumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MinimumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -603,10 +578,9 @@ impl<'a> Rule<'a> for MaxNumF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MaxNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaxNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -623,10 +597,9 @@ impl<'a> Rule<'a> for MinNumF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MinNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MinNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -642,10 +615,9 @@ impl<'a> Rule<'a> for ExtSI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res, ..Default::default() })
     }
 }
 
@@ -659,10 +631,9 @@ impl<'a> Rule<'a> for ExtUI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg: r.non_neg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg: r.non_neg, res, ..Default::default() })
     }
 }
 
@@ -676,10 +647,9 @@ impl<'a> Rule<'a> for TruncI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
     }
 }
 
@@ -696,10 +666,9 @@ impl<'a> Rule<'a> for ExtF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FPExtOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPExtOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -719,10 +688,9 @@ impl<'a> Rule<'a> for TruncF {
         if r.roundingmode.is_some() {
             return false;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -736,10 +704,9 @@ impl<'a> Rule<'a> for SIToFP {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SIToFPOp { arg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SIToFPOp { arg, res, ..Default::default() })
     }
 }
 
@@ -753,10 +720,9 @@ impl<'a> Rule<'a> for UIToFP {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::UIToFPOp { arg, non_neg: r.non_neg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::UIToFPOp { arg, non_neg: r.non_neg, res, ..Default::default() })
     }
 }
 
@@ -773,10 +739,9 @@ impl<'a> Rule<'a> for FPToSI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FPToSIOp { arg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPToSIOp { arg, res, ..Default::default() })
     }
 }
 
@@ -793,10 +758,9 @@ impl<'a> Rule<'a> for FPToUI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FPToUIOp { arg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPToUIOp { arg, res, ..Default::default() })
     }
 }
 
@@ -810,18 +774,17 @@ impl<'a> Rule<'a> for Bitcast {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         if same_descriptor(rw, &self.0, r.input, out, op) {
             return true;
         }
-        let out_ty = r.out.clone();
+        let out_ty = r.out;
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, out_ty, op) else { return false };
         if arg_ty == res {
             Cast::replace(rw, op, &[arg]);
             return true;
         }
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::BitcastOp { arg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::BitcastOp { arg, res, ..Default::default() })
     }
 }
 
@@ -851,15 +814,12 @@ fn index_cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty,
         return true;
     }
     if from > to {
-        let h_res = res;
-        return Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() });
+        return Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: IntegerOverflowFlags::none, res, ..Default::default() });
     }
     if signed {
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res, ..Default::default() })
     } else {
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg, res, ..Default::default() })
     }
 }
 
@@ -873,7 +833,7 @@ impl<'a> Rule<'a> for IndexCast {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         index_cast(rw, &self.0, r.input, out, true, false, op)
     }
 }
@@ -888,7 +848,7 @@ impl<'a> Rule<'a> for IndexCastUI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         index_cast(rw, &self.0, r.input, out, false, r.non_neg, op)
     }
 }
@@ -981,7 +941,7 @@ impl<'a> Rule<'a> for Select {
         if !self.0.direct(ctx, cond_ty) {
             return false;
         }
-        let result = r.result.clone();
+        let result = r.result;
         let Some((true_value, false_value, res)) = binary(rw, &self.0, r.true_value, r.false_value, result, op) else { return false };
         let condition = Cast::operand(rw, &self.0, r.condition, op);
         let res = res;
@@ -1003,20 +963,17 @@ impl<'a> Rule<'a> for AddUIExtended {
 
     fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let sum_ty = r.sum.clone();
+        let sum_ty = r.sum;
         let Some((a, b, sum)) = binary(rw, &self.0, r.lhs, r.rhs, sum_ty, op) else { return false };
         let overflow = self.0.convert(ctx, r.overflow);
-        let pair = llvm_struct(ctx, &[sum.clone(), overflow.clone()]);
-        let h_pair = pair;
+        let pair = llvm_struct(ctx, &[sum, overflow]);
         let s = Cast::make(
             rw,
             op,
-            &llvm::UAddWithOverflowOp { operand0: a, operand1: b, res: h_pair, ..Default::default() },
+            &llvm::UAddWithOverflowOp { operand0: a, operand1: b, res: pair, ..Default::default() },
         );
-        let h_res = sum;
-        let lo = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[0]), res: h_res, ..Default::default() });
-        let h_res = overflow;
-        let of = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[1]), res: h_res, ..Default::default() });
+        let lo = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[0]), res: sum, ..Default::default() });
+        let of = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[1]), res: overflow, ..Default::default() });
         Cast::replace(rw, op, &[lo, of]);
         true
     }
@@ -1043,51 +1000,43 @@ impl Expand<'_, '_, '_> {
     fn constant(&mut self, v: i64) -> ValueId {
         let ctx = self.rw.ctx();
         let value = match &self.ty {
-            _ if let Some(_s) = Shaped::of(self.ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{v}>")), ty: Some(self.ty.clone()) }),
-            _ => ctx.attr(AttrData::int(v as i128, Some(self.ty.clone()))),
+            _ if let Some(_s) = Shaped::of(self.ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{v}>")), ty: Some(self.ty) }),
+            _ => ctx.attr(AttrData::int(v as i128, Some(self.ty))),
         };
         Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: self.ty, ..Default::default() })
     }
 
     fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.bool_ty;
-        Cast::make(self.rw, self.op, &llvm::ICmpOp { lhs, rhs, predicate, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::ICmpOp { lhs, rhs, predicate, res: self.bool_ty, ..Default::default() })
     }
 
     fn and(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.bool_ty;
-        Cast::make(self.rw, self.op, &llvm::AndOp { lhs, rhs, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::AndOp { lhs, rhs, res: self.bool_ty, ..Default::default() })
     }
 
     fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::AddOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::AddOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: self.ty, ..Default::default() })
     }
 
     fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::SubOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::SubOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: self.ty, ..Default::default() })
     }
 
     fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::MulOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::MulOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: self.ty, ..Default::default() })
     }
 
     fn sdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::SDivOp { lhs, rhs, is_exact: false, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::SDivOp { lhs, rhs, is_exact: false, res: self.ty, ..Default::default() })
     }
 
     fn udiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::UDivOp { lhs, rhs, is_exact: false, res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::UDivOp { lhs, rhs, is_exact: false, res: self.ty, ..Default::default() })
     }
 
     /// `cond ? t : f` 替换掉 `op`
     fn select_replace(self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> bool {
-        let h_res = self.ty;
-        Cast::replace_with(self.rw, self.op, &llvm::SelectOp { condition, true_value, false_value, fastmath_flags: None, res: h_res, ..Default::default() })
+        Cast::replace_with(self.rw, self.op, &llvm::SelectOp { condition, true_value, false_value, fastmath_flags: None, res: self.ty, ..Default::default() })
     }
 }
 
@@ -1102,7 +1051,7 @@ impl<'a> Rule<'a> for CeilDivSI {
             return true;
         }
         use llvm::ICmpPredicate as P;
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, ty)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let mut e = Expand::new(rw, op, ty);
         let zero = e.constant(0);
@@ -1130,7 +1079,7 @@ impl<'a> Rule<'a> for CeilDivUI {
             return true;
         }
         use llvm::ICmpPredicate as P;
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, ty)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let mut e = Expand::new(rw, op, ty);
         let zero = e.constant(0);
@@ -1154,7 +1103,7 @@ impl<'a> Rule<'a> for FloorDivSI {
             return true;
         }
         use llvm::ICmpPredicate as P;
-        let result = r.result.clone();
+        let result = r.result;
         let Some((a, b, ty)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let mut e = Expand::new(rw, op, ty);
         let q = e.sdiv(a, b);
@@ -1185,28 +1134,22 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: Val
         _ => {
             let Some(w) = ctx.bit_width(ty) else { return false };
             let wide = ctx.int(w * 2);
-            (wide.clone(), ctx.attr(AttrData::int(w as i128, Some(wide))))
+            (wide, ctx.attr(AttrData::int(w as i128, Some(wide))))
         }
     };
     let ext = |rw: &mut Rewriter<'_, '_>, v: ValueId| {
         if signed {
-            let h_res = wide;
-            Cast::make(rw, op, &llvm::SExtOp { arg: v, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::SExtOp { arg: v, res: wide, ..Default::default() })
         } else {
-            let h_res = wide;
-            Cast::make(rw, op, &llvm::ZExtOp { arg: v, non_neg: false, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::ZExtOp { arg: v, non_neg: false, res: wide, ..Default::default() })
         }
     };
     let (wa, wb) = (ext(rw, a), ext(rw, b));
-    let h_res = wide;
-    let prod = Cast::make(rw, op, &llvm::MulOp { lhs: wa, rhs: wb, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() });
-    let h_res = ty;
-    let lo = Cast::make(rw, op, &llvm::TruncOp { arg: prod, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() });
+    let prod = Cast::make(rw, op, &llvm::MulOp { lhs: wa, rhs: wb, overflow_flags: IntegerOverflowFlags::none, res: wide, ..Default::default() });
+    let lo = Cast::make(rw, op, &llvm::TruncOp { arg: prod, overflow_flags: IntegerOverflowFlags::none, res: ty, ..Default::default() });
     let shift = Cast::make(rw, op, &llvm::ConstantOp { value: shift_attr, res: wide, ..Default::default() });
-    let h_res = wide;
-    let hi_wide = Cast::make(rw, op, &llvm::LShrOp { lhs: prod, rhs: shift, is_exact: false, res: h_res, ..Default::default() });
-    let h_res = ty;
-    let hi = Cast::make(rw, op, &llvm::TruncOp { arg: hi_wide, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() });
+    let hi_wide = Cast::make(rw, op, &llvm::LShrOp { lhs: prod, rhs: shift, is_exact: false, res: wide, ..Default::default() });
+    let hi = Cast::make(rw, op, &llvm::TruncOp { arg: hi_wide, overflow_flags: IntegerOverflowFlags::none, res: ty, ..Default::default() });
     Cast::replace(rw, op, &[lo, hi]);
     true
 }
@@ -1218,7 +1161,7 @@ impl<'a> Rule<'a> for MulSIExtended {
     type Root = arith::MulSIExtended;
 
     fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let low = r.low.clone();
+        let low = r.low;
         mul_extended(rw, &self.0, r.lhs, r.rhs, low, true, op)
     }
 }
@@ -1230,7 +1173,7 @@ impl<'a> Rule<'a> for MulUIExtended {
     type Root = arith::MulUIExtended;
 
     fn rewrite(&self, r: &arith::MulUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let low = r.low.clone();
+        let low = r.low;
         mul_extended(rw, &self.0, r.lhs, r.rhs, low, false, op)
     }
 }
@@ -1264,11 +1207,10 @@ impl<'a> Rule<'a> for ConstrainedAddF {
             return false;
         }
         let Some(m) = r.roundingmode else { return false };
-        let result = r.result.clone();
+        let result = r.result;
         let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ConstrainedFAddIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstrainedFAddIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
     }
 }
 
@@ -1283,11 +1225,10 @@ impl<'a> Rule<'a> for ConstrainedSubF {
             return false;
         }
         let Some(m) = r.roundingmode else { return false };
-        let result = r.result.clone();
+        let result = r.result;
         let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ConstrainedFSubIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstrainedFSubIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
     }
 }
 
@@ -1302,11 +1243,10 @@ impl<'a> Rule<'a> for ConstrainedMulF {
             return false;
         }
         let Some(m) = r.roundingmode else { return false };
-        let result = r.result.clone();
+        let result = r.result;
         let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ConstrainedFMulIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstrainedFMulIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
     }
 }
 
@@ -1321,11 +1261,10 @@ impl<'a> Rule<'a> for ConstrainedDivF {
             return false;
         }
         let Some(m) = r.roundingmode else { return false };
-        let result = r.result.clone();
+        let result = r.result;
         let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ConstrainedFDivIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstrainedFDivIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
     }
 }
 
@@ -1340,11 +1279,10 @@ impl<'a> Rule<'a> for ConstrainedTruncF {
             return false;
         }
         let Some(m) = r.roundingmode else { return false };
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg_0, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
         let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ConstrainedFPTruncIntr { arg_0, roundingmode, fp_exception_behavior, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstrainedFPTruncIntr { arg_0, roundingmode, fp_exception_behavior, res, ..Default::default() })
     }
 }
 
@@ -1362,16 +1300,14 @@ impl<'a> Rule<'a> for ConvertF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let out = r.out.clone();
+        let out = r.out;
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
         let f32_ty = match &res {
             _ if let Some(_s) = Shaped::of(res, ctx) => Shaped::with_elem(res, ctx.ty(TypeData::Float(mlircontext::FloatKind::F32)), ctx),
             _ => ctx.ty(TypeData::Float(mlircontext::FloatKind::F32)),
         };
-        let h_res = f32_ty;
-        let ext = Cast::make(rw, op, &llvm::FPExtOp { arg, res: h_res, ..Default::default() });
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg: ext, res: h_res, ..Default::default() })
+        let ext = Cast::make(rw, op, &llvm::FPExtOp { arg, res: f32_ty, ..Default::default() });
+        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg: ext, res, ..Default::default() })
     }
 }
 
@@ -1383,16 +1319,13 @@ impl<'a> Rule<'a> for SubUIExtended {
 
     fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let diff_ty = r.diff.clone();
+        let diff_ty = r.diff;
         let Some((operand0, operand1, diff)) = binary(rw, &self.0, r.lhs, r.rhs, diff_ty, op) else { return false };
         let borrow = self.0.convert(ctx, r.borrow);
-        let pair = llvm_struct(ctx, &[diff.clone(), borrow.clone()]);
-        let h_res = pair;
-        let s = Cast::make(rw, op, &llvm::USubWithOverflowOp { operand0, operand1, res: h_res, ..Default::default() });
-        let h_res = diff;
-        let d = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[0]), res: h_res, ..Default::default() });
-        let h_res = borrow;
-        let b = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[1]), res: h_res, ..Default::default() });
+        let pair = llvm_struct(ctx, &[diff, borrow]);
+        let s = Cast::make(rw, op, &llvm::USubWithOverflowOp { operand0, operand1, res: pair, ..Default::default() });
+        let d = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[0]), res: diff, ..Default::default() });
+        let b = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(ctx, &[1]), res: borrow, ..Default::default() });
         Cast::replace(rw, op, &[d, b]);
         true
     }

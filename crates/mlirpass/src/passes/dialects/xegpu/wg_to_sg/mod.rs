@@ -104,7 +104,7 @@ impl Cx<'_, '_, '_> {
                 Some((t, n)) => {
                     let ps = self.st.pieces(v);
                     let _ = n;
-                    tys.extend(core::iter::repeat_n(t.clone(), ps.len()));
+                    tys.extend(core::iter::repeat_n(*t, ps.len()));
                     out.extend(ps);
                 }
                 None => {
@@ -121,7 +121,7 @@ impl Cx<'_, '_, '_> {
         let old: Vec<ValueId> = self.rw.ssa().block(b).args()[skip..].to_vec();
         for (&a, s) in old.iter().zip(splits) {
             let (t, n) = match s {
-                Some((t, n)) => (t.clone(), *n),
+                Some((t, n)) => (*t, *n),
                 None => (self.rw.ssa().value(a).ty(), 1),
             };
             let new: Vec<ValueId> = (0..n).map(|_| { let h_ty = t; self.rw.add_arg(b, h_ty) }).collect();
@@ -150,8 +150,8 @@ impl Cx<'_, '_, '_> {
             return false;
         }
         let (inits, tys) = self.flatten(&f.init_args, &splits);
-        let results_ty: Vec<Ty> = (&tys).iter().map(|t| t).copied().collect();
-        let n = self.rw.create(&scf::For { init_args: inits, results: results_ty, ..f.clone() }, op);
+        let results_ty: Vec<Ty> = tys.clone();
+        let n = self.rw.create(&scf::For { init_args: inits, results: results_ty, ..f }, op);
         let (a, b) = (self.rw.ssa().op(op).regions()[0], self.rw.ssa().op(n).regions()[0]);
         self.rw.swap_regions(a, b);
         let Some(&body) = self.rw.ssa().region(b).blocks().first() else { return false };
@@ -172,12 +172,12 @@ impl Cx<'_, '_, '_> {
         let mut tys = Vec::new();
         for (&r, s) in res.iter().zip(&splits) {
             match s {
-                Some((t, n)) => tys.extend(core::iter::repeat_n(t.clone(), *n)),
+                Some((t, n)) => tys.extend(core::iter::repeat_n(*t, *n)),
                 None => tys.push(self.rw.ssa().value(r).ty()),
             }
         }
-        let results_ty: Vec<Ty> = (&tys).iter().map(|t| t).copied().collect();
-        let n = self.rw.create(&scf::If { results: results_ty, ..f.clone() }, op);
+        let results_ty: Vec<Ty> = tys.clone();
+        let n = self.rw.create(&scf::If { results: results_ty, ..f }, op);
         for k in 0..2 {
             let (a, b) = (self.rw.ssa().op(op).regions()[k], self.rw.ssa().op(n).regions()[k]);
             self.rw.swap_regions(a, b);
@@ -205,11 +205,11 @@ impl Cx<'_, '_, '_> {
         let mut tys = Vec::new();
         for (&r, s) in res.iter().zip(&out_splits) {
             match s {
-                Some((t, n)) => tys.extend(core::iter::repeat_n(t.clone(), *n)),
+                Some((t, n)) => tys.extend(core::iter::repeat_n(*t, *n)),
                 None => tys.push(self.rw.ssa().value(r).ty()),
             }
         }
-        let results_ty: Vec<Ty> = (&tys).iter().map(|t| t).copied().collect();
+        let results_ty: Vec<Ty> = tys.clone();
         let n = self.rw.create(&scf::While { inits, results: results_ty, ..w.clone() }, op);
         let nw = self.rw.ssa().op(n).get::<scf::While>().map(|x| (x.before, x.after));
         let Some((nb, na)) = nw else { return false };

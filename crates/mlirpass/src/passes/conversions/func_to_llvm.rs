@@ -84,7 +84,7 @@ impl<E: Executor + Sync> Pass<E> for FuncToLlvm {
                     if let Some(f) = ssa.op(o).get::<func::FuncOp>()
                         && has_attr(ctx, &f.attrs, BARE_PTR)
                     {
-                        bare_fns.push(f.sym_name.clone());
+                        bare_fns.push(f.sym_name);
                     }
                 }
             }
@@ -124,7 +124,7 @@ fn has_attr(ctx: &Context, attrs: &[(Sym, Attr)], name: &str) -> bool {
 const TYPED_ARG_ATTRS: [&str; 4] = ["llvm.byval", "llvm.byref", "llvm.sret", "llvm.inalloca"];
 
 /// 第 `i` 个参数的 `llvm.byval` / `llvm.byref` 给的类型（同 MLIR `filterByValRefArgAttrs`：取第一个）
-fn by_val_ref<'t>(ctx: &Context, f: &'t func::FuncOp, i: usize) -> Option<Ty> {
+fn by_val_ref(ctx: &Context, f: &func::FuncOp, i: usize) -> Option<Ty> {
     let Some(AttrData::Array(dicts)) = f.arg_attrs.map(|x| ctx.attr_data(x)) else { return None };
     let Some(AttrData::Dict(d)) = dicts.get(i).map(|x| ctx.attr_data(*x)) else { return None };
     d.iter().find(|a| a.0 == ctx.sym("llvm.byval") || a.0 == ctx.sym("llvm.byref")).and_then(|a| match ctx.attr_data(a.1) {
@@ -243,14 +243,13 @@ impl FuncToLlvm {
                     _ => None,
                 };
                 let bare = self.bare_ptr || callee_name.is_some_and(|n| bare_fns.contains(&n));
-                let callee = Some(c.callee.clone());
+                let callee = Some(c.callee);
                 self.call(pass, &mut b, o, callee, None, &c.operands, bare, &mut need)?;
             } else if let Some(c) = b.ssa.op(o).get::<func::CallIndirect>() {
                 self.call(pass, &mut b, o, None, Some(c.callee), &c.callee_operands, self.bare_ptr, &mut need)?;
             } else if let Some(c) = b.ssa.op(o).get::<func::Constant>() {
                 let res = self.types.ptr(ctx);
-                let h_res = res;
-                let v = b.value(&llvm::AddressOfOp { global_name: c.value.clone(), res: h_res, ..Default::default() }, at);
+                let v = b.value(&llvm::AddressOfOp { global_name: c.value, res, ..Default::default() }, at);
                 let old = b.ty(b.ssa.op(o).results()[0]);
                 let v = b.cast_to(v, old, at);
                 b.ssa.op_mut(o).replace(&[v]);
@@ -296,7 +295,7 @@ impl FuncToLlvm {
     fn int(&self, b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
         let ctx = &b.ssa.ctx().clone();
         let res = self.types.index(ctx);
-        b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX))), res: res, ..Default::default() }, at)
+        b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX))), res, ..Default::default() }, at)
     }
 
     /// 签名里的一个参数类型：有秩 memref 展开成描述符各项（bare-ptr 时为一个指针），无秩 memref 为（秩、指针）
@@ -344,8 +343,7 @@ impl FuncToLlvm {
 
     /// `poison` 后依次 `insertvalue`
     fn insert_all(&self, b: &mut Build<'_, '_>, ty: Ty, items: impl IntoIterator<Item = (Vec<i64>, ValueId)>, at: At) -> ValueId {
-        let h_res = ty;
-        let acc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
+        let acc = b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, at);
         self.insert_all_into(b, acc, items, at)
     }
 
@@ -365,7 +363,7 @@ impl FuncToLlvm {
         let (sizes, strides, offset) = static_layout(ctx, ty).expect("调用前已检查是静态布局");
         let rank = sizes.len();
         let desc_ty = self.types.descriptor_in(ctx, rank, self.types.memref_space(ctx, ty).unwrap_or(0));
-        let mut d = self.insert_all(b, desc_ty.clone(), [(alloc::vec![0], p), (alloc::vec![1], p)], at);
+        let mut d = self.insert_all(b, desc_ty, [(alloc::vec![0], p), (alloc::vec![1], p)], at);
         let set = |b: &mut Build<'_, '_>, d: ValueId, pos: Vec<i64>, n: i64| {
             let v = self.int(b, n, at);
             b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(ctx, &pos), res: desc_ty, ..Default::default() }, at)
@@ -388,13 +386,10 @@ impl FuncToLlvm {
         let two = self.int(b, 2, at);
         let index_size = self.int(b, t.index_bytes(), at);
         let pointer_size = self.int(b, t.pointer_bytes(), at);
-        let h_res = t.index(ctx);
-        let mul = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::MulOp { lhs, rhs, res: h_res, ..Default::default() }, at);
-        let h_res = t.index(ctx);
-        let add = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::AddOp { lhs, rhs, res: h_res, ..Default::default() }, at);
+        let mul = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::MulOp { lhs, rhs, res: t.index(ctx), ..Default::default() }, at);
+        let add = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::AddOp { lhs, rhs, res: t.index(ctx), ..Default::default() }, at);
         let double_ptr = mul(b, two, pointer_size);
-        let h_res = t.index(ctx);
-        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: h_res, ..Default::default() }, at);
+        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at);
         let double_rank = mul(b, two, rank);
         let inc = add(b, double_rank, one);
         let rank_bytes = mul(b, inc, index_size);
@@ -406,8 +401,7 @@ impl FuncToLlvm {
         } else {
             b.value(&llvm::AllocaOp { array_size: size, elem_type: ctx.attr(AttrData::Type(Ty::I8)), res: t.ptr(ctx), ..Default::default() }, at)
         };
-        let h_res = t.ptr(ctx);
-        let source = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[1]), res: h_res, ..Default::default() }, at);
+        let source = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[1]), res: t.ptr(ctx), ..Default::default() }, at);
         b.op(&llvm::MemcpyOp { dst: memory, src: source, len: size, is_volatile: ctx.attr(AttrData::Bool(false)), ..Default::default() }, at);
         if !to_dynamic {
             need.insert("free");
@@ -415,8 +409,7 @@ impl FuncToLlvm {
         }
         let h_res = t.unranked_descriptor(ctx);
         let desc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
-        let h_res = t.index(ctx);
-        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: h_res, ..Default::default() }, at);
+        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at);
         self.insert_all_into(b, desc, [(alloc::vec![0], rank), (alloc::vec![1], memory)], at)
     }
 
@@ -424,9 +417,9 @@ impl FuncToLlvm {
     fn call_op(&self, ctx: &Context, name: &str, callee_operands: Vec<ValueId>, result: Option<Ty>) -> llvm::CallOp {
         llvm::CallOp {
             callee_operands,
-            callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))),
+            callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
             op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
-            result: result.iter().map(|t| t).copied().collect(),
+            result: result.iter().copied().collect(),
             ..Default::default()
         }
     }
@@ -449,8 +442,7 @@ impl FuncToLlvm {
                 match by_val_ref(ctx, f, i) {
                     // 改成指针，值等签名转换完了再读出来
                     Some(pointee) if !is_llvm_ptr(ctx, to) => {
-                        let h_ty = t.ptr(ctx);
-                        b.ssa.value_mut(*a).set_ty(h_ty);
+                        b.ssa.value_mut(*a).set_ty(t.ptr(ctx));
                         by_ref.push((*a, old, t.convert(ctx, pointee)));
                     }
                     _ => b.retype_arg(*a, to),
@@ -490,8 +482,7 @@ impl FuncToLlvm {
             None => At::End(entry),
         };
         for (a, old, pointee) in by_ref.into_iter().rev() {
-            let h_res = pointee;
-            let v = b.value(&llvm::LoadOp { addr: a, res: h_res, ..Default::default() }, at);
+            let v = b.value(&llvm::LoadOp { addr: a, res: pointee, ..Default::default() }, at);
             let load = b.ssa.value(v).defining_op();
             let back = b.cast_to(v, old, at);
             let cast = b.ssa.value(back).defining_op();
@@ -502,7 +493,7 @@ impl FuncToLlvm {
 
     /// 参数属性字典里带类型的项（[`TYPED_ARG_ATTRS`]）把类型转换掉，其余照搬
     fn arg_attr_dict(&self, ctx: &Context, d: Attr) -> Attr {
-        let AttrData::Dict(items) = ctx.attr_data(d) else { return d.clone() };
+        let AttrData::Dict(items) = ctx.attr_data(d) else { return d };
         ctx.attr(AttrData::Dict(
             items
                 .iter()
@@ -544,14 +535,14 @@ impl FuncToLlvm {
                 continue;
             }
             match ctx.sym_str(a.0).strip_prefix("llvm.") {
-                Some(x) if LLVM_FUNC_ATTRS.contains(&x) => inherent.push((ctx.sym(&x), a.1)),
-                _ => discardable.push(a.clone()),
+                Some(x) if LLVM_FUNC_ATTRS.contains(&x) => inherent.push((ctx.sym(x), a.1)),
+                _ => discardable.push(*a),
             }
         }
         let readnone = f.attrs.iter().any(|a| a.0 == ctx.sym("llvm.readnone"));
         let memory_effects = readnone.then(llvm::MemoryEffects::default);
         // 同 MLIR `propagateFunctionArgResAttrs`：一个结果时照搬结果属性；参数属性一对一照搬，展开成多项的给空字典
-        let res_attrs = if sig.results.len() == 1 { f.res_attrs.clone() } else { None };
+        let res_attrs = if sig.results.len() == 1 { f.res_attrs } else { None };
         let arg_attrs = match f.arg_attrs.map(|x| ctx.attr_data(x)) {
             Some(AttrData::Array(dicts)) => {
                 let mut out = Vec::with_capacity(inputs.len());
@@ -566,7 +557,7 @@ impl FuncToLlvm {
             }
             _ => None,
         };
-        let visibility = f.sym_visibility.as_ref().map(|v| ctx.str_attr(&v.as_str()));
+        let visibility = f.sym_visibility.as_ref().map(|v| ctx.str_attr(v.as_str()));
         // 同 MLIR `wrapExternalFunction`：只有声明的函数要补函数体去调外部的包装函数，自己改成 private
         let external = b.ssa.region(f.body).blocks().is_empty();
         if emit_c && external {
@@ -575,7 +566,7 @@ impl FuncToLlvm {
         let n = b.op_with_props(
             &llvm::LLVMFuncOp {
                 sym_name: ctx.str_attr(&f.sym_name.clone()),
-                sym_visibility: visibility.clone(),
+                sym_visibility: visibility,
                 function_type: ctx.attr(function_type),
                 memory_effects,
                 arg_attrs: arg_attrs.map(|a| ctx.attr(a)),
@@ -613,10 +604,10 @@ impl FuncToLlvm {
                 _ => w_inputs.push(t.convert(ctx, *o)),
             }
         }
-        let w_results: Vec<Ty> = if struct_result.is_some() { Vec::new() } else { packed.clone().into_iter().collect() };
+        let w_results: Vec<Ty> = if struct_result.is_some() { Vec::new() } else { packed.into_iter().collect() };
         let w_type = t.func_type(ctx, &w_inputs, &w_results);
         // 同 MLIR `filterFuncAttributes` / `propagateArgResAttrs`
-        let attrs: Vec<(Sym, Attr)> = f.attrs.iter().filter(|a| !matches!(ctx.sym_str(a.0), "llvm.linkage" | VARARGS | "llvm.readnone")).cloned().collect();
+        let attrs: Vec<(Sym, Attr)> = f.attrs.iter().filter(|a| !matches!(ctx.sym_str(a.0), "llvm.linkage" | VARARGS | "llvm.readnone")).copied().collect();
         let (arg_attrs, res_attrs) = match (struct_result, f.arg_attrs.map(|x| ctx.attr_data(x))) {
             (None, _) => (f.arg_attrs, f.res_attrs),
             (Some(_), Some(AttrData::Array(dicts))) => {
@@ -629,7 +620,7 @@ impl FuncToLlvm {
         let name = alloc::format!("_mlir_ciface_{}", f.sym_name);
         let w = b.op(
             &llvm::LLVMFuncOp {
-                sym_name: ctx.str_attr(&name.clone()),
+                sym_name: ctx.str_attr(&name),
                 sym_visibility: visibility,
                 function_type: ctx.attr(AttrData::Type(w_type)),
                 arg_attrs,
@@ -666,7 +657,7 @@ impl FuncToLlvm {
                     args.push(a);
                 }
             }
-            let c = b.op(&self.call_op(b.ssa.ctx(), &f.sym_name, args, packed.clone()), at);
+            let c = b.op(&self.call_op(b.ssa.ctx(), &f.sym_name, args, packed), at);
             match &struct_result {
                 Some(_) => {
                     let v = b.ssa.op(c).results()[0];
@@ -688,7 +679,7 @@ impl FuncToLlvm {
         let mut args = Vec::new();
         if let Some(st) = &struct_result {
             let one = self.int(b, 1, at);
-            args.push(b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(st.clone())), res: t.ptr(ctx), ..Default::default() }, at));
+            args.push(b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(*st)), res: t.ptr(ctx), ..Default::default() }, at));
         }
         let mut rest = &nargs[..];
         for o in orig_in {
@@ -709,17 +700,15 @@ impl FuncToLlvm {
             rest = &rest[k..];
             let one = self.int(b, 1, at);
             let ty = b.ty(packed_desc);
-            let h_res = t.ptr(ctx);
-            let p = b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(ty)), res: h_res, ..Default::default() }, at);
+            let p = b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(ty)), res: t.ptr(ctx), ..Default::default() }, at);
             b.op(&llvm::StoreOp { value: packed_desc, addr: p, ..Default::default() }, at);
             args.push(p);
         }
         let first = args.first().copied();
-        let c = b.op(&self.call_op(b.ssa.ctx(), &name, args, w_results.first().cloned()), at);
+        let c = b.op(&self.call_op(b.ssa.ctx(), &name, args, w_results.first().copied()), at);
         match (&struct_result, first) {
             (Some(st), Some(p)) => {
-                let h_res = st;
-                let v = b.value(&llvm::LoadOp { addr: p, res: *h_res, ..Default::default() }, at);
+                let v = b.value(&llvm::LoadOp { addr: p, res: *st, ..Default::default() }, at);
                 b.op(&llvm::ReturnOp { arg: alloc::vec![v], ..Default::default() }, at);
             }
             _ => {
@@ -772,7 +761,7 @@ impl FuncToLlvm {
         let old_tys: Vec<Ty> = olds.iter().map(|&v| b.ty(v)).collect();
         let res_tys: Vec<Ty> = old_tys.iter().map(|ty| self.result_type(ctx, pass, *ty, bare)).collect::<Result<_, _>>().map_err(|e: PassError| e.at(op))?;
         let packed = t.packed(ctx, &res_tys);
-        let h_result = packed.iter().map(|t| t).copied().collect();
+        let h_result = packed.iter().copied().collect();
         let c = b.op(
             &llvm::CallOp {
                 callee_operands,

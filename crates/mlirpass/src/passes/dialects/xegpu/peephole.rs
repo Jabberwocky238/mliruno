@@ -144,7 +144,7 @@ fn mixed_sizes(rw: &Rewriter<'_, '_>, c: &xegpu::CreateNdDescOp) -> Option<(Vec<
 
 fn zeros(rw: &mut Rewriter<'_, '_>, ty: Ty, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
-    let value = Const::splat(Scalar::zero(ctx, ctx.elem(ty))?, ty.clone()).into_attr(ctx);
+    let value = Const::splat(Scalar::zero(ctx, ctx.elem(ty))?, ty).into_attr(ctx);
     Some(rw.create_value(&arith::Constant { value, result: ty, ..Default::default() }, before))
 }
 
@@ -158,7 +158,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
     let data_ty = rw.ty_of(data);
     let shape = Shaped::dims_of(data_ty, ctx)?;
     let block = &new.shape;
-    let block_ty = ctx.vector(block, ctx.elem(data_ty).clone());
+    let block_ty = ctx.vector(block, ctx.elem(data_ty));
     let layout = new.layout.as_ref().map(|l| l.attr(ctx));
     for h in 0..shape[0] / block[0] {
         for w in 0..shape[1] / block[1] {
@@ -171,7 +171,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
                 tensor_desc: desc,
                 offsets: alloc::vec![x, y],
                 const_offsets: ctx.dense_i64(&[DYNAMIC, DYNAMIC]),
-                layout: layout.clone(),
+                layout,
                 value: block_ty,
                 ..l.clone()
             };
@@ -212,7 +212,7 @@ fn extract_users(rw: &Rewriter<'_, '_>, load: OpId) -> Option<Vec<(OpId, usize)>
 /// 改写一个 `load_nd`（MLIR `XeGPULoadNdDescOpPattern`）
 fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &TensorDesc, desc: ValueId, inner: i64) -> Option<()> {
     let ctx = rw.ctx();
-    let l = rw.ssa().op(op).get::<xegpu::LoadNdOp>()?.clone();
+    let l = rw.ssa().op(op).get::<xegpu::LoadNdOp>()?;
     let mut offsets = mixed(&Const::ints_of(ctx, l.const_offsets)?, &l.offsets);
     let n = offsets.len();
     let last = value_of(rw, offsets[n - 1], op);
@@ -230,7 +230,7 @@ fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &Tens
         return Some(());
     }
     let users = extract_users(rw, op)?;
-    let slice_ty = ctx.vector(&td.shape, ctx.elem(l.value).clone());
+    let slice_ty = ctx.vector(&td.shape, ctx.elem(l.value));
     let mut slices = Vec::new();
     for i in 0..arrays {
         let zero = zeros(rw, data_ty, op)?;
@@ -331,7 +331,7 @@ fn neutral(ctx: &Context, kind: CombiningKind, ty: Ty) -> Option<Attr> {
         CombiningKind::minnumf | CombiningKind::minimumf => float(f64::INFINITY)?,
         CombiningKind::maxnumf | CombiningKind::maximumf => float(f64::NEG_INFINITY)?,
     };
-    Some(Const::splat(s, ty.clone()).into_attr(ctx))
+    Some(Const::splat(s, ty).into_attr(ctx))
 }
 
 /// 两维归约拆成 lane 内、跨 lane 两步（MLIR `MultiRed2dOpPattern`）
@@ -368,10 +368,9 @@ impl<'a> Rule<'a> for SplitReduction2d {
         let src_ty = rw.ty_of(m.source);
         let Some(mut shape) = Shaped::dims_of(src_ty, ctx) else { return false };
         shape.remove(intra as usize);
-        let acc_ty = ctx.vector(&shape, ctx.elem(src_ty).clone());
+        let acc_ty = ctx.vector(&shape, ctx.elem(src_ty));
         let Some(init) = neutral(ctx, m.kind, acc_ty) else { return false };
-        let h_result = acc_ty;
-        let init = rw.create_value(&arith::Constant { value: init, result: h_result, ..Default::default() }, op);
+        let init = rw.create_value(&arith::Constant { value: init, result: acc_ty, ..Default::default() }, op);
         let first = vector::MultiDimReductionOp { source: m.source, acc: init, reduction_dims: ctx.dense_i64(&[intra]), dest: acc_ty, ..m.clone() };
         let first = rw.create_value(&first, op);
         let second = vector::MultiDimReductionOp { source: first, reduction_dims: ctx.dense_i64(&[cross]), ..m.clone() };

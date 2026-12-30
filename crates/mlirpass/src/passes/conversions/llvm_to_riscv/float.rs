@@ -140,7 +140,7 @@ impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res.clone();
+        let res = r.res;
         bitcast::<X>(rw, op, r.arg, res)
     }
 }
@@ -246,7 +246,7 @@ impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
     type Root = llvm::MaxNumOp;
 
     fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res.clone();
+        let res = r.res;
         fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, res)
     }
 }
@@ -260,7 +260,7 @@ impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
     type Root = llvm::MinNumOp;
 
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res.clone();
+        let res = r.res;
         fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, res)
     }
 }
@@ -282,7 +282,7 @@ pub(super) fn fbits_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>,
         } else {
             // 常量池：`auipc` + `fld %pcrel_lo`，池里的全局量由选指令 pass 在函数外补上（见 [`F64_POOL`]）
             let name = alloc::format!("{F64_POOL}{:016x}", bits as u64);
-            let hi = e.v(&riscv::Auipc { imm: riscv::Hi20::Symbol(riscv::Symbol { name: name.into(), addend: 0 }), ..Default::default() });
+            let hi = e.v(&riscv::Auipc { imm: riscv::Hi20::Symbol(riscv::Symbol { name, addend: 0 }), ..Default::default() });
             e.v(&riscv::Fld { rs1: hi, offset: riscv::Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
         }
     } else {

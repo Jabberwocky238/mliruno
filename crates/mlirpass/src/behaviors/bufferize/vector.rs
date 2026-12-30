@@ -51,7 +51,7 @@ impl<'a> Bufferize<'a> for vector::TransferWriteOp {
         let vec = ssa.value(self.value_to_store).ty();
         let (Some(ts), Some(vs)) = (Shaped::of(shaped, ctx).and_then(|s| s.shape), Shaped::vector(vec, ctx).and_then(|v| v.shape)) else { return true };
         ts.iter().zip(vs).any(|(d0, d1)| match (d0, d1) {
-            (Dim::Static(x), Dim::Static(y) | Dim::Scalable(y)) => x > &y,
+            (Dim::Static(x), Dim::Static(y) | Dim::Scalable(y)) => x > y,
             _ => true,
         })
     }

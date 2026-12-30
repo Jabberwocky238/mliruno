@@ -354,7 +354,7 @@ impl Dealloc<'_, '_, '_> {
             }
         }
         let Some(sig) = Signature::of(ctx, x.function_type) else { return Ok(()) };
-        let mut sig = sig.clone();
+        let mut sig = sig;
         sig.inputs = self.rw.ssa().block(blocks[0]).args().iter().map(|&a| self.rw.ssa().value(a).ty()).collect();
         if let Some(t) = types {
             sig.results = t;

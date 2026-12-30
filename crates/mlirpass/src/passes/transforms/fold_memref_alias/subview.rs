@@ -44,7 +44,7 @@ impl<'a> Rule<'a> for SubViewOfSubView {
         let (offsets, static_offsets) = Ofr::split(ctx, &offsets);
         let (sizes, static_sizes) = Ofr::split(ctx, &sizes);
         let (strides, static_strides) = Ofr::split(ctx, &strides);
-        let new = memref::SubViewOp { source: src.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: x.result.clone(), ..Default::default() };
+        let new = memref::SubViewOp { source: src.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: x.result, ..Default::default() };
         b.rw().replace_with(op, &new)
     }
 }

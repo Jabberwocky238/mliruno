@@ -40,7 +40,7 @@ impl SlotUses {
         let ctx = ssa.ctx();
         let (base, off) = decompose(ssa, p);
         let root = root_alloca(ssa, base)?;
-        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && fixed_vector(ctx, *t).is_some()).map(|(_, t, _)| t.clone())
+        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && fixed_vector(ctx, *t).is_some()).map(|(_, t, _)| *t)
     }
 
     /// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写

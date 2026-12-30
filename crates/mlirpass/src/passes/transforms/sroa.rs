@@ -91,7 +91,7 @@ fn subelements(ctx: &Context, t: Ty) -> Option<BTreeMap<Index, Ty>> {
         if s.kind != ShapedKind::MemRef {
             return None;
         }
-        let dims: Vec<u64> = s.shape.as_deref()?.iter().map(|d| match d {
+        let dims: Vec<u64> = s.shape?.iter().map(|d| match d {
             Dim::Static(n) => u64::try_from(*n).ok(),
             _ => None,
         }).collect::<Option<_>>()?;
@@ -113,7 +113,7 @@ fn subelements(ctx: &Context, t: Ty) -> Option<BTreeMap<Index, Ty>> {
     }
     match agg(ctx, t)? {
         Agg::Struct { fields, .. } if !fields.is_empty() => Some(fields.into_iter().enumerate().map(|(i, f)| (Index::Field(i as u32), f)).collect()),
-        Agg::Array { n, elem } if n <= 16 => Some((0..n as u32).map(|i| (Index::Field(i), elem.clone())).collect()),
+        Agg::Array { n, elem } if n <= 16 => Some((0..n as u32).map(|i| (Index::Field(i), elem)).collect()),
         _ => None,
     }
 }
@@ -187,11 +187,11 @@ fn slot_of(ssa: &StaticSingleAssignment<'_>, a: OpId) -> Option<Slot> {
         }
         let AttrData::Type(elem) = ctx.attr_data(x.elem_type) else { return None };
         let subs = subelements(ctx, *elem)?;
-        return Some(Slot { ptr: ssa.op(a).results()[0], elem: elem.clone(), subs });
+        return Some(Slot { ptr: ssa.op(a).results()[0], elem: *elem, subs });
     }
     let x = ssa.op(a).get::<memref::AllocaOp>()?;
     let subs = subelements(ctx, x.memref)?;
-    Some(Slot { ptr: ssa.op(a).results()[0], elem: x.memref.clone(), subs })
+    Some(Slot { ptr: ssa.op(a).results()[0], elem: x.memref, subs })
 }
 
 /// memset / memcpy 一类：写的范围一定在槽里（上游 `definitelyWritesOnlyWithinSlot`）
@@ -224,7 +224,7 @@ fn mem_intr(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(ValueId, Optio
 fn memref_index(ssa: &StaticSingleAssignment<'_>, mem: ValueId, indices: &[ValueId]) -> Option<Index> {
     let ctx = ssa.ctx();
     let Some(s) = Shaped::of(ssa.value(mem).ty(), ctx) else { return None };
-    let shape = s.shape.as_deref()?;
+    let shape = s.shape?;
     if shape.len() != indices.len() {
         return None;
     }
@@ -444,7 +444,7 @@ fn info(ssa: &StaticSingleAssignment<'_>, slot: &Slot) -> Option<Info> {
 // ---------------------------------------------------------------- 改写
 
 fn i32_indices(ctx: &Context, v: &[i64]) -> Attr {
-    ctx.dense_array(32, &v[..])
+    ctx.dense_array(32, v)
 }
 
 /// 拆一个槽（上游 `destructureSlot`）：返回新的分配
@@ -455,14 +455,13 @@ fn destructure(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, a: OpId, sl
     let mut news = Vec::new();
     let mut at = a;
     for i in &info.used {
-        let Some(ty) = slot.subs.get(i).cloned() else { continue };
+        let Some(ty) = slot.subs.get(i).copied() else { continue };
         let o = if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
             let res_id = ssa.value(slot.ptr).ty();
-            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: ctx.attr(AttrData::Type(ty.clone())), res: res_id, ..Default::default() }, At::After(at))
+            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: ctx.attr(AttrData::Type(ty)), res: res_id, ..Default::default() }, At::After(at))
         } else {
             let mt = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new().into()), elem: ty, extras: Default::default() });
-            let h1 = mt;
-            Build::new(ssa, cx.dialects()).op(&memref::AllocaOp { memref: h1, ..Default::default() }, At::After(at))
+            Build::new(ssa, cx.dialects()).op(&memref::AllocaOp { memref: mt, ..Default::default() }, At::After(at))
         };
         at = o;
         news.push(o);
@@ -508,8 +507,7 @@ fn rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &
         let new = if off == 0 {
             ptr
         } else {
-            let h_res = g.res;
-            let gep = llvm::GEPOp { base: ptr, raw_constant_indices: i32_indices(ctx, &[off as i64]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), no_wrap_flags: g.no_wrap_flags.clone(), res: h_res, ..Default::default() };
+            let gep = llvm::GEPOp { base: ptr, raw_constant_indices: i32_indices(ctx, &[off as i64]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), no_wrap_flags: g.no_wrap_flags, res: g.res, ..Default::default() };
             Build::new(ssa, cx.dialects()).value(&gep, At::Before(o))
         };
         ssa.value_mut(res).replace_all_uses(new);
@@ -525,7 +523,7 @@ fn rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &
     }
     if let Some(l) = ssa.op(o).get::<memref::LoadOp>() {
         let i = memref_index(ssa, l.memref, &l.indices).expect("checked in can_rewire");
-        let new = memref::LoadOp { memref: subs[&i].0, indices: Vec::new(), ..l.clone() };
+        let new = memref::LoadOp { memref: subs[&i].0, indices: Vec::new(), ..l };
         let res = ssa.op(o).results()[0];
         let v = Build::new(ssa, cx.dialects()).value(&new, At::Before(o));
         ssa.value_mut(res).replace_all_uses(v);
@@ -533,7 +531,7 @@ fn rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &
     }
     if let Some(s) = ssa.op(o).get::<memref::StoreOp>() {
         let i = memref_index(ssa, s.memref, &s.indices).expect("checked in can_rewire");
-        let new = memref::StoreOp { memref: subs[&i].0, indices: Vec::new(), ..s.clone() };
+        let new = memref::StoreOp { memref: subs[&i].0, indices: Vec::new(), ..s };
         Build::new(ssa, cx.dialects()).op(&new, At::Before(o));
         return true;
     }
@@ -563,15 +561,15 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, 
             let n = (len - covered).min(size);
             if let Some(m) = ssa.op(o).get::<llvm::MemsetOp>() {
                 let lt_id = ssa.value(m.len).ty();
-                let lt = ssa.value(m.len).ty().clone();
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(n), Some(lt.clone()))), res: lt_id, ..Default::default() }, At::Before(o));
-                Build::new(ssa, cx.dialects()).op(&llvm::MemsetOp { dst: ptr, len: c, ..m.clone() }, At::Before(o));
+                let lt = ssa.value(m.len).ty();
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(n), Some(lt))), res: lt_id, ..Default::default() }, At::Before(o));
+                Build::new(ssa, cx.dialects()).op(&llvm::MemsetOp { dst: ptr, len: c, ..m }, At::Before(o));
             } else if let Some(m) = ssa.op(o).get::<llvm::MemsetInlineOp>() {
                 let lt = match ctx.attr_data(m.len) {
-                    AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } => t.clone(),
+                    AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } => *t,
                     _ => Ty::I64,
                 };
-                Build::new(ssa, cx.dialects()).op(&llvm::MemsetInlineOp { dst: ptr, len: ctx.attr(AttrData::int(i128::from(n), Some(lt))), ..m.clone() }, At::Before(o));
+                Build::new(ssa, cx.dialects()).op(&llvm::MemsetInlineOp { dst: ptr, len: ctx.attr(AttrData::int(i128::from(n), Some(lt))), ..m }, At::Before(o));
             }
         }
         covered += size;
@@ -586,26 +584,26 @@ fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, 
     let ptr_ty = ssa.value(slot.ptr).ty();
     for (i, (sub, ty)) in subs {
         let Index::Field(k) = i else { continue };
-        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(ctx, &[0, i64::from(*k)]), elem_type: ctx.attr(AttrData::Type(slot.elem.clone())), res: ptr_ty, ..Default::default() };
+        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(ctx, &[0, i64::from(*k)]), elem_type: ctx.attr(AttrData::Type(slot.elem)), res: ptr_ty, ..Default::default() };
         let p = Build::new(ssa, cx.dialects()).value(&gep, At::Before(o));
         let (d, s) = if is_dst { (*sub, p) } else { (p, *sub) };
         let n = size_of(ctx, &MlirDefaultLayout, *ty).unwrap_or(0);
         if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
             let lt_id = ssa.value(m.len).ty();
-            let lt = ssa.value(m.len).ty().clone();
+            let lt = ssa.value(m.len).ty();
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(n), Some(lt))), res: lt_id, ..Default::default() }, At::Before(o));
-            Build::new(ssa, cx.dialects()).op(&llvm::MemcpyOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
+            Build::new(ssa, cx.dialects()).op(&llvm::MemcpyOp { dst: d, src: s, len: c, ..m }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemmoveOp>() {
             let lt_id = ssa.value(m.len).ty();
-            let lt = ssa.value(m.len).ty().clone();
+            let lt = ssa.value(m.len).ty();
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(n), Some(lt))), res: lt_id, ..Default::default() }, At::Before(o));
-            Build::new(ssa, cx.dialects()).op(&llvm::MemmoveOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
+            Build::new(ssa, cx.dialects()).op(&llvm::MemmoveOp { dst: d, src: s, len: c, ..m }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemcpyInlineOp>() {
             let lt = match ctx.attr_data(m.len) {
-                AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } => t.clone(),
+                AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } => *t,
                 _ => Ty::I64,
             };
-            Build::new(ssa, cx.dialects()).op(&llvm::MemcpyInlineOp { dst: d, src: s, len: ctx.attr(AttrData::int(i128::from(n), Some(lt))), ..m.clone() }, At::Before(o));
+            Build::new(ssa, cx.dialects()).op(&llvm::MemcpyInlineOp { dst: d, src: s, len: ctx.attr(AttrData::int(i128::from(n), Some(lt))), ..m }, At::Before(o));
         }
     }
 }

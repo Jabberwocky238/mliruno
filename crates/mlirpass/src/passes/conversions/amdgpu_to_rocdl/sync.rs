@@ -124,7 +124,7 @@ impl<'a> Rule<'a> for SchedBarrier {
     type Root = amdgpu::SchedBarrierOp;
 
     fn rewrite(&self, r: &amdgpu::SchedBarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        rw.create(&rocdl::SchedBarrierOp { mask: r.opts.clone(), ..Default::default() }, op);
+        rw.create(&rocdl::SchedBarrierOp { mask: r.opts, ..Default::default() }, op);
         rw.erase(op);
         true
     }

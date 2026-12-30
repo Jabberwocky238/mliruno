@@ -117,7 +117,7 @@ fn reg_type(ctx: &Context, w: &Warp) -> Option<Frag> {
 
 /// mma.sync 的操作数向量类型：`寄存器数 x 每寄存器元素`（MLIR `getMmaSyncVectorOperandType`）
 fn operand_type(ctx: &Context, f: &Frag) -> Ty {
-    let elem = if is_vec(ctx, f.reg) { ctx.elem(f.reg) } else { f.reg.clone() };
+    let elem = if is_vec(ctx, f.reg) { ctx.elem(f.reg) } else { f.reg };
     ctx.vector(&[f.regs, f.per_reg], elem)
 }
 
@@ -188,8 +188,7 @@ fn constant(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()
     let k = rw.ssa().op(op).get::<arith::Constant>()?;
     let cv = Const::of(ctx, k.value).filter(|c| c.elements && c.is_splat())?;
     let t = operand_type(ctx, &f);
-    let h_result = t;
-    let v = rw.create_value(&arith::Constant { value: Const::splat(cv.values[0], t.clone()).into_attr(ctx), result: h_result, ..Default::default() }, op);
+    let v = rw.create_value(&arith::Constant { value: Const::splat(cv.values[0], t).into_attr(ctx), result: t, ..Default::default() }, op);
     map.set(rw.ssa().op(op).results()[0], v);
     Some(())
 }
@@ -253,13 +252,12 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
     let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
     let vt = operand_type(ctx, &f);
     let ve = ctx.elem(vt);
-    let h_result = ve;
-    let fill = rw.create_value(&arith::Constant { value: Const { ty: ve.clone(), values: vec![Scalar::zero(ctx, ve)?], elements: false }.into_attr(ctx), result: h_result, ..Default::default() }, op);
+    let fill = rw.create_value(&arith::Constant { value: Const { ty: ve, values: vec![Scalar::zero(ctx, ve)?], elements: false }.into_attr(ctx), result: ve, ..Default::default() }, op);
     let vector_ty = vt;
     let mut result = rw.create_value(&vector::BroadcastOp { source: fill, vector: vector_ty, ..Default::default() }, op);
     let vshape = fixed_dims(ctx, vt)?;
     if minor_identity(pm) {
-        let loaded = if is_vec(ctx, f.reg) { f.reg.clone() } else { ctx.vector(&[1], f.reg.clone()) };
+        let loaded = if is_vec(ctx, f.reg) { f.reg } else { ctx.vector(&[1], f.reg) };
         for i in 0..vshape[0] {
             let coords = lane_value_coord(ctx, w)?;
             let id = index(rw, i * f.per_reg, op);
@@ -269,7 +267,7 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
             result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: ctx.dense_i64(&[i]), result: vt, ..Default::default() }, op);
         }
     } else {
-        let loaded = if is_vec(ctx, f.reg) { ctx.elem(f.reg) } else { f.reg.clone() };
+        let loaded = if is_vec(ctx, f.reg) { ctx.elem(f.reg) } else { f.reg };
         for i in 0..vshape[0] {
             for j in 0..vshape[1] {
                 let id = index(rw, i * f.per_reg + j, op);
@@ -337,7 +335,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()>
         offsets: ctx.int_array(&slice_off),
         sizes: ctx.int_array(&shape),
         strides: ctx.int_array(&[1, 1]),
-        result: result,
+        result,
         ..Default::default()
     };
     let v = rw.create_value(&n, op);

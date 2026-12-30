@@ -60,8 +60,8 @@ fn kind_of(ssa: &StaticSingleAssignment<'_>, o: OpId, v: ValueId) -> UseKind {
     let used = || op.results().iter().any(|&r| ssa.value(r).has_uses());
     if let Some(volatile) = ordered(ssa, o) {
         return match *op.operands() {
-            [_] => UseKind::Load { ty: ssa.value(op.results()[0]).ty().clone(), volatile },
-            [value, addr] if addr == v && value != v => UseKind::Store { ty: ssa.value(value).ty().clone(), volatile },
+            [_] => UseKind::Load { ty: ssa.value(op.results()[0]).ty(), volatile },
+            [value, addr] if addr == v && value != v => UseKind::Store { ty: ssa.value(value).ty(), volatile },
             _ => UseKind::Other,
         };
     }

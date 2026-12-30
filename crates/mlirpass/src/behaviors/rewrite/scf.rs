@@ -130,7 +130,7 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Ty>, be
     rw.create(
         &scf::If {
             condition,
-            results: results.iter().map(|t| t).copied().collect(),
+            results: results.clone(),
             ..Default::default()
         },
         before,
@@ -169,7 +169,7 @@ fn create_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
 
 /// 结果类型
 fn result_types(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Ty> {
-    ssa.op(op).results().iter().map(|&v| ssa.value(v).ty().clone()).collect()
+    ssa.op(op).results().iter().map(|&v| ssa.value(v).ty()).collect()
 }
 
 /// 相邻两个条件相同（或相反）的 `scf.if` 合成一个（MLIR 的 `CombineIfs`）
@@ -402,7 +402,7 @@ impl<'a> Rule<'a> for ConvertTrivialIfToSelect {
         };
         let (tv, fv) = (ssa.op(ty).operands().to_vec(), ssa.op(ey).operands().to_vec());
         let stays = |t: ValueId, f: ValueId| value_region(ssa, t) == Some(r.then_region) || value_region(ssa, f) == Some(r.else_region);
-        let kept: Vec<Ty> = tv.iter().zip(&fv).filter(|&(&t, &f)| stays(t, f)).map(|(&t, _)| ssa.value(t).ty().clone()).collect();
+        let kept: Vec<Ty> = tv.iter().zip(&fv).filter(|&(&t, &f)| stays(t, f)).map(|(&t, _)| ssa.value(t).ty()).collect();
         if kept.len() == n {
             return false;
         }
@@ -675,12 +675,12 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
         let old_types = result_types(rw.ssa(), op);
         let mut types = alloc::vec![Ty::I1; before_args.len()];
         for (i, &j) in mapping.iter().enumerate() {
-            types[j] = old_types[i].clone();
+            types[j] = old_types[i];
         }
         let new_loop = rw.create(
             &scf::While {
                 inits: r.inits.clone(),
-                results: types.iter().map(|t| t).copied().collect(),
+                results: types.clone(),
                 ..Default::default()
             },
             op,
@@ -690,7 +690,7 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
         let before_new_args: Vec<ValueId> = r
             .inits
             .iter()
-            .map(|&v| rw.ssa().value(v).ty().clone())
+            .map(|&v| rw.ssa().value(v).ty())
             .collect::<Vec<_>>()
             .into_iter()
             .map(|ty| { let h_ty = ty; rw.add_arg(new_before, h_ty) })
@@ -749,14 +749,14 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
                 }
             }
         }
-        let extra_types: Vec<Ty> = extra.iter().map(|&v| rw.ssa().value(v).ty().clone()).collect();
+        let extra_types: Vec<Ty> = extra.iter().map(|&v| rw.ssa().value(v).ty()).collect();
         let n_old = rw.ssa().op(op).results().len();
         let mut types = result_types(rw.ssa(), op);
-        types.extend(extra_types.iter().cloned());
+        types.extend(extra_types.iter().copied());
         let new_loop = rw.create(
             &scf::While {
                 inits: r.inits.clone(),
-                results: types.iter().map(|t| t).copied().collect(),
+                results: types.clone(),
                 ..Default::default()
             },
             op,
@@ -812,7 +812,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
                 continue;
             }
             let Some(old_block) = block(rw.ssa(), r.region) else { return false };
-            let old_ty = c.dest.clone();
+            let old_ty = c.dest;
 
             // 新循环：第 k 个初值换成 cast 的源，属性照抄
             let mut n = r.clone();
@@ -832,7 +832,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let cin = rw.create_at(
                 &tensor::CastOp {
                     source: iter_arg,
-                    dest: old_ty.clone(),
+                    dest: old_ty,
                     ..Default::default()
                 },
                 At::End(nb),

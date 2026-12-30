@@ -185,7 +185,7 @@ impl Run<'_, '_, '_> {
             let name = Self::leaf(ctx, g.name);
             let global = self.lookup(op, &name).and_then(|x| self.ssa.op(x).get::<memref::GlobalOp>());
             let Some(global) = global else { return Err(format!("'{name}' does not reference a valid global memref")) };
-            if global.type_ != g.result.clone() {
+            if global.type_ != g.result {
                 return Err(format!("result type {} does not match type {} of the global memref @{name}", Self::quoted(ctx, g.result), Self::quoted(ctx, global.type_)));
             }
         } else if let Some(call) = o.get::<llvm::CallOp>()

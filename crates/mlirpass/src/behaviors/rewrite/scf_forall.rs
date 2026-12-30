@@ -58,7 +58,7 @@ fn combining_ops(ssa: &StaticSingleAssignment<'_>, body: BlockId, arg: ValueId) 
 }
 
 fn type_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Ty {
-    ssa.value(v).ty().clone()
+    ssa.value(v).ty()
 }
 
 /// 按三列界与共享输出新建 `scf.forall`（region 为空）
@@ -116,7 +116,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
             if !preserves_static_information(ctx, c.dest, src_ty) {
                 continue;
             }
-            casts.push((i, c.dest.clone()));
+            casts.push((i, c.dest));
             *out = c.source;
         }
         if casts.is_empty() {
@@ -124,7 +124,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         }
 
         let rank = p.lb.len();
-        let new_op = create_forall(rw, &p.lb, &p.ub, &p.step, outputs.clone(), r.mapping.clone(), op);
+        let new_op = create_forall(rw, &p.lb, &p.ub, &p.step, outputs.clone(), r.mapping, op);
         let nr = rw.ssa().op(new_op).regions()[0];
         let nb = rw.add_block(nr);
         let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, mlircontext::Ty::INDEX)).collect();
@@ -281,7 +281,7 @@ impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
         if lbs.len() == rank {
             return false;
         }
-        let new_op = create_forall(rw, &lbs, &ubs, &steps, r.outputs.clone(), r.mapping.clone(), op);
+        let new_op = create_forall(rw, &lbs, &ubs, &steps, r.outputs.clone(), r.mapping, op);
         if let Some(mut n) = rw.ssa().op(new_op).get::<scf::ForallOp>() {
             n.attrs = r.attrs.clone();
             rw.update(new_op, &n);

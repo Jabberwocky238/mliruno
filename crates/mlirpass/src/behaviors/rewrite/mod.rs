@@ -689,11 +689,11 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             return Err(String::from("汇编引用了段外的符号"));
         }
         let blocks = self.ssa.region(r).blocks().to_vec();
-        let live_in = blocks.first().map_or(Vec::new(), |&b| self.ssa.block(b).args().iter().map(|&a| self.ssa.value(a).ty().clone()).collect());
+        let live_in = blocks.first().map_or(Vec::new(), |&b| self.ssa.block(b).args().iter().map(|&a| self.ssa.value(a).ty()).collect());
         let mut written = Vec::new();
         for b in blocks {
             for o in self.ssa.block(b).ops().collect::<Vec<_>>() {
-                written.extend(self.ssa.op(o).results().iter().map(|&v| self.ssa.value(v).ty().clone()));
+                written.extend(self.ssa.op(o).results().iter().map(|&v| self.ssa.value(v).ty()));
             }
         }
         Ok((bytes, live_in, written))

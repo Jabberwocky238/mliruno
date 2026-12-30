@@ -46,9 +46,8 @@ impl<'a> Partition<'a> for arith::Constant {
             return Err(String::from("only splat tensor constants with a result sharding can be partitioned"));
         };
         let ty = p.shard_type(ctx, self.result, s);
-        let value = AttrData::Builtin { name: name.clone(), body: body.clone(), ty: Some(ty.clone()) };
-        let h_result = ty;
-        let c = p.create(&arith::Constant { value: ctx.attr(value), result: h_result, ..Default::default() });
+        let value = AttrData::Builtin { name: *name, body: *body, ty: Some(ty) };
+        let c = p.create(&arith::Constant { value: ctx.attr(value), result: ty, ..Default::default() });
         Ok(p.ssa().op(c).results().to_vec())
     }
 }

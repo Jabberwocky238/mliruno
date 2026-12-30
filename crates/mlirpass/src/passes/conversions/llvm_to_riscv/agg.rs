@@ -60,7 +60,7 @@ pub(super) fn split_filled<X: RvXlen>(rw: &mut Rewriter<'_, '_>, before: OpId, v
 
 /// `insertvalue` 的位置
 fn position(ctx: &Context, path: &[i64]) -> Attr {
-    ctx.dense_array(64, &path[..])
+    ctx.dense_array(64, path)
 }
 
 /// 叶子（类型 `t`）在寄存器里的各部分 `xs` 转回叶子的 llvm 类型
@@ -78,13 +78,11 @@ fn join(rw: &mut Rewriter<'_, '_>, before: OpId, t: &LlvmTy, xs: &[ValueId]) -> 
 /// 各叶子在寄存器里的部分（`parts[i]` 为第 i 个叶子的，见 `Class::parts`）拼成 `ty` 类型的聚合值，插在 `before` 前
 pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: Ty, leaves: &[Leaf], parts: &[Vec<ValueId>]) -> Option<ValueId> {
     let ctx = rw.ctx();
-    let h_res = ty;
-    let undef = rw.create(&llvm::UndefOp { res: h_res, ..Default::default() }, before);
+    let undef = rw.create(&llvm::UndefOp { res: ty, ..Default::default() }, before);
     let mut cur = rw.ssa().op(undef).results()[0];
     for ((path, lt, _), xs) in leaves.iter().zip(parts) {
         let x = join(rw, before, lt, xs)?;
-        let h_res = ty;
-        let ins = rw.create(&llvm::InsertValueOp { container: cur, value: x, position: position(ctx, path), res: h_res, ..Default::default() }, before);
+        let ins = rw.create(&llvm::InsertValueOp { container: cur, value: x, position: position(ctx, path), res: ty, ..Default::default() }, before);
         cur = rw.ssa().op(ins).results()[0];
     }
     Some(cur)
@@ -102,8 +100,7 @@ pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext
             i += 1;
             continue;
         };
-        let h_res = ty;
-        let mut cur = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, At::Before(first));
+        let mut cur = b.value(&llvm::UndefOp { res: ty, ..Default::default() }, At::Before(first));
         for (k, (path, lt, _)) in leaves.iter().enumerate() {
             let h_ty = lt.ir(ctx)?;
             let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None);

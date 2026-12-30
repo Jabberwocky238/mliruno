@@ -209,7 +209,7 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
             sizes: mixed(ctx, r.static_sizes, &r.sizes),
             strides: mixed(ctx, r.static_strides, &r.strides),
         };
-        let rty = r.result.clone();
+        let rty = r.result;
         let Some(source) = fold_insert(rw, &mut s, r.source, rty, op) else { return false };
         let (offsets, static_offsets) = split(ctx, &s.offsets);
         let (sizes, static_sizes) = split(ctx, &s.sizes);
@@ -224,7 +224,7 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
                 static_offsets,
                 static_sizes,
                 static_strides,
-                result: r.result.clone(),
+                result: r.result,
                 ..Default::default()
             },
             op,
@@ -401,7 +401,7 @@ impl<'a> Rule<'a> for ChainedTensorBitcast {
         let n = rw.create(
             &tensor::BitcastOp {
                 source: inner.source,
-                dest: r.dest.clone(),
+                dest: r.dest,
                 ..Default::default()
             },
             op,
@@ -475,10 +475,10 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
                 offsets: slice.offsets.clone(),
                 sizes,
                 strides: slice.strides.clone(),
-                static_offsets: slice.static_offsets.clone(),
+                static_offsets: slice.static_offsets,
                 static_sizes,
-                static_strides: slice.static_strides.clone(),
-                result: r.dest.clone(),
+                static_strides: slice.static_strides,
+                result: r.dest,
                 ..Default::default()
             },
             op,
@@ -503,7 +503,7 @@ impl<'a> Rule<'a> for DimOfCastOp {
             &tensor::DimOp {
                 source: c.source,
                 index: r.index,
-                result: r.result.clone(),
+                result: r.result,
                 ..Default::default()
             },
             op,
@@ -538,7 +538,7 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
         let Some(reshape) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::ReshapeOp>()) else {
             return false;
         };
-        let elem = ctx.elem(rw.ssa().value(reshape.shape).ty()).clone();
+        let elem = ctx.elem(rw.ssa().value(reshape.shape).ty());
         let e = rw.create(
             &tensor::ExtractOp {
                 tensor: reshape.shape,
@@ -583,7 +583,7 @@ impl<'a> Rule<'a> for ExtractFromTensorCast {
             &tensor::ExtractOp {
                 tensor: c.source,
                 indices: r.indices.clone(),
-                result: r.result.clone(),
+                result: r.result,
                 ..Default::default()
             },
             op,
@@ -605,7 +605,7 @@ impl<'a> Rule<'a> for ExtractElementFromIndexCast {
         let Some(c) = rw.ssa().value(r.tensor).defining_op().and_then(|d| rw.ssa().op(d).get::<arith::IndexCast>()) else {
             return false;
         };
-        let elem = ctx.elem(rw.ssa().value(c.input).ty()).clone();
+        let elem = ctx.elem(rw.ssa().value(c.input).ty());
         let e = rw.create(
             &tensor::ExtractOp {
                 tensor: c.input,
@@ -772,11 +772,11 @@ impl<'a> Rule<'a> for InferConcatOperandTypes {
         let ctx = rw.ctx();
         let (Some(dim), Some(shapes)) = (concat_dim(ctx, r), input_shapes(rw, &r.inputs)) else { return false };
         let Some(mut shape) = concat_shape(&shapes, dim) else { return false };
-        let elem = ctx.elem(rw.ssa().value(r.inputs[0]).ty()).clone();
+        let elem = ctx.elem(rw.ssa().value(r.inputs[0]).ty());
         let mut changed = false;
         for (i, (&x, s)) in r.inputs.iter().zip(&shapes).enumerate() {
             shape[dim] = s[dim];
-            let ty = ctx.tensor(&shape, elem.clone());
+            let ty = ctx.tensor(&shape, elem);
             let operand_ty = rw.ssa().value(x).ty();
             if preserves_static_information(ctx, ty, operand_ty) {
                 continue;
@@ -800,7 +800,7 @@ impl<'a> Rule<'a> for InferConcatResultType {
         let ctx = rw.ctx();
         let (Some(dim), Some(shapes)) = (concat_dim(ctx, r), input_shapes(rw, &r.inputs)) else { return false };
         let Some(shape) = concat_shape(&shapes, dim) else { return false };
-        let elem = ctx.elem(rw.ssa().value(r.inputs[0]).ty()).clone();
+        let elem = ctx.elem(rw.ssa().value(r.inputs[0]).ty());
         let ty = ctx.tensor(&shape, elem);
         if preserves_static_information(ctx, ty, r.result) {
             return false;
@@ -808,7 +808,7 @@ impl<'a> Rule<'a> for InferConcatResultType {
         let n = rw.create(
             &tensor::ConcatOp {
                 inputs: r.inputs.clone(),
-                dim: r.dim.clone(),
+                dim: r.dim,
                 result: ty,
                 ..Default::default()
             },
@@ -960,7 +960,7 @@ fn insert_cast_fold(rw: &Rewriter<'_, '_>, op: OpId, source: ValueId, dest: Valu
         return None;
     }
     let (src, dst) = (sc.unwrap_or(source), dc.unwrap_or(dest));
-    let (src_ty, dst_ty) = (rw.ssa().value(src).ty().clone(), rw.ssa().value(dst).ty().clone());
+    let (src_ty, dst_ty) = (rw.ssa().value(src).ty(), rw.ssa().value(dst).ty());
     let (src_shape, dst_shape) = (tensor_shape(ctx, src_ty)?, tensor_shape(ctx, dst_ty)?);
     let mut statics = s.static_sizes();
     let mask = rank_reduction_mask(&statics, &src_shape, true)?;

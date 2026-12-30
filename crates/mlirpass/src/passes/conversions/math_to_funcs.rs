@@ -63,7 +63,7 @@ enum Kind {
 }
 
 fn elem(ctx: &Context, t: Ty) -> Ty {
-    ctx.elem(t).clone()
+    ctx.elem(t)
 }
 
 impl MathToFuncs {
@@ -77,7 +77,7 @@ impl MathToFuncs {
             if !matches!(ctx.ty_data(t), TypeData::Integer { .. }) {
                 return None;
             }
-            return Some((Kind::IPowI, format!("__mlir_math_ipowi_{t}", t = Printer::type_text(ctx, t)), Signature { inputs: vec![t.clone(), t.clone()], results: vec![t] }));
+            return Some((Kind::IPowI, format!("__mlir_math_ipowi_{t}", t = Printer::type_text(ctx, t)), Signature { inputs: vec![t, t], results: vec![t] }));
         }
         if let Some(x) = ssa.op(o).get::<math::FPowIOp>() {
             let (b, p) = (ty(x.lhs), ty(x.rhs));
@@ -85,7 +85,7 @@ impl MathToFuncs {
             if width < &self.min_fpowi_width {
                 return None;
             }
-            return Some((Kind::FPowI, format!("__mlir_math_fpowi_{b}_{p}", b = Printer::type_text(ctx, b), p = Printer::type_text(ctx, p)), Signature { inputs: vec![b.clone(), p], results: vec![b] }));
+            return Some((Kind::FPowI, format!("__mlir_math_fpowi_{b}_{p}", b = Printer::type_text(ctx, b), p = Printer::type_text(ctx, p)), Signature { inputs: vec![b, p], results: vec![b] }));
         }
         if self.convert_ctlz
             && let Some(x) = ssa.op(o).get::<math::CountLeadingZerosOp>()
@@ -94,7 +94,7 @@ impl MathToFuncs {
             if !matches!(ctx.ty_data(t), TypeData::Integer { .. }) {
                 return None;
             }
-            return Some((Kind::Ctlz, format!("__mlir_math_ctlz_{t}", t = Printer::type_text(ctx, t)), Signature { inputs: vec![t.clone()], results: vec![t] }));
+            return Some((Kind::Ctlz, format!("__mlir_math_ctlz_{t}", t = Printer::type_text(ctx, t)), Signature { inputs: vec![t], results: vec![t] }));
         }
         None
     }
@@ -142,7 +142,7 @@ impl<'a> B<'_, '_, 'a> {
     }
 
     fn konst(&mut self, ctx: &Context, s: Scalar, ty: Ty) -> ValueId {
-        let c = Const::scalar(s, ty.clone());
+        let c = Const::scalar(s, ty);
         self.value(&arith::Constant { value: c.into_attr(ctx), result: ty, ..Default::default() })
     }
 
@@ -256,7 +256,7 @@ fn ipowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: 
     b.at = At::End(fall5);
     b.ret(zero);
     // 循环：（结果, 底, 指数）
-    let tys = [t.clone(), t.clone(), t.clone()];
+    let tys = [t, t, t];
     let (header, hargs) = b.block(r, &tys);
     b.at = At::End(fall1);
     b.cond_br(p_is_neg, neg_b, vec![], header, vec![one, base, pow]);
@@ -322,7 +322,7 @@ fn fpowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: Ty,
     let p_init = b.value(&arith::Select { condition: p_is_neg, true_value: neg_p, false_value: pow, result: result_ty, ..Default::default() });
     let result_ty = pt;
     let p_init = b.value(&arith::Select { condition: p_is_min, true_value: max, false_value: p_init, result: result_ty, ..Default::default() });
-    let (header, hargs) = b.block(r, &[bt.clone(), bt.clone(), pt.clone()]);
+    let (header, hargs) = b.block(r, &[bt, bt, pt]);
     b.br(header, vec![one_b, base, p_init]);
     let (res, bs, pw) = (hargs[0], hargs[1], hargs[2]);
     b.at = At::End(header);
@@ -395,7 +395,7 @@ fn ctlz(ctx: &Context, b: &mut B<'_, '_, '_>, t: Ty, arg: ValueId) {
     let results_ty: Vec<Ty> = vec![t; 2];
     let lp = b.op(&scf::For { lower_bound: one_idx, upper_bound: width_idx, step: one_idx, init_args: vec![arg, n], results: results_ty, ..Default::default() });
     let lr = b.rw.ssa().op(lp).regions()[0];
-    let (body, bargs) = b.block(lr, &[Ty::INDEX, t.clone(), t.clone()]);
+    let (body, bargs) = b.block(lr, &[Ty::INDEX, t, t]);
     let (a, cnt) = (bargs[1], bargs[2]);
     b.at = At::End(body);
     let neg = b.cmp(slt, a, zero);
@@ -428,10 +428,10 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
     let ctx = rw.ctx();
     let operands = rw.ssa().op(o).operands().to_vec();
     let rty_id = rw.ssa().value(rw.ssa().op(o).results()[0]).ty();
-    let rty = rw.ssa().value(rw.ssa().op(o).results()[0]).ty().clone();
-    let callee = AttrData::SymbolRef((vec![ctx.sym(&name)]).into());
-    let Some(shape) = Shaped::of(rty, ctx).and_then(|s| s.shape.clone()) else {
-        let results_ty: Vec<Ty> = (&fty.results).iter().map(|t| t).copied().collect();
+    let rty = rw.ssa().value(rw.ssa().op(o).results()[0]).ty();
+    let callee = AttrData::SymbolRef((vec![ctx.sym(name)]).into());
+    let Some(shape) = Shaped::of(rty, ctx).and_then(|s| s.shape) else {
+        let results_ty: Vec<Ty> = fty.results.clone();
         let c = rw.create(&func::Call { callee: ctx.attr(callee), operands, results: results_ty, ..Default::default() }, o);
         let r = rw.ssa().op(c).results().to_vec();
         rw.replace(o, &r);
@@ -441,7 +441,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
     let Some(dims) = shape.iter().map(|d| if let mlircontext::Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<Vec<i64>>>() else { return };
     let et = elem(ctx, rty);
     let Some(z) = Scalar::zero(ctx, et) else { return };
-    let init = Const { ty: rty.clone(), values: vec![z], elements: true };
+    let init = Const { ty: rty, values: vec![z], elements: true };
     let mut acc = rw.create_value(&arith::Constant { value: init.into_attr(ctx), result: rty_id, ..Default::default() }, o);
     let n: i64 = dims.iter().product();
     for lin in 0..n {
@@ -455,9 +455,9 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
         let scalars: Vec<ValueId> = operands
             .iter()
             .zip(&fty.inputs)
-            .map(|(&v, t)| rw.create_value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: *t, ..Default::default() }, o))
+            .map(|(&v, t)| rw.create_value(&vector::ExtractOp { source: v, static_position, result: *t, ..Default::default() }, o))
             .collect();
-        let results_ty: Vec<Ty> = (&fty.results).iter().map(|t| t).copied().collect();
+        let results_ty: Vec<Ty> = fty.results.clone();
         let c = rw.create(&func::Call { callee: ctx.attr(callee.clone()), operands: scalars, results: results_ty, ..Default::default() }, o);
         let s = rw.ssa().op(c).results()[0];
         acc = rw.create_value(&vector::InsertOp { value_to_store: s, dest: acc, static_position, result: rty_id, ..Default::default() }, o);

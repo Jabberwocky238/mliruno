@@ -61,7 +61,7 @@ fn out_of_bounds(ssa: &StaticSingleAssignment<'_>, memref: ValueId, indices: &[V
         return false;
     }
     let Some((strides, offset)) = m.strides_and_offset(ctx) else { return false };
-    let mut result = offset + index_offset.and_then(|a| ctx.attr_data(a).as_i64()).map_or(0, |v| v as i64);
+    let mut result = offset + index_offset.and_then(|a| ctx.attr_data(a).as_i64()).unwrap_or(0);
     if let Some(s) = sgpr {
         let Some(k) = uint32(ssa, s) else { return false };
         result += k;
@@ -83,7 +83,7 @@ fn out_of_bounds(ssa: &StaticSingleAssignment<'_>, memref: ValueId, indices: &[V
 fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty) -> bool {
     let ctx = rw.ctx();
     let Some(z) = Scalar::zero(ctx, ctx.elem(ty)) else { return false };
-    let value = if Shaped::dims_of(ty, ctx).is_some() { Const::splat(z, ty.clone()).into_attr(ctx) } else { Const { ty: ty.clone(), values: alloc::vec![z], elements: false }.into_attr(ctx) };
+    let value = if Shaped::dims_of(ty, ctx).is_some() { Const::splat(z, ty).into_attr(ctx) } else { Const { ty, values: alloc::vec![z], elements: false }.into_attr(ctx) };
     rw.replace_with(op, &arith::Constant { value, result: ty, ..Default::default() })
 }
 
@@ -93,8 +93,7 @@ impl<'a> Rule<'a> for OobLoad {
     type Root = amdgpu::RawBufferLoadOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h6 = l.value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h6)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.value)
     }
 }
 
@@ -104,8 +103,7 @@ impl<'a> Rule<'a> for OobAtomicFadd {
     type Root = amdgpu::RawBufferAtomicFaddOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicFaddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h5 = l.old_value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h5)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)
     }
 }
 
@@ -115,8 +113,7 @@ impl<'a> Rule<'a> for OobAtomicFmax {
     type Root = amdgpu::RawBufferAtomicFmaxOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicFmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h4 = l.old_value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h4)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)
     }
 }
 
@@ -126,8 +123,7 @@ impl<'a> Rule<'a> for OobAtomicSmax {
     type Root = amdgpu::RawBufferAtomicSmaxOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicSmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h3 = l.old_value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h3)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)
     }
 }
 
@@ -137,8 +133,7 @@ impl<'a> Rule<'a> for OobAtomicUmin {
     type Root = amdgpu::RawBufferAtomicUminOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicUminOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = l.old_value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h2)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)
     }
 }
 
@@ -148,8 +143,7 @@ impl<'a> Rule<'a> for OobAtomicCmpswap {
     type Root = amdgpu::RawBufferAtomicCmpswapOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicCmpswapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h1 = l.value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h1)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.value)
     }
 }
 
@@ -194,10 +188,10 @@ impl<'a> Rule<'a> for FuseMemoryCounterWait {
             match (a, b) {
                 (Some(x), Some(y)) => {
                     let (p, q) = (ctx.attr_data(*x).as_i64()?, ctx.attr_data(*y).as_i64()?);
-                    Some(if q < p { y.clone() } else { x.clone() })
+                    Some(if q < p { *y } else { *x })
                 }
-                (Some(x), None) => Some(x.clone()),
-                (None, y) => y.clone(),
+                (Some(x), None) => Some(*x),
+                (None, y) => *y,
             }
         };
         let fused = amdgpu::MemoryCounterWaitOp {
@@ -288,7 +282,7 @@ impl<'a> Rule<'a> for PackScales {
                 offset = n - 4;
             }
             let elem = ctx.elem(src_ty);
-            let result_ty = ctx.vector(&[n], elem.clone());
+            let result_ty = ctx.vector(&[n], elem);
             let flat = rw.create_value(&vector::ShapeCastOp { source: src, result: result_ty, ..Default::default() }, op);
             let slice = vector::ExtractStridedSliceOp {
                 source: flat,

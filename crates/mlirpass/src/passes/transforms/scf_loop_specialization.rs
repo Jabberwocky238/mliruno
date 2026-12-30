@@ -41,11 +41,10 @@ fn split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, cond: V
 /// 常量 `c`（类型 `ty`）与 `bound` 相等的比较，放在 `op` 前；返回（比较，常量）
 fn compare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, bound: ValueId, c: i64) -> (ValueId, ValueId) {
     let ctx = cx.ctx();
-    let ty = ssa.value(bound).ty().clone();
+    let ty = ssa.value(bound).ty();
     let ty: Ty = ty;
     let mut b = Build::new(ssa, cx.dialects());
-    let h_result = ty;
-    let k = b.value(&arith::Constant { value: ctx.attr(AttrData::int(c.into(), Some(ty.clone()))), result: h_result, ..Default::default() }, At::Before(op));
+    let k = b.value(&arith::Constant { value: ctx.attr(AttrData::int(c.into(), Some(ty))), result: ty, ..Default::default() }, At::Before(op));
     let cmp = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: bound, rhs: k, result: Ty::I1, ..Default::default() }, At::Before(op));
     (cmp, k)
 }

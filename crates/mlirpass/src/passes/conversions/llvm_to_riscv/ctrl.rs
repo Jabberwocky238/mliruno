@@ -484,12 +484,12 @@ pub(in crate::passes::conversions) fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '
                 }
             }
             let (callee, rn) = match target {
-                Ok(name) => (Symbol { name: name.into(), addend: 0 }, None),
+                Ok(name) => (Symbol { name, addend: 0 }, None),
                 Err(f) => (Symbol::default(), Some(e.get(ctx, f)?)),
             };
             e.op(&riscv::Invoke { callee, rn, implicit_uses, implicit_defs, dest, dest_args, unwind, unwind_args, ..Default::default() })
         }
-        (Ok(name), None) => e.op(&riscv::Call { target: Symbol { name: name.into(), addend: 0 }, implicit_uses, implicit_defs, ..Default::default() }),
+        (Ok(name), None) => e.op(&riscv::Call { target: Symbol { name, addend: 0 }, implicit_uses, implicit_defs, ..Default::default() }),
         (Err(f), None) => {
             let rs1 = e.get(ctx, f)?;
             e.op(&riscv::Jalr { rs1, rd: Gpr::RA, offset: Lo12::Imm(0), implicit_uses, implicit_defs, ..Default::default() })

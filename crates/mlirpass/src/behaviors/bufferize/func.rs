@@ -82,8 +82,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                 }
                 let buffer = b.buffer_type(ctx, v)?;
                 let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-                let h1 = buffer;
-                b.rw().set_arg_type(v, h1);
+                b.rw().set_arg_type(v, buffer);
                 if uses.is_empty() {
                     continue;
                 }
@@ -104,7 +103,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                 if !BufferAnalysis::is_tensor(ctx, b.ssa().value(v).ty()) {
                     continue;
                 }
-                let buffer = results.get(i).cloned().unwrap_or_default();
+                let buffer = results.get(i).copied().unwrap_or_default();
                 let buffer_ty = buffer;
                 let tb = b.rw().create(&bufferization::ToBufferOp { tensor: v, buffer: buffer_ty, ..Default::default() }, ret);
                 let tb = b.ssa().op(tb).results()[0];
@@ -165,7 +164,7 @@ impl<'a> Bufferize<'a> for func::Call {
         }
         let f = b.analysis().callee(ctx, op).ok_or_else(|| BufferizeError::from("expected CallOp to a FuncOp"))?;
         let callee = b.ssa().op(f).get::<func::FuncOp>().ok_or_else(|| BufferizeError::from("expected CallOp to a FuncOp"))?;
-        let inputs = Signature::of(ctx, callee.function_type).map(|t| t.inputs.clone()).unwrap_or_default();
+        let inputs = Signature::of(ctx, callee.function_type).map(|t| t.inputs).unwrap_or_default();
         let mut operands = Vec::with_capacity(self.operands.len());
         for (i, &v) in self.operands.iter().enumerate() {
             if !BufferAnalysis::is_tensor(ctx, b.ssa().value(v).ty()) {
@@ -173,7 +172,7 @@ impl<'a> Bufferize<'a> for func::Call {
                 continue;
             }
             let mut buffer = b.buffer(ctx, v)?;
-            let mut want = inputs.get(i).cloned().unwrap_or_default();
+            let mut want = inputs.get(i).copied().unwrap_or_default();
             if BufferAnalysis::is_tensor(ctx, want) {
                 // 被调函数还没缓冲化（调用成环）：按它的参数换算
                 let a = b.analysis();
@@ -187,7 +186,7 @@ impl<'a> Bufferize<'a> for func::Call {
             }
             operands.push(buffer);
         }
-        let results = types.iter().map(|t| t).copied().collect();
+        let results = types.clone();
         b.replace_with(ctx, op, &func::Call { operands, results, ..self.clone() });
         Ok(())
     }

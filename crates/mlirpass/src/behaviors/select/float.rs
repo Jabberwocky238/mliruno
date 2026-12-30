@@ -92,7 +92,7 @@ impl<'a> Select<'a> for llvm::FAddOp {
         'a: 's,
     {
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         fbinary(e, op, FBin::Add, r.lhs, r.rhs, res)
     }
 }
@@ -103,7 +103,7 @@ impl<'a> Select<'a> for llvm::FSubOp {
         'a: 's,
     {
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         fbinary(e, op, FBin::Sub, r.lhs, r.rhs, res)
     }
 }
@@ -114,7 +114,7 @@ impl<'a> Select<'a> for llvm::FMulOp {
         'a: 's,
     {
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         fbinary(e, op, FBin::Mul, r.lhs, r.rhs, res)
     }
 }
@@ -125,7 +125,7 @@ impl<'a> Select<'a> for llvm::FDivOp {
         'a: 's,
     {
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         fbinary(e, op, FBin::Div, r.lhs, r.rhs, res)
     }
 }
@@ -236,7 +236,7 @@ fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
 
 /// `llvm::SIToFPOp`（`i128`）
 fn wide_sitofp<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::SIToFPOp) -> bool {
-    let res = r.res.clone();
+    let res = r.res;
     wide::int_to_fp(ctx, e, op, true, r.arg, res)
 }
 
@@ -250,14 +250,14 @@ impl<'a> Select<'a> for llvm::SIToFPOp {
             return true;
         }
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         int_to_fp(e, op, true, r.arg, res)
     }
 }
 
 /// `llvm::UIToFPOp`（`i128`）
 fn wide_uitofp<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::UIToFPOp) -> bool {
-    let res = r.res.clone();
+    let res = r.res;
     wide::int_to_fp(ctx, e, op, false, r.arg, res)
 }
 
@@ -271,7 +271,7 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
             return true;
         }
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         int_to_fp(e, op, false, r.arg, res)
     }
 }
@@ -309,7 +309,7 @@ impl<'a> Select<'a> for llvm::FPToSIOp {
             return true;
         }
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         fp_to_int(e, op, true, r.arg, res)
     }
 }
@@ -328,7 +328,7 @@ impl<'a> Select<'a> for llvm::FPToUIOp {
             return true;
         }
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         fp_to_int(e, op, false, r.arg, res)
     }
 }
@@ -351,7 +351,7 @@ impl<'a> Select<'a> for llvm::FPExtOp {
         'a: 's,
     {
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         fp_convert(e, op, r.arg, res)
     }
 }
@@ -362,7 +362,7 @@ impl<'a> Select<'a> for llvm::FPTruncOp {
         'a: 's,
     {
         let r = self;
-        let res = r.res.clone();
+        let res = r.res;
         fp_convert(e, op, r.arg, res)
     }
 }
@@ -432,7 +432,7 @@ impl<'a> Select<'a> for arith::AddF {
     where
         'a: 's,
     {
-        let ty = self.result.clone();
+        let ty = self.result;
         fbinary(e, op, FBin::Add, self.lhs, self.rhs, ty)
     }
 }
@@ -442,7 +442,7 @@ impl<'a> Select<'a> for arith::SubF {
     where
         'a: 's,
     {
-        let ty = self.result.clone();
+        let ty = self.result;
         fbinary(e, op, FBin::Sub, self.lhs, self.rhs, ty)
     }
 }
@@ -452,7 +452,7 @@ impl<'a> Select<'a> for arith::MulF {
     where
         'a: 's,
     {
-        let ty = self.result.clone();
+        let ty = self.result;
         fbinary(e, op, FBin::Mul, self.lhs, self.rhs, ty)
     }
 }
@@ -462,7 +462,7 @@ impl<'a> Select<'a> for arith::DivF {
     where
         'a: 's,
     {
-        let ty = self.result.clone();
+        let ty = self.result;
         fbinary(e, op, FBin::Div, self.lhs, self.rhs, ty)
     }
 }
@@ -485,7 +485,7 @@ impl<'a> Select<'a> for arith::ExtF {
     where
         'a: 's,
     {
-        let ty = self.out.clone();
+        let ty = self.out;
         fp_convert(e, op, self.input, ty)
     }
 }
@@ -496,7 +496,7 @@ impl<'a> Select<'a> for arith::TruncF {
         'a: 's,
     {
         // 舍入模式只做缺省的
-        let ty = self.out.clone();
+        let ty = self.out;
         self.roundingmode.is_none() && fp_convert(e, op, self.input, ty)
     }
 }

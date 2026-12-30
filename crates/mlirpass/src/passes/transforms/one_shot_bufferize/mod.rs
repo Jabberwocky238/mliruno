@@ -227,8 +227,8 @@ impl<'p, 'c> Run<'p, 'c> {
             }
         }
         let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
-        let results: Vec<Ty> = types.into_iter().zip(&ft.results).map(|(t, old)| t.unwrap_or_else(|| *old)).collect();
-        let inputs = ft.inputs.clone();
+        let results: Vec<Ty> = types.into_iter().zip(&ft.results).map(|(t, old)| t.unwrap_or(*old)).collect();
+        let inputs = ft.inputs;
         fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: results.into() });
         self.step(ssa, |b| {
             for (r, i, u) in sets {
@@ -251,7 +251,7 @@ impl<'p, 'c> Run<'p, 'c> {
                 continue;
             }
             let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { continue };
-            let inputs = Signature::of(ctx, fo.function_type).map(|t| t.inputs.clone()).unwrap_or_default();
+            let inputs = Signature::of(ctx, fo.function_type).map(|t| t.inputs).unwrap_or_default();
             for (i, t) in inputs.iter().enumerate() {
                 if !BufferAnalysis::is_tensor(ctx, *t) {
                     continue;
@@ -262,7 +262,7 @@ impl<'p, 'c> Run<'p, 'c> {
                     (false, true) => "write",
                     (false, false) => "none",
                 };
-                ArgAttrs::new(&mut fo).set(ctx, i, "bufferization.access", ctx.str_attr(&access));
+                ArgAttrs::new(&mut fo).set(ctx, i, "bufferization.access", ctx.str_attr(access));
             }
             funcs.push((f, fo));
             for r in m.returns(f) {
@@ -384,7 +384,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 按名字有序地设置 op 的属性（属性字典有序）
     fn set_attr(ssa: &mut StaticSingleAssignment<'_>, o: OpId, name: &str, value: Attr) {
         let ctx = &ssa.ctx().clone();
-        let a = (ctx.sym(&name), value);
+        let a = (ctx.sym(name), value);
         ssa.op_mut(o).edit(|op, ctx| op.set_attr_sorted(ctx, a.0, a.1));
     }
 

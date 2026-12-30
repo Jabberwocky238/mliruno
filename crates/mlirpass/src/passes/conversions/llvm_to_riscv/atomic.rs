@@ -266,7 +266,7 @@ pub(super) fn cmpxchg<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::
             (e.sext(v, w), ok)
         }
     };
-    let ty = r.res.clone();
+    let ty = r.res;
     let Some(v) = agg::assemble(e.rw, op, ty, &leaves, &[alloc::vec![old], alloc::vec![ok]]) else { return false };
     rw.replace(op, &[v]);
     true

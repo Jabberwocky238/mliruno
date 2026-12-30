@@ -442,7 +442,7 @@ impl<'a> Fold<'a> for math::FPowIOp {
             (0..ctx.element_count(a.ty)?).map(|i| f(a.at(i), b.at(i))).collect::<Option<Vec<_>>>()?
         };
         attr(ctx, Const {
-            ty: self.result.clone(),
+            ty: self.result,
             values,
             elements: a.elements})
     }

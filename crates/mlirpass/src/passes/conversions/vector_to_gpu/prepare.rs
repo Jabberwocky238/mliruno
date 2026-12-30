@@ -16,7 +16,7 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let d = fixed_dims(ctx, t).unwrap_or_default();
     let shape: Vec<i64> = d.iter().rev().copied().collect();
     let result = ctx.vector(&shape, ctx.elem(t));
-    rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result: result, ..Default::default() }, before)
+    rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result, ..Default::default() }, before)
 }
 
 fn maps_attr(ctx: &Context, ms: &[AffineMap]) -> Attr {
@@ -74,12 +74,12 @@ fn transpose_ext(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId
     if let Some(e) = ssa.value(v).defining::<arith::ExtSI>() {
         let t = transpose(rw, e.input, before);
         let out = ctx.vector(&fixed_dims(ctx, rw.ty_of(t)).unwrap_or_default(), ctx.elem(e.out));
-        return rw.create_value(&arith::ExtSI { input: t, out: out, ..Default::default() }, before);
+        return rw.create_value(&arith::ExtSI { input: t, out, ..Default::default() }, before);
     }
     if let Some(e) = ssa.value(v).defining::<arith::ExtUI>() {
         let t = transpose(rw, e.input, before);
         let out = ctx.vector(&fixed_dims(ctx, rw.ty_of(t)).unwrap_or_default(), ctx.elem(e.out));
-        return rw.create_value(&arith::ExtUI { input: t, out: out, ..Default::default() }, before);
+        return rw.create_value(&arith::ExtUI { input: t, out, ..Default::default() }, before);
     }
     transpose(rw, v, before)
 }
@@ -138,7 +138,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let mut source = t.vector;
-        let mut result_ty = t.result.clone();
+        let mut result_ty = t.result;
         let def = ssa.value(source).defining_op();
         let ext = def.and_then(|d| {
             let r = ssa.op(d);
@@ -163,7 +163,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         let pm = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
         let new_map = pm.compose(&map);
         let vector_ty = result_ty;
-        let mut v = rw.create_value(&vector::TransferReadOp { vector: vector_ty, permutation_map: new_map.attr(ctx), ..read.clone() }, op);
+        let mut v = rw.create_value(&vector::TransferReadOp { vector: vector_ty, permutation_map: new_map.attr(ctx), ..read }, op);
         match ext {
             Some((0, _)) => v = rw.create_value(&arith::ExtSI { input: v, out: t.result, ..Default::default() }, op),
             Some((1, _)) => v = rw.create_value(&arith::ExtUI { input: v, out: t.result, ..Default::default() }, op),

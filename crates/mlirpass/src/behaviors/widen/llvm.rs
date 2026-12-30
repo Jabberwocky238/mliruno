@@ -93,8 +93,7 @@ impl<'a> Widen<'a> for llvm::AddOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::AddOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::AddOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -108,8 +107,7 @@ impl<'a> Widen<'a> for llvm::SubOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::SubOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::SubOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -119,8 +117,7 @@ impl<'a> Widen<'a> for llvm::MulOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::MulOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::MulOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -145,8 +142,7 @@ impl<'a> Widen<'a> for llvm::UDivOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::UDivOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::UDivOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -156,8 +152,7 @@ impl<'a> Widen<'a> for llvm::URemOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::URemOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::URemOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -167,8 +162,7 @@ impl<'a> Widen<'a> for llvm::AndOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::AndOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::AndOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -182,8 +176,7 @@ impl<'a> Widen<'a> for llvm::OrOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::OrOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::OrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -197,8 +190,7 @@ impl<'a> Widen<'a> for llvm::XOrOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::XOrOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::XOrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -212,8 +204,7 @@ impl<'a> Widen<'a> for llvm::ShlOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::ShlOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::ShlOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -223,8 +214,7 @@ impl<'a> Widen<'a> for llvm::LShrOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::LShrOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::LShrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -234,8 +224,7 @@ impl<'a> Widen<'a> for llvm::AShrOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::AShrOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::AShrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -245,8 +234,7 @@ impl<'a> Widen<'a> for llvm::UMinOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::UMinOp { a: xs[0], b: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::UMinOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -260,8 +248,7 @@ impl<'a> Widen<'a> for llvm::UMaxOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::UMaxOp { a: xs[0], b: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::UMaxOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -275,8 +262,7 @@ impl<'a> Widen<'a> for llvm::SMinOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::SMinOp { a: xs[0], b: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::SMinOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -290,8 +276,7 @@ impl<'a> Widen<'a> for llvm::SMaxOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::SMaxOp { a: xs[0], b: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::SMaxOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -305,8 +290,7 @@ impl<'a> Widen<'a> for llvm::FAddOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FAddOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FAddOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -320,8 +304,7 @@ impl<'a> Widen<'a> for llvm::FSubOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FSubOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FSubOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -331,8 +314,7 @@ impl<'a> Widen<'a> for llvm::FMulOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FMulOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FMulOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -346,8 +328,7 @@ impl<'a> Widen<'a> for llvm::FDivOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FDivOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FDivOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -357,8 +338,7 @@ impl<'a> Widen<'a> for llvm::FNegOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FNegOp { operand: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FNegOp { operand: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -369,8 +349,7 @@ impl<'a> Widen<'a> for llvm::ICmpOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::ICmpOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::ICmpOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -381,8 +360,7 @@ impl<'a> Widen<'a> for llvm::FCmpOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FCmpOp { lhs: xs[0], rhs: xs[1], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FCmpOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
@@ -393,8 +371,7 @@ impl<'a> Widen<'a> for llvm::SelectOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::SelectOp { condition: xs[0], true_value: xs[1], false_value: xs[2], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::SelectOp { condition: xs[0], true_value: xs[1], false_value: xs[2], res, ..self.clone() }, at)
     }
 }
 
@@ -405,8 +382,7 @@ impl<'a> Widen<'a> for llvm::ZExtOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::ZExtOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::ZExtOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -416,8 +392,7 @@ impl<'a> Widen<'a> for llvm::SExtOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::SExtOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::SExtOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -428,8 +403,7 @@ impl<'a> Widen<'a> for llvm::TruncOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::TruncOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::TruncOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -440,8 +414,7 @@ impl<'a> Widen<'a> for llvm::UIToFPOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::UIToFPOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::UIToFPOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -451,8 +424,7 @@ impl<'a> Widen<'a> for llvm::SIToFPOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::SIToFPOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::SIToFPOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -464,8 +436,7 @@ impl<'a> Widen<'a> for llvm::FPToUIOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FPToUIOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FPToUIOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -476,8 +447,7 @@ impl<'a> Widen<'a> for llvm::FPToSIOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FPToSIOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FPToSIOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -487,8 +457,7 @@ impl<'a> Widen<'a> for llvm::ByteSwapOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::ByteSwapOp { in_: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::ByteSwapOp { in_: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -499,8 +468,7 @@ impl<'a> Widen<'a> for llvm::FPExtOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FPExtOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FPExtOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }
 
@@ -511,7 +479,6 @@ impl<'a> Widen<'a> for llvm::FPTruncOp {
     }
 
     fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let h_res = res;
-        put(ssa, &llvm::FPTruncOp { arg: xs[0], res: h_res, ..self.clone() }, at)
+        put(ssa, &llvm::FPTruncOp { arg: xs[0], res, ..self.clone() }, at)
     }
 }

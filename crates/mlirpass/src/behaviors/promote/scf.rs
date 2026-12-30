@@ -88,8 +88,7 @@ impl<'a> PromotableRegion<'a> for scf::For {
         x.init_args.push(reaching);
         let _ = ssa.op_mut(op).update(&x);
         let Some(&body) = ssa.region(self.region).blocks().first() else { return Vec::new() };
-        let h_ty = elem;
-        let arg = ssa.block_mut(body).add_arg(h_ty, None);
+        let arg = ssa.block_mut(body).add_arg(elem, None);
         vec![(self.region, arg)]
     }
 
@@ -183,8 +182,7 @@ impl<'a> PromotableRegion<'a> for scf::While {
         let mut out = Vec::new();
         for r in [self.before, self.after] {
             let Some(&entry) = ssa.region(r).blocks().first() else { continue };
-            let h_ty = elem;
-            let arg = ssa.block_mut(entry).add_arg(h_ty, None);
+            let arg = ssa.block_mut(entry).add_arg(elem, None);
             out.push((r, arg));
         }
         out

@@ -271,7 +271,7 @@ impl<'a> Fold<'a> for memref::LoadOp {
         }
         let c = mlirformat::Const::of(ctx, *(global.initial_value.as_ref()?))?;
         let v = c.splat_value()?;
-        Some(alloc::vec![Folded::Attr(mlirformat::Const::scalar(v, self.result.clone()).into_attr(ctx))])
+        Some(alloc::vec![Folded::Attr(mlirformat::Const::scalar(v, self.result).into_attr(ctx))])
     }
 
     /// `load(cast(x))` → `load(x)`

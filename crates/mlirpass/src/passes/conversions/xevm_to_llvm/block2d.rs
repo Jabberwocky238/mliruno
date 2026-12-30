@@ -59,7 +59,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     let ctx = &b.ssa.ctx().clone();
     let (blk, kind) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoad2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: int(ctx, r.v_blocks), cc: r.cache_control.map_or_else(Levels::default, Levels::load) };
-        (blk, Kind::Load(r.res.clone(), flag(ctx, r.pack_register), flag(ctx, r.transpose)))
+        (blk, Kind::Load(r.res, flag(ctx, r.pack_register), flag(ctx, r.transpose)))
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStore2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: 1, cc: r.cache_control.map_or_else(Levels::default, Levels::store) };
         (blk, Kind::Store(r.stored_val))
@@ -71,10 +71,9 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     };
     let at = At::Before(o);
     let v2 = ctx.vector(&[2], i32t());
-    let h_res = v2;
-    let mut coord = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, at);
-    let zero = b.llvm_const_bits(ctx, 32, (0) as u64, at);
-    let one = b.llvm_const_bits(ctx, 32, (1) as u64, at);
+    let mut coord = b.value(&llvm::UndefOp { res: v2, ..Default::default() }, at);
+    let zero = b.llvm_const_bits(ctx, 32, 0_u64, at);
+    let one = b.llvm_const_bits(ctx, 32, 1_u64, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: v2, ..Default::default() }, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: v2, ..Default::default() }, at);
     let ptr = ann.annotate(b, o, blk.ptr, blk.cc, !matches!(kind, Kind::Store(_)), at);
@@ -85,12 +84,12 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     let mut dst = None;
     let params: Vec<(usize, &str)>;
     let vec_ty = match &kind {
-        Kind::Load(t, _, _) => Some(t.clone()),
+        Kind::Load(t, _, _) => Some(*t),
         Kind::Store(v) => Some(b.ty(*v)),
         Kind::Prefetch => None,
     };
     if let Some(vt) = &vec_ty {
-        let mut elem = ctx.elem(*vt).clone();
+        let mut elem = ctx.elem(*vt);
         let mut bits = ctx.bit_width(elem).unwrap_or(0);
         let mut n: i64 = Shaped::of(*vt, ctx).and_then(|s| s.shape).map_or(1, |s| s.iter().map(|d| if let mlircontext::Dim::Static(k) = d { k } else { &1 }).product());
         if blk.elem_bits == 8 && blk.width == 32 {
@@ -100,7 +99,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
         }
         let num = b.llvm_const_bits(ctx, 32, (n) as u64, at);
         let h_res = crate::passes::conversions::LlvmTypes::new(0).ptr(ctx);
-        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: ctx.attr(AttrData::Type(elem.clone())), res: h_res, ..Default::default() }, at);
+        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: ctx.attr(AttrData::Type(elem)), res: h_res, ..Default::default() }, at);
         args.push(buf);
         dst = Some(buf);
         match &kind {
@@ -140,8 +139,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     }
     match (kind, dst) {
         (Kind::Load(t, _, _), Some(buf)) => {
-            let h_res = t;
-            let v = b.value(&llvm::LoadOp { addr: buf, res: h_res, ..Default::default() }, at);
+            let v = b.value(&llvm::LoadOp { addr: buf, res: t, ..Default::default() }, at);
             b.ssa.op_mut(o).replace(&[v]);
         }
         _ => b.ssa.op_mut(o).erase(),

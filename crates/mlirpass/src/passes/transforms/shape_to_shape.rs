@@ -37,9 +37,9 @@ impl<E: Executor + Sync> Pass<E> for ShapeToShapeLowering {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<shape::NumElementsOp>()).collect();
         for op in ops {
             let Some(n) = ssa.op(op).get::<shape::NumElementsOp>() else { continue };
-            let ty: Ty = n.result.clone();
-            let shape_ty = ssa.value(n.shape).ty().clone();
-            let extent = if Shaped::of(shape_ty, ctx).is_some() { Ty::INDEX } else { ty.clone() };
+            let ty: Ty = n.result;
+            let shape_ty = ssa.value(n.shape).ty();
+            let extent = if Shaped::of(shape_ty, ctx).is_some() { Ty::INDEX } else { ty };
             let one = ctx.attr(AttrData::int(1.into(), Some(Ty::INDEX)));
             let mut b = Build::new(ssa, cx.dialects());
             let init = if ty == Ty::INDEX {
@@ -53,10 +53,8 @@ impl<E: Executor + Sync> Pass<E> for ShapeToShapeLowering {
             let region = ssa.op(reduce).regions()[0];
             let body = ssa.region_mut(region).add_block();
             ssa.block_mut(body).add_arg(mlircontext::Ty::INDEX, None);
-            let h_ty = extent;
-            let dim = ssa.block_mut(body).add_arg(h_ty, None);
-            let h_ty = ty;
-            let acc = ssa.block_mut(body).add_arg(h_ty, None);
+            let dim = ssa.block_mut(body).add_arg(extent, None);
+            let acc = ssa.block_mut(body).add_arg(ty, None);
             let mut b = Build::new(ssa, cx.dialects());
             let result = ty;
             let product = b.value(&shape::MulOp { lhs: dim, rhs: acc, result, ..Default::default() }, At::End(body));

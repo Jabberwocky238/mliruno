@@ -141,8 +141,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         }
         let n_in = ft.inputs.len();
         let mut inputs = ft.inputs.clone();
-        inputs.extend(erased.iter().map(|&i| ft.results[i].clone()));
-        let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| !erased.contains(i)).map(|(_, t)| t.clone()).collect();
+        inputs.extend(erased.iter().map(|&i| ft.results[i]));
+        let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| !erased.contains(i)).map(|(_, t)| *t).collect();
         fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.clone().into(), results: results.into() });
         // 参数属性：出参取原返回值的属性（可再加 `bufferize.result`）；返回值属性去掉挪走的
         let dict = |a: &Option<Attr>, i: usize| match a.map(|a| ctx.attr_data(a)) {
@@ -243,8 +243,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let mut operands = call.operands.clone();
         operands.extend(outs);
         let results: Vec<Ty> = kept.iter().map(|&r| self.ssa().value(r).ty()).collect();
-        let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
-        let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands, results: results_ty, ..Default::default() }, c);
+        let results_ty: Vec<Ty> = results.clone();
+        let new = self.rw.create(&func::Call { callee: call.callee, operands, results: results_ty, ..Default::default() }, c);
         let news = self.ssa().op(new).results().to_vec();
         for (&o, &n) in kept.iter().zip(&news) {
             self.rw.replace_all_uses(o, n);

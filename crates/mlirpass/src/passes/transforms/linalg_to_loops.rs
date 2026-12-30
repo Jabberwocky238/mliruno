@@ -219,8 +219,8 @@ impl Lower<'_, '_, '_> {
             let f = affine::ForOp {
                 lower_bound_operands: vec![zero],
                 upper_bound_operands: vec![ub],
-                lower_bound_map: id.clone(),
-                upper_bound_map: id.clone(),
+                lower_bound_map: id,
+                upper_bound_map: id,
                 step: ctx.attr(AttrData::int(1, Some(Ty::INDEX))),
                 ..Default::default()
             };

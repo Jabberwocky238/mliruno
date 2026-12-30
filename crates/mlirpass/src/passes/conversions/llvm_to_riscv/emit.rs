@@ -206,7 +206,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         }
         let g: Ty = Gpr::default().ty(ctx);
         let at = self.at;
-        let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
+        let p = Cast::to_many(self.rw, v, &[g, g], at);
         Some((p[0], p[1]))
     }
 
@@ -270,8 +270,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::from_type(ctx, self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        let h_ty = ty;
-        self.rw.add_arg(entry, h_ty)
+        self.rw.add_arg(entry, ty)
     }
 
     /// x0

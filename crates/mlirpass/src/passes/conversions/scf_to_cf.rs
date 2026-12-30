@@ -115,7 +115,7 @@ fn cond_br(b: &mut Build<'_, '_>, condition: ValueId, t: BlockId, ta: Vec<ValueI
 fn loop_attrs(b: &mut Build<'_, '_>, scf: OpId, latch: OpId) {
     let ctx = &b.ssa.ctx().clone();
     let llvm: Vec<bool> = b.ssa.op(scf).data().attr_list(b.ssa.ctx()).map(|(_, v)| matches!(ctx.attr_data(v), AttrData::Extended { name, .. } if ctx.sym_str(*name).starts_with("llvm."))).collect();
-    let attrs: Vec<_> = b.ssa.op(scf).data().attrs().iter().zip(llvm).filter(|(_, k)| *k).map(|(a, _)| a.clone()).collect();
+    let attrs: Vec<_> = b.ssa.op(scf).data().attrs().iter().zip(llvm).filter(|(_, k)| *k).map(|(a, _)| *a).collect();
     b.ssa.op_mut(latch).edit(|o, _| o.attrs_mut().extend(attrs));
 }
 
@@ -190,8 +190,7 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &scf::If) {
         let c = b.ssa.region_mut(region).insert_block(k);
         for &r in &results {
             let ty = b.ty(r);
-            let h_ty = ty;
-            b.ssa.block_mut(c).add_arg(h_ty, None);
+            b.ssa.block_mut(c).add_arg(ty, None);
         }
         br(b, remaining, Vec::new(), At::End(c));
         c
@@ -318,7 +317,7 @@ fn parallel_to_for(b: &mut Build<'_, '_>, op: OpId, p: &scf::ParallelOp) -> Vec<
                 upper_bound: p.upper_bound[d],
                 step: p.step[d],
                 init_args: iter_args.clone(),
-                results: tys.iter().map(|t| t).copied().collect(),
+                results: tys.clone(),
                 ..Default::default()
             },
             at,

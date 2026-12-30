@@ -707,7 +707,7 @@ impl<'a> Select<'a> for cf::CondBr {
             true_dest_operands: self.true_dest_operands.clone(),
             false_dest: self.false_dest,
             false_dest_operands: self.false_dest_operands.clone(),
-            branch_weights: self.branch_weights.clone(),
+            branch_weights: self.branch_weights,
             ..Default::default()
         }
         .select(op, e)
@@ -734,8 +734,8 @@ impl<'a> Select<'a> for cf::Switch {
             value: self.flag,
             default_operands: self.default_operands.clone(),
             case_operands: self.case_operands.clone(),
-            case_values: self.case_values.clone(),
-            case_operand_segments: self.case_operand_segments.clone(),
+            case_values: self.case_values,
+            case_operand_segments: self.case_operand_segments,
             default_destination: self.default_destination,
             case_destinations: self.case_destinations.clone(),
             ..Default::default()

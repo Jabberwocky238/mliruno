@@ -204,8 +204,7 @@ impl<'a, X: RvXlen> Rule<'a> for Select<X> {
     type Root = arith::Select;
 
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h12 = r.result.clone();
-        wide_select::<X>(rw, op, r.condition, r.true_value, r.false_value, h12)
+        wide_select::<X>(rw, op, r.condition, r.true_value, r.false_value, r.result)
     }
 }
 
@@ -218,8 +217,7 @@ impl<'a, X: RvXlen> Rule<'a> for ExtSI<X> {
     type Root = arith::ExtSI;
 
     fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h11 = r.out.clone();
-        wide_extend::<X>(rw, op, true, r.input, h11)
+        wide_extend::<X>(rw, op, true, r.input, r.out)
     }
 }
 
@@ -232,8 +230,7 @@ impl<'a, X: RvXlen> Rule<'a> for ExtUI<X> {
     type Root = arith::ExtUI;
 
     fn rewrite(&self, r: &arith::ExtUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h10 = r.out.clone();
-        wide_extend::<X>(rw, op, false, r.input, h10)
+        wide_extend::<X>(rw, op, false, r.input, r.out)
     }
 }
 
@@ -246,8 +243,7 @@ impl<'a, X: RvXlen> Rule<'a> for TruncI<X> {
     type Root = arith::TruncI;
 
     fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h9 = r.out.clone();
-        wide_truncate::<X>(rw, op, r.input, h9)
+        wide_truncate::<X>(rw, op, r.input, r.out)
     }
 }
 
@@ -260,9 +256,7 @@ impl<'a, X: RvXlen> Rule<'a> for IndexCast<X> {
     type Root = arith::IndexCast;
 
     fn rewrite(&self, r: &arith::IndexCast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h7 = r.out.clone();
-        let h8 = r.out.clone();
-        wide_extend::<X>(rw, op, true, r.input, h7) || wide_truncate::<X>(rw, op, r.input, h8)
+        wide_extend::<X>(rw, op, true, r.input, r.out) || wide_truncate::<X>(rw, op, r.input, r.out)
     }
 }
 
@@ -275,9 +269,7 @@ impl<'a, X: RvXlen> Rule<'a> for IndexCastUI<X> {
     type Root = arith::IndexCastUI;
 
     fn rewrite(&self, r: &arith::IndexCastUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h5 = r.out.clone();
-        let h6 = r.out.clone();
-        wide_extend::<X>(rw, op, false, r.input, h5) || wide_truncate::<X>(rw, op, r.input, h6)
+        wide_extend::<X>(rw, op, false, r.input, r.out) || wide_truncate::<X>(rw, op, r.input, r.out)
     }
 }
 
@@ -290,8 +282,7 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = arith::Constant;
 
     fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h1 = r.result.clone();
-        wide_constant::<X>(rw, op, h1)
+        wide_constant::<X>(rw, op, r.result)
     }
 }
 
@@ -304,8 +295,7 @@ impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
     type Root = arith::SIToFP;
 
     fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h4 = r.out.clone();
-        wide_int_to_fp(rw, op, self.cc, true, r.input, h4)
+        wide_int_to_fp(rw, op, self.cc, true, r.input, r.out)
     }
 }
 
@@ -318,8 +308,7 @@ impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
     type Root = arith::UIToFP;
 
     fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h3 = r.out.clone();
-        wide_int_to_fp(rw, op, self.cc, false, r.input, h3)
+        wide_int_to_fp(rw, op, self.cc, false, r.input, r.out)
     }
 }
 
@@ -332,8 +321,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
     type Root = arith::FPToSI;
 
     fn rewrite(&self, r: &arith::FPToSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = r.out.clone();
-        wide_fp_to_int(rw, op, self.cc, true, r.input, h2)
+        wide_fp_to_int(rw, op, self.cc, true, r.input, r.out)
     }
 }
 
@@ -346,8 +334,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
     type Root = arith::FPToUI;
 
     fn rewrite(&self, r: &arith::FPToUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h1 = r.out.clone();
-        wide_fp_to_int(rw, op, self.cc, false, r.input, h1)
+        wide_fp_to_int(rw, op, self.cc, false, r.input, r.out)
     }
 }
 

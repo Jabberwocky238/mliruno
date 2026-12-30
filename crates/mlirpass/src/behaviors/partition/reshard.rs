@@ -36,7 +36,7 @@ fn index_attr(ctx: &Context, x: i64) -> Attr {
 }
 
 fn grid_attr(ctx: &Context, name: &str) -> Attr {
-    ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into()))
+    ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into()))
 }
 
 /// `[[0], [], [1, 2]]` 形式的网格轴组属性（上游 `GridAxesArrayAttr`）
@@ -50,7 +50,7 @@ fn grid_size(grid: &[i64], axis: i64) -> i64 {
 }
 
 fn tensor_of(ctx: &Context, dims: &[i64], elem: Ty) -> Ty {
-    ctx.tensor(dims, elem.clone())
+    ctx.tensor(dims, elem)
 }
 
 impl Sharding {
@@ -110,7 +110,7 @@ impl<'a> Partitioner<'_, 'a> {
                 cs = s;
             }
         }
-        let got = self.ssa.value(cur).ty().clone();
+        let got = self.ssa.value(cur).ty();
         if cs != *to || got != target_ty {
             return Err(format!("Failed to reshard; probably hitting an unknown resharding pattern: got {cs} expected {to} got type {got} expected {target_ty}", got = Printer::type_text(ctx, got), target_ty = Printer::type_text(ctx, target_ty)));
         }
@@ -120,7 +120,7 @@ impl<'a> Partitioner<'_, 'a> {
     /// 当前值 `v` 的形状与元素类型
     fn shape_of(&self, ctx: &Context, v: ValueId) -> (Vec<i64>, Ty) {
         let ty = self.ssa.value(v).ty();
-        (Shaped::dims_of(ty, ctx).unwrap_or_default(), ctx.elem(ty).clone())
+        (Shaped::dims_of(ty, ctx).unwrap_or_default(), ctx.elem(ty))
     }
 
     /// 新建 op `t`，返回它的第一个结果
@@ -142,7 +142,7 @@ impl<'a> Partitioner<'_, 'a> {
         let (sh, th) = (&src.halo_sizes, &tgt.halo_sizes);
         let at = |h: &[i64], i: usize| h.get(i).copied().unwrap_or(0);
         let (mut src_offs, mut tgt_offs) = (vec![0i64; rank], vec![0i64; rank]);
-        let (mut out, mut core) = (shape.clone(), shape.clone());
+        let (mut out, mut core) = (shape.clone(), shape);
         for i in 0..rank {
             if src.split_axes.get(i).is_some_and(|g| !g.is_empty()) {
                 if !sh.is_empty() {
@@ -223,7 +223,7 @@ impl<'a> Partitioner<'_, 'a> {
             ..Default::default()
         });
         let dest = result.shard_type(ctx, unsharded, grid);
-        let c = self.create_value(&tensor::CastOp { source: a2a, dest: dest, ..Default::default() });
+        let c = self.create_value(&tensor::CastOp { source: a2a, dest, ..Default::default() });
         Some((c, result))
     }
 
@@ -297,7 +297,7 @@ impl<'a> Partitioner<'_, 'a> {
             ..Default::default()
         });
         let dest = result.shard_type(ctx, unsharded, grid);
-        let c = self.create_value(&tensor::CastOp { source: ag, dest: dest, ..Default::default() });
+        let c = self.create_value(&tensor::CastOp { source: ag, dest, ..Default::default() });
         Some((c, result))
     }
 }

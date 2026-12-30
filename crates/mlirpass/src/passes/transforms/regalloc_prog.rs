@@ -565,7 +565,7 @@ mod tests {
         let mut out = Vec::new();
         for (i, &b) in (0i64..).zip(ssa.region(region).blocks()) {
             out.extend((0i64..).zip(ssa.block(b).args()).filter(|&(_, &a)| i > 0 && x.contains(a)).map(|(j, _)| -(10 * i + j)));
-            out.extend(ssa.block(b).ops().filter_map(|o| ssa.op(o).get::<aarch64::AddImm>().and_then(|a| if let aarch64::Lo12::Imm(k) = a.imm { Some((o, i64::from(k))) } else { None })).filter(|&(o, _)| x.contains(ssa.op(o).results()[0])).map(|(_, k)| k));
+            out.extend(ssa.block(b).ops().filter_map(|o| ssa.op(o).get::<aarch64::AddImm>().and_then(|a| if let aarch64::Lo12::Imm(k) = a.imm { Some((o, k)) } else { None })).filter(|&(o, _)| x.contains(ssa.op(o).results()[0])).map(|(_, k)| k));
         }
         out
     }

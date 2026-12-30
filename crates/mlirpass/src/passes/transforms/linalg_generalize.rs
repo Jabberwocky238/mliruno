@@ -170,9 +170,8 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o
     if let Some(&entry) = ssa.region(body).blocks().first() {
         let operands: Vec<ValueId> = ssa.op(new).operands().to_vec();
         for &v in &operands[ssa.block(entry).args().len().min(operands.len())..] {
-            let ty = ctx.elem(ssa.value(v).ty()).clone();
-            let h_ty = ty;
-            ssa.block_mut(entry).add_arg(h_ty, None);
+            let ty = ctx.elem(ssa.value(v).ty());
+            ssa.block_mut(entry).add_arg(ty, None);
         }
     }
     let (old, made) = (ssa.op(op).results().to_vec(), ssa.op(new).results().to_vec());

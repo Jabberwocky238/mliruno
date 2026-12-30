@@ -570,7 +570,7 @@ impl JumpThreading {
         if left > MAX_DUP {
             return false;
         }
-        let (s, s_ops) = if k & 1 == 1 { (ccb.true_dest, ccb.true_dest_operands.clone()) } else { (ccb.false_dest, ccb.false_dest_operands.clone()) };
+        let (s, s_ops) = if k & 1 == 1 { (ccb.true_dest, ccb.true_dest_operands) } else { (ccb.false_dest, ccb.false_dest_operands) };
         // S 可以支配 P（S 是循环头、这条路回到循环开头：多出一条回边，SSA 修补照样处理环）
         if s == c || s == b || cfg.index(s).is_none() {
             return false;
@@ -579,7 +579,7 @@ impl JumpThreading {
         // B、C 里定义、在两块外有用处的值
         let outside = |ssa: &StaticSingleAssignment<'_>, defs: Vec<ValueId>| -> Vec<(ValueId, Vec<mlircontext::Use>)> {
             defs.into_iter()
-                .map(|x| (x, ssa.value(x).uses().iter().filter(|u| { let q = block_in(ssa, u.op, r); q != Some(b) && q != Some(c) }).cloned().collect::<Vec<_>>()))
+                .map(|x| (x, ssa.value(x).uses().iter().filter(|u| { let q = block_in(ssa, u.op, r); q != Some(b) && q != Some(c) }).copied().collect::<Vec<_>>()))
                 .filter(|(_, us)| !us.is_empty())
                 .collect()
         };
@@ -655,7 +655,7 @@ impl JumpThreading {
         let defined: Vec<ValueId> = args.iter().copied().chain(ops.iter().flat_map(|&o| ssa.op(o).results().to_vec())).collect();
         let outside: Vec<(ValueId, Vec<mlircontext::Use>)> = defined
             .iter()
-            .map(|&x| (x, ssa.value(x).uses().iter().filter(|u| block_in(ssa, u.op, r) != Some(b)).cloned().collect::<Vec<_>>()))
+            .map(|&x| (x, ssa.value(x).uses().iter().filter(|u| block_in(ssa, u.op, r) != Some(b)).copied().collect::<Vec<_>>()))
             .filter(|(_, us)| !us.is_empty())
             .collect();
         // 1. 复制 B 给 P
@@ -699,7 +699,7 @@ impl JumpThreading {
 /// 追加实参，排在后面的另一个后继的实参下标整体后移，按旧下标改会改错位置、真正的用处留着原值（regex-syntax
 /// StrSearcher::next_match，可达块用着穿成不可达的块的参数）。加块参数时追加的原值 `x` 只出现在 B 的终结符里（在 skip 里）
 fn current_uses(ssa: &StaticSingleAssignment<'_>, x: ValueId, r: RegionId, skip: &[BlockId]) -> Vec<mlircontext::Use> {
-    ssa.value(x).uses().iter().filter(|u| block_in(ssa, u.op, r).is_some_and(|q| !skip.contains(&q))).cloned().collect()
+    ssa.value(x).uses().iter().filter(|u| block_in(ssa, u.op, r).is_some_and(|q| !skip.contains(&q))).copied().collect()
 }
 
 /// op `o` 里现在还是 `x` 的操作数都换成 `v`（按现取的下标：算 `v` 时可能刚往 `o` 追加过实参）

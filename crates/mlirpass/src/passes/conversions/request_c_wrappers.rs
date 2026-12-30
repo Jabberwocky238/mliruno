@@ -31,7 +31,7 @@ impl<E: Executor + Sync> Pass<E> for RequestCWrappers {
         let funcs: alloc::vec::Vec<OpId> = core::iter::once(op).chain(Split::ops_within(ssa, op, &[])).filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if !ssa.op(f).data().has_attr(ssa.ctx(), EMIT_C_INTERFACE) {
-                ssa.op_mut(f).edit(|o, ctx| o.push_attr(ctx.sym(&EMIT_C_INTERFACE), Attr::UNIT));
+                ssa.op_mut(f).edit(|o, ctx| o.push_attr(ctx.sym(EMIT_C_INTERFACE), Attr::UNIT));
             }
         }
         Ok(())

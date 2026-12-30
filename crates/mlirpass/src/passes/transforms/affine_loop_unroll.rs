@@ -150,7 +150,7 @@ pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors,
         } else if lb.is_identity() && lb.dims == 1 {
             f.lower_bound_operands[0]
         } else {
-            let apply = affine::ApplyOp { map: f.lower_bound_map.clone(), map_operands: f.lower_bound_operands.clone(), result: Ty::INDEX, ..Default::default() };
+            let apply = affine::ApplyOp { map: f.lower_bound_map, map_operands: f.lower_bound_operands.clone(), result: Ty::INDEX, ..Default::default() };
             Build::new(ssa, cx.dialects()).value(&apply, At::Before(lp))
         };
         ssa.value_mut(iv).replace_all_uses(new);
@@ -254,7 +254,7 @@ impl Unroller<'_> {
                 return cleanup_unroll && self.full(ssa, lp);
             }
         }
-        if self.largest_divisor(ssa, &f) % factor != 0 {
+        if !self.largest_divisor(ssa, &f).is_multiple_of(factor) {
             let single = |a: Attr| AffineMap::of(a, ctx).is_some_and(|m| m.results.len() == 1);
             if !single(f.lower_bound_map) || !single(f.upper_bound_map) {
                 return false;
@@ -319,7 +319,7 @@ impl Unroller<'_> {
         let step = f.step_value(ctx);
         // 上游 `getCleanupLoopLowerBound`：先建 lb 与各项 bump 的 affine.apply，再整体合成、化简
         let mut b = Build::new(ssa, self.cx.dialects());
-        let lb = b.value(&affine::ApplyOp { map: f.lower_bound_map.clone(), map_operands: f.lower_bound_operands.clone(), result: Ty::INDEX, ..Default::default() }, At::Before(lp));
+        let lb = b.value(&affine::ApplyOp { map: f.lower_bound_map, map_operands: f.lower_bound_operands, result: Ty::INDEX, ..Default::default() }, At::Before(lp));
         let mut operands = alloc::vec![lb];
         let mut results = Vec::new();
         for (i, e) in tc.results.iter().enumerate() {

@@ -48,8 +48,7 @@ impl<E: Executor + Sync> Pass<E> for ReifyResultShapes {
             let new_ty = ctx.shaped(Shaped { extras: s.extras, ..t });
             let n = rw.clone(o, &mut Mapping::default(), At::Before(o));
             let nr = rw.ssa().op(n).results()[0];
-            let h_ty = new_ty;
-            rw.set_result_type(n, nr, h_ty);
+            rw.set_result_type(n, nr, new_ty);
             let c = rw.create_value(&tensor::CastOp { source: nr, dest: old_id, ..Default::default() }, o);
             rw.replace(o, &[c]);
         }

@@ -190,7 +190,7 @@ pub(super) fn emit_call_regs<A: ABI + 'static>(ctx: &Context, e: &mut Emit<'_, '
     let implicit_defs = ret_regs::<A>(rets)?;
     let implicit_uses = call_args(ctx, e, xs, classes, conv);
     let call = match callee {
-        Ok(name) => e.op(&aarch64::Bl { callee: PcRel::Symbol(Symbol { name: name.into(), addend: 0 }), implicit_uses, implicit_defs }),
+        Ok(name) => e.op(&aarch64::Bl { callee: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs }),
         Err(rn) => e.op(&aarch64::Blr { rn, implicit_uses, implicit_defs }),
     };
     Some(call_results(ctx, e, call, rets))
@@ -299,7 +299,7 @@ fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_,
     implicit_uses.extend(call_args(ctx, &mut e, &xs, &classes, &conv));
     match (name, target) {
         (Some(name), _) => {
-            e.op(&aarch64::TailB { callee: PcRel::Symbol(Symbol { name: name.into(), addend: 0 }), implicit_uses });
+            e.op(&aarch64::TailB { callee: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses });
         }
         (None, Some(f)) => {
             // 尾声不恢复 x16：拆完栈帧地址还在
@@ -424,7 +424,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Call<A> {
         if r.is_musttail() {
             return must_tail::<A>(r, op, rw);
         }
-        let results: Vec<Ty> = r.result.iter().map(|&t| t.clone()).collect();
+        let results: Vec<Ty> = r.result.to_vec();
         let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(vals) = emit_call(ctx, &mut e, shape.target.clone(), &shape.args, &shape.conv, &shape.rets()) else { return false };
@@ -446,7 +446,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let results: Vec<Ty> = r.result.iter().map(|&t| t.clone()).collect();
+        let results: Vec<Ty> = r.result.to_vec();
         let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs) else { return false };
         let rets = shape.rets();
         let Some(mut implicit_defs) = ret_regs::<A>(&rets) else { return false };

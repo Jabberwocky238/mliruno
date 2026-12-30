@@ -75,7 +75,7 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId
     let &[block] = ssa.region(g.region).blocks() else { return };
     let inputs: Vec<_> = (0..n).filter(|i| !scalars.iter().any(|(s, _)| s == i)).map(|i| g.inputs[i]).collect();
     let new_maps: Vec<Attr> = maps.iter().enumerate().filter(|(i, _)| !scalars.iter().any(|(s, _)| s == i)).map(|(_, m)| m.attr(ctx)).collect();
-    let new = linalg::Generic { inputs, outputs: g.outputs.clone(), indexing_maps: ctx.attr(AttrData::Array(new_maps.into())), iterator_types: g.iterator_types.clone(), result_tensors: g.result_tensors.clone(), ..Default::default() };
+    let new = linalg::Generic { inputs, outputs: g.outputs.clone(), indexing_maps: ctx.attr(AttrData::Array(new_maps.into())), iterator_types: g.iterator_types, result_tensors: g.result_tensors.clone(), ..Default::default() };
     let new = put(cx, ssa, new.to_op(ssa.ctx()), op, At::Before(op));
     let r = ssa.op(new).regions()[0];
     ssa.region_mut(g.region).splice(r, 0);

@@ -228,9 +228,9 @@ impl Conv {
     /// 元素类型的转换：窄浮点（f8 / f4 / f8E8M0）→ 同宽整数，index → index 位宽整数，其余不变
     fn convert_elem(&self, ctx: &Context, e: Ty) -> Ty {
         match ctx.ty_data(e) {
-            &TypeData::Index => self.index.clone(),
+            &TypeData::Index => self.index,
             TypeData::Float(_) if bits(ctx, e) < 16 => ctx.int(bits(ctx, e) as u32),
-            _ => e.clone(),
+            _ => e,
         }
     }
 
@@ -245,7 +245,7 @@ impl Conv {
     fn vector_cast(b: &mut Build<'_, '_>, v: ValueId, to: Ty, mut c: Cursor) -> ValueId {
         let ctx = &b.ssa.ctx().clone();
         let t = b.ty(v);
-        let e = ctx.elem(t).clone();
+        let e = ctx.elem(t);
         if Shaped::of(to, ctx).and_then(|s| s.shape).is_none() {
             let rank = Shaped::of(t, ctx).and_then(|s| s.shape).map_or(0, <[Dim]>::len);
             let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: ctx.dense_array(64, &alloc::vec![0i64; rank]), result: e, ..Default::default() });
@@ -260,7 +260,7 @@ impl Conv {
         }
         let mut x = v;
         if Shaped::of(t, ctx).and_then(|s| s.shape) != Shaped::of(to, ctx).and_then(|s| s.shape) {
-            x = c.put(b, &vector::ShapeCastOp { source: x, result: vec_of(ctx, lanes(ctx, to), e.clone()), ..Default::default() });
+            x = c.put(b, &vector::ShapeCastOp { source: x, result: vec_of(ctx, lanes(ctx, to), e), ..Default::default() });
         }
         if e != ctx.elem(to) {
             x = c.put(b, &vector::BitCastOp { source: x, result: to, ..Default::default() });
@@ -274,7 +274,7 @@ impl Conv {
         let shared = m.memory_space(ctx).is_some_and(|s| {
             ctx.attr_data(s).as_i64() == Some(3) || xevm::AddrSpace::of(s, ctx) == Some(xevm::AddrSpace::shared) || gpu::AddressSpace::of(s, ctx) == Some(gpu::AddressSpace::workgroup)
         });
-        let to = if shared { Ty::I32 } else { self.index.clone() };
+        let to = if shared { Ty::I32 } else { self.index };
         let elem_bytes = bits(ctx, m.elem) / 8;
         let off = m.strides_and_offset(ctx).map(|(_, o)| o).filter(|&o| o != Shaped::DYNAMIC);
         let mut c = Cursor::after_def(b, v);
@@ -298,7 +298,7 @@ impl Conv {
         let a = c.put(b, &arith::IndexCastUI { input: addr, out: h, ..Default::default() });
         let h = to;
         let o = c.put(b, &arith::IndexCastUI { input: offset, out: h, ..Default::default() });
-        let bs = c.put(b, &arith::Constant { value: ctx.attr(AttrData::int(elem_bytes.into(), Some(to.clone()))), result: to, ..Default::default() });
+        let bs = c.put(b, &arith::Constant { value: ctx.attr(AttrData::int(elem_bytes.into(), Some(to))), result: to, ..Default::default() });
         let h = to;
         let bo = c.put(b, &arith::MulI { lhs: o, rhs: bs, result: h, ..Default::default() });
         let h = to;
@@ -315,7 +315,7 @@ impl Conv {
         let v = if ot == nt || Shaped::of(ot, ctx).and_then(|s| s.shape).is_none() {
             new
         } else if Shaped::of(nt, ctx).and_then(|s| s.shape).is_none() {
-            let oe = ctx.elem(ot).clone();
+            let oe = ctx.elem(ot);
             let mut x = new;
             if matches!(oe, Ty::INDEX) {
                 x = b.value(&arith::IndexCastUI { input: x, out: Ty::INDEX, ..Default::default() }, at);
@@ -326,7 +326,7 @@ impl Conv {
         } else {
             let mut x = new;
             if Shaped::of(ot, ctx).and_then(|s| s.shape) != Shaped::of(nt, ctx).and_then(|s| s.shape) {
-                x = b.value(&vector::ShapeCastOp { source: x, result: ctx.vector(&Shaped::dims_of(ot, ctx).unwrap_or_default(), ctx.elem(nt).clone()), ..Default::default() }, at);
+                x = b.value(&vector::ShapeCastOp { source: x, result: ctx.vector(&Shaped::dims_of(ot, ctx).unwrap_or_default(), ctx.elem(nt)), ..Default::default() }, at);
             }
             if ctx.elem(ot) != ctx.elem(nt) {
                 x = b.value(&vector::BitCastOp { source: x, result: ot, ..Default::default() }, at);

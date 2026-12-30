@@ -240,10 +240,8 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut Static
                 return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
             }
             let g: Ty = Gpr::default().ty(ctx);
-            let h_ty = g;
-            b.ssa.value_mut(a).set_ty(h_ty);
-            let h_ty = g;
-            let hi = b.ssa.block_mut(blk).add_arg(h_ty, None);
+            b.ssa.value_mut(a).set_ty(g);
+            let hi = b.ssa.block_mut(blk).add_arg(g, None);
             let h_outputs = alloc::vec![ty];
             let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
             let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
@@ -347,8 +345,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
     let sp_arg = |b: &mut Build<'_, '_>, sp: &mut Option<ValueId>| {
         *sp.get_or_insert_with(|| {
             let sp_ty: Ty = Gpr::x(2).ty(ctx);
-            let h_ty = sp_ty;
-            b.ssa.block_mut(entry).add_arg(h_ty, None)
+            b.ssa.block_mut(entry).add_arg(sp_ty, None)
         })
     };
     // 隐藏的结果地址：`a0`，拷进虚拟寄存器
@@ -390,12 +387,10 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             // 这一部分所在的参数：第一部分用原参数，其余的在寄存器里时添新参数
             let reg_arg = |b: &mut Build<'_, '_>, ty: Ty| {
                 if p == 0 {
-                    let h_ty = ty;
-                    b.ssa.value_mut(a).set_ty(h_ty);
+                    b.ssa.value_mut(a).set_ty(ty);
                     a
                 } else {
-                    let h_ty = ty;
-                    b.ssa.block_mut(entry).add_arg(h_ty, None)
+                    b.ssa.block_mut(entry).add_arg(ty, None)
                 }
             };
             // 读参数寄存器的那条 op（缺省是结果的定义者）

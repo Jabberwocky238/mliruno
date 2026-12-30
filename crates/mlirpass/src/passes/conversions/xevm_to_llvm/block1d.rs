@@ -31,8 +31,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
         return false;
     };
     let (elem, n) = match Shaped::of(ty, ctx).and_then(|s| s.shape) {
-        Some(&[Dim::Static(n)]) => (ctx.elem(ty).clone(), Some(n)),
-        _ => (ty.clone(), None),
+        Some(&[Dim::Static(n)]) => (ctx.elem(ty), Some(n)),
+        _ => (ty, None),
     };
     let mut base = String::from(if val.is_some() { "intel_sub_group_block_write_u" } else { "intel_sub_group_block_read_u" });
     base.push_str(&type_mangling(ctx, elem, false));
@@ -46,9 +46,9 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     if let Some(v) = val {
         name.push_str(&type_mangling(ctx, ty, true));
         args.push(v);
-        tys.push(ty.clone());
+        tys.push(ty);
     }
-    let ret = val.is_none().then(|| ty.clone());
+    let ret = val.is_none().then_some(ty);
     let fa = FuncAttrs { no_unwind: true, will_return: true, ..Default::default() };
     let Some(call) = device_call(b, o, &name, ret, &tys, args, &[], fa, false) else { return false };
     if val.is_some() {

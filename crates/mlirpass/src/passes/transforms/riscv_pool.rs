@@ -117,11 +117,11 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
         }
         let Some(&i) = slot.get(&v) else { continue };
         let f = func_of(cx.ssa, o).ok_or("常量不在函数里")?;
-        if !base_vals.contains_key(&f) {
+        if let std::collections::btree_map::Entry::Vacant(e) = base_vals.entry(f) {
             let entry = cx.ssa.region(cx.ssa.op(f).regions()[0]).blocks()[0];
             let mut c = Cursor { at: At::Start(entry) };
             let vals = bases.iter().enumerate().map(|(k, &b)| load_base(&mut cx, &mut c, k, b)).collect();
-            base_vals.insert(f, vals);
+            e.insert(vals);
         }
         let base = base_vals[&f][i / per_base];
         let offset = Lo12::Imm((i % per_base * w) as i64 - 2048);

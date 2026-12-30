@@ -170,7 +170,7 @@ impl<'a> Rule<'a> for InsertSliceOfTransferWrite {
         let mut b = ComposedApply::new(rw, op);
         let Some(indices) = resolve(ctx, &mut b, &parts, &dropped, &w.indices, op) else { return false };
         let dest_ty = b.rw().ssa().value(x.dest).ty();
-        let new = vector::TransferWriteOp { value_to_store: w.value_to_store, base: x.dest, indices, mask: Vec::new(), permutation_map: map, in_bounds: w.in_bounds.clone(), result: alloc::vec![dest_ty], ..Default::default() };
+        let new = vector::TransferWriteOp { value_to_store: w.value_to_store, base: x.dest, indices, mask: Vec::new(), permutation_map: map, in_bounds: w.in_bounds, result: alloc::vec![dest_ty], ..Default::default() };
         b.rw().replace_with(op, &new)
     }
 }
@@ -190,7 +190,7 @@ impl<'a> Rule<'a> for MergeConsecutiveExtractSlice {
         let (offsets, static_offsets) = Ofr::split(ctx, &offsets);
         let (sizes, static_sizes) = Ofr::split(ctx, &sizes);
         let (strides, static_strides) = Ofr::split(ctx, &strides);
-        let new = tensor::ExtractSliceOp { source: prev.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: x.result.clone(), ..Default::default() };
+        let new = tensor::ExtractSliceOp { source: prev.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: x.result, ..Default::default() };
         b.rw().replace_with(op, &new)
     }
 }
@@ -221,7 +221,7 @@ impl<'a> Rule<'a> for InsertSliceOfInsertSlice {
         let (offsets, static_offsets) = Ofr::split(ctx, &offsets);
         let (sizes, static_sizes) = Ofr::split(ctx, &sizes);
         let (strides, static_strides) = Ofr::split(ctx, &strides);
-        let new = tensor::InsertSliceOp { source: src.source, dest: x.dest, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: x.result.clone(), ..Default::default() };
+        let new = tensor::InsertSliceOp { source: src.source, dest: x.dest, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: x.result, ..Default::default() };
         b.rw().replace_with(op, &new)
     }
 }

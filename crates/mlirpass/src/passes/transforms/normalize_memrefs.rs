@@ -62,7 +62,7 @@ impl<E: Executor + Sync> Pass<E> for NormalizeMemRefs {
                 continue;
             }
             let Some(sig) = Signature::of(ctx, x.function_type) else { continue };
-            let mut sig = sig.clone();
+            let mut sig = sig;
             let mut changed = false;
             for t in sig.inputs.iter_mut().chain(sig.results.iter_mut()) {
                 if let Some(n) = normalize(ctx, *t) {

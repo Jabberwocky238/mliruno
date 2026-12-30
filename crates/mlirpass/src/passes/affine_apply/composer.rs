@@ -133,7 +133,7 @@ impl<'c, 's, 'a> MapComposer<'c, 's, 'a> {
             return false;
         }
         *slot = None;
-        let mut inner_ops = apply.map_operands.clone();
+        let mut inner_ops = apply.map_operands;
         self.canonicalize(ctx, &mut inner, &mut inner_ops);
         let replacement = inner.shifted(dims.len() as u32, syms.len() as u32).results.swap_remove(0);
         let k = inner.dims as usize;

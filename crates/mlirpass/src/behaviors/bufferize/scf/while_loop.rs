@@ -76,8 +76,7 @@ impl WhileLoop {
                 continue;
             }
             let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            let h1 = ty;
-            b.rw().set_arg_type(v, *h1);
+            b.rw().set_arg_type(v, *ty);
             let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, at);
             at = At::After(t);
             let t = b.ssa().op(t).results()[0];
@@ -196,7 +195,7 @@ impl<'a> Bufferize<'a> for scf::While {
             let ty = b.ssa().value(v).ty();
             after_types.push(if BufferAnalysis::is_tensor(ctx, ty) { b.buffer_type(ctx, v)? } else { ty });
         }
-        let results_ty: Vec<Ty> = (&after_types).iter().map(|t| t).copied().collect();
+        let results_ty: Vec<Ty> = after_types.clone();
         let new = b.rw().create(&scf::While { inits, results: results_ty, ..Default::default() }, op);
         let (nb, na) = (b.ssa().op(new).regions()[0], b.ssa().op(new).regions()[1]);
         b.rw().inline_region(self.before, nb);

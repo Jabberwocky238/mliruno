@@ -80,7 +80,7 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     let ctx = rw.ctx();
     let operands = rw.ssa().op(o).operands().to_vec();
     let results = rw.ssa().op(o).results().to_vec();
-    let res_tys: Vec<Ty> = results.iter().map(|&r| rw.ssa().value(r).ty().clone()).collect();
+    let res_tys: Vec<Ty> = results.iter().map(|&r| rw.ssa().value(r).ty()).collect();
     let Some(rank) = res_tys.first().and_then(|&t| ranked_tensor(ctx, t)) else { return };
     let rank = rank as u32;
     let id = AffineMap { dims: rank, syms: 0, results: (0..rank).map(mlirformat::AffineExpr::Dim).collect() };
@@ -98,7 +98,7 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
             continue;
         }
         let first = operands[0];
-        let shape = Shaped::of(rw.ssa().value(first).ty(), ctx).and_then(|s| s.shape.clone()).unwrap_or_default();
+        let shape = Shaped::of(rw.ssa().value(first).ty(), ctx).and_then(|s| s.shape).unwrap_or_default();
         let mut dynamic_sizes = Vec::new();
         for (i, d) in shape.iter().enumerate() {
             if matches!(d, Dim::Dynamic) {
@@ -111,7 +111,7 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
         let e = rw.create_at(&tensor::EmptyOp { dynamic_sizes, result: *result_ty, ..Default::default() }, before);
         outputs.push(rw.ssa().op(e).results()[0]);
     }
-    let result_tensors = res_tys.iter().map(|t| t).copied().collect();
+    let result_tensors = res_tys.clone();
     let g = rw.create_at(
         &linalg::Generic {
             inputs: operands.clone(),
@@ -125,7 +125,7 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     );
     let r = rw.ssa().op(g).regions()[0];
     let b = rw.add_block(r);
-    let elem = |t: Ty| Shaped::of(t, ctx).map_or_else(|| t.clone(), |s| s.elem);
+    let elem = |t: Ty| Shaped::of(t, ctx).map_or(t, |s| s.elem);
     let mut map = Mapping::new();
     for &v in &operands {
         let t = rw.ty_of(v);

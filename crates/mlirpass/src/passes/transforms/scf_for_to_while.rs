@@ -63,12 +63,12 @@ impl<'a> Rule<'a> for ForLoopLowering {
 
     fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(&body) = rw.ssa().region(r.region).blocks().first() else { return false };
-        let iv_ty = rw.ssa().value(rw.ssa().block(body).args()[0]).ty().clone();
+        let iv_ty = rw.ssa().value(rw.ssa().block(body).args()[0]).ty();
         let mut types: Vec<Ty> = alloc::vec![iv_ty];
-        types.extend(r.init_args.iter().map(|&v| rw.ssa().value(v).ty().clone()));
+        types.extend(r.init_args.iter().map(|&v| rw.ssa().value(v).ty()));
         let mut inits = alloc::vec![r.lower_bound];
         inits.extend_from_slice(&r.init_args);
-        let results_ty: Vec<Ty> = (&types).iter().map(|t| t).copied().collect();
+        let results_ty: Vec<Ty> = types.clone();
         let w = rw.create(&scf::While { inits, results: results_ty, attrs: r.attrs.clone(), ..Default::default() }, op);
         let (before_r, after_r) = { let rs = rw.ssa().op(w).regions(); (rs[0], rs[1]) };
         // before：比较归纳变量与上界，把参数原样交给 after

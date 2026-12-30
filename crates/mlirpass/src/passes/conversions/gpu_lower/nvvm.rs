@@ -136,10 +136,8 @@ impl<'a> Rule<'a> for Barrier {
         let ctx = rw.ctx();
         if let [named] = r.named_barrier[..] {
             let named = Cast::to(rw, named, llvm::LlvmStruct { fields: Some(alloc::vec![I32, I32]), ..Default::default() }.ty(ctx), op);
-            let h_res = I32;
-            let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(ctx, &[0]), res: h_res, ..Default::default() });
-            let h_res = I32;
-            let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(ctx, &[1]), res: h_res, ..Default::default() });
+            let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(ctx, &[0]), res: I32, ..Default::default() });
+            let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(ctx, &[1]), res: I32, ..Default::default() });
             rw.create(&nvvm::BarrierOp { barrier_id: Some(id), number_of_threads: Some(n), ..Default::default() }, op);
         } else {
             match r.scope.unwrap_or(gpu::BarrierScope::workgroup) {
@@ -165,17 +163,14 @@ impl<'a> Rule<'a> for Shuffle {
 
     fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let ty = r.shuffle_result.clone();
+        let ty = r.shuffle_result;
         let none = IntegerOverflowFlags::none;
-        let one = rw.llvm_const_bits(ctx, 32, (1) as u64, At::Before(op));
+        let one = rw.llvm_const_bits(ctx, 32, 1_u64, At::Before(op));
         let minus1 = rw.llvm_const_bits(ctx, 32, u64::MAX, At::Before(op));
-        let thirty_two = rw.llvm_const_bits(ctx, 32, (32) as u64, At::Before(op));
-        let h_res = I32;
-        let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: h_res, ..Default::default() });
-        let h_res = I32;
-        let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: h_res, ..Default::default() });
-        let h_res = I32;
-        let clamp = if r.mode == gpu::ShuffleMode::up { lead } else { Cast::make(rw, op, &llvm::SubOp { lhs: r.width, rhs: one, overflow_flags: none, res: h_res, ..Default::default() }) };
+        let thirty_two = rw.llvm_const_bits(ctx, 32, 32_u64, At::Before(op));
+        let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: I32, ..Default::default() });
+        let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: I32, ..Default::default() });
+        let clamp = if r.mode == gpu::ShuffleMode::up { lead } else { Cast::make(rw, op, &llvm::SubOp { lhs: r.width, rhs: one, overflow_flags: none, res: I32, ..Default::default() }) };
         let kind = match r.mode {
             gpu::ShuffleMode::xor => nvvm::ShflKind::bfly,
             gpu::ShuffleMode::up => nvvm::ShflKind::up,
@@ -184,15 +179,14 @@ impl<'a> Rule<'a> for Shuffle {
         };
         let valid = rw.ssa().op(op).results()[1];
         let used = rw.ssa().value(valid).has_uses();
-        let res = if used { llvm::LlvmStruct { fields: Some(alloc::vec![ty, Ty::I1]), ..Default::default() }.ty(ctx) } else { ty.clone() };
+        let res = if used { llvm::LlvmStruct { fields: Some(alloc::vec![ty, Ty::I1]), ..Default::default() }.ty(ctx) } else { ty };
         let shfl = Cast::make(
             rw,
             op,
-            &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res: res, ..Default::default() },
+            &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res, ..Default::default() },
         );
         if used {
-            let h_res = ty;
-            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(ctx, &[0]), res: h_res, ..Default::default() });
+            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(ctx, &[0]), res: ty, ..Default::default() });
             let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(ctx, &[1]), res: mlircontext::Ty::I1, ..Default::default() });
             Cast::replace(rw, op, &[v, p]);
         } else {

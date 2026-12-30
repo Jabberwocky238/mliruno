@@ -50,7 +50,7 @@ impl ReconcileUnrealizedCasts {
         let is_cast = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).exists() && ssa.op(o).name() == NAME;
         // 1. 沿转换链找类型对得上的输入
         for &c in casts.iter().rev() {
-            let results: Vec<Ty> = ssa.op(c).results().iter().map(|&v| ssa.value(v).ty().clone()).collect();
+            let results: Vec<Ty> = ssa.op(c).results().iter().map(|&v| ssa.value(v).ty()).collect();
             let mut next = Some(c);
             while let Some(n) = next {
                 let inputs = ssa.op(n).operands().to_vec();

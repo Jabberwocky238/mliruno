@@ -788,7 +788,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                     changed = true;
                 }
                 if changed {
-                    self.branches.set_operands(&mut self.cx.ssa, t, k, new);
+                    self.branches.set_operands(self.cx.ssa, t, k, new);
                 }
             }
         }

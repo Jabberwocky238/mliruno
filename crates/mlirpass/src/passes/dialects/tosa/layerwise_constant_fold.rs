@@ -69,9 +69,9 @@ fn tosa_const<'a>(rw: &Rewriter<'_, 'a>, v: ValueId) -> Option<Const> {
 /// 元素常量；值全相同时记成 splat（同 `DenseElementsAttr::get`）
 fn dense(ty: Ty, values: Vec<Scalar>) -> Const {
     if values.len() > 1 && values.iter().all(|v| *v == values[0]) {
-        return Const::splat(values[0], ty.clone());
+        return Const::splat(values[0], ty);
     }
-    Const { ty: ty.clone(), values, elements: true }
+    Const { ty, values, elements: true }
 }
 
 /// 新建 `tosa.const` 替换 `op`
@@ -101,8 +101,8 @@ impl<'a> Rule<'a> for FoldReciprocal {
             return false;
         }
         let Some(one) = ApFloat::from_f64(*kind, 1.0) else { return false };
-        let Some(value) = input.map(r.output.clone(), |s| Some(Scalar::Float(one.div(s.float()?)))) else { return false };
-        replace_with_const(rw, op, value, r.output.clone())
+        let Some(value) = input.map(r.output, |s| Some(Scalar::Float(one.div(s.float()?)))) else { return false };
+        replace_with_const(rw, op, value, r.output)
     }
 }
 
@@ -128,7 +128,7 @@ impl<'a> Rule<'a> for FoldTranspose {
         let n: i64 = in_shape.iter().product();
         if input.is_splat() || n == 0 {
             let values = if n == 0 { Vec::new() } else { vec![input.at(0)] };
-            return replace_with_const(rw, op, dense(t.output, values), t.output.clone());
+            return replace_with_const(rw, op, dense(t.output, values), t.output);
         }
         // 输出的步长；输入第 d 维对应输出的第 inv[d] 维
         let rank = out_shape.len();
@@ -150,7 +150,7 @@ impl<'a> Rule<'a> for FoldTranspose {
             }
             out[dst as usize] = input.at(src as usize);
         }
-        let ty = t.output.clone();
+        let ty = t.output;
         replace_with_const(rw, op, dense(ty, out), ty)
     }
 }
@@ -275,7 +275,7 @@ impl<'a, T: Reduction + mlircontext::Op + 'static> Rule<'a> for Reduce<T> {
             }
             out.push(Scalar::Int(acc));
         }
-        let ty = output.clone();
+        let ty = *output;
         replace_with_const(rw, op, dense(ty, out), ty)
     }
 }

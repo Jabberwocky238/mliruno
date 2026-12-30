@@ -149,7 +149,7 @@ impl<'a> Fold<'a> for vector::InsertOp {
         if values.iter().all(|v| *v == values[0]) {
             values.truncate(1);
         }
-        attr(ctx, Const { ty: self.result.clone(), values, elements: true })
+        attr(ctx, Const { ty: self.result, values, elements: true })
     }
 
     /// 原地：常量的动态下标并进静态下标（`extractInsertFoldConstantOp`）；目标是同一位置的 `insert` 时
@@ -214,7 +214,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         if let Some(k) = konst(ctx, c, 0).filter(|k| k.elements) {
             let vector = Shaped::of(self.result, ctx).is_some();
             if k.is_splat() {
-                return if vector { filled(ctx, k.values[0], self.result) } else { attr(ctx, Const { ty: self.result.clone(), values: alloc::vec![k.values[0]], elements: false }) };
+                return if vector { filled(ctx, k.values[0], self.result) } else { attr(ctx, Const { ty: self.result, values: alloc::vec![k.values[0]], elements: false }) };
             }
             if Shaped::vector(src_ty, ctx).is_some_and(|v| v.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_))))) || !dynamics.is_empty() || stat.contains(&DYNAMIC) {
                 return None;
@@ -226,14 +226,14 @@ impl<'a> Fold<'a> for vector::ExtractOp {
                 start += usize::try_from(stat.get(i).copied().unwrap_or(0)).ok()? * stride;
             }
             if !vector {
-                return attr(ctx, Const { ty: self.result.clone(), values: alloc::vec![k.at(start)], elements: false });
+                return attr(ctx, Const { ty: self.result, values: alloc::vec![k.at(start)], elements: false });
             }
             let n = ctx.element_count(self.result)?;
             let mut values: Vec<_> = (start..start + n).map(|i| k.at(i)).collect();
             if values.iter().all(|v| *v == values[0]) {
                 values.truncate(1);
             }
-            return attr(ctx, Const { ty: self.result.clone(), values, elements: true });
+            return attr(ctx, Const { ty: self.result, values, elements: true });
         }
         // `ExtractFromInsertTransposeChainState`：位置正好是某次插入的位置
         if let Some(Chain::Value(v)) = insert_transpose_chain(ssa, self, &stat, &dynamics) {
@@ -553,7 +553,7 @@ impl<'a> Fold<'a> for vector::Shuffle {
                 m if m < t1[0] => k1.as_ref().map_or(fill, |k| k.at(m as usize)),
                 m => k2.as_ref().map_or(fill, |k| k.at((m - t1[0]) as usize))})
             .collect();
-        attr(ctx, Const { ty: self.vector.clone(), values, elements: true })
+        attr(ctx, Const { ty: self.vector, values, elements: true })
     }
 
     /// 是 poison 的操作数：mask 里指向它的下标改成 poison 下标。MLIR `foldShufflePoisonOperandToMask`
@@ -643,7 +643,7 @@ impl<'a> Fold<'a> for vector::FromElementsOp {
         if values.iter().all(|v| *v == values[0]) {
             values.truncate(1);
         }
-        attr(ctx, Const { ty: self.dest.clone(), values, elements: true })
+        attr(ctx, Const { ty: self.dest, values, elements: true })
     }
 }
 
@@ -711,7 +711,7 @@ fn order_preserving(ctx: &Context, perm: &[i64], src: Ty) -> bool {
 
 /// 常量换成类型 `ty`（元素不变：splat 仍是 splat，同 `DenseElementsAttr::reshape`）
 fn reshaped(ctx: &Context, k: Const, ty: Ty) -> Option<Vec<Folded>> {
-    attr(ctx, Const { ty: ty.clone(), values: k.values, elements: true })
+    attr(ctx, Const { ty, values: k.values, elements: true })
 }
 
 /// `TransposeOp::fold`：splat 常量、poison、保持顺序的同类型置换
@@ -809,7 +809,7 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
             let mut d = slice.len();
             loop {
                 if d == 0 {
-                    return attr(ctx, Const { ty: self.result.clone(), values, elements: true });
+                    return attr(ctx, Const { ty: self.result, values, elements: true });
                 }
                 d -= 1;
                 pos[d] += 1;
@@ -942,21 +942,21 @@ fn fold_transfer(ssa: &StaticSingleAssignment<'_>, base: ValueId, indices: &[Val
             }
         }
         if changed {
-            return Some((ctx.attr(AttrData::Array(new.into_iter().map(AttrData::Bool).map(|a| ctx.attr(a)).collect())), mask.to_vec(), map_attr.clone()));
+            return Some((ctx.attr(AttrData::Array(new.into_iter().map(AttrData::Bool).map(|a| ctx.attr(a)).collect())), mask.to_vec(), map_attr));
         }
     }
     // 遮罩全真：去掉
     if let Some(&m) = mask.first()
         && mask_format(ssa, m) == Some(true)
     {
-        return Some((bounds_attr.clone(), Vec::new(), map_attr.clone()));
+        return Some((bounds_attr, Vec::new(), map_attr));
     }
     // 只有一个元素的 1 维向量：映射换成次恒等
     if vshape == [Dim::Static(1)] && !shaped.is_empty() {
         let n = shaped.len() as u32;
         let minor = AffineMap { dims: n, syms: 0, results: alloc::vec![AffineExpr::Dim(n - 1)] };
         if map != minor {
-            return Some((bounds_attr.clone(), mask.to_vec(), minor.attr(ctx)));
+            return Some((bounds_attr, mask.to_vec(), minor.attr(ctx)));
         }
     }
     None

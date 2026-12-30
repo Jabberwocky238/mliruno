@@ -27,7 +27,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     }
     let (tdesc, offsets, kind) = if let Some(r) = b.ssa.op(o).get::<xegpu::LoadNdOp>() {
         let tr = r.transpose.as_ref().and_then(|a| Const::ints_of(ctx, *a)).is_some_and(|t| t.first() == Some(&1));
-        (r.tensor_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), Kind::Load { res: r.value.clone(), packed: r.packed, transpose: tr, cc: load_cc(r.l1_hint, r.l3_hint) })
+        (r.tensor_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), Kind::Load { res: r.value, packed: r.packed, transpose: tr, cc: load_cc(r.l1_hint, r.l3_hint) })
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::StoreNdOp>() {
         (r.tensor_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), Kind::Store { val: { let n = c.operand(b, r.value); if Shaped::of(b.ty(n), ctx).and_then(|s| s.shape).is_none() { r.value } else { n } }, cc: store_cc(r.l1_hint, r.l3_hint) })
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::PrefetchNdOp>() {
@@ -54,9 +54,8 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
     let at = At::Before(o);
     let src_ty = b.ty(r.source);
     let i32t = Ty::I32;
-    let payload_ty = vec_of(ctx, 8, i32t.clone());
-    let h_result = payload_ty;
-    let mut payload = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0>"), ty: Some(payload_ty.clone()) }), result: h_result, ..Default::default() }, at);
+    let payload_ty = vec_of(ctx, 8, i32t);
+    let mut payload = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0>"), ty: Some(payload_ty) }), result: payload_ty, ..Default::default() }, at);
     let memref = Shaped::memref(src_ty, ctx);
     let mut base = c.operand(b, r.source);
     if memref.is_none() && b.ty(base) != Ty::I64 {
@@ -103,7 +102,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     let ctx = &b.ssa.ctx().clone();
     let at = At::Before(o);
     let rank = td.dims.len();
-    let mut elem = td.elem.clone();
+    let mut elem = td.elem;
     let mut ebits = bits(ctx, elem);
     let mut tile_w = td.dims[rank - 1];
     let mut wscale = 1;
@@ -141,13 +140,12 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
         let as64 = b.value(&vector::BitCastOp { source: payload, result: result_ty, ..Default::default() }, at);
         let extract = |b: &mut Build<'_, '_>, v: ValueId, pos: i64, t: Ty| { let result = t; b.value(&vector::ExtractOp { source: v, static_position: ctx.dense_array(64, &[pos]), result, ..Default::default() }, at) };
         let base = extract(b, as64, 0, Ty::I64);
-        let w = extract(b, payload, 2, i32t.clone());
-        let h = extract(b, payload, 3, i32t.clone());
-        let pitch = extract(b, payload, 4, i32t.clone());
+        let w = extract(b, payload, 2, i32t);
+        let h = extract(b, payload, 3, i32t);
+        let pitch = extract(b, payload, 4, i32t);
         let mut off_w = Conv::ofr(b, &offsets[rank - 1], i32t, at);
         let off_h = Conv::ofr(b, &offsets[rank - 2], i32t, at);
-        let h_res = ptr_t;
-        let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: h_res, ..Default::default() }, at);
+        let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: ptr_t, ..Default::default() }, at);
         let result_ty = i32t;
         let mut wb = b.value(&arith::MulI { lhs: w, rhs: ebs, result: result_ty, ..Default::default() }, at);
         let result_ty = i32t;
@@ -166,7 +164,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                 let mut src = val;
                 let t = b.ty(src);
                 if Shaped::of(t, ctx).and_then(|s| s.shape).is_some_and(|s| s.len() > 1) {
-                    src = b.value(&vector::ShapeCastOp { source: src, result: vec_of(ctx, lanes(ctx, t), ctx.elem(t).clone()), ..Default::default() }, at);
+                    src = b.value(&vector::ShapeCastOp { source: src, result: vec_of(ctx, lanes(ctx, t), ctx.elem(t)), ..Default::default() }, at);
                 }
                 let st = b.ty(src);
                 if Shaped::of(st, ctx).and_then(|s| s.shape).is_none() {
@@ -194,13 +192,13 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                     tile_w = tile_w * ebits / 32;
                     ebits = 32;
                 }
-                let flat = vec_of(ctx, lanes(ctx, res), ctx.elem(res).clone());
+                let flat = vec_of(ctx, lanes(ctx, res), ctx.elem(res));
                 let loaded = encode(ctx, flat, if vnni { Ty::I32 } else { ctx.int(ebits as u32) });
                 let v = b.value(
                     &xevm::BlockLoad2dOp { ptr, base_width: wb, base_height: h, base_pitch: pb, x: off_w, y: off_h, elem_size_in_bits: ctx.attr(AttrData::int(i128::from(ebits), Some(Ty::I32))), tile_width: ctx.attr(AttrData::int(i128::from(tile_w), Some(Ty::I32))), tile_height: ctx.attr(AttrData::int(i128::from(tile_h), Some(Ty::I32))), v_blocks: ctx.attr(AttrData::int(i128::from(td.array_len), Some(Ty::I32))), transpose: ctx.attr(AttrData::Bool(transpose)), pack_register: ctx.attr(AttrData::Bool(vnni)), cache_control: Some(cc), res: loaded, ..Default::default() },
                     at,
                 );
-                let v = b.value(&vector::BitCastOp { source: v, result: encode(ctx, loaded, ctx.elem(res).clone()), ..Default::default() }, at);
+                let v = b.value(&vector::BitCastOp { source: v, result: encode(ctx, loaded, ctx.elem(res)), ..Default::default() }, at);
                 Conv::replace(b, o, v);
             }
         }
@@ -210,8 +208,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     let i64t = Ty::I64;
     let off = Conv::ofr(b, &offsets[0], i64t, at);
     let ebs_n = ebits / 8;
-    let h_result = i64t;
-    let ebs = b.value(&arith::Constant { value: ctx.attr(AttrData::int(i128::from(ebs_n), Some(Ty::I64))), result: h_result, ..Default::default() }, at);
+    let ebs = b.value(&arith::Constant { value: ctx.attr(AttrData::int(i128::from(ebs_n), Some(Ty::I64))), result: i64t, ..Default::default() }, at);
     // createOrFold：常量相乘、乘 1、加 0 直接折掉
     let byte_off = match (b.ssa.const_int(off).map(ApInt::signed), ebs_n) {
         (Some(k), n) => b.value(&arith::Constant { value: ctx.attr(AttrData::int(i128::from(k as i64 * n), Some(Ty::I64))), result: i64t, ..Default::default() }, at),
@@ -220,8 +217,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     };
     let result_ty = i64t;
     let addr = if b.ssa.const_int(byte_off).map(ApInt::signed) == Some(0) { payload } else { b.value(&arith::AddI { lhs: payload, rhs: byte_off, result: result_ty, ..Default::default() }, at) };
-    let h_res = ptr_t;
-    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
+    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_t, ..Default::default() }, at);
     match kind {
         Kind::Store { val, cc } => {
             let mut src = val;

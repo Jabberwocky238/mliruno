@@ -142,7 +142,7 @@ pub(crate) trait IrBuild<'a> {
     /// `arith.constant k : i<w>`（`i1` 写成 `true` / `false`）
     fn int_const(&mut self, ctx: &Context, w: u32, k: i64, at: At) -> ValueId {
         let ty = ctx.int(w);
-        self.new_value(&arith::Constant { value: ctx.integer(i128::from(k), ty.clone()), result: ty, ..Default::default() }, at)
+        self.new_value(&arith::Constant { value: ctx.integer(i128::from(k), ty), result: ty, ..Default::default() }, at)
     }
 
     /// `llvm.mlir.constant`：`w` 位整数常量，值取位模式 `v` 的低 `w` 位，按有符号写；`i1` 写成 `true` / `false`
@@ -154,7 +154,7 @@ pub(crate) trait IrBuild<'a> {
             ctx.attr(AttrData::Bool(low & 1 == 1))
         } else {
             let signed = if w >= 64 { low as i64 } else { ((low << (64 - w)) as i64) >> (64 - w) };
-            ctx.attr(AttrData::int(i128::from(signed), Some(ty.clone())))
+            ctx.attr(AttrData::int(i128::from(signed), Some(ty)))
         };
         self.new_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, at)
     }

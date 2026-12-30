@@ -25,9 +25,9 @@ impl SliceExtraction<'_> {
             offsets: self.offsets.to_vec(),
             sizes: self.sizes.to_vec(),
             strides: self.strides.to_vec(),
-            static_offsets: self.statics[0].clone(),
-            static_sizes: self.statics[1].clone(),
-            static_strides: self.statics[2].clone(),
+            static_offsets: self.statics[0],
+            static_sizes: self.statics[1],
+            static_strides: self.statics[2],
             result: ty,
             ..Default::default()
         };

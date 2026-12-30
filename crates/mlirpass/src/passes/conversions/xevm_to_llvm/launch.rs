@@ -42,9 +42,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
     let call = match dim {
         Some(d) => {
             let i32t = Ty::I32;
-            let h_res = i32t;
-            let v = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(d.into(), Some(i32t.clone()))), res: h_res, ..Default::default() }, At::Before(o));
-            device_call(b, o, &mangle(ctx, base, &[i32t.clone()], &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
+            let v = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(d.into(), Some(i32t))), res: i32t, ..Default::default() }, At::Before(o));
+            device_call(b, o, &mangle(ctx, base, std::slice::from_ref(&i32t), &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
         }
         None => device_call(b, o, &mangle(ctx, base, &[], &[]), Some(ret), &[], vec![], &[], fa, true),
     };

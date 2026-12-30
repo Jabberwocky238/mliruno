@@ -53,7 +53,7 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for c in clones {
             let Some(x) = rw.ssa().op(c).get::<bufferization::CloneOp>() else { continue };
-            let output = x.output.clone();
+            let output = x.output;
             let at = At::Before(c);
             let Some(shape) = Shaped::dims_of(output, ctx) else {
                 let alloc = unranked(&mut rw, &x, at);
@@ -115,7 +115,7 @@ fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
 /// 无秩的 clone：逐维取长度存进 `memref<?xindex>`、乘出总长，分配一维的再 `memref.reshape` 回去
 fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> ValueId {
     let ctx = rw.ctx();
-    let output = x.output.clone();
+    let output = x.output;
     let zero = index(rw, 0, at);
     let one = index(rw, 1, at);
     let r = rw.create_at(&memref::RankOp { memref: x.input, result: Ty::INDEX, ..Default::default() }, at);

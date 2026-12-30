@@ -35,7 +35,7 @@ impl<'a> Select<'a> for llvm::GEPOp {
         for (i, &k) in raw.iter().enumerate() {
             let idx = if k == DYNAMIC {
                 let Some(&v) = dynamic.next() else { return false };
-                e.const_int(ctx, v).map_or(Err(v), Ok)
+                e.const_int(ctx, v).ok_or(v)
             } else {
                 Ok(k)
             };

@@ -75,8 +75,8 @@ impl<'a> Rule<'a> for OptimizeLoadNd {
         if orig == shape {
             return false;
         }
-        let value = ctx.vector(&shape, ctx.elem(l.value).clone());
-        rw.replace_with(op, &xegpu::LoadNdOp { value: value, ..l.clone() })
+        let value = ctx.vector(&shape, ctx.elem(l.value));
+        rw.replace_with(op, &xegpu::LoadNdOp { value, ..l.clone() })
     }
 }
 

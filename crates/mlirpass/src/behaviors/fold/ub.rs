@@ -17,7 +17,7 @@ pub(super) fn poison(ctx: &Context) -> Attr {
 
 impl<'a> Fold<'a> for ub::PoisonOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.value.clone().unwrap_or_else(|| poison(ssa.ctx())))])
+        Some(vec![Folded::Attr(self.value.unwrap_or_else(|| poison(ssa.ctx())))])
     }
 }
 
@@ -29,7 +29,7 @@ impl<'a> Materialize<'a> for ub::PoisonOp {
             return None;
         }
         Some(Self {
-            value: (value != poison(ctx)).then(|| value.clone()),
+            value: (value != poison(ctx)).then_some(value),
             result: ty,
             ..Default::default()
         })

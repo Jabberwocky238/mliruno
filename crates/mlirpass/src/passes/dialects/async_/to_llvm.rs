@@ -84,7 +84,7 @@ fn convert_async(ctx: &Context, t: Ty) -> Option<Ty> {
 }
 
 fn sym(ctx: &Context, name: &str) -> Attr {
-    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))
+    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))
 }
 
 /// `convert-async-to-llvm`
@@ -122,27 +122,27 @@ impl<'c> Conv<'c> {
         let ctx = &ssa.ctx().clone();
         let (p, i1, i64) = (ptr(ctx), Ty::I1, Ty::I64);
         let decls: [(&str, Vec<Ty>, Vec<Ty>); 22] = [
-            (ADD_REF, alloc::vec![p.clone(), i64.clone()], alloc::vec![]),
-            (DROP_REF, alloc::vec![p.clone(), i64.clone()], alloc::vec![]),
-            (CREATE_TOKEN, alloc::vec![], alloc::vec![p.clone()]),
-            (CREATE_VALUE, alloc::vec![i64.clone()], alloc::vec![p.clone()]),
-            (CREATE_GROUP, alloc::vec![i64.clone()], alloc::vec![p.clone()]),
-            (EMPLACE_TOKEN, alloc::vec![p.clone()], alloc::vec![]),
-            (EMPLACE_VALUE, alloc::vec![p.clone()], alloc::vec![]),
-            (SET_TOKEN_ERROR, alloc::vec![p.clone()], alloc::vec![]),
-            (SET_VALUE_ERROR, alloc::vec![p.clone()], alloc::vec![]),
-            (IS_TOKEN_ERROR, alloc::vec![p.clone()], alloc::vec![i1.clone()]),
-            (IS_VALUE_ERROR, alloc::vec![p.clone()], alloc::vec![i1.clone()]),
-            (IS_GROUP_ERROR, alloc::vec![p.clone()], alloc::vec![i1.clone()]),
-            (AWAIT_TOKEN, alloc::vec![p.clone()], alloc::vec![]),
-            (AWAIT_VALUE, alloc::vec![p.clone()], alloc::vec![]),
-            (AWAIT_GROUP, alloc::vec![p.clone()], alloc::vec![]),
-            (EXECUTE, alloc::vec![p.clone(), p.clone()], alloc::vec![]),
-            (GET_VALUE_STORAGE, alloc::vec![p.clone()], alloc::vec![p.clone()]),
-            (ADD_TOKEN_TO_GROUP, alloc::vec![p.clone(), p.clone()], alloc::vec![i64.clone()]),
-            (AWAIT_TOKEN_AND_EXECUTE, alloc::vec![p.clone(), p.clone(), p.clone()], alloc::vec![]),
-            (AWAIT_VALUE_AND_EXECUTE, alloc::vec![p.clone(), p.clone(), p.clone()], alloc::vec![]),
-            (AWAIT_ALL_AND_EXECUTE, alloc::vec![p.clone(), p.clone(), p.clone()], alloc::vec![]),
+            (ADD_REF, alloc::vec![p, i64], alloc::vec![]),
+            (DROP_REF, alloc::vec![p, i64], alloc::vec![]),
+            (CREATE_TOKEN, alloc::vec![], alloc::vec![p]),
+            (CREATE_VALUE, alloc::vec![i64], alloc::vec![p]),
+            (CREATE_GROUP, alloc::vec![i64], alloc::vec![p]),
+            (EMPLACE_TOKEN, alloc::vec![p], alloc::vec![]),
+            (EMPLACE_VALUE, alloc::vec![p], alloc::vec![]),
+            (SET_TOKEN_ERROR, alloc::vec![p], alloc::vec![]),
+            (SET_VALUE_ERROR, alloc::vec![p], alloc::vec![]),
+            (IS_TOKEN_ERROR, alloc::vec![p], alloc::vec![i1]),
+            (IS_VALUE_ERROR, alloc::vec![p], alloc::vec![i1]),
+            (IS_GROUP_ERROR, alloc::vec![p], alloc::vec![i1]),
+            (AWAIT_TOKEN, alloc::vec![p], alloc::vec![]),
+            (AWAIT_VALUE, alloc::vec![p], alloc::vec![]),
+            (AWAIT_GROUP, alloc::vec![p], alloc::vec![]),
+            (EXECUTE, alloc::vec![p, p], alloc::vec![]),
+            (GET_VALUE_STORAGE, alloc::vec![p], alloc::vec![p]),
+            (ADD_TOKEN_TO_GROUP, alloc::vec![p, p], alloc::vec![i64]),
+            (AWAIT_TOKEN_AND_EXECUTE, alloc::vec![p, p, p], alloc::vec![]),
+            (AWAIT_VALUE_AND_EXECUTE, alloc::vec![p, p, p], alloc::vec![]),
+            (AWAIT_ALL_AND_EXECUTE, alloc::vec![p, p, p], alloc::vec![]),
             (GET_NUM_WORKER_THREADS, alloc::vec![], alloc::vec![Ty::INDEX]),
         ];
         for (name, inputs, results) in decls {
@@ -165,7 +165,7 @@ impl<'c> Conv<'c> {
         let fty = Cursor::fixed_type(ctx, "!llvm.func<void (ptr)>");
         let f = self.b(ssa).op(
             &llvm::LLVMFuncOp {
-                sym_name: ctx.str_attr(&RESUME),
+                sym_name: ctx.str_attr(RESUME),
                 function_type: ctx.attr(AttrData::Type(fty)),
                 sym_visibility: Some(ctx.str_attr("private")),
                 ..Default::default()
@@ -187,18 +187,17 @@ impl<'c> Conv<'c> {
         if self.has_symbol(ssa, name) {
             return;
         }
-        self.b(ssa).op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(Cursor::fixed_type(ctx, ty))), ..Default::default() }, At::Start(self.body));
+        self.b(ssa).op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(Cursor::fixed_type(ctx, ty))), ..Default::default() }, At::Start(self.body));
     }
 
     fn call(&self, ssa: &mut StaticSingleAssignment<'_>, callee: &str, operands: Vec<ValueId>, results: Vec<Ty>, at: At) -> OpId {
         let ctx = &ssa.ctx().clone();
-        let results = results.iter().map(|t| t).copied().collect();
+        let results = results.clone();
         self.b(ssa).op(&func::Call { callee: sym(ctx, callee), operands, results, ..Default::default() }, at)
     }
 
     fn llvm_const(&self, ssa: &mut StaticSingleAssignment<'_>, value: Attr, res: Ty, at: At) -> ValueId {
-        let h4 = res;
-        self.b(ssa).value(&llvm::ConstantOp { value, res: h4, ..Default::default() }, at)
+        self.b(ssa).value(&llvm::ConstantOp { value, res, ..Default::default() }, at)
     }
 
     fn resume_ptr(&self, ssa: &mut StaticSingleAssignment<'_>, at: At) -> ValueId {
@@ -216,8 +215,7 @@ impl<'c> Conv<'c> {
         if conv == ty {
             return v;
         }
-        let h2 = conv;
-        self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![h2], ..Default::default() }, at)
+        self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![conv], ..Default::default() }, at)
     }
 
     /// 用 `v` 顶替 `op` 唯一的结果并删掉 `op`
@@ -240,20 +238,14 @@ impl<'c> Conv<'c> {
         } else if let Some(c) = ssa.op(op).get::<async_::CoroBeginOp>() {
             let i64 = Ty::I64;
             let mut b = self.b(ssa);
-            let h_res = i64;
-            let size = b.value(&llvm::CoroSizeOp { res: h_res, ..Default::default() }, at);
-            let h_res = i64;
-            let align = b.value(&llvm::CoroAlignOp { res: h_res, ..Default::default() }, at);
-            let h_res = i64;
-            let sum = b.value(&llvm::AddOp { lhs: size, rhs: align, res: h_res, ..Default::default() }, at);
-            let one = self.llvm_const(ssa, ctx.attr(AttrData::int(1, Some(i64.clone()))), i64.clone(), at);
-            let h_res = i64;
-            let less = self.b(ssa).value(&llvm::SubOp { lhs: sum, rhs: one, res: h_res, ..Default::default() }, at);
-            let zero = self.llvm_const(ssa, ctx.attr(AttrData::int(0, Some(i64.clone()))), i64.clone(), at);
-            let h_res = i64;
-            let neg = self.b(ssa).value(&llvm::SubOp { lhs: zero, rhs: align, res: h_res, ..Default::default() }, at);
-            let h_res = i64;
-            let rounded = self.b(ssa).value(&llvm::AndOp { lhs: less, rhs: neg, res: h_res, ..Default::default() }, at);
+            let size = b.value(&llvm::CoroSizeOp { res: i64, ..Default::default() }, at);
+            let align = b.value(&llvm::CoroAlignOp { res: i64, ..Default::default() }, at);
+            let sum = b.value(&llvm::AddOp { lhs: size, rhs: align, res: i64, ..Default::default() }, at);
+            let one = self.llvm_const(ssa, ctx.attr(AttrData::int(1, Some(i64))), i64, at);
+            let less = self.b(ssa).value(&llvm::SubOp { lhs: sum, rhs: one, res: i64, ..Default::default() }, at);
+            let zero = self.llvm_const(ssa, ctx.attr(AttrData::int(0, Some(i64))), i64, at);
+            let neg = self.b(ssa).value(&llvm::SubOp { lhs: zero, rhs: align, res: i64, ..Default::default() }, at);
+            let rounded = self.b(ssa).value(&llvm::AndOp { lhs: less, rhs: neg, res: i64, ..Default::default() }, at);
             self.llvm_decl(ssa, "aligned_alloc", "!llvm.func<ptr (i64, i64)>");
             let h_ptr = ptr(ctx);
             let alloc = self.b(ssa).value(
@@ -298,7 +290,7 @@ impl<'c> Conv<'c> {
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeCreateOp>() {
             // 新调用先保留 async 类型（后面的 op 还要按类型选 API），最后统一换成 `!llvm.ptr`
             if kind(ctx, c.result) == Some(Kind::Token) {
-                let call = self.call(ssa, CREATE_TOKEN, Vec::new(), alloc::vec![c.result.clone()], at);
+                let call = self.call(ssa, CREATE_TOKEN, Vec::new(), alloc::vec![c.result], at);
                 let r = ssa.op(call).results()[0];
                 Self::replace(ssa, op, &[r]);
             } else {
@@ -319,13 +311,13 @@ impl<'c> Conv<'c> {
                     at,
                 );
                 let size = self.b(ssa).value(&llvm::PtrToIntOp { arg: gep, res: mlircontext::Ty::I64, ..Default::default() }, at);
-                let call = self.call(ssa, CREATE_VALUE, alloc::vec![size], alloc::vec![c.result.clone()], at);
+                let call = self.call(ssa, CREATE_VALUE, alloc::vec![size], alloc::vec![c.result], at);
                 let r = ssa.op(call).results()[0];
                 Self::replace(ssa, op, &[r]);
             }
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeCreateGroupOp>() {
             let size = self.llvm_operand(ssa, c.size, at);
-            let call = self.call(ssa, CREATE_GROUP, alloc::vec![size], alloc::vec![c.result.clone()], at);
+            let call = self.call(ssa, CREATE_GROUP, alloc::vec![size], alloc::vec![c.result], at);
             let r = ssa.op(call).results()[0];
             Self::replace(ssa, op, &[r]);
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeSetAvailableOp>() {
@@ -376,8 +368,7 @@ impl<'c> Conv<'c> {
             let call = self.call(ssa, GET_VALUE_STORAGE, alloc::vec![c.storage], alloc::vec![ptr(ctx)], at);
             let p = ssa.op(call).results()[0];
             let ty = self.types.convert(ctx, c.result);
-            let h_res = ty;
-            let v = self.b(ssa).value(&llvm::LoadOp { addr: p, res: h_res, ..Default::default() }, at);
+            let v = self.b(ssa).value(&llvm::LoadOp { addr: p, res: ty, ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeAddToGroupOp>() {
             let call = self.call(ssa, ADD_TOKEN_TO_GROUP, alloc::vec![c.operand, c.group], alloc::vec![Ty::I64], at);
@@ -385,8 +376,7 @@ impl<'c> Conv<'c> {
             let old = ssa.op(op).results()[0];
             let v = if ssa.value(old).has_uses() {
                 // 结果原是 index：同上游的类型转换，接一个 unrealized_conversion_cast
-                let h1 = mlircontext::Ty::INDEX;
-                self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![r], outputs: alloc::vec![h1], ..Default::default() }, at)
+                self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![r], outputs: alloc::vec![mlircontext::Ty::INDEX], ..Default::default() }, at)
             } else {
                 r
             };
@@ -407,8 +397,7 @@ impl<'c> Conv<'c> {
         let ctx = &ssa.ctx().clone();
         let at = At::Before(op);
         let n = ctx.attr_data(count).as_i64().map_or(1, i128::from);
-        let h1 = mlircontext::Ty::I64;
-        let c = self.b(ssa).value(&arith::Constant { value: ctx.attr(AttrData::int(n, Some(Ty::I64))), result: h1, ..Default::default() }, at);
+        let c = self.b(ssa).value(&arith::Constant { value: ctx.attr(AttrData::int(n, Some(Ty::I64))), result: mlircontext::Ty::I64, ..Default::default() }, at);
         self.call(ssa, f, alloc::vec![operand, c], Vec::new(), at);
         ssa.op_mut(op).erase();
     }
@@ -419,23 +408,21 @@ impl<'c> Conv<'c> {
         for o in ssa.op(self.module).preorder().collect::<Vec<_>>() {
             for v in ssa.op(o).results().to_vec() {
                 if let Some(t) = convert_async(ctx, ssa.value(v).ty()) {
-                    let h_ty = t;
-                    ssa.value_mut(v).set_ty(h_ty);
+                    ssa.value_mut(v).set_ty(t);
                 }
             }
             for r in ssa.op(o).regions().to_vec() {
                 for b in ssa.region(r).blocks().to_vec() {
                     for a in ssa.block(b).args().to_vec() {
                         if let Some(t) = convert_async(ctx, ssa.value(a).ty()) {
-                            let h_ty = t;
-                            ssa.value_mut(a).set_ty(h_ty);
+                            ssa.value_mut(a).set_ty(t);
                         }
                     }
                 }
             }
             if let Some(mut f) = ssa.op(o).get::<func::FuncOp>() {
                 if let Some(t) = Signature::of(ctx, f.function_type) {
-                    let conv = |ts: &[Ty]| ts.iter().map(|t| convert_async(ctx, *t).unwrap_or_else(|| t.clone())).collect::<Vec<_>>();
+                    let conv = |ts: &[Ty]| ts.iter().map(|t| convert_async(ctx, *t).unwrap_or(*t)).collect::<Vec<_>>();
                     let nt = Signature { inputs: conv(&t.inputs), results: conv(&t.results) };
                     if nt.inputs != t.inputs || nt.results != t.results {
                         f.function_type = nt.ty(ctx);

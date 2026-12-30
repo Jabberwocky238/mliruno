@@ -77,7 +77,7 @@ impl<'a> Bufferize<'a> for scf::If {
             let ty = b.ssa().value(r).ty();
             types.push(if BufferAnalysis::is_tensor(ctx, ty) { b.buffer_type(ctx, r)? } else { ty });
         }
-        let results_ty: Vec<Ty> = (&types).iter().map(|t| t).copied().collect();
+        let results_ty: Vec<Ty> = types.clone();
         let new = b.rw().create(&scf::If { condition: self.condition, results: results_ty, ..Default::default() }, op);
         let (t, e) = (b.ssa().op(new).regions()[0], b.ssa().op(new).regions()[1]);
         b.rw().inline_region(self.then_region, t);
@@ -207,8 +207,8 @@ impl<'a> Bufferize<'a> for scf::IndexSwitch {
         }
         let t = scf::IndexSwitch {
             arg: self.arg,
-            cases: self.cases.clone(),
-            results: types.iter().map(|t| t).copied().collect(),
+            cases: self.cases,
+            results: types.clone(),
             case_regions: alloc::vec![RegionId::default(); self.case_regions.len()],
             ..Default::default()
         };

@@ -173,7 +173,7 @@ impl<E: Executor + Sync> Pass<E> for DiScopeForLlvmFunc {
                 let flags = if external { "Optimized" } else { "\"Definition|Optimized\"" };
                 let sp = format!(
                     "#llvm.di_subprogram<{head}scope = {file}, name = {n}, linkageName = {n}, file = {file}, line = {line}, scopeLine = {line}, subprogramFlags = {flags}, type = #llvm.di_subroutine_type<callingConvention = DW_CC_normal>>",
-                    n = quoted(&name)
+                    n = quoted(name)
                 );
                 set_loc(ssa, o, &Location::Fused { metadata: Some(sp), locs: alloc::vec![loc] });
                 continue;

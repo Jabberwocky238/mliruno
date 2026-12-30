@@ -111,12 +111,12 @@ fn int_or_float(ctx: &Context, t: Ty) -> bool {
 
 /// `!xegpu.tensor_desc<..>`（数组长 1、全局内存；`boundary_check` 默认 true，为 false 时写出）
 fn tensor_desc(ctx: &Context, shape: &[i64], elem: Ty, boundary_check: bool) -> Ty {
-    xegpu::TensorDesc { shape: shape.to_vec(), elem: elem, slm: false, array_length: 1, boundary_check, layout: None }.ty(ctx)
+    xegpu::TensorDesc { shape: shape.to_vec(), elem, slm: false, array_length: 1, boundary_check, layout: None }.ty(ctx)
 }
 
 /// `!xegpu.mem_desc<..>`
 fn mem_desc(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
-    xegpu::MemDesc { shape: shape.to_vec(), elem: elem, mem_layout: None }.ty(ctx)
+    xegpu::MemDesc { shape: shape.to_vec(), elem, mem_layout: None }.ty(ctx)
 }
 
 /// 共享内存（MLIR `XeGPUDialect::isSharedMemory`）：地址空间 3、`#xegpu.memory_space<slm>`、`#xevm.addr_space<shared>`、
@@ -165,7 +165,7 @@ fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, ta
     let result = ViewTypes::subview(ctx, ty, &stat(&sub_offsets), &stat(&sub_sizes), &alloc::vec![1; rank], &result_shape)?;
     let (offs, static_offsets) = split_mixed(ctx, &sub_offsets);
     let (sizes, static_sizes) = split_mixed(ctx, &sub_sizes);
-    let sv = memref::SubViewOp { source: src, offsets: offs, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: ctx.dense_i64(&alloc::vec![1; rank]), result: result, ..Default::default() };
+    let sv = memref::SubViewOp { source: src, offsets: offs, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: ctx.dense_i64(&alloc::vec![1; rank]), result, ..Default::default() };
     let v = rw.create_value(&sv, before);
     Some((v, offsets[combined..].to_vec()))
 }

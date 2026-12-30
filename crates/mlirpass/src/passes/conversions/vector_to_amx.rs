@@ -157,7 +157,7 @@ impl Emit<'_, '_, '_> {
     }
 
     fn ty(&self, v: ValueId) -> Ty {
-        self.rw.ssa().value(v).ty().clone()
+        self.rw.ssa().value(v).ty()
     }
 
     /// 最后两维并成一维（MLIR `collapseLastDim`）
@@ -168,7 +168,7 @@ impl Emit<'_, '_, '_> {
         let mut gs: Vec<Vec<usize>> = (0..rank - 2).map(|i| vec![i]).collect();
         gs.push(vec![rank - 2, rank - 1]);
         let result = ViewTypes::collapsed(ctx, ty, &gs)?;
-        Some(self.rw.create_value(&memref::CollapseShapeOp { src: m, reassociation: groups_attr(ctx, &gs), result: result, ..Default::default() }, self.before))
+        Some(self.rw.create_value(&memref::CollapseShapeOp { src: m, reassociation: groups_attr(ctx, &gs), result, ..Default::default() }, self.before))
     }
 
     /// 从 `base[indices]` 取出 `vshape` 的子视图（前面补 1 维到 memref 的秩），打包的再并最后两维
@@ -189,7 +189,7 @@ impl Emit<'_, '_, '_> {
             static_offsets: ctx.dense_i64(&offs),
             static_sizes: ctx.dense_i64(&sizes),
             static_strides: ctx.dense_i64(&ones),
-            result: result,
+            result,
             ..Default::default()
         };
         let v = self.rw.create_value(&sub, self.before);
@@ -251,7 +251,7 @@ fn load_tile(ctx: &Context, e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Valu
     let vty = e.ty(v);
     let shape = ctx.static_shape(vty)?;
     let packed = shape.len() == 3;
-    let elem = ctx.elem(vty).clone();
+    let elem = ctx.elem(vty);
     let tile = tile_type(ctx, shape[0], shape[1..].iter().product(), elem);
     // 由合适的 transfer_read 读来：在它前面直接从 memref 装（同上游插在 transfer 之前）
     let read = e.rw.ssa().value(v).defining_op().and_then(|d| Some((d, e.rw.ssa().op(d).get::<vector::TransferReadOp>()?)));
@@ -297,7 +297,7 @@ impl<'a> Rule<'a> for ContractionToAmx {
         let mut e = Emit { rw, before: op };
         let (Some(lhs), Some(rhs), Some(acc)) = (load_tile(ctx, &mut e, c.lhs), load_tile(ctx, &mut e, c.rhs), load_tile(ctx, &mut e, c.acc)) else { return false };
         let res = e.ty(acc);
-        let res_ty = c.result.clone();
+        let res_ty = c.result;
         let float = matches!(ctx.ty_data(ctx.elem(res_ty)), TypeData::Float(_));
         let mul = if float {
             e.rw.create_value(&x86::TileMulFOp { lhs, rhs, acc, res, ..Default::default() }, op)
@@ -327,13 +327,12 @@ impl<'a> Rule<'a> for ContractionToAmx {
             e.before = op;
         }
         // 存进新缓冲再读出来（MLIR `storeTile`）
-        let elem = ctx.elem(res_ty).clone();
-        let h1 = memref_type(ctx, &shape, elem.clone());
+        let elem = ctx.elem(res_ty);
+        let h1 = memref_type(ctx, &shape, elem);
         let buf = e.rw.create_value(&memref::AllocaOp { memref: h1, ..Default::default() }, op);
         let z = e.index(0);
         e.rw.create(&x86::TileStoreOp { base: buf, indices: vec![z, z], val: mul, ..Default::default() }, op);
-        let h1 = elem;
-        let pad = e.rw.create_value(&ub::PoisonOp { result: h1, ..Default::default() }, op);
+        let pad = e.rw.create_value(&ub::PoisonOp { result: elem, ..Default::default() }, op);
         let id = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0), AffineExpr::Dim(1)] };
         let r = vector::TransferReadOp {
             base: buf,
@@ -341,7 +340,7 @@ impl<'a> Rule<'a> for ContractionToAmx {
             padding: pad,
             permutation_map: id.attr(ctx),
             in_bounds: ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Bool(true)); 2]).into())),
-            vector: c.result.clone(),
+            vector: c.result,
             ..Default::default()
         };
         let v = e.rw.create_value(&r, op);

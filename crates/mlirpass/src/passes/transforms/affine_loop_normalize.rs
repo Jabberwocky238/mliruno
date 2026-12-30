@@ -65,7 +65,7 @@ impl AffineLoopNormalize {
         let scale = AffineMap { dims: 1, syms: 0, results: alloc::vec![AffineExpr::Dim(0).mul_const(step).neg()] };
         let (mut old_iv, mut old_iv_operands) = composer.difference(ctx, (&lb, &f.lower_bound_operands), (&scale, &[iv]));
         composer.canonicalize(ctx, &mut old_iv, &mut old_iv_operands);
-        let mut nf = f.clone();
+        let mut nf = f;
         nf.upper_bound_map = new_ub.attr(ctx);
         nf.upper_bound_operands = ub_operands;
         nf.lower_bound_map = AffineMap::constant(0).attr(ctx);

@@ -74,7 +74,7 @@ fn per_dword(p: xevm::ElemType) -> Option<i64> {
 fn zeros(b: &mut Build<'_, '_>, t: Ty, at: At) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
     let body = if matches!(ctx.ty_data(ctx.elem(t)), TypeData::Float(_)) { "<0.000000e+00>" } else { "<0>" };
-    b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(body), ty: Some(t.clone()) }), result: t, ..Default::default() }, at)
+    b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(body), ty: Some(t) }), result: t, ..Default::default() }, at)
 }
 
 fn mma_attrs(m: i64, a: xevm::ElemType, b: xevm::ElemType, c: xevm::ElemType, d: xevm::ElemType) -> Option<(xevm::MMAShape, xevm::MMATypes)> {
@@ -89,15 +89,14 @@ fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
     }
     let at = At::Before(o);
     let (Some(pa), Some(pb)) = (precision(ctx, ctx.elem(b.ty(r.lhs))), precision(ctx, ctx.elem(b.ty(r.rhs)))) else { return false };
-    let res = r.result.clone();
-    let h1 = res.clone();
+    let res = r.result;
     let c = match r.acc {
         Some(c) => c,
-        None => zeros(b, h1, at),
+        None => zeros(b, res, at),
     };
     let ct = b.ty(c);
     let (Some(pc), Some(pd)) = (precision(ctx, ctx.elem(ct)), precision(ctx, ctx.elem(res))) else { return false };
-    let flat = vec_of(ctx, lanes(ctx, ct), ctx.elem(ct).clone());
+    let flat = vec_of(ctx, lanes(ctx, ct), ctx.elem(ct));
     let result_ty = flat;
     let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: result_ty, ..Default::default() }, at) } else { c };
     let Some((shape, types)) = mma_attrs(lanes(ctx, ct), pa, pb, pc, pd) else { return false };
@@ -166,7 +165,7 @@ fn rank1(ctx: &Context, t: Ty) -> bool {
 fn extf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
     let ctx = &b.ssa.ctx().clone();
     let st = b.ty(r.input);
-    let dt = r.out.clone();
+    let dt = r.out;
     if !rank1(ctx, st) || !rank1(ctx, dt) || lanes(ctx, dt) != 16 {
         return false;
     }
@@ -197,7 +196,7 @@ fn extf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
 fn truncf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::TruncF) -> bool {
     let ctx = &b.ssa.ctx().clone();
     let st = b.ty(r.input);
-    let dt = r.out.clone();
+    let dt = r.out;
     if !rank1(ctx, st) || !rank1(ctx, dt) || lanes(ctx, st) != 16 {
         return false;
     }

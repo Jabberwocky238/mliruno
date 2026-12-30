@@ -59,8 +59,8 @@ fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId,
     if kd.len() != 4 || id.len() != 5 || kd[3] != 1 {
         return None;
     }
-    let new_kt = ctx.tensor(&kd[..3], ctx.elem(kt).clone());
-    let new_it = ctx.tensor(&id[..4], ctx.elem(it).clone());
+    let new_kt = ctx.tensor(&kd[..3], ctx.elem(kt));
+    let new_it = ctx.tensor(&id[..4], ctx.elem(it));
     let result_ty = new_kt;
     let k = rw.create_value(&tensor::CollapseShapeOp { src: kernel, reassociation: groups_attr(ctx, &[vec![0], vec![1], vec![2, 3]]), result: result_ty, ..Default::default() }, op);
     let result_ty = new_it;
@@ -99,7 +99,7 @@ impl<'a> Rule<'a> for SimplifyHwcm {
     fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcm, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ([input, kernel], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
-        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
+        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides, dilations: r.dilations, result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
         expand_back(rw, op, conv, r.result_tensors[0])
     }
 }
@@ -112,7 +112,7 @@ impl<'a> Rule<'a> for SimplifyHwcmQ {
     fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcmQ, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ([input, kernel, izp, kzp], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
-        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
+        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides, dilations: r.dilations, result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
         expand_back(rw, op, conv, r.result_tensors[0])
     }
 }

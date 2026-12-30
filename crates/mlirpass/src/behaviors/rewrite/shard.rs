@@ -263,7 +263,7 @@ fn same_sharding(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
 
 /// 切分轴 `[[0], [1, 2], []]` 的文本去掉末尾的空组后比较
 fn split_axes(ctx: &Context, a: Attr) -> alloc::string::String {
-    let mut s = alloc::format!("{a}", a = Printer::attr_text(ctx, a)).replace(' ', "");
+    let mut s = Printer::attr_text(ctx, a).replace(' ', "");
     while let Some(t) = s.strip_suffix(",[]]") {
         s = alloc::format!("{t}]");
     }

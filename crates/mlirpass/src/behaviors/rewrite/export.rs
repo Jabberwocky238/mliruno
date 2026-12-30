@@ -68,7 +68,7 @@ fn term(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32, stop: Option<&
         if stop.is_none() && !leaves.contains(&v) {
             leaves.push(v);
         }
-        out.push_str("{");
+        out.push('{');
         if open.is_some() {
             // 只是层数到了：检查的一方据此知道"证不出"可能只是看得不够深
             out.push_str("\"cut\":true,");
@@ -82,7 +82,7 @@ fn term(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32, stop: Option<&
         out.push_str("\"v\":");
         quote(out, &alloc::format!("{v:?}"));
         out.push_str(",\"ty\":");
-        quote(out, &alloc::format!("{}", Printer::type_text(ctx, val.ty())));
+        quote(out, &Printer::type_text(ctx, val.ty()));
         out.push('}');
         return;
     };
@@ -90,7 +90,7 @@ fn term(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32, stop: Option<&
     out.push_str("{\"op\":");
     quote(out, o.name());
     out.push_str(",\"ty\":");
-    quote(out, &alloc::format!("{}", Printer::type_text(ctx, val.ty())));
+    quote(out, &Printer::type_text(ctx, val.ty()));
     out.push_str(",\"props\":{");
     for (i, (name, attr)) in o.data().prop_list(ssa.ctx()).enumerate() {
         if i > 0 {
@@ -98,7 +98,7 @@ fn term(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32, stop: Option<&
         }
         quote(out, name);
         out.push(':');
-        quote(out, &alloc::format!("{attr}", attr = Printer::attr_text(ctx, attr)));
+        quote(out, &Printer::attr_text(ctx, attr));
     }
     out.push_str("},\"args\":[");
     for (i, &a) in o.operands().iter().enumerate() {

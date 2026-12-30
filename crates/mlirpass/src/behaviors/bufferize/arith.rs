@@ -75,7 +75,7 @@ impl<'a> Bufferize<'a> for arith::Constant {
                     sym_name: name,
                     sym_visibility: Some(String::from("private")),
                     type_: memref_ty,
-                    initial_value: Some(self.value.clone()),
+                    initial_value: Some(self.value),
                     constant: true,
                     alignment: align_attr,
                     ..Default::default()
@@ -149,7 +149,7 @@ impl<'a> Bufferize<'a> for arith::Select {
         if tt != ft {
             let target = BufferAnalysis::reconcile(ctx, tt, ft).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))?;
             if tt != target {
-                t = b.cast(target.clone(), t, op);
+                t = b.cast(target, t, op);
             }
             if ft != target {
                 f = b.cast(target, f, op);

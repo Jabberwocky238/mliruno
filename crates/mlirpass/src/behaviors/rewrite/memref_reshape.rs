@@ -42,12 +42,12 @@ impl MemReshape {
     fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Bound], result: Ty, before: OpId) -> ValueId {
         let ctx = rw.ctx();
         let (output_shape, static_output_shape) = split(ctx, shape);
-        rw.create_value(&memref::ExpandShapeOp { src, output_shape, reassociation: groups_attr(ctx, gs), static_output_shape, result: result, ..Default::default() }, before)
+        rw.create_value(&memref::ExpandShapeOp { src, output_shape, reassociation: groups_attr(ctx, gs), static_output_shape, result, ..Default::default() }, before)
     }
 
     fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
         let ctx = rw.ctx();
-        rw.create_value(&memref::CollapseShapeOp { src, reassociation: groups_attr(ctx, gs), result: result, ..Default::default() }, before)
+        rw.create_value(&memref::CollapseShapeOp { src, reassociation: groups_attr(ctx, gs), result, ..Default::default() }, before)
     }
 
     fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Ty, before: OpId) -> ValueId {
@@ -71,7 +71,7 @@ impl<'a> Rule<'a> for ComposeExpandOfExpand {
         let (Some(a), Some(b)) = (groups(ctx, inner.reassociation), groups(ctx, r.reassociation)) else { return false };
         let Some(gs) = compose(&a, &b) else { return false };
         let shape = mixed(ctx, r.static_output_shape, &r.output_shape);
-        let v = MemReshape::expand(rw, inner.src, &gs, &shape, r.result.clone(), op);
+        let v = MemReshape::expand(rw, inner.src, &gs, &shape, r.result, op);
         rw.replace(op, &[v]);
         true
     }
@@ -92,7 +92,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfCollapse {
         }
         let (Some(a), Some(b)) = (groups(ctx, inner.reassociation), groups(ctx, r.reassociation)) else { return false };
         let Some(gs) = compose(&a, &b) else { return false };
-        let v = MemReshape::collapse(rw, inner.src, &gs, r.result.clone(), op);
+        let v = MemReshape::collapse(rw, inner.src, &gs, r.result, op);
         rw.replace(op, &[v]);
         true
     }
@@ -117,13 +117,13 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpand {
         let (higher, lower) = if src.len() > res.len() { (&eg, &cg) } else { (&cg, &eg) };
         let Some(composed) = ReshapeCompose::collapse_of_expand(higher, lower) else { return false };
         let v = if src.len() > res.len() {
-            MemReshape::collapse(rw, e.src, &composed, r.result.clone(), op)
+            MemReshape::collapse(rw, e.src, &composed, r.result, op)
         } else if src.len() < res.len() {
             let orig = mixed(ctx, e.static_output_shape, &e.output_shape);
             let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
-            MemReshape::expand(rw, e.src, &composed, &shape, r.result.clone(), op)
+            MemReshape::expand(rw, e.src, &composed, &shape, r.result, op)
         } else {
-            MemReshape::cast(rw, e.src, r.result.clone(), op)
+            MemReshape::cast(rw, e.src, r.result, op)
         };
         rw.replace(op, &[v]);
         true
@@ -151,7 +151,7 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapse {
             if !compatible {
                 return false;
             }
-            let v = MemReshape::cast(rw, c.src, r.result.clone(), op);
+            let v = MemReshape::cast(rw, c.src, r.result, op);
             rw.replace(op, &[v]);
             return true;
         }
@@ -161,11 +161,11 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapse {
         }
         let v = if src.len() > res.len() {
             let Some(gs) = collapsing_groups(&cg, &eg, &src, &res) else { return false };
-            MemReshape::collapse(rw, c.src, &gs, r.result.clone(), op)
+            MemReshape::collapse(rw, c.src, &gs, r.result, op)
         } else {
             let Some(gs) = collapsing_groups(&eg, &cg, &res, &src) else { return false };
             let shape = mixed(ctx, r.static_output_shape, &r.output_shape);
-            MemReshape::expand(rw, c.src, &gs, &shape, r.result.clone(), op)
+            MemReshape::expand(rw, c.src, &gs, &shape, r.result, op)
         };
         rw.replace(op, &[v]);
         true
@@ -209,7 +209,7 @@ impl<'a> Rule<'a> for ExpandShapeOpMemRefCastFolder {
             return true;
         }
         let n = MemReshape::expand(rw, source, &gs, &shape, ty, op);
-        let v = MemReshape::cast(rw, n, r.result.clone(), op);
+        let v = MemReshape::cast(rw, n, r.result, op);
         rw.replace(op, &[v]);
         true
     }
@@ -233,7 +233,7 @@ impl<'a> Rule<'a> for CollapseShapeOpMemRefCastFolder {
             return true;
         }
         let n = MemReshape::collapse(rw, source, &gs, ty, op);
-        let v = MemReshape::cast(rw, n, r.result.clone(), op);
+        let v = MemReshape::cast(rw, n, r.result, op);
         rw.replace(op, &[v]);
         true
     }

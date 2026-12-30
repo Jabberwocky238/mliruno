@@ -72,7 +72,7 @@ fn has_label(ctx: &Context, a: &(Sym, Attr)) -> bool {
 }
 
 fn label(ctx: &Context, name: &'static str) -> (Sym, Attr) {
-    (ctx.sym(&name), ctx.attr(AttrData::Unit))
+    (ctx.sym(name), ctx.attr(AttrData::Unit))
 }
 
 /// 上游 `ForLoopPeelingPattern`

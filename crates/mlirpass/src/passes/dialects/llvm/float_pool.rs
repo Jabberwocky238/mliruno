@@ -147,20 +147,18 @@ impl<E: Executor + Sync> Pass<E> for FloatConstantPool {
                 let base = match bases.iter().find(|(x, _)| *x == blk) {
                     Some(&(_, v)) => v,
                     None => {
-                        let h_res = ptr;
-                        let v = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name.clone())]).into())), res: h_res, ..Default::default() }, at);
+                        let v = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name.clone())]).into())), res: ptr, ..Default::default() }, at);
                         bases.push((blk, v));
                         v
                     }
                 };
                 let i = slots.iter().position(|&s| s == bits).expect("上面放进去了");
-                let h_res = ptr;
                 let p = b.value(
                     &llvm::GEPOp {
                         base,
                         raw_constant_indices: ctx.dense_array(32, &[i]),
                         elem_type: ctx.attr(AttrData::Type(Ty::I64)),
-                        res: h_res,
+                        res: ptr,
                         ..Default::default()
                     },
                     at,
@@ -169,8 +167,7 @@ impl<E: Executor + Sync> Pass<E> for FloatConstantPool {
                     FpWidth::F64 => FloatKind::F64,
                     FpWidth::F32 => FloatKind::F32,
                 });
-                let h_res = ty;
-                let v = b.value(&llvm::LoadOp { addr: p, res: ctx.ty(h_res), ..Default::default() }, at);
+                let v = b.value(&llvm::LoadOp { addr: p, res: ctx.ty(ty), ..Default::default() }, at);
                 b.ssa.op_mut(c).replace(&[v]);
             }
         }

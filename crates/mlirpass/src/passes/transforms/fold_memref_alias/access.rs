@@ -39,7 +39,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
-    rw.ssa().value(v).ty().clone()
+    rw.ssa().value(v).ty()
 }
 
 /// 按下标访问 memref 的 op（上游 `IndexedAccessOpInterface`）
@@ -77,7 +77,7 @@ impl<'a> IndexedAccess<'a> for memref::LoadOp {
         &self.indices
     }
     fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref: memref, indices, ..self.clone() }
+        Self { memref, indices, ..self.clone() }
     }
 }
 
@@ -89,7 +89,7 @@ impl<'a> IndexedAccess<'a> for memref::StoreOp {
         &self.indices
     }
     fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref: memref, indices, ..self.clone() }
+        Self { memref, indices, ..self.clone() }
     }
 }
 
@@ -101,7 +101,7 @@ impl<'a> IndexedAccess<'a> for memref::PrefetchOp {
         &self.indices
     }
     fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref: memref, indices, ..self.clone() }
+        Self { memref, indices, ..self.clone() }
     }
 }
 
@@ -113,7 +113,7 @@ impl<'a> IndexedAccess<'a> for memref::AtomicRMWOp {
         &self.indices
     }
     fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref: memref, indices, ..self.clone() }
+        Self { memref, indices, ..self.clone() }
     }
 }
 
@@ -125,7 +125,7 @@ impl<'a> IndexedAccess<'a> for memref::GenericAtomicRMWOp {
         &self.indices
     }
     fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref: memref, indices, ..self.clone() }
+        Self { memref, indices, ..self.clone() }
     }
 }
 
@@ -303,7 +303,7 @@ fn drop_leading(ctx: &Context, t: Ty, n: usize) -> Option<Ty> {
             _ => (0, false),
         })
         .unzip();
-    Some(ctx.scalable_vector(&dims, &scal, ctx.elem(t).clone()))
+    Some(ctx.scalable_vector(&dims, &scal, ctx.elem(t)))
 }
 
 /// 新下标比向量秩少时，把与向量同形的操作数 `shape_cast` 掉前 `n` 维
@@ -347,8 +347,8 @@ impl<'a> IndexedAccess<'a> for vector::LoadOp {
             rw.update(op, &new);
             return;
         };
-        let new = Self { result: result, ..self.moved(memref, indices) };
-        let old = self.result.clone();
+        let new = Self { result, ..self.moved(memref, indices) };
+        let old = self.result;
         cast_back(rw, op, &new, old);
     }
 }
@@ -380,8 +380,8 @@ impl<'a> IndexedAccess<'a> for vector::MaskedLoadOp {
         };
         let mask = cast_down(rw, op, self.mask, n);
         let pass_thru = cast_down(rw, op, self.pass_thru, n);
-        let new = Self { mask, pass_thru, result: result, ..self.moved(memref, indices) };
-        let old = self.result.clone();
+        let new = Self { mask, pass_thru, result, ..self.moved(memref, indices) };
+        let old = self.result;
         cast_back(rw, op, &new, old);
     }
 }
@@ -413,8 +413,8 @@ impl<'a> IndexedAccess<'a> for vector::ExpandLoadOp {
         };
         let mask = cast_down(rw, op, self.mask, n);
         let pass_thru = cast_down(rw, op, self.pass_thru, n);
-        let new = Self { mask, pass_thru, result: result, ..self.moved(memref, indices) };
-        let old = self.result.clone();
+        let new = Self { mask, pass_thru, result, ..self.moved(memref, indices) };
+        let old = self.result;
         cast_back(rw, op, &new, old);
     }
 }

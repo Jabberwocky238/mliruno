@@ -94,7 +94,7 @@ impl CfToLlvm {
                         true_dest_operands,
                         false_dest: x.false_dest,
                         false_dest_operands,
-                        branch_weights: x.branch_weights.clone(),
+                        branch_weights: x.branch_weights,
                         ..Default::default()
                     },
                     at,
@@ -143,8 +143,8 @@ impl CfToLlvm {
         // 分支值的元素类型跟着换（`vector<Nxindex>` → `vector<Nxi64>`）
         let case_values = x.case_values.as_ref().map(|a| match ctx.attr_data(*a) {
             AttrData::Builtin { name, body, ty } => AttrData::Builtin {
-                name: name.clone(),
-                body: body.clone(),
+                name: *name,
+                body: *body,
                 ty: ty.as_ref().map(|t| self.types.convert(ctx, *t)),
             },
             a => a.clone(),
@@ -155,7 +155,7 @@ impl CfToLlvm {
                 default_operands,
                 case_operands,
                 case_values: case_values.map(|a| ctx.attr(a)),
-                case_operand_segments: x.case_operand_segments.clone(),
+                case_operand_segments: x.case_operand_segments,
                 default_destination: x.default_destination,
                 case_destinations: x.case_destinations.clone(),
                 ..Default::default()
@@ -189,16 +189,14 @@ impl CfToLlvm {
         let fail = b.ssa.region_mut(region).insert_block(i);
         let at = At::End(fail);
         let ptr = self.types.ptr(ctx);
-        let h_res = ptr;
-        let addr = b.op(&llvm::AddressOfOp { global_name: symbol(ctx, MSG), res: h_res, ..Default::default() }, at);
+        let addr = b.op(&llvm::AddressOfOp { global_name: symbol(ctx, MSG), res: ptr, ..Default::default() }, at);
         let base = b.ssa.op(addr).results()[0];
-        let h_res = ptr;
         let gep = b.value(
             &llvm::GEPOp {
                 base,
                 raw_constant_indices: ctx.dense_array(32, &[0]),
                 elem_type: ctx.attr(AttrData::Type(msg_type(ctx, &msg))),
-                res: h_res,
+                res: ptr,
                 ..Default::default()
             },
             at,
@@ -271,8 +269,7 @@ impl CfToLlvm {
                 At::Start(top),
             );
             let old = b.ssa.op(addr).results()[0];
-            let h_res = self.types.ptr(ctx);
-            let v = b.value(&llvm::AddressOfOp { global_name: symbol(ctx, &name), res: h_res, ..Default::default() }, At::Before(addr));
+            let v = b.value(&llvm::AddressOfOp { global_name: symbol(ctx, &name), res: self.types.ptr(ctx), ..Default::default() }, At::Before(addr));
             b.ssa.value_mut(old).replace_all_uses(v);
             b.ssa.op_mut(addr).erase();
         }
@@ -294,7 +291,7 @@ fn msg_type(ctx: &Context, msg: &str) -> Ty {
 }
 
 fn symbol(ctx: &Context, name: &str) -> Attr {
-    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))
+    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))
 }
 
 /// `llvm.call @callee(args)`，无结果

@@ -82,12 +82,12 @@ mod tests {
     /// 菱形：入口支配全部，两个分支互不支配，汇合点由入口直接支配；入口与不可达的节点没有直接支配者
     #[test]
     fn dominators() {
-        let succs = vec![vec![1, 2], vec![3], vec![3], vec![], vec![3]];
+        let succs = [vec![1, 2], vec![3], vec![3], vec![], vec![3]];
         let t = DomTree::new(&succs[..], 0);
         assert_eq!((0..5).map(|i| t.idom(i)).collect::<Vec<_>>(), vec![None, Some(0), Some(0), Some(0), None]);
         assert!(!t.reachable(4));
         // 循环：0 → 1 → 2 → 1，2 → 3
-        let succs = vec![vec![1], vec![2], vec![1, 3], vec![]];
+        let succs = [vec![1], vec![2], vec![1, 3], vec![]];
         let t = DomTree::new(&succs[..], 0);
         assert_eq!((0..4).map(|i| t.idom(i)).collect::<Vec<_>>(), vec![None, Some(0), Some(1), Some(2)]);
     }

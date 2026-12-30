@@ -24,7 +24,7 @@ impl<E: Executor + Sync> Pass<E> for MemRefExpand {
     }
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let reshapes: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| ssa.op(o).is::<memref::ReshapeOp>()).collect();
+        let reshapes: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::ReshapeOp>()).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for r in reshapes {
             expand(&mut b, r);
@@ -48,7 +48,7 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
     }
     let Some(dims) = Shaped::dims_of(r.result, ctx) else { return };
     let rank = rank as usize;
-    let shape_elem = ctx.elem(b.ssa.value(r.shape).ty()).clone();
+    let shape_elem = ctx.elem(b.ssa.value(r.shape).ty());
     let at = At::Before(op);
     // 每一维：（大小的动态值或静态值, 步长的动态值或静态值）
     let mut sizes: Vec<Result<ValueId, i64>> = vec![Err(0); rank];
@@ -97,7 +97,7 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
         static_sizes,
         strides,
         static_strides,
-        result: r.result.clone(),
+        result: r.result,
         ..Default::default()
     };
     let v = b.value(&cast, at);

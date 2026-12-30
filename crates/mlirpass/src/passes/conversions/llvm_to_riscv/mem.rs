@@ -80,7 +80,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
                 let Some(xs) = load_scalar(ctx, &mut e, lt, addr, *off) else { return false };
                 parts.push(xs);
             }
-            let res = r.res.clone();
+            let res = r.res;
             let Some(v) = agg::assemble(rw, op, res, &leaves, &parts) else { return false };
             rw.replace(op, &[v]);
             return true;

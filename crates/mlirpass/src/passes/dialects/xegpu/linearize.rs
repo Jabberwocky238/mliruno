@@ -325,7 +325,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
             return false;
         }
         let h_result = flat(ctx, p.result);
-        let lin = rw.create_value(&ub::PoisonOp { result: h_result, ..p.clone() }, o);
+        let lin = rw.create_value(&ub::PoisonOp { result: h_result, ..p }, o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -341,7 +341,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
             return false;
         }
         let result_ty = flat(ctx, l.result);
-        let lin = rw.create_value(&vector::LoadOp { result: result_ty, ..l.clone() }, o);
+        let lin = rw.create_value(&vector::LoadOp { result: result_ty, ..l }, o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -351,7 +351,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
             return false;
         }
         let v = flat_of(rw, casts, s.value_to_store);
-        rw.create(&vector::StoreOp { value_to_store: v, ..s.clone() }, o);
+        rw.create(&vector::StoreOp { value_to_store: v, ..s }, o);
         rw.erase(o);
         return true;
     }
@@ -379,7 +379,7 @@ impl<'a> Rule<'a> for TransposeToShuffle {
         let Some(shape) = fixed_vector_dims(ctx, src_ty) else { return false };
         let Some((m, n)) = transpose_2d(&shape, &ints(ctx, t.permutation)) else { return false };
         let elem = ctx.elem(src_ty);
-        let flat_ty = ctx.vector(&[m * n], elem.clone());
+        let flat_ty = ctx.vector(&[m * n], elem);
         let result_ty = flat_ty;
         let input = rw.create_value(&vector::ShapeCastOp { source: t.vector, result: result_ty, ..Default::default() }, op);
         let res = if m == 16 && n == 16 {
@@ -418,7 +418,7 @@ fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueI
     let vs: Vec<ValueId> = (0..16)
         .map(|i| rw.create_value(&vector::ExtractOp { source, static_position: ctx.dense_i64(&[i]), result: row, ..Default::default() }, op))
         .collect();
-    let sh = |rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, mask: Vec<i64>| shuffle(rw, a, b, &mask, row.clone(), op);
+    let sh = |rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, mask: Vec<i64>| shuffle(rw, a, b, &mask, row, op);
     let (lo_ps, hi_ps) = (lane_perm([0, 16, 1, 17]), lane_perm([2, 18, 3, 19]));
     let (lo_pd, hi_pd) = (lane_perm([0, 1, 16, 17]), lane_perm([2, 3, 18, 19]));
     let mut t = Vec::with_capacity(16);
@@ -435,7 +435,7 @@ fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueI
             r.push(sh(rw, t[x], t[y], hi_pd.clone()));
         }
     }
-    let mut u = vec![source; 16];
+    let mut u = [source; 16];
     for (half, base) in [(0usize, 0usize), (8, 8)] {
         for k in 0..4 {
             u[half + k] = sh(rw, r[base + k], r[base + k + 4], shuffle_128x4(0x88));
@@ -451,8 +451,7 @@ fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueI
     for k in 0..8 {
         out[k + 8] = sh(rw, u[k], u[k + 8], shuffle_128x4(0xdd));
     }
-    let h_result = src_ty;
-    let mut res = rw.create_value(&ub::PoisonOp { result: h_result, ..Default::default() }, op);
+    let mut res = rw.create_value(&ub::PoisonOp { result: src_ty, ..Default::default() }, op);
     for (i, v) in out.into_iter().enumerate() {
         res = rw.create_value(&vector::InsertOp { value_to_store: v, dest: res, static_position: ctx.dense_i64(&[i as i64]), result: src_ty, ..Default::default() }, op);
     }
@@ -491,9 +490,8 @@ impl<'a> Rule<'a> for UnrollLoad {
         let Some((shape, tile)) = native(ctx, l.result) else { return false };
         let elem = ctx.elem(l.result);
         let Some(zero) = mlirformat::Scalar::zero(ctx, elem) else { return false };
-        let value = Const::splat(zero, l.result.clone()).into_attr(ctx);
-        let h_result = l.result;
-        let mut res = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, op);
+        let value = Const::splat(zero, l.result).into_attr(ctx);
+        let mut res = rw.create_value(&arith::Constant { value, result: l.result, ..Default::default() }, op);
         let tile_ty = ctx.vector(&tile, elem);
         let ones = vec![1; tile.len()];
         for off in tile_offsets(&shape, &tile) {
@@ -505,7 +503,7 @@ impl<'a> Rule<'a> for UnrollLoad {
                 dest: res,
                 offsets: ctx.int_array(&off),
                 strides: ctx.int_array(&ones),
-                result: l.result.clone(),
+                result: l.result,
                 ..Default::default()
             };
             res = rw.create_value(&ins, op);
@@ -562,7 +560,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         }
         let Some(base_shape) = Shaped::dims_of(base_ty, ctx) else { return false };
         let elem = ctx.elem(g.result);
-        let one_ty = ctx.vector(&[1], elem.clone());
+        let one_ty = ctx.vector(&[1], elem);
         let idx_ty = rw.ty_of(g.indices);
         let index_vec = if ctx.elem(idx_ty) == Ty::INDEX {
             g.indices
@@ -597,9 +595,9 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         for i in 0..shape[0] {
             let pos = ctx.dense_i64(&[i]);
             let result_ty = mlircontext::Ty::I1;
-            let cond = rw.create_value(&vector::ExtractOp { source: g.mask, static_position: pos.clone(), result: result_ty, ..Default::default() }, op);
+            let cond = rw.create_value(&vector::ExtractOp { source: g.mask, static_position: pos, result: result_ty, ..Default::default() }, op);
             let result_ty = Ty::INDEX;
-            let index = rw.create_value(&vector::ExtractOp { source: index_vec, static_position: pos.clone(), result: result_ty, ..Default::default() }, op);
+            let index = rw.create_value(&vector::ExtractOp { source: index_vec, static_position: pos, result: result_ty, ..Default::default() }, op);
             if let Some(lin) = linear {
                 let flat_idx = rw.create_value(&arith::AddI { lhs: lin, rhs: index, result: Ty::INDEX, ..Default::default() }, op);
                 let de = affine::DelinearizeIndexOp {
@@ -614,13 +612,13 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
             } else if let Some(o) = offsets.last_mut() {
                 *o = rw.create_value(&arith::AddI { lhs: last, rhs: index, result: Ty::INDEX, ..Default::default() }, op);
             }
-            let res_ty = g.result.clone();
+            let res_ty = g.result;
             let results_ty: Vec<Ty> = vec![res_ty];
             let i_op = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, op);
             let regions = rw.ssa().op(i_op).regions().to_vec();
             let then_b = rw.add_block(regions[0]);
             let result_ty = one_ty;
-            let ld = rw.create_at(&vector::LoadOp { base: g.base, indices: offsets.clone(), alignment: g.alignment.clone(), result: result_ty, ..Default::default() }, At::End(then_b));
+            let ld = rw.create_at(&vector::LoadOp { base: g.base, indices: offsets.clone(), alignment: g.alignment, result: result_ty, ..Default::default() }, At::End(then_b));
             let ld = rw.ssa().op(ld).results()[0];
             let result_ty = elem;
             let e = rw.create_at(&vector::ExtractOp { source: ld, static_position: ctx.dense_i64(&[0]), result: result_ty, ..Default::default() }, At::End(then_b));

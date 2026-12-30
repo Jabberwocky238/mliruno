@@ -95,7 +95,7 @@ impl Gen {
             inputs: g.inputs.clone(),
             outputs: g.outputs.clone(),
             maps,
-            iterators: g.iterator_types.clone(),
+            iterators: g.iterator_types,
             parallel,
             block,
             args: ssa.block(block).args().to_vec(),
@@ -159,7 +159,7 @@ fn bounds_computable(maps: &[AffineMap], loops_zero: bool) -> bool {
 /// 新建 generic（函数体空着）；可丢弃的属性由调用者决定
 fn create_generic(rw: &mut Rewriter<'_, '_>, inputs: Vec<ValueId>, outputs: Vec<ValueId>, maps: &[AffineMap], iterators: Attr, before: OpId) -> OpId {
     let ctx = rw.ctx();
-    let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty()).filter(|t| Shaped::tensor(*t, ctx).is_some()).map(|t| t).collect();
+    let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty()).filter(|t| Shaped::tensor(*t, ctx).is_some()).collect();
     let g = linalg::Generic { inputs, outputs, indexing_maps: maps_attr(ctx, maps), iterator_types: iterators, result_tensors, ..Default::default() };
     rw.create(&g, before)
 }
@@ -303,7 +303,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
     let (pblock_ops, cblock_ops) = (producer.body.clone(), consumer.body.clone());
     let has_index = pblock_ops.iter().any(|&o| rw.ssa().op(o).is::<linalg::IndexOp>());
 
-    let fused = create_generic(rw, inputs, outputs, &maps, consumer.iterators.clone(), consumer.op);
+    let fused = create_generic(rw, inputs, outputs, &maps, consumer.iterators, consumer.op);
     let region = body_region(rw, fused);
     let block = rw.add_block(region);
     let mut map = Mapping::new();
@@ -411,7 +411,7 @@ impl<'a> Rule<'a> for FoldFillWithGeneric {
             }
             let Some(fill) = rw.ssa().value(v).defining::<linalg::Fill>() else { continue };
             let value = fill.inputs[0];
-            let elem = ctx.elem(rw.ssa().value(v).ty()).clone();
+            let elem = ctx.elem(rw.ssa().value(v).ty());
             // `convertScalarToDtype`：类型相同时原样；其余转换还没做
             if rw.ssa().value(value).ty() != elem {
                 continue;
@@ -442,12 +442,11 @@ impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
             if inverse_permutation(&concat_maps(&maps)).is_none() {
                 return false;
             }
-            let ty = scalar.ty.clone();
-            let h_result = ty;
-            let c = rw.create(&arith::Constant { value: scalar.into_attr(ctx), result: h_result, ..Default::default() }, op);
+            let ty = scalar.ty;
+            let c = rw.create(&arith::Constant { value: scalar.into_attr(ctx), result: ty, ..Default::default() }, op);
             let cv = rw.ssa().op(c).results()[0];
             let inputs: Vec<ValueId> = (0..n).filter(|&k| k != i).map(|k| ge.inputs[k]).collect();
-            let new = create_generic(rw, inputs, ge.outputs.clone(), &maps, ge.iterators.clone(), op);
+            let new = create_generic(rw, inputs, ge.outputs.clone(), &maps, ge.iterators, op);
             let mut map = Mapping::new();
             map.map_value(ge.args[i], cv);
             let (src, dst) = (rw.ssa().op(op).regions()[0], body_region(rw, new));
@@ -464,7 +463,7 @@ impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
 fn scalar_of(ctx: &Context, a: Attr) -> Option<Const> {
     let c = Const::of(ctx, a)?;
     if c.elements {
-        let elem = ctx.elem(c.ty).clone();
+        let elem = ctx.elem(c.ty);
         if !matches!(ctx.ty_data(elem), TypeData::Integer { .. } | &TypeData::Index | TypeData::Float(_)) {
             return None;
         }
@@ -617,11 +616,11 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
             return false;
         }
         let attrs = ssa.op(op).data().attrs().to_vec();
-        let lib = g.library_call.clone();
-        let doc = g.doc.clone();
-        let result_tensors: Vec<Ty> = new_outputs.iter().map(|&v| ssa.value(v).ty()).filter(|t| Shaped::tensor(*t, ctx).is_some()).map(|t| t).collect();
+        let lib = g.library_call;
+        let doc = g.doc;
+        let result_tensors: Vec<Ty> = new_outputs.iter().map(|&v| ssa.value(v).ty()).filter(|t| Shaped::tensor(*t, ctx).is_some()).collect();
         let (nin, nout) = (new_inputs.len(), new_outputs.len());
-        let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: maps_attr(ctx, &new_maps), iterator_types: ge.iterators.clone(), doc, library_call: lib, result_tensors, ..Default::default() };
+        let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: maps_attr(ctx, &new_maps), iterator_types: ge.iterators, doc, library_call: lib, result_tensors, ..Default::default() };
         let mut st = ng.to_op(ctx);
         *st.attrs_mut() = attrs;
         st.set_loc(rw.ssa().op(op).data().loc());
@@ -782,7 +781,7 @@ fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, 
         return false;
     }
     let total: usize = out_dims.iter().map(|&d| d as usize).product();
-    let values: Vec<_> = if c.values.len() == 1 { vec![c.values[0]; in_dims.iter().map(|&d| d as usize).product()] } else { c.values.clone() };
+    let values: Vec<_> = if c.values.len() == 1 { vec![c.values[0]; in_dims.iter().map(|&d| d as usize).product()] } else { c.values };
     let pos = |m: &AffineMap| -> Vec<usize> { m.results.iter().map(|r| if let AffineExpr::Dim(d) = r { *d as usize } else { 0 }).collect() };
     let (ip, op_) = (pos(&maps[0]), pos(&maps[1]));
     // 循环边界：输出各维的大小按输出 map 落到循环维
@@ -806,7 +805,7 @@ fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, 
         }
         out[dst] = values[src];
     }
-    let folded = Const { ty: out_ty.clone(), values: out, elements: true };
+    let folded = Const { ty: out_ty, values: out, elements: true };
     let k = rw.create(&arith::Constant { value: folded.into_attr(ctx), result: out_ty_id, ..Default::default() }, op);
     let v = rw.ssa().op(k).results()[0];
     rw.replace(op, &[v]);

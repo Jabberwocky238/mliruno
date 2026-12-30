@@ -1487,7 +1487,7 @@ impl Isa for Aarch64 {
                 return false;
             }
             let rn = if n >= 16 { blr.rn } else { self.mv(cx, c, blr.rn, 16) };
-            let mut implicit_uses = blr.implicit_uses.clone();
+            let mut implicit_uses = blr.implicit_uses;
             implicit_uses.extend(ra);
             cx.put(c, &aarch64::TailBr { rn, implicit_uses });
             return true;
@@ -1495,7 +1495,7 @@ impl Isa for Aarch64 {
         let Some(bl) = cx.ssa.op(call).get::<aarch64::Bl>() else { return false };
         let mut implicit_uses = bl.implicit_uses.clone();
         implicit_uses.extend(ra);
-        cx.put(c, &aarch64::TailB { callee: bl.callee.clone(), implicit_uses });
+        cx.put(c, &aarch64::TailB { callee: bl.callee, implicit_uses });
         true
     }
 
@@ -1514,7 +1514,7 @@ impl Isa for Aarch64 {
         }
         match Fpr::from_type(ctx, t) {
             Ok(f) => Fpr { num: Some(n), ..f }.ty(ctx),
-            Err(()) => t.clone(),
+            Err(()) => t,
         }
     }
 

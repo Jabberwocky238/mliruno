@@ -95,8 +95,7 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
                 continue;
             }
             let uses: Vec<(OpId, usize)> = self.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            let h1 = ty;
-            self.rw().set_arg_type(v, *h1);
+            self.rw().set_arg_type(v, *ty);
             if uses.is_empty() {
                 continue;
             }

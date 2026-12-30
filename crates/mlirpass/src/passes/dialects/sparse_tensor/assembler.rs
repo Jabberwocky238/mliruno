@@ -50,7 +50,7 @@ fn data_fields(ctx: &Context, enc: &SparseEncoding, t: Ty, tensor: bool) -> Vec<
         .filter_map(|(k, l)| match k {
             FieldKind::Positions => Some((k, l, mk(enc.pos_type(ctx)))),
             FieldKind::Coordinates => Some((k, l, mk(enc.crd_type(ctx)))),
-            FieldKind::Values => Some((k, l, mk(elem.clone()))),
+            FieldKind::Values => Some((k, l, mk(elem))),
             FieldKind::Specifier => None,
         })
         .collect()
@@ -95,7 +95,7 @@ impl SparseAssembler {
                     sparse = true;
                     inputs.extend(data_fields(ctx, &enc, *t, true).into_iter().map(|x| x.2));
                 }
-                None => inputs.push(t.clone()),
+                None => inputs.push(*t),
             }
         }
         for t in &ft.results {
@@ -104,11 +104,11 @@ impl SparseAssembler {
                     sparse = true;
                     let fs = data_fields(ctx, &enc, *t, !self.direct_out);
                     if !self.direct_out {
-                        extra.extend(fs.iter().map(|x| x.2.clone()));
+                        extra.extend(fs.iter().map(|x| x.2));
                     }
                     outputs.extend(fs.into_iter().map(|x| x.2));
                 }
-                None => outputs.push(t.clone()),
+                None => outputs.push(*t),
             }
         }
         if !sparse {
@@ -126,7 +126,7 @@ impl SparseAssembler {
         let wrapper = func::FuncOp {
             sym_name: name,
             function_type: ctx.ty(TypeData::Function { inputs: inputs.clone().into(), results: outputs.into() }),
-            attrs: if emit_c { alloc::vec![(ctx.sym(&EMIT_C), Attr::UNIT)] } else { Vec::new() },
+            attrs: if emit_c { alloc::vec![(ctx.sym(EMIT_C), Attr::UNIT)] } else { Vec::new() },
             ..Default::default()
         };
         let _ = b.ssa.op_mut(f).update(&fo);
@@ -154,7 +154,7 @@ impl SparseAssembler {
             }
         }
         let callee = AttrData::SymbolRef((alloc::vec![ctx.sym(&internal)]).into());
-        let results_ty: Vec<Ty> = (&ft.results).iter().map(|t| t).copied().collect();
+        let results_ty: Vec<Ty> = ft.results.clone();
         let call = b.op(&func::Call { callee: ctx.attr(callee), operands: call_args, results: results_ty, ..Default::default() }, At::End(blk));
         let results = b.ssa.op(call).results().to_vec();
         // 出去：稀疏结果拆成各数组

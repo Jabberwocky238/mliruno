@@ -54,17 +54,14 @@ fn widen(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, src_ty: Ty, wide: Ty
         make(rw, op, &llvm::UndefOp { res: wide, ..Default::default() })
     };
     if Shaped::of(src_ty, ctx).is_none() {
-        let c0 = rw.llvm_const_bits(ctx, 32, (0) as u64, At::Before(op));
-        let h_res = wide;
-        return make(rw, op, &llvm::InsertElementOp { vector: v, value: src, position: c0, res: h_res, ..Default::default() });
+        let c0 = rw.llvm_const_bits(ctx, 32, 0_u64, At::Before(op));
+        return make(rw, op, &llvm::InsertElementOp { vector: v, value: src, position: c0, res: wide, ..Default::default() });
     }
-    let elem = ctx.elem(wide).clone();
+    let elem = ctx.elem(wide);
     for i in 0..ctx.element_count(src_ty).unwrap_or(0) {
         let idx = rw.llvm_const_bits(ctx, 32, (i as i64) as u64, At::Before(op));
-        let h_res = elem;
-        let e = make(rw, op, &llvm::ExtractElementOp { vector: src, position: idx, res: h_res, ..Default::default() });
-        let h_res = wide;
-        v = make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: idx, res: h_res, ..Default::default() });
+        let e = make(rw, op, &llvm::ExtractElementOp { vector: src, position: idx, res: elem, ..Default::default() });
+        v = make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: idx, res: wide, ..Default::default() });
     }
     v
 }
@@ -74,7 +71,7 @@ fn existing(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, e: Option<Va
     match e {
         Some(e) => {
             let e = Cast::operand(rw, types, e, op);
-            bitcast(rw, op, e, to.clone())
+            bitcast(rw, op, e, to)
         }
         None if zero => make(rw, op, &llvm::ZeroOp { res: to, ..Default::default() }),
         None => make(rw, op, &llvm::UndefOp { res: to, ..Default::default() }),
@@ -116,10 +113,10 @@ impl<'a> Rule<'a> for ExtPackedFp8 {
         let res = self.0.convert(ctx, r.res);
         let idx = ctx.attr_data(r.index).as_i64().unwrap_or(0);
         let v = match (Shaped::of(r.res, ctx).is_some(), bf8) {
-            (true, true) => make(rw, op, &rocdl::CvtPkF32Bf8Op { src, word_sel: i1(ctx, idx != 0), res: res, ..Default::default() }),
-            (true, false) => make(rw, op, &rocdl::CvtPkF32Fp8Op { src, word_sel: i1(ctx, idx != 0), res: res, ..Default::default() }),
-            (false, true) => make(rw, op, &rocdl::CvtF32Bf8Op { src_a: src, byte_sel: i32_attr(ctx, idx), res: res, ..Default::default() }),
-            (false, false) => make(rw, op, &rocdl::CvtF32Fp8Op { src_a: src, byte_sel: i32_attr(ctx, idx), res: res, ..Default::default() }),
+            (true, true) => make(rw, op, &rocdl::CvtPkF32Bf8Op { src, word_sel: i1(ctx, idx != 0), res, ..Default::default() }),
+            (true, false) => make(rw, op, &rocdl::CvtPkF32Fp8Op { src, word_sel: i1(ctx, idx != 0), res, ..Default::default() }),
+            (false, true) => make(rw, op, &rocdl::CvtF32Bf8Op { src_a: src, byte_sel: i32_attr(ctx, idx), res, ..Default::default() }),
+            (false, false) => make(rw, op, &rocdl::CvtF32Fp8Op { src_a: src, byte_sel: i32_attr(ctx, idx), res, ..Default::default() }),
         };
         Cast::replace(rw, op, &[v]);
         true
@@ -157,7 +154,7 @@ impl<'a> Rule<'a> for PackedTrunc2xFp8 {
         } else {
             make(rw, op, &rocdl::CvtPkFp8F32Op { src_a: a, src_b: b, old, word_sel: sel, res: I32, ..Default::default() })
         };
-        let res = r.res.clone();
+        let res = r.res;
         finish(rw, &self.0, op, v, res)
     }
 }
@@ -187,7 +184,7 @@ impl<'a> Rule<'a> for PackedStochRoundFp8 {
         } else {
             make(rw, op, &rocdl::CvtSrFp8F32Op { src_a: a, src_b: stoch, old, byte_sel: sel, res: I32, ..Default::default() })
         };
-        let res = r.res.clone();
+        let res = r.res;
         finish(rw, &self.0, op, v, res)
     }
 }
@@ -237,15 +234,15 @@ impl<'a> Rule<'a> for ScaledExtPacked {
         let idx = ctx.attr_data(r.index).as_i64().unwrap_or(0);
         let (b, i) = (i1(ctx, idx != 0), i32_attr(ctx, idx));
         let v = match (k, w) {
-            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Bf8Op { src, scale, src_lo_hi_sel: b, res: res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Bf8Op { src, scale, src_lo_hi_sel: b, res: res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Bf8Op { src, scale, src_lo_hi_sel: b, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Fp8Op { src, scale, src_lo_hi_sel: b, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Fp8Op { src, scale, src_lo_hi_sel: b, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Fp8Op { src, scale, src_lo_hi_sel: b, res: res, ..Default::default() }),
-            (_, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Fp4Op { src, scale, src_sel_index: i, res: res, ..Default::default() }),
-            (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Fp4Op { src, scale, src_sel_index: i, res: res, ..Default::default() }),
-            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Fp4Op { src, scale, src_sel_index: i, res: res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Bf8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Bf8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Bf8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Fp8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Fp8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Fp8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
+            (_, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Fp4Op { src, scale, src_sel_index: i, res, ..Default::default() }),
+            (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Fp4Op { src, scale, src_sel_index: i, res, ..Default::default() }),
+            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Fp4Op { src, scale, src_sel_index: i, res, ..Default::default() }),
         };
         Cast::replace(rw, op, &[v]);
         true
@@ -273,22 +270,18 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
         let mut src = Cast::operand(rw, &self.0, r.source, op);
         let scale = Cast::operand(rw, &self.0, r.scale, op);
         if ctx.element_count(st).unwrap_or(0) < 2 {
-            let c0 = rw.llvm_const_bits(ctx, 32, (0) as u64, At::Before(op));
-            let elem = ctx.elem(st).clone();
-            let h_res = elem;
-            let e0 = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: h_res, ..Default::default() });
+            let c0 = rw.llvm_const_bits(ctx, 32, 0_u64, At::Before(op));
+            let elem = ctx.elem(st);
+            let e0 = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: elem, ..Default::default() });
             let v2 = ctx.vector(&[2], elem);
             let z = make(rw, op, &llvm::ZeroOp { res: v2, ..Default::default() });
-            let h_res = v2;
-            src = make(rw, op, &llvm::InsertElementOp { vector: z, value: e0, position: c0, res: h_res, ..Default::default() });
+            src = make(rw, op, &llvm::InsertElementOp { vector: z, value: e0, position: c0, res: v2, ..Default::default() });
         }
         let (a, b) = if w == Wide::F32 {
-            let c0 = rw.llvm_const_bits(ctx, 32, (0) as u64, At::Before(op));
-            let c1 = rw.llvm_const_bits(ctx, 32, (1) as u64, At::Before(op));
-            let h_res = F32;
-            let a = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: h_res, ..Default::default() });
-            let h_res = F32;
-            let b = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c1, res: h_res, ..Default::default() });
+            let c0 = rw.llvm_const_bits(ctx, 32, 0_u64, At::Before(op));
+            let c1 = rw.llvm_const_bits(ctx, 32, 1_u64, At::Before(op));
+            let a = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: F32, ..Default::default() });
+            let b = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c1, res: F32, ..Default::default() });
             (a, b)
         } else {
             (src, src)
@@ -297,17 +290,17 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
         let (bs, is) = (i1(ctx, idx != 0), i32_attr(ctx, idx));
         let res = int_res;
         let v = match (k, w) {
-            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkBf8F32Op { old_vdst: old, src0: a, src1: b, scale, dst_lo_hi_sel: bs, res: res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkBf8F16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res: res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf8Bf16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkFp8F32Op { old_vdst: old, src0: a, src1: b, scale, dst_lo_hi_sel: bs, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp8F16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp8Bf16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res: res, ..Default::default() }),
-            (_, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkFp4F32Op { old_vdst: old, src0: a, src1: b, scale, dst_sel_index: is, res: res, ..Default::default() }),
-            (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp4F16Op { old_vdst: old, src, scale, dst_sel_index: is, res: res, ..Default::default() }),
-            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp4Bf16Op { old_vdst: old, src, scale, dst_sel_index: is, res: res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkBf8F32Op { old_vdst: old, src0: a, src1: b, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkBf8F16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf8Bf16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkFp8F32Op { old_vdst: old, src0: a, src1: b, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp8F16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp8Bf16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
+            (_, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkFp4F32Op { old_vdst: old, src0: a, src1: b, scale, dst_sel_index: is, res, ..Default::default() }),
+            (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp4F16Op { old_vdst: old, src, scale, dst_sel_index: is, res, ..Default::default() }),
+            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp4Bf16Op { old_vdst: old, src, scale, dst_sel_index: is, res, ..Default::default() }),
         };
-        let res = r.res.clone();
+        let res = r.res;
         finish(rw, &self.0, op, v, res)
     }
 }
@@ -348,21 +341,21 @@ impl<'a> Rule<'a> for ScaledExtPackedMatrix {
         let res = self.0.convert(ctx, r.res);
         let s = i32_attr(ctx, sel);
         let v = match (k, w) {
-            (FloatKind::F4E2M1FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp4Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F4E2M1FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Fp4Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F4E2M1FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Fp4Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp8Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Fp8Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Fp8Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Bf8Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Bf8Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Bf8Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F6E2M3FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk16F16Fp6Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F6E2M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk16Bf16Fp6Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (FloatKind::F6E2M3FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk16F32Fp6Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (_, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk16F16Bf6Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk16Bf16Bf6Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
-            (_, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk16F32Bf6Op { src, scale, scale_sel: s, res: res, ..Default::default() }),
+            (FloatKind::F4E2M1FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp4Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F4E2M1FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Fp4Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F4E2M1FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Fp4Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp8Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Fp8Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Fp8Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Bf8Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Bf8Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Bf8Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F6E2M3FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk16F16Fp6Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F6E2M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk16Bf16Fp6Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F6E2M3FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk16F32Fp6Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (_, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk16F16Bf6Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk16Bf16Bf6Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (_, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk16F32Bf6Op { src, scale, scale_sel: s, res, ..Default::default() }),
         };
         Cast::replace(rw, op, &[v]);
         true

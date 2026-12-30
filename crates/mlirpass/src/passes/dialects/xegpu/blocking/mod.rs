@@ -147,7 +147,7 @@ fn split_types(rw: &Rewriter<'_, '_>, splits: &[Option<Split>], olds: &[ValueId]
                     let piece = ctx.vector(t, ctx.elem(ty));
                     alloc::vec![piece; crate::analysis::tile_offsets(&full, t).len()]
                 }
-                Some(Split::Desc(d)) => alloc::vec![d.clone()],
+                Some(Split::Desc(d)) => alloc::vec![*d],
             }
         })
         .collect()
@@ -159,7 +159,7 @@ fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op
     let Some(f) = rw.ssa().op(op).get::<scf::If>() else { return false };
     let olds = rw.ssa().op(op).results().to_vec();
     let groups = split_types(rw, &splits, &olds);
-    let results_ty: Vec<Ty> = (&groups.concat()).iter().map(|t| t).copied().collect();
+    let results_ty: Vec<Ty> = groups.concat().clone();
     let n = rw.create(&scf::If { condition: f.condition, results: results_ty, ..Default::default() }, op);
     for k in 0..2 {
         let (a, b) = (rw.ssa().op(op).regions()[k], rw.ssa().op(n).regions()[k]);
@@ -199,17 +199,17 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
             Some(Split::Vector(t)) => {
                 let Some(p) = unroll::tiles(rw, st, v, t, op) else { return false };
                 let ty = ctx.vector(t, ctx.elem(rw.ssa().value(v).ty()));
-                types.extend(p.iter().map(|_| ty.clone()));
+                types.extend(p.iter().map(|_| ty));
                 inits.extend(p);
             }
             Some(Split::Desc(ty)) => {
                 let Some(p) = st.desc(v).filter(|p| p.len() == 1) else { return false };
                 inits.extend(p);
-                types.push(ty.clone());
+                types.push(*ty);
             }
         }
     }
-    let types_ty: Vec<Ty> = types.iter().map(|t| t).copied().collect();
+    let types_ty: Vec<Ty> = types.clone();
     let new = scf::For { lower_bound: f.lower_bound, upper_bound: f.upper_bound, step: f.step, init_args: inits, unsigned_cmp: f.unsigned_cmp, results: types_ty, ..Default::default() };
     let n = rw.create(&new, op);
     let (old_r, new_r) = (rw.ssa().op(op).regions()[0], rw.ssa().op(n).regions()[0]);

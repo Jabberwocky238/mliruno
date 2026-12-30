@@ -105,9 +105,9 @@ impl<'a> Rule<'a> for MaskedGather {
         let pass_thru = match m.passthru.first() {
             Some(&p) => p,
             None => {
-                let ty = g.result.clone();
+                let ty = g.result;
                 let zero = if matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Float(_)) { "0.000000e+00" } else { "0" };
-                let value = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{zero}>")), ty: Some(ty.clone()) };
+                let value = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{zero}>")), ty: Some(ty) };
                 rw.create_value(&arith::Constant { value: ctx.attr(value), result: ty, ..Default::default() }, op)
             }
         };

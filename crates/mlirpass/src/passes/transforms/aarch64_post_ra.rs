@@ -28,7 +28,7 @@ impl Default for Aarch64PostRa {
 
 impl Aarch64PostRa {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 }
 
@@ -61,7 +61,7 @@ impl Default for Aarch64PostRaPeephole {
 
 impl Aarch64PostRaPeephole {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 }
 

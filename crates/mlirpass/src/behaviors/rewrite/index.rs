@@ -240,7 +240,7 @@ impl<'a> Rule<'a> for CmpOfSub {
                 pred: r.pred,
                 lhs,
                 rhs,
-                result: r.result.clone(),
+                result: r.result,
                 ..Default::default()
             },
             op,

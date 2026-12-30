@@ -105,7 +105,7 @@ fn replace_with_constant(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, v: V
     let ty = ssa.value(v).ty();
     let owner = ssa.value(v).defining_op().or_else(|| ssa.value(v).block().and_then(|b| ssa.block(b).parent_op()));
     let dialect = owner.map_or_else(|| String::from("arith"), |o| String::from(ssa.op(o).dialect()));
-    let value = if Shaped::dims_of(ty, ctx).is_some() { Const::splat(Scalar::Int(c), ty.clone()).into_attr(ctx) } else { Const::scalar(Scalar::Int(c), ty.clone()).into_attr(ctx) };
+    let value = if Shaped::dims_of(ty, ctx).is_some() { Const::splat(Scalar::Int(c), ty).into_attr(ctx) } else { Const::scalar(Scalar::Int(c), ty).into_attr(ctx) };
     let fold = rw.behaviors().fold();
     let Some(st) = fold.materialize(ssa, &dialect, value, ty_id).or_else(|| fold.materialize(ssa, "arith", value, ty_id)) else { return false };
     let k = rw.create_state(st, at);
@@ -351,8 +351,7 @@ impl IntRangeNarrowing {
             }
             let new = rw.clone(o, &mut map, at);
             for r in rw.ssa().op(new).results().to_vec() {
-                let h_ty = target;
-                rw.set_result_type(new, r, h_ty);
+                rw.set_result_type(new, r, target);
             }
             let mut outs = Vec::new();
             for (n, &old) in rw.ssa().op(new).results().to_vec().into_iter().zip(&results) {
@@ -416,7 +415,7 @@ impl IntRangeNarrowing {
             return false;
         }
         let TypeData::Integer { width, .. } = ctx.ty_data(out) else { return false };
-        if !self.widths.contains(&width) {
+        if !self.widths.contains(width) {
             return false;
         }
         rw.replace(o, &[src]);

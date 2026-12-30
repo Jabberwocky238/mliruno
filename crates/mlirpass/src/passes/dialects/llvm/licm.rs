@@ -284,7 +284,7 @@ fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cf
                 Some(v) if !v.is_empty() => v,
                 _ => continue,
             };
-            if uses.iter().any(|&u| u == b) {
+            if uses.contains(&b) {
                 // `first`：用处全在本块、与第一个用处之间隔着调用时挪到第一个用处前（不跨着调用活着）。json insert 搜索环的
                 // "下一个下标" k + 1 在回边块开头算、回边的 switch 在 memcmp 之后才用
                 if uses.iter().all(|&u| u == b) {
@@ -410,7 +410,7 @@ fn split_into_succs(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg
         return false;
     }
     for &e in &succs {
-        let mine: Vec<mlircontext::Use> = ssa.value(res).uses().iter().filter(|u| block_in(ssa, u.op, r).and_then(|x| cfg.index(x)).is_some_and(|x| cfg.dominates(e, x))).cloned().collect();
+        let mine: Vec<mlircontext::Use> = ssa.value(res).uses().iter().filter(|u| block_in(ssa, u.op, r).and_then(|x| cfg.index(x)).is_some_and(|x| cfg.dominates(e, x))).copied().collect();
         if mine.is_empty() {
             continue;
         }

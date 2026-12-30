@@ -68,7 +68,7 @@ impl<'a> Rule<'a> for VariableToGlobal {
     fn rewrite(&self, v: &tosa::VariableOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (Some(sym_name), Some(type_)) = (symbol_name(ctx, v.sym_name), v.variable_type(ctx)) else { return false };
-        let g = ml_program::GlobalOp { sym_name, type_, is_mutable: true, value: v.initial_value.clone(), sym_visibility: Some(String::from("private")), ..Default::default() };
+        let g = ml_program::GlobalOp { sym_name, type_, is_mutable: true, value: v.initial_value, sym_visibility: Some(String::from("private")), ..Default::default() };
         // 没有结果：建新的、删旧的
         rw.create(&g, op);
         rw.erase(op);

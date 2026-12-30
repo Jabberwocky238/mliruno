@@ -50,8 +50,8 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Option<Valu
     let t = rw.ty_of(v);
     let mut shape = Shaped::dims_of(t, ctx)?;
     shape.reverse();
-    let result = ctx.vector(&shape, ctx.elem(t).clone());
-    Some(rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result: result, ..Default::default() }, before))
+    let result = ctx.vector(&shape, ctx.elem(t));
+    Some(rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result, ..Default::default() }, before))
 }
 
 pub(super) struct ContractionLowering;
@@ -150,10 +150,10 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
             Some((s, k)) => (s, Some(k)),
             None => (t.vector, None),
         };
-        let mut result_ty = t.result.clone();
+        let mut result_ty = t.result;
         if ext.is_some() {
             let Some(shape) = Shaped::dims_of(t.result, ctx) else { return false };
-            result_ty = ctx.vector(&shape, ctx.elem(rw.ty_of(source)).clone());
+            result_ty = ctx.vector(&shape, ctx.elem(rw.ty_of(source)));
         }
         let Some(r) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Some(read_map) = AffineMap::of(r.permutation_map, ctx) else { return false };
@@ -163,7 +163,7 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         let Some(perm) = Const::ints_of(ctx, t.permutation).and_then(|vs| vs.iter().map(|&i| u32::try_from(i).ok()).collect::<Option<Vec<u32>>>()) else { return false };
         let pmap = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p)).collect() };
         let new_map = pmap.compose(&read_map);
-        source = rw.create_value(&vector::TransferReadOp { permutation_map: new_map.attr(ctx), vector: result_ty, ..r.clone() }, op);
+        source = rw.create_value(&vector::TransferReadOp { permutation_map: new_map.attr(ctx), vector: result_ty, ..r }, op);
         let v = match ext {
             Some(0) => rw.create_value(&arith::ExtSI { input: source, out: t.result, ..Default::default() }, op),
             Some(1) => rw.create_value(&arith::ExtUI { input: source, out: t.result, ..Default::default() }, op),

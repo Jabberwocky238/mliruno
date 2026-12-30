@@ -111,8 +111,7 @@ impl Annotator {
             }
         }
         let Some(file) = self.string(b, op, "", ".str.file", at) else { return ptr };
-        let h_res = mlircontext::Ty::I32;
-        let line = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(0.into(), Some(Ty::I32))), res: h_res, ..Default::default() }, at);
+        let line = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(0.into(), Some(Ty::I32))), res: mlircontext::Ty::I32, ..Default::default() }, at);
         let h_res = ptr1(ctx);
         let null = b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, at);
         let ty = b.ty(ptr);

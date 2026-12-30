@@ -185,8 +185,8 @@ fn memref_pointer(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
 /// 上游 `calculateMemrefTotalSizeBytes`：`sizeof(元素) * 元素个数`
 fn total_size(rw: &mut Rewriter<'_, '_>, dims: &[i64], elem: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let result_ty: Vec<Ty> = (&vec![size_t(ctx)]).iter().map(|t| t).copied().collect();
-    let size = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), args: Some(ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Type(elem.clone()))]).into()))), result: result_ty, ..Default::default() }, before);
+    let result_ty: Vec<Ty> = [size_t(ctx)].to_vec();
+    let size = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), args: Some(ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Type(elem))]).into()))), result: result_ty, ..Default::default() }, before);
     let size = value(rw, size);
     let n = constant(rw, index_attr(ctx, dims.iter().product()), Ty::INDEX, before);
     let result_ty = size_t(ctx);
@@ -215,7 +215,7 @@ fn linear_index(rw: &mut Rewriter<'_, '_>, dims: &[i64], indices: &[ValueId], be
     let ty = rw.ty_of(first);
     let mut lin = first;
     for (&d, &i) in dims.iter().skip(1).zip(rest) {
-        let size = constant(rw, index_attr(ctx, d), ty.clone(), before);
+        let size = constant(rw, index_attr(ctx, d), ty, before);
         let result_ty = ty;
         let m = rw.create(&emitc::MulOp { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, before);
         let m = value(rw, m);
@@ -290,7 +290,7 @@ impl<'a> Rule<'a> for AllocRule {
             }
             None => ("malloc", vec![total]),
         };
-        let result_ty: Vec<Ty> = (&vec![void_ptr(ctx)]).iter().map(|t| t).copied().collect();
+        let result_ty: Vec<Ty> = [void_ptr(ctx)].to_vec();
         let call = rw.create(&emitc::CallOpaqueOp { callee: String::from(callee), arg_operands: args, result: result_ty, ..Default::default() }, op);
         let call = value(rw, call);
         let dest_ty = ptr(ctx, elem);
@@ -384,7 +384,7 @@ impl<'a> Rule<'a> for GlobalRule {
             Some("private") => true,
             _ => return false,
         };
-        let mut init = r.initial_value.clone().filter(|a| *a != ctx.attr(AttrData::Unit));
+        let mut init = r.initial_value.filter(|a| *a != ctx.attr(AttrData::Unit));
         if shape.is_empty() {
             let Some(elem) = self.0.convert(ctx, s.elem) else { return false };
             ty = elem;
@@ -423,11 +423,11 @@ impl<'a> Rule<'a> for GetGlobalRule {
         if Shaped::of(r.result, ctx).is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.is_empty())) {
             let Some(elem) = elem_of(ctx, r.result).and_then(|e| self.0.convert(ctx, e)) else { return false };
             let result_ty = lvalue(ctx, elem);
-            let g = rw.create(&emitc::GetGlobalOp { name: r.name.clone(), result: result_ty, ..Default::default() }, op);
+            let g = rw.create(&emitc::GetGlobalOp { name: r.name, result: result_ty, ..Default::default() }, op);
             let g = value(rw, g);
             return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: g, result: ty, ..Default::default() });
         }
-        Cast::replace_with(rw, op, &emitc::GetGlobalOp { name: r.name.clone(), result: ty, ..Default::default() })
+        Cast::replace_with(rw, op, &emitc::GetGlobalOp { name: r.name, result: ty, ..Default::default() })
     }
 }
 

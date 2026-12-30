@@ -131,7 +131,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
         let mut headers = IdMap::default();
         for l in loops(cfg) {
             if let Some(e) = l.entering(cfg) {
-                headers.insert(cfg.blocks[l.header], (e, l.latches.clone()));
+                headers.insert(cfg.blocks[l.header], (e, l.latches));
             }
         }
         Self { ssa, cfg, region, branches, edge, headers, ivs: IdMap::default(), steps: IdMap::default(), busy: IdSet::default(), growing: IdSet::default(), memo: BTreeMap::new() }

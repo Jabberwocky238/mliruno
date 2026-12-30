@@ -33,7 +33,7 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
 
     /// `arith.constant <c>`，类型为 `ty`（向量时是 splat）
     fn constant_of(&mut self, ctx: &Context, c: i64, ty: Ty) -> ValueId {
-        let k = Const { ty: ty.clone(), values: vec![Scalar::Int(ApInt::new(64, i128::from(c)))], elements: ty != Ty::INDEX };
+        let k = Const { ty, values: vec![Scalar::Int(ApInt::new(64, i128::from(c)))], elements: ty != Ty::INDEX };
         self.put(&arith::Constant { value: k.into_attr(ctx), result: ty, ..Default::default() })
     }
 
@@ -44,7 +44,7 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
 
     /// 和结果同类型的 0
     pub(super) fn zero(&mut self, ctx: &Context) -> ValueId {
-        self.constant_of(ctx, 0, self.ty.clone())
+        self.constant_of(ctx, 0, self.ty)
     }
 
     /// 标量 `index` 的值配成结果类型：向量时广播（常量步长直接建 splat 常量，同上游广播折叠的结果）
@@ -53,7 +53,7 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
             return v;
         }
         if let Some(c) = self.rw.behaviors().fold().constant_of(self.rw.ctx(), self.rw.ssa(), v).and_then(|k| k.scalar_i64()) {
-            return self.constant_of(ctx, c, self.ty.clone());
+            return self.constant_of(ctx, c, self.ty);
         }
         let vector = self.ty;
         self.put(&vector::BroadcastOp { source: v, vector, ..Default::default() })

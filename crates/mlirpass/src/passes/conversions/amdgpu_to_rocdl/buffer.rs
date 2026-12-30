@@ -36,18 +36,15 @@ fn bounds_check(ctx: &Context, a: &Option<Attr>) -> bool {
 
 fn extract(rw: &mut Rewriter<'_, '_>, op: OpId, d: ValueId, pos: &[i64], res: Ty) -> ValueId {
     let ctx = rw.ctx();
-    let h_res = res;
-    make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, pos), res: h_res, ..Default::default() })
+    make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, pos), res, ..Default::default() })
 }
 
 fn mul(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
-    let h_res = res;
-    make(rw, op, &llvm::MulOp { lhs: a, rhs: b, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() })
+    make(rw, op, &llvm::MulOp { lhs: a, rhs: b, overflow_flags: IntegerOverflowFlags::none, res, ..Default::default() })
 }
 
 fn add(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
-    let h_res = res;
-    make(rw, op, &llvm::AddOp { lhs: a, rhs: b, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() })
+    make(rw, op, &llvm::AddOp { lhs: a, rhs: b, overflow_flags: IntegerOverflowFlags::none, res, ..Default::default() })
 }
 
 /// 元素字节数（`index` 按转换后的位宽）
@@ -67,7 +64,7 @@ fn bits_of(ctx: &Context, t: Ty) -> Option<u32> {
 /// 首元素地址（MLIR `MemRefDescriptor::bufferPtr`）：对齐指针，偏移非 0 时再 `gep 偏移`
 fn buffer_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId, op: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let ptr = extract(rw, op, d, &[1], lay.ptr.clone());
+    let ptr = extract(rw, op, d, &[1], lay.ptr);
     if lay.offset == Some(0) {
         return ptr;
     }
@@ -99,8 +96,7 @@ fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueI
         let m = mul(rw, op, n, s, t.index(ctx));
         max = Some(match max {
             Some(a) => {
-                let h_res = t.index(ctx);
-                make(rw, op, &llvm::UMaxOp { a, b: m, res: h_res, ..Default::default() })
+                make(rw, op, &llvm::UMaxOp { a, b: m, res: t.index(ctx), ..Default::default() })
             }
             None => m,
         });
@@ -133,11 +129,9 @@ fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: V
     let stride = match swizzle {
         // MI-300 起：stride 字段第 14 位开 cache swizzle
         Some(s) if c.major == 9 && c >= GFX942 => {
-            let h_res = i16;
-            let z = make(rw, op, &llvm::ZExtOp { arg: s, res: h_res, ..Default::default() });
+            let z = make(rw, op, &llvm::ZExtOp { arg: s, res: i16, ..Default::default() });
             let bit = LlvmConst::new(rw, op).int(ctx, i16, 1 << 14);
-            let h_res = i16;
-            make(rw, op, &llvm::OrOp { lhs: z, rhs: bit, is_disjoint: true, res: h_res, ..Default::default() })
+            make(rw, op, &llvm::OrOp { lhs: z, rhs: bit, is_disjoint: true, res: i16, ..Default::default() })
         }
         _ => LlvmConst::new(rw, op).int(ctx, i16, 0),
     };
@@ -175,17 +169,16 @@ impl<'a> Rule<'a> for FatRawBufferCast {
                 num_records(rw, t, &lay, d, bytes, self.1, bc, op)
             }
         };
-        let base = if r.reset_offset { buffer_ptr(rw, t, &lay, d, op) } else { extract(rw, op, d, &[1], lay.ptr.clone()) };
+        let base = if r.reset_offset { buffer_ptr(rw, t, &lay, d, op) } else { extract(rw, op, d, &[1], lay.ptr) };
         let offset = if r.reset_offset { LlvmConst::new(rw, op).index(ctx, t, 0) } else { extract(rw, op, d, &[2], t.index(ctx)) };
         let rank = lay.sizes.len();
         let arr = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{rank} x {}>", Printer::type_text(ctx, t.index(ctx))));
-        let shape = (rank > 0).then(|| (extract(rw, op, d, &[3], arr.clone()), extract(rw, op, d, &[4], arr)));
+        let shape = (rank > 0).then(|| (extract(rw, op, d, &[3], arr), extract(rw, op, d, &[4], arr)));
         let swizzle = r.cache_swizzle_stride.map(|s| Cast::operand(rw, t, s, op));
         let fat = make_rsrc(rw, t, base, records, bc, self.1, swizzle, 7, op);
         let mut v = make(rw, op, &llvm::PoisonOp { res: res_ty, ..Default::default() });
         let set = |rw: &mut Rewriter<'_, '_>, v: ValueId, x: ValueId, p: i64| {
-            let h_res = res_ty;
-            make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(ctx, &[p]), res: h_res, ..Default::default() })
+            make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(ctx, &[p]), res: res_ty, ..Default::default() })
         };
         v = set(rw, v, fat, 0);
         v = set(rw, v, fat, 1);
@@ -281,7 +274,7 @@ impl RawBufferOp for amdgpu::RawBufferAtomicUminOp {
 impl RawBufferOp for amdgpu::RawBufferAtomicCmpswapOp {
     const KIND: Kind = Kind::Cmpswap;
     fn parts(&self, ctx: &Context) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.src), cmp: Some(self.cmp), result: Some(self.value.clone()) }
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.src), cmp: Some(self.cmp), result: Some(self.value) }
     }
 }
 
@@ -322,7 +315,7 @@ where
         let byte_width = LlvmConst::new(rw, op).int(ctx, I32, bytes);
 
         // 总宽 ≤ 32 位的向量按标量整数读写；元素不到 32 位而总宽更大的按 i32 向量；cmpswap 的浮点换成整数
-        let mut val_ty = llvm_wanted.clone();
+        let mut val_ty = llvm_wanted;
         if p.cmp.is_some()
             && let TypeData::Float(_) = ctx.ty_data(wanted)
         {
@@ -348,13 +341,13 @@ where
             }
         }
         if Shaped::of(val_ty, ctx).is_some() && ctx.element_count(val_ty) == Some(1) {
-            val_ty = ctx.elem(val_ty).clone();
+            val_ty = ctx.elem(val_ty);
         }
 
         let mut args = Vec::with_capacity(6);
         for v in [p.store, p.cmp].into_iter().flatten() {
             let v = Cast::operand(rw, t, v, op);
-            args.push(if val_ty != llvm_wanted { bitcast(rw, op, v, val_ty.clone()) } else { v });
+            args.push(if val_ty != llvm_wanted { bitcast(rw, op, v, val_ty) } else { v });
         }
 
         let d = Cast::operand(rw, t, p.memref, op);
@@ -397,18 +390,18 @@ where
         };
         let soffset = mul(rw, op, sgpr, byte_width, I32);
 
-        let (offset, res) = (voffset, val_ty.clone());
+        let (offset, res) = (voffset, val_ty);
         let v = match T::KIND {
-            Kind::Load => Some(make(rw, op, &rocdl::RawPtrBufferLoadOp { rsrc, offset, soffset, res: res, ..Default::default() })),
+            Kind::Load => Some(make(rw, op, &rocdl::RawPtrBufferLoadOp { rsrc, offset, soffset, res, ..Default::default() })),
             Kind::Store => {
                 rw.create(&rocdl::RawPtrBufferStoreOp { vdata: args[0], rsrc, offset, soffset, ..Default::default() }, op);
                 None
             }
-            Kind::Fadd => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFaddOp { vdata: args[0], rsrc, offset, soffset, res: res, ..Default::default() })),
-            Kind::Fmax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFmaxOp { vdata: args[0], rsrc, offset, soffset, res: res, ..Default::default() })),
-            Kind::Smax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicSmaxOp { vdata: args[0], rsrc, offset, soffset, res: res, ..Default::default() })),
-            Kind::Umin => Some(make(rw, op, &rocdl::RawPtrBufferAtomicUminOp { vdata: args[0], rsrc, offset, soffset, res: res, ..Default::default() })),
-            Kind::Cmpswap => Some(make(rw, op, &rocdl::RawPtrBufferAtomicCmpSwapOp { src: args[0], cmp: args[1], rsrc, offset, soffset, res: res, ..Default::default() })),
+            Kind::Fadd => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFaddOp { vdata: args[0], rsrc, offset, soffset, res, ..Default::default() })),
+            Kind::Fmax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFmaxOp { vdata: args[0], rsrc, offset, soffset, res, ..Default::default() })),
+            Kind::Smax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicSmaxOp { vdata: args[0], rsrc, offset, soffset, res, ..Default::default() })),
+            Kind::Umin => Some(make(rw, op, &rocdl::RawPtrBufferAtomicUminOp { vdata: args[0], rsrc, offset, soffset, res, ..Default::default() })),
+            Kind::Cmpswap => Some(make(rw, op, &rocdl::RawPtrBufferAtomicCmpSwapOp { src: args[0], cmp: args[1], rsrc, offset, soffset, res, ..Default::default() })),
         };
         match v {
             Some(v) => {

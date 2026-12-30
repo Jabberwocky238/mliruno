@@ -118,7 +118,7 @@ impl<'a> Rule<'a> for CreateMaskFolder {
         let m = rw.create(
             &vector::ConstantMaskOp {
                 mask_dim_sizes: ctx.dense_i64(&dims),
-                result: r.result.clone(),
+                result: r.result,
                 ..Default::default()
             },
             op,
@@ -151,7 +151,7 @@ fn strided_slice(rw: &Rewriter<'_, '_>, source: ValueId, offsets: &[i64], sizes:
         offsets: ctx.int_array(offsets),
         sizes: ctx.int_array(sizes),
         strides: ctx.int_array(strides),
-        result: ctx.scalable_vector(&dims, &scalable, ctx.elem(src).clone()),
+        result: ctx.scalable_vector(&dims, &scalable, ctx.elem(src)),
         ..Default::default()
     })
 }
@@ -175,7 +175,7 @@ impl<'a> Rule<'a> for StridedSliceFolder {
             offsets: ctx.int_array(&offsets),
             sizes: ctx.int_array(&sizes),
             strides: ctx.int_array(&alloc::vec![1; rank]),
-            result: r.result.clone(),
+            result: r.result,
             ..Default::default()
         };
         rw.replace_with(op, &n);
@@ -193,11 +193,11 @@ impl<'a> Rule<'a> for StridedSliceCreateMaskFolder {
         let ctx = rw.ctx();
         let Some(mask) = rw.ssa().value(r.source).defining::<vector::CreateMaskOp>() else { return false };
         let Some((offsets, _)) = unit_slice(ctx, r) else { return false };
-        let mut dims = mask.mask_dim_sizes.clone();
+        let mut dims = mask.mask_dim_sizes;
         for (d, &off) in dims.iter_mut().zip(&offsets) {
             let ty_id = rw.ssa().value(*d).ty();
-            let ty = rw.ssa().value(*d).ty().clone();
-            let c = rw.create(&arith::Constant { value: ctx.attr(AttrData::int(off.into(), Some(ty.clone()))), result: ty_id, ..Default::default() }, op);
+            let ty = rw.ssa().value(*d).ty();
+            let c = rw.create(&arith::Constant { value: ctx.attr(AttrData::int(off.into(), Some(ty))), result: ty_id, ..Default::default() }, op);
             let c = rw.ssa().op(c).results()[0];
             let s = rw.create(&arith::SubI { lhs: *d, rhs: c, result: ty_id, ..Default::default() }, op);
             *d = rw.ssa().op(s).results()[0];
@@ -308,7 +308,7 @@ impl<'a> Rule<'a> for ContiguousExtractStridedSliceToExtract {
         let e = vector::ExtractOp {
             source: r.source,
             static_position: ctx.dense_i64(&offsets[..n]),
-            result: ctx.scalable_vector(&shape[n..], &alloc::vec![false; shape.len() - n], ctx.elem(src_ty).clone()),
+            result: ctx.scalable_vector(&shape[n..], &alloc::vec![false; shape.len() - n], ctx.elem(src_ty)),
             ..Default::default()
         };
         let e = rw.create(&e, op);
@@ -369,7 +369,7 @@ impl<'a> Rule<'a> for InsertStridedSliceConstantFolder {
     fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let dest_ty_id = rw.ssa().value(r.dest).ty();
-        let dest_ty = rw.ssa().value(r.dest).ty().clone();
+        let dest_ty = rw.ssa().value(r.dest).ty();
         let Some(dst_shape) = Shaped::dims_of(dest_ty, ctx) else { return false };
         if Shaped::vector(dest_ty, ctx).is_some_and(|v| v.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_))))) {
             return false;
@@ -411,7 +411,7 @@ impl<'a> Rule<'a> for InsertStridedSliceConstantFolder {
         if values.iter().all(|v| *v == values[0]) {
             values.truncate(1);
         }
-        let k = Const { ty: dest_ty.clone(), values, elements: true };
+        let k = Const { ty: dest_ty, values, elements: true };
         rw.replace_with(op, &arith::Constant { value: k.into_attr(ctx), result: dest_ty_id, ..Default::default() });
         true
     }
@@ -494,8 +494,7 @@ impl<'a> Rule<'a> for FoldUnusedShuffleOperand {
         let ctx = rw.ctx();
         let Some(mask) = Const::ints_of(ctx, r.mask) else { return false };
         if mask.iter().all(|&m| m == -1) {
-            let h_result = r.vector;
-            rw.replace_with(op, &ub::PoisonOp { result: h_result, ..Default::default() });
+            rw.replace_with(op, &ub::PoisonOp { result: r.vector, ..Default::default() });
             return true;
         }
         let n1 = Shaped::dims_of(rw.ssa().value(r.v1).ty(), ctx).map_or(1, |d| d.first().copied().unwrap_or(1));
@@ -577,9 +576,8 @@ fn broadcastable(ctx: &Context, src: Ty, dst: Ty) -> bool {
 /// 类型为 `ty`、全是 `b` 的 i1 常量（向量为 splat）
 fn bool_constant<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, ty: Ty, b: bool) {
     let ctx = rw.ctx();
-    let k = Const { ty: ty.clone(), values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(b)))], elements: Shaped::of(ty, ctx).is_some() };
-    let h_result = ty;
-    rw.replace_with(op, &arith::Constant { value: k.into_attr(ctx), result: h_result, ..Default::default() });
+    let k = Const { ty, values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(b)))], elements: Shaped::of(ty, ctx).is_some() };
+    rw.replace_with(op, &arith::Constant { value: k.into_attr(ctx), result: ty, ..Default::default() });
 }
 
 /// `extract(broadcast(x))`（结果是向量、`x` 能直接 broadcast 到结果）→ `broadcast(x)`。MLIR `ExtractOpFromBroadcast`
@@ -631,8 +629,7 @@ impl<'a> Rule<'a> for ExtractOpFromCreateMask {
             }
         }
         if all_false {
-            let h3 = r.result.clone();
-            bool_constant(rw, op, h3, false);
+            bool_constant(rw, op, r.result, false);
         } else if !unknown {
             let dims = mask.mask_dim_sizes[pos.len()..].to_vec();
             let result_ty = r.result;
@@ -662,8 +659,7 @@ impl<'a> Rule<'a> for ExtractOpFromConstantMask {
                 return false;
             }
             if p >= bounds[i] {
-                let h2 = r.result.clone();
-                bool_constant(rw, op, h2, false);
+                bool_constant(rw, op, r.result, false);
                 return true;
             }
         }
@@ -671,8 +667,7 @@ impl<'a> Rule<'a> for ExtractOpFromConstantMask {
             let result_ty = r.result;
             rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: ctx.dense_i64(&bounds[pos.len()..]), result: result_ty, ..Default::default() });
         } else {
-            let h1 = r.result.clone();
-            bool_constant(rw, op, h1, true);
+            bool_constant(rw, op, r.result, true);
         }
         true
     }
@@ -1100,8 +1095,8 @@ impl<'a> Rule<'a> for InsertChainFullyInitialized {
                 elements[begin as usize] = v;
                 continue;
             }
-            let elements_ty: Vec<Ty> = (&alloc::vec![ctx.elem(ty).clone(); size as usize]).iter().map(|t| t).copied().collect();
-            let elements_ty: Vec<Ty> = (&elements_ty).iter().map(|t| *t).collect();
+            let elements_ty: Vec<Ty> = alloc::vec![ctx.elem(ty); size as usize].to_vec();
+            let elements_ty: Vec<Ty> = elements_ty.clone();
             let te = rw.create(&vector::ToElementsOp { source: v, elements: elements_ty, ..Default::default() }, op);
             for k in 0..size as usize {
                 elements[begin as usize + k] = rw.ssa().op(te).results()[k];
@@ -1190,7 +1185,7 @@ impl<'a> Rule<'a> for FromElementsToShapeCast {
         } else {
             let k = combined.len();
             let rest = &shape[k..];
-            let ty = ctx.vector(rest, ctx.elem(src_ty).clone());
+            let ty = ctx.vector(rest, ctx.elem(src_ty));
             let result_ty = ty;
             let e = rw.create(&vector::ExtractOp { source, static_position: ctx.dense_i64(&combined), result: result_ty, ..Default::default() }, op);
             rw.ssa().op(e).results()[0]
@@ -1213,8 +1208,8 @@ impl<'a> Rule<'a> for ToElementsOfBroadcast {
         let src_ty = rw.ssa().value(b.source).ty();
         let (Some(src), Some(dst)) = (Shaped::dims_of(src_ty, ctx), Shaped::dims_of(b.vector, ctx)) else { return false };
         let count: i64 = src.iter().product();
-        let elements_ty: Vec<Ty> = (&alloc::vec![ctx.elem(src_ty).clone(); count as usize]).iter().map(|t| t).copied().collect();
-        let elements_ty: Vec<Ty> = (&elements_ty).iter().map(|t| *t).collect();
+        let elements_ty: Vec<Ty> = alloc::vec![ctx.elem(src_ty); count as usize].to_vec();
+        let elements_ty: Vec<Ty> = elements_ty.clone();
         let te = rw.create(&vector::ToElementsOp { source: b.source, elements: elements_ty, ..Default::default() }, op);
         let (dr, sr) = (dst.len(), src.len());
         let total: i64 = dst.iter().product();
@@ -1255,25 +1250,25 @@ fn extract_first(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId
 pub(crate) fn combine(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, lhs: ValueId, rhs: ValueId, fastmath: Option<arith::FastMathFlags>, mask: Option<ValueId>, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty_id = rw.ssa().value(lhs).ty();
-    let ty = rw.ssa().value(lhs).ty().clone();
+    let ty = rw.ssa().value(lhs).ty();
     let float = matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Float(_));
-    let result = ty.clone();
+    let result = ty;
     let o = match (kind, float) {
-        (CombiningKind::add, false) => rw.create(&arith::AddI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::add, true) => rw.create(&arith::AddF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        (CombiningKind::mul, false) => rw.create(&arith::MulI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::mul, true) => rw.create(&arith::MulF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        (CombiningKind::and, false) => rw.create(&arith::AndI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::or, false) => rw.create(&arith::OrI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::xor, false) => rw.create(&arith::XOrI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::maxsi, false) => rw.create(&arith::MaxSI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::minsi, false) => rw.create(&arith::MinSI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::maxui, false) => rw.create(&arith::MaxUI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::minui, false) => rw.create(&arith::MinUI { lhs, rhs, result: result, ..Default::default() }, before),
-        (CombiningKind::maxnumf, true) => rw.create(&arith::MaxNumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        (CombiningKind::minnumf, true) => rw.create(&arith::MinNumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        (CombiningKind::maximumf, true) => rw.create(&arith::MaximumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        (CombiningKind::minimumf, true) => rw.create(&arith::MinimumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
+        (CombiningKind::add, false) => rw.create(&arith::AddI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::add, true) => rw.create(&arith::AddF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        (CombiningKind::mul, false) => rw.create(&arith::MulI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::mul, true) => rw.create(&arith::MulF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        (CombiningKind::and, false) => rw.create(&arith::AndI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::or, false) => rw.create(&arith::OrI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::xor, false) => rw.create(&arith::XOrI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::maxsi, false) => rw.create(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::minsi, false) => rw.create(&arith::MinSI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::maxui, false) => rw.create(&arith::MaxUI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::minui, false) => rw.create(&arith::MinUI { lhs, rhs, result, ..Default::default() }, before),
+        (CombiningKind::maxnumf, true) => rw.create(&arith::MaxNumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        (CombiningKind::minnumf, true) => rw.create(&arith::MinNumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        (CombiningKind::maximumf, true) => rw.create(&arith::MaximumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        (CombiningKind::minimumf, true) => rw.create(&arith::MinimumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
         _ => return None,
     };
     let v = rw.ssa().op(o).results()[0];
@@ -1374,7 +1369,7 @@ impl<'a> Rule<'a> for EmptyMaskOp {
             return true;
         };
         let mask_shape = Shaped::dims_of(rw.ssa().value(r.mask).ty(), ctx);
-        if vals.len() != 1 || r.results.iter().map(|&t| t).any(|t| Shaped::of(t, ctx).is_none() || Shaped::dims_of(t, ctx) != mask_shape) {
+        if vals.len() != 1 || r.results.iter().copied().any(|t| Shaped::of(t, ctx).is_none() || Shaped::dims_of(t, ctx) != mask_shape) {
             return false;
         }
         let result_ty = r.results[0];
@@ -1610,13 +1605,12 @@ impl<'a> Rule<'a> for StepCompareFolder {
                 P::eq | P::ne if n <= c => cmp.predicate == P::ne,
                 _ => continue,
             };
-            let cmp_ty = cmp.result.clone();
+            let cmp_ty = cmp.result;
             if Shaped::of(cmp_ty, ctx).is_none() {
                 continue;
             }
-            let k = Const { ty: cmp_ty.clone(), values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(splat)))], elements: true };
-            let h_result = cmp_ty;
-            let o = rw.create_at(&arith::Constant { value: k.into_attr(ctx), result: h_result, ..Default::default() }, mlircontext::At::After(u.op));
+            let k = Const { ty: cmp_ty, values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(splat)))], elements: true };
+            let o = rw.create_at(&arith::Constant { value: k.into_attr(ctx), result: cmp_ty, ..Default::default() }, mlircontext::At::After(u.op));
             let v = rw.ssa().op(o).results()[0];
             rw.replace(u.op, &[v]);
             return true;

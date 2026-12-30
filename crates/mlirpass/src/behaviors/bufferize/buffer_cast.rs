@@ -26,7 +26,7 @@ impl BufferCast<'_, '_, '_> {
             return None;
         }
         if MemRefCast::compatible(ctx, src, dest) && MemRefCast::guaranteed(ctx, src, dest) {
-            return Some(self.rw.create_value(&memref::CastOp { source: v, dest: dest, ..Default::default() }, before));
+            return Some(self.rw.create_value(&memref::CastOp { source: v, dest, ..Default::default() }, before));
         }
         let mut dynamic = Vec::new();
         for (i, d) in Shaped::of(dest, ctx).and_then(|s| s.shape).unwrap_or_default().iter().enumerate() {
@@ -48,7 +48,7 @@ impl BufferCast<'_, '_, '_> {
         let Some(tb) = self.rw.ssa().op(op).get::<bufferization::ToBufferOp>() else { return false };
         let Some(tt) = self.rw.ssa().value(tb.tensor).defining::<bufferization::ToTensorOp>() else { return false };
         let src = self.rw.ssa().value(tt.buffer).ty();
-        let dest = tb.buffer.clone();
+        let dest = tb.buffer;
         if src == dest {
             self.rw.replace(op, &[tt.buffer]);
             return true;
@@ -63,7 +63,7 @@ impl BufferCast<'_, '_, '_> {
         } else if unranked(src) && ranked(dest) {
             return false;
         } else {
-            self.rw.create_value(&memref::CastOp { source: tt.buffer, dest: dest, ..Default::default() }, op)
+            self.rw.create_value(&memref::CastOp { source: tt.buffer, dest, ..Default::default() }, op)
         };
         self.rw.replace(op, &[replacement]);
         true

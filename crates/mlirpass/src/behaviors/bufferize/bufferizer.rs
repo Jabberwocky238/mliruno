@@ -113,7 +113,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// `v` 各动态维的大小（memref 用 `memref.dim`，张量用 `tensor.dim`）（上游 `populateDynamicDimSizes`）
     pub fn dynamic_dims(&mut self, ctx: &Context, v: ValueId, before: OpId) -> Vec<ValueId> {
-        let ty = self.ssa().value(v).ty().clone();
+        let ty = self.ssa().value(v).ty();
         let memref = Shaped::memref(ty, ctx).is_some();
         let Some(shape) = Shaped::of(ty, ctx).and_then(|s| s.shape) else { return Vec::new() };
         let mut out = Vec::new();
@@ -196,7 +196,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 转换缓冲区类型（上游 `defaultCreateCast`）
     pub fn cast(&mut self, dest: Ty, v: ValueId, before: OpId) -> ValueId {
-        self.rw.create_value(&memref::CastOp { source: v, dest: dest, ..Default::default() }, before)
+        self.rw.create_value(&memref::CastOp { source: v, dest, ..Default::default() }, before)
     }
 
     /// 能保证转换成功时 `memref.cast`，否则分配新缓冲区再拷贝（上游 `castOrReallocMemRefValue`）

@@ -97,8 +97,7 @@ where
 }
 
 fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
-    let h_res = to;
-    make(rw, op, &llvm::BitcastOp { arg: v, res: h_res, ..Default::default() })
+    make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
 }
 
 /// 标量 / 向量的位宽
@@ -118,7 +117,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Opti
     }
     let (sb, db) = (bits(ctx, st)?, bits(ctx, dst)?);
     if sb == db {
-        return Some(alloc::vec![bitcast(rw, op, src, dst.clone())]);
+        return Some(alloc::vec![bitcast(rw, op, src, dst)]);
     }
     let mut src = src;
     if db > sb {
@@ -136,12 +135,11 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Opti
         let h_res = int(ctx, n * db);
         src = make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() });
     }
-    let vt = ctx.vector(&[i64::from(n)], dst.clone());
+    let vt = ctx.vector(&[i64::from(n)], dst);
     let v = bitcast(rw, op, src, vt);
     Some((0..n).map(|i| {
         let idx = rw.llvm_const_bits(ctx, 32, (i64::from(i)) as u64, At::Before(op));
-        let h_res = dst;
-        make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: h_res, ..Default::default() })
+        make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: dst, ..Default::default() })
     }).collect())
 }
 
@@ -165,27 +163,26 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> Val
             res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
         }
         if rw.ty_of(res) != dst {
-            res = bitcast(rw, op, res, dst.clone());
+            res = bitcast(rw, op, res, dst);
         }
         return res;
     }
     let n = db.div_ceil(fb);
-    let vt = ctx.vector(&[i64::from(n)], ft.clone());
+    let vt = ctx.vector(&[i64::from(n)], ft);
     let mut res = make(rw, op, &llvm::PoisonOp { res: vt, ..Default::default() });
     for (i, &v) in src.iter().enumerate().take(n as usize) {
         let idx = rw.llvm_const_bits(ctx, 32, (i as i64) as u64, At::Before(op));
-        let h_res = vt;
-        res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: h_res, ..Default::default() });
+        res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: vt, ..Default::default() });
     }
     if n * fb != db {
         res = bitcast(rw, op, res, int(ctx, n * fb));
         let h_res = int(ctx, db);
         res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
         if dst != int(ctx, db) {
-            res = bitcast(rw, op, res, dst.clone());
+            res = bitcast(rw, op, res, dst);
         }
     } else if rw.ty_of(res) != dst {
-        res = bitcast(rw, op, res, dst.clone());
+        res = bitcast(rw, op, res, dst);
     }
     res
 }

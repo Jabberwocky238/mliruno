@@ -82,7 +82,7 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         let shape = fixed_dims(ctx, t.vector).unwrap_or_default();
         let load = gpu::SubgroupMmaLoadMatrixOp {
             src_memref: t.base,
-            indices: t.indices.clone(),
+            indices: t.indices,
             lead_dimension: ctx.integer(i128::from(stride), Ty::INDEX),
             transpose,
             res: mma_type(ctx, &shape, elem, frag),
@@ -97,7 +97,7 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         let st = gpu::SubgroupMmaStoreMatrixOp {
             src: m,
             dst_memref: w.base,
-            indices: w.indices.clone(),
+            indices: w.indices,
             lead_dimension: ctx.integer(i128::from(stride), Ty::INDEX),
             transpose: false,
             ..Default::default()
@@ -114,9 +114,8 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
     } else if let Some(k) = r.get::<arith::Constant>() {
         let Some(cv) = Const::of(ctx, k.value) else { return };
         let elem = ctx.elem(k.result);
-        let scalar = Const { ty: elem.clone(), values: alloc::vec![cv.values[0]], elements: false }.into_attr(ctx);
-        let h_result = elem;
-        let s = rw.create_value(&arith::Constant { value: scalar, result: h_result, ..Default::default() }, op);
+        let scalar = Const { ty: elem, values: alloc::vec![cv.values[0]], elements: false }.into_attr(ctx);
+        let s = rw.create_value(&arith::Constant { value: scalar, result: elem, ..Default::default() }, op);
         let frag = frag_type(cx, rw, op);
         let shape = fixed_dims(ctx, k.result).unwrap_or_default();
         let res_ty = mma_type(ctx, &shape, elem, frag);
@@ -133,7 +132,7 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
     } else if let Some(kind) = elementwise_kind(r.name()) {
         let operands = r.operands().to_vec();
         let Some(args) = operands.iter().map(|&v| map.get(v)).collect::<Option<alloc::vec::Vec<_>>>() else { return };
-        let Some(mut res) = args.first().map(|&a| rw.ty_of(a).clone()) else { return };
+        let Some(mut res) = args.first().map(|&a| rw.ty_of(a)) else { return };
         if matches!(kind, gpu::MMAElementwiseOp::extf | gpu::MMAElementwiseOp::truncf)
             && let Some(gpu::MmaMatrix { shape, operand: frag, .. }) = gpu::MmaMatrix::of(res, ctx)
         {

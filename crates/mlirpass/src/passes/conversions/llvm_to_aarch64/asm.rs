@@ -97,7 +97,7 @@ impl<'a> Rule<'a> for InlineAsm {
         defs.push(Nzcv.ty(ctx));
         // 结果类型存驻留句柄（T45 S3b）
         let defs: Vec<mlircontext::Ty> = {
-            defs.iter().map(|t| t).copied().collect()
+            defs.clone()
         };
         let blob = aarch64::AsmBlob { code: aarch64::AsmBlob::code_attr(ctx, &code), implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };
         let b = e.rw.create(&blob, op);

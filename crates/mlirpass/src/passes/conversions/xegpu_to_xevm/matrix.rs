@@ -23,7 +23,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
         return true;
     }
     let (desc, offsets, data, res, block_io) = if let Some(r) = b.ssa.op(o).get::<xegpu::LoadMatrixOp>() {
-        (r.mem_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), None, Some(r.res.clone()), r.subgroup_block_io)
+        (r.mem_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), None, Some(r.res), r.subgroup_block_io)
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::StoreMatrixOp>() {
         (r.mem_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), Some(r.data), None, r.subgroup_block_io)
     } else {
@@ -36,11 +36,11 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     let base = c.operand(b, desc);
     let data = data.map(|d| c.operand(b, d));
     let data_ty = match (&res, data) {
-        (Some(t), _) => if Shaped::of(*t, ctx).and_then(|s| s.shape).is_some() { vec_of(ctx, super::lanes(ctx, *t), ctx.elem(*t).clone()) } else { t.clone() },
+        (Some(t), _) => if Shaped::of(*t, ctx).and_then(|s| s.shape).is_some() { vec_of(ctx, super::lanes(ctx, *t), ctx.elem(*t)) } else { *t },
         (None, Some(d)) => b.ty(d),
         _ => return false,
     };
-    let elem = if Shaped::of(data_ty, ctx).and_then(|s| s.shape).is_some() { ctx.elem(data_ty).clone() } else { data_ty.clone() };
+    let elem = if Shaped::of(data_ty, ctx).and_then(|s| s.shape).is_some() { ctx.elem(data_ty) } else { data_ty };
     let eb = bits(ctx, elem);
     if eb % 8 != 0 {
         return false;
@@ -49,8 +49,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     let lin = layout.linear(b, &offsets, at);
     let out_ty = mlircontext::Ty::I32;
     let lin = b.value(&arith::IndexCastUI { input: lin, out: out_ty, ..Default::default() }, at);
-    let h_result = mlircontext::Ty::I32;
-    let size = b.value(&arith::Constant { value: ctx.attr(AttrData::int((eb / 8).into(), Some(Ty::I32))), result: h_result, ..Default::default() }, at);
+    let size = b.value(&arith::Constant { value: ctx.attr(AttrData::int((eb / 8).into(), Some(Ty::I32))), result: mlircontext::Ty::I32, ..Default::default() }, at);
     let result_ty = mlircontext::Ty::I32;
     let off = b.value(&arith::MulI { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, at);
     let result_ty = mlircontext::Ty::I32;
@@ -60,7 +59,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     if block_io {
         let n = Shaped::of(data_ty, ctx).and_then(|s| s.shape).map_or(1, |_| super::lanes(ctx, data_ty));
         let int_ty = vec_of(ctx, n, ctx.int(eb as u32));
-        let vec_ty = if Shaped::of(data_ty, ctx).and_then(|s| s.shape).is_some() { data_ty.clone() } else { vec_of(ctx, 1, data_ty.clone()) };
+        let vec_ty = if Shaped::of(data_ty, ctx).and_then(|s| s.shape).is_some() { data_ty } else { vec_of(ctx, 1, data_ty) };
         match data {
             None => {
                 let mut v = b.value(&xevm::BlockLoadOp { ptr, res: int_ty, ..Default::default() }, at);
@@ -84,8 +83,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     match (data, res) {
         (None, Some(t)) => {
             let lt = c.convert(ctx, t).unwrap_or(t);
-            let h_res = lt;
-            let v = b.value(&llvm::LoadOp { addr: ptr, res: h_res, ..Default::default() }, at);
+            let v = b.value(&llvm::LoadOp { addr: ptr, res: lt, ..Default::default() }, at);
             Conv::replace(b, o, v);
         }
         (Some(d), _) => {

@@ -56,20 +56,17 @@ impl<'a> Rule<'a> for Permlane {
         let mut out = Vec::with_capacity(parts.len());
         for v in parts {
             let vt = rw.ty_of(v);
-            let pair = llvm_struct(ctx, &[vt.clone(), vt.clone()]);
+            let pair = llvm_struct(ctx, &[vt, vt]);
             let res = if row == 16 {
                 make(rw, op, &rocdl::Permlane16SwapOp { old: v, src: v, fi: i1(ctx, fi), bound_control: i1(ctx, bc), res: pair, ..Default::default() })
             } else {
                 make(rw, op, &rocdl::Permlane32SwapOp { old: v, src: v, fi: i1(ctx, fi), bound_control: i1(ctx, bc), res: pair, ..Default::default() })
             };
-            let h_res = vt;
-            let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: ctx.dense_i64(&[0]), res: h_res, ..Default::default() });
-            let h_res = vt;
-            let d1 = make(rw, op, &llvm::ExtractValueOp { container: res, position: ctx.dense_i64(&[1]), res: h_res, ..Default::default() });
+            let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: ctx.dense_i64(&[0]), res: vt, ..Default::default() });
+            let d1 = make(rw, op, &llvm::ExtractValueOp { container: res, position: ctx.dense_i64(&[1]), res: vt, ..Default::default() });
             let h_res = int(ctx, 1);
             let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: h_res, ..Default::default() });
-            let h_res = vt;
-            out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: h_res, ..Default::default() }));
+            out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: vt, ..Default::default() }));
         }
         let st = rw.ty_of(src);
         let v = compose(rw, op, &out, st);
@@ -98,9 +95,9 @@ impl<'a> Rule<'a> for PermlaneVar {
             .into_iter()
             .map(|v| {
                 if cross {
-                    make(rw, op, &rocdl::PermlaneX16VarOp { old: v, src0: v, src1: sel, fi: fi.clone(), bound_control: bc.clone(), res: Ty::I32, ..Default::default() })
+                    make(rw, op, &rocdl::PermlaneX16VarOp { old: v, src0: v, src1: sel, fi, bound_control: bc, res: Ty::I32, ..Default::default() })
                 } else {
-                    make(rw, op, &rocdl::Permlane16VarOp { old: v, src0: v, src1: sel, fi: fi.clone(), bound_control: bc.clone(), res: Ty::I32, ..Default::default() })
+                    make(rw, op, &rocdl::Permlane16VarOp { old: v, src0: v, src1: sel, fi, bound_control: bc, res: Ty::I32, ..Default::default() })
                 }
             })
             .collect();
@@ -145,14 +142,13 @@ impl<'a> Rule<'a> for Dpp {
             }
             let mut v = v;
             if matches!(ctx.ty_data(vt), TypeData::Float(_)) {
-                v = bitcast(rw, op, v, src_int.clone());
+                v = bitcast(rw, op, v, src_int);
             }
-            let vec = ctx.vector(&[i64::from(32 / vw)], src_int.clone());
+            let vec = ctx.vector(&[i64::from(32 / vw)], src_int);
             let undef = make(rw, op, &llvm::UndefOp { res: vec, ..Default::default() });
-            let zero = rw.llvm_const_bits(ctx, 32, (0) as u64, At::Before(op));
-            let h_res = vec;
-            let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: h_res, ..Default::default() });
-            bitcast(rw, op, v, llvm_ty.clone())
+            let zero = rw.llvm_const_bits(ctx, 32, 0_u64, At::Before(op));
+            let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: vec, ..Default::default() });
+            bitcast(rw, op, v, llvm_ty)
         };
         let src = widen(rw, src);
         let old = widen(rw, old);
@@ -179,10 +175,9 @@ impl<'a> Rule<'a> for Dpp {
         let upd = rocdl::DPPUpdateOp { old, src, dpp_ctrl: i32_attr(ctx, ctrl), row_mask: i32_attr(ctx, row_mask), bank_mask: i32_attr(ctx, bank_mask), bound_ctrl: i1(ctx, attr_bool(ctx, &r.bound_ctrl)), res: llvm_ty, ..Default::default() };
         let mut res = make(rw, op, &upd);
         if w < 32 {
-            let h_res = src_int;
-            res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
+            res = make(rw, op, &llvm::TruncOp { arg: res, res: src_int, ..Default::default() });
             if float {
-                res = bitcast(rw, op, res, st.clone());
+                res = bitcast(rw, op, res, st);
             }
         }
         Cast::replace(rw, op, &[res]);

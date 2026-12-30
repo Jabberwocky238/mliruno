@@ -247,7 +247,7 @@ impl<'a> Rule<'a> for PassThroughCondBranch {
         let (false_dest, false_dest_operands) = f.unwrap_or((r.false_dest, r.false_dest_operands.clone()));
         let n = cf::CondBr {
             condition: r.condition,
-            branch_weights: r.branch_weights.clone(),
+            branch_weights: r.branch_weights,
             true_dest,
             true_dest_operands,
             false_dest,
@@ -467,7 +467,7 @@ pub(crate) fn case_bits(ctx: &Context, value: &str, ty: Ty) -> Option<u128> {
 /// 按分支新建 `cf.switch`（分支值沿用原来的写法）
 pub(crate) fn make_switch(ssa: &StaticSingleAssignment<'_>, flag: ValueId, default_destination: BlockId, default_operands: Vec<ValueId>, cases: Vec<Case>) -> cf::Switch {
     let ctx = ssa.ctx();
-    let flag_ty = ssa.value(flag).ty().clone();
+    let flag_ty = ssa.value(flag).ty();
     let case_values = (!cases.is_empty()).then(|| {
         let vs: Vec<&str> = cases.iter().map(|c| c.value.as_str()).collect();
         let body = if vs.iter().all(|v| *v == vs[0]) {
@@ -587,7 +587,7 @@ impl<'a> Rule<'a> for PassThroughSwitch {
             return false;
         }
         let mut s = make_switch(ssa, r.flag, default, default_ops, new_cases);
-        s.case_values = r.case_values.clone();
+        s.case_values = r.case_values;
         replace_with_switch(rw, op, &s)
     }
 }

@@ -102,11 +102,11 @@ impl WrapFuncInClass {
                 Some(AttrData::Dict(d)) => d.to_vec(),
                 _ => Vec::new(),
             };
-            b.op(&emitc::FieldOp { sym_name: name.clone(), type_: t.clone(), attrs, ..Default::default() }, At::End(cb));
-            fields.push((name, t.clone()));
+            b.op(&emitc::FieldOp { sym_name: name.clone(), type_: *t, attrs, ..Default::default() }, At::End(cb));
+            fields.push((name, *t));
         }
         for g in globals {
-            b.op(&emitc::FieldOp { sym_name: g.sym_name.clone(), type_: g.type_.clone(), initial_value: g.initial_value.clone(), ..Default::default() }, At::End(cb));
+            b.op(&emitc::FieldOp { sym_name: g.sym_name.clone(), type_: g.type_, initial_value: g.initial_value, ..Default::default() }, At::End(cb));
         }
         let n = b.op(
             &emitc::FuncOp { sym_name: self.func_name.clone(), function_type: ctx.ty(TypeData::Function { inputs: Vec::new().into(), results: sig.results.into() }), ..Default::default() },

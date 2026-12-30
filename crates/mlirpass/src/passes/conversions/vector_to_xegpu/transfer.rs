@@ -138,7 +138,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
             return false;
         }
         let Some(vshape) = Shaped::dims_of(r.vector, ctx) else { return false };
-        let elem = ctx.elem(r.vector).clone();
+        let elem = ctx.elem(r.vector);
         if shared_memory(ctx, mem_ty) {
             if !(vshape.len() == 1 || vshape.len() == 2) || !minor_identity(&map) || oob {
                 return false;
@@ -169,11 +169,11 @@ impl<'a> Rule<'a> for TransferReadLowering {
         let n = map.dims;
         let transpose = map.results.len() == 2 && n >= 2 && map.results[0] == AffineExpr::Dim(n - 1) && map.results[1] == AffineExpr::Dim(n - 2);
         let mut desc_shape = vshape.clone();
-        let mut loaded = r.vector.clone();
+        let mut loaded = r.vector;
         if transpose {
             let k = desc_shape.len();
             desc_shape.swap(k - 1, k - 2);
-            loaded = ctx.vector(&desc_shape, elem.clone());
+            loaded = ctx.vector(&desc_shape, elem);
         }
         let desc = tensor_desc(ctx, &desc_shape, elem, oob);
         let offs: Vec<_> = r.indices.iter().map(|&v| as_ofr(rw, v)).collect();

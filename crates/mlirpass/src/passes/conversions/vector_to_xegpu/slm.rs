@@ -28,8 +28,7 @@ pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'
     for a in allocas {
         let v = ssa.op(a).results()[0];
         let Some(t) = in_slm(ctx, ssa.value(v).ty()) else { continue };
-        let h_ty = t;
-        ssa.value_mut(v).set_ty(h_ty);
+        ssa.value_mut(v).set_ty(t);
         work.push(v);
     }
     // 沿着产出 memref 的无副作用使用者传播
@@ -46,8 +45,7 @@ pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'
                     continue;
                 }
                 let Some(t) = in_slm(ctx, ty) else { continue };
-                let h_ty = t;
-                ssa.value_mut(r).set_ty(h_ty);
+                ssa.value_mut(r).set_ty(t);
                 work.push(r);
             }
         }

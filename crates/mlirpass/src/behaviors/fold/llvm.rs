@@ -21,7 +21,7 @@ use super::{Fold, Folded, Materialize};
 
 impl<'a> Fold<'a> for llvm::ConstantOp {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(alloc::vec![Folded::Attr(self.value.clone())])
+        Some(alloc::vec![Folded::Attr(self.value)])
     }
 }
 
@@ -31,19 +31,19 @@ fn element_at(ctx: &Context, a: Attr, i: usize) -> Option<Attr> {
         if Shaped::dims_of(k.ty, ctx)?.len() != 1 || i >= ctx.element_count(k.ty)? {
             return None;
         }
-        let elem = ctx.elem(k.ty).clone();
+        let elem = ctx.elem(k.ty);
         return Some(k.at(i).into_attr(ctx, elem));
     }
     match ctx.attr_data(a) {
-        AttrData::Array(xs) => xs.get(i).map(|x| x.clone()),
-        _ if llvm::ZeroAttr::of(a, ctx).is_some() || llvm::UndefAttr::of(a, ctx).is_some() || llvm::PoisonAttr::of(a, ctx).is_some() => Some(a.clone()),
+        AttrData::Array(xs) => xs.get(i).copied(),
+        _ if llvm::ZeroAttr::of(a, ctx).is_some() || llvm::UndefAttr::of(a, ctx).is_some() || llvm::PoisonAttr::of(a, ctx).is_some() => Some(a),
         _ => None,
     }
 }
 
 /// 位置属性（`array<i64: ..>`）
 fn positions(ctx: &Context, pos: &[i64]) -> Attr {
-    ctx.dense_array(64, &pos[..])
+    ctx.dense_array(64, pos)
 }
 
 /// 沿 `insertvalue` 链找 `extractvalue` 的来源（MLIR `ExtractValueOp::fold` 的第三段）：
@@ -77,7 +77,7 @@ impl<'a> Fold<'a> for llvm::ExtractValueOp {
             return None;
         }
         let want = Const::ints_of(ctx, self.position)?;
-        if let Some(Some(mut a)) = consts.first().map(|c| c.map(|a| a.clone())) {
+        if let Some(Some(mut a)) = consts.first().copied() {
             for &p in &want {
                 a = element_at(ctx, a, usize::try_from(p).ok()?)?;
             }
@@ -249,7 +249,7 @@ impl<'a> Fold<'a> for llvm::OrOp {
 /// `llvm.mlir.addressof @g` 的值是符号 `@g`（`AddressOfOp::fold`），物化回 `addressof`
 impl<'a> Fold<'a> for llvm::AddressOfOp {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(alloc::vec![Folded::Attr(self.global_name.clone())])
+        Some(alloc::vec![Folded::Attr(self.global_name)])
     }
 }
 
@@ -257,7 +257,7 @@ impl<'a> Materialize<'a> for llvm::AddressOfOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
         let ty = h;
-        (matches!(ctx.attr_data(value), AttrData::SymbolRef(_)) && is_ptr(ctx, ty)).then(|| Self { global_name: value.clone(), res: h, ..Default::default() })
+        (matches!(ctx.attr_data(value), AttrData::SymbolRef(_)) && is_ptr(ctx, ty)).then(|| Self { global_name: value, res: h, ..Default::default() })
     }
 }
 
@@ -282,7 +282,7 @@ impl<'a> Materialize<'a> for llvm::DSOLocalEquivalentOp {
 /// `llvm.mlir.metadata_as_value` 的值是它包的元数据（`MetadataAsValueOp::fold`），物化回自己（结果是 `!llvm.metadata`）
 impl<'a> Fold<'a> for llvm::MetadataAsValueOp {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(alloc::vec![Folded::Attr(self.metadata.clone())])
+        Some(alloc::vec![Folded::Attr(self.metadata)])
     }
 }
 
@@ -290,7 +290,7 @@ impl<'a> Materialize<'a> for llvm::MetadataAsValueOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
         let ty = h;
         let md = llvm::LlvmMetadata::of(ty, ssa.ctx()).is_some();
-        md.then(|| Self { metadata: value.clone(), res: h, ..Default::default() })
+        md.then(|| Self { metadata: value, res: h, ..Default::default() })
     }
 }
 
@@ -300,7 +300,7 @@ impl<'a> Fold<'a> for llvm::ZeroOp {
         let ctx = ssa.ctx();
         if matches!(ctx.ty_data(self.res), TypeData::Integer { .. } | TypeData::Float(_)) {
             let z = Scalar::zero(ctx, self.res)?;
-            return Some(alloc::vec![Folded::Attr(z.into_attr(ctx, self.res.clone()))]);
+            return Some(alloc::vec![Folded::Attr(z.into_attr(ctx, self.res))]);
         }
         Some(alloc::vec![Folded::Attr(llvm::ZeroAttr.attr(ctx))])
     }
@@ -355,7 +355,7 @@ impl<'a> Materialize<'a> for llvm::ConstantOp {
             return None;
         }
         Some(Self {
-            value: value.clone(),
+            value,
             res: ty,
             ..Default::default()
         })

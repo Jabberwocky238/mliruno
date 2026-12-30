@@ -211,7 +211,7 @@ impl<'a> Rule<'a> for SimplifyClones {
             return true;
         }
         let src_ty = rw.ssa().value(r.input).ty();
-        let output = r.output.clone();
+        let output = r.output;
         if src_ty != output && !MemRefCast::compatible(ctx, src_ty, output) {
             return false;
         }
@@ -306,7 +306,7 @@ impl<'a> Rule<'a> for ToBufferOfCast {
         let Some(c) = rw.ssa().value(r.tensor).defining::<tensor::CastOp>() else { return false };
         let src = rw.ssa().value(c.source).ty();
         let Some(shape) = Shaped::of(src, ctx).and_then(|s| s.shape).map(<[Dim]>::to_vec) else { return false };
-        let buffer = r.buffer.clone();
+        let buffer = r.buffer;
         if Shaped::memref(buffer, ctx).is_none() {
             return false;
         }

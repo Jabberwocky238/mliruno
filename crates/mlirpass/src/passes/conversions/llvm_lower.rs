@@ -299,7 +299,7 @@ pub(super) fn header(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: O
         ssa.op_mut(op).erase();
         return;
     };
-    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
+    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     let sym_name = match ctx.attr_data(f.sym_name) {
         AttrData::Str { text: lit, .. } => String::from(ctx.sym_str(*lit)),
         _ => return,

@@ -135,17 +135,17 @@ fn table_block(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<mlircontext
 fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg_tys: &[Ty], args: Vec<ValueId>, param_attrs: &[(usize, &str)], fa: FuncAttrs, call_mem: bool) -> Option<OpId> {
     let ctx = &b.ssa.ctx().clone();
     let top = table_block(b.ssa, op)?;
-    let fty = llvm::LlvmFunc { inputs: arg_tys.to_vec(), result: ret.clone(), variadic: false }.ty(ctx);
+    let fty = llvm::LlvmFunc { inputs: arg_tys.to_vec(), result: ret, variadic: false }.ty(ctx);
     let arg_attrs = (!param_attrs.is_empty()).then(|| {
         let dicts: Vec<Attr> = (0..arg_tys.len())
-            .map(|i| AttrData::Dict(param_attrs.iter().filter(|(k, _)| *k == i).map(|(_, n)| (ctx.sym(&*n), Attr::UNIT)).collect()))
+            .map(|i| AttrData::Dict(param_attrs.iter().filter(|(k, _)| *k == i).map(|(_, n)| (ctx.sym(n), Attr::UNIT)).collect()))
             .map(|a| ctx.attr(a)).collect();
         AttrData::Array(dicts.into())
     });
     let exists = b.ssa.block(top).ops().filter_map(|o| b.ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name));
     if !exists {
         let f = llvm::LLVMFuncOp {
-            sym_name: ctx.str_attr(&name),
+            sym_name: ctx.str_attr(name),
             function_type: ctx.attr(AttrData::Type(fty)),
             c_conv: Some(llvm::CConv::spir_funccc),
             convergent: fa.convergent,
@@ -158,7 +158,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
         b.op(&f, At::Start(top));
     }
     let c = llvm::CallOp {
-        callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))),
+        callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
         callee_operands: args,
         c_conv: Some(llvm::CConv::spir_funccc),
         convergent: fa.convergent,
@@ -166,7 +166,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
         will_return: fa.will_return,
         memory_effects: fa.mem.or_else(|| (fa.no_mem || call_mem).then(llvm::MemoryEffects::default)),
         arg_attrs: arg_attrs.map(|a| ctx.attr(a)),
-        result: ret.iter().map(|t| t).copied().collect(),
+        result: ret.iter().copied().collect(),
         ..Default::default()
     };
     let call = b.op(&c, At::Before(op));
@@ -174,7 +174,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
     let extra = [
         ("function_type", ctx.attr(AttrData::Type(fty))),
         ("linkage", mlirformat::Linkage::External.attr(ctx)),
-        ("sym_name", ctx.str_attr(&name)),
+        ("sym_name", ctx.str_attr(name)),
         ("visibility_", ctx.attr(AttrData::int(0.into(), Some(Ty::I64)))),
     ];
     b.ssa.op_mut(call).edit(|o, ctx| {

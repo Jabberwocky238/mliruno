@@ -390,7 +390,7 @@ impl FoldTable {
 
     /// 同 [`Self::constant_value`]：常量 op 的值就是它的 `value` 属性时（arith / complex.constant、写了值的 ub.poison）
     /// 不转换成结构体；否则用它的折叠算出来
-    pub fn constant_ref<'s, 'a>(&self, ctx: &Context, ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> Option<Attr> {
+    pub fn constant_ref<'a>(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Attr> {
         let o = ssa.op(op).data();
         if !ctx.has_trait(o, Traits::CONSTANT_LIKE) || !o.operands().is_empty() {
             return None;

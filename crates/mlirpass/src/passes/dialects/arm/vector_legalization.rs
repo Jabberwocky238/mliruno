@@ -94,7 +94,7 @@ impl Split {
         if r % m != 0 || c % m != 0 || (r == m && c == m) {
             return None;
         }
-        Some(Self { tile: ctx.scalable_vector(&[m, m], &[true, true], elem.clone()), m, rows: r, cols: c })
+        Some(Self { tile: ctx.scalable_vector(&[m, m], &[true, true], elem), m, rows: r, cols: c })
     }
 
     fn count(&self) -> usize {
@@ -119,7 +119,7 @@ impl Split {
 
 /// 一维瓦片切片类型 `vector<[m]xT>`
 fn slice_type(ctx: &Context, s: &Split) -> Ty {
-    ctx.scalable_vector(&[s.m], &[true], ctx.elem(s.tile).clone())
+    ctx.scalable_vector(&[s.m], &[true], ctx.elem(s.tile))
 }
 
 /// 值 `v` 要拆
@@ -232,14 +232,14 @@ fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignm
     for i in old_args {
         ssa.block_mut(entry).erase_arg(i);
     }
-    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
+    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
     let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
     let mut results = Vec::new();
     for r in &ft.results {
         match Split::of(ctx, *r) {
-            Some(s) => results.extend(vec![s.tile.clone(); s.count()]),
-            None => results.push(r.clone()),
+            Some(s) => results.extend(vec![s.tile; s.count()]),
+            None => results.push(*r),
         }
     }
     fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: results.into() });
@@ -310,11 +310,10 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<Valu
         let r = ssa.op(o).results()[0];
         let Some(s) = Split::of(ctx, c.result) else { return false };
         let value = match ctx.attr_data(c.value) {
-            AttrData::Builtin { name, body, .. } => AttrData::Builtin { name: name.clone(), body: body.clone(), ty: Some(s.tile.clone()) },
+            AttrData::Builtin { name, body, .. } => AttrData::Builtin { name: *name, body: *body, ty: Some(s.tile) },
             _ => return false,
         };
-        let h_result = s.tile;
-        let t = rw.create_value(&arith::Constant { value: ctx.attr(value), result: h_result, ..Default::default() }, o);
+        let t = rw.create_value(&arith::Constant { value: ctx.attr(value), result: s.tile, ..Default::default() }, o);
         map.insert(r, vec![t; s.count()]);
         return true;
     }
@@ -341,8 +340,7 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<Valu
         for (row, col) in s.tiles(!identity) {
             let mask = at.tile_mask(r.mask.first().copied(), &s, row, col);
             let indices = at.offset(&r.indices, &[row, col]);
-            let h10 = s.tile;
-            let t = vector::TransferReadOp { indices, mask: mask.into_iter().collect(), vector: h10, ..r.clone() };
+            let t = vector::TransferReadOp { indices, mask: mask.into_iter().collect(), vector: s.tile, ..r.clone() };
             tiles.push(at.rw.create_value(&t, o));
         }
         map.insert(res, tiles);
@@ -398,19 +396,15 @@ fn outer(rw: &mut Rewriter<'_, '_>, root: OpId, p: &vector::OuterProductOp, mask
     for (k, (row, col)) in s.tiles(false).into_iter().enumerate() {
         let m = at.tile_mask(mask, &s, row, col);
         let pos = |x: i64| ctx.attr(AttrData::int(i128::from(x), Some(Ty::I64)));
-        let h9 = slice;
-        let lhs = at.rw.create_value(&vector::ScalableExtractOp { source: p.lhs, pos: pos(row), result: h9, ..Default::default() }, root);
-        let h8 = slice;
-        let rhs = at.rw.create_value(&vector::ScalableExtractOp { source: p.rhs, pos: pos(col), result: h8, ..Default::default() }, root);
-        let h7 = s.tile;
-        let op = vector::OuterProductOp { lhs, rhs, acc: acc.get(k).copied().into_iter().collect(), kind: p.kind.clone(), result: h7, ..Default::default() };
+        let lhs = at.rw.create_value(&vector::ScalableExtractOp { source: p.lhs, pos: pos(row), result: slice, ..Default::default() }, root);
+        let rhs = at.rw.create_value(&vector::ScalableExtractOp { source: p.rhs, pos: pos(col), result: slice, ..Default::default() }, root);
+        let op = vector::OuterProductOp { lhs, rhs, acc: acc.get(k).copied().into_iter().collect(), kind: p.kind, result: s.tile, ..Default::default() };
         let inner = at.rw.create(&op, root);
         let v = at.rw.ssa().op(inner).results()[0];
         let v = match m {
             None => v,
             Some(mask) => {
-                let h6 = s.tile;
-                let mo = at.rw.create(&vector::MaskOp { mask, results: vec![h6], ..Default::default() }, inner);
+                let mo = at.rw.create(&vector::MaskOp { mask, results: vec![s.tile], ..Default::default() }, inner);
                 let b = at.rw.add_block(at.rw.ssa().op(mo).regions()[0]);
                 let y = at.rw.create_at(&vector::YieldOp { operands: vec![v], ..Default::default() }, At::End(b));
                 at.rw.move_before(inner, y);
@@ -468,7 +462,7 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
             base: w.base,
             indices: vec![store_row, store_col],
             mask: slice_mask.into_iter().collect(),
-            permutation_map: map1.as_ref().map_or_else(|| w.permutation_map.clone(), |m| m.attr(ctx)),
+            permutation_map: map1.as_ref().map_or(w.permutation_map, |m| m.attr(ctx)),
             in_bounds: ctx.attr(in_bounds.clone()),
             result: Vec::new(),
             ..Default::default()
@@ -519,7 +513,7 @@ impl<'a> Rule<'a> for FoldExtractFromSmeMask {
         let cmp = arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: idx, rhs: front, result: Ty::I1, ..Default::default() };
         let inside = at.rw.create_value(&cmp, op);
         let sel = at.rw.create_value(&arith::Select { condition: inside, true_value: cm.mask_dim_sizes[1], false_value: zero, result: Ty::INDEX, ..Default::default() }, op);
-        let m = at.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: vec![sel, cm.mask_dim_sizes[2]], result: x.result.clone(), ..Default::default() }, op);
+        let m = at.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: vec![sel, cm.mask_dim_sizes[2]], result: x.result, ..Default::default() }, op);
         at.rw.replace(op, &[m]);
         true
     }
@@ -595,19 +589,17 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
             let pd: Vec<i64> = perm.iter().map(|&p| match ms[p] { Dim::Static(n) | Dim::Scalable(n) => n, Dim::Dynamic => Shaped::DYNAMIC }).collect();
             let ps: Vec<bool> = perm.iter().map(|&p| matches!(ms[p], Dim::Scalable(_))).collect();
             let rt = ctx.scalable_vector(&pd, &ps, Ty::I1);
-            at.rw.create_value(&vector::TransposeOp { vector: m, permutation: t.permutation.clone(), result: rt, ..Default::default() }, op)
+            at.rw.create_value(&vector::TransposeOp { vector: m, permutation: t.permutation, result: rt, ..Default::default() }, op)
         });
         let Some(tr_ty) = ViewTypes::transposed(ctx, sub_ty, &perm) else { return false };
         let pmap = AffineMap { dims: rank as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
-        let h2 = tr_ty;
-        let tr = at.rw.create_value(&mlirformat::dialects::memref::TransposeOp { in_: sub, permutation: pmap.attr(ctx), result: h2, ..Default::default() }, op);
+        let tr = at.rw.create_value(&mlirformat::dialects::memref::TransposeOp { in_: sub, permutation: pmap.attr(ctx), result: tr_ty, ..Default::default() }, op);
         let in_bounds = match ctx.attr_data(read.in_bounds) {
-            AttrData::Array(xs) if xs.len() == rank => AttrData::Array(perm.iter().map(|&p| xs[p].clone()).collect()),
+            AttrData::Array(xs) if xs.len() == rank => AttrData::Array(perm.iter().map(|&p| xs[p]).collect()),
             a => a.clone(),
         };
         let legal_ty = Shaped::with_elem(t.result, ctx.elem(read.vector), ctx);
-        let h6 = legal_ty;
-        let nr = vector::TransferReadOp { base: tr, indices: vec![zero; rank], mask: mask.into_iter().collect(), in_bounds: ctx.attr(in_bounds), vector: h6, ..read.clone() };
+        let nr = vector::TransferReadOp { base: tr, indices: vec![zero; rank], mask: mask.into_iter().collect(), in_bounds: ctx.attr(in_bounds), vector: legal_ty, ..read };
         let v = at.rw.create_value(&nr, op);
         let v = match ext {
             None => v,
@@ -638,7 +630,7 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
         if res.len() != 2 || !legal_vector(ctx, src_ty) || legal_vector(ctx, t.result) {
             return false;
         }
-        let elem = ctx.elem(t.result).clone();
+        let elem = ctx.elem(t.result);
         let bits = match ctx.ty_data(elem) {
             TypeData::Integer { width, .. } => i64::from(*width),
             TypeData::Float(FloatKind::F16 | FloatKind::BF16) => 16,
@@ -652,9 +644,9 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
         if rows <= 1 || cols % m != 0 {
             return false;
         }
-        let tile_ty = ctx.scalable_vector(&[m, m], &[true, true], elem.clone());
-        let slice_ty = ctx.scalable_vector(&[m], &[true], elem.clone());
-        let row_ty = ctx.scalable_vector(&[cols], &[true], elem.clone());
+        let tile_ty = ctx.scalable_vector(&[m, m], &[true, true], elem);
+        let slice_ty = ctx.scalable_vector(&[m], &[true], elem);
+        let row_ty = ctx.scalable_vector(&[cols], &[true], elem);
         let per = rows.min(m);
         let tmap = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(1), AffineExpr::Dim(0)] };
         let mut at = At2 { rw, before: op, vscale: None };
@@ -669,16 +661,13 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
             while c < cols {
                 let mut tile = undef;
                 for d in 0..per {
-                    let h5 = row_ty;
-                    let e = vector::ExtractOp { source: t.vector, static_position: ctx.dense_i64(&[d + r]), result: h5, ..Default::default() };
+                    let e = vector::ExtractOp { source: t.vector, static_position: ctx.dense_i64(&[d + r]), result: row_ty, ..Default::default() };
                     let mut v = at.rw.create_value(&e, op);
                     if row_ty != slice_ty {
                         let pos = ctx.attr(AttrData::int(c as i128, Some(Ty::I64)));
-                        let h4 = slice_ty;
-                        v = at.rw.create_value(&vector::ScalableExtractOp { source: v, pos, result: h4, ..Default::default() }, op);
+                        v = at.rw.create_value(&vector::ScalableExtractOp { source: v, pos, result: slice_ty, ..Default::default() }, op);
                     }
-                    let h3 = tile_ty;
-                    let ins = vector::InsertOp { value_to_store: v, dest: tile, static_position: ctx.dense_i64(&[d]), result: h3, ..Default::default() };
+                    let ins = vector::InsertOp { value_to_store: v, dest: tile, static_position: ctx.dense_i64(&[d]), result: tile_ty, ..Default::default() };
                     tile = at.rw.create_value(&ins, op);
                 }
                 let trow = at.scaled(c);
@@ -693,8 +682,7 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
                     None => (at.scaled(m), nslices),
                 };
                 let mty = ctx.scalable_vector(&[m, m], &[true, true], Ty::I1);
-                let h2 = mty;
-                let sub_mask = at.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: vec![mrows, mcols], result: h2, ..Default::default() }, op);
+                let sub_mask = at.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: vec![mrows, mcols], result: mty, ..Default::default() }, op);
                 let drow = at.add(trow, w.indices[0]);
                 let dcol = at.add(tcol, w.indices[1]);
                 let nw = vector::TransferWriteOp { value_to_store: tile, base: dest, indices: vec![drow, dcol], mask: vec![sub_mask], permutation_map: tmap.attr(ctx), ..w.clone() };
@@ -729,34 +717,30 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
         }
         let Some(shape) = Shaped::of(r.vector, ctx).and_then(|s| s.shape).map(<[Dim]>::to_vec) else { return false };
         let [Dim::Scalable(n), Dim::Static(1)] = shape[..] else { return false };
-        let elem = ctx.elem(r.vector).clone();
-        let col_ty = ctx.scalable_vector(&[n], &[true], elem.clone());
+        let elem = ctx.elem(r.vector);
+        let col_ty = ctx.scalable_vector(&[n], &[true], elem);
         let mut at = At2 { rw, before: op, vscale: None };
         let lb = at.index(0);
         let ub = at.scaled(n);
         let step = at.index(1);
         let zero = if matches!(ctx.ty_data(elem), TypeData::Float(_)) { "0.000000e+00" } else { "0" };
-        let init_v = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{zero}>")), ty: Some(col_ty.clone()) };
-        let h1 = col_ty;
-        let init = at.rw.create_value(&arith::Constant { value: ctx.attr(init_v), result: h1, ..Default::default() }, op);
+        let init_v = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{zero}>")), ty: Some(col_ty) };
+        let init = at.rw.create_value(&arith::Constant { value: ctx.attr(init_v), result: col_ty, ..Default::default() }, op);
         let col_h = col_ty;
         let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: vec![init], results: vec![col_h], ..Default::default() }, op);
         let body = at.rw.add_block(at.rw.ssa().op(lp).regions()[0]);
         let iv = at.rw.add_arg(body, mlircontext::Ty::INDEX);
-        let h_ty = col_ty;
-        let acc = at.rw.add_arg(body, h_ty);
+        let acc = at.rw.add_arg(body, col_ty);
         let y = at.rw.create_at(&scf::YieldOp::default(), At::End(body));
         let mut inner = At2 { rw: at.rw, before: y, vscale: None };
         let i0 = inner.add(iv, r.indices[0]);
-        let h1 = elem;
-        let ld = memref::LoadOp { memref: r.base, indices: vec![i0, r.indices[1]], result: h1, ..Default::default() };
+        let ld = memref::LoadOp { memref: r.base, indices: vec![i0, r.indices[1]], result: elem, ..Default::default() };
         let x = inner.rw.create_value(&ld, y);
-        let h1 = col_ty;
-        let ins = vector::InsertOp { value_to_store: x, dest: acc, dynamic_position: vec![iv], static_position: ctx.dense_i64(&[Shaped::DYNAMIC]), result: h1, ..Default::default() };
+        let ins = vector::InsertOp { value_to_store: x, dest: acc, dynamic_position: vec![iv], static_position: ctx.dense_i64(&[Shaped::DYNAMIC]), result: col_ty, ..Default::default() };
         let nv = inner.rw.create_value(&ins, y);
         inner.rw.update(y, &scf::YieldOp { results: vec![nv], ..Default::default() });
         let out = inner.rw.ssa().op(lp).results()[0];
-        let sc = inner.rw.create_value(&vector::ShapeCastOp { source: out, result: r.vector.clone(), ..Default::default() }, op);
+        let sc = inner.rw.create_value(&vector::ShapeCastOp { source: out, result: r.vector, ..Default::default() }, op);
         inner.rw.replace(op, &[sc]);
         true
     }

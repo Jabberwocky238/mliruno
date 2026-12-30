@@ -64,7 +64,7 @@ fn mangle(ctx: &Context, t: Ty) -> Option<String> {
             let dims: Vec<String> = Shaped::dims_of(t, ctx)?.iter().map(|d| alloc::format!("{d}")).collect();
             Some(alloc::format!("vector{}{}", dims.join("x"), mangle(ctx, s.elem)?))
         }
-        TypeData::Integer { signedness: mlircontext::Signedness::Signless, .. } | &TypeData::Index | TypeData::Float(_) => Some(alloc::format!("{t}", t = Printer::type_text(ctx, t))),
+        TypeData::Integer { signedness: mlircontext::Signedness::Signless, .. } | &TypeData::Index | TypeData::Float(_) => Some(Printer::type_text(ctx, t)),
         _ => None,
     }
 }

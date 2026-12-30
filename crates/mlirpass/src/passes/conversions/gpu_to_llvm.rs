@@ -120,12 +120,12 @@ impl Lower {
         let exists = b.ssa.block(top).ops().filter_map(|f| b.ssa.op(f).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name));
         if !exists {
             let fty = self.t.func_type(ctx, arg_tys, ret.as_slice());
-            b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(fty)), ..Default::default() }, At::End(top));
+            b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(fty)), ..Default::default() }, At::End(top));
         }
-        let h_result = ret.iter().map(|t| t).copied().collect();
+        let h_result = ret.iter().copied().collect();
         let c = b.op(
             &llvm::CallOp {
-                callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))),
+                callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
                 callee_operands: args,
                 op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
                 result: h_result,
@@ -139,7 +139,7 @@ impl Lower {
     fn ptr_call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, args: Vec<ValueId>) -> Option<ValueId> {
         let ctx = &b.ssa.ctx().clone();
         let p = self.t.ptr(ctx);
-        let tys = alloc::vec![p.clone(); args.len()];
+        let tys = alloc::vec![p; args.len()];
         self.call(b, op, at, name, Some(p), &tys, args)
     }
 
@@ -223,14 +223,13 @@ impl Lower {
         };
         let null = self.zero(b, at, t.ptr(ctx));
         let stream = r.async_dependencies.first().copied().unwrap_or(null);
-        let h_res = mlircontext::Ty::I8;
-        let shared = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i64::from(r.host_shared).into(), Some(Ty::I8))), res: h_res, ..Default::default() }, at);
+        let shared = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i64::from(r.host_shared).into(), Some(Ty::I8))), res: mlircontext::Ty::I8, ..Default::default() }, at);
         let mut p = self.call(b, o, at, "mgpuMemAlloc", Some(t.ptr(ctx)), &[t.index(ctx), t.ptr(ctx), Ty::I8], alloc::vec![bytes, stream, shared])?;
         if lay.space != 0 {
             p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: lay.ptr, ..Default::default() }, at);
         }
         let desc = Desc::new(b, t, at).build_with(ctx, lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
-        let memref = r.memref.clone();
+        let memref = r.memref;
         let m = b.cast_to(desc, memref, at);
         if r.async_token.is_none() {
             b.ssa.op_mut(o).replace(&[m]);
@@ -257,7 +256,7 @@ impl Lower {
         }
         let at = At::Before(o);
         let (d, lay) = self.desc(b, r.memref, at)?;
-        let p = Desc::new(b, self.t, at).get(ctx, d, &[0], lay.ptr.clone());
+        let p = Desc::new(b, self.t, at).get(ctx, d, &[0], lay.ptr);
         let null = self.zero(b, at, self.t.ptr(ctx));
         let stream = r.async_dependencies.first().copied().unwrap_or(null);
         self.void_call(b, o, at, "mgpuMemFree", alloc::vec![p, stream]);
@@ -293,7 +292,7 @@ impl Lower {
     /// 对齐指针，不在 0 号地址空间时转过去
     fn aligned_generic(&self, b: &mut Build<'_, '_>, d: ValueId, lay: &Layout, at: At) -> ValueId {
         let ctx = &b.ssa.ctx().clone();
-        let p = Desc::new(b, self.t, at).get(ctx, d, &[1], lay.ptr.clone());
+        let p = Desc::new(b, self.t, at).get(ctx, d, &[1], lay.ptr);
         if lay.space == 0 {
             return p;
         }
@@ -313,7 +312,7 @@ impl Lower {
             return Some(());
         }
         let n = self.num_elements(b, sd, &sl, at);
-        let null = self.zero(b, at, sl.ptr.clone());
+        let null = self.zero(b, at, sl.ptr);
         let g = Desc::new(b, self.t, at).gep(ctx, null, n, sl.elem);
         let h_res = self.t.index(ctx);
         let bytes = b.value(&llvm::PtrToIntOp { arg: g, res: h_res, ..Default::default() }, at);
@@ -344,8 +343,7 @@ impl Lower {
         }
         let n = self.num_elements(b, dd, &dl, at);
         let it = ctx.int(w);
-        let h_res = it;
-        let v = b.value(&llvm::BitcastOp { arg: r.value, res: h_res, ..Default::default() }, at);
+        let v = b.value(&llvm::BitcastOp { arg: r.value, res: it, ..Default::default() }, at);
         let dst = self.aligned_generic(b, dd, &dl, at);
         let stream = r.async_dependencies[0];
         let t = self.t;
@@ -445,7 +443,7 @@ impl Lower {
             dynamic_shared_memory_size: r.dynamic_shared_memory_size.clone(),
             kernel_operands: args,
             async_object: stream.into_iter().collect(),
-            kernel: r.kernel.clone(),
+            kernel: r.kernel,
             cooperative: r.cooperative,
             ..Default::default()
         };

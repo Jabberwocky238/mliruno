@@ -90,7 +90,7 @@ fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: A
 /// `scf.if cond` 的两个块（`results` 为结果类型）；返回 if 与 then / else 块（无结果时 else 不建块）
 fn if_op(rw: &mut Rewriter<'_, '_>, cond: ValueId, results: Vec<Ty>, before: OpId) -> (OpId, mlircontext::BlockId, Option<mlircontext::BlockId>) {
     let with_else = !results.is_empty();
-    let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
+    let results_ty: Vec<Ty> = results.clone();
     let o = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, before);
     let regions = rw.ssa().op(o).regions().to_vec();
     let t = rw.add_block(regions[0]);
@@ -164,9 +164,9 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
         let unaligned = value(rw, unaligned);
         let cond = rw.create_at(&arith::AndI { lhs: oob, rhs: unaligned, result: Ty::I1, ..Default::default() }, at);
         let cond = value(rw, cond);
-        let (iff, t, e) = if_op(rw, cond, vec![r.result.clone()], op);
+        let (iff, t, e) = if_op(rw, cond, vec![r.result], op);
         let mut attrs = r.attrs.clone();
-        attrs.push((ctx.sym(&NEEDS_MASK), Attr::UNIT));
+        attrs.push((ctx.sym(NEEDS_MASK), Attr::UNIT));
         let keep = rw.create_at(&vector::MaskedLoadOp { attrs, ..r.clone() }, At::End(t));
         let keep = value(rw, keep);
         yield_(rw, vec![keep], t);
@@ -191,7 +191,7 @@ impl<'a> Rule<'a> for FullMaskedLoad {
             return false;
         }
         let Some(cond) = full_mask(rw, r.mask) else { return false };
-        let (iff, t, e) = if_op(rw, cond, vec![r.result.clone()], op);
+        let (iff, t, e) = if_op(rw, cond, vec![r.result], op);
         let l = load(rw, r, false, At::End(t));
         yield_(rw, vec![l], t);
         yield_(rw, vec![r.pass_thru], e.expect("有结果时建了 else 块"));

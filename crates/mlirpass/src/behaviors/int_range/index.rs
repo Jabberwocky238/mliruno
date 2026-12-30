@@ -153,77 +153,77 @@ impl<'a> InferIntRange<'a> for index::MulOp {
 impl<'a> InferIntRange<'a> for index::DivUOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::div_u(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::div_u, &a, CmpMode::Unsigned))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::DivSOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::div_s(x), &a, CmpMode::Signed))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::div_s, &a, CmpMode::Signed))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::CeilDivUOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::ceil_div_u(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::ceil_div_u, &a, CmpMode::Unsigned))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::CeilDivSOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::ceil_div_s(x), &a, CmpMode::Signed))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::ceil_div_s, &a, CmpMode::Signed))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::FloorDivSOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::floor_div_s(x), &a, CmpMode::Signed))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::floor_div_s, &a, CmpMode::Signed))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::RemSOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::rem_s(x), &a, CmpMode::Signed))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::rem_s, &a, CmpMode::Signed))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::RemUOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::rem_u(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::rem_u, &a, CmpMode::Unsigned))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::MaxSOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::max_s(x), &a, CmpMode::Signed))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::max_s, &a, CmpMode::Signed))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::MaxUOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::max_u(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::max_u, &a, CmpMode::Unsigned))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::MinSOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::min_s(x), &a, CmpMode::Signed))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::min_s, &a, CmpMode::Signed))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::MinUOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::min_u(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::min_u, &a, CmpMode::Unsigned))]
     }
 }
 
@@ -237,34 +237,34 @@ impl<'a> InferIntRange<'a> for index::ShlOp {
 impl<'a> InferIntRange<'a> for index::ShrSOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::shr_s(x), &a, CmpMode::Signed))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::shr_s, &a, CmpMode::Signed))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::ShrUOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::shr_u(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::shr_u, &a, CmpMode::Unsigned))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::AndOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::and(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::and, &a, CmpMode::Unsigned))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::OrOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::or(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::or, &a, CmpMode::Unsigned))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::XOrOp {
     fn infer(&self, _: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::index_op(|x| ConstantIntRanges::xor(x), &a, CmpMode::Unsigned))]
+        vec![Some(ConstantIntRanges::index_op(ConstantIntRanges::xor, &a, CmpMode::Unsigned))]
     }
 }

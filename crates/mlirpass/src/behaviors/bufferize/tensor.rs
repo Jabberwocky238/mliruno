@@ -219,7 +219,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
         let r = b.ssa().op(op).results()[0];
         let t = b.allocate_tensor(ctx, r, false, op)?;
         let shape = Shaped::dims_of(self.result, ctx).ok_or_else(|| BufferizeError::from(""))?;
-        let elem = ctx.elem(self.result).clone();
+        let elem = ctx.elem(self.result);
         // 恒等布局、无内存空间（上游：有内存空间的未实现）
         let Some(ts) = Shaped::of(ctx.tensor(&shape, elem), ctx) else { return Err(BufferizeError::from("")) };
         let memref_ty = ctx.shaped(Shaped { kind: mlircontext::ShapedKind::MemRef, ..ts });
@@ -246,7 +246,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
             let (offs, static_offsets) = Ofr::split(ctx, &offsets);
             let (szs, static_sizes) = Ofr::split(ctx, &sizes);
             let (strs, static_strides) = Ofr::split(ctx, &strides);
-            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result: result, ..Default::default() };
+            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result, ..Default::default() };
             let view = b.rw().create_value(&v, op);
             b.memcpy(src, view, op);
             offset = ComposedApply::new(b.rw(), op).apply(ctx, &sum, &[offset, size]);

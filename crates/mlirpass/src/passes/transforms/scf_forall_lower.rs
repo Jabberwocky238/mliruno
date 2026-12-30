@@ -198,7 +198,7 @@ impl Lowering<'_, '_, '_> {
         let (lbs, ubs, steps) = self.bounds(f);
         let mut attrs = Vec::new();
         if let Some(m) = &f.mapping {
-            attrs.push((ctx.sym("mapping"), m.clone()));
+            attrs.push((ctx.sym("mapping"), *m));
         }
         let p = self.rw.create(&scf::ParallelOp { lower_bound: lbs, upper_bound: ubs, step: steps, attrs, ..Default::default() }, self.op);
         if let Some(t) = self.rw.ssa().block(body).last_op() {

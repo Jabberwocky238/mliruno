@@ -104,7 +104,7 @@ impl Gen<'_, '_, '_> {
         let v = self.rw.ssa().op(o).results()[0];
         let fold = self.behaviors.fold();
         let consts: Vec<Option<Attr>> = self.rw.ssa().op(o).operands().iter().map(|&x| fold.constant_attr(self.rw.ctx(), self.rw.ssa(), x)).collect();
-        let refs: Vec<Option<Attr>> = consts.iter().copied().collect();
+        let refs: Vec<Option<Attr>> = consts;
         let Some(folded) = fold.fold_with(self.rw.ctx(), self.rw.ssa(), o, &refs) else { return v };
         let ty = self.rw.ssa().op(o).data().result_types()[0];
         let dialect = String::from(self.rw.ssa().op(o).name().split('.').next().unwrap_or(""));
@@ -327,7 +327,7 @@ impl Gen<'_, '_, '_> {
         let Some(align) = ctx.attr_data(x.alignment).as_i64() else { return };
         let p = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: x.memref, aligned_pointer: Ty::INDEX, ..Default::default() }, self.at);
         let p = self.rw.ssa().op(p).results()[0];
-        let a = self.index(align as i64);
+        let a = self.index(align);
         let rest = self.rw.create_at(&arith::RemUI { lhs: p, rhs: a, result: Ty::INDEX, ..Default::default() }, self.at);
         let rest = self.rw.ssa().op(rest).results()[0];
         let zero = self.index(0);
@@ -349,7 +349,7 @@ impl Gen<'_, '_, '_> {
         }
         // 全动态布局的辅助 cast 取元数据
         let space = Shaped::of(x.dest, ctx).and_then(|s| s.memory_space(ctx));
-        let dyn_ty = crate::BufferAnalysis::memref_of(ctx, ctx.tensor(&vec![i64::MIN; rdims.len()], ctx.elem(x.dest)), crate::LayoutMap::FullyDynamic, space.clone());
+        let dyn_ty = crate::BufferAnalysis::memref_of(ctx, ctx.tensor(&vec![i64::MIN; rdims.len()], ctx.elem(x.dest)), crate::LayoutMap::FullyDynamic, space);
         let dest_ty = dyn_ty;
         let helper = self.rw.create_at(&memref::CastOp { source: x.source, dest: dest_ty, ..Default::default() }, self.at);
         let helper = self.rw.ssa().op(helper).results()[0];

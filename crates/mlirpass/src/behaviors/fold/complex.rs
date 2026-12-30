@@ -19,7 +19,7 @@ fn def<'a, T: Fold<'a>>(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<
 }
 
 /// 复数常量 `[实部, 虚部]` 的两个属性
-fn parts<'c>(ctx: &'c Context, a: Option<Attr>) -> Option<&'c [Attr]> {
+fn parts(ctx: &Context, a: Option<Attr>) -> Option<&[Attr]> {
     match ctx.attr_data(a?) {
         AttrData::Array(xs) if xs.len() == 2 => Some(xs),
         _ => None}
@@ -60,7 +60,7 @@ fn constant_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(f64, f64
 
 impl<'a> Fold<'a> for complex::ConstantOp {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.value.clone())])
+        Some(vec![Folded::Attr(self.value)])
     }
 }
 
@@ -71,9 +71,9 @@ impl<'a> Materialize<'a> for complex::ConstantOp {
         let ty = h;
         let TypeData::Complex(elem) = ctx.ty_data(ty) else { return None };
         let AttrData::Array(parts) = ctx.attr_data(value) else { return None };
-        let elem = (*elem).clone();
+        let elem = (*elem);
         (parts.len() == 2 && parts.iter().all(|p| part_type(ctx, *p).as_ref() == Some(&elem))).then(|| Self {
-            value: value.clone(),
+            value,
             complex: h,
             ..Default::default()
         })
@@ -100,7 +100,7 @@ impl<'a> Fold<'a> for complex::CreateOp {
 fn component(ssa: &StaticSingleAssignment<'_>, c: &[Option<Attr>], v: ValueId, i: usize) -> Option<Vec<Folded>> {
     let ctx = ssa.ctx();
     if let Some(xs) = parts(ctx, *c.first()?) {
-        return Some(vec![Folded::Attr(xs[i].clone())]);
+        return Some(vec![Folded::Attr(xs[i])]);
     }
     let create = def::<complex::CreateOp>(ssa, v)?;
     value(if i == 0 { create.real } else { create.imaginary })
@@ -174,8 +174,8 @@ impl<'a> Fold<'a> for complex::DivOp {
             && (re.is_nan() || im.is_nan())
         {
             let xs = parts(ctx, c[0])?;
-            let nan = xs[if re.is_nan() { 0 } else { 1 }].clone();
-            return Some(vec![Folded::Attr(ctx.attr(AttrData::Array((vec![nan.clone(), nan]).into())))]);
+            let nan = xs[if re.is_nan() { 0 } else { 1 }];
+            return Some(vec![Folded::Attr(ctx.attr(AttrData::Array((vec![nan, nan]).into())))]);
         }
         // div(a, <1.0, 0.0>) → a：a 是（不含 NaN 的）常量，或带 nnan
         let (re, im) = floats(ctx, *c.get(1)?)?;

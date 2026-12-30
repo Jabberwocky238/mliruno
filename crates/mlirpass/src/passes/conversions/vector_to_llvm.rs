@@ -141,7 +141,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
         let Some(x) = b.ssa.op(p).get::<vector::PrintOp>() else { continue };
         let at = At::Before(p);
         if let Some(&src) = x.source.first() {
-            let ty = b.ssa.value(src).ty().clone();
+            let ty = b.ssa.value(src).ty();
             if rank(ctx, ty).is_some() {
                 continue;
             }
@@ -158,7 +158,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
             };
             let arg_ty = match (conv, name) {
                 (3, _) => Ty::I16,
-                (_, "printF32" | "printF64") => ty.clone(),
+                (_, "printF32" | "printF64") => ty,
                 _ => Ty::I64,
             };
             declare(&mut b, t, top, name, &[arg_ty]);
@@ -184,7 +184,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
             let value = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<[{}]>", body.join(", "))), ty: Some(tensor) };
             b.op(
                 &llvm::GlobalOp {
-                    global_type: arr.clone(),
+                    global_type: arr,
                     constant: true,
                     sym_name: gname.clone(),
                     linkage: mlirformat::Linkage::Private,
@@ -194,16 +194,14 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
                 },
                 At::Start(top),
             );
-            let h_res = t.ptr(ctx);
-            let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&gname)]).into())), res: h_res, ..Default::default() }, at);
-            let h_res = t.ptr(ctx);
+            let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&gname)]).into())), res: t.ptr(ctx), ..Default::default() }, at);
             let g = b.value(
                 &llvm::GEPOp {
                     base: addr,
                     dynamic_indices: Vec::new(),
                     raw_constant_indices: ctx.dense_array(32, &[0]),
                     elem_type: ctx.attr(AttrData::Type(arr)),
-                    res: h_res,
+                    res: t.ptr(ctx),
                     ..Default::default()
                 },
                 at,
@@ -246,7 +244,7 @@ fn unique_symbol(ssa: &StaticSingleAssignment<'_>, top: mlircontext::BlockId, ba
     let names = symbol_names(ssa, top);
     let mut name = String::from(base);
     let mut k = 0;
-    while names.iter().any(|n| *n == name) {
+    while names.contains(&name) {
         name = alloc::format!("{base}_{k}");
         k += 1;
     }
@@ -260,7 +258,7 @@ fn declare(b: &mut super::Build<'_, '_>, t: &LlvmTypes, top: mlircontext::BlockI
         return;
     }
     let ty = t.func_type(ctx, args, &[]);
-    b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, mlircontext::At::Start(top));
+    b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, mlircontext::At::Start(top));
 }
 
 fn call(b: &mut super::Build<'_, '_>, name: &str, args: &[ValueId], at: mlircontext::At) {
@@ -268,7 +266,7 @@ fn call(b: &mut super::Build<'_, '_>, name: &str, args: &[ValueId], at: mlircont
     b.op(
         &llvm::CallOp {
             callee_operands: args.to_vec(),
-            callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))),
+            callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
             op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
             ..Default::default()
         },
@@ -344,22 +342,18 @@ fn extract_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, r
     let ctx = rw.ctx();
     if rank <= 1 {
         let c = LlvmConst::new(rw, op).index(ctx, t, pos);
-        let h_res = elem;
-        return Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: c, res: h_res, ..Default::default() });
+        return Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: c, res: elem, ..Default::default() });
     }
-    let h_res = elem;
-    Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(ctx, &[pos]), res: h_res, ..Default::default() })
+    Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(ctx, &[pos]), res: elem, ..Default::default() })
 }
 
 fn insert_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, into: ValueId, v: ValueId, ty: Ty, rank: usize, pos: i64, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     if rank == 1 {
         let c = LlvmConst::new(rw, op).index(ctx, t, pos);
-        let h_res = ty;
-        return Cast::make(rw, op, &llvm::InsertElementOp { vector: into, value: v, position: c, res: h_res, ..Default::default() });
+        return Cast::make(rw, op, &llvm::InsertElementOp { vector: into, value: v, position: c, res: ty, ..Default::default() });
     }
-    let h_res = ty;
-    Cast::make(rw, op, &llvm::InsertValueOp { container: into, value: v, position: positions(ctx, &[pos]), res: h_res, ..Default::default() })
+    Cast::make(rw, op, &llvm::InsertValueOp { container: into, value: v, position: positions(ctx, &[pos]), res: ty, ..Default::default() })
 }
 
 fn is_array(ctx: &Context, ty: Ty) -> bool {
@@ -425,16 +419,14 @@ pub(super) fn element_ptr(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, mem: Val
 /// 下标按步长乘加（步长为 1 的不乘），最后 `gep`；`nw` 是 gep 的 no-wrap 位（1 inbounds、2 nusw、4 nuw）
 pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let elem = lay.elem.clone();
-    let ptr = lay.ptr.clone();
-    let h_res = ptr;
-    let mut base = Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(ctx, &[1]), res: h_res, ..Default::default() });
+    let elem = lay.elem;
+    let ptr = lay.ptr;
+    let mut base = Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(ctx, &[1]), res: ptr, ..Default::default() });
     if lay.offset != Some(0) {
         let off = match lay.offset {
             Some(o) => LlvmConst::new(rw, op).index(ctx, t, o),
             None => {
-                let h_res = t.index(ctx);
-                Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(ctx, &[2]), res: h_res, ..Default::default() })
+                Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(ctx, &[2]), res: t.index(ctx), ..Default::default() })
             }
         };
         base = gep(rw, base, off, elem, ptr, 0, op);
@@ -449,17 +441,14 @@ pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout
             let s = match lay.strides[i] {
                 Some(n) => LlvmConst::new(rw, op).index(ctx, t, n),
                 None => {
-                    let h_res = t.index(ctx);
-                    Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(ctx, &[4, i as i64]), res: h_res, ..Default::default() })
+                    Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(ctx, &[4, i as i64]), res: t.index(ctx), ..Default::default() })
                 }
             };
-            let h_res = t.index(ctx);
-            Cast::make(rw, op, &llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res: t.index(ctx), ..Default::default() })
         };
         acc = Some(match acc {
             Some(a) => {
-                let h_res = t.index(ctx);
-                Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res: h_res, ..Default::default() })
+                Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res: t.index(ctx), ..Default::default() })
             }
             None => term,
         });
@@ -481,9 +470,9 @@ pub(super) fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: 
             base,
             dynamic_indices: alloc::vec![idx],
             raw_constant_indices: ctx.dense_array(32, &[-2147483648]),
-            elem_type: ctx.attr(AttrData::Type(elem.clone())),
+            elem_type: ctx.attr(AttrData::Type(elem)),
             no_wrap_flags,
-            res: res,
+            res,
             ..Default::default()
         },
     )
@@ -528,8 +517,7 @@ impl<'a> Rule<'a> for Shuffle {
         let v2 = Cast::operand(rw, t, r.v2, op);
         if rk <= 1 && v1_ty == v2_ty {
             let mask = ctx.dense_array(32, &mask[..]);
-            let h_res = llvm_ty;
-            return Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1, v2, mask, res: h_res, ..Default::default() });
+            return Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1, v2, mask, res: llvm_ty, ..Default::default() });
         }
         let Some(v1_dim) = vshape(ctx, v1_ty).and_then(|(d, _)| d.first().copied()) else { return false };
         let Some(elem) = sub_type(ctx, t, r.vector, 1) else { return false };
@@ -592,16 +580,14 @@ impl<'a> Rule<'a> for Extract {
         if aggregate {
             let agg = if scalar { &pos[..pos.len() - 1] } else { &pos[..] };
             let Some(stat) = agg.iter().map(|p| p.ok()).collect::<Option<Vec<i64>>>() else { return false };
-            let ty = if scalar { sub_type(ctx, t, src_ty, stat.len()) } else { Some(res_ty.clone()) };
+            let ty = if scalar { sub_type(ctx, t, src_ty, stat.len()) } else { Some(res_ty) };
             let Some(ty) = ty else { return false };
-            let h_res = ty;
-            v = Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(ctx, &stat), res: h_res, ..Default::default() });
+            v = Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(ctx, &stat), res: ty, ..Default::default() });
         }
         if scalar {
             let last = *pos.last().expect("至少一个下标");
             let p = if src_rank == 0 { index_const_typed(rw, t, 0, op) } else { position_value(rw, last, op) };
-            let h_res = res_ty;
-            v = Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: p, res: h_res, ..Default::default() });
+            v = Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: p, res: res_ty, ..Default::default() });
         }
         Cast::replace(rw, op, &[v]);
         true
@@ -649,8 +635,7 @@ impl<'a> Rule<'a> for Insert {
             let into = if nested {
                 let Some(stat) = agg_static.clone() else { return false };
                 let Some(ty) = sub_type(ctx, t, dest_ty, stat.len()) else { return false };
-                let h_res = ty;
-                Cast::make(rw, op, &llvm::ExtractValueOp { container: dest, position: positions(ctx, &stat), res: h_res, ..Default::default() })
+                Cast::make(rw, op, &llvm::ExtractValueOp { container: dest, position: positions(ctx, &stat), res: ty, ..Default::default() })
             } else {
                 dest
             };
@@ -661,8 +646,7 @@ impl<'a> Rule<'a> for Insert {
         let mut result = src;
         if nested {
             let Some(stat) = agg_static else { return false };
-            let h_res = res_ty;
-            result = Cast::make(rw, op, &llvm::InsertValueOp { container: dest, value: src, position: positions(ctx, &stat), res: h_res, ..Default::default() });
+            result = Cast::make(rw, op, &llvm::InsertValueOp { container: dest, value: src, position: positions(ctx, &stat), res: res_ty, ..Default::default() });
         }
         Cast::replace(rw, op, &[result]);
         true
@@ -748,8 +732,7 @@ impl<'a> Rule<'a> for Broadcast {
         if dims.len() <= 1 {
             let poison = Cast::make(rw, op, &llvm::PoisonOp { res: llvm_ty, ..Default::default() });
             let zero = LlvmConst::new(rw, op).int(ctx, Ty::I32, 0);
-            let h_res = llvm_ty;
-            let v = Cast::make(rw, op, &llvm::InsertElementOp { vector: poison, value: source, position: zero, res: h_res, ..Default::default() });
+            let v = Cast::make(rw, op, &llvm::InsertElementOp { vector: poison, value: source, position: zero, res: llvm_ty, ..Default::default() });
             if dims.is_empty() {
                 Cast::replace(rw, op, &[v]);
                 return true;
@@ -759,8 +742,7 @@ impl<'a> Rule<'a> for Broadcast {
             let s = if w == 1 {
                 v
             } else {
-                let h_res = llvm_ty;
-                Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: v, v2: poison, mask: ctx.attr(zero_mask(w)), res: h_res, ..Default::default() })
+                Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: v, v2: poison, mask: ctx.attr(zero_mask(w)), res: llvm_ty, ..Default::default() })
             };
             Cast::replace(rw, op, &[s]);
             return true;
@@ -769,11 +751,9 @@ impl<'a> Rule<'a> for Broadcast {
         let mut desc = Cast::make(rw, op, &llvm::PoisonOp { res: llvm_ty, ..Default::default() });
         let vdesc = Cast::make(rw, op, &llvm::PoisonOp { res: row, ..Default::default() });
         let zero = LlvmConst::new(rw, op).int(ctx, Ty::I32, 0);
-        let h_res = row;
-        let mut v = Cast::make(rw, op, &llvm::InsertElementOp { vector: vdesc, value: source, position: zero, res: h_res, ..Default::default() });
+        let mut v = Cast::make(rw, op, &llvm::InsertElementOp { vector: vdesc, value: source, position: zero, res: row, ..Default::default() });
         let w = *dims.last().expect("至少两维");
-        let h_res = row;
-        v = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask: ctx.attr(zero_mask(w)), res: h_res, ..Default::default() });
+        v = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask: ctx.attr(zero_mask(w)), res: row, ..Default::default() });
         let lead = &dims[..dims.len() - 1];
         let total: i64 = lead.iter().product();
         for k in 0..total {
@@ -783,8 +763,7 @@ impl<'a> Rule<'a> for Broadcast {
                 *p = rem % n;
                 rem /= n;
             }
-            let h_res = llvm_ty;
-            desc = Cast::make(rw, op, &llvm::InsertValueOp { container: desc, value: v, position: positions(ctx, &pos), res: h_res, ..Default::default() });
+            desc = Cast::make(rw, op, &llvm::InsertValueOp { container: desc, value: v, position: positions(ctx, &pos), res: llvm_ty, ..Default::default() });
         }
         Cast::replace(rw, op, &[desc]);
         true
@@ -804,14 +783,12 @@ impl<'a> Rule<'a> for Interleave {
         let vec2 = Cast::operand(rw, &self.0, r.rhs, op);
         let res = self.0.convert(ctx, r.result);
         if scalable {
-            let h_res = res;
-            return Cast::replace_with(rw, op, &llvm::VectorInterleave2Op { vec1, vec2, res: h_res, ..Default::default() });
+            return Cast::replace_with(rw, op, &llvm::VectorInterleave2Op { vec1, vec2, res, ..Default::default() });
         }
         let n = dims[0];
         let mask: Vec<i64> = (0..n / 2).flat_map(|i| [i, n / 2 + i]).collect();
         let mask = AttrData::DenseArray { elem: Ty::I32, values: mask.into_boxed_slice() };
-        let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1: vec1, v2: vec2, mask: ctx.attr(mask), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1: vec1, v2: vec2, mask: ctx.attr(mask), res, ..Default::default() })
     }
 }
 
@@ -830,13 +807,10 @@ impl<'a> Rule<'a> for Deinterleave {
         let source = Cast::operand(rw, t, r.source, op);
         let res = t.convert(ctx, r.res1);
         if scalable {
-            let Some(packed) = t.packed(ctx, &[res.clone(), t.convert(ctx, r.res2)]) else { return false };
-            let h_res = packed;
-            let i = Cast::make(rw, op, &llvm::VectorDeinterleave2Op { vec: source, res: h_res, ..Default::default() });
-            let h_res = res;
-            let even = Cast::make(rw, op, &llvm::ExtractValueOp { container: i, position: positions(ctx, &[0]), res: h_res, ..Default::default() });
-            let h_res = res;
-            let odd = Cast::make(rw, op, &llvm::ExtractValueOp { container: i, position: positions(ctx, &[1]), res: h_res, ..Default::default() });
+            let Some(packed) = t.packed(ctx, &[res, t.convert(ctx, r.res2)]) else { return false };
+            let i = Cast::make(rw, op, &llvm::VectorDeinterleave2Op { vec: source, res: packed, ..Default::default() });
+            let even = Cast::make(rw, op, &llvm::ExtractValueOp { container: i, position: positions(ctx, &[0]), res, ..Default::default() });
+            let odd = Cast::make(rw, op, &llvm::ExtractValueOp { container: i, position: positions(ctx, &[1]), res, ..Default::default() });
             Cast::replace(rw, op, &[even, odd]);
             return true;
         }
@@ -845,10 +819,8 @@ impl<'a> Rule<'a> for Deinterleave {
         let mk = |odd: i64| AttrData::DenseArray { elem: Ty::I32, values: (0..n).filter(|i| i % 2 == odd).collect() };
         // 同 MLIR：poison 用原（未转换的）源类型；一维向量转换前后相同
         let poison = Cast::make(rw, op, &llvm::PoisonOp { res: src_ty_id, ..Default::default() });
-        let h_res = res;
-        let even = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: ctx.attr(mk(0)), res: h_res, ..Default::default() });
-        let h_res = res;
-        let odd = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: ctx.attr(mk(1)), res: h_res, ..Default::default() });
+        let even = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: ctx.attr(mk(0)), res, ..Default::default() });
+        let odd = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: ctx.attr(mk(1)), res, ..Default::default() });
         Cast::replace(rw, op, &[even, odd]);
         true
     }
@@ -869,8 +841,7 @@ impl<'a> Rule<'a> for FromElements {
         for (i, &e) in elems.iter().enumerate() {
             // 同 MLIR：`LLVM::ConstantOp::create(.., llvmIndexType, idx)` 是 `iN` 类型的整数属性
             let c = LlvmConst::new(rw, op).int(ctx, t.index(ctx), i as i64);
-            let h_res = ty;
-            v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: c, res: h_res, ..Default::default() });
+            v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: c, res: ty, ..Default::default() });
         }
         Cast::replace(rw, op, &[v]);
         true
@@ -893,8 +864,7 @@ impl<'a> Rule<'a> for ToElements {
             }
             let c = LlvmConst::new(rw, op).int(ctx, t.index(ctx), i as i64);
             let ty = t.convert(ctx, r.elements[i]);
-            let h_res = ty;
-            out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: source, position: c, res: h_res, ..Default::default() }));
+            out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: source, position: c, res: ty, ..Default::default() }));
         }
         Cast::replace(rw, op, &out);
         true
@@ -918,28 +888,21 @@ impl<'a> Rule<'a> for TypeCast {
         let ty = t.convert(ctx, r.result);
         let i64t = Ty::I64;
         let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ty, ..Default::default() });
-        let h_res = src.ptr;
-        let allocated = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, &[0]), res: h_res, ..Default::default() });
-        let h_res = ty;
-        v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: allocated, position: positions(ctx, &[0]), res: h_res, ..Default::default() });
-        let h_res = src.ptr;
-        let aligned = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, &[1]), res: h_res, ..Default::default() });
-        let h_res = ty;
-        v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: aligned, position: positions(ctx, &[1]), res: h_res, ..Default::default() });
+        let allocated = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, &[0]), res: src.ptr, ..Default::default() });
+        v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: allocated, position: positions(ctx, &[0]), res: ty, ..Default::default() });
+        let aligned = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, &[1]), res: src.ptr, ..Default::default() });
+        v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: aligned, position: positions(ctx, &[1]), res: ty, ..Default::default() });
         let idx = |rw: &mut Rewriter<'_, '_>, n: i64| {
             let value = ctx.attr(AttrData::int(n as i128, Some(Ty::INDEX)));
             Cast::make(rw, op, &llvm::ConstantOp { value, res: i64t, ..Default::default() })
         };
         let zero = idx(rw, 0);
-        let h_res = ty;
-        v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: zero, position: positions(ctx, &[2]), res: h_res, ..Default::default() });
+        v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: zero, position: positions(ctx, &[2]), res: ty, ..Default::default() });
         for (i, size) in dst.sizes.iter().enumerate() {
             let s = idx(rw, size.unwrap_or(0));
-            let h_res = ty;
-            v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: s, position: positions(ctx, &[3, i as i64]), res: h_res, ..Default::default() });
+            v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: s, position: positions(ctx, &[3, i as i64]), res: ty, ..Default::default() });
             let st = idx(rw, dst_strides[i]);
-            let h_res = ty;
-            v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: st, position: positions(ctx, &[4, i as i64]), res: h_res, ..Default::default() });
+            v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: st, position: positions(ctx, &[4, i as i64]), res: ty, ..Default::default() });
         }
         Cast::replace(rw, op, &[v]);
         true
@@ -979,8 +942,7 @@ impl<'a> Rule<'a> for CreateMask {
         let bits = if self.force_32bit { 32 } else { 64 };
         let idx_ty = ctx.int(bits);
         let vty = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<[{}]x{idx_ty}>", dims[0], idx_ty = Printer::type_text(ctx, idx_ty)));
-        let h_res = vty;
-        let indices = Cast::make(rw, op, &llvm::StepVectorOp { res: h_res, ..Default::default() });
+        let indices = Cast::make(rw, op, &llvm::StepVectorOp { res: vty, ..Default::default() });
         // 同 MLIR：这条规则没有类型转换器，适配器给的是原值（`index`）
         let mut bound = r.mask_dim_sizes[0];
         let bound_ty_id = rw.ssa().value(bound).ty();
@@ -1019,8 +981,7 @@ impl<'a> Rule<'a> for Load {
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let p = strided_ptr(rw, t, &lay, base, &idx, nw, op);
         let nontemporal = matches!(r.nontemporal.map(|x| ctx.attr_data(x)), Some(AttrData::Bool(true)));
-        let h_res = vty;
-        Cast::replace_with(rw, op, &llvm::LoadOp { addr: p, alignment: Some(ctx.attr(AttrData::int(i128::from(align as i64), Some(Ty::I64)))), nontemporal, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::LoadOp { addr: p, alignment: Some(ctx.attr(AttrData::int(i128::from(align as i64), Some(Ty::I64)))), nontemporal, res: vty, ..Default::default() })
     }
 }
 
@@ -1067,8 +1028,7 @@ impl<'a> Rule<'a> for MaskedLoad {
         let mask = Cast::operand(rw, t, r.mask, op);
         let pass = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
-        let h_res = vty;
-        Cast::replace_with(rw, op, &llvm::MaskedLoadOp { data: p, mask, pass_thru: alloc::vec![pass], alignment: ctx.attr(AttrData::int(i128::from(align as i64), Some(Ty::I32))), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaskedLoadOp { data: p, mask, pass_thru: alloc::vec![pass], alignment: ctx.attr(AttrData::int(i128::from(align as i64), Some(Ty::I32))), res: vty, ..Default::default() })
     }
 }
 
@@ -1126,11 +1086,10 @@ impl<'a> Rule<'a> for Gather {
         let mask = Cast::operand(rw, t, r.mask, op);
         let pass = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &offs, 0, op);
-        let res_ty = r.result.clone();
+        let res_ty = r.result;
         let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, res_ty, op) else { return false };
         let gathered = t.convert(ctx, r.result);
-        let h_res = gathered;
-        Cast::replace_with(rw, op, &llvm::MaskedGatherOp { ptrs, mask, pass_thru: alloc::vec![pass], alignment: ctx.attr(AttrData::int(i128::from(align as i64), Some(Ty::I32))), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaskedGatherOp { ptrs, mask, pass_thru: alloc::vec![pass], alignment: ctx.attr(AttrData::int(i128::from(align as i64), Some(Ty::I32))), res: gathered, ..Default::default() })
     }
 }
 
@@ -1193,8 +1152,7 @@ impl<'a> Rule<'a> for ExpandLoad {
         let passthru = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
         let align = explicit_align(ctx, &r.alignment).unwrap_or(1);
-        let h_res = vty;
-        Cast::replace_with(rw, op, &llvm::MaskedExpandLoadOp { ptr: p, mask, passthru, arg_attrs: ptr_align_attrs(ctx, align, 0, 3), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaskedExpandLoadOp { ptr: p, mask, passthru, arg_attrs: ptr_align_attrs(ctx, align, 0, 3), res: vty, ..Default::default() })
     }
 }
 
@@ -1285,7 +1243,7 @@ fn neutral(rw: &mut Rewriter<'_, '_>, ty: Ty, n: Neutral, op: OpId) -> ValueId {
 
 fn int_const_wide(rw: &mut Rewriter<'_, '_>, ty: Ty, v: i128, op: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let value = ctx.attr(AttrData::int(v as i128, Some(ty.clone())));
+    let value = ctx.attr(AttrData::int(v, Some(ty)));
     Cast::make(rw, op, &llvm::ConstantOp { value, res: ty, ..Default::default() })
 }
 
@@ -1308,62 +1266,47 @@ impl<'a> Rule<'a> for Reduction {
             let cmp = |rw: &mut Rewriter<'_, '_>, red: ValueId, p: P| match acc {
                 Some(a) => {
                     let c = Cast::make(rw, op, &llvm::ICmpOp { lhs: a, rhs: red, predicate: p, res: mlircontext::Ty::I1, ..Default::default() });
-                    let h_res = res;
-                    Cast::make(rw, op, &llvm::SelectOp { condition: c, true_value: a, false_value: red, res: h_res, ..Default::default() })
+                    Cast::make(rw, op, &llvm::SelectOp { condition: c, true_value: a, false_value: red, res, ..Default::default() })
                 }
                 None => red,
             };
-            let rt = res.clone();
+            let rt = res;
             let out = match kind {
                 CombiningKind::add => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceAddOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rt;
-                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
+                    let red = Cast::make(rw, op, &llvm::VectorReduceAddOp { in_: v, res: rt, ..Default::default() });
+                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: b, res: rt, ..Default::default() }))
                 }
                 CombiningKind::mul => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceMulOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rt;
-                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::MulOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
+                    let red = Cast::make(rw, op, &llvm::VectorReduceMulOp { in_: v, res: rt, ..Default::default() });
+                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::MulOp { lhs: a, rhs: b, res: rt, ..Default::default() }))
                 }
                 CombiningKind::minui => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceUMinOp { in_: v, res: h_res, ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceUMinOp { in_: v, res: rt, ..Default::default() });
                     cmp(rw, red, P::Ule)
                 }
                 CombiningKind::minsi => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceSMinOp { in_: v, res: h_res, ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceSMinOp { in_: v, res: rt, ..Default::default() });
                     cmp(rw, red, P::Sle)
                 }
                 CombiningKind::maxui => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceUMaxOp { in_: v, res: h_res, ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceUMaxOp { in_: v, res: rt, ..Default::default() });
                     cmp(rw, red, P::Uge)
                 }
                 CombiningKind::maxsi => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceSMaxOp { in_: v, res: h_res, ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceSMaxOp { in_: v, res: rt, ..Default::default() });
                     cmp(rw, red, P::Sge)
                 }
                 CombiningKind::and => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceAndOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rt;
-                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AndOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
+                    let red = Cast::make(rw, op, &llvm::VectorReduceAndOp { in_: v, res: rt, ..Default::default() });
+                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AndOp { lhs: a, rhs: b, res: rt, ..Default::default() }))
                 }
                 CombiningKind::or => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceOrOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rt;
-                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::OrOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
+                    let red = Cast::make(rw, op, &llvm::VectorReduceOrOp { in_: v, res: rt, ..Default::default() });
+                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::OrOp { lhs: a, rhs: b, res: rt, ..Default::default() }))
                 }
                 CombiningKind::xor => {
-                    let h_res = rt;
-                    let red = Cast::make(rw, op, &llvm::VectorReduceXorOp { in_: v, res: h_res, ..Default::default() });
-                    let h_res = rt;
-                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::XOrOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
+                    let red = Cast::make(rw, op, &llvm::VectorReduceXorOp { in_: v, res: rt, ..Default::default() });
+                    arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::XOrOp { lhs: a, rhs: b, res: rt, ..Default::default() }))
                 }
                 _ => return false,
             };
@@ -1377,32 +1320,26 @@ impl<'a> Rule<'a> for Reduction {
         let out = match kind {
             CombiningKind::add => {
                 let start = acc.unwrap_or_else(|| neutral(rw, res, Neutral::Zero, op));
-                let h_res = res;
-                Cast::make(rw, op, &llvm::VectorReduceFAddOp { start_value: start, input: v, fastmath_flags: fm, res: h_res, ..Default::default() })
+                Cast::make(rw, op, &llvm::VectorReduceFAddOp { start_value: start, input: v, fastmath_flags: fm, res, ..Default::default() })
             }
             CombiningKind::mul => {
                 let start = acc.unwrap_or_else(|| neutral(rw, res, Neutral::FpOne, op));
-                let h_res = res;
-                Cast::make(rw, op, &llvm::VectorReduceFMulOp { start_value: start, input: v, fastmath_flags: fm, res: h_res, ..Default::default() })
+                Cast::make(rw, op, &llvm::VectorReduceFMulOp { start_value: start, input: v, fastmath_flags: fm, res, ..Default::default() })
             }
             CombiningKind::minimumf => {
-                let h_res = res;
-                let red = Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
+                let red = Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: v, fastmath_flags: fm, res, ..Default::default() });
                 fp_cmp_acc(rw, kind, red, acc, res, op)
             }
             CombiningKind::maximumf => {
-                let h_res = res;
-                let red = Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
+                let red = Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: v, fastmath_flags: fm, res, ..Default::default() });
                 fp_cmp_acc(rw, kind, red, acc, res, op)
             }
             CombiningKind::minnumf => {
-                let h_res = res;
-                let red = Cast::make(rw, op, &llvm::VectorReduceFMinOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
+                let red = Cast::make(rw, op, &llvm::VectorReduceFMinOp { in_: v, fastmath_flags: fm, res, ..Default::default() });
                 fp_cmp_acc(rw, kind, red, acc, res, op)
             }
             CombiningKind::maxnumf => {
-                let h_res = res;
-                let red = Cast::make(rw, op, &llvm::VectorReduceFMaxOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
+                let red = Cast::make(rw, op, &llvm::VectorReduceFMaxOp { in_: v, fastmath_flags: fm, res, ..Default::default() });
                 fp_cmp_acc(rw, kind, red, acc, res, op)
             }
             _ => return false,
@@ -1415,23 +1352,19 @@ impl<'a> Rule<'a> for Reduction {
 /// 有累加值时与归约结果再比一次（同 MLIR `VectorToScalarMapper`：maximum / minimum / maxnum / minnum，不带快速数学标志）
 fn fp_cmp_acc(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, red: ValueId, acc: Option<ValueId>, res: Ty, op: OpId) -> ValueId {
     let Some(a) = acc else { return red };
-    let res = res.clone();
+    let res = res;
     match kind {
         CombiningKind::minimumf => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::MinimumOp { a: red, b: a, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::MinimumOp { a: red, b: a, res, ..Default::default() })
         }
         CombiningKind::maximumf => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::MaximumOp { a: red, b: a, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::MaximumOp { a: red, b: a, res, ..Default::default() })
         }
         CombiningKind::minnumf => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::MinNumOp { a: red, b: a, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::MinNumOp { a: red, b: a, res, ..Default::default() })
         }
         _ => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::MaxNumOp { a: red, b: a, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::MaxNumOp { a: red, b: a, res, ..Default::default() })
         }
     }
 }
@@ -1453,7 +1386,7 @@ impl<'a> Rule<'a> for MaskedReduction {
         let acc = red.acc.first().copied();
         let mask = r.mask;
         let vty_id = rw.ssa().value(v).ty();
-        let vty = rw.ssa().value(v).ty().clone();
+        let vty = rw.ssa().value(v).ty();
         let int = Shaped::int_width_of(red.dest, ctx).is_some();
         let fm = fmf(red.fastmath, false);
         let out = match kind {
@@ -1467,15 +1400,13 @@ impl<'a> Rule<'a> for MaskedReduction {
                     (_, 16) => "6.550400e+04",
                     _ => "3.40282347E+38",
                 };
-                let value = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{lit}>")), ty: Some(vty.clone()) };
+                let value = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{lit}>")), ty: Some(vty) };
                 let n = Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(value), res: vty_id, ..Default::default() });
                 let sel = Cast::make(rw, op, &llvm::SelectOp { condition: mask, true_value: v, false_value: n, res: vty_id, ..Default::default() });
                 let red_v = if kind == CombiningKind::maximumf {
-                    let h_res = res;
-                    Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: sel, fastmath_flags: fm, res: h_res, ..Default::default() })
+                    Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: sel, fastmath_flags: fm, res, ..Default::default() })
                 } else {
-                    let h_res = res;
-                    Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: sel, fastmath_flags: fm, res: h_res, ..Default::default() })
+                    Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: sel, fastmath_flags: fm, res, ..Default::default() })
                 };
                 fp_cmp_acc(rw, kind, red_v, acc, res, op)
             }
@@ -1507,7 +1438,7 @@ impl<'a> Rule<'a> for MaskedReduction {
                     let vs = Cast::make(rw, op, &arith::IndexCast { input: vs, out: Ty::I32, ..Default::default() });
                     evl = Cast::make(rw, op, &arith::MulI { lhs: evl, rhs: vs, overflow_flags: arith::IntegerOverflowFlags::none, result: Ty::I32, ..Default::default() });
                 }
-                let res = res.clone();
+                let res = res;
                 vp_reduce(rw, kind, int, start, v, mask, evl, res, op)
             }
         };
@@ -1521,56 +1452,43 @@ impl<'a> Rule<'a> for MaskedReduction {
 fn vp_reduce(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, int: bool, s: ValueId, val: ValueId, mask: ValueId, evl: ValueId, res: Ty, op: OpId) -> ValueId {
     match (kind, int) {
         (CombiningKind::add, true) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceAddOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceAddOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::add, false) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceFAddOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceFAddOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::mul, true) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceMulOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceMulOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::mul, false) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceFMulOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceFMulOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::minui, _) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceUMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceUMinOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::minsi, _) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceSMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceSMinOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::maxui, _) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceUMaxOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceUMaxOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::maxsi, _) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceSMaxOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceSMaxOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::and, _) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceAndOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceAndOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::or, _) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceOrOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceOrOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::xor, _) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceXorOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceXorOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         (CombiningKind::minnumf, _) => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceFMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceFMinOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
         _ => {
-            let h_res = res;
-            Cast::make(rw, op, &llvm::VPReduceFMaxOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::VPReduceFMaxOp { satrt_value: s, val, mask, evl, res, ..Default::default() })
         }
     }
 }

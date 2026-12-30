@@ -56,7 +56,7 @@ fn create_pad(rw: &mut Rewriter<'_, '_>, source: ValueId, low: &[Bound], high: &
             static_low,
             static_high,
             nofold,
-            result: result,
+            result,
             ..Default::default()
         },
         before,
@@ -117,7 +117,7 @@ impl<'a> Rule<'a> for FoldSourceTensorCast {
             return false;
         };
         let Some(shape) = infer_pad_shape(&src, &low, &high, &res) else { return false };
-        let ty = ctx.tensor(&shape, ctx.elem(src_ty).clone());
+        let ty = ctx.tensor(&shape, ctx.elem(src_ty));
         if ty == r.result {
             rw.set_operand(op, 0, c.source);
             return true;
@@ -147,7 +147,7 @@ impl<'a> Rule<'a> for FoldTargetTensorCast {
         if !preserves_static_information(ctx, r.result, c.dest) {
             return false;
         }
-        let cdest = c.dest.clone();
+        let cdest = c.dest;
         let n = create_pad(rw, r.source, &mixed(ctx, r.static_low, &r.low), &mixed(ctx, r.static_high, &r.high), r.nofold, cdest, op);
         let nr = rw.ssa().op(n).regions()[0];
         rw.inline_region(r.region, nr);
@@ -243,7 +243,7 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
             .collect();
         // 新切片：类型按大小推出（不降秩）
         let static_sizes: Vec<i64> = sizes.iter().map(|b| if let Bound::Index(k) = b { *k } else { DYNAMIC }).collect();
-        let elem = ctx.elem(rw.ssa().value(outer_slice.source).ty()).clone();
+        let elem = ctx.elem(rw.ssa().value(outer_slice.source).ty());
         let (offsets, static_offsets) = split(ctx, &offsets);
         let (sz, static_sz) = split(ctx, &sizes);
         let s = rw.create(
@@ -254,14 +254,14 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
                 strides: inner_slice.strides.clone(),
                 static_offsets,
                 static_sizes: static_sz,
-                static_strides: inner_slice.static_strides.clone(),
+                static_strides: inner_slice.static_strides,
                 result: ctx.tensor(&static_sizes, elem),
                 ..Default::default()
             },
             op,
         );
         let sv = rw.ssa().op(s).results()[0];
-        let n = create_pad(rw, sv, &mixed(ctx, r.static_low, &r.low), &high, r.nofold, r.result.clone(), op);
+        let n = create_pad(rw, sv, &mixed(ctx, r.static_low, &r.low), &high, r.nofold, r.result, op);
         let nr = rw.ssa().op(n).regions()[0];
         rw.inline_region(r.region, nr);
         let v = rw.ssa().op(n).results()[0];
@@ -316,7 +316,7 @@ impl<'a> Rule<'a> for FoldStaticPadding {
         if out == output || out.iter().all(|&x| x == DYNAMIC) {
             return false;
         }
-        let elem = ctx.elem(r.result).clone();
+        let elem = ctx.elem(r.result);
         let mut lv = new_low.into_iter();
         let mut hv = new_high.into_iter();
         let low: Option<Vec<Bound>> = low.iter().map(|&x| if x == DYNAMIC { lv.next().map(Bound::Value) } else { Some(Bound::Index(x)) }).collect();
@@ -374,7 +374,7 @@ impl<'a> Rule<'a> for FoldConsecutiveConstantPadding {
         }
         let high: Vec<Bound> = ch.into_iter().zip(ph).map(|(x, y)| add_padding(rw, x, y, op)).collect();
         let low: Vec<Bound> = cl.into_iter().zip(pl).map(|(x, y)| add_padding(rw, x, y, op)).collect();
-        let n = create_pad(rw, p.source, &low, &high, r.nofold, r.result.clone(), op);
+        let n = create_pad(rw, p.source, &low, &high, r.nofold, r.result, op);
         let nr = rw.ssa().op(n).regions()[0];
         rw.inline_region(r.region, nr);
         let v = rw.ssa().op(n).results()[0];

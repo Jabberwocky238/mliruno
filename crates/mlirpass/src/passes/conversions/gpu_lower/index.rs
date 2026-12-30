@@ -62,7 +62,7 @@ pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Op
     let name = if grid { "gpu.known_grid_size" } else { "gpu.known_block_size" };
     for p in ssa.op(op).ancestors() {
         let a = if let Some(g) = ssa.op(p).get::<gpu::Func>() {
-            if grid { g.known_grid_size.clone() } else { g.known_block_size.clone() }
+            if grid { g.known_grid_size } else { g.known_block_size }
         } else {
             None
         };
@@ -149,7 +149,7 @@ pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize
     };
     let res_attrs = range.map(|r| res_attrs(ctx, vec![(ctx.sym("llvm.range"), r.attr(ctx))]));
     let call = llvm::CallOp {
-        callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into()))),
+        callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into()))),
         callee_operands: vec![c],
         res_attrs,
         result: vec![I64],
@@ -249,7 +249,7 @@ pub(super) fn declare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: O
             continue;
         }
         let ty = t.func_type(ctx, &[I32], &[I64]);
-        b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
+        b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
     }
 }
 
@@ -260,11 +260,11 @@ impl<'a> Rule<'a> for GlobalId {
     type Root = gpu::GlobalIdOp;
 
     fn rewrite(&self, r: &gpu::GlobalIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let index = r.result.clone();
-        let bid = rw.create_value(&gpu::BlockIdOp { dimension: r.dimension.clone(), result: index, ..Default::default() }, op);
-        let bdim = rw.create_value(&gpu::BlockDimOp { dimension: r.dimension.clone(), result: index, ..Default::default() }, op);
+        let index = r.result;
+        let bid = rw.create_value(&gpu::BlockIdOp { dimension: r.dimension, result: index, ..Default::default() }, op);
+        let bdim = rw.create_value(&gpu::BlockDimOp { dimension: r.dimension, result: index, ..Default::default() }, op);
         let mul = rw.create_value(&arith::MulI { lhs: bid, rhs: bdim, result: index, ..Default::default() }, op);
-        let tid = rw.create_value(&gpu::ThreadIdOp { dimension: r.dimension.clone(), result: index, ..Default::default() }, op);
+        let tid = rw.create_value(&gpu::ThreadIdOp { dimension: r.dimension, result: index, ..Default::default() }, op);
         let add = rw.create_value(&arith::AddI { lhs: tid, rhs: mul, result: index, ..Default::default() }, op);
         rw.replace(op, &[add]);
         true

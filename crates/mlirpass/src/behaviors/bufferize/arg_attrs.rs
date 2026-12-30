@@ -18,7 +18,7 @@ impl<'f> ArgAttrs<'f> {
     }
 
     /// 第 `i` 个参数的属性 `name`
-    pub(crate) fn get<'x>(ctx: &Context, f: &'x FuncOp, i: usize, name: &str) -> Option<Attr> {
+    pub(crate) fn get(ctx: &Context, f: &FuncOp, i: usize, name: &str) -> Option<Attr> {
         let Some(AttrData::Array(ds)) = f.arg_attrs.map(|x| ctx.attr_data(x)) else { return None };
         let Some(AttrData::Dict(d)) = ds.get(i).map(|x| ctx.attr_data(*x)) else { return None };
         d.iter().find(|a| a.0 == ctx.sym(name)).map(|a| a.1)

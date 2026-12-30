@@ -119,9 +119,9 @@ impl AffineToScf {
                     &memref::PrefetchOp {
                         memref: x.memref,
                         indices,
-                        is_write: x.is_write.clone(),
-                        locality_hint: x.locality_hint.clone(),
-                        is_data_cache: x.is_data_cache.clone(),
+                        is_write: x.is_write,
+                        locality_hint: x.locality_hint,
+                        is_data_cache: x.is_data_cache,
                         ..Default::default()
                     },
                     at,
@@ -361,7 +361,7 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &affine::ForOp) {
     let upper_bound = Expand::new(b, &f.upper_bound_operands, ub.dims, at).fold(ctx, &ub.results, false);
     let step = Expand::new(b, &[], 0, at).constant(ctx, f.step_value(ctx));
     let results = result_types(b, op);
-    let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
+    let results_ty: Vec<Ty> = results.clone();
     let n = b.op(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results: results_ty, ..Default::default() }, at);
     let r = take_region(b, f.region, n, 0);
     yields_to_scf(b, r);
@@ -393,7 +393,7 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
         }
     };
     let results = result_types(b, op);
-    let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
+    let results_ty: Vec<Ty> = results.clone();
     let n = b.op(&scf::If { condition, results: results_ty, ..Default::default() }, at);
     let t = take_region(b, i.then_region, n, 0);
     let e = take_region(b, i.else_region, n, 1);
@@ -469,7 +469,7 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
         init_vals.push(b.value(&arith::Constant { value, result: ty, ..Default::default() }, at));
     }
     let tys: Vec<Ty> = results.iter().map(|&r| b.ty(r)).collect();
-    let results_ty: Vec<Ty> = (&tys).iter().map(|t| t).copied().collect();
+    let results_ty: Vec<Ty> = tys.clone();
     let n = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, init_vals, results: results_ty, ..Default::default() }, at);
     let r = take_region(b, p.region, n, 0);
     let last = *b.ssa.region(r).blocks().last().expect("循环体有块");
@@ -486,10 +486,8 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
         for (i, (&k, ty)) in kinds.iter().zip(&tys).enumerate() {
             let rr = b.ssa.op(red).regions()[i];
             let blk = b.ssa.region_mut(rr).add_block();
-            let h_ty = ty;
-            let lhs = b.ssa.block_mut(blk).add_arg(*h_ty, None);
-            let h_ty = ty;
-            let rhs = b.ssa.block_mut(blk).add_arg(*h_ty, None);
+            let lhs = b.ssa.block_mut(blk).add_arg(*ty, None);
+            let rhs = b.ssa.block_mut(blk).add_arg(*ty, None);
             let v = reduction(b, k, lhs, rhs, *ty, At::End(blk));
             b.op(&scf::ReduceReturnOp { result: v, ..Default::default() }, At::End(blk));
         }
@@ -508,23 +506,23 @@ fn identity(ctx: &Context, kind: i64, ty: Ty) -> Option<Attr> {
 fn reduction(b: &mut Build<'_, '_>, kind: i64, lhs: ValueId, rhs: ValueId, ty: Ty, at: At) -> ValueId {
     use memref::AtomicRMWKind as K;
     use mlirformat::Cases;
-    let result = ty.clone();
+    let result = ty;
     match K::from_index(kind).expect("归约种类合法") {
-        K::addf => b.value(&arith::AddF { lhs, rhs, result: result, ..Default::default() }, at),
-        K::addi => b.value(&arith::AddI { lhs, rhs, result: result, ..Default::default() }, at),
-        K::andi => b.value(&arith::AndI { lhs, rhs, result: result, ..Default::default() }, at),
-        K::maximumf => b.value(&arith::MaximumF { lhs, rhs, result: result, ..Default::default() }, at),
-        K::maxnumf => b.value(&arith::MaxNumF { lhs, rhs, result: result, ..Default::default() }, at),
-        K::maxs => b.value(&arith::MaxSI { lhs, rhs, result: result, ..Default::default() }, at),
-        K::maxu => b.value(&arith::MaxUI { lhs, rhs, result: result, ..Default::default() }, at),
-        K::minimumf => b.value(&arith::MinimumF { lhs, rhs, result: result, ..Default::default() }, at),
-        K::minnumf => b.value(&arith::MinNumF { lhs, rhs, result: result, ..Default::default() }, at),
-        K::mins => b.value(&arith::MinSI { lhs, rhs, result: result, ..Default::default() }, at),
-        K::minu => b.value(&arith::MinUI { lhs, rhs, result: result, ..Default::default() }, at),
-        K::mulf => b.value(&arith::MulF { lhs, rhs, result: result, ..Default::default() }, at),
-        K::muli => b.value(&arith::MulI { lhs, rhs, result: result, ..Default::default() }, at),
-        K::ori => b.value(&arith::OrI { lhs, rhs, result: result, ..Default::default() }, at),
-        K::xori => b.value(&arith::XOrI { lhs, rhs, result: result, ..Default::default() }, at),
+        K::addf => b.value(&arith::AddF { lhs, rhs, result, ..Default::default() }, at),
+        K::addi => b.value(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
+        K::andi => b.value(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
+        K::maximumf => b.value(&arith::MaximumF { lhs, rhs, result, ..Default::default() }, at),
+        K::maxnumf => b.value(&arith::MaxNumF { lhs, rhs, result, ..Default::default() }, at),
+        K::maxs => b.value(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, at),
+        K::maxu => b.value(&arith::MaxUI { lhs, rhs, result, ..Default::default() }, at),
+        K::minimumf => b.value(&arith::MinimumF { lhs, rhs, result, ..Default::default() }, at),
+        K::minnumf => b.value(&arith::MinNumF { lhs, rhs, result, ..Default::default() }, at),
+        K::mins => b.value(&arith::MinSI { lhs, rhs, result, ..Default::default() }, at),
+        K::minu => b.value(&arith::MinUI { lhs, rhs, result, ..Default::default() }, at),
+        K::mulf => b.value(&arith::MulF { lhs, rhs, result, ..Default::default() }, at),
+        K::muli => b.value(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
+        K::ori => b.value(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
+        K::xori => b.value(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
         K::assign => rhs,
     }
 }

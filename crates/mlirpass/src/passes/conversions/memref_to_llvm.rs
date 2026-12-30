@@ -197,26 +197,26 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 同 MLIR `createIndexAttrConstant`：`llvm.mlir.constant(v : index) : iN`
     pub(super) fn int(&mut self, ctx: &Context, v: i64) -> ValueId {
         let res = self.t.index(ctx);
-        self.b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX))), res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX))), res, ..Default::default() }, self.at)
     }
 
     pub(super) fn get(&mut self, ctx: &Context, d: ValueId, pos: &[i64], res: Ty) -> ValueId {
-        self.b.value(&llvm::ExtractValueOp { container: d, position: positions(ctx, pos), res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::ExtractValueOp { container: d, position: positions(ctx, pos), res, ..Default::default() }, self.at)
     }
 
     fn set(&mut self, ctx: &Context, d: ValueId, pos: &[i64], v: ValueId) -> ValueId {
         let res = self.b.ty(d);
-        self.b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(ctx, pos), res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(ctx, pos), res, ..Default::default() }, self.at)
     }
 
     fn add(&mut self, ctx: &Context, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.t.index(ctx);
-        self.b.value(&llvm::AddOp { lhs, rhs, res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::AddOp { lhs, rhs, res, ..Default::default() }, self.at)
     }
 
     pub(super) fn mul(&mut self, ctx: &Context, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.t.index(ctx);
-        self.b.value(&llvm::MulOp { lhs, rhs, res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::MulOp { lhs, rhs, res, ..Default::default() }, self.at)
     }
 
     /// `index` 值转成 `iN`
@@ -251,8 +251,8 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
             return Some(self.stored_pointers(ctx, p, space));
         }
         let (d, lay) = self.desc(ctx, m)?;
-        let allocated = self.get(ctx, d, &[0], lay.ptr.clone());
-        let aligned = self.get(ctx, d, &[1], lay.ptr.clone());
+        let allocated = self.get(ctx, d, &[0], lay.ptr);
+        let aligned = self.get(ctx, d, &[1], lay.ptr);
         let offset = self.get(ctx, d, &[2], self.t.index(ctx));
         Some((allocated, aligned, offset))
     }
@@ -262,14 +262,14 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
         if let Some((u, space)) = self.udesc(ctx, m) {
             let p = self.get(ctx, u, &[1], self.t.ptr(ctx));
             let ep = self.t.ptr_in(ctx, space);
-            let allocated = self.load(p, ep.clone());
+            let allocated = self.load(p, ep);
             let g = self.gep_const(ctx, p, &[1], ep);
             let aligned = self.load(g, ep);
             return Some((allocated, aligned));
         }
         let (d, lay) = self.desc(ctx, m)?;
-        let allocated = self.get(ctx, d, &[0], lay.ptr.clone());
-        let aligned = self.get(ctx, d, &[1], lay.ptr.clone());
+        let allocated = self.get(ctx, d, &[0], lay.ptr);
+        let aligned = self.get(ctx, d, &[1], lay.ptr);
         Some((allocated, aligned))
     }
 
@@ -277,9 +277,9 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// （同 MLIR `UnrankedMemRefDescriptor::allocatedPtr` / `alignedPtr` / `offset`）
     fn stored_pointers(&mut self, ctx: &Context, p: ValueId, space: u32) -> (ValueId, ValueId, ValueId) {
         let ep = self.t.ptr_in(ctx, space);
-        let allocated = self.load(p, ep.clone());
+        let allocated = self.load(p, ep);
         let g = self.gep_const(ctx, p, &[1], ep);
-        let aligned = self.load(g, ep.clone());
+        let aligned = self.load(g, ep);
         let g = self.gep_const(ctx, p, &[2], ep);
         let offset = self.load(g, self.t.index(ctx));
         (allocated, aligned, offset)
@@ -293,13 +293,12 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 同上，结果类型为 `res`
     fn gep_const_as(&mut self, ctx: &Context, base: ValueId, idx: &[i32], elem: Ty, res: Ty) -> ValueId {
-        let h_res = res;
         self.b.value(
             &llvm::GEPOp {
                 base,
-                raw_constant_indices: ctx.dense_array(32, &idx[..]),
-                elem_type: ctx.attr(AttrData::Type(elem.clone())),
-                res: h_res,
+                raw_constant_indices: ctx.dense_array(32, idx),
+                elem_type: ctx.attr(AttrData::Type(elem)),
+                res,
                 ..Default::default()
             },
             self.at,
@@ -307,7 +306,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     }
 
     fn load(&mut self, addr: ValueId, res: Ty) -> ValueId {
-        self.b.value(&llvm::LoadOp { addr, res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::LoadOp { addr, res, ..Default::default() }, self.at)
     }
 
     fn store(&mut self, value: ValueId, addr: ValueId) {
@@ -316,11 +315,11 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     fn sub(&mut self, ctx: &Context, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.t.index(ctx);
-        self.b.value(&llvm::SubOp { lhs, rhs, res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::SubOp { lhs, rhs, res, ..Default::default() }, self.at)
     }
 
     fn addrspacecast(&mut self, arg: ValueId, res: Ty) -> ValueId {
-        self.b.value(&llvm::AddrSpaceCastOp { arg, res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::AddrSpaceCastOp { arg, res, ..Default::default() }, self.at)
     }
 
     /// 秩为 `rank` 的有秩描述符在内存里占的字节数（同 MLIR `UnrankedMemRefDescriptor::computeSize`）：
@@ -342,8 +341,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 无秩描述符 `{rank, p}`
     fn pack_unranked(&mut self, ctx: &Context, rank: ValueId, p: ValueId) -> ValueId {
         let ty = self.t.unranked_descriptor(ctx);
-        let h_res = ty;
-        let mut u = self.b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, self.at);
+        let mut u = self.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, self.at);
         u = self.set(ctx, u, &[0], rank);
         self.set(ctx, u, &[1], p)
     }
@@ -351,7 +349,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// `n` 字节的 `i8` 栈空间
     fn alloca_bytes(&mut self, ctx: &Context, n: ValueId) -> ValueId {
         let res = self.t.ptr(ctx);
-        self.b.value(&llvm::AllocaOp { array_size: n, elem_type: ctx.attr(AttrData::Type(Ty::I8)), res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::AllocaOp { array_size: n, elem_type: ctx.attr(AttrData::Type(Ty::I8)), res, ..Default::default() }, self.at)
     }
 
     fn memcpy(&mut self, ctx: &Context, dst: ValueId, src: ValueId, len: ValueId) {
@@ -398,7 +396,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
                 base,
                 dynamic_indices: alloc::vec![idx],
                 raw_constant_indices: ctx.dense_array(32, &[-2147483648]),
-                elem_type: ctx.attr(AttrData::Type(elem.clone())),
+                elem_type: ctx.attr(AttrData::Type(elem)),
                 no_wrap_flags,
                 res: h_res,
                 ..Default::default()
@@ -422,8 +420,8 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 同 [`Self::address`]，下标的乘加按 `nw` 带溢出标志（nusw → nsw、nuw → nuw），最后的 gep 带 `nw`
     fn address_nw(&mut self, ctx: &Context, d: ValueId, lay: &Layout, indices: &[ValueId], nw: u32) -> ValueId {
         let flags = (IntegerOverflowFlags::none | (if nw & 2 != 0 { IntegerOverflowFlags::nsw } else { IntegerOverflowFlags::none })) | (if nw & 4 != 0 { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::none });
-        let elem = lay.elem.clone();
-        let mut base = self.get(ctx, d, &[1], lay.ptr.clone());
+        let elem = lay.elem;
+        let mut base = self.get(ctx, d, &[1], lay.ptr);
         if lay.offset != Some(0) {
             let off = self.offset(ctx, d, lay);
             base = self.gep(ctx, base, off, elem);
@@ -436,12 +434,12 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
             } else {
                 let s = self.stride(ctx, d, lay, i);
                 let res = self.t.index(ctx);
-                self.b.value(&llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res: res, ..Default::default() }, self.at)
+                self.b.value(&llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res, ..Default::default() }, self.at)
             };
             acc = Some(match acc {
                 Some(a) => {
                     let res = self.t.index(ctx);
-                    self.b.value(&llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res: res, ..Default::default() }, self.at)
+                    self.b.value(&llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res, ..Default::default() }, self.at)
                 }
                 None => term,
             });
@@ -461,8 +459,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn build_with(&mut self, ctx: &Context, rank: usize, space: u32, allocated: ValueId, aligned: ValueId, offset: Option<ValueId>, sizes: &[ValueId], strides: &[ValueId]) -> ValueId {
         let ty = self.t.descriptor_in(ctx, rank, space);
-        let h_res = ty;
-        let mut d = self.b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, self.at);
+        let mut d = self.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, self.at);
         d = self.set(ctx, d, &[0], allocated);
         d = self.set(ctx, d, &[1], aligned);
         let offset = match offset {
@@ -529,13 +526,13 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     fn poison(&mut self, ctx: &Context) -> ValueId {
         let res = self.t.index(ctx);
-        self.b.value(&llvm::PoisonOp { res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::PoisonOp { res, ..Default::default() }, self.at)
     }
 
     /// `getelementptr 对齐指针[偏移]`（偏移从描述符取）
     fn base_plus_offset(&mut self, ctx: &Context, d: ValueId, lay: &Layout) -> ValueId {
         let elem = &lay.elem;
-        let p = self.get(ctx, d, &[1], lay.ptr.clone());
+        let p = self.get(ctx, d, &[1], lay.ptr);
         let off = self.get(ctx, d, &[2], self.t.index(ctx));
         self.gep(ctx, p, off, *elem)
     }
@@ -544,16 +541,14 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     fn unranked(&mut self, ctx: &Context, d: ValueId, rank: usize) -> ValueId {
         // 同 MLIR `MemRefCopyOpLowering` 的 makeUnranked：秩常量的属性是 i64
         let res = self.t.index(ctx);
-        let h_res = res;
-        let r = self.b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(rank as i128, Some(Ty::I64))), res: h_res, ..Default::default() }, self.at);
+        let r = self.b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(rank as i128, Some(Ty::I64))), res, ..Default::default() }, self.at);
         let ptr = self.promote_one(ctx, d);
         self.pack_unranked(ctx, r, ptr)
     }
 
     /// 同 MLIR `promoteOneMemRefDescriptor`：`alloca`（个数为 `i64` 的 1）+ `store`
     fn promote_one(&mut self, ctx: &Context, v: ValueId) -> ValueId {
-        let h_res = mlircontext::Ty::I64;
-        let one = self.b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::INDEX))), res: h_res, ..Default::default() }, self.at);
+        let one = self.b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::INDEX))), res: mlircontext::Ty::I64, ..Default::default() }, self.at);
         self.promote(ctx, v, one)
     }
 
@@ -572,29 +567,26 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
         let null = self.b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, self.at);
         let g = self.gep_const(ctx, null, &[1], elem);
         let res = self.t.index(ctx);
-        self.b.value(&llvm::PtrToIntOp { arg: g, res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::PtrToIntOp { arg: g, res, ..Default::default() }, self.at)
     }
 
     /// `v` 向上对齐到 `a` 的倍数，同 MLIR `createAligned`：bumped = v + (a - 1)，bumped - bumped urem a
     fn round_up(&mut self, ctx: &Context, v: ValueId, a: ValueId) -> ValueId {
         let res = self.t.index(ctx);
         let one = self.int(ctx, 1);
-        let h_res = res;
-        let bump = self.b.value(&llvm::SubOp { lhs: a, rhs: one, res: h_res, ..Default::default() }, self.at);
+        let bump = self.b.value(&llvm::SubOp { lhs: a, rhs: one, res, ..Default::default() }, self.at);
         let bumped = self.add(ctx, v, bump);
-        let h_res = res;
-        let m = self.b.value(&llvm::URemOp { lhs: bumped, rhs: a, res: h_res, ..Default::default() }, self.at);
-        self.b.value(&llvm::SubOp { lhs: bumped, rhs: m, res: res, ..Default::default() }, self.at)
+        let m = self.b.value(&llvm::URemOp { lhs: bumped, rhs: a, res, ..Default::default() }, self.at);
+        self.b.value(&llvm::SubOp { lhs: bumped, rhs: m, res, ..Default::default() }, self.at)
     }
 
     /// `n` 个 `elem` 的字节数：`ptrtoint(getelementptr null[n])`
     pub(super) fn bytes(&mut self, ctx: &Context, n: ValueId, elem: Ty) -> ValueId {
         let ptr = self.t.ptr(ctx);
-        let h_res = ptr;
-        let null = self.b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, self.at);
+        let null = self.b.value(&llvm::ZeroOp { res: ptr, ..Default::default() }, self.at);
         let g = self.gep(ctx, null, n, elem);
         let res = self.t.index(ctx);
-        self.b.value(&llvm::PtrToIntOp { arg: g, res: res, ..Default::default() }, self.at)
+        self.b.value(&llvm::PtrToIntOp { arg: g, res, ..Default::default() }, self.at)
     }
 }
 
@@ -643,18 +635,18 @@ impl MemRefToLlvm {
         }
         if let Some(x) = d.b.ssa.op(o).get::<memref::LoadOp>() {
             let (m, lay) = d.desc(ctx, x.memref)?;
-            let (alignment, nontemporal, invariant) = (x.alignment.clone(), is_true(ctx, &x.nontemporal), is_true(ctx, &x.invariant));
+            let (alignment, nontemporal, invariant) = (x.alignment, is_true(ctx, &x.nontemporal), is_true(ctx, &x.invariant));
             let p = d.address_ls(ctx, m, &lay, &x.indices);
-            let res = lay.elem.clone();
-            let v = d.b.value(&llvm::LoadOp { addr: p, res: res, alignment, nontemporal, invariant, ..Default::default() }, d.at);
+            let res = lay.elem;
+            let v = d.b.value(&llvm::LoadOp { addr: p, res, alignment, nontemporal, invariant, ..Default::default() }, d.at);
             self.finish(d, o, v);
             return Some(false);
         }
         if let Some(x) = d.b.ssa.op(o).get::<memref::StoreOp>() {
             let (m, lay) = d.desc(ctx, x.memref)?;
-            let (alignment, nontemporal, v) = (x.alignment.clone(), is_true(ctx, &x.nontemporal), x.value);
+            let (alignment, nontemporal, v) = (x.alignment, is_true(ctx, &x.nontemporal), x.value);
             let p = d.address_ls(ctx, m, &lay, &x.indices);
-            let elem = lay.elem.clone();
+            let elem = lay.elem;
             let value = d.b.cast_to(v, elem, d.at);
             d.b.op(&llvm::StoreOp { value, addr: p, alignment, nontemporal, ..Default::default() }, d.at);
             return Some(true);
@@ -665,8 +657,8 @@ impl MemRefToLlvm {
                 return None;
             }
             let (sizes, strides, total) = d.shape(ctx, &lay, &x.dynamic_sizes);
-            let res = lay.ptr.clone();
-            let p = d.b.value(&llvm::AllocaOp { array_size: total, alignment: x.alignment.clone(), elem_type: ctx.attr(AttrData::Type(lay.elem.clone())), res: res, ..Default::default() }, d.at);
+            let res = lay.ptr;
+            let p = d.b.value(&llvm::AllocaOp { array_size: total, alignment: x.alignment, elem_type: ctx.attr(AttrData::Type(lay.elem)), res, ..Default::default() }, d.at);
             let v = d.build_with(ctx, lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
             self.finish(d, o, v);
             return Some(false);
@@ -698,13 +690,12 @@ impl MemRefToLlvm {
                     bytes = d.round_up(ctx, bytes, a);
                 }
                 let ptr = t.ptr(ctx);
-                let h_res = ptr;
                 let call = d.b.op(
                     &llvm::CallOp {
                         callee_operands: alloc::vec![a, bytes],
-                        callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&callee)]).into()))),
+                        callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(callee)]).into()))),
                         op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
-                        result: alloc::vec![h_res],
+                        result: alloc::vec![ptr],
                         ..Default::default()
                     },
                     d.at,
@@ -712,7 +703,7 @@ impl MemRefToLlvm {
                 need.insert(callee);
                 let mut p = d.b.ssa.op(call).results()[0];
                 if lay.space != 0 {
-                    p = d.addrspacecast(p, lay.ptr.clone());
+                    p = d.addrspacecast(p, lay.ptr);
                 }
                 let v = d.build_with(ctx, lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
                 self.finish(d, o, v);
@@ -731,13 +722,12 @@ impl MemRefToLlvm {
                 bytes = d.add(ctx, bytes, a);
             }
             let ptr = t.ptr(ctx);
-            let h_res = ptr;
             let call = d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![bytes],
-                    callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&callee)]).into()))),
+                    callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(callee)]).into()))),
                     op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
-                    result: alloc::vec![h_res],
+                    result: alloc::vec![ptr],
                     ..Default::default()
                 },
                 d.at,
@@ -746,14 +736,14 @@ impl MemRefToLlvm {
             let mut allocated = d.b.ssa.op(call).results()[0];
             // 同 MLIR `castAllocFuncResult`：地址空间不是 0 时 `addrspacecast`
             if lay.space != 0 {
-                allocated = d.addrspacecast(allocated, lay.ptr.clone());
+                allocated = d.addrspacecast(allocated, lay.ptr);
             }
-            let ptr = lay.ptr.clone();
+            let ptr = lay.ptr;
             let aligned = match align {
                 Some(a) => {
                     // 同 MLIR `createAligned`：bumped = p + (a - 1)，bumped - bumped urem a
                     let res = t.index(ctx);
-                    let pi = d.b.value(&llvm::PtrToIntOp { arg: allocated, res: res, ..Default::default() }, d.at);
+                    let pi = d.b.value(&llvm::PtrToIntOp { arg: allocated, res, ..Default::default() }, d.at);
                     let aligned = d.round_up(ctx, pi, a);
                     d.b.value(&llvm::IntToPtrOp { arg: aligned, res: ptr, ..Default::default() }, d.at)
                 }
@@ -776,13 +766,13 @@ impl MemRefToLlvm {
                 }
                 None => {
                     let (m, lay) = d.desc(ctx, x.memref)?;
-                    d.get(ctx, m, &[0], lay.ptr.clone())
+                    d.get(ctx, m, &[0], lay.ptr)
                 }
             };
             d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![p],
-                    callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&callee)]).into()))),
+                    callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(callee)]).into()))),
                     op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
                     ..Default::default()
                 },
@@ -813,18 +803,17 @@ impl MemRefToLlvm {
                 _ => {
                     let arr = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{rank} x {}>", Printer::type_text(ctx, t.index(ctx))));
                     let one = d.int(ctx, 1);
-                    let sizes = d.get(ctx, m, &[3], arr.clone());
-                    let p = d.b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(arr.clone())), res: t.ptr(ctx), ..Default::default() }, d.at);
+                    let sizes = d.get(ctx, m, &[3], arr);
+                    let p = d.b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(arr)), res: t.ptr(ctx), ..Default::default() }, d.at);
                     d.b.op(&llvm::StoreOp { value: sizes, addr: p, ..Default::default() }, d.at);
                     let idx = d.idx(ctx, x.index);
-                    let h_res = t.ptr(ctx);
                     let g = d.b.value(
                         &llvm::GEPOp {
                             base: p,
                             dynamic_indices: alloc::vec![idx],
                             raw_constant_indices: ctx.dense_array(32, &[0, -2147483648]),
                             elem_type: ctx.attr(AttrData::Type(arr)),
-                            res: h_res,
+                            res: t.ptr(ctx),
                             ..Default::default()
                         },
                         d.at,
@@ -856,18 +845,18 @@ impl MemRefToLlvm {
                 }
                 None => {
                     let (m, lay) = d.desc(ctx, x.source)?;
-                    d.get(ctx, m, &[1], lay.ptr.clone())
+                    d.get(ctx, m, &[1], lay.ptr)
                 }
             };
             let res = t.index(ctx);
-            let v = d.b.value(&llvm::PtrToIntOp { arg: p, res: res, ..Default::default() }, d.at);
+            let v = d.b.value(&llvm::PtrToIntOp { arg: p, res, ..Default::default() }, d.at);
             self.finish(d, o, v);
             return Some(false);
         }
         if let Some(x) = d.b.ssa.op(o).get::<memref::ExtractStridedMetadataOp>() {
             let (m, lay) = d.desc(ctx, x.source)?;
-            let allocated = d.get(ctx, m, &[0], lay.ptr.clone());
-            let aligned = d.get(ctx, m, &[1], lay.ptr.clone());
+            let allocated = d.get(ctx, m, &[0], lay.ptr);
+            let aligned = d.get(ctx, m, &[1], lay.ptr);
             let base = d.build_with(ctx, 0, lay.space, allocated, aligned, None, &[], &[]);
             let mut vs = alloc::vec![base, d.offset(ctx, m, &lay)];
             for i in 0..lay.sizes.len() {
@@ -1064,9 +1053,9 @@ impl MemRefToLlvm {
             // 建 op 顺序同上游：poison，再逐个取出、放入（各维交替大小、步长）
             let ty = t.descriptor_in(ctx, lay.sizes.len(), lay.space);
             let mut v = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
-            let allocated = d.get(ctx, m, &[0], lay.ptr.clone());
+            let allocated = d.get(ctx, m, &[0], lay.ptr);
             v = d.set(ctx, v, &[0], allocated);
-            let aligned = d.get(ctx, m, &[1], lay.ptr.clone());
+            let aligned = d.get(ctx, m, &[1], lay.ptr);
             v = d.set(ctx, v, &[1], aligned);
             let offset = d.get(ctx, m, &[2], t.index(ctx));
             v = d.set(ctx, v, &[2], offset);
@@ -1092,9 +1081,9 @@ impl MemRefToLlvm {
             let rank = out.sizes.len();
             let ty = t.descriptor_in(ctx, rank, out.space);
             let mut v = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
-            let allocated = d.get(ctx, m, &[0], src.ptr.clone());
+            let allocated = d.get(ctx, m, &[0], src.ptr);
             v = d.set(ctx, v, &[0], allocated);
-            let aligned = d.get(ctx, m, &[1], src.ptr.clone());
+            let aligned = d.get(ctx, m, &[1], src.ptr);
             let aligned = d.gep(ctx, aligned, shift, src.elem);
             v = d.set(ctx, v, &[1], aligned);
             let zero = d.int(ctx, 0);
@@ -1156,7 +1145,7 @@ impl MemRefToLlvm {
                     None => {
                         let k = d.int(ctx, i as i64);
                         let p = d.address_ls(ctx, sh, &shl, &[k]);
-                        let elem = shl.elem.clone();
+                        let elem = shl.elem;
                         let v = d.b.value(&llvm::LoadOp { addr: p, res: elem, ..Default::default() }, d.at);
                         // 同上游：形状 memref 的元素是 index 时，load 出的 index 再 materialize 回 iN，留下一对转换
                         // （由 reconcile 消掉）
@@ -1197,7 +1186,7 @@ impl MemRefToLlvm {
             };
             let (m, lay) = d.desc(ctx, x.memref)?;
             let ptr = d.address(ctx, m, &lay, &x.indices);
-            let elem = lay.elem.clone();
+            let elem = lay.elem;
             let val = d.b.cast_to(x.value, elem, d.at);
             let v = d.b.value(&llvm::AtomicRMWOp { ptr, val, bin_op, ordering: llvm::AtomicOrdering::AcqRel, res: elem, ..Default::default() }, d.at);
             self.finish(d, o, v);
@@ -1211,7 +1200,7 @@ impl MemRefToLlvm {
             let (sizes, strides, total) = d.shape(ctx, &lay, &[]);
             d.bytes(ctx, total, lay.elem);
             let array = global_type(ctx, &lay)?;
-            let p = d.b.value(&llvm::AddressOfOp { global_name: x.name.clone(), res: lay.ptr, ..Default::default() }, d.at);
+            let p = d.b.value(&llvm::AddressOfOp { global_name: x.name, res: lay.ptr, ..Default::default() }, d.at);
             let zeros: Vec<i32> = alloc::vec![0; lay.sizes.len() + 1];
             let aligned = d.gep_const(ctx, p, &zeros, array);
             let int_ptr = ctx.int(t.pointer_bytes() as u32 * 8);
@@ -1232,11 +1221,11 @@ impl MemRefToLlvm {
                 Some(AttrData::Builtin { name, body, .. }) if lay.sizes.is_empty() && ctx.sym_str(*name) == "dense" => {
                     let lit = ctx.sym_str(*body).trim().trim_start_matches('<').trim_end_matches('>').trim();
                     // 按元素类型读出再写回（i1 为 true / false）
-                    Some(Scalar::parse(ctx, lit, lay.elem)?.into_attr(ctx, lay.elem.clone()))
+                    Some(Scalar::parse(ctx, lit, lay.elem)?.into_attr(ctx, lay.elem))
                 }
                 Some(AttrData::Builtin { name, body, ty }) => Some(ctx.attr(AttrData::Builtin {
-                    name: name.clone(),
-                    body: body.clone(),
+                    name: *name,
+                    body: *body,
                     ty: ty.as_ref().map(|ty| match ty {
                         _ if let Some(s) = Shaped::of(*ty, ctx) => Shaped::with_elem(*ty, t.convert(ctx, s.elem), ctx),
                         _ => t.convert(ctx, *ty),
@@ -1246,12 +1235,12 @@ impl MemRefToLlvm {
             };
             let g = d.b.op(
                 &llvm::GlobalOp {
-                    global_type: global_type.clone(),
+                    global_type,
                     constant: x.constant,
                     sym_name: x.sym_name.clone(),
                     linkage,
                     value,
-                    alignment: x.alignment.clone(),
+                    alignment: x.alignment,
                     addr_space: (lay.space != 0).then(|| ctx.attr(AttrData::int((lay.space) as i128, Some(Ty::I32)))),
                     ..Default::default()
                 },
@@ -1293,8 +1282,8 @@ fn const_index(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<usize> {
     let ctx = ssa.ctx();
     let d = ssa.value(v).defining_op()?;
     let a = match (ssa.op(d).get::<mlirformat::dialects::arith::Constant>(), ssa.op(d).get::<llvm::ConstantOp>()) {
-        (Some(c), _) => c.value.clone(),
-        (_, Some(c)) => c.value.clone(),
+        (Some(c), _) => c.value,
+        (_, Some(c)) => c.value,
         _ => return None,
     };
     match ctx.attr_data(a) {
@@ -1341,15 +1330,13 @@ fn alloca_scope(ctx: &Context, d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::Al
         let c = b.ssa.region_mut(region).insert_block(k);
         for &r in &results {
             let ty = b.ty(r);
-            let h_ty = ty;
-            b.ssa.block_mut(c).add_arg(h_ty, None);
+            b.ssa.block_mut(c).add_arg(ty, None);
         }
         b.op(&llvm::BrOp { dest: remaining, ..Default::default() }, At::End(c));
         c
     };
     let blocks = b.move_region_before(x.body_region, cont);
-    let h_res = t.ptr(ctx);
-    let save = b.value(&llvm::StackSaveOp { res: h_res, ..Default::default() }, At::End(current));
+    let save = b.value(&llvm::StackSaveOp { res: t.ptr(ctx), ..Default::default() }, At::End(current));
     b.op(&llvm::BrOp { dest: blocks[0], ..Default::default() }, At::End(current));
     let last = *blocks.last().expect("作用域有块");
     if let Some(ret) = b.ssa.block(last).last_op()
@@ -1381,7 +1368,7 @@ impl MemRefToLlvm {
                 mlircontext::FloatKind::F64 => 64,
                 _ => return None,
             }),
-            _ => value_ty.clone(),
+            _ => value_ty,
         };
         let bitcast = value_ty != cmp_ty;
         let body = d.b.ssa.region(x.atomic_body).blocks()[0];
@@ -1397,8 +1384,7 @@ impl MemRefToLlvm {
         }
         let init_block = d.b.ssa.op(o).parent_block().expect("op 在块里");
         let loop_block = d.b.ssa.op_mut(o).split_block();
-        let h_ty = cmp_ty;
-        let loop_arg = d.b.ssa.block_mut(loop_block).add_arg(h_ty, None);
+        let loop_arg = d.b.ssa.block_mut(loop_block).add_arg(cmp_ty, None);
         let next = d.b.ssa.op(o).next().expect("块以终结 op 结尾");
         let end_block = d.b.ssa.op_mut(next).split_block();
         // 前半块：读旧值，跳进循环
@@ -1428,8 +1414,7 @@ impl MemRefToLlvm {
         if bitcast {
             result = d.b.value(&llvm::BitcastOp { arg: result, res: cmp_ty, ..Default::default() }, d.at);
         }
-        let pair = super::arith_to_llvm::llvm_struct(ctx, &[cmp_ty.clone(), Ty::I1]);
-        let h_res = pair;
+        let pair = super::arith_to_llvm::llvm_struct(ctx, &[cmp_ty, Ty::I1]);
         let cx = d.b.value(
             &llvm::AtomicCmpXchgOp {
                 ptr,
@@ -1437,7 +1422,7 @@ impl MemRefToLlvm {
                 val: result,
                 success_ordering: llvm::AtomicOrdering::AcqRel,
                 failure_ordering: llvm::AtomicOrdering::Monotonic,
-                res: h_res,
+                res: pair,
                 ..Default::default()
             },
             d.at,
@@ -1460,7 +1445,7 @@ impl MemRefToLlvm {
 
 /// `memref.global` 的 llvm 类型：元素类型按各维从内到外套 `!llvm.array`（形状须静态）
 fn global_type(ctx: &Context, lay: &Layout) -> Option<Ty> {
-    let mut ty = lay.elem.clone();
+    let mut ty = lay.elem;
     for n in lay.sizes.iter().rev() {
         ty = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{} x {ty}>", (*n)?, ty = Printer::type_text(ctx, ty)));
     }
@@ -1475,13 +1460,13 @@ impl MemRefToLlvm {
         if let Some(out) = Layout::of(ctx, &t, x.dest) {
             let (m, lay) = d.desc(ctx, x.source)?;
             let rank = lay.sizes.len();
-            let allocated = d.get(ctx, m, &[0], lay.ptr.clone());
-            let aligned = d.get(ctx, m, &[1], lay.ptr.clone());
+            let allocated = d.get(ctx, m, &[0], lay.ptr);
+            let aligned = d.get(ctx, m, &[1], lay.ptr);
             let offset = d.get(ctx, m, &[2], t.index(ctx));
             let sizes: Vec<ValueId> = (0..rank).map(|i| d.get(ctx, m, &[3, i as i64], t.index(ctx))).collect();
             let strides: Vec<ValueId> = (0..rank).map(|i| d.get(ctx, m, &[4, i as i64], t.index(ctx))).collect();
-            let allocated = d.addrspacecast(allocated, out.ptr.clone());
-            let aligned = d.addrspacecast(aligned, out.ptr.clone());
+            let allocated = d.addrspacecast(allocated, out.ptr);
+            let aligned = d.addrspacecast(aligned, out.ptr);
             let v = d.build(ctx, rank, out.space, allocated, aligned, offset, &sizes, &strides);
             self.finish(d, o, v);
             return Some(false);
@@ -1501,11 +1486,11 @@ impl MemRefToLlvm {
         let result = d.set(ctx, result, &[1], mem);
         let from = t.ptr_in(ctx, from_space);
         let to = t.ptr_in(ctx, to_space);
-        let allocated = d.load(src, from.clone());
+        let allocated = d.load(src, from);
         let g = d.gep_const(ctx, src, &[1], from);
-        let aligned = d.load(g, from.clone());
-        let allocated = d.addrspacecast(allocated, to.clone());
-        let aligned = d.addrspacecast(aligned, to.clone());
+        let aligned = d.load(g, from);
+        let allocated = d.addrspacecast(allocated, to);
+        let aligned = d.addrspacecast(aligned, to);
         d.store(allocated, mem);
         let g = d.gep_const(ctx, mem, &[1], to);
         d.store(aligned, g);
@@ -1544,7 +1529,7 @@ impl MemRefToLlvm {
         let header = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.struct<({ep}, {ep}, {i}, {i})>", i = Printer::type_text(ctx, t.index(ctx)), ep = Printer::type_text(ctx, ep)));
         let sizes_base = d.gep_const(ctx, mem, &[0, 3], header);
         let strides_base = d.gep(ctx, sizes_base, rank, t.index(ctx));
-        let shape_ptr = d.get(ctx, sh, &[1], shl.ptr.clone());
+        let shape_ptr = d.get(ctx, sh, &[1], shl.ptr);
         let one = d.int(ctx, 1);
         let start = d.sub(ctx, rank, one);
         // 拆块：o 及其后的 op 进后续块，中间插 cond、body
@@ -1554,10 +1539,8 @@ impl MemRefToLlvm {
         let k = d.b.index_of(rest);
         let cond = d.b.ssa.region_mut(region).insert_block(k);
         let body = d.b.ssa.region_mut(region).insert_block(k + 1);
-        let h_ty = t.index(ctx);
-        let i = d.b.ssa.block_mut(cond).add_arg(h_ty, None);
-        let h_ty = t.index(ctx);
-        let stride = d.b.ssa.block_mut(cond).add_arg(h_ty, None);
+        let i = d.b.ssa.block_mut(cond).add_arg(t.index(ctx), None);
+        let stride = d.b.ssa.block_mut(cond).add_arg(t.index(ctx), None);
         d.b.op(&llvm::BrOp { dest: cond, dest_operands: alloc::vec![start, one], ..Default::default() }, At::End(init));
         d.at = At::End(cond);
         let zero = d.int(ctx, 0);

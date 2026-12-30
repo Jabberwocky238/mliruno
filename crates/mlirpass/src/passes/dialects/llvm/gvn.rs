@@ -151,8 +151,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         let mut budget = 4 * n;
         let mut memo = PhiMemo::new(n, true);
         while budget > 0
-            && (self.phi_load(ssa, &blocks, &preds, &mem, &mut memo) || {
-                let up = self.phi_load_up(ssa, &blocks, &preds, &mem);
+            && (self.phi_load(ssa, blocks, &preds, &mem, &mut memo) || {
+                let up = self.phi_load_up(ssa, blocks, &preds, &mem);
                 // phi_load_up 改了哪些块不细记：记住的失败全部作废
                 if up {
                     memo.forget_all();
@@ -167,7 +167,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         {
             let allocas: Vec<ValueId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).map(|o| ssa.op(o).results()[0]).collect();
             for a in allocas {
-                self.sink_store(ssa, &succs, &preds, &tree, a);
+                self.sink_store(ssa, succs, &preds, &tree, a);
             }
         }
     }
@@ -367,15 +367,13 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 if plan.len() != preds[h].len() || !fresh {
                     continue;
                 }
-                let ty = l.res.clone();
-                let h_ty = ty;
-                let arg = ssa.block_mut(hb).add_arg(h_ty, None);
+                let ty = l.res;
+                let arg = ssa.block_mut(hb).add_arg(ty, None);
                 for (pb, term, src) in plan {
                     let val = match src {
                         Src::Have(x) => x,
                         Src::Select(c, a, b) => {
-                            let h_res = ty;
-                            Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: c, true_value: a, false_value: b, res: h_res, ..Default::default() }, At::Before(term))
+                            Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: c, true_value: a, false_value: b, res: ty, ..Default::default() }, At::Before(term))
                         }
                         Src::Load(v) => {
                             let copy = ssa.op_mut(o).clone_op(&mut mlircontext::Mapping::new());
@@ -550,9 +548,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 if plan.len() != preds[h].len() || plan.iter().all(|(_, _, v)| v.is_none()) {
                     continue;
                 }
-                let arg_ty = l.res.clone();
-                let h_ty = arg_ty;
-                let arg = ssa.block_mut(hb).add_arg(h_ty, None);
+                let arg_ty = l.res;
+                let arg = ssa.block_mut(hb).add_arg(arg_ty, None);
                 for (pb, term, v) in plan {
                     let val = match v {
                         Some(v) => v,
@@ -703,7 +700,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             if ssa.const_int(v).is_some() {
                 continue;
             }
-            let ty = ssa.value(v).ty().clone();
+            let ty = ssa.value(v).ty();
             let Some(w) = ctx.scalar_int_width(ty) else { continue };
             let dominated = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
             if !ssa.value(v).uses().iter().any(|u| dominated(ssa, u.op)) {
@@ -713,11 +710,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 ctx.attr(AttrData::Bool(k & 1 == 1))
             } else {
                 let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
-                ctx.attr(AttrData::int(k as i128, Some(ty.clone())))
+                ctx.attr(AttrData::int(k as i128, Some(ty)))
             };
             let mut b = Build::new(ssa, self.cx.dialects());
-            let h_res = ty;
-            let c = b.value(&llvm::ConstantOp { value, res: h_res, ..Default::default() }, At::Start(tb));
+            let c = b.value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, At::Start(tb));
             let at = |ssa: &StaticSingleAssignment<'_>, o: OpId| o != ssa.value(c).defining_op().expect("constant") && dominated(ssa, o);
             let uses: Vec<_> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| at(ssa, o)).collect();
             ssa.value_mut(v).replace_uses_if(c, |u| uses.contains(&u.op));
@@ -758,8 +754,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     let sel = ssa.value(l.addr).defining::<llvm::SelectOp>()?;
                     let val_of = |p: ValueId| known.iter().rev().find(|k| k.ptr == p && ssa.value(k.val).ty() == l.res).map(|k| k.val);
                     let (a, b) = (val_of(sel.true_value)?, val_of(sel.false_value)?);
-                    let h_res = l.res;
-                    Some(Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: sel.condition, true_value: a, false_value: b, res: h_res, ..Default::default() }, At::Before(o)))
+                    Some(Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: sel.condition, true_value: a, false_value: b, res: l.res, ..Default::default() }, At::Before(o)))
                 });
                 match hit {
                     Some(v) => {

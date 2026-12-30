@@ -523,7 +523,7 @@ impl Isa for X86 {
                 let res = cx.ssa.op(o).results()[0];
                 let back = cx.ssa.block(b).last_op().and_then(|t| {
                     let t = cx.ssa.op(t);
-                    t.get::<x86::JmpRel32>().map(|j| (j.dest, j.dest_args.clone())).or_else(|| t.get::<x86::Fallthrough>().map(|j| (j.dest, j.dest_args.clone())))
+                    t.get::<x86::JmpRel32>().map(|j| (j.dest, j.dest_args)).or_else(|| t.get::<x86::Fallthrough>().map(|j| (j.dest, j.dest_args)))
                 });
                 let carried = back.is_some_and(|(d, args)| args.iter().position(|&a| a == res).is_some_and(|k| cx.ssa.block(d).args().get(k) == Some(&s2)));
                 let acc = !later(cx.ssa, s1) && !later_here(cx.ssa, s2) && carried;
@@ -585,7 +585,7 @@ impl Isa for X86 {
         if let Ok(v) = Vreg::from_type(ctx, t) {
             return Vreg { num: Some(n), ..v }.ty(ctx);
         }
-        t.clone()
+        t
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {

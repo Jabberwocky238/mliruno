@@ -78,7 +78,7 @@ impl<E: Executor + Sync> Pass<E> for AddComdats {
                 }
             }
             None => {
-                let c = rw.create_at(&llvm::ComdatOp { sym_name: mlirformat::SymbolName(ctx.str_attr(&COMDAT)), ..Default::default() }, At::Start(top));
+                let c = rw.create_at(&llvm::ComdatOp { sym_name: mlirformat::SymbolName(ctx.str_attr(COMDAT)), ..Default::default() }, At::Start(top));
                 let region = rw.ssa().op(c).regions()[0];
                 rw.add_block(region)
             }
@@ -88,7 +88,7 @@ impl<E: Executor + Sync> Pass<E> for AddComdats {
             let Some(name) = symbol_name(ctx, fo.sym_name) else { continue };
             let sel = llvm::ComdatSelectorOp { sym_name: mlirformat::SymbolName(ctx.str_attr(&name)), comdat: Comdat::Any, ..Default::default() };
             rw.create_at(&sel, At::Start(body));
-            fo.comdat = Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&COMDAT), ctx.sym(&name)]).into())));
+            fo.comdat = Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(COMDAT), ctx.sym(&name)]).into())));
             rw.update(f, &fo);
         }
         Ok(())

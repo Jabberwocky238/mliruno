@@ -156,13 +156,13 @@ impl IndVarSimplify {
                         continue;
                     }
                     let ty_id = ssa.value(b).ty();
-                    let ty = ssa.value(b).ty().clone();
+                    let ty = ssa.value(b).ty();
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = if d == 0 {
                         args[i]
                     } else {
                         let mut bld = Build::new(ssa, cx.dialects());
-                        let dc = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64) as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, at);
+                        let dc = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64) as i128, Some(ty))), res: ty_id, ..Default::default() }, at);
                         bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: ty_id, ..Default::default() }, at)
                     };
                     // repl 只用到 a，不用 b：b 的用处全部换掉
@@ -266,13 +266,13 @@ impl IndVarSimplify {
                         D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
                     };
                     let ty_id = ssa.value(b).ty();
-                    let ty = ssa.value(b).ty().clone();
+                    let ty = ssa.value(b).ty();
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = match d {
                         D::Const(0) => a,
                         D::Const(d) => {
                             let mut bld = Build::new(ssa, cx.dialects());
-                            let dc = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64) as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, at);
+                            let dc = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64) as i128, Some(ty))), res: ty_id, ..Default::default() }, at);
                             bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty_id, ..Default::default() }, at)
                         }
                         D::Value(dv) => {
@@ -334,12 +334,11 @@ impl IndVarSimplify {
                 });
                 let Some((i, end)) = counter else { continue };
                 let ty_id = ssa.value(i).ty();
-                let ty = ssa.value(i).ty().clone();
+                let ty = ssa.value(i).ty();
                 let pred = if cmp.predicate == ICmpPredicate::Eq { ICmpPredicate::Uge } else { ICmpPredicate::Ult };
                 let mut b = Build::new(ssa, cx.dialects());
-                let k = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(end as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, At::Before(term));
-                let h_res = mlircontext::Ty::I1;
-                let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: h_res, ..Default::default() }, At::Before(term));
+                let k = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(end as i128, Some(ty))), res: ty_id, ..Default::default() }, At::Before(term));
+                let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: mlircontext::Ty::I1, ..Default::default() }, At::Before(term));
                 let old = br.condition;
                 ssa.value_mut(old).replace_uses_if(new, |u| u.op == term);
                 return true;

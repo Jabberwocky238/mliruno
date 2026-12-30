@@ -162,13 +162,13 @@ fn partition(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, v: &View, ope
 fn sharded_reduction(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: &[ValueId], os: &[Sharding], rs: &[Sharding], reduction_axes: &[i64]) -> Result<Vec<ValueId>, String> {
     let [_] = v.outputs[..] else { return Err(String::from("Multiple initial values not supported.")) };
     let grid = os.iter().chain(rs).find_map(|s| s.grid().map(String::from)).ok_or_else(|| String::from("a sharding with a grid is required"))?;
-    let symbol = AttrData::SymbolRef((vec![ctx.sym(&grid.clone())]).into());
+    let symbol = AttrData::SymbolRef((vec![ctx.sym(&grid)]).into());
     let axes_attr = ctx.dense_array(16, reduction_axes);
     let n = reduction_axes.len();
     // 归约组里的线性进程号（上游 createProcessLinearIndex：本进程在这些网格轴上的下标按网格形状线性化）
-    let mi = p.create(&shard::ProcessMultiIndexOp { grid: ctx.attr(symbol.clone()), axes: Some(axes_attr.clone()), result: vec![Ty::INDEX; n], ..Default::default() });
+    let mi = p.create(&shard::ProcessMultiIndexOp { grid: ctx.attr(symbol.clone()), axes: Some(axes_attr), result: vec![Ty::INDEX; n], ..Default::default() });
     let mi: Vec<ValueId> = p.ssa().op(mi).results().to_vec();
-    let shape = p.create(&shard::GridShapeOp { grid: ctx.attr(symbol.clone()), axes: Some(axes_attr.clone()), result: vec![Ty::INDEX; n], ..Default::default() });
+    let shape = p.create(&shard::GridShapeOp { grid: ctx.attr(symbol.clone()), axes: Some(axes_attr), result: vec![Ty::INDEX; n], ..Default::default() });
     let shape: Vec<ValueId> = p.ssa().op(shape).results().to_vec();
     let mut linear = *mi.first().ok_or_else(|| String::from("no reduction grid axes"))?;
     for k in 1..n {
@@ -183,12 +183,12 @@ fn sharded_reduction(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, v: &V
     // init：领头进程用原来的，其余填单位元
     let init_index = v.inputs;
     let part_init = *operands.get(init_index).ok_or_else(|| String::from("missing init operand"))?;
-    let init_ty = p.ssa().value(part_init).ty().clone();
-    let elem = ctx.elem(init_ty).clone();
+    let init_ty = p.ssa().value(part_init).ty();
+    let elem = ctx.elem(init_ty);
     let c = combiner(p.ssa(), v).ok_or_else(|| String::from("expected a single combiner op in the reduction"))?;
     let comb = p.combiner(c);
     let value = comb.and_then(|k| k.identity_attr(ctx, elem)).ok_or_else(|| format!("no neutral element for {}", p.ssa().op(c).name()))?;
-    let results_ty: Vec<Ty> = vec![init_ty.clone()];
+    let results_ty: Vec<Ty> = vec![init_ty];
     let if_op = p.create(&scf::If { condition: lead, results: results_ty, ..Default::default() });
     let (then_r, else_r) = (p.ssa().op(if_op).regions()[0], p.ssa().op(if_op).regions()[1]);
     let tb = p.new_block(then_r);
@@ -207,13 +207,12 @@ fn sharded_reduction(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, v: &V
             dynamic.push(p.ssa().op(dop).results()[0]);
         }
     }
-    let result_ty = init_ty.clone();
+    let result_ty = init_ty;
     let empty = p.create_in(eb, &tensor::EmptyOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() });
     let empty = p.ssa().op(empty).results()[0];
-    let h_result = elem.clone();
-    let k = p.create_in(eb, &arith::Constant { value, result: h_result, ..Default::default() });
+    let k = p.create_in(eb, &arith::Constant { value, result: elem, ..Default::default() });
     let k = p.ssa().op(k).results()[0];
-    let fill = p.create_in(eb, &linalg::Fill { inputs: vec![k], outputs: vec![empty], result_tensors: vec![init_ty.clone()], ..Default::default() });
+    let fill = p.create_in(eb, &linalg::Fill { inputs: vec![k], outputs: vec![empty], result_tensors: vec![init_ty], ..Default::default() });
     let fill = p.ssa().op(fill).results()[0];
     p.create_in(eb, &scf::YieldOp { results: vec![fill], ..Default::default() });
     let new_init = p.ssa().op(if_op).results()[0];
@@ -228,7 +227,7 @@ fn sharded_reduction(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, v: &V
     let mut out = Vec::with_capacity(results.len());
     for r in results {
         let ty = p.ssa().value(r).ty();
-        let ar = p.create(&shard::AllReduceOp { grid: ctx.attr(symbol.clone()), grid_axes: Some(axes_attr.clone()), input: r, reduction, result: ty, ..Default::default() });
+        let ar = p.create(&shard::AllReduceOp { grid: ctx.attr(symbol.clone()), grid_axes: Some(axes_attr), input: r, reduction, result: ty, ..Default::default() });
         out.push(p.ssa().op(ar).results()[0]);
     }
     Ok(out)

@@ -115,7 +115,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     fn memref(ctx: &Context, d: Dim, elem: Ty) -> Ty {
-        ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![d].into()), elem: elem, extras: Default::default() })
+        ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![d].into()), elem, extras: Default::default() })
     }
 
     fn result(&self, o: OpId) -> ValueId {
@@ -267,7 +267,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     /// `scf.for %i = %lb to %ub step %s iter_args(..)`：返回（op，体块，归纳变量，迭代参数）；体在 `at` 处继续建
     fn for_loop(&mut self, lb: ValueId, ub: ValueId, step: ValueId, init: Vec<ValueId>) -> (OpId, mlircontext::BlockId, ValueId, Vec<ValueId>) {
         let results = alloc::vec![Ty::I1; init.len()];
-        let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
+        let results_ty: Vec<Ty> = results.clone();
         let o = self.rw.create_at(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: init.clone(), results: results_ty, ..Default::default() }, self.at);
         let r = self.rw.ssa().op(o).regions()[0];
         let b = self.rw.add_block(r);
@@ -282,7 +282,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let Some(&r) = rw.ssa().op(table).regions().first() else { return };
         let Some(&body) = rw.ssa().region(r).blocks().first() else { return };
         let (idx, bit) = (Self::dyn_memref(ctx, Ty::INDEX), Self::dyn_memref(ctx, Ty::I1));
-        let inputs = alloc::vec![idx.clone(), idx, bit.clone(), bit.clone(), bit];
+        let inputs = alloc::vec![idx, idx, bit, bit, bit];
         let sig = Signature { inputs: inputs.clone(), results: Vec::new() };
         let f = rw.create_at(
             &func::FuncOp { sym_name: String::from("dealloc_helper"), function_type: sig.ty(ctx), sym_visibility: Some(String::from("private")), ..Default::default() },

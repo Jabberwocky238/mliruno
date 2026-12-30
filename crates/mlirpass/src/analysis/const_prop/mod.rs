@@ -102,7 +102,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
 
     fn konst(&self, v: ValueId) -> Option<Attr> {
         match self.lat.get(&v)? {
-            Lat::Const(a, _) => Some(a.clone()),
+            Lat::Const(a, _) => Some(*a),
             Lat::Over => None,
         }
     }
@@ -172,7 +172,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
             return;
         }
         let held: Vec<Option<Attr>> = ssa.op(o).operands().iter().map(|&v| self.konst(v)).collect();
-        let consts: Vec<Option<Attr>> = held.iter().copied().collect();
+        let consts: Vec<Option<Attr>> = held;
         let results = ssa.op(o).results();
         match self.b.fold().fold_with(self.ctx, ssa, o, &consts) {
             Some(rs) if rs.len() == results.len() => {

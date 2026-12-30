@@ -134,7 +134,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         }
         let vty = self.vec_type(ctx, c.result);
         let k = Const::of(ctx, c.value)?;
-        let splat = Const { ty: vty.clone(), values: k.values.clone(), elements: true };
+        let splat = Const { ty: vty, values: k.values, elements: true };
         let ssa = self.ssa();
         let mut b = self.at.block(ssa)?;
         let l = loop {
@@ -150,7 +150,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let n = self.put(&arith::Constant { value: splat.into_attr(ctx), result: vty, ..Default::default() });
         self.register_op(o, n);
         if c.result == Ty::INDEX {
-            let s = self.put_value(&arith::Constant { value: c.value.clone(), result: Ty::INDEX, ..Default::default() });
+            let s = self.put_value(&arith::Constant { value: c.value, result: Ty::INDEX, ..Default::default() });
             self.val_scalar.insert(self.ssa().op(o).results()[0], s);
         }
         self.at = saved;
@@ -164,7 +164,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             return false;
         }
         let map_operands = a.map_operands.iter().map(|&v| self.scalar(v)).collect();
-        let n = self.put_value(&affine::ApplyOp { map: a.map.clone(), map_operands, result: Ty::INDEX, ..Default::default() });
+        let n = self.put_value(&affine::ApplyOp { map: a.map, map_operands, result: Ty::INDEX, ..Default::default() });
         self.val_scalar.insert(self.ssa().op(o).results()[0], n);
         true
     }
@@ -229,8 +229,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let results = self.ssa().op(n).results().to_vec();
         for r in results {
             let ty = self.vec_type(ctx, self.ssa().value(r).ty());
-            let h_ty = ty;
-            self.rw.set_result_type(n, r, h_ty);
+            self.rw.set_result_type(n, r, ty);
         }
         self.register_op(o, n);
         Some(n)
@@ -343,8 +342,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     fn identity_const(ctx: &Context, k: Kind, ty: Ty, splat: Option<Ty>) -> Option<Attr> {
         let s = k.identity(ctx, ty)?;
         let c = match splat {
-            Some(v) => Const { ty: v.clone(), values: vec![s], elements: true },
-            None => Const { ty: ty, values: vec![s], elements: false },
+            Some(v) => Const { ty: v, values: vec![s], elements: true },
+            None => Const { ty, values: vec![s], elements: false },
         };
         Some(c.into_attr(ctx))
     }
@@ -422,8 +421,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             lower_bound_operands,
             upper_bound_operands,
             inits: inits.clone(),
-            lower_bound_map: f.lower_bound_map.clone(),
-            upper_bound_map: f.upper_bound_map.clone(),
+            lower_bound_map: f.lower_bound_map,
+            upper_bound_map: f.upper_bound_map,
             step: ctx.attr(AttrData::int(new_step as i128, Some(Ty::INDEX))),
             results: types.clone(),
             ..Default::default()
@@ -480,12 +479,12 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let (map, operands) = if ub.results.len() == 1 {
             let nd = ub.dims;
             let e = ub.results[0].clone().sub(AffineExpr::Dim(nd));
-            let mut ops = ub_ops.clone();
+            let mut ops = ub_ops;
             ops.insert(nd as usize, iv);
             (AffineMap { dims: nd + 1, syms: ub.syms, results: vec![e.simplify(nd + 1, ub.syms)] }, ops)
         } else {
             let top = ub_ops.iter().all(|&v| self.top_level(v));
-            let m = self.put_value(&affine::MinOp { map: f.upper_bound_map.clone(), operands: ub_ops, result: Ty::INDEX, ..Default::default() });
+            let m = self.put_value(&affine::MinOp { map: f.upper_bound_map, operands: ub_ops, result: Ty::INDEX, ..Default::default() });
             // 同上游 canonicalize：`affine.min` 的操作数都是合法符号时它的结果也是，提为符号
             if top {
                 (AffineMap { dims: 1, syms: 1, results: vec![AffineExpr::Sym(0).sub(AffineExpr::Dim(0)).simplify(1, 1)] }, vec![iv, m])

@@ -330,7 +330,7 @@ impl<'a> Rule<'a> for Call {
         if r.is_musttail() || !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let results: Vec<Ty> = r.result.iter().map(|&t| t.clone()).collect();
+        let results: Vec<Ty> = r.result.to_vec();
         let Some(shape) = CallShape::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(vals) = emit_call(ctx, &mut e, shape.target.clone(), &shape.args, &shape.ext, shape.fixed, &shape.rets()) else { return false };
@@ -352,7 +352,7 @@ impl<'a> Rule<'a> for Invoke {
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let results: Vec<Ty> = r.result.iter().map(|&t| t.clone()).collect();
+        let results: Vec<Ty> = r.result.to_vec();
         let Some(shape) = CallShape::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs) else { return false };
         let rets = shape.rets();
         let Some(mut implicit_defs) = ret_regs(ctx, &rets) else { return false };
@@ -524,12 +524,10 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                         AbiLoc::Stack(_) => unreachable!("寄存器"),
                     };
                     let x = if p == 0 {
-                        let h_ty = phys_ty;
-                        b.ssa.value_mut(a).set_ty(h_ty);
+                        b.ssa.value_mut(a).set_ty(phys_ty);
                         a
                     } else {
-                        let h_ty = phys_ty;
-                        b.ssa.block_mut(entry).add_arg(h_ty, None)
+                        b.ssa.block_mut(entry).add_arg(phys_ty, None)
                     };
                     let v = if c.xmm() {
                         b.value(&x86::MovapsRr { src1: x, dst: VV, ..Default::default() }, pos())

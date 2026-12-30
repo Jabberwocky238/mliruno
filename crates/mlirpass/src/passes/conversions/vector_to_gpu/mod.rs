@@ -163,14 +163,13 @@ fn convert_for(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
     inits.extend(&extra);
     let mut results_ty = f.results.clone();
     results_ty.extend(extra.iter().map(|&v| rw.ssa().value(v).ty()));
-    let n = rw.create(&scf::For { init_args: inits, results: results_ty, ..f.clone() }, op);
+    let n = rw.create(&scf::For { init_args: inits, results: results_ty, ..f }, op);
     let (a, b) = (rw.ssa().op(op).regions()[0], rw.ssa().op(n).regions()[0]);
     rw.swap_regions(a, b);
     let Some(&body) = rw.ssa().region(b).blocks().first() else { return false };
     for &v in &extra {
         let t = rw.ty_of(v);
-        let h_ty = t;
-        rw.add_arg(body, h_ty);
+        rw.add_arg(body, t);
     }
     let (olds, news) = (rw.ssa().op(op).results().to_vec(), rw.ssa().op(n).results().to_vec());
     for (i, &r) in olds.iter().enumerate() {

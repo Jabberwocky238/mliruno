@@ -92,7 +92,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         let ctx = rw.ctx();
         let AttrData::SymbolRef(path) = ctx.attr_data(r.callee) else { return false };
         let Some(name) = path.last() else { return false };
-        let results: Vec<Ty> = r.results.iter().map(|&t| t.clone()).collect();
+        let results: Vec<Ty> = r.results.to_vec();
         lower_call(rw, op, self.cc, Ok(String::from(ctx.sym_str(*name))), &r.operands, &results)
     }
 }
@@ -106,7 +106,7 @@ impl<'a, X: RvXlen> Rule<'a> for CallIndirect<X> {
     type Root = func::CallIndirect;
 
     fn rewrite(&self, r: &func::CallIndirect, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let results: Vec<Ty> = r.results.iter().map(|&t| t.clone()).collect();
+        let results: Vec<Ty> = r.results.to_vec();
         lower_call(rw, op, self.cc, Err(r.callee), &r.callee_operands, &results)
     }
 }

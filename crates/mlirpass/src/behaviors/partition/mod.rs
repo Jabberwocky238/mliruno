@@ -63,7 +63,7 @@ impl Sharding {
             halo_sizes: s.halo_sizes(ctx),
             dynamic_halo_sizes: s.dynamic_halo_sizes.clone(),
             sharded_dims_offsets: s.sharded_dims_offsets(ctx),
-            dynamic_sharded_dims_offsets: s.dynamic_sharded_dims_offsets.clone(),
+            dynamic_sharded_dims_offsets: s.dynamic_sharded_dims_offsets,
         })
     }
 
@@ -260,7 +260,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
     /// 张量类型 `ty` 按 `s` 切后的类型
     pub fn shard_type(&self, ctx: &Context, ty: Ty, s: &Sharding) -> Ty {
         if s.grid().is_none() {
-            return ty.clone();
+            return ty;
         }
         s.shard_type(ctx, ty, &self.grid_of(s))
     }
@@ -301,8 +301,7 @@ pub fn trivially_shardable(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId,
     for (i, s) in result_shardings.iter().enumerate().take(n) {
         let ty = p.ssa().value(p.ssa().op(op).results()[i]).ty();
         let new = p.shard_type(ctx, ty, s);
-        let h_ty = new;
-        p.set_result_type(c, i, h_ty);
+        p.set_result_type(c, i, new);
     }
     p.ssa().op(c).results().to_vec()
 }

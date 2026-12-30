@@ -61,11 +61,11 @@ fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
 }
 
 fn unit(ctx: &Context, name: &str) -> (Sym, Attr) {
-    (ctx.sym(&name), ctx.attr(AttrData::Unit))
+    (ctx.sym(name), ctx.attr(AttrData::Unit))
 }
 
 fn named(ctx: &Context, name: &str, v: Attr) -> (Sym, Attr) {
-    (ctx.sym(&name), v)
+    (ctx.sym(name), v)
 }
 
 /// 模块 `m` 顶层的 gpu.func 全部换成 func.func
@@ -81,13 +81,13 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
     let mut out = Vec::new();
     let desc = FuncToLlvm::new(*t);
     for o in funcs {
-        let g = ssa.op(o).get::<gpu::Func>().expect("上面筛过").clone();
+        let g = ssa.op(o).get::<gpu::Func>().expect("上面筛过");
         let name = g.attrs.iter().find(|a| a.0 == ctx.sym("sym_name")).and_then(|a| match ctx.attr_data(a.1) {
             AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
             _ => None,
         });
         let Some(name) = name else { continue };
-        let Some(sig) = Signature::of(ctx, g.function_type).map(|f| f.clone()) else { continue };
+        let Some(sig) = Signature::of(ctx, g.function_type) else { continue };
         let mut b = Build::new(ssa, cx.dialects());
         if let Some(&entry) = b.ssa.region(g.body).blocks().first() {
             let args: Vec<ValueId> = b.ssa.block(entry).args().to_vec();
@@ -112,7 +112,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                     let align = attribution_align(ctx, &g.workgroup_attrib_attrs, idx);
                     b.op(
                         &llvm::GlobalOp {
-                            global_type: arr.clone(),
+                            global_type: arr,
                             sym_name: gname.clone(),
                             linkage: mlirformat::Linkage::Internal,
                             alignment: align,
@@ -122,15 +122,13 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                         At::Before(o),
                     );
                     let pty = t.ptr_in(ctx, WORKGROUP_SPACE);
-                    let h_res = pty;
-                    let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&gname)]).into())), res: h_res, ..Default::default() }, at);
+                    let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&gname)]).into())), res: pty, ..Default::default() }, at);
                     let zero = ctx.dense_array(32, &[0, 0]);
                     b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(arr)), res: pty, ..Default::default() }, at)
                 } else {
                     let idx = i - n_in - n_wg;
                     let i64t = Ty::I64;
-                    let h_res = i64t;
-                    let count = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(n.into(), Some(i64t.clone()))), res: h_res, ..Default::default() }, at);
+                    let count = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(n.into(), Some(i64t))), res: i64t, ..Default::default() }, at);
                     let align = attribution_align(ctx, &g.private_attrib_attrs, idx);
                     b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: ctx.attr(AttrData::Type(elem)), res: t.ptr_in(ctx, private_space), ..Default::default() }, at)
                 };
@@ -151,16 +149,16 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
             b.op(&func::Return { operands, ..Default::default() }, At::Before(x));
             b.ssa.op_mut(x).erase();
         }
-        let mut attrs: Vec<(Sym, Attr)> = g.attrs.iter().filter(|a| a.0 != ctx.sym("sym_name")).cloned().collect();
-        let block = g.known_block_size.clone();
+        let mut attrs: Vec<(Sym, Attr)> = g.attrs.iter().filter(|a| a.0 != ctx.sym("sym_name")).copied().collect();
+        let block = g.known_block_size;
         if let Some(a) = &block {
-            attrs.push(named(ctx, "gpu.known_block_size", a.clone()));
+            attrs.push(named(ctx, "gpu.known_block_size", *a));
         }
         if let Some(a) = &g.known_grid_size {
-            attrs.push(named(ctx, "gpu.known_grid_size", a.clone()));
+            attrs.push(named(ctx, "gpu.known_grid_size", *a));
         }
         if let Some(a) = &g.known_cluster_size {
-            attrs.push(named(ctx, "gpu.known_cluster_size", a.clone()));
+            attrs.push(named(ctx, "gpu.known_cluster_size", *a));
         }
         if g.kernel {
             attrs.push(unit(ctx, "gpu.kernel"));
@@ -168,7 +166,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                 Vendor::Rocdl(_) => {
                     attrs.push(unit(ctx, "rocdl.kernel"));
                     if let Some(a) = &block {
-                        attrs.push(named(ctx, "rocdl.reqd_work_group_size", a.clone()));
+                        attrs.push(named(ctx, "rocdl.reqd_work_group_size", *a));
                         let flat: i64 = ints(ctx, *a).iter().product();
                         attrs.push(named(ctx, "rocdl.flat_work_group_size", ctx.str_attr(&format!("{flat},{flat}"))));
                     }
@@ -176,19 +174,19 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                 Vendor::Nvvm => {
                     attrs.push(unit(ctx, "nvvm.kernel"));
                     if let Some(a) = &block {
-                        attrs.push(named(ctx, "nvvm.maxntid", a.clone()));
+                        attrs.push(named(ctx, "nvvm.maxntid", *a));
                     }
                     if let Some(a) = &g.known_cluster_size {
-                        attrs.push(named(ctx, "nvvm.cluster_dim", a.clone()));
+                        attrs.push(named(ctx, "nvvm.cluster_dim", *a));
                     }
                 }
             }
         }
         let f = func::FuncOp {
             sym_name: name.clone(),
-            function_type: g.function_type.clone(),
-            arg_attrs: g.arg_attrs.clone(),
-            res_attrs: g.res_attrs.clone(),
+            function_type: g.function_type,
+            arg_attrs: g.arg_attrs,
+            res_attrs: g.res_attrs,
             attrs,
             ..Default::default()
         };
@@ -196,7 +194,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
         let body = b.ssa.op(n).regions()[0];
         b.ssa.region_mut(g.body).splice(body, 0);
         b.ssa.op_mut(o).erase();
-        out.push(Lowered { name, inputs: sig.inputs.clone(), arg_attrs: g.arg_attrs.clone() });
+        out.push(Lowered { name, inputs: sig.inputs, arg_attrs: g.arg_attrs });
     }
     out
 }
@@ -230,7 +228,7 @@ pub(super) fn fix_arg_attrs(ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &L
             continue;
         }
         let Some(&o) = funcs.iter().find(|&&o| matches!(ctx.attr_data(ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == l.name)) else { continue };
-        let f = ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").clone();
+        let f = ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过");
         let mut out: Vec<Attr> = Vec::new();
         let mut pos = 0;
         for (ty, d) in l.inputs.iter().zip(dicts) {
@@ -238,20 +236,20 @@ pub(super) fn fix_arg_attrs(ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &L
             let AttrData::Dict(items) = ctx.attr_data(*d) else { continue };
             if n == 1 {
                 out.push(match f.arg_attrs.map(|x| ctx.attr_data(x)) {
-                    Some(AttrData::Array(cur)) => cur.get(pos).cloned().unwrap_or(ctx.attr(AttrData::Dict(Vec::new().into()))),
+                    Some(AttrData::Array(cur)) => cur.get(pos).copied().unwrap_or(ctx.attr(AttrData::Dict(Vec::new().into()))),
                     _ => ctx.attr(AttrData::Dict(Vec::new().into())),
                 });
             } else {
                 for k in 0..n {
                     // 有秩描述符前两项（分配、对齐）是指针，无秩的第二项是指针
                     let is_ptr = if t.is_unranked_memref(ctx, *ty) { k == 1 } else { k < 2 };
-                    let keep: Vec<(Sym, Attr)> = items.iter().filter(|a| ALL_ATTRS.contains(&ctx.sym_str(a.0)) || (is_ptr && POINTER_ATTRS.contains(&ctx.sym_str(a.0)))).cloned().collect();
+                    let keep: Vec<(Sym, Attr)> = items.iter().filter(|a| ALL_ATTRS.contains(&ctx.sym_str(a.0)) || (is_ptr && POINTER_ATTRS.contains(&ctx.sym_str(a.0)))).copied().collect();
                     out.push(ctx.attr(AttrData::Dict(keep.into())));
                 }
             }
             pos += n;
         }
-        let mut nf = f.clone();
+        let mut nf = f;
         nf.arg_attrs = Some(ctx.attr(AttrData::Array(out.into())));
         let _ = ssa.op_mut(o).update(&nf);
     }

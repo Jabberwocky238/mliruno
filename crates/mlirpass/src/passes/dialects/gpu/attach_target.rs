@@ -193,7 +193,7 @@ impl<E: Executor + Sync> Pass<E> for AttachTarget {
                 _ => Vec::new(),
             };
             if !targets.contains(&target) {
-                targets.push(target.clone());
+                targets.push(target);
             }
             let _ = ssa.op_mut(m).update(&gpu::GPUModuleOp { targets: Some(ctx.attr(AttrData::Array(targets.into()))), ..g });
         }

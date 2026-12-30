@@ -697,7 +697,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn word_kind() -> Class {
-        Class::X(u32::from(X::BITS))
+        Class::X(X::BITS)
     }
 
     fn addr(&mut self, p: ValueId, _k: Class) -> (ValueId, Lo12) {

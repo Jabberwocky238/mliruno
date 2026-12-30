@@ -245,7 +245,7 @@ impl<E: Executor + Sync> Pass<E> for ShardPartition {
             let args = ssa.block(b).args().to_vec();
             let mut tys = Vec::with_capacity(args.len());
             for &a in &args {
-                let ty = ssa.value(a).ty().clone();
+                let ty = ssa.value(a).ty();
                 let uses = ssa.value(a).uses();
                 let shard = uses.first().and_then(|u| ssa.op(u.op).get::<shard::ShardOp>());
                 tys.push(match shard {
@@ -259,8 +259,7 @@ impl<E: Executor + Sync> Pass<E> for ShardPartition {
             }
             let nb = ssa.region_mut(f.body).add_block();
             for (&a, ty) in args.iter().zip(tys) {
-                let h_ty = ty;
-                let na = ssa.block_mut(nb).add_arg(h_ty, None);
+                let na = ssa.block_mut(nb).add_arg(ty, None);
                 map.map_value(a, na);
             }
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -274,8 +273,8 @@ impl<E: Executor + Sync> Pass<E> for ShardPartition {
         let body = ssa.region(f.body).blocks().to_vec();
         let ret = body.iter().filter_map(|&b| ssa.block(b).last_op()).find(|&o| cx.ctx().has_trait(ssa.op(o).data(), Traits::RETURN_LIKE));
         if let (Some(r), Some(&entry)) = (ret, body.first()) {
-            let inputs = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
-            let results = ssa.op(r).operands().iter().map(|&v| ssa.value(v).ty().clone()).collect();
+            let inputs = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
+            let results = ssa.op(r).operands().iter().map(|&v| ssa.value(v).ty()).collect();
             f.function_type = ctx.ty(TypeData::Function { inputs, results });
             ssa.op_mut(op).update(&f).map_err(|e| fail(op, format!("{e:?}")))?;
         }

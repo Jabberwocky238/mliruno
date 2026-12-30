@@ -109,8 +109,7 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
     let flat_ty = flat_type(ctx, ty, static_of(size), static_of(off));
     let (offsets, static_offsets) = Ofr::split(ctx, &[off]);
     let (sizes, static_sizes) = Ofr::split(ctx, &[size]);
-    let h5 = flat_ty;
-    let cast = memref::ReinterpretCastOp { source: src, offsets, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: ctx.dense_i64(&[1]), result: h5, ..Default::default() };
+    let cast = memref::ReinterpretCastOp { source: src, offsets, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: ctx.dense_i64(&[1]), result: flat_ty, ..Default::default() };
     let cast = b.rw().create(&cast, op);
     let flat = b.rw().ssa().op(cast).results()[0];
     let index = b.value(ctx, linear);
@@ -295,13 +294,11 @@ impl<'a> Rule<'a> for AllocFlatten {
     type Root = memref::AllocOp;
 
     fn rewrite(&self, x: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h4 = x.memref.clone();
-        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, h4, &x.dynamic_sizes) else { return false };
+        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, x.memref, &x.dynamic_sizes) else { return false };
         let memref_ty = flat_ty;
-        let n = rw.create(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: memref_ty, ..Default::default() }, op);
+        let n = rw.create(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment, memref: memref_ty, ..Default::default() }, op);
         let flat = rw.ssa().op(n).results()[0];
-        let h3 = x.memref.clone();
-        cast_back(rw, op, flat, h3, &sizes, &strides, offset)
+        cast_back(rw, op, flat, x.memref, &sizes, &strides, offset)
     }
 }
 
@@ -311,13 +308,11 @@ impl<'a> Rule<'a> for AllocaFlatten {
     type Root = memref::AllocaOp;
 
     fn rewrite(&self, x: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = x.memref.clone();
-        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, h2, &x.dynamic_sizes) else { return false };
+        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, x.memref, &x.dynamic_sizes) else { return false };
         let memref_ty = flat_ty;
-        let n = rw.create(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: memref_ty, ..Default::default() }, op);
+        let n = rw.create(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment, memref: memref_ty, ..Default::default() }, op);
         let flat = rw.ssa().op(n).results()[0];
-        let h1 = x.memref.clone();
-        cast_back(rw, op, flat, h1, &sizes, &strides, offset)
+        cast_back(rw, op, flat, x.memref, &sizes, &strides, offset)
     }
 }
 

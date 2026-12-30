@@ -42,8 +42,7 @@ fn base64(b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
 fn add_offset(b: &mut Build<'_, '_>, base: ValueId, offset: ValueId, bytes: i64, at: At) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
     let t = b.ty(base);
-    let h_result = t;
-    let size = b.value(&arith::Constant { value: ctx.attr(AttrData::int(bytes.into(), Some(t.clone()))), result: h_result, ..Default::default() }, at);
+    let size = b.value(&arith::Constant { value: ctx.attr(AttrData::int(bytes.into(), Some(t))), result: t, ..Default::default() }, at);
     let result_ty = t;
     let off = b.value(&arith::MulI { lhs: offset, rhs: size, result: result_ty, ..Default::default() }, at);
     b.value(&arith::AddI { lhs: base, rhs: off, result: t, ..Default::default() }, at)
@@ -59,7 +58,7 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let src = c.operand(b, r.source);
     let off = c.operand(b, r.offsets);
     let mask = c.operand(b, r.mask);
-    let res = c.convert(ctx, r.value).unwrap_or_else(|| r.value.clone());
+    let res = c.convert(ctx, r.value).unwrap_or(r.value);
     let eb = elem_bits(ctx, res);
     if eb % 8 != 0 || Shaped::of(b.ty(off), ctx).and_then(|s| s.shape).is_some() || Shaped::of(b.ty(mask), ctx).and_then(|s| s.shape).is_some() {
         return false;
@@ -74,16 +73,14 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
     let else_b = b.ssa.region_mut(regions[1]).add_block();
-    let h_res = res;
-    let l = b.op(&llvm::LoadOp { addr: ptr, res: h_res, ..Default::default() }, At::End(then_b));
+    let l = b.op(&llvm::LoadOp { addr: ptr, res, ..Default::default() }, At::End(then_b));
     b.ssa.op_mut(l).edit(|o, ctx| o.set_attr(ctx.sym("cache_control"), load_cc(r.l1_hint, r.l3_hint).attr(ctx)));
     let lv = b.ssa.op(l).results()[0];
     b.op(&scf::YieldOp { results: vec![lv], ..Default::default() }, At::End(then_b));
-    let e = Shaped::of(res, ctx).and_then(|s| s.shape).map_or(res.clone(), |_| ctx.elem(res).clone());
-    let zero = if let TypeData::Float(kind) = ctx.ty_data(e) { Const::scalar(Scalar::Float(mlirformat::ApFloat { kind: *kind, bits: 0 }), e.clone()).into_attr(ctx) } else { ctx.attr(AttrData::int(i128::from(0), Some(ctx.int(bits(ctx, e) as u32)))) };
-    let zero = if Shaped::of(res, ctx).and_then(|s| s.shape).is_some() { ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{}>", if matches!(ctx.ty_data(e), TypeData::Float(_)) { "0.000000e+00" } else { "0" })), ty: Some(res.clone()) }) } else { zero };
-    let h_result = res;
-    let z = b.value(&arith::Constant { value: zero, result: h_result, ..Default::default() }, At::End(else_b));
+    let e = Shaped::of(res, ctx).and_then(|s| s.shape).map_or(res, |_| ctx.elem(res));
+    let zero = if let TypeData::Float(kind) = ctx.ty_data(e) { Const::scalar(Scalar::Float(mlirformat::ApFloat { kind: *kind, bits: 0 }), e).into_attr(ctx) } else { ctx.attr(AttrData::int(i128::from(0), Some(ctx.int(bits(ctx, e) as u32)))) };
+    let zero = if Shaped::of(res, ctx).and_then(|s| s.shape).is_some() { ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{}>", if matches!(ctx.ty_data(e), TypeData::Float(_)) { "0.000000e+00" } else { "0" })), ty: Some(res) }) } else { zero };
+    let z = b.value(&arith::Constant { value: zero, result: res, ..Default::default() }, At::End(else_b));
     b.op(&scf::YieldOp { results: vec![z], ..Default::default() }, At::End(else_b));
     let v = b.ssa.op(n).results()[0];
     Conv::replace(b, o, v);
@@ -128,7 +125,7 @@ fn prefetch(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::PrefetchOp)
     let bytes = match Shaped::memref(st, ctx) {
         Some(m) => bits(ctx, m.elem) / 8,
         None => match r.offset_align_byte.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()) {
-            Some(n) => n as i64,
+            Some(n) => n,
             None => return false,
         },
     };

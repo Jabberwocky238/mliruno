@@ -148,7 +148,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     fn ty(&self, v: ValueId) -> Ty {
-        self.rw.ssa().value(v).ty().clone()
+        self.rw.ssa().value(v).ty()
     }
 
     fn v<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
@@ -162,14 +162,14 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     /// 类型为 `ty` 的常量 `s`：标量、静态形状的 splat，或动态形状时标量常量 + `tensor.dim`（取 `shape_ref`）+ `tensor.splat`
     fn splat(&mut self, ctx: &Context, ty: Ty, s: Scalar, shape_ref: Option<ValueId>) -> ValueId {
-        let elem = ctx.elem(ty).clone();
+        let elem = ctx.elem(ty);
         if Shaped::of(ty, ctx).is_none() {
-            return self.v(&arith::Constant { value: Const::scalar(s, elem.clone()).into_attr(ctx), result: elem, ..Default::default() });
+            return self.v(&arith::Constant { value: Const::scalar(s, elem).into_attr(ctx), result: elem, ..Default::default() });
         }
         if !dynamic(ctx, ty) {
-            return self.v(&arith::Constant { value: Const::splat(s, ty.clone()).into_attr(ctx), result: ty, ..Default::default() });
+            return self.v(&arith::Constant { value: Const::splat(s, ty).into_attr(ctx), result: ty, ..Default::default() });
         }
-        let scalar = self.v(&arith::Constant { value: Const::scalar(s, elem.clone()).into_attr(ctx), result: elem, ..Default::default() });
+        let scalar = self.v(&arith::Constant { value: Const::scalar(s, elem).into_attr(ctx), result: elem, ..Default::default() });
         let source = shape_ref.expect("动态形状的常量要有形状来源");
         let mut sizes = Vec::new();
         for (i, d) in Shaped::of(ty, ctx).and_then(|s| s.shape).unwrap_or(&[]).iter().enumerate() {
@@ -201,106 +201,106 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn addf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AddF { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::AddF { lhs, rhs, result, ..Default::default() })
     }
 
     fn subf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::SubF { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::SubF { lhs, rhs, result, ..Default::default() })
     }
 
     fn mulf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MulF { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::MulF { lhs, rhs, result, ..Default::default() })
     }
 
     fn divf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::DivF { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::DivF { lhs, rhs, result, ..Default::default() })
     }
 
     fn negf(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&arith::NegF { operand, result: result, ..Default::default() })
+        self.v(&arith::NegF { operand, result, ..Default::default() })
     }
 
     fn exp(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::ExpOp { operand, result: result, ..Default::default() })
+        self.v(&math::ExpOp { operand, result, ..Default::default() })
     }
 
     fn log(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::LogOp { operand, result: result, ..Default::default() })
+        self.v(&math::LogOp { operand, result, ..Default::default() })
     }
 
     fn sqrt(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::SqrtOp { operand, result: result, ..Default::default() })
+        self.v(&math::SqrtOp { operand, result, ..Default::default() })
     }
 
     fn copysign(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::CopySignOp { lhs, rhs, result: result, ..Default::default() })
+        self.v(&math::CopySignOp { lhs, rhs, result, ..Default::default() })
     }
 
     fn cmpf(&mut self, ctx: &Context, predicate: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.i1(ctx, lhs);
-        self.v(&arith::CmpF { predicate, lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::CmpF { predicate, lhs, rhs, result, ..Default::default() })
     }
 
     fn cmpi(&mut self, ctx: &Context, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.i1(ctx, lhs);
-        self.v(&arith::CmpI { predicate, lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::CmpI { predicate, lhs, rhs, result, ..Default::default() })
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        self.v(&arith::Select { condition, true_value, false_value, result: result, ..Default::default() })
+        self.v(&arith::Select { condition, true_value, false_value, result, ..Default::default() })
     }
 
     fn andi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AndI { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::AndI { lhs, rhs, result, ..Default::default() })
     }
 
     fn ori(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::OrI { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::OrI { lhs, rhs, result, ..Default::default() })
     }
 
     fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AddI { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::AddI { lhs, rhs, result, ..Default::default() })
     }
 
     fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::SubI { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::SubI { lhs, rhs, result, ..Default::default() })
     }
 
     fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::ShLI { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::ShLI { lhs, rhs, result, ..Default::default() })
     }
 
     fn shrui(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::ShRUI { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::ShRUI { lhs, rhs, result, ..Default::default() })
     }
 
     fn maxsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MaxSI { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::MaxSI { lhs, rhs, result, ..Default::default() })
     }
 
     fn minsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MinSI { lhs, rhs, result: result, ..Default::default() })
+        self.v(&arith::MinSI { lhs, rhs, result, ..Default::default() })
     }
 
     fn bitcast(&mut self, input: ValueId, out: Ty) -> ValueId {
-        self.v(&arith::Bitcast { input, out: out, ..Default::default() })
+        self.v(&arith::Bitcast { input, out, ..Default::default() })
     }
 
     /// `copysign(sitofp(fptosi(x)), x)`：向零取整（-0 的符号补回来）
@@ -486,10 +486,10 @@ impl<'a> Rule<'a> for Fma {
     type Root = math::FmaOp;
 
     fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result = r.result.clone();
+        let result = r.result;
         let mut e = Emit::new(rw, op);
-        let mult = e.v(&arith::MulF { lhs: r.a, rhs: r.b, result: result, ..Default::default() });
-        let add = e.v(&arith::AddF { lhs: mult, rhs: r.c, result: result, ..Default::default() });
+        let mult = e.v(&arith::MulF { lhs: r.a, rhs: r.b, result, ..Default::default() });
+        let add = e.v(&arith::AddF { lhs: mult, rhs: r.c, result, ..Default::default() });
         e.done(add)
     }
 }
@@ -510,7 +510,7 @@ impl<'a> Rule<'a> for Ceil {
         }
         let Some((width, mant, bias, nan_neg_zero)) = ctx.ty_data(ctx.elem(ty)).float().and_then(float_layout) else { return false };
         let ity = Shaped::with_elem(ty, ctx.int(width), ctx);
-        let bits = e.bitcast(x, ity.clone());
+        let bits = e.bitcast(x, ity);
         let mask = e.iconst(ctx, ity, ((1u64 << (width - 1)) - 1) as i64, Some(x));
         let unsigned_bits = e.andi(bits, mask);
         let threshold = e.iconst(ctx, ity, ((bias as u64 + u64::from(mant)) << mant) as i64, Some(x));
@@ -770,7 +770,7 @@ impl<'a> Rule<'a> for RoundEven {
         let c23_mask = e.iconst(ctx, ity, ((1u64 << mant) - 1) as i64, Some(x));
         let exp_mask = e.iconst(ctx, ity, ((1u64 << exp_width) - 1) as i64, Some(x));
 
-        let bits = e.bitcast(x, ity.clone());
+        let bits = e.bitcast(x, ity);
         let round = e.v(&math::RoundOp { operand: x, result: ty, ..Default::default() });
         let round_bits = e.bitcast(round, ity);
 
@@ -846,9 +846,9 @@ impl<'a> Rule<'a> for ClampF {
 
     fn rewrite(&self, r: &math::ClampFOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, op);
-        let result = r.result.clone();
-        let min = e.v(&arith::MinimumF { lhs: r.operand, rhs: r.max, fastmath: r.fastmath.clone(), result: result, ..Default::default() });
-        let max = e.v(&arith::MaximumF { lhs: min, rhs: r.min, fastmath: r.fastmath.clone(), result: result, ..Default::default() });
+        let result = r.result;
+        let min = e.v(&arith::MinimumF { lhs: r.operand, rhs: r.max, fastmath: r.fastmath, result, ..Default::default() });
+        let max = e.v(&arith::MaximumF { lhs: min, rhs: r.min, fastmath: r.fastmath, result, ..Default::default() });
         e.done(max)
     }
 }

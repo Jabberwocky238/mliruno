@@ -131,8 +131,8 @@ impl CallGraph {
                     if let Some(top) = frames.last_mut() {
                         top.1 += 1;
                     }
-                    if !index.contains_key(&w) {
-                        index.insert(w, (next, next));
+                    if let std::collections::hash_map::Entry::Vacant(e) = index.entry(w) {
+                        e.insert((next, next));
                         next += 1;
                         stack.push(w);
                         on_stack.insert(w);

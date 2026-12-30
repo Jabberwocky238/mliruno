@@ -170,8 +170,7 @@ impl Widening {
                     repl.push(n);
                     continue;
                 };
-                let h_ty = to;
-                rw.set_result_type(new, n, h_ty);
+                rw.set_result_type(new, n, to);
                 let t = rw.create_at(&arith::TruncF { input: n, out: old_ty_id, fastmath: contract(), ..Default::default() }, at);
                 at = At::After(t);
                 repl.push(rw.ssa().op(t).results()[0]);

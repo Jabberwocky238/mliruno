@@ -167,10 +167,10 @@ impl<'a> Bufferize<'a> for scf::For {
             }
             let buffer = b.buffer(ctx, v)?;
             let ty = b.buffer_type(ctx, r)?;
-            init_args.push(if b.ssa().value(buffer).ty() == ty { buffer } else { b.cast(ty.clone(), buffer, op) });
+            init_args.push(if b.ssa().value(buffer).ty() == ty { buffer } else { b.cast(ty, buffer, op) });
             types.push(ty);
         }
-        let results_ty: Vec<Ty> = (&types).iter().map(|t| t).copied().collect();
+        let results_ty: Vec<Ty> = types.clone();
         let new = b.rw().create(&scf::For { init_args, results: results_ty, region: Default::default(), ..self.clone() }, op);
         let dst = b.ssa().op(new).regions()[0];
         b.rw().inline_region(self.region, dst);
@@ -185,8 +185,7 @@ impl<'a> Bufferize<'a> for scf::For {
                 continue;
             }
             let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            let h1 = ty;
-            b.rw().set_arg_type(v, h1);
+            b.rw().set_arg_type(v, ty);
             let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, at);
             at = At::After(t);
             let t = b.ssa().op(t).results()[0];

@@ -100,7 +100,7 @@ impl<'a> Rule<'a> for ShuffleTree {
         if defs.len() == 1 && elems.iter().enumerate().all(|(i, &(_, k))| i == k) && elems.len() == in_lens[0] {
             return false;
         }
-        let elem_ty = ctx.elem(r.dest).clone();
+        let elem_ty = ctx.elem(r.dest);
 
         // 各层的区间与宽度
         let levels = 1 + (usize::BITS - (defs.len() - 1).leading_zeros()).max(1) as usize;
@@ -168,7 +168,7 @@ impl<'a> Rule<'a> for ShuffleTree {
                         }
                     }
                 }
-                let vector = ctx.vector(&[n as i64], elem_ty.clone());
+                let vector = ctx.vector(&[n as i64], elem_ty);
                 let vector_ty = vector;
                 let s = rw.create_value(&vector::Shuffle { v1: inputs[i], v2: inputs[i + 1], mask: ctx.dense_i64(&mask), vector: vector_ty, ..Default::default() }, op);
                 outs.push(s);

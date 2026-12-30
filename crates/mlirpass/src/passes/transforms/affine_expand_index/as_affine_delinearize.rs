@@ -40,7 +40,7 @@ impl<'a> Rule<'a> for DelinearizeAsAffine {
         if vty.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_)))) {
             return false;
         }
-        let mut u = VectorUnroll::new(rw, op, ty.clone());
+        let mut u = VectorUnroll::new(rw, op, ty);
         let poison = u.poison();
         let mut vecs: Vec<ValueId> = alloc::vec![poison; x.multi_index.len()];
         for pos in u.positions(ctx) {

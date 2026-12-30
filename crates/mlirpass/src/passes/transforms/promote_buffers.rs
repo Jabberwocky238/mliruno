@@ -104,8 +104,8 @@ impl<E: Executor + Sync> Pass<E> for PromoteBuffersToStack {
             let alloca = memref::AllocaOp {
                 dynamic_sizes: alloc.dynamic_sizes.clone(),
                 symbol_operands: alloc.symbol_operands.clone(),
-                alignment: alloc.alignment.clone(),
-                memref: alloc.memref.clone(),
+                alignment: alloc.alignment,
+                memref: alloc.memref,
                 ..Default::default()
             };
             let attrs = ssa.op(a).data().attrs().to_vec();

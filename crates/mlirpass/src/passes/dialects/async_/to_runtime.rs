@@ -75,7 +75,7 @@ impl<'c> Lowering<'c> {
         let first = ssa.block(entry).first_op().expect("函数体有 op");
         let original = ssa.op_mut(first).split_block();
         let results = match &fo.function_type {
-            _ if let Some(t) = Signature::of(ctx, fo.function_type) => t.results.clone(),
+            _ if let Some(t) = Signature::of(ctx, fo.function_type) => t.results,
             _ => Vec::new(),
         };
         let stateful = results.first().is_some_and(|t| *t == token_ty(ctx));
@@ -161,8 +161,8 @@ impl<'c> Lowering<'c> {
                 inputs.push(v);
             }
         }
-        let input_types: Vec<Ty> = inputs.iter().map(|&v| ssa.value(v).ty().clone()).collect();
-        let output_types: Vec<Ty> = ssa.op(exec).results().iter().map(|&r| ssa.value(r).ty().clone()).collect();
+        let input_types: Vec<Ty> = inputs.iter().map(|&v| ssa.value(v).ty()).collect();
+        let output_types: Vec<Ty> = ssa.op(exec).results().iter().map(|&r| ssa.value(r).ty()).collect();
         let name = names.unique(ASYNC_FN_PREFIX);
         let f = self.build(ssa).op(
             &func::FuncOp {
@@ -212,7 +212,7 @@ impl<'c> Lowering<'c> {
         self.build(ssa).op(&async_::CoroSuspendOp { state, suspend_dest: coro.suspend, resume_dest: dest, cleanup_dest: destroy, ..Default::default() }, at);
         ssa.op_mut(br).erase();
         // 原处换成调用
-        let results = output_types.iter().map(|t| t).copied().collect();
+        let results = output_types.clone();
         let call = self.build(ssa).op(&func::Call { callee: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), operands: inputs, results, ..Default::default() }, At::Before(exec));
         let rs = ssa.op(call).results().to_vec();
         ssa.op_mut(exec).replace(&rs);
@@ -404,7 +404,7 @@ impl<E: Executor + Sync> Pass<E> for AsyncToAsyncRuntime {
                 continue;
             }
             if let Some(g) = ssa.op(op).get::<async_::CreateGroupOp>() {
-                let v = l.build(ssa).value(&async_::RuntimeCreateGroupOp { size: g.size, result: g.result.clone(), ..Default::default() }, At::Before(op));
+                let v = l.build(ssa).value(&async_::RuntimeCreateGroupOp { size: g.size, result: g.result, ..Default::default() }, At::Before(op));
                 ssa.op_mut(op).replace(&[v]);
             } else if let Some(g) = ssa.op(op).get::<async_::AddToGroupOp>() {
                 let v = l.build(ssa).value(&async_::RuntimeAddToGroupOp { operand: g.operand, group: g.group, rank: Ty::INDEX, ..Default::default() }, At::Before(op));
@@ -439,7 +439,7 @@ impl<E: Executor + Sync> Pass<E> for AsyncFuncToAsyncRuntime {
         for af in funcs {
             let a = ssa.op(af).get::<async_::FuncOp>().expect("async.func");
             let f = l.build(ssa).op(
-                &func::FuncOp { sym_name: a.sym_name.clone(), function_type: a.function_type.clone(), sym_visibility: a.sym_visibility.clone(), arg_attrs: a.arg_attrs.clone(), res_attrs: a.res_attrs.clone(), attrs: a.attrs.clone(), ..Default::default() },
+                &func::FuncOp { sym_name: a.sym_name.clone(), function_type: a.function_type, sym_visibility: a.sym_visibility.clone(), arg_attrs: a.arg_attrs, res_attrs: a.res_attrs, attrs: a.attrs.clone(), ..Default::default() },
                 At::Before(af),
             );
             let dst = Lowering::body(ssa, f);
@@ -454,8 +454,8 @@ impl<E: Executor + Sync> Pass<E> for AsyncFuncToAsyncRuntime {
                 continue;
             }
             if let Some(c) = ssa.op(op).get::<async_::CallOp>() {
-                let results = c.results.iter().map(|t| *t).collect();
-                let call = l.build(ssa).op(&func::Call { callee: c.callee.clone(), operands: c.operands.clone(), results, ..Default::default() }, At::Before(op));
+                let results = c.results.clone();
+                let call = l.build(ssa).op(&func::Call { callee: c.callee, operands: c.operands, results, ..Default::default() }, At::Before(op));
                 let rs = ssa.op(call).results().to_vec();
                 ssa.op_mut(op).replace(&rs);
             } else if let Some(r) = ssa.op(op).get::<async_::ReturnOp>() {

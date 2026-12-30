@@ -50,7 +50,7 @@ impl<'a> Bufferize<'a> for ml_program::GlobalOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let ctx = b.rw().ctx();
-        let Some(value) = self.value.clone() else { return Err(BufferizeError::from("global op must have a value")) };
+        let Some(value) = self.value else { return Err(BufferizeError::from("global op must have a value")) };
         let g = memref::GlobalOp {
             sym_name: self.sym_name.clone(),
             sym_visibility: self.sym_visibility.clone(),
@@ -83,7 +83,7 @@ impl<'a> Bufferize<'a> for ml_program::GlobalLoadOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let ctx = b.rw().ctx();
-        let tensor = self.result.clone();
+        let tensor = self.result;
         let v = get_global(ctx, b, self.global, tensor, op)?;
         b.replace(ctx, op, &[v]);
         Ok(())

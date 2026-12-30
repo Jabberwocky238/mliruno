@@ -81,8 +81,8 @@ impl<'a> Rule<'a> for Dot {
     fn rewrite(&self, r: &amdgpu::DotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
-        let ae = ctx.elem(rw.ty_of(r.source_a)).clone();
-        let be = ctx.elem(rw.ty_of(r.source_b)).clone();
+        let ae = ctx.elem(rw.ty_of(r.source_a));
+        let be = ctx.elem(rw.ty_of(r.source_b));
         let dest = rw.ty_of(r.dest_c);
         let (ua, ub) = (r.unsigned_a, r.unsigned_b);
         let a = Cast::operand(rw, t, r.source_a, op);
@@ -94,17 +94,17 @@ impl<'a> Rule<'a> for Dot {
         let clamp = flag(ctx, r.clamp);
         let v = if is(ctx, ae, FloatKind::F16) && is(ctx, be, FloatKind::F16) {
             if is(ctx, dest, FloatKind::F32) && dot10(c) {
-                make(rw, op, &rocdl::Fdot2Op { a, b, c: cv, clamp, res: res, ..Default::default() })
+                make(rw, op, &rocdl::Fdot2Op { a, b, c: cv, clamp, res, ..Default::default() })
             } else if is(ctx, dest, FloatKind::F16) && dot9(c) {
-                make(rw, op, &rocdl::Fdot2F16F16Op { a, b, c: cv, res: res, ..Default::default() })
+                make(rw, op, &rocdl::Fdot2F16F16Op { a, b, c: cv, res, ..Default::default() })
             } else {
                 return false;
             }
         } else if is(ctx, ae, FloatKind::BF16) && is(ctx, be, FloatKind::BF16) {
             if is(ctx, dest, FloatKind::F32) && dot12(c) {
-                make(rw, op, &rocdl::Fdot2F32Bf16Op { a, b, c: cv, clamp, res: res, ..Default::default() })
+                make(rw, op, &rocdl::Fdot2F32Bf16Op { a, b, c: cv, clamp, res, ..Default::default() })
             } else if is(ctx, dest, FloatKind::BF16) && dot9(c) {
-                make(rw, op, &rocdl::Fdot2Bf16Bf16Op { a, b, c: cv, res: res, ..Default::default() })
+                make(rw, op, &rocdl::Fdot2Bf16Bf16Op { a, b, c: cv, res, ..Default::default() })
             } else {
                 return false;
             }
@@ -116,8 +116,8 @@ impl<'a> Rule<'a> for Dot {
                 }
                 let (sign_a, sign_b) = (flag(ctx, !ua), flag(ctx, !ub));
                 match w {
-                    8 => make(rw, op, &rocdl::Sudot4Op { sign_a, a, sign_b, b, c: cv, clamp, res: res, ..Default::default() }),
-                    4 => make(rw, op, &rocdl::Sudot8Op { sign_a, a, sign_b, b, c: cv, clamp, res: res, ..Default::default() }),
+                    8 => make(rw, op, &rocdl::Sudot4Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
+                    4 => make(rw, op, &rocdl::Sudot8Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
                     _ => return false,
                 }
             } else {
@@ -131,12 +131,12 @@ impl<'a> Rule<'a> for Dot {
                     return false;
                 }
                 match (w, ua) {
-                    (16, true) => make(rw, op, &rocdl::Udot2Op { a, b, c: cv, clamp, res: res, ..Default::default() }),
-                    (16, false) => make(rw, op, &rocdl::Sdot2Op { a, b, c: cv, clamp, res: res, ..Default::default() }),
-                    (8, true) => make(rw, op, &rocdl::Udot4Op { a, b, c: cv, clamp, res: res, ..Default::default() }),
-                    (8, false) => make(rw, op, &rocdl::Sdot4Op { a, b, c: cv, clamp, res: res, ..Default::default() }),
-                    (_, true) => make(rw, op, &rocdl::Udot8Op { a, b, c: cv, clamp, res: res, ..Default::default() }),
-                    (_, false) => make(rw, op, &rocdl::Sdot8Op { a, b, c: cv, clamp, res: res, ..Default::default() }),
+                    (16, true) => make(rw, op, &rocdl::Udot2Op { a, b, c: cv, clamp, res, ..Default::default() }),
+                    (16, false) => make(rw, op, &rocdl::Sdot2Op { a, b, c: cv, clamp, res, ..Default::default() }),
+                    (8, true) => make(rw, op, &rocdl::Udot4Op { a, b, c: cv, clamp, res, ..Default::default() }),
+                    (8, false) => make(rw, op, &rocdl::Sdot4Op { a, b, c: cv, clamp, res, ..Default::default() }),
+                    (_, true) => make(rw, op, &rocdl::Udot8Op { a, b, c: cv, clamp, res, ..Default::default() }),
+                    (_, false) => make(rw, op, &rocdl::Sdot8Op { a, b, c: cv, clamp, res, ..Default::default() }),
                 }
             }
         } else {
@@ -146,10 +146,10 @@ impl<'a> Rule<'a> for Dot {
                 return false;
             }
             match (fa, fb) {
-                (true, true) => make(rw, op, &rocdl::Dot4F32Fp8Fp8Op { a, b, c: cv, res: res, ..Default::default() }),
-                (true, false) => make(rw, op, &rocdl::Dot4F32Fp8Bf8Op { a, b, c: cv, res: res, ..Default::default() }),
-                (false, true) => make(rw, op, &rocdl::Dot4F32Bf8Fp8Op { a, b, c: cv, res: res, ..Default::default() }),
-                (false, false) => make(rw, op, &rocdl::Dot4F32Bf8Bf8Op { a, b, c: cv, res: res, ..Default::default() }),
+                (true, true) => make(rw, op, &rocdl::Dot4F32Fp8Fp8Op { a, b, c: cv, res, ..Default::default() }),
+                (true, false) => make(rw, op, &rocdl::Dot4F32Fp8Bf8Op { a, b, c: cv, res, ..Default::default() }),
+                (false, true) => make(rw, op, &rocdl::Dot4F32Bf8Fp8Op { a, b, c: cv, res, ..Default::default() }),
+                (false, false) => make(rw, op, &rocdl::Dot4F32Bf8Bf8Op { a, b, c: cv, res, ..Default::default() }),
             }
         };
         Cast::replace(rw, op, &[v]);
@@ -162,7 +162,7 @@ impl<'a> Rule<'a> for Dot {
 fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: Ty, unsigned: bool) -> (ValueId, Option<bool>) {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
-    let e = ctx.elem(t).clone();
+    let e = ctx.elem(t);
     let Some(w) = ctx.bit_width(e).filter(|&w| w <= 8) else { return (v, None) };
     let sign = match ctx.ty_data(ctx.elem(orig)) {
         TypeData::Integer { signedness, .. } => Some(match signedness {
@@ -176,8 +176,7 @@ fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: Ty, unsigne
     let to = if bits <= 32 { int(ctx, bits) } else { ctx.vector(&[i64::from(bits / 32)], I32) };
     let mut x = if rw.ty_of(v) == to { v } else { bitcast(rw, op, v, to) };
     if bits < 32 {
-        let h_res = I32;
-        x = make(rw, op, &llvm::ZExtOp { arg: x, res: h_res, ..Default::default() });
+        x = make(rw, op, &llvm::ZExtOp { arg: x, res: I32, ..Default::default() });
     }
     (x, sign)
 }
@@ -201,7 +200,7 @@ impl<'a> Rule<'a> for Wmma {
             return false;
         }
         let (ao, bo, co) = (rw.ty_of(r.source_a), rw.ty_of(r.source_b), rw.ty_of(r.dest_c));
-        let (ae, be, de) = (ctx.elem(ao).clone(), ctx.elem(bo).clone(), ctx.elem(co).clone());
+        let (ae, be, de) = (ctx.elem(ao), ctx.elem(bo), ctx.elem(co));
         let k = ctx.attr_data(r.k).as_i64().unwrap_or(0);
         let subword = r.subword_offset.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
         if c.major >= 12 && subword != 0 {
@@ -244,7 +243,7 @@ impl<'a> Rule<'a> for Wmma {
         };
 
         let out = t.convert(ctx, r.dest_d);
-        let raw_out = bf16_to_i16(ctx, out).unwrap_or_else(|| out.clone());
+        let raw_out = bf16_to_i16(ctx, out).unwrap_or(out);
         let mut a = Cast::operand(rw, t, r.source_a, op);
         if let Some(i) = bf16_to_i16(ctx, rw.ty_of(a)) {
             a = bitcast(rw, op, a, i);
@@ -262,19 +261,19 @@ impl<'a> Rule<'a> for Wmma {
         let (sign_a, sign_b) = (sa.and_then(|b| flag(ctx, b)), sb.and_then(|b| flag(ctx, b)));
         let opsel = flag(ctx, subword != 0);
         let clamp = flag(ctx, r.clamp);
-        let res = raw_out.clone();
+        let res = raw_out;
         let v = match w {
-            W::F32F16 => make(rw, op, &rocdl::WmmaF3216x16x16F16Op { a, b, c: cv, res: res, ..Default::default() }),
-            W::F32Bf16 => make(rw, op, &rocdl::WmmaF3216x16x16Bf16Op { a, b, c: cv, res: res, ..Default::default() }),
-            W::F16F16 => make(rw, op, &rocdl::WmmaF1616x16x16F16Op { a, b, c: cv, opsel, res: res, ..Default::default() }),
-            W::Bf16Bf16 => make(rw, op, &rocdl::WmmaBf1616x16x16Bf16Op { a, b, c: cv, opsel, res: res, ..Default::default() }),
-            W::Iu8 => make(rw, op, &rocdl::WmmaI3216x16x16Iu8Op { sign_a, a, sign_b, b, c: cv, clamp, res: res, ..Default::default() }),
-            W::Iu4 => make(rw, op, &rocdl::WmmaI3216x16x16Iu4Op { sign_a, a, sign_b, b, c: cv, clamp, res: res, ..Default::default() }),
-            W::Iu4K32 => make(rw, op, &rocdl::WmmaI3216x16x32Iu4Op { sign_a, a, sign_b, b, c: cv, clamp, res: res, ..Default::default() }),
-            W::F8(true, true) => make(rw, op, &rocdl::WmmaF3216x16x16Fp8Fp8Op { a, b, c: cv, res: res, ..Default::default() }),
-            W::F8(true, false) => make(rw, op, &rocdl::WmmaF3216x16x16Fp8Bf8Op { a, b, c: cv, res: res, ..Default::default() }),
-            W::F8(false, false) => make(rw, op, &rocdl::WmmaF3216x16x16Bf8Bf8Op { a, b, c: cv, res: res, ..Default::default() }),
-            W::F8(false, true) => make(rw, op, &rocdl::WmmaF3216x16x16Bf8Fp8Op { a, b, c: cv, res: res, ..Default::default() }),
+            W::F32F16 => make(rw, op, &rocdl::WmmaF3216x16x16F16Op { a, b, c: cv, res, ..Default::default() }),
+            W::F32Bf16 => make(rw, op, &rocdl::WmmaF3216x16x16Bf16Op { a, b, c: cv, res, ..Default::default() }),
+            W::F16F16 => make(rw, op, &rocdl::WmmaF1616x16x16F16Op { a, b, c: cv, opsel, res, ..Default::default() }),
+            W::Bf16Bf16 => make(rw, op, &rocdl::WmmaBf1616x16x16Bf16Op { a, b, c: cv, opsel, res, ..Default::default() }),
+            W::Iu8 => make(rw, op, &rocdl::WmmaI3216x16x16Iu8Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
+            W::Iu4 => make(rw, op, &rocdl::WmmaI3216x16x16Iu4Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
+            W::Iu4K32 => make(rw, op, &rocdl::WmmaI3216x16x32Iu4Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
+            W::F8(true, true) => make(rw, op, &rocdl::WmmaF3216x16x16Fp8Fp8Op { a, b, c: cv, res, ..Default::default() }),
+            W::F8(true, false) => make(rw, op, &rocdl::WmmaF3216x16x16Fp8Bf8Op { a, b, c: cv, res, ..Default::default() }),
+            W::F8(false, false) => make(rw, op, &rocdl::WmmaF3216x16x16Bf8Bf8Op { a, b, c: cv, res, ..Default::default() }),
+            W::F8(false, true) => make(rw, op, &rocdl::WmmaF3216x16x16Bf8Fp8Op { a, b, c: cv, res, ..Default::default() }),
         };
         let v = if raw_out != out { bitcast(rw, op, v, out) } else { v };
         Cast::replace(rw, op, &[v]);

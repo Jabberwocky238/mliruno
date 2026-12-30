@@ -107,8 +107,7 @@ impl<'c> Rewrite<'c, '_> {
     fn f32(&self, ssa: &mut StaticSingleAssignment<'_>, v: f32, at: At) -> ValueId {
         let ctx = &ssa.ctx().clone();
         let value = Const::scalar(Scalar::Float(mlirformat::ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }), Ty::F32).into_attr(ctx);
-        let h1 = Ty::F32;
-        self.b(ssa).value(&arith::Constant { value, result: h1, ..Default::default() }, at)
+        self.b(ssa).value(&arith::Constant { value, result: Ty::F32, ..Default::default() }, at)
     }
 
     fn bin<T: for<'x> mlircontext::Op>(&self, ssa: &mut StaticSingleAssignment<'_>, t: &T, at: At) -> ValueId {
@@ -224,7 +223,7 @@ impl<'c> Rewrite<'c, '_> {
         let n = p.lower_bound.len();
         let captures = used_values_defined_above(ssa, p.region);
         let mut inputs = alloc::vec![Ty::INDEX; 2 + 4 * n];
-        inputs.extend(captures.iter().map(|&v| ssa.value(v).ty().clone()));
+        inputs.extend(captures.iter().map(|&v| ssa.value(v).ty()));
         let name = if aligned > 0 { "parallel_compute_fn_with_aligned_loops" } else { "parallel_compute_fn" };
         let (name, entry, args) = self.new_func(ssa, name, inputs);
         let at = At::End(entry);
@@ -523,5 +522,5 @@ struct Nest {
 }
 
 fn sym(ctx: &Context, name: &str) -> Attr {
-    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))
+    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))
 }

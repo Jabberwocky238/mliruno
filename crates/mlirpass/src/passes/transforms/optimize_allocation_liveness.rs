@@ -35,7 +35,7 @@ impl<E: Executor + Sync> Pass<E> for OptimizeAllocationLiveness {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         // 上游锚定 func.func；这里对 `op` 里（含自身）的每个有函数体的函数各做一遍
-        let funcs: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some_and(|f| !ssa.region(f.body).blocks().is_empty())).collect();
+        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some_and(|f| !ssa.region(f.body).blocks().is_empty())).collect();
         for f in funcs {
             self.func(cx, ssa, f);
         }
@@ -46,7 +46,7 @@ impl<E: Executor + Sync> Pass<E> for OptimizeAllocationLiveness {
 impl OptimizeAllocationLiveness {
     fn func(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
         let effects = cx.dialects();
-        let allocs: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| o != op).collect();
+        let allocs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
         for a in allocs {
             if !ssa.op(a).exists() {
                 continue;

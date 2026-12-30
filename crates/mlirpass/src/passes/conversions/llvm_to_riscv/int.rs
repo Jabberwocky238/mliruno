@@ -121,8 +121,7 @@ pub(super) fn select_branch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, (rs1, rs2, c
     let ty = e.rw.ty_of(a);
     let mid = e.rw.split_block(at);
     let join = e.rw.split_block(at);
-    let h_ty = ty;
-    let v = e.rw.add_arg(join, h_ty);
+    let v = e.rw.add_arg(join, ty);
     e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest: join, dest_args: alloc::vec![a], fall: mid, fall_args: alloc::vec::Vec::new(), ..Default::default() }, At::End(from));
     e.rw.create_at(&riscv::Fallthrough { dest: join, dest_args: alloc::vec![b], ..Default::default() }, At::End(mid));
     v

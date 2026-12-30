@@ -240,8 +240,7 @@ impl<'a> Rule<'a> for DimOfMemRefReshape {
         let load = rw.create_at(&memref::LoadOp { memref: reshape.shape, indices: alloc::vec![r.index], result: result_ty, ..Default::default() }, At::After(reshape_op));
         let mut v = rw.ssa().op(load).results()[0];
         if elem != r.result {
-            let h1 = r.result.clone();
-            let out_ty = h1;
+            let out_ty = r.result;
             let c = rw.create_at(&arith::IndexCast { input: v, out: out_ty, ..Default::default() }, At::After(load));
             v = rw.ssa().op(c).results()[0];
         }

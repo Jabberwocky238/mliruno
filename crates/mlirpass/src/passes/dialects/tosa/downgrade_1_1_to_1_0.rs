@@ -156,8 +156,8 @@ impl<'a> Rule<'a> for MatMulTRewrite {
             return false;
         }
         let (w, c) = (b[1], b[2]);
-        let elem = ctx.elem(b_ty).clone();
-        let transposed = ctx.tensor(&[d, c, w], elem.clone());
+        let elem = ctx.elem(b_ty);
+        let transposed = ctx.tensor(&[d, c, w], elem);
         let output_ty = transposed;
         let mut mb = rw.create_value(&tosa::TransposeOp { input1: r.b, perms: ctx.dense_array(32, &[0, 2, 1]), output: output_ty, ..Default::default() }, op);
         if d == 1 && n != 1 {

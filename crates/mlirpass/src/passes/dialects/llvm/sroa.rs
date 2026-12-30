@@ -116,9 +116,8 @@ fn retype_copies<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, root: OpId) 
                 cache.slots.remove(&a);
             }
         }
-        let h_res = vt;
         let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
-        let new = llvm::LoadOp { res: h_res, ..l };
+        let new = llvm::LoadOp { res: vt, ..l };
         ssa.op_mut(lo).update(&new).expect("同一个 op");
     }
 }
@@ -532,10 +531,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             } else if tys.is_empty() {
                 matches!(len, 1 | 2 | 4 | 8 | 16).then(|| ctx.int(len as u32 * 8))
             } else if tys.iter().all(|t| *t == tys[0]) {
-                Some(tys[0].clone())
+                Some(tys[0])
             } else if tys.iter().all(|t| crate::layout::fixed_vector(ctx, *t).is_some()) {
                 // 都是同宽的整向量读写（道数 / 道宽不同）：分区取第一个向量类型，别的经向量间 bitcast
-                Some(tys[0].clone())
+                Some(tys[0])
             } else if tys.iter().any(|t| crate::layout::fixed_vector(ctx, *t).is_some()) {
                 // 向量与标量混着读写：8 字节、向量都是道宽至少 8 位的 64 位短向量时分区取 i64，向量经 bitcast（aarch64 选指令
                 // `fmov x, d` / `fmov d, x`；x86 / riscv 本来就选不出 64 位短向量，不会碰到）——xxh3 scramble 的 vmovn：
@@ -553,7 +552,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     }
                     None => true,
                 };
-                (len == 8 && tys.iter().all(short)).then(|| Ty::I64)
+                (len == 8 && tys.iter().all(short)).then_some(Ty::I64)
             } else if let Some(pt) = tys.iter().find(|t| matches!(kind::<P>(ctx, **t), Some(Kind::Ptr)))
                 && tys.iter().all(|t| matches!(kind::<P>(ctx, *t), Some(Kind::Ptr)) || matches!(kind::<P>(ctx, *t), Some(Kind::Int(w)) if u64::from(w) == len * 8))
             {
@@ -561,7 +560,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 // &mut RawTable、Vacant 放 hash）时分区定成指针，整数读写那边经 inttoptr / ptrtoint（convert）。原来定成整数，
                 // 放指针的那条路要 ptrtoint 栈上 HashMap 的地址，逃逸分析一律当捕获，读出来的指针（ctrl 数组）就证不出指不到
                 // 这个 HashMap，kern::map 主环每圈重读 ctrl / bucket_mask（同 LLVM：它的 SROA 在这种情形下也保留指针）
-                Some((*pt).clone())
+                Some(*pt)
             } else if len <= 16 {
                 Some(ctx.int(len as u32 * 8))
             } else {
@@ -610,11 +609,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         let ptr_ty = ssa.value(slot).ty();
         let mut b = Build::new(ssa, cx.dialects());
         let here = At::Before(alloca);
-        let h_res = mlircontext::Ty::I64;
-        let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::I64))), res: h_res, ..Default::default() }, here);
+        let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() }, here);
         for p in &mut parts {
             let len = p.end - p.start;
-            let t = p.ty.clone().unwrap_or_else(|| mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{len} x i8>")));
+            let t = p.ty.unwrap_or_else(|| mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{len} x i8>")));
             p.align = orig_align.min(low_bit(p.start));
             p.ptr = Some(b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(t)), alignment: align_attr(ctx, p.align), res: ptr_ty, ..Default::default() }, here));
         }
@@ -626,8 +624,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     let at = At::Before(*op);
                     let old = b.ssa.op(*op).get::<llvm::LoadOp>().expect("读");
                     if let Some(pt) = &p.ty {
-                        let h_res = pt;
-                        let v = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(ctx, p.align), res: *h_res, ..Default::default() }, at);
+                        let v = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(ctx, p.align), res: *pt, ..Default::default() }, at);
                         let n = type_size::<P>(ctx, *ty).expect("收集时算过");
                         let v = if (*off, off + n) == (p.start, p.end) { convert::<P>(&mut b, v, *pt, *ty, at) } else { extract(&mut b, v, p, *off - p.start, n, at) };
                         b.ssa.op_mut(*op).replace(&[v]);
@@ -667,8 +664,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             Some(pt) if (s, e) == (p.start, p.end) => {
                                 let ptr = p.ptr.expect("新槽");
                                 let (from, to, fa, ta) = if *dst { (q, ptr, 1, p.align) } else { (ptr, q, p.align, 1) };
-                                let h_res = pt;
-                                let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(ctx, fa), res: *h_res, ..Default::default() }, at);
+                                let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(ctx, fa), res: *pt, ..Default::default() }, at);
                                 b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ctx, ta), ..Default::default() }, at);
                             }
                             // 加宽的整数分区只复制一部分：按 1 / 2 / 4 字节的块逐块读出移位、或写进去
@@ -682,8 +678,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                                         let x = b.value(&llvm::LoadOp { addr: qc, alignment: align_attr(ctx, 1), res: h_res, ..Default::default() }, at);
                                         insert(&mut b, x, p, c - p.start, k, at);
                                     } else {
-                                        let h_res = pt;
-                                        let whole = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(ctx, p.align), res: *h_res, ..Default::default() }, at);
+                                        let whole = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(ctx, p.align), res: *pt, ..Default::default() }, at);
                                         let x = extract(&mut b, whole, p, c - p.start, k, at);
                                         b.op(&llvm::StoreOp { value: x, addr: qc, alignment: align_attr(ctx, 1), ..Default::default() }, at);
                                     }
@@ -722,8 +717,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             let (from, to, fa, ta) = if before { (ptr, q, p.align, qa) } else { (q, ptr, qa, p.align) };
                             match &p.ty {
                                 Some(pt) => {
-                                    let h_res = pt;
-                                    let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(ctx, fa), res: *h_res, ..Default::default() }, at);
+                                    let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(ctx, fa), res: *pt, ..Default::default() }, at);
                                     b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ctx, ta), ..Default::default() }, at);
                                 }
                                 None => {
@@ -786,7 +780,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
 fn iconst(b: &mut Build<'_, '_>, w: u32, v: u128, at: At) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
     let x = if w < 128 { ((v << (128 - w)) as i128) >> (128 - w) } else { v as i128 };
-    b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(x as i128, Some(ctx.int(w)))), res: ctx.int(w), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(x, Some(ctx.int(w)))), res: ctx.int(w), ..Default::default() }, at)
 }
 
 /// 加宽的整数分区值 `v` 里第 `at_byte` 字节起的 `n` 字节（小端：右移再截断）
@@ -808,36 +802,30 @@ fn extract(b: &mut Build<'_, '_>, v: ValueId, p: &Part, at_byte: u64, n: u64, at
 fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at: At) {
     let ctx = &b.ssa.ctx().clone();
     if let Some((lane, _)) = vector_lane(ctx, p, at_byte, n) {
-        let vt = p.ty.clone().expect("向量分区");
+        let vt = p.ty.expect("向量分区");
         let ptr = p.ptr.expect("新槽");
-        let h_res = vt;
-        let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(ctx, p.align), res: h_res, ..Default::default() }, at);
+        let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(ctx, p.align), res: vt, ..Default::default() }, at);
         let k = int64(b, lane, at);
-        let h_res = vt;
-        let v = b.value(&llvm::InsertElementOp { vector: cur, value: x, position: k, res: h_res, ..Default::default() }, at);
+        let v = b.value(&llvm::InsertElementOp { vector: cur, value: x, position: k, res: vt, ..Default::default() }, at);
         b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(ctx, p.align), ..Default::default() }, at);
         return;
     }
     let w = ((p.end - p.start) * 8) as u32;
     let wt = ctx.int(w);
     let ptr = p.ptr.expect("新槽");
-    let h_res = wt;
-    let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(ctx, p.align), res: h_res, ..Default::default() }, at);
+    let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(ctx, p.align), res: wt, ..Default::default() }, at);
     // 掩码按 u128 算：分区可以是 i128（原来按 u64 算，w = 128 时 `1 << w` 溢出成 0，keep 成了 0，写一段就把整个分区清掉——
     // b64 的 Result 载荷按段拷进 i128 分区后其余字节全丢）
     let all = |bits: u64| if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
     let field = all(n * 8) << (at_byte * 8);
     let keep = iconst(b, w, !field & all(u64::from(w)), at);
-    let h_res = wt;
-    let cur = b.value(&llvm::AndOp { lhs: cur, rhs: keep, res: h_res, ..Default::default() }, at);
-    let h_res = wt;
-    let x = b.value(&llvm::ZExtOp { arg: x, res: h_res, ..Default::default() }, at);
+    let cur = b.value(&llvm::AndOp { lhs: cur, rhs: keep, res: wt, ..Default::default() }, at);
+    let x = b.value(&llvm::ZExtOp { arg: x, res: wt, ..Default::default() }, at);
     let x = if at_byte == 0 { x } else {
         let sh = iconst(b, w, u128::from(at_byte * 8), at);
         b.value(&llvm::ShlOp { lhs: x, rhs: sh, res: wt, ..Default::default() }, at)
     };
-    let h_res = wt;
-    let v = b.value(&llvm::OrOp { lhs: cur, rhs: x, res: h_res, ..Default::default() }, at);
+    let v = b.value(&llvm::OrOp { lhs: cur, rhs: x, res: wt, ..Default::default() }, at);
     b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(ctx, p.align), ..Default::default() }, at);
 }
 
@@ -847,7 +835,7 @@ fn vector_lane(ctx: &Context, p: &Part, at_byte: u64, n: u64) -> Option<(i64, Ty
     let (lanes, ety) = crate::layout::fixed_vector(ctx, *vt)?;
     let len = p.end - p.start;
     let lane_bytes = len / lanes;
-    (lane_bytes == n && at_byte % n == 0 && lanes * n == len).then(|| (i64::try_from(at_byte / n).unwrap_or(0), ety.clone()))
+    (lane_bytes == n && at_byte.is_multiple_of(n) && lanes * n == len).then(|| (i64::try_from(at_byte / n).unwrap_or(0), ety))
 }
 
 /// 分区 `p` 里的读写要么是同一个整向量类型 `<N x T>`（`tys` 里的向量都是它），要么是按道对齐、类型恰为 `T` 的标量：给出这个向量类型
@@ -855,7 +843,7 @@ fn lane_vector<P: PtrWidth>(ctx: &Context, accs: &[Access], p: &Part, tys: &[Ty]
     let v = tys.iter().find(|t| crate::layout::fixed_vector(ctx, **t).is_some())?;
     let (lanes, ety) = crate::layout::fixed_vector(ctx, *v)?;
     let len = p.end - p.start;
-    if type_size::<P>(ctx, *v)? != len || len % lanes != 0 {
+    if type_size::<P>(ctx, *v)? != len || !len.is_multiple_of(lanes) {
         return None;
     }
     let n = len / lanes;
@@ -873,12 +861,12 @@ fn lane_vector<P: PtrWidth>(ctx: &Context, accs: &[Access], p: &Part, tys: &[Ty]
             continue;
         }
         let whole = *off == p.start && *ty == *v;
-        let lane = *ty == ety && sz == n && (off - p.start) % n == 0 && *off >= p.start && off + sz <= p.end;
+        let lane = *ty == ety && sz == n && (off - p.start).is_multiple_of(n) && *off >= p.start && off + sz <= p.end;
         if !whole && !lane {
             return None;
         }
     }
-    Some((*v).clone())
+    Some(*v)
 }
 
 /// 经调用逃逸的槽拆开时，分区数 × 调用数的上限（Vec 的 ptr / cap / len 三个分区、一两个调用）
@@ -954,13 +942,11 @@ fn convert<P: PtrWidth>(b: &mut Build<'_, '_>, v: ValueId, from: Ty, to: Ty, at:
         (Kind::Ptr, Kind::Int(_)) => b.value(&llvm::PtrToIntOp { arg: v, res: to, ..Default::default() }, at),
         (Kind::Int(_), Kind::Ptr) => b.value(&llvm::IntToPtrOp { arg: v, res: to, ..Default::default() }, at),
         (Kind::Ptr, Kind::Float | Kind::Vec) => {
-            let h_res = int;
-            let i = b.value(&llvm::PtrToIntOp { arg: v, res: h_res, ..Default::default() }, at);
+            let i = b.value(&llvm::PtrToIntOp { arg: v, res: int, ..Default::default() }, at);
             b.value(&llvm::BitcastOp { arg: i, res: to, ..Default::default() }, at)
         }
         (Kind::Float | Kind::Vec, Kind::Ptr) => {
-            let h_res = int;
-            let i = b.value(&llvm::BitcastOp { arg: v, res: h_res, ..Default::default() }, at);
+            let i = b.value(&llvm::BitcastOp { arg: v, res: int, ..Default::default() }, at);
             b.value(&llvm::IntToPtrOp { arg: i, res: to, ..Default::default() }, at)
         }
         _ => b.value(&llvm::BitcastOp { arg: v, res: to, ..Default::default() }, at),
@@ -990,8 +976,7 @@ fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: Ty, c: u8, at: At) -> Option<Val
                 if w < 64 { ((x << (64 - w)) as i64) >> (64 - w) } else { x as i64 }
             };
             let int = ctx.int(w);
-            let h_res = int;
-            let v = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(x), Some(int.clone()))), res: h_res, ..Default::default() }, at);
+            let v = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(x), Some(int))), res: int, ..Default::default() }, at);
             Some(if matches!(k, Kind::Int(_)) { v } else { b.value(&llvm::BitcastOp { arg: v, res: t, ..Default::default() }, at) })
         }
     }

@@ -15,7 +15,7 @@ impl<'a> Allocation<'a> for memref::AllocaOp {
         if !self.dynamic_sizes.is_empty() || ctx.element_count(self.memref) != Some(1) {
             return None;
         }
-        let elem = s.elem.clone();
+        let elem = s.elem;
         Some((ssa.op(op).results()[0], elem))
     }
 

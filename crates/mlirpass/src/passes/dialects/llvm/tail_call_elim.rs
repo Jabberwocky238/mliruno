@@ -215,7 +215,7 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionI
             kind = Some(k);
         }
     }
-    let ret_ty: Option<Ty> = sites.iter().find_map(|s| s.acc.map(|(o, _, _)| ssa.op(o).results().first().map(|&r| ssa.value(r).ty().clone()).expect("a result")));
+    let ret_ty: Option<Ty> = sites.iter().find_map(|s| s.acc.map(|(o, _, _)| ssa.op(o).results().first().map(|&r| ssa.value(r).ty()).expect("a result")));
     // 新入口：接函数参数，跳到原入口（成了循环头）
     let arg_tys: Vec<mlircontext::Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     let new_entry = ssa.region_mut(body).insert_block(0);
@@ -224,11 +224,10 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionI
         (Some(k), Some(ty)) => {
             let w = ctx.scalar_int_width(*ty).unwrap_or(64);
             let id = k.identity(w);
-            let value = if w == 1 { ctx.attr(AttrData::Bool(id & 1 == 1)) } else { ctx.attr(AttrData::int(id as i128, Some(ty.clone()))) };
-            let h1 = ty;
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: *h1, ..Default::default() }, At::End(new_entry));
+            let value = if w == 1 { ctx.attr(AttrData::Bool(id & 1 == 1)) } else { ctx.attr(AttrData::int(id as i128, Some(*ty))) };
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: *ty, ..Default::default() }, At::End(new_entry));
             init.push(c);
-            Some((k, { let h_ty = ty; ssa.block_mut(entry).add_arg(*h_ty, None) }, ty.clone()))
+            Some((k, { let h_ty = ty; ssa.block_mut(entry).add_arg(*h_ty, None) }, *ty))
         }
         _ => None,
     };
@@ -238,7 +237,7 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionI
         let mut args = ssa.op(s.call).operands().to_vec();
         if let Some((k, a, ty)) = &acc {
             let next = match s.acc {
-                Some((_, _, x)) => k.build(&mut Build::new(ssa, cx.dialects()), *a, x, ty.clone(), At::Before(s.term)),
+                Some((_, _, x)) => k.build(&mut Build::new(ssa, cx.dialects()), *a, x, *ty, At::Before(s.term)),
                 None => *a,
             };
             args.push(next);
@@ -255,7 +254,7 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionI
         let rets: Vec<OpId> = ssa.region(body).blocks().iter().filter_map(|&b| ssa.block(b).last_op()).filter(|&t| ssa.op(t).is::<llvm::ReturnOp>()).collect();
         for t in rets {
             let Some(&v) = ssa.op(t).operands().first() else { continue };
-            let n = k.build(&mut Build::new(ssa, cx.dialects()), *a, v, ty.clone(), At::Before(t));
+            let n = k.build(&mut Build::new(ssa, cx.dialects()), *a, v, *ty, At::Before(t));
             ssa.op_mut(t).set_operand(0, n);
         }
     }

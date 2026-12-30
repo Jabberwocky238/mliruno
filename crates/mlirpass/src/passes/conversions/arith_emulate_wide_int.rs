@@ -196,7 +196,7 @@ impl Emu<'_, '_, '_> {
     }
 
     fn orig_ty(&self, v: ValueId) -> Ty {
-        self.orig.get(&v).cloned().unwrap_or_else(|| self.ty(v))
+        self.orig.get(&v).copied().unwrap_or_else(|| self.ty(v))
     }
 
     fn r(&self, o: OpId) -> ValueId {
@@ -352,8 +352,7 @@ impl Emu<'_, '_, '_> {
         let w = Shaped::int_width_of(ctx.elem(t), ctx).map_or(64, |(w, _)| w);
         let v = Scalar::Int(ApInt::new(w, k));
         let value = if vshape(ctx, t).is_some() { Const::splat(v, t).into_attr(ctx) } else { Const::scalar(v, t).into_attr(ctx) };
-        let h_result = t;
-        let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::Constant { value, result: t, ..Default::default() }, self.at);
         self.r(o)
     }
 
@@ -368,8 +367,7 @@ impl Emu<'_, '_, '_> {
         }
         let v = Scalar::Float(f.unwrap_or_else(|| ApFloat::from_f64(mlircontext::FloatKind::F64, x).unwrap_or_else(|| unreachable!())));
         let value = if vshape(ctx, t).is_some() { Const::splat(v, t).into_attr(ctx) } else { Const::scalar(v, t).into_attr(ctx) };
-        let h_result = t;
-        let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::Constant { value, result: t, ..Default::default() }, self.at);
         self.r(o)
     }
 
@@ -401,14 +399,14 @@ impl Emu<'_, '_, '_> {
         let result = self.ty(lhs);
         let at = self.at;
         let o = match k {
-            Bin::Add => self.rw.create_at(&arith::AddI { lhs, rhs, result: result, ..Default::default() }, at),
-            Bin::Sub => self.rw.create_at(&arith::SubI { lhs, rhs, result: result, ..Default::default() }, at),
-            Bin::Mul => self.rw.create_at(&arith::MulI { lhs, rhs, result: result, ..Default::default() }, at),
-            Bin::And => self.rw.create_at(&arith::AndI { lhs, rhs, result: result, ..Default::default() }, at),
-            Bin::Or => self.rw.create_at(&arith::OrI { lhs, rhs, result: result, ..Default::default() }, at),
-            Bin::Xor => self.rw.create_at(&arith::XOrI { lhs, rhs, result: result, ..Default::default() }, at),
-            Bin::Shl => self.rw.create_at(&arith::ShLI { lhs, rhs, result: result, ..Default::default() }, at),
-            Bin::Shru => self.rw.create_at(&arith::ShRUI { lhs, rhs, result: result, ..Default::default() }, at),
+            Bin::Add => self.rw.create_at(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Sub => self.rw.create_at(&arith::SubI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Mul => self.rw.create_at(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::And => self.rw.create_at(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Or => self.rw.create_at(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Xor => self.rw.create_at(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Shl => self.rw.create_at(&arith::ShLI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Shru => self.rw.create_at(&arith::ShRUI { lhs, rhs, result, ..Default::default() }, at),
         };
         self.r(o)
     }
@@ -419,9 +417,9 @@ impl Emu<'_, '_, '_> {
             return input;
         }
         let o = if signed {
-            self.rw.create_at(&arith::ExtSI { input, out: out, ..Default::default() }, self.at)
+            self.rw.create_at(&arith::ExtSI { input, out, ..Default::default() }, self.at)
         } else {
-            self.rw.create_at(&arith::ExtUI { input, out: out, ..Default::default() }, self.at)
+            self.rw.create_at(&arith::ExtUI { input, out, ..Default::default() }, self.at)
         };
         self.r(o)
     }
@@ -440,9 +438,8 @@ impl Emu<'_, '_, '_> {
         if parts.iter().all(|p| *p == parts[0]) {
             parts.truncate(1);
         }
-        let value = Const { ty: new.clone(), values: parts, elements: true }.into_attr(ctx);
-        let h_result = new;
-        let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
+        let value = Const { ty: new, values: parts, elements: true }.into_attr(ctx);
+        let o = self.rw.create_at(&arith::Constant { value, result: new, ..Default::default() }, self.at);
         Some(self.r(o))
     }
 
@@ -612,7 +609,7 @@ impl Emu<'_, '_, '_> {
         let new = self.conv(old)?;
         let comp = half_ty(ctx, new);
         let operand = self.append_x1(input);
-        let extended = self.ext(signed, operand, comp.clone());
+        let extended = self.ext(signed, operand, comp);
         if signed {
             let zero = self.splat(comp, 0);
             let sign = self.cmpi(CmpIPredicate::slt, extended, zero);
@@ -737,7 +734,7 @@ impl Emu<'_, '_, '_> {
         if let Some(c) = op.get::<func::Call>() {
             let operands: Vec<ValueId> = c.operands.iter().map(|&v| self.adapt(v)).collect();
             let results: Vec<Ty> = c.results.iter().map(|t| self.conv(*t)).collect::<Option<_>>()?;
-            let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
+            let results_ty: Vec<Ty> = results.clone();
             let n = self.rw.create_at(&func::Call { operands, results: results_ty, ..c }, self.at);
             return Some(Done::Replace(self.rw.ssa().op(n).results().to_vec()));
         }

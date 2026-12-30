@@ -408,7 +408,7 @@ pub(super) fn run<I: Isa>(exec: &(impl Executor + Sync), ssa: &mut StaticSingleA
     let stats = std::env::var_os("MLIRUNO_COALESCE_STATS").is_some();
     for ((f, (parked, job)), out) in funcs.into_iter().zip(pending).zip(outs.into_iter().flatten()) {
         if stats && let Ok(o) = &out {
-            let name = ssa.op(f).get::<func::FuncOp>().map(|x| x.sym_name.to_string()).unwrap_or_default();
+            let name = ssa.op(f).get::<func::FuncOp>().map(|x| x.sym_name).unwrap_or_default();
             let [m, ov, c, cx, ov_from, ov_to, group, sibling] = o.coalesce;
             if std::env::var_os("MLIRUNO_COALESCE_FAILS").is_some() {
                 for r in &o.coalesce_fails {
@@ -427,7 +427,7 @@ pub(super) fn run<I: Isa>(exec: &(impl Executor + Sync), ssa: &mut StaticSingleA
 fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<(), String> {
     let ctx = &ssa.ctx().clone();
     let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
-    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
+    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     if let Some(mut func) = ssa.op(f).get::<func::FuncOp>() {
         func.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: Vec::new().into() });
         ssa.op_mut(f).update(&func).map_err(|e| format!("{e:?}"))?;
@@ -769,7 +769,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 Some(&[taken, fall]) => fall.saturating_mul(16) <= taken,
                 _ => loops.iter().any(|(_, l)| l.contains(&x) && l.contains(&next) && !l.contains(&dest)) || sink,
             };
-            if !cold || !roles.invert(&mut self.cx.ssa, t) {
+            if !cold || !roles.invert(self.cx.ssa, t) {
                 continue;
             }
             moved.push(e);
@@ -1003,13 +1003,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     // 回边：`j` 的目标不在前驱块之后
                     let at = |x: BlockId| index.get(&x).copied();
                     let back = self.ssa().op(t).parent_block().and_then(at).zip(at(to)).is_some_and(|(p, q)| q <= p);
-                    if preds.len() == 1 && i == 1 && next.is_some() && taken == next && roles.invert(&mut self.cx.ssa, t) {
+                    if preds.len() == 1 && i == 1 && next.is_some() && taken == next && roles.invert(self.cx.ssa, t) {
                         self.cx.ssa.op_mut(t).set_successor(0, to);
                         continue;
                     }
                     // 回边（如循环体末尾 `b.eq 出口; b 循环头`）：条件取反直接跳回循环头，本块改成跳出口。每圈少一次跳转，
                     // 只有出循环那一次多走一条 `b`（同 LLVM 把回边放在条件跳转上）
-                    if preds.len() == 1 && i == 1 && back && let Some(exit) = taken && roles.invert(&mut self.cx.ssa, t) {
+                    if preds.len() == 1 && i == 1 && back && let Some(exit) = taken && roles.invert(self.cx.ssa, t) {
                         self.cx.ssa.op_mut(t).set_successor(0, to);
                         self.cx.ssa.op_mut(t).set_successor(1, b);
                         self.cx.ssa.op_mut(j).set_successor(0, exit);
@@ -1222,7 +1222,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if let At::After(o) = c.at {
             self.ra_store = Some(o);
         }
-        let ty = self.ssa().value(ra).ty().clone();
+        let ty = self.ssa().value(ra).ty();
         for r in rets {
             let mut c = Cursor { at: At::Before(r) };
             let v = self.isa.load(&mut self.cx, &mut c, ty, sp1, slot, lr);
@@ -1302,8 +1302,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 for v in chain {
                     let ty = self.isa.assign(ctx, self.ssa().value(v).ty(), u);
-                    let h_ty = ty;
-                    self.cx.ssa.value_mut(v).set_ty(h_ty);
+                    self.cx.ssa.value_mut(v).set_ty(ty);
                 }
             }
         }
@@ -1330,8 +1329,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             return v;
         }
         let ty = phys(ctx, self.isa, regs, class, n);
-        let h_ty = ty;
-        self.cx.ssa.block_mut(entry).add_arg(h_ty, None)
+        self.cx.ssa.block_mut(entry).add_arg(ty, None)
     }
 
     /// 新的 8 字节槽
@@ -1528,8 +1526,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             if ps.len() > 1 {
                                 // 元组：各单元都记上
                                 let t = self.isa.assign(ctx, self.ssa().value(r).ty(), n);
-                                let h_ty = t;
-                                self.cx.ssa.value_mut(r).set_ty(h_ty);
+                                self.cx.ssa.value_mut(r).set_ty(t);
                                 for (j, &u) in ps.iter().enumerate() {
                                     note(u, &mut saved);
                                     st.at.insert(u, Held { vregs: vec![vr], value: Some(r), part: Some(Part { index: j as u8, whole: true }) });
@@ -1554,14 +1551,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             match unit {
                                 Some(u) if u != n => {
                                     let t = self.isa.assign(ctx, self.ssa().value(r).ty(), u);
-                                    let h_ty = t;
-                                    self.cx.ssa.value_mut(r).set_ty(h_ty);
+                                    self.cx.ssa.value_mut(r).set_ty(t);
                                     after.push((r, l, vr));
                                 }
                                 _ => {
                                     let t = self.isa.assign(ctx, self.ssa().value(r).ty(), n);
-                                    let h_ty = t;
-                                    self.cx.ssa.value_mut(r).set_ty(h_ty);
+                                    self.cx.ssa.value_mut(r).set_ty(t);
                                     st.at.insert(l, Held { vregs: vec![vr], value: Some(r), part: None });
                                 }
                             }
@@ -1709,8 +1704,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let Some((class, _)) = self.isa.reg_of(ctx, self.ssa().value(r).ty()) else { continue };
             if let Some(z) = regs.class(class).and_then(|k| k.sink) {
                 let t = self.isa.assign(ctx, self.ssa().value(r).ty(), z);
-                let h_ty = t;
-                self.cx.ssa.value_mut(r).set_ty(h_ty);
+                self.cx.ssa.value_mut(r).set_ty(t);
             }
         }
     }

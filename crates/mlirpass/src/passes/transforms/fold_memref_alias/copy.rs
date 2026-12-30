@@ -58,7 +58,7 @@ impl<'a> IndexedCopy<'a> for amdgpu::GatherToLDSOp {
     fn inbounds(&self, rw: &Rewriter<'_, '_>) -> [bool; 2] {
         let ctx = rw.ctx();
         let t = rw.ssa().value(self.src).ty();
-        let fat = Shaped::memref(t, ctx).and_then(|m| m.memory_space(ctx).map(|a| alloc::format!("{a}", a = Printer::attr_text(ctx, a)))).is_some_and(|s| s.contains("fat_raw_buffer"));
+        let fat = Shaped::memref(t, ctx).and_then(|m| m.memory_space(ctx).map(|a| Printer::attr_text(ctx, a))).is_some_and(|s| s.contains("fat_raw_buffer"));
         [!fat, true]
     }
     fn moved(&self, _: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {

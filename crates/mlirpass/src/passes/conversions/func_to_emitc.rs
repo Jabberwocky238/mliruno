@@ -104,7 +104,7 @@ impl FuncToEmitC {
         }
         let result = match results.len() {
             0 => None,
-            1 => Some(results[0].clone()),
+            1 => Some(results[0]),
             _ => match multi_return_type(b, module, op, &results) {
                 Some(t) => Some(t),
                 None => return,
@@ -127,9 +127,9 @@ impl FuncToEmitC {
             &emitc::FuncOp {
                 sym_name: f.sym_name.clone(),
                 function_type: ctx.ty(TypeData::Function { inputs: inputs.clone().into(), results: result.into_iter().collect() }),
-                specifiers: specifier.map(|s| AttrData::Array((vec![ctx.str_attr(&s)]).into())).map(|a| ctx.attr(a)),
-                arg_attrs: f.arg_attrs.clone(),
-                res_attrs: f.res_attrs.clone(),
+                specifiers: specifier.map(|s| AttrData::Array((vec![ctx.str_attr(s)]).into())).map(|a| ctx.attr(a)),
+                arg_attrs: f.arg_attrs,
+                res_attrs: f.res_attrs,
                 sym_visibility: f.sym_visibility.clone(),
                 attrs,
                 ..Default::default()
@@ -200,13 +200,13 @@ impl FuncToEmitC {
         }
         let olds: Vec<ValueId> = b.ssa.op(op).results().to_vec();
         let news: Vec<Option<ValueId>> = if results.len() <= 1 {
-            let result_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
-            let n = b.op(&emitc::CallOp { callee: c.callee.clone(), operands, arg_attrs: c.arg_attrs.clone(), res_attrs: c.res_attrs.clone(), result: result_ty, attrs, ..Default::default() }, at);
+            let result_ty: Vec<Ty> = results.clone();
+            let n = b.op(&emitc::CallOp { callee: c.callee, operands, arg_attrs: c.arg_attrs, res_attrs: c.res_attrs, result: result_ty, attrs, ..Default::default() }, at);
             b.ssa.op(n).results().iter().map(|&v| Some(v)).collect()
         } else {
             let Some(st) = multi_return_type(b, module, op, &results) else { return };
-            let result_ty: Vec<Ty> = (&vec![st]).iter().map(|t| t).copied().collect();
-            let s = b.value(&emitc::CallOp { callee: c.callee.clone(), operands, result: result_ty, ..Default::default() }, at);
+            let result_ty: Vec<Ty> = [st].to_vec();
+            let s = b.value(&emitc::CallOp { callee: c.callee, operands, result: result_ty, ..Default::default() }, at);
             let mut out = Vec::with_capacity(olds.len());
             for (i, (&o, t)) in olds.iter().zip(&results).enumerate() {
                 out.push(b.ssa.value(o).has_uses().then(|| b.value(&emitc::MemberOp { member: format!("field{i}"), operand: s, result: *t, ..Default::default() }, at)));
@@ -244,7 +244,7 @@ fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Ty]
     let ctx = &b.ssa.ctx().clone();
     let mut name = String::from("return");
     for t in types {
-        let s: String = format!("{t}", t = Printer::type_text(ctx, *t)).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let s: String = Printer::type_text(ctx, *t).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
         name.push('_');
         name.push_str(&s);
     }
@@ -277,7 +277,7 @@ fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Ty]
         let r = b.ssa.op(c).regions()[0];
         let blk = b.ssa.region_mut(r).add_block();
         for (i, t) in types.iter().enumerate() {
-            b.op(&emitc::FieldOp { sym_name: format!("field{i}"), type_: t.clone(), ..Default::default() }, At::End(blk));
+            b.op(&emitc::FieldOp { sym_name: format!("field{i}"), type_: *t, ..Default::default() }, At::End(blk));
         }
     }
     Some(emitc::OpaqueType { value: format!("struct {name}") }.ty(ctx))

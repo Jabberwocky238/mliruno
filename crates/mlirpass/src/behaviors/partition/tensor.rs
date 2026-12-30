@@ -41,12 +41,11 @@ fn creator_maps(ssa: &StaticSingleAssignment<'_>, op: OpId, ty: Ty) -> Vec<Affin
 /// `make`：用（动态维大小，结果类型）建出新 op
 fn creator(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, res: Ty, dynamic: &[ValueId], result_shardings: &[Sharding], make: impl FnOnce(&mut Partitioner<'_, '_>, Vec<ValueId>, Ty) -> OpId) -> Result<Vec<ValueId>, String> {
     let s = result_shardings.first().cloned().unwrap_or_default();
-    let new_ty = if rank(ctx, res) > 0 { p.shard_type(ctx, res, &s) } else { res.clone() };
+    let new_ty = if rank(ctx, res) > 0 { p.shard_type(ctx, res, &s) } else { res };
     let (old, new) = (Shaped::dims_of(res, ctx).unwrap_or_default(), Shaped::dims_of(new_ty, ctx).unwrap_or_default());
     if !new.contains(&Shaped::DYNAMIC) {
         let c = p.clone_mapped(op);
-        let h_ty = new_ty;
-        p.set_result_type(c, 0, h_ty);
+        p.set_result_type(c, 0, new_ty);
         return Ok(p.ssa().op(c).results().to_vec());
     }
     let grid_name = s.grid().map(String::from).ok_or_else(|| String::from("a sharding with a grid is required"))?;
@@ -101,8 +100,8 @@ impl<'a> Partition<'a> for tensor::EmptyOp {
     }
 
     fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, 'a>, op: OpId, operands: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String> {
-        let result_ty = self.result.clone();
-        creator(ctx, p, op, result_ty, operands, result_shardings, |p, dynamic_sizes, result| p.create(&tensor::EmptyOp { dynamic_sizes, result: result, ..Default::default() }))
+        let result_ty = self.result;
+        creator(ctx, p, op, result_ty, operands, result_shardings, |p, dynamic_sizes, result| p.create(&tensor::EmptyOp { dynamic_sizes, result, ..Default::default() }))
     }
 }
 
@@ -119,7 +118,7 @@ impl<'a> Partition<'a> for tensor::SplatOp {
     fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, 'a>, op: OpId, operands: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String> {
         let input = operands.first().copied().unwrap_or(self.input);
         let dynamic = operands.get(1..).unwrap_or(&[]).to_vec();
-        let aggregate_ty = self.aggregate.clone();
-        creator(ctx, p, op, aggregate_ty, &dynamic, result_shardings, move |p, dynamic_sizes, aggregate| p.create(&tensor::SplatOp { input, dynamic_sizes, aggregate: aggregate, ..Default::default() }))
+        let aggregate_ty = self.aggregate;
+        creator(ctx, p, op, aggregate_ty, &dynamic, result_shardings, move |p, dynamic_sizes, aggregate| p.create(&tensor::SplatOp { input, dynamic_sizes, aggregate, ..Default::default() }))
     }
 }

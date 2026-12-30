@@ -122,9 +122,8 @@ impl MathToLibm {
                     if !matches!(ctx.ty_data(elem), TypeData::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) {
                         continue;
                     }
-                    let zero = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(ty.clone()) };
-                    let h_result = ty;
-                    let mut acc = b.value(&arith::Constant { value: ctx.attr(zero), result: h_result, ..Default::default() }, at);
+                    let zero = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(ty) };
+                    let mut acc = b.value(&arith::Constant { value: ctx.attr(zero), result: ty, ..Default::default() }, at);
                     let n: i64 = shape.iter().product();
                     for lin in 0..n {
                         let mut pos = alloc::vec![0i64; shape.len()];
@@ -136,11 +135,10 @@ impl MathToLibm {
                         let static_position = ctx.dense_array(64, &pos[..]);
                         let scalars: Vec<ValueId> = operands
                             .iter()
-                            .map(|&v| b.value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: elem, ..Default::default() }, at))
+                            .map(|&v| b.value(&vector::ExtractOp { source: v, static_position, result: elem, ..Default::default() }, at))
                             .collect();
                         let Some(x) = scalar(&mut b, base, elem, &scalars, at, &mut need) else { break };
-                        let h1 = ty;
-                        acc = b.value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: h1, ..Default::default() }, at);
+                        acc = b.value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: ty, ..Default::default() }, at);
                     }
                     acc
                 }
@@ -201,7 +199,7 @@ fn call(b: &mut Build<'_, '_>, name: String, ty: Ty, operands: &[ValueId], at: A
     let ctx = &b.ssa.ctx().clone();
     let c = b.op(
         &func::Call {
-            callee: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name.clone())]).into())),
+            callee: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())),
             operands: operands.to_vec(),
             results: alloc::vec![ty],
             ..Default::default()
@@ -209,7 +207,7 @@ fn call(b: &mut Build<'_, '_>, name: String, ty: Ty, operands: &[ValueId], at: A
         at,
     );
     if !need.iter().any(|(n, _)| *n == name) {
-        need.push((name, Signature { inputs: alloc::vec![ty.clone(); operands.len()], results: alloc::vec![ty.clone()] }));
+        need.push((name, Signature { inputs: alloc::vec![ty; operands.len()], results: alloc::vec![ty] }));
     }
     b.ssa.op(c).results()[0]
 }

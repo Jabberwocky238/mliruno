@@ -92,7 +92,7 @@ impl DataLayout for MlirDefaultLayout {
                 Some((size, size.next_power_of_two()))
             }
             _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
-                let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
+                let [Dim::Static(n)] = s.shape? else { return None };
                 let (es, _) = self.scalar(ctx, s.elem)?;
                 let size = u64::try_from(*n).ok()?.next_power_of_two().checked_mul(es)?;
                 Some((size, size.next_power_of_two()))
@@ -109,7 +109,7 @@ pub(crate) fn fixed_vector<'t>(ctx: &Context, t: Ty) -> Option<(u64, Ty)> {
     if s.kind != ShapedKind::Vector {
         return None;
     }
-    let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
+    let [Dim::Static(n)] = s.shape? else { return None };
     Some((u64::try_from(*n).ok()?, s.elem))
 }
 
@@ -200,7 +200,7 @@ fn offset_of(ssa: &StaticSingleAssignment<'_>, elem: Attr, raw: Attr, dynamic: &
     let AttrData::DenseArray { values, .. } = ctx.attr_data(raw) else { return None };
     let mut dynamic = dynamic.iter();
     let mut off: i64 = 0;
-    let mut cur: Ty = t.clone();
+    let mut cur: Ty = *t;
     for (i, v) in values.iter().enumerate() {
         let mut k: i64 = *v;
         if k == DYNAMIC {

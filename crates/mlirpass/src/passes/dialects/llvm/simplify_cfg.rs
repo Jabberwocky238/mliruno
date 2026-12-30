@@ -84,8 +84,7 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
             return false;
         }
         let ty = Ty::I1;
-        let h_res = ty;
-        let c1 = rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: lone_pred, res: h_res, ..Default::default() }, op);
+        let c1 = rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: lone_pred, res: ty, ..Default::default() }, op);
         let mut args = Vec::with_capacity(a.1.len());
         let mut c2 = None;
         for (&va, &vb) in a.1.iter().zip(&b.1) {
@@ -93,8 +92,7 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
                 args.push(va);
                 continue;
             }
-            let h_res = ty;
-            let c = *c2.get_or_insert_with(|| rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: pick_pred, res: h_res, ..Default::default() }, op));
+            let c = *c2.get_or_insert_with(|| rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: pick_pred, res: ty, ..Default::default() }, op));
             let res_id = rw.ssa().value(va).ty();
             args.push(rw.create_value(&llvm::SelectOp { condition: c, true_value: va, false_value: vb, res: res_id, ..Default::default() }, op));
         }
@@ -727,12 +725,9 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) 
         }
         // 走到 Y 的条件：side 真时 c1 && (f_is_true ? !c2 : c2)；side 假时 !c1 && (…)，即 F 一侧
         let t1 = rw.llvm_const_bits(ctx, 1, u64::from(true), mlircontext::At::Before(op));
-        let h_res = mlircontext::Ty::I1;
-        let c2y = if f_is_true { rw.create_value(&llvm::XOrOp { lhs: c2, rhs: t1, res: h_res, ..Default::default() }, op) } else { c2 };
-        let h_res = mlircontext::Ty::I1;
-        let c1y = if side { c1 } else { rw.create_value(&llvm::XOrOp { lhs: c1, rhs: t1, res: h_res, ..Default::default() }, op) };
-        let h_res = mlircontext::Ty::I1;
-        let cy = rw.create_value(&llvm::AndOp { lhs: c1y, rhs: c2y, res: h_res, ..Default::default() }, op);
+        let c2y = if f_is_true { rw.create_value(&llvm::XOrOp { lhs: c2, rhs: t1, res: mlircontext::Ty::I1, ..Default::default() }, op) } else { c2 };
+        let c1y = if side { c1 } else { rw.create_value(&llvm::XOrOp { lhs: c1, rhs: t1, res: mlircontext::Ty::I1, ..Default::default() }, op) };
+        let cy = rw.create_value(&llvm::AndOp { lhs: c1y, rhs: c2y, res: mlircontext::Ty::I1, ..Default::default() }, op);
         let n = llvm::CondBrOp { condition: cy, true_dest: y, true_dest_operands: y_ops, false_dest: f, false_dest_operands: f_ops.clone(), ..Default::default() };
         rw.create(&n, op);
         rw.replace(op, &[]);
@@ -1083,7 +1078,7 @@ impl<'a> Rule<'a> for CondBr {
         if t.is_some() || f.is_some() {
             let (true_dest, true_dest_operands) = t.unwrap_or((r.true_dest, r.true_dest_operands.clone()));
             let (false_dest, false_dest_operands) = f.unwrap_or((r.false_dest, r.false_dest_operands.clone()));
-            let n = llvm::CondBrOp { condition: r.condition, branch_weights: r.branch_weights.clone(), true_dest, true_dest_operands, false_dest, false_dest_operands, ..Default::default() };
+            let n = llvm::CondBrOp { condition: r.condition, branch_weights: r.branch_weights, true_dest, true_dest_operands, false_dest, false_dest_operands, ..Default::default() };
             rw.create(&n, op);
             rw.replace(op, &[]);
             return true;
@@ -1336,7 +1331,7 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (
     if cs.is_empty() {
         return replace_with_br(rw, root, default.0, default.1);
     }
-    let ty = rw.ssa().value(s.value).ty().clone();
+    let ty = rw.ssa().value(s.value).ty();
     let vs: Vec<alloc::string::String> = cs.iter().map(|c| alloc::format!("{}", c.value)).collect();
     let case_values = Some(AttrData::Builtin {
         name: ctx.sym("dense"),
@@ -1457,10 +1452,9 @@ impl<'a> Rule<'a> for Switch {
             && !on_own_args(ssa, op, r.value)
         {
             let ty_id = ssa.value(r.value).ty();
-            let ty = ssa.value(r.value).ty().clone();
-            let k = rw.create_value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((c.value) as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, op);
-            let h_res = mlircontext::Ty::I1;
-            let cmp = rw.create_value(&llvm::ICmpOp { lhs: r.value, rhs: k, predicate: llvm::ICmpPredicate::Eq, res: h_res, ..Default::default() }, op);
+            let ty = ssa.value(r.value).ty();
+            let k = rw.create_value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((c.value) as i128, Some(ty))), res: ty_id, ..Default::default() }, op);
+            let cmp = rw.create_value(&llvm::ICmpOp { lhs: r.value, rhs: k, predicate: llvm::ICmpPredicate::Eq, res: mlircontext::Ty::I1, ..Default::default() }, op);
             let n = llvm::CondBrOp { condition: cmp, branch_weights: make_weights(ctx, &[c.weight, dw]), true_dest: c.dest, true_dest_operands: c.operands.clone(), false_dest: default.0, false_dest_operands: default.1, ..Default::default() };
             rw.create(&n, op);
             rw.erase(op);
@@ -1527,6 +1521,12 @@ fn forward_tag_args(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> 
         return rw.set_branch_operands(rw.behaviors().branch(), op, k, ops);
     }
     false
+}
+
+/// 条件跳转 `t` 的条件、真去向与实参、假去向与实参：按字段直接读，不转整个结构体（分支权重、循环标注等属性不用拷）
+fn cond_br<'s>(ssa: &'s StaticSingleAssignment<'_>, t: OpId) -> Option<(ValueId, BlockId, &'s [ValueId], BlockId, &'s [ValueId])> {
+    use llvm::CondBrOp as C;
+    Some((C::condition_of(ssa, t)?, C::true_dest_of(ssa, t)?, C::true_dest_operands_of(ssa, t)?, C::false_dest_of(ssa, t)?, C::false_dest_operands_of(ssa, t)?))
 }
 
 #[cfg(test)]
@@ -2140,10 +2140,4 @@ llvm.func @f(%c: i1, %p: !llvm.ptr, %x: i64, %y: i64) -> i64 {
         let got = run(src);
         assert_eq!(got, want, "{got}");
     }
-}
-
-/// 条件跳转 `t` 的条件、真去向与实参、假去向与实参：按字段直接读，不转整个结构体（分支权重、循环标注等属性不用拷）
-fn cond_br<'s>(ssa: &'s StaticSingleAssignment<'_>, t: OpId) -> Option<(ValueId, BlockId, &'s [ValueId], BlockId, &'s [ValueId])> {
-    use llvm::CondBrOp as C;
-    Some((C::condition_of(ssa, t)?, C::true_dest_of(ssa, t)?, C::true_dest_operands_of(ssa, t)?, C::false_dest_of(ssa, t)?, C::false_dest_operands_of(ssa, t)?))
 }

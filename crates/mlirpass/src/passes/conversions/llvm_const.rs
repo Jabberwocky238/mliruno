@@ -22,8 +22,8 @@ impl<'r, 's, 'a> LlvmConst<'r, 's, 'a> {
     /// 整数 `v : ty`（形状类型写成 splat `dense<v>`）
     pub(super) fn int(self, ctx: &Context, ty: Ty, v: i64) -> ValueId {
         let value = match ty {
-            _ if let Some(_s) = Shaped::of(ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{v}>")), ty: Some(ty.clone()) }),
-            _ => ctx.attr(AttrData::int(v as i128, Some(ty.clone()))),
+            _ if let Some(_s) = Shaped::of(ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{v}>")), ty: Some(ty) }),
+            _ => ctx.attr(AttrData::int(v as i128, Some(ty))),
         };
         let res = ty;
         Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res, ..Default::default() })
@@ -39,8 +39,8 @@ impl<'r, 's, 'a> LlvmConst<'r, 's, 'a> {
     /// 浮点字面量 `lit : ty`（形状类型写成 splat `dense<lit>`）
     pub(super) fn float(self, ctx: &Context, ty: Ty, lit: &str) -> ValueId {
         let value = match ty {
-            _ if let Some(_s) = Shaped::of(ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{lit}>")), ty: Some(ty.clone()) }),
-            _ => Scalar::parse(ctx, lit, ty).expect("浮点字面量").into_attr(ctx, ty.clone()),
+            _ if let Some(_s) = Shaped::of(ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{lit}>")), ty: Some(ty) }),
+            _ => Scalar::parse(ctx, lit, ty).expect("浮点字面量").into_attr(ctx, ty),
         };
         let res = ty;
         Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res, ..Default::default() })

@@ -76,9 +76,9 @@ pub(super) fn convert(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     } else if r.is::<vector::BitCastOp>() {
         unary(ctx, c, op, |c, s, t| c.rw.create_value(&vector::BitCastOp { source: s, result: t, ..Default::default() }, op))
     } else if let Some(t) = r.get::<vector::TransposeOp>() {
-        let perm = t.permutation.clone();
+        let perm = t.permutation;
         c.info.opnd(op, 0).is_some_and(Layout::for_workgroup)
-            && unary(ctx, c, op, move |c, s, t| c.rw.create_value(&vector::TransposeOp { vector: s, permutation: perm.clone(), result: t, ..Default::default() }, op))
+            && unary(ctx, c, op, move |c, s, t| c.rw.create_value(&vector::TransposeOp { vector: s, permutation: perm, result: t, ..Default::default() }, op))
     } else if r.is::<vector::MultiDimReductionOp>() {
         multi_reduction(ctx, c, op)
     } else if r.is::<vector::ConstantMaskOp>() || r.is::<vector::CreateMaskOp>() {
@@ -148,8 +148,8 @@ fn load_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             const_offsets: statics,
             packed: false,
             transpose: None,
-            layout: layout.clone(),
-            value: ctx.vector(&dt.shape, elem.clone()),
+            layout,
+            value: ctx.vector(&dt.shape, elem),
             ..l.clone()
         };
         ps.push(c.rw.create_value(&n, op));
@@ -164,7 +164,7 @@ fn store_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let layout = drop_sg(ctx, of(ctx, s.layout).as_ref());
     for ((v, d), off) in c.st.pieces(s.value).into_iter().zip(c.st.pieces(s.tensor_desc)).zip(offs) {
         let (dynamic, statics) = split_mixed(ctx, &off);
-        c.rw.create(&xegpu::StoreNdOp { value: v, tensor_desc: d, offsets: dynamic, const_offsets: statics, layout: layout.clone(), ..s.clone() }, op);
+        c.rw.create(&xegpu::StoreNdOp { value: v, tensor_desc: d, offsets: dynamic, const_offsets: statics, layout, ..s.clone() }, op);
     }
     true
 }
@@ -175,7 +175,7 @@ fn prefetch_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let layout = drop_sg(ctx, of(ctx, p.layout).as_ref());
     for (d, off) in c.st.pieces(p.tensor_desc).into_iter().zip(offs) {
         let (dynamic, statics) = split_mixed(ctx, &off);
-        c.rw.create(&xegpu::PrefetchNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, layout: layout.clone(), ..p.clone() }, op);
+        c.rw.create(&xegpu::PrefetchNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, layout, ..p.clone() }, op);
     }
     true
 }
@@ -296,7 +296,7 @@ fn unary(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId, mut make: impl FnMut(&
     if fixed_vector_dims(ctx, ty(c, src)).is_none() {
         return false;
     }
-    let ps = c.st.pieces(src).into_iter().map(|s| make(c, s, nt.clone())).collect();
+    let ps = c.st.pieces(src).into_iter().map(|s| make(c, s, nt)).collect();
     c.st.set(c.rw.ssa().op(op).results()[0], ps);
     true
 }
@@ -362,8 +362,7 @@ fn elementwise(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             c.rw.set_operand(k, j, l[i]);
         }
         let kr = c.rw.ssa().op(k).results()[0];
-        let h_ty = nt;
-        c.rw.set_result_type(k, kr, h_ty);
+        c.rw.set_result_type(k, kr, nt);
         c.st.strip.push(k);
         ps.push(kr);
     }
@@ -378,7 +377,7 @@ fn slm_type(ctx: &Context, bytes: i64) -> Ty {
 
 /// `!xegpu.mem_desc<形状x元素>`
 fn mem_desc_type(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
-    xegpu::MemDesc { shape: shape.to_vec(), elem: elem, mem_layout: None }.ty(ctx)
+    xegpu::MemDesc { shape: shape.to_vec(), elem, mem_layout: None }.ty(ctx)
 }
 
 fn elem_bytes(ctx: &Context, t: Ty) -> Option<i64> {
@@ -433,7 +432,7 @@ fn convert_layout(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let mut ps = Vec::new();
     for cs in loads {
         let (dynamic, statics) = dyn_offsets(ctx, &cs);
-        ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets: dynamic, const_offsets: statics, layout: layout.clone(), res: lt, ..Default::default() }, op));
+        ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets: dynamic, const_offsets: statics, layout, res: lt, ..Default::default() }, op));
     }
     c.st.set(res, ps);
     true
@@ -449,13 +448,13 @@ fn constant(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     }
     let res = c.rw.ssa().op(op).results()[0];
     if cv.is_splat() {
-        let a = Const::splat(cv.values[0], nt.clone()).into_attr(ctx);
-        let ps = (0..n).map(|_| c.rw.create_value(&arith::Constant { value: a.clone(), result: nt, ..Default::default() }, op)).collect();
+        let a = Const::splat(cv.values[0], nt).into_attr(ctx);
+        let ps = (0..n).map(|_| c.rw.create_value(&arith::Constant { value: a, result: nt, ..Default::default() }, op)).collect();
         c.st.set(res, ps);
         return true;
     }
     if sub == wg_shape {
-        let v = c.rw.create_value(&arith::Constant { value: k.value.clone(), result: k.result.clone(), ..Default::default() }, op);
+        let v = c.rw.create_value(&arith::Constant { value: k.value, result: k.result, ..Default::default() }, op);
         c.st.set(res, vec![v]);
         return true;
     }
@@ -477,7 +476,7 @@ fn constant(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     }
     let (tr, tc) = if sub.len() == 1 { (1, sub[0]) } else { (sub[0], sub[sub.len() - 1]) };
     let base_vals: Vec<Scalar> = (0..tr).flat_map(|r| (0..tc).map(move |q| (r, q))).map(|(r, q)| cv.values[(r * cols + q) as usize]).collect();
-    let base_attr = Const { ty: nt.clone(), values: base_vals, elements: true }.into_attr(ctx);
+    let base_attr = Const { ty: nt, values: base_vals, elements: true }.into_attr(ctx);
     let base = c.rw.create_value(&arith::Constant { value: base_attr, result: nt, ..Default::default() }, op);
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &wg_shape, op) else { return false };
@@ -521,7 +520,7 @@ fn load_gather(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let new_layout = drop_sg(ctx, Some(&layout));
     let mut ps = Vec::new();
     for (o, m) in os.into_iter().zip(ms) {
-        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(ctx, l.chunk_size)), layout: new_layout.clone(), contiguity: None, value: nt, ..l.clone() };
+        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(ctx, l.chunk_size)), layout: new_layout, contiguity: None, value: nt, ..l.clone() };
         ps.push(c.rw.create_value(&n, op));
     }
     c.st.set(c.rw.ssa().op(op).results()[0], ps);
@@ -537,7 +536,7 @@ fn store_scatter(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some((os, ms)) = gathered(ctx, c, s.offsets, s.mask) else { return false };
     let new_layout = drop_sg(ctx, Some(&layout));
     for ((v, o), m) in c.st.pieces(s.value).into_iter().zip(os).zip(ms) {
-        let n = xegpu::StoreScatterOp { value: v, offsets: o, mask: m, chunk_size: Some(chunk_attr(ctx, s.chunk_size)), layout: new_layout.clone(), contiguity: None, ..s.clone() };
+        let n = xegpu::StoreScatterOp { value: v, offsets: o, mask: m, chunk_size: Some(chunk_attr(ctx, s.chunk_size)), layout: new_layout, contiguity: None, ..s.clone() };
         c.rw.create(&n, op);
     }
     true
@@ -554,7 +553,7 @@ fn load_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let mut ps = Vec::new();
     for off in offs {
         let (dynamic, statics) = split_mixed(ctx, &off);
-        ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: l.mem_desc, offsets: dynamic, const_offsets: statics, subgroup_block_io: false, layout: new_layout.clone(), res: nt, ..Default::default() }, op));
+        ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: l.mem_desc, offsets: dynamic, const_offsets: statics, subgroup_block_io: false, layout: new_layout, res: nt, ..Default::default() }, op));
     }
     c.st.set(c.rw.ssa().op(op).results()[0], ps);
     true
@@ -569,7 +568,7 @@ fn store_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let new_layout = drop_sg(ctx, Some(&layout));
     for (v, off) in c.st.pieces(s.data).into_iter().zip(offs) {
         let (dynamic, statics) = split_mixed(ctx, &off);
-        c.rw.create(&xegpu::StoreMatrixOp { data: v, mem_desc: s.mem_desc, offsets: dynamic, const_offsets: statics, subgroup_block_io: false, layout: new_layout.clone(), ..Default::default() }, op);
+        c.rw.create(&xegpu::StoreMatrixOp { data: v, mem_desc: s.mem_desc, offsets: dynamic, const_offsets: statics, subgroup_block_io: false, layout: new_layout, ..Default::default() }, op);
     }
     true
 }
@@ -598,7 +597,7 @@ fn mask(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some((l, sub, nt, _)) = result_split(ctx, c, op) else { return false };
     let sizes: Vec<ValueId> = match (r.get::<vector::ConstantMaskOp>(), r.get::<vector::CreateMaskOp>()) {
         (Some(cm), _) => ints(ctx, cm.mask_dim_sizes).into_iter().map(|k| c.rw.index_const(ctx, k, At::Before(op))).collect(),
-        (_, Some(cm)) => cm.mask_dim_sizes.clone(),
+        (_, Some(cm)) => cm.mask_dim_sizes,
         _ => return false,
     };
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
@@ -646,7 +645,7 @@ fn combine(ctx: &Context, c: &mut Cx<'_, '_, '_>, kind: CombiningKind, a: ValueI
 /// 归约的中性元（MLIR `createReductionNeutralValue`）
 fn neutral(ctx: &Context, c: &mut Cx<'_, '_, '_>, ty: Ty, kind: CombiningKind, op: OpId) -> Option<ValueId> {
     let elem = ctx.elem(ty);
-    let elem = if fixed_vector_dims(ctx, ty).is_some() { elem } else { ty.clone() };
+    let elem = if fixed_vector_dims(ctx, ty).is_some() { elem } else { ty };
     let lit = match kind {
         CombiningKind::add | CombiningKind::xor | CombiningKind::or | CombiningKind::maxui => "0",
         CombiningKind::mul | CombiningKind::and => "1",
@@ -655,7 +654,7 @@ fn neutral(ctx: &Context, c: &mut Cx<'_, '_, '_>, ty: Ty, kind: CombiningKind, o
         _ => return None,
     };
     let s = Scalar::parse(ctx, lit, elem)?;
-    let value = if fixed_vector_dims(ctx, ty).is_some() { Const::splat(s, ty.clone()).into_attr(ctx) } else { Const { ty: ty.clone(), values: vec![s], elements: false }.into_attr(ctx) };
+    let value = if fixed_vector_dims(ctx, ty).is_some() { Const::splat(s, ty).into_attr(ctx) } else { Const { ty, values: vec![s], elements: false }.into_attr(ctx) };
     Some(c.rw.create_value(&arith::Constant { value, result: ty, ..Default::default() }, op))
 }
 
@@ -673,10 +672,10 @@ fn multi_reduction(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let elem = ctx.elem(m.dest);
     let scalar = fixed_vector_dims(ctx, m.dest).is_none();
     let dst = match fixed_vector_dims(ctx, m.dest) {
-        Some(d) => ctx.vector(&layout.sg_shape_and_count(&d).0, elem.clone()),
-        None => m.dest.clone(),
+        Some(d) => ctx.vector(&layout.sg_shape_and_count(&d).0, elem),
+        None => m.dest,
     };
-    let elem = if scalar { m.dest.clone() } else { elem };
+    let elem = if scalar { m.dest } else { elem };
     let mut locals = Vec::new();
     for &s in &srcs {
         let Some(n) = neutral(ctx, c, dst, kind, op) else { return false };
@@ -697,7 +696,7 @@ fn multi_reduction(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     for &d in &red {
         store_shape[d as usize] = 1;
     }
-    let st_ty = ctx.vector(&store_shape, elem.clone());
+    let st_ty = ctx.vector(&store_shape, elem);
     let data: Vec<ValueId> = locals
         .iter()
         .map(|&l| {
@@ -708,8 +707,8 @@ fn multi_reduction(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             }
         })
         .collect();
-    let mut slm_shape = src_shape.clone();
-    let mut slm_data = sg_data.clone();
+    let mut slm_shape = src_shape;
+    let mut slm_data = sg_data;
     for &d in &red {
         slm_shape[d as usize] = sg_layout[d as usize];
         slm_data[d as usize] = 1;

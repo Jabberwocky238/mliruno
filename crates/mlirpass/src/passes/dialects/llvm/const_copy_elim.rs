@@ -117,7 +117,7 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
         } else if let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() {
             let fs = pointer_fields(ssa, o);
             if !fs.is_empty() {
-                table.insert(g.sym_name.clone(), fs);
+                table.insert(g.sym_name, fs);
             }
         }
     }
@@ -216,7 +216,7 @@ fn fold_const_loads(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &
         let v = (0..n).fold(0u64, |acc, i| acc | byte(off + i) << (8 * i));
         // 按有符号写（`i8` 的 200 写成 -56），同常量层读回的约定
         let signed = ((v << (64 - w)) as i64) >> (64 - w);
-        let ty = ssa.value(res).ty().clone();
+        let ty = ssa.value(res).ty();
         let c = llvm::ConstantOp { value: ctx.attr(AttrData::int(signed.into(), Some(ty))), res: ssa.value(res).ty(), ..Default::default() };
         let new = Build::new(ssa, cx.dialects()).value(&c, At::Before(o));
         ssa.value_mut(res).replace_all_uses(new);
@@ -288,8 +288,7 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
         if !res.all(|r| r == first) {
             continue;
         }
-        let h1 = mlircontext::Ty::I1;
-        let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(first)), res: h1, ..Default::default() }, At::Before(o));
+        let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(first)), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(o));
         let r = ssa.op(o).results()[0];
         ssa.value_mut(r).replace_all_uses(k1);
         ssa.op_mut(o).erase();
@@ -311,7 +310,7 @@ impl<E: Executor + Sync> Pass<E> for ConstantCopyElim {
             fold_const_loads(cx, ssa, &all);
             return Ok(());
         }
-        let consts: BTreeSet<String> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).map(|g| g.sym_name.clone()).collect();
+        let consts: BTreeSet<String> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).map(|g| g.sym_name).collect();
         devirtualize(cx, ssa, &all);
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         fold_table_compares(cx, ssa, &all);

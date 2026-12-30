@@ -22,7 +22,7 @@ const GFX950: Chipset = Chipset::new(9, 5, 0);
 
 /// 元素类型（标量就是自己）
 fn elem(ctx: &Context, t: Ty) -> Ty {
-    ctx.elem(t).clone()
+    ctx.elem(t)
 }
 
 fn is(ctx: &Context, t: Ty, k: FloatKind) -> bool {
@@ -162,7 +162,7 @@ fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool)
         return v;
     }
     let n = ctx.element_count(t).unwrap_or(0) as i64;
-    let e = ctx.elem(t).clone();
+    let e = ctx.elem(t);
     if is(ctx, e, FloatKind::BF16) && !allow_bf16 {
         return bitcast(rw, op, v, ctx.vector(&[n], int(ctx, 16)));
     }
@@ -185,51 +185,51 @@ fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: Va
     let blgp = rocdl::MFMAPermB::from_index(blgp_bits).unwrap_or(rocdl::MFMAPermB::none);
     let neg = rocdl::MFMANegModifier::from_index(blgp_bits).unwrap_or(rocdl::MFMANegModifier::none);
     Some(match name {
-        "rocdl.mfma.f32.16x16x16bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x16bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x16f16" => make(rw, op, &rocdl::MfmaF3216x16x16f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x1f32" => make(rw, op, &rocdl::MfmaF3216x16x1f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x2bf16" => make(rw, op, &rocdl::MfmaF3216x16x2bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.bf16" => make(rw, op, &rocdl::MfmaF3216x16x32Bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.bf8.bf8" => make(rw, op, &rocdl::MfmaF3216x16x32Bf8Bf8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.bf8.fp8" => make(rw, op, &rocdl::MfmaF3216x16x32Bf8Fp8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.f16" => make(rw, op, &rocdl::MfmaF3216x16x32F16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.fp8.bf8" => make(rw, op, &rocdl::MfmaF3216x16x32Fp8Bf8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.fp8.fp8" => make(rw, op, &rocdl::MfmaF3216x16x32Fp8Fp8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x4bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x4bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x4f16" => make(rw, op, &rocdl::MfmaF3216x16x4f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x4f32" => make(rw, op, &rocdl::MfmaF3216x16x4f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x8.xf32" => make(rw, op, &rocdl::MfmaF3216x16x8Xf32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.16x16x8bf16" => make(rw, op, &rocdl::MfmaF3216x16x8bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.bf16" => make(rw, op, &rocdl::MfmaF3232x32x16Bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.bf8.bf8" => make(rw, op, &rocdl::MfmaF3232x32x16Bf8Bf8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.bf8.fp8" => make(rw, op, &rocdl::MfmaF3232x32x16Bf8Fp8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.f16" => make(rw, op, &rocdl::MfmaF3232x32x16F16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.fp8.bf8" => make(rw, op, &rocdl::MfmaF3232x32x16Fp8Bf8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.fp8.fp8" => make(rw, op, &rocdl::MfmaF3232x32x16Fp8Fp8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x1f32" => make(rw, op, &rocdl::MfmaF3232x32x1f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x2bf16" => make(rw, op, &rocdl::MfmaF3232x32x2bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x2f32" => make(rw, op, &rocdl::MfmaF3232x32x2f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x4.xf32" => make(rw, op, &rocdl::MfmaF3232x32x4Xf32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x4bf16" => make(rw, op, &rocdl::MfmaF3232x32x4bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x4bf16.1k" => make(rw, op, &rocdl::MfmaF3232x32x4bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x4f16" => make(rw, op, &rocdl::MfmaF3232x32x4f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x8bf16.1k" => make(rw, op, &rocdl::MfmaF3232x32x8bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.32x32x8f16" => make(rw, op, &rocdl::MfmaF3232x32x8f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.4x4x1f32" => make(rw, op, &rocdl::MfmaF324x4x1f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.4x4x2bf16" => make(rw, op, &rocdl::MfmaF324x4x2bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.4x4x4bf16.1k" => make(rw, op, &rocdl::MfmaF324x4x4bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f32.4x4x4f16" => make(rw, op, &rocdl::MfmaF324x4x4f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f64.16x16x4f64" => make(rw, op, &rocdl::MfmaF6416x16x4f64Op { a, b, c, cbsz, abid, blgp: neg, res: res, ..Default::default() }),
-        "rocdl.mfma.f64.4x4x4f64" => make(rw, op, &rocdl::MfmaF644x4x4f64Op { a, b, c, cbsz, abid, blgp: neg, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.16x16x16i8" => make(rw, op, &rocdl::MfmaI3216x16x16i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.16x16x32.i8" => make(rw, op, &rocdl::MfmaI3216x16x32I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.16x16x4i8" => make(rw, op, &rocdl::MfmaI3216x16x4i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.16x16x64.i8" => make(rw, op, &rocdl::MfmaI3216x16x64I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.32x32x16.i8" => make(rw, op, &rocdl::MfmaI3232x32x16I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.32x32x32.i8" => make(rw, op, &rocdl::MfmaI3232x32x32I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.32x32x4i8" => make(rw, op, &rocdl::MfmaI3232x32x4i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.32x32x8i8" => make(rw, op, &rocdl::MfmaI3232x32x8i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.i32.4x4x4i8" => make(rw, op, &rocdl::MfmaI324x4x4i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x16bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x16bf161kOp { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x16f16" => make(rw, op, &rocdl::MfmaF3216x16x16f16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x1f32" => make(rw, op, &rocdl::MfmaF3216x16x1f32Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x2bf16" => make(rw, op, &rocdl::MfmaF3216x16x2bf16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.bf16" => make(rw, op, &rocdl::MfmaF3216x16x32Bf16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.bf8.bf8" => make(rw, op, &rocdl::MfmaF3216x16x32Bf8Bf8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.bf8.fp8" => make(rw, op, &rocdl::MfmaF3216x16x32Bf8Fp8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.f16" => make(rw, op, &rocdl::MfmaF3216x16x32F16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.fp8.bf8" => make(rw, op, &rocdl::MfmaF3216x16x32Fp8Bf8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.fp8.fp8" => make(rw, op, &rocdl::MfmaF3216x16x32Fp8Fp8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x4bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x4bf161kOp { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x4f16" => make(rw, op, &rocdl::MfmaF3216x16x4f16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x4f32" => make(rw, op, &rocdl::MfmaF3216x16x4f32Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x8.xf32" => make(rw, op, &rocdl::MfmaF3216x16x8Xf32Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x8bf16" => make(rw, op, &rocdl::MfmaF3216x16x8bf16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.bf16" => make(rw, op, &rocdl::MfmaF3232x32x16Bf16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.bf8.bf8" => make(rw, op, &rocdl::MfmaF3232x32x16Bf8Bf8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.bf8.fp8" => make(rw, op, &rocdl::MfmaF3232x32x16Bf8Fp8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.f16" => make(rw, op, &rocdl::MfmaF3232x32x16F16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.fp8.bf8" => make(rw, op, &rocdl::MfmaF3232x32x16Fp8Bf8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.fp8.fp8" => make(rw, op, &rocdl::MfmaF3232x32x16Fp8Fp8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x1f32" => make(rw, op, &rocdl::MfmaF3232x32x1f32Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x2bf16" => make(rw, op, &rocdl::MfmaF3232x32x2bf16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x2f32" => make(rw, op, &rocdl::MfmaF3232x32x2f32Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x4.xf32" => make(rw, op, &rocdl::MfmaF3232x32x4Xf32Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x4bf16" => make(rw, op, &rocdl::MfmaF3232x32x4bf16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x4bf16.1k" => make(rw, op, &rocdl::MfmaF3232x32x4bf161kOp { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x4f16" => make(rw, op, &rocdl::MfmaF3232x32x4f16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x8bf16.1k" => make(rw, op, &rocdl::MfmaF3232x32x8bf161kOp { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x8f16" => make(rw, op, &rocdl::MfmaF3232x32x8f16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.4x4x1f32" => make(rw, op, &rocdl::MfmaF324x4x1f32Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.4x4x2bf16" => make(rw, op, &rocdl::MfmaF324x4x2bf16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.4x4x4bf16.1k" => make(rw, op, &rocdl::MfmaF324x4x4bf161kOp { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f32.4x4x4f16" => make(rw, op, &rocdl::MfmaF324x4x4f16Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.f64.16x16x4f64" => make(rw, op, &rocdl::MfmaF6416x16x4f64Op { a, b, c, cbsz, abid, blgp: neg, res, ..Default::default() }),
+        "rocdl.mfma.f64.4x4x4f64" => make(rw, op, &rocdl::MfmaF644x4x4f64Op { a, b, c, cbsz, abid, blgp: neg, res, ..Default::default() }),
+        "rocdl.mfma.i32.16x16x16i8" => make(rw, op, &rocdl::MfmaI3216x16x16i8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.i32.16x16x32.i8" => make(rw, op, &rocdl::MfmaI3216x16x32I8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.i32.16x16x4i8" => make(rw, op, &rocdl::MfmaI3216x16x4i8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.i32.16x16x64.i8" => make(rw, op, &rocdl::MfmaI3216x16x64I8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.i32.32x32x16.i8" => make(rw, op, &rocdl::MfmaI3232x32x16I8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.i32.32x32x32.i8" => make(rw, op, &rocdl::MfmaI3232x32x32I8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.i32.32x32x4i8" => make(rw, op, &rocdl::MfmaI3232x32x4i8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.i32.32x32x8i8" => make(rw, op, &rocdl::MfmaI3232x32x8i8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
+        "rocdl.mfma.i32.4x4x4i8" => make(rw, op, &rocdl::MfmaI324x4x4i8Op { a, b, c, cbsz, abid, blgp, res, ..Default::default() }),
         _ => return None,
     })
 }
@@ -238,34 +238,34 @@ fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: Va
 #[allow(clippy::too_many_arguments)]
 fn build_smfmac(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, index: ValueId, cbsz: Attr, abid: Attr, res: Ty) -> Option<ValueId> {
     Some(match name {
-        "rocdl.smfmac.f32.16x16x128.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x128.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x128.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Fp8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x128.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Fp8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x32.bf16" => make(rw, op, &rocdl::SmfmacF3216x16x32Bf16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x32.f16" => make(rw, op, &rocdl::SmfmacF3216x16x32F16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.bf16" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.f16" => make(rw, op, &rocdl::SmfmacF3216x16x64F16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x64Fp8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x64Fp8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x16.bf16" => make(rw, op, &rocdl::SmfmacF3232x32x16Bf16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x16.f16" => make(rw, op, &rocdl::SmfmacF3232x32x16F16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.bf16" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.f16" => make(rw, op, &rocdl::SmfmacF3232x32x32F16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x32Fp8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x32Fp8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x64.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x64Bf8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x64.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x64Bf8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x64.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x64Fp8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x64.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x64Fp8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.i32.16x16x128.i8" => make(rw, op, &rocdl::SmfmacI3216x16x128I8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.i32.16x16x64.i8" => make(rw, op, &rocdl::SmfmacI3216x16x64I8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.i32.32x32x32.i8" => make(rw, op, &rocdl::SmfmacI3232x32x32I8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
-        "rocdl.smfmac.i32.32x32x64.i8" => make(rw, op, &rocdl::SmfmacI3232x32x64I8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x128.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x128.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x128.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Fp8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x128.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Fp8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x32.bf16" => make(rw, op, &rocdl::SmfmacF3216x16x32Bf16Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x32.f16" => make(rw, op, &rocdl::SmfmacF3216x16x32F16Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.bf16" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf16Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.f16" => make(rw, op, &rocdl::SmfmacF3216x16x64F16Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x64Fp8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x64Fp8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x16.bf16" => make(rw, op, &rocdl::SmfmacF3232x32x16Bf16Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x16.f16" => make(rw, op, &rocdl::SmfmacF3232x32x16F16Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.bf16" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf16Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.f16" => make(rw, op, &rocdl::SmfmacF3232x32x32F16Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x32Fp8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x32Fp8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x64.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x64Bf8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x64.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x64Bf8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x64.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x64Fp8Bf8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x64.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x64Fp8Fp8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.i32.16x16x128.i8" => make(rw, op, &rocdl::SmfmacI3216x16x128I8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.i32.16x16x64.i8" => make(rw, op, &rocdl::SmfmacI3216x16x64I8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.i32.32x32x32.i8" => make(rw, op, &rocdl::SmfmacI3232x32x32I8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
+        "rocdl.smfmac.i32.32x32x64.i8" => make(rw, op, &rocdl::SmfmacI3232x32x64I8Op { a, b, c, index, cbsz, abid, res, ..Default::default() }),
         _ => return None,
     })
 }
@@ -277,9 +277,9 @@ fn build_scaled(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: 
     let (sa, sb) = (scale[0].0, scale[1].0);
     let (opsel_a, opsel_b) = (i32_attr(ctx, scale[0].1), i32_attr(ctx, scale[1].1));
     if name == "rocdl.mfma.scale.f32.32x32x64.f8f6f4" {
-        make(rw, op, &rocdl::MfmaScaleF3232x32x64F8f6f4Op { a, b, c, cbsz, blgp, opsel_a, scale_a: sa, opsel_b, scale_b: sb, res: res, ..Default::default() })
+        make(rw, op, &rocdl::MfmaScaleF3232x32x64F8f6f4Op { a, b, c, cbsz, blgp, opsel_a, scale_a: sa, opsel_b, scale_b: sb, res, ..Default::default() })
     } else {
-        make(rw, op, &rocdl::MfmaScaleF3216x16x128F8f6f4Op { a, b, c, cbsz, blgp, opsel_a, scale_a: sa, opsel_b, scale_b: sb, res: res, ..Default::default() })
+        make(rw, op, &rocdl::MfmaScaleF3216x16x128F8f6f4Op { a, b, c, cbsz, blgp, opsel_a, scale_a: sa, opsel_b, scale_b: sb, res, ..Default::default() })
     }
 }
 
@@ -301,7 +301,7 @@ impl<'a> Rule<'a> for Mfma {
         let out_i = if Shaped::of(out, ctx).is_some() && is(ctx, ctx.elem(out), FloatKind::BF16) {
             ctx.vector(&[ctx.element_count(out).unwrap_or(0) as i64], int(ctx, 16))
         } else {
-            out.clone()
+            out
         };
         let mut blgp_bits = r.blgp.map_or(0, mlirformat::Cases::index);
         if r.negate_a || r.negate_b || r.negate_c {
@@ -334,10 +334,10 @@ impl<'a> Rule<'a> for Mfma {
         let bv = pack_small(rw, op, bv, allow_bf16);
         let cv = Cast::operand(rw, t, r.dest_c, op);
         let v = if let (true, Some((_, fa, fb))) = (is_scaled, scaled) {
-            let zero = rw.llvm_const_bits(ctx, 32, (0) as u64, At::Before(op));
-            build_scaled(rw, op, name, a, bv, cv, fa, fb, [(zero, 0), (zero, 0)], out_i.clone())
+            let zero = rw.llvm_const_bits(ctx, 32, 0_u64, At::Before(op));
+            build_scaled(rw, op, name, a, bv, cv, fa, fb, [(zero, 0), (zero, 0)], out_i)
         } else {
-            let Some(v) = build_mfma(rw, op, name, a, bv, cv, i32_attr(ctx, cbsz), i32_attr(ctx, abid), blgp_bits, out_i.clone()) else { return false };
+            let Some(v) = build_mfma(rw, op, name, a, bv, cv, i32_attr(ctx, cbsz), i32_attr(ctx, abid), blgp_bits, out_i) else { return false };
             v
         };
         let v = if out != out_i { bitcast(rw, op, v, out) } else { v };
@@ -351,8 +351,7 @@ fn cast_scale(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     if Shaped::of(t, ctx).is_none() {
-        let h_res = I32;
-        return make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() });
+        return make(rw, op, &llvm::ZExtOp { arg: v, res: I32, ..Default::default() });
     }
     let w = if ctx.element_count(t) == Some(4) { 32 } else { 64 };
     bitcast(rw, op, v, int(ctx, w))
@@ -434,7 +433,7 @@ fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool
     let ctx = rw.ctx();
     let t = rw.ty_of(v);
     let n = ctx.element_count(t).unwrap_or(0) as i64;
-    let e = ctx.elem(t).clone();
+    let e = ctx.elem(t);
     if is(ctx, e, FloatKind::BF16) && !allow_bf16 {
         return bitcast(rw, op, v, ctx.vector(&[n], int(ctx, 16)));
     }

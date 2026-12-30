@@ -30,9 +30,9 @@ impl<'a> Bufferize<'a> for bufferization::AllocTensorOp {
 
     /// 恒等布局；内存空间取属性，否则取 `copy` 的，否则默认
     fn buffer_type(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
-        let result = self.result.clone();
+        let result = self.result;
         let space = if let Some(s) = &self.memory_space {
-            Some(s.clone())
+            Some(*s)
         } else if let Some(c) = self.copy {
             let t = a.buffer_type_in(ctx, c, stack)?;
             Shaped::of(t, ctx).and_then(|s| s.memory_space(ctx))

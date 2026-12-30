@@ -124,7 +124,7 @@ impl<'s> Rewrite<'s> {
         let Some(Lat::Const(a, dialect)) = self.lat.get(&v) else { return false };
         let Some(ib) = self.insertion_block(ssa, at) else { return false };
         let ty_id = ssa.value(v).ty();
-        let ty = ssa.value(v).ty().clone();
+        let ty = ssa.value(v).ty();
         let made = self.made.entry(ib).or_default();
         let c = match made.iter().find(|m| m.0 == *dialect && m.1 == *a && m.2 == ty) {
             Some(m) => m.3,
@@ -136,7 +136,7 @@ impl<'s> Rewrite<'s> {
                     return false;
                 }
                 let r = ssa.op(c).results()[0];
-                made.push((dialect.clone(), a.clone(), ty, r));
+                made.push((dialect.clone(), *a, ty, r));
                 r
             }
         };

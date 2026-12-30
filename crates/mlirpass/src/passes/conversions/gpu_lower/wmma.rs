@@ -165,8 +165,7 @@ fn unpack(rw: &mut Rewriter<'_, '_>, v: ValueId, op: OpId, out: &mut Vec<ValueId
     };
     let ft = field_type(ctx, ty);
     for i in 0..n {
-        let h_res = ft;
-        out.push(Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(ctx, &[i as i64]), res: h_res, ..Default::default() }));
+        out.push(Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(ctx, &[i as i64]), res: ft, ..Default::default() }));
     }
 }
 
@@ -180,7 +179,7 @@ impl<'a> Rule<'a> for Load {
         let Some(t) = Mma::of(ctx, r.res) else { return false };
         let (Some((m, n, k)), Some(res)) = (mnk(&t), t.llvm(ctx)) else { return false };
         let Some(ptr) = element_ptr(rw, &self.0, r.src_memref, &r.indices, 0, op) else { return false };
-        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: I32, ..Default::default() });
+        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension, res: I32, ..Default::default() });
         let v = Cast::make(
             rw,
             op,
@@ -193,7 +192,7 @@ impl<'a> Rule<'a> for Load {
                 layout: layout(r.transpose),
                 eltype: t.eltype,
                 frag: t.frag,
-                res: res,
+                res,
                 ..Default::default()
             },
         );
@@ -216,7 +215,7 @@ impl<'a> Rule<'a> for Store {
         let mut args = Vec::new();
         unpack(rw, src, op, &mut args);
         let Some(ptr) = element_ptr(rw, &self.0, r.dst_memref, &r.indices, 0, op) else { return false };
-        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: I32, ..Default::default() });
+        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension, res: I32, ..Default::default() });
         rw.create(
             &nvvm::WMMAStoreOp {
                 ptr,
@@ -266,7 +265,7 @@ impl<'a> Rule<'a> for Compute {
                 eltype_a: a.eltype,
                 eltype_b: c.eltype,
                 args,
-                res: res,
+                res,
                 ..Default::default()
             },
         );
@@ -293,15 +292,13 @@ impl<'a> Rule<'a> for Constant {
             let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ft, ..Default::default() });
             for i in 0..lanes {
                 let idx = Cast::make(rw, op, &llvm::ConstantOp { value: i32_attr(ctx, i), res: I32, ..Default::default() });
-                let h_res = ft;
-                v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: cst, position: idx, res: h_res, ..Default::default() });
+                v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: cst, position: idx, res: ft, ..Default::default() });
             }
             cst = v;
         }
         let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
         for i in 0..n {
-            let h_res = st;
-            m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: cst, position: positions(ctx, &[i as i64]), res: h_res, ..Default::default() });
+            m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: cst, position: positions(ctx, &[i as i64]), res: st, ..Default::default() });
         }
         Cast::replace(rw, op, &[m]);
         true
@@ -314,34 +311,27 @@ fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: gpu::MMAElementwiseOp, a: ValueId,
     let ty = rw.ty_of(a);
     Some(match kind {
         gpu::MMAElementwiseOp::addf => {
-            let h_res = ty;
-            Cast::make(rw, op, &llvm::FAddOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::FAddOp { lhs: a, rhs: b, res: ty, ..Default::default() })
         }
         gpu::MMAElementwiseOp::mulf => {
-            let h_res = ty;
-            Cast::make(rw, op, &llvm::FMulOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::FMulOp { lhs: a, rhs: b, res: ty, ..Default::default() })
         }
         gpu::MMAElementwiseOp::divf => {
-            let h_res = ty;
-            Cast::make(rw, op, &llvm::FDivOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::FDivOp { lhs: a, rhs: b, res: ty, ..Default::default() })
         }
         gpu::MMAElementwiseOp::maxf | gpu::MMAElementwiseOp::minf => {
             // 向量时比较结果是同形状的 i1 向量
             let (i1, et) = match Shaped::of(ty, ctx).and_then(|s| s.shape) {
-                Some(_) => (Shaped::with_elem(ty, Ty::I1, ctx), ctx.elem(ty).clone()),
-                None => (Ty::I1, ty.clone()),
+                Some(_) => (Shaped::with_elem(ty, Ty::I1, ctx), ctx.elem(ty)),
+                None => (Ty::I1, ty),
             };
             let pred = if kind == gpu::MMAElementwiseOp::minf { FCmpPredicate::Olt } else { FCmpPredicate::Ogt };
-            let h_res = i1;
-            let cmp = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: pred, res: h_res, ..Default::default() });
-            let h_res = ty;
-            let sel = Cast::make(rw, op, &llvm::SelectOp { condition: cmp, true_value: a, false_value: b, res: h_res, ..Default::default() });
-            let h_res = i1;
-            let uno = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: FCmpPredicate::Uno, res: h_res, ..Default::default() });
+            let cmp = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: pred, res: i1, ..Default::default() });
+            let sel = Cast::make(rw, op, &llvm::SelectOp { condition: cmp, true_value: a, false_value: b, res: ty, ..Default::default() });
+            let uno = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: FCmpPredicate::Uno, res: i1, ..Default::default() });
             let TypeData::Float(kind @ (FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) = ctx.ty_data(et) else { return None };
             let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Const::scalar(Scalar::Float(ApFloat::nan(*kind)), et).into_attr(ctx), res: ty, ..Default::default() });
-            let h_res = ty;
-            Cast::make(rw, op, &llvm::SelectOp { condition: uno, true_value: nan, false_value: sel, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::SelectOp { condition: uno, true_value: nan, false_value: sel, res: ty, ..Default::default() })
         }
         _ => return None,
     })
@@ -369,11 +359,9 @@ impl<'a> Rule<'a> for Elementwise {
         let ft = field_type(ctx, st);
         let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
         for i in 0..n {
-            let h_res = ft;
-            let parts: Vec<ValueId> = args.iter().map(|&a| Cast::make(rw, op, &llvm::ExtractValueOp { container: a, position: positions(ctx, &[i as i64]), res: h_res, ..Default::default() })).collect();
+            let parts: Vec<ValueId> = args.iter().map(|&a| Cast::make(rw, op, &llvm::ExtractValueOp { container: a, position: positions(ctx, &[i as i64]), res: ft, ..Default::default() })).collect();
             let Some(v) = scalar_op(rw, kind, parts[0], parts[1], op) else { return false };
-            let h_res = st;
-            m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: v, position: positions(ctx, &[i as i64]), res: h_res, ..Default::default() });
+            m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: v, position: positions(ctx, &[i as i64]), res: st, ..Default::default() });
         }
         Cast::replace(rw, op, &[m]);
         true

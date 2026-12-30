@@ -182,7 +182,7 @@ fn yield_first(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, new: OpId) 
     let operands = ssa.op(new).operands().to_vec();
     let mut args = Vec::new();
     for v in operands {
-        let ty = ctx.elem(ssa.value(v).ty()).clone();
+        let ty = ctx.elem(ssa.value(v).ty());
         args.push({ let h_ty = ty; ssa.block_mut(b).add_arg(h_ty, None) });
     }
     cx.dialects().create_op(ssa, &linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }, At::End(b));
@@ -303,7 +303,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
         }
     }
     let loops: Vec<i64> = loops.into_iter().collect::<Option<_>>()?;
-    let dense = |v: &[i64]| ctx.dense_array(64, &v[..]);
+    let dense = |v: &[i64]| ctx.dense_array(64, v);
     let mut inputs = g.inputs.clone();
     let mut maps = g.maps.clone();
     let mut changed = false;
@@ -324,8 +324,8 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
             }
             let src = &shapes[i];
             let tshape: Vec<i64> = perm.iter().map(|&p| src[p as usize]).collect();
-            let ty = ctx.tensor(&tshape, elem.clone());
-            let e = place_tensor_empty(cx, ssa, ty.clone(), op);
+            let ty = ctx.tensor(&tshape, elem);
+            let e = place_tensor_empty(cx, ssa, ty, op);
             let t = linalg::Transpose { input: inputs[i], init: e, permutation: dense(&perm), result: vec![ty], ..Default::default() };
             let new = place(cx, ssa, t.to_op(ssa.ctx()), op);
             yield_first(cx, ssa, new);
@@ -335,7 +335,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
         let bcast: Vec<i64> = (0..n as i64).filter(|d| !sorted.contains(d)).collect();
         if !bcast.is_empty() {
             let ty = ctx.tensor(&loops, elem);
-            let e = place_tensor_empty(cx, ssa, ty.clone(), op);
+            let e = place_tensor_empty(cx, ssa, ty, op);
             let b = linalg::Broadcast { input: inputs[i], init: e, dimensions: dense(&bcast), result: vec![ty], ..Default::default() };
             let new = place(cx, ssa, b.to_op(ssa.ctx()), op);
             yield_first(cx, ssa, new);

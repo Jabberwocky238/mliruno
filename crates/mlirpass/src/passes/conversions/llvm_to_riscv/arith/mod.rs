@@ -153,7 +153,7 @@ fn is_source(name: &str) -> bool {
 fn signature(ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
     let ctx = &ssa.ctx().clone();
     let Some(&entry) = ssa.region(ssa.op(f).regions()[0]).blocks().first() else { return };
-    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
+    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
     fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: Vec::new().into() });
     // 同一个 op 换属性，不会失败

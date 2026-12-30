@@ -104,7 +104,6 @@ impl Analysis {
         let refers = |a: Attr| matches!(ctx.attr_data(a), AttrData::SymbolRef(p) if p.len() == 1 && ctx.sym_str(p[0]) == name);
         ssa.op(self.module)
             .preorder()
-            .into_iter()
             .filter(|&o| o != self.module)
             .filter(|&o| {
                 let d = ssa.op(o).data();
@@ -162,7 +161,7 @@ fn candidate(ssa: &StaticSingleAssignment<'_>, f: OpId) -> Option<(Ty, Vec<OpId>
         return None;
     }
     let returns: Vec<OpId> = blocks.iter().filter_map(|&b| ssa.block(b).last_op()).filter(|&o| ssa.op(o).is::<func::Return>()).collect();
-    (!returns.is_empty()).then(|| (ty.clone(), returns))
+    (!returns.is_empty()).then_some((*ty, returns))
 }
 
 /// 建 `tensor.extract` 并试着折叠（上游 `createOrFold`）
@@ -171,7 +170,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, in
     let e = rw.create(&tensor::ExtractOp { tensor, indices, result: result_ty, ..Default::default() }, before);
     let v = rw.ssa().op(e).results()[0];
     let consts: Vec<Option<Attr>> = rw.ssa().op(e).operands().iter().map(|&x| behaviors.fold().constant_attr(rw.ctx(), rw.ssa(), x)).collect();
-    let refs: Vec<Option<Attr>> = consts.iter().copied().collect();
+    let refs: Vec<Option<Attr>> = consts;
     let Some(folded) = behaviors.fold().fold_with(rw.ctx(), rw.ssa(), e, &refs) else { return v };
     let new = match folded.first() {
         Some(Folded::Value(x)) => *x,
@@ -190,7 +189,7 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, re
     let ctx = rw.ctx();
     let Some(mut fo) = rw.ssa().op(f).get::<func::FuncOp>() else { return };
     let rank = Shaped::dims_of(ty, ctx).map_or(0, |d| d.len());
-    let elem = ctx.elem(ty).clone();
+    let elem = ctx.elem(ty);
     let mut indices = Vec::new();
     if rank != 0 {
         let Some(&entry) = rw.ssa().region(fo.body).blocks().first() else { return };
@@ -202,11 +201,11 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, re
     for &r in returns {
         let Some(ret) = rw.ssa().op(r).get::<func::Return>() else { continue };
         let [t] = ret.operands[..] else { continue };
-        let s = extract(rw, behaviors, t, indices.clone(), elem.clone(), r);
+        let s = extract(rw, behaviors, t, indices.clone(), elem, r);
         rw.update(r, &func::Return { operands: vec![s], ..ret });
     }
     let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
-    fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.clone().into(), results: vec![elem].into() });
+    fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.into(), results: vec![elem].into() });
     rw.update(f, &fo);
     for &c in calls {
         let Some(call) = rw.ssa().op(c).get::<func::Call>() else { continue };

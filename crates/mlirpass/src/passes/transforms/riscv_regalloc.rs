@@ -480,7 +480,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
         match reg_of(ctx, t) {
             Some((RegClass::Float, _)) => Fpr::f(n).ty(ctx),
             Some(_) => Gpr::x(n).ty(ctx),
-            None => t.clone(),
+            None => t,
         }
     }
 

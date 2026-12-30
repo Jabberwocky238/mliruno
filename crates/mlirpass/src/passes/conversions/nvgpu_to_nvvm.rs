@@ -101,14 +101,14 @@ fn int_array(ctx: &Context, v: &[i64]) -> Attr {
 fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let ctx = &b.ssa.ctx().clone();
     let (input, out, trunc) = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
-        (r.in_, r.out.clone(), true)
+        (r.in_, r.out, true)
     } else {
         let r = b.ssa.op(o).get::<nvgpu::ExtfOp>()?;
-        (r.in_, r.out.clone(), false)
+        (r.in_, r.out, false)
     };
     let in_ty = b.ty(input);
-    let se = ctx.elem(in_ty).clone();
-    let de = ctx.elem(out).clone();
+    let se = ctx.elem(in_ty);
+    let de = ctx.elem(out);
     let (sb, db) = (bits(ctx, se), bits(ctx, de));
     let (es, ed) = (eff(sb), eff(db));
     let shape = Shaped::dims_of(in_ty, ctx);
@@ -129,18 +129,17 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let at = At::Before(o);
     let mut v = input;
     if scalar {
-        v = b.value(&vector::BroadcastOp { source: v, vector: vec_of(ctx, 1, se.clone()), ..Default::default() }, at);
+        v = b.value(&vector::BroadcastOp { source: v, vector: vec_of(ctx, 1, se), ..Default::default() }, at);
     }
     if multi {
-        v = b.value(&vector::ShapeCastOp { source: v, result: vec_of(ctx, n, se.clone()), ..Default::default() }, at);
+        v = b.value(&vector::ShapeCastOp { source: v, result: vec_of(ctx, n, se), ..Default::default() }, at);
     }
     if pad {
-        let pt = vec_of(ctx, padded, se.clone());
-        let h_result = pt;
-        let zero = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(pt.clone()) }), result: h_result, ..Default::default() }, at);
+        let pt = vec_of(ctx, padded, se);
+        let zero = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(pt) }), result: pt, ..Default::default() }, at);
         v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: int_array(ctx, &[0]), strides: int_array(ctx, &[1]), result: pt, ..Default::default() }, at);
     }
-    let ct = vec_of(ctx, if pad { padded } else { n }, de.clone());
+    let ct = vec_of(ctx, if pad { padded } else { n }, de);
     let new = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
         b.op(&nvgpu::TruncfOp { in_: v, out: ct, ..r }, at)
     } else {
@@ -150,7 +149,7 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let mut res = b.ssa.op(new).results()[0];
     let after = At::Before(o);
     if pad {
-        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: int_array(ctx, &[0]), sizes: int_array(ctx, &[n]), strides: int_array(ctx, &[1]), result: vec_of(ctx, n, de.clone()), ..Default::default() }, after);
+        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: int_array(ctx, &[0]), sizes: int_array(ctx, &[n]), strides: int_array(ctx, &[1]), result: vec_of(ctx, n, de), ..Default::default() }, after);
     }
     if multi {
         res = b.value(&vector::ShapeCastOp { source: res, result: out, ..Default::default() }, after);
@@ -183,24 +182,24 @@ impl Em<'_, '_, '_> {
     }
 
     fn bc(&mut self, v: ValueId, res: Ty) -> ValueId {
-        self.put(&llvm::BitcastOp { arg: v, res: res, ..Default::default() })
+        self.put(&llvm::BitcastOp { arg: v, res, ..Default::default() })
     }
 
     fn undef(&mut self, res: Ty) -> ValueId {
-        self.put(&llvm::UndefOp { res: res, ..Default::default() })
+        self.put(&llvm::UndefOp { res, ..Default::default() })
     }
 
     /// `vec[idx]`（下标常量先建）
     fn get(&mut self, vec: ValueId, idx: i64) -> ValueId {
         let ctx = &self.b.ssa.ctx().clone();
         let c = self.c64(idx);
-        let res = ctx.elem(self.b.ty(vec)).clone();
-        self.put(&llvm::ExtractElementOp { vector: vec, position: c, res: res, ..Default::default() })
+        let res = ctx.elem(self.b.ty(vec));
+        self.put(&llvm::ExtractElementOp { vector: vec, position: c, res, ..Default::default() })
     }
 
     fn set(&mut self, vec: ValueId, v: ValueId, pos: ValueId) -> ValueId {
         let res = self.b.ty(vec);
-        self.put(&llvm::InsertElementOp { vector: vec, value: v, position: pos, res: res, ..Default::default() })
+        self.put(&llvm::InsertElementOp { vector: vec, value: v, position: pos, res, ..Default::default() })
     }
 
     /// 两个相邻 i32 元素当 f32 取出：(lo, hi)
@@ -219,7 +218,7 @@ impl Em<'_, '_, '_> {
         let f16 = TypeData::Float(mlircontext::FloatKind::F16);
         let bf16 = TypeData::Float(mlircontext::FloatKind::BF16);
         let (i8t, i16t, i32t) = (Ty::I8, Ty::I16, Ty::I32);
-        let relu = r.relu.clone();
+        let relu = r.relu;
         let res_of = |dk: Kind| if dk == Kind::F4 { Ty::I8 } else { Ty::I16 };
         if sk == Kind::F32 {
             let (lo, hi) = self.f32_pair(src, base);
@@ -232,21 +231,21 @@ impl Em<'_, '_, '_> {
                     let v = self.put(&nvvm::ConvertF32x2ToBF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd), sat: Some(sat_mode), relu, dst: vec_of(ctx, 2, ctx.ty(bf16)), ..Default::default() });
                     self.bc(v, i32t)
                 }
-                Kind::F8 => self.put(&nvvm::ConvertF32x2ToF8x2Op { a: hi, b: lo, rnd: Some(rnd), sat: Some(sat_mode), relu, dst_ty: de.clone(), dst: i16t, ..Default::default() }),
-                Kind::F6 => self.put(&nvvm::ConvertF32x2ToF6x2Op { a: hi, b: lo, relu, dst_ty: de.clone(), dst: i16t, ..Default::default() }),
-                _ => self.put(&nvvm::ConvertF32x2ToF4x2Op { a: hi, b: lo, relu, dst_ty: de.clone(), dst: i8t, ..Default::default() }),
+                Kind::F8 => self.put(&nvvm::ConvertF32x2ToF8x2Op { a: hi, b: lo, rnd: Some(rnd), sat: Some(sat_mode), relu, dst_ty: de, dst: i16t, ..Default::default() }),
+                Kind::F6 => self.put(&nvvm::ConvertF32x2ToF6x2Op { a: hi, b: lo, relu, dst_ty: de, dst: i16t, ..Default::default() }),
+                _ => self.put(&nvvm::ConvertF32x2ToF4x2Op { a: hi, b: lo, relu, dst_ty: de, dst: i8t, ..Default::default() }),
             };
         }
         let e = self.get(src, base);
-        let packed = self.bc(e, vec_of(ctx, 2, se.clone()));
+        let packed = self.bc(e, vec_of(ctx, 2, se));
         let dst = res_of(dk);
         match (sk, dk) {
-            (Kind::F16, Kind::F8) => self.put(&nvvm::ConvertF16x2ToF8x2Op { a: packed, relu, dst_ty: de.clone(), dst: dst, ..Default::default() }),
-            (Kind::F16, Kind::F6) => self.put(&nvvm::ConvertF16x2ToF6x2Op { src: packed, relu, dst_ty: de.clone(), dst: dst, ..Default::default() }),
-            (Kind::F16, _) => self.put(&nvvm::ConvertF16x2ToF4x2Op { src: packed, relu, dst_ty: de.clone(), dst: dst, ..Default::default() }),
-            (_, Kind::F8) => self.put(&nvvm::ConvertBF16x2ToF8x2Op { src: packed, rnd: Some(rnd), sat: Some(sat_mode), relu, dst_ty: de.clone(), dst: dst, ..Default::default() }),
-            (_, Kind::F6) => self.put(&nvvm::ConvertBF16x2ToF6x2Op { src: packed, relu, dst_ty: de.clone(), dst: dst, ..Default::default() }),
-            _ => self.put(&nvvm::ConvertBF16x2ToF4x2Op { src: packed, relu, dst_ty: de.clone(), dst: dst, ..Default::default() }),
+            (Kind::F16, Kind::F8) => self.put(&nvvm::ConvertF16x2ToF8x2Op { a: packed, relu, dst_ty: de, dst, ..Default::default() }),
+            (Kind::F16, Kind::F6) => self.put(&nvvm::ConvertF16x2ToF6x2Op { src: packed, relu, dst_ty: de, dst, ..Default::default() }),
+            (Kind::F16, _) => self.put(&nvvm::ConvertF16x2ToF4x2Op { src: packed, relu, dst_ty: de, dst, ..Default::default() }),
+            (_, Kind::F8) => self.put(&nvvm::ConvertBF16x2ToF8x2Op { src: packed, rnd: Some(rnd), sat: Some(sat_mode), relu, dst_ty: de, dst, ..Default::default() }),
+            (_, Kind::F6) => self.put(&nvvm::ConvertBF16x2ToF6x2Op { src: packed, relu, dst_ty: de, dst, ..Default::default() }),
+            _ => self.put(&nvvm::ConvertBF16x2ToF4x2Op { src: packed, relu, dst_ty: de, dst, ..Default::default() }),
         }
     }
 
@@ -255,12 +254,12 @@ impl Em<'_, '_, '_> {
         let ctx = &self.b.ssa.ctx().clone();
         let r = self.b.ssa.op(o).get::<nvgpu::TruncfOp>()?;
         let in_ty = self.b.ty(r.in_);
-        let out = r.out.clone();
+        let out = r.out;
         if Shaped::dims_of(in_ty, ctx)?.len() != 1 || Shaped::dims_of(out, ctx)?.len() != 1 {
             return None;
         }
-        let mut se = ctx.elem(in_ty).clone();
-        let de = ctx.elem(out).clone();
+        let mut se = ctx.elem(in_ty);
+        let de = ctx.elem(out);
         let (mut sb, db) = (bits(ctx, se), bits(ctx, de));
         let n: i64 = Shaped::dims_of(in_ty, ctx)?.iter().product();
         let rnd = r.rnd.unwrap_or(nvvm::FPRoundingMode::rn);
@@ -329,8 +328,8 @@ impl Em<'_, '_, '_> {
         let ctx = &self.b.ssa.ctx().clone();
         let f16 = TypeData::Float(mlircontext::FloatKind::F16);
         let bf16 = TypeData::Float(mlircontext::FloatKind::BF16);
-        let relu = relu.clone();
-        let st = se.clone();
+        let relu = *relu;
+        let st = se;
         let v = match (sk, dk) {
             (Kind::F8, Kind::F16) => self.put(&nvvm::ConvertF8x2ToF16x2Op { src, src_type: st, relu, dst: vec_of(ctx, 2, ctx.ty(f16)), ..Default::default() }),
             (Kind::F8, _) => self.put(&nvvm::ConvertF8x2ToBF16x2Op { src, src_type: st, dst: vec_of(ctx, 2, ctx.ty(bf16)), ..Default::default() }),
@@ -347,12 +346,12 @@ impl Em<'_, '_, '_> {
         let ctx = &self.b.ssa.ctx().clone();
         let r = self.b.ssa.op(o).get::<nvgpu::ExtfOp>()?;
         let in_ty = self.b.ty(r.in_);
-        let out = r.out.clone();
+        let out = r.out;
         if Shaped::dims_of(in_ty, ctx)?.len() != 1 || Shaped::dims_of(out, ctx)?.len() != 1 {
             return None;
         }
-        let se = ctx.elem(in_ty).clone();
-        let de = ctx.elem(out).clone();
+        let se = ctx.elem(in_ty);
+        let de = ctx.elem(out);
         let (sb, db) = (bits(ctx, se), bits(ctx, de));
         let n: i64 = Shaped::dims_of(in_ty, ctx)?.iter().product();
         let conv_out = self.t.convert(ctx, out);
@@ -368,7 +367,7 @@ impl Em<'_, '_, '_> {
         }
         let fin = db >= 32;
         let inter = if !fin {
-            de.clone()
+            de
         } else if matches!(ctx.ty_data(se), TypeData::Float(FloatKind::F8E8M0FNU)) {
             Ty::BF16
         } else {
