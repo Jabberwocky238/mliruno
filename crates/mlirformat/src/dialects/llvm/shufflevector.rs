@@ -45,6 +45,6 @@ fn shuffled(ctx: &Context, ty: Ty, n: usize) -> Ty {
 impl IRPrint for ShuffleVectorOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         // 末尾的空格同 MLIR：custom<..> 什么也不打印，但前面照样留了空格
-        alloc::format!(" {}, {} {}{} : {} ", p.value(self.v1), p.value(self.v2), print_position(ssa.ctx(), self.mask), p.attr_dict(ssa.ctx(), &self.attrs, &[]), Printer::type_text(ssa.ctx(), ssa.value(self.v1).ty()))
+        alloc::format!(" {}, {} {}{} : {} ", p.value(self.v1), p.value(self.v2), print_position(ssa.ctx(), self.mask), p.attr_dict(ssa.ctx(), &self.attrs, &[]), Printer::ty(ssa.ctx(), ssa.value(self.v1).ty()))
     }
 }

@@ -15,8 +15,7 @@ use crate::traits::ShiftRange;
 #[mlir::op(
     "aarch64.subs_shift",
     format = "$rn `,` $rm ` ` `[` `shift` `=` $shift `,` `amount` `=` $amount `]` attr-dict `:` type($rn) `,` type($rm) `->` type($rd) `,` type($nzcv)",
-    traits(NoMemoryEffect, ShiftRange(shift, amount, rd)),
-    asm_names = super::common::unnamed
+    traits(NoMemoryEffect, ShiftRange(shift, amount, rd))
 )]
 #[derive(PartialEq)]
 pub struct SubsShift {

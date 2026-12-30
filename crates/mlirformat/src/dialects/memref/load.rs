@@ -17,6 +17,6 @@ pub struct LoadOp {
     pub alignment: Option<Attr>,
     #[attr(default = "false")]
     pub invariant: Option<Attr>,
-    #[dtype(el = memref)]
+    #[dtype(map(memref, crate::Shaped::elem_of))]
     pub result: Ty,
 }

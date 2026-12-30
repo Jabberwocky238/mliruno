@@ -39,6 +39,9 @@ pub trait IRPrint {
     /// 不去重）；空表为不遮蔽。读入时对应的 region 须隔离（`IsIsolatedFromAbove`），才能重新定义同名的值
     const SHADOW_ARGS: Option<ShadowArgsFn<Self>> = None;
 
+    /// region 里 op 的默认方言（MLIR 的 `getDefaultDialect`）：里面的 op 可以省略这一前缀
+    const DEFAULT_DIALECT: &str = "";
+
     /// 没有 custom 形式的（[`Self::PRINT`] 为 `None`）用缺省实现
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let _ = (ctx, ssa, p);
@@ -193,7 +196,7 @@ impl Args {
         if d.is_empty() {
             return String::new();
         }
-        let parts: Vec<String> = d.iter().map(|&(n, a)| Printer::named_text(ctx, n, a)).collect();
+        let parts: Vec<String> = d.iter().map(|&(n, a)| Printer::named(ctx, n, a)).collect();
         format!(" {{{}}}", parts.join(", "))
     }
 
@@ -204,7 +207,7 @@ impl Args {
             .iter()
             .enumerate()
             .map(|(i, &t)| {
-                let t = Printer::type_text(ctx, t);
+                let t = Printer::ty(ctx, t);
                 let d = Args::dict_text(ctx, Args::dict_at(ctx, arg_attrs, i));
                 match entry.and_then(|b| ssa.block(b).args().get(i).copied()) {
                     // 带函数体时参数属性按 region 参数打印：mlir-opt 不统计其中的别名
@@ -221,9 +224,9 @@ impl Args {
         let any_attrs = (0..results.len()).any(|i| !Args::dict_at(ctx, res_attrs, i).is_empty());
         match results {
             [] => String::new(),
-            [t] if !any_attrs && !matches!(ctx.ty_data(*t), TypeData::Function { .. }) => format!(" -> {}", Printer::type_text(ctx, *t)),
+            [t] if !any_attrs && !matches!(ctx.ty_data(*t), TypeData::Function { .. }) => format!(" -> {}", Printer::ty(ctx, *t)),
             ts => {
-                let parts: Vec<String> = ts.iter().enumerate().map(|(i, t)| format!("{}{}", Printer::type_text(ctx, *t), Args::dict_text(ctx, Args::dict_at(ctx, res_attrs, i)))).collect();
+                let parts: Vec<String> = ts.iter().enumerate().map(|(i, t)| format!("{}{}", Printer::ty(ctx, *t), Args::dict_text(ctx, Args::dict_at(ctx, res_attrs, i)))).collect();
                 format!(" -> ({})", parts.join(", "))
             }
         }

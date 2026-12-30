@@ -36,7 +36,7 @@ impl IRPrint for VectorStoreOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
         let access = show_access(p, ctx, self.map, &self.indices);
-        let (m, v) = (Printer::type_text(ctx, ssa.value(self.memref).ty()), Printer::type_text(ctx, ssa.value(self.value).ty()));
+        let (m, v) = (Printer::ty(ctx, ssa.value(self.memref).ty()), Printer::ty(ctx, ssa.value(self.value).ty()));
         format!(" {}, {}{access}{} : {m}, {v}", p.value(self.value), p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]))
     }
 }

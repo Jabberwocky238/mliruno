@@ -9,7 +9,6 @@ use crate::{Cursor, IRParse, IRPrint, ParseError, Printer};
 /// `function_interface_impl`，同 `func.func`）
 #[mlir::op(
     "async.func",
-    default_dialect = "async",
     traits(AutomaticAllocationScope, IsIsolatedFromAbove, AsyncFunc(function_type))
 )]
 pub struct FuncOp {
@@ -51,6 +50,8 @@ impl<'a> IRParse<'a> for FuncOp {
 }
 
 impl IRPrint for FuncOp {
+    const DEFAULT_DIALECT: &str = "async";
+
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let (inputs, results) = match ssa.ctx().ty_data(self.function_type) {
             TypeData::Function { inputs, results } => (&inputs[..], &results[..]),

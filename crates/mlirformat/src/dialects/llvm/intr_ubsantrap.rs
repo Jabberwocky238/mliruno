@@ -32,6 +32,6 @@ impl<'a> IRParse<'a> for UBSanTrap {
 
 impl IRPrint for UBSanTrap {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        alloc::format!(" <{{failureKind = {}}}>{}", Printer::attr_text(ssa.ctx(), self.failure_kind), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
+        alloc::format!(" <{{failureKind = {}}}>{}", Printer::attr(ssa.ctx(), self.failure_kind), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }

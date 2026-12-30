@@ -104,7 +104,7 @@ Constants hold numbers, not the text they were written as.
 
 Alias definitions (`#map = ...`, `!t = ...`) are expanded while parsing; `SsaCfg` keeps no aliases.
 When printing, aliases are recomputed. Which attributes get aliases is decided by each dialect
-(`Dialect::aliases()`, `#[mlir::dialect("ns", aliases = [..])]`), not by a global table.
+(`#[mlir::dialect("ns", aliases(loop_unroll, encoding = "sparse"))]`), not by a global table.
 
 ## Affine maps
 

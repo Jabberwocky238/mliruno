@@ -77,7 +77,7 @@ fn print_operands(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &str, v
     if vs.is_empty() {
         return String::new();
     }
-    format!(" {kw}({} : {})", p.values(vs), Printer::types_text(ssa.ctx(), vs.iter().map(|v| ssa.value(*v).ty())))
+    format!(" {kw}({} : {})", p.values(vs), Printer::tys(ssa.ctx(), vs.iter().map(|v| ssa.value(*v).ty())))
 }
 
 /// 打印：`maps` 只在与缺省值不同时写出；`props` 是命名 op 自己写进 attr-dict 的 property（如 `cast`）
@@ -85,7 +85,7 @@ pub fn print(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, maps: Option<Att
     let ctx = ssa.ctx();
     let mut out = String::new();
     if let Some(m) = maps {
-        out.push_str(&format!(" indexing_maps = {}", Printer::attr_text(ctx, m)));
+        out.push_str(&format!(" indexing_maps = {}", Printer::attr(ctx, m)));
     }
     // 校验时缓存的 maps 不打印（同 MLIR）
     let mut all: Vec<(Sym, Attr)> = props.iter().chain(attrs).filter(|a| ctx.sym_str(a.0) != "linalg.memoized_indexing_maps").copied().collect();
@@ -95,8 +95,8 @@ pub fn print(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, maps: Option<Att
     out.push_str(&print_operands(p, ssa, "outs", outputs));
     match results {
         [] => {}
-        [t] => out.push_str(&format!(" -> {}", Printer::type_text(ctx, *t))),
-        ts => out.push_str(&format!(" -> ({})", Printer::types_text(ctx, ts.iter().copied()))),
+        [t] => out.push_str(&format!(" -> {}", Printer::ty(ctx, *t))),
+        ts => out.push_str(&format!(" -> ({})", Printer::tys(ctx, ts.iter().copied()))),
     }
     out
 }

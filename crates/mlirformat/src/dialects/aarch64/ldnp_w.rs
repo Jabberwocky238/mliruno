@@ -13,8 +13,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, mlir, PairOff, ParseError
     "aarch64.ldnp_w",
     format = "$rn ` ` `[` `offset` `=` $offset `]` attr-dict `:` type($rn) `->` type($rt) `,` type($rt2)",
     mcfmt = "00 101 0 000 1 offset:7 rt2:5 rn:5 rt:5",
-    traits(CustomMemAccess),
-    asm_names = super::common::unnamed
+    traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct LdnpW {

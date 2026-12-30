@@ -458,7 +458,7 @@ impl PropValue for CachePolicy {
         let named = named.or_else(|| Gfx942CachePolicy::of(a, ctx).map(|e| format!("gfx942<{}>", e.text())));
         let named = named.or_else(|| Gfx12CachePolicy::of(a, ctx).map(|e| format!("gfx12<{}>", e.text())));
         let named = named.or_else(|| Gfx12AtomicCachePolicy::of(a, ctx).map(|e| format!("gfx12_atomic<{}>", e.text())));
-        named.unwrap_or_else(|| Printer::attr_untyped(ctx, a))
+        named.unwrap_or_else(|| Printer::attr_bare(ctx, a))
     }
 
     fn present(&self, _: &Context, _: &Slot) -> bool {

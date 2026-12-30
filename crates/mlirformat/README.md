@@ -21,6 +21,20 @@ The format layer of mliruno; depends on `mlircontext`.
 
 The x86, aarch64 and riscv dialects are behind the features `dialect-x86`, `dialect-aarch64` and `dialect-riscv`, all off by default.
 
+## Macro parameters
+
+The parameters of the three definition macros are a fixed set. None is added and none is removed:
+
+| macro | parameters |
+| --- | --- |
+| `#[mlir::op]` | `format`, `asmfmt`, `mcfmt`, `traits(..)`, `verify(..)` |
+| `#[mlir::ty]` | `format` |
+| `#[mlir::attr]` | `format`, `bits` |
+
+Anything they cannot express is written next to the op as ordinary Rust: a constant (`NAMES` for result names,
+`IRPrint::DEFAULT_DIALECT` for the default dialect inside regions), a field type (`SymbolName` for `@name`), or a handwritten
+`IRParse` / `IRPrint`.
+
 ## Constraints
 
 Every rule belongs to exactly one of two folders, one file per category:

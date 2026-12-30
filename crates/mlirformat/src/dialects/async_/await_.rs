@@ -31,6 +31,6 @@ impl<'a> IRParse<'a> for AwaitOp {
 
 impl IRPrint for AwaitOp {
     fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        alloc::format!(" {} : {}{}", p.value(self.operand), Printer::type_text(ssa.ctx(), ssa.value(self.operand).ty()), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
+        alloc::format!(" {} : {}{}", p.value(self.operand), Printer::ty(ssa.ctx(), ssa.value(self.operand).ty()), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }

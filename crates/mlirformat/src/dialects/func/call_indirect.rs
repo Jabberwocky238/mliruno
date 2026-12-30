@@ -36,6 +36,6 @@ impl<'a> IRParse<'a> for CallIndirect {
 impl IRPrint for CallIndirect {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ins: Vec<Ty> = self.callee_operands.iter().map(|v| ssa.value(*v).ty()).collect();
-        format!(" {}({}){} : {}", p.value(self.callee), p.values(&self.callee_operands), p.attr_dict(ssa.ctx(), &self.attrs, &[]), crate::Printer::signature_text(ssa.ctx(), &ins, &self.results))
+        format!(" {}({}){} : {}", p.value(self.callee), p.values(&self.callee_operands), p.attr_dict(ssa.ctx(), &self.attrs, &[]), crate::Printer::signature(ssa.ctx(), &ins, &self.results))
     }
 }

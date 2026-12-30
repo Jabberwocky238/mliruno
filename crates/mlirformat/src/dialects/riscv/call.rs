@@ -15,8 +15,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse,
 /// CALL：调用符号
 #[mlir::op(
     "riscv.call",
-    format = "$target (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` type($ra) (`,` type($implicit_defs)^)?",
-    asm_names = super::common::unnamed
+    format = "$target (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` type($ra) (`,` type($implicit_defs)^)?"
 )]
 #[derive(PartialEq)]
 pub struct Call {

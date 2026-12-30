@@ -47,11 +47,11 @@ impl IRPrint for ReduceOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut operands = alloc::vec![self.shape];
         operands.extend_from_slice(&self.init_vals);
-        let mut out = format!("({}) : {}", p.values(&operands), Printer::type_text(ctx, ssa.value(self.shape).ty()));
+        let mut out = format!("({}) : {}", p.values(&operands), Printer::ty(ctx, ssa.value(self.shape).ty()));
         match &self.result[..] {
             [] => {}
-            [t] => out.push_str(&format!(" -> {}", Printer::type_text(ctx, *t))),
-            ts => out.push_str(&format!(" -> ({})", Printer::types_text(ctx, ts.iter().copied()))),
+            [t] => out.push_str(&format!(" -> {}", Printer::ty(ctx, *t))),
+            ts => out.push_str(&format!(" -> ({})", Printer::tys(ctx, ts.iter().copied()))),
         }
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.region, true));

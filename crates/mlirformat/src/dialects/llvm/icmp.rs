@@ -12,7 +12,7 @@ pub struct ICmpOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     pub predicate: ICmpPredicate,
-    #[dtype(i1 = lhs)]
+    #[dtype(map(lhs, crate::Shaped::i1_like))]
     pub res: Ty,
 }
 

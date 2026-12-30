@@ -1,7 +1,8 @@
 use super::*;
 
 use mlircontext::Attr;
-use crate::Const;
+
+use crate::{Const, SymbolName};
 
 #[mlir::op(
     "gpu.module",
@@ -9,8 +10,7 @@ use crate::Const;
     traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable)
 )]
 pub struct GPUModuleOp {
-    #[attr(symbol)]
-    pub sym_name: Attr,
+    pub sym_name: SymbolName,
     pub targets: Option<Attr>,
     #[name = "offloadingHandler"]
     pub offloading_handler: Option<Attr>,
@@ -22,7 +22,7 @@ pub struct GPUModuleOp {
 impl crate::Symbol for GPUModuleOp {
     #[inline]
     fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
-        Const::str_of(ctx, self.sym_name).unwrap_or("")
+        Const::str_of(ctx, self.sym_name.0).unwrap_or("")
     }
 
     #[inline]

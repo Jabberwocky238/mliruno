@@ -120,7 +120,7 @@ impl IRPrint for ForallOp {
         out.push_str(&super::print_assignments(p, " shared_outs", outs, &self.outputs));
         out.push(' ');
         if !outs.is_empty() {
-            out.push_str(&format!("-> ({}) ", crate::Printer::types_text(ctx, self.results.iter().copied())));
+            out.push_str(&format!("-> ({}) ", crate::Printer::tys(ctx, self.results.iter().copied())));
         }
         if self.results.is_empty() {
             out.push_str(&p.region_eliding(ctx, ssa, self.region, false, "scf.forall.in_parallel"));

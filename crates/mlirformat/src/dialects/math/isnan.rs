@@ -10,6 +10,6 @@ pub struct IsNaNOp {
     pub operand: ValueId,
     #[attr(default = "none")]
     pub fastmath: Option<FastMathFlags>,
-    #[dtype(i1 = operand)]
+    #[dtype(map(operand, crate::Shaped::i1_like))]
     pub result: Ty,
 }

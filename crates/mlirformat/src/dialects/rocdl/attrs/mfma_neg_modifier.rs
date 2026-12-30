@@ -4,8 +4,7 @@ use crate::mlir;
 #[mlir::attr(
     "rocdl.mfma_neg_modifier",
     format = "$value",
-    bits = "|",
-    groups = false
+    bits = "|"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]

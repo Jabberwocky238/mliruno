@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Attr;
+use crate::SymbolName;
 
 #[mlir::op(
     "tosa.variable_read",
@@ -8,7 +8,6 @@ use mlircontext::Attr;
     traits(AnyTypeOf<Tosa_Tensor>(output1))
 )]
 pub struct VariableReadOp {
-    #[attr(symbol)]
-    pub name: Attr,
+    pub name: SymbolName,
     pub output1: Ty,
 }

@@ -8,7 +8,7 @@ use mlircontext::Attr;
     traits(Writes(memref), AnyMemRef(memref), Index(indices))
 )]
 pub struct StoreOp {
-    #[dtype(el = memref)]
+    #[dtype(map(memref, crate::Shaped::elem_of))]
     pub value: ValueId,
     pub memref: ValueId,
     #[dtype(is = index)]
@@ -36,6 +36,6 @@ impl IRPrint for StoreOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
         let access = show_access(p, ctx, self.map, &self.indices);
-        format!(" {}, {}{access}{} : {}", p.value(self.value), p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]), Printer::type_text(ctx, ssa.value(self.memref).ty()))
+        format!(" {}, {}{access}{} : {}", p.value(self.value), p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]), Printer::ty(ctx, ssa.value(self.memref).ty()))
     }
 }

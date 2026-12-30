@@ -27,7 +27,7 @@ pub struct AtomicCmpXchgOp {
 }
 
 /// 结果类型 `!llvm.struct<(T, i1)>`（MLIR `getValAndBoolStructType`）：`T` 是 `val` 的类型
-fn cmpxchg_result(ctx: &Context, t: Ty) -> Ty {
+fn cmpxchg_result(t: Ty, ctx: &Context) -> Ty {
     super::LlvmStruct { name: None, packed: false, opaque: false, fields: Some(alloc::vec![t, Ty::I1]) }.ty(ctx)
 }
 

@@ -32,7 +32,7 @@ impl IRPrint for AllocaScopeOp {
         let region = if self.results.is_empty() {
             p.region_eliding(ctx, ssa, self.body_region, false, "memref.alloca_scope.return")
         } else {
-            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.ctx(), self.results.iter().copied())));
+            out.push_str(&format!(" -> ({})", crate::Printer::tys(ssa.ctx(), self.results.iter().copied())));
             p.region(ctx, ssa, self.body_region, false)
         };
         out.push(' ');

@@ -8,7 +8,6 @@ use crate::Const;
 /// MLIR 的格式：`oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.foreach_match",
-    asm_names = foreach_names,
     traits(TransformOpInterface, TransformHandleTypeInterface(root), TransformHandleTypeInterface(updated), ForeachMatch(matchers, actions))
 )]
 pub struct ForeachMatchOp {
@@ -81,7 +80,7 @@ impl IRPrint for ForeachMatchOp {
         }
         out.push(' ');
         let (Some(ms), Some(acts)) = (Const::array_of(ctx, self.matchers), Const::array_of(ctx, self.actions)) else { return out };
-        let pairs: Vec<String> = ms.iter().zip(acts).map(|(&m, &a)| format!("{}{} -> {}", p.newline(4), Printer::attr_text(ctx, m), Printer::attr_text(ctx, a))).collect();
+        let pairs: Vec<String> = ms.iter().zip(acts).map(|(&m, &a)| format!("{}{} -> {}", p.newline(4), Printer::attr(ctx, m), Printer::attr(ctx, a))).collect();
         out.push_str(&pairs.join(", "));
         out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["matchers", "actions", "restrict_root", "flatten_results"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
@@ -91,7 +90,7 @@ impl IRPrint for ForeachMatchOp {
 
 impl ForeachMatchOp {
     fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-        self.__result_names(ssa)
+        foreach_names(self, ssa)
     }
 }
 

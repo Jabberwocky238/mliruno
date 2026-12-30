@@ -267,7 +267,7 @@ impl Printer<'_> {
         let dn: Vec<String> = (0..m.dims).map(|i| format!("d{i}")).collect();
         let sn: Vec<String> = (0..m.syms).map(|i| format!("s{i}")).collect();
         let syms = if m.syms > 0 { format!("[{}]", sn.join(", ")) } else { String::new() };
-        let dims: Vec<String> = if slices.is_empty() { dn.clone() } else { dn.iter().zip(slices).map(|(d, s)| format!("{d} : {}", Printer::attr_text(ctx, s.attr(ctx)))).collect() };
+        let dims: Vec<String> = if slices.is_empty() { dn.clone() } else { dn.iter().zip(slices).map(|(d, s)| format!("{d} : {}", Printer::attr(ctx, s.attr(ctx)))).collect() };
         let lvls: Vec<String> = m.results.iter().zip(types).map(|(e, t)| format!("{} : {}", e.show_with(&dn, &sn), t.show())).collect();
         format!("{syms}({}) -> ({})", dims.join(", "), lvls.join(", "))
     }

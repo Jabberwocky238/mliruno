@@ -31,6 +31,6 @@ impl IRPrint for GlobalLoadGraphOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
         let ordering = print_ordering(ssa.ctx(), p, &self.consume_tokens, Some(self.produce_token));
-        format!(" {}{ordering} : {}{}", Printer::attr_text(ssa.ctx(), self.global), Printer::type_text(ctx, self.result), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
+        format!(" {}{ordering} : {}{}", Printer::attr(ssa.ctx(), self.global), Printer::ty(ctx, self.result), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }

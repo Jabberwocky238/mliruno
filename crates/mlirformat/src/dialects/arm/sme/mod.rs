@@ -13,7 +13,7 @@ use alloc::boxed::Box;
 use mlircontext::{Dim, ShapedKind};
 
 /// 外积的瓦片类型：`vector<[n]xT>` → `vector<[n]x[n]xT>`（上游 `outerproduct` 的结果 / `acc` 类型）
-fn square_tile(ctx: &Context, lhs: Ty) -> Ty {
+fn square_tile(lhs: Ty, ctx: &Context) -> Ty {
     let Some(s) = crate::Shaped::of(lhs, ctx) else { return lhs };
     let n = match s.shape {
         Some([Dim::Static(n) | Dim::Scalable(n), ..]) => *n,

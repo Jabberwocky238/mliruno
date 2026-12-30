@@ -108,7 +108,7 @@ impl<'a> IRParse<'a> for Switch {
 impl IRPrint for Switch {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let (ctx, flag_ty) = (ssa.ctx(), ssa.value(self.flag).ty());
-        let mut out = format!(" {} : {}, [", p.value(self.flag), Printer::type_text(ctx, flag_ty));
+        let mut out = format!(" {} : {}, [", p.value(self.flag), Printer::ty(ctx, flag_ty));
         out.push_str(&p.newline(2));
         out.push_str(&format!("default: {}", p.successor_typed_args(ssa, self.default_destination, &self.default_operands)));
         let sizes = Const::ints_of(ctx, self.case_operand_segments).unwrap_or_default();

@@ -132,9 +132,9 @@ impl IRPrint for LaunchFunc {
             out.push_str(&format!("{}[{}]", if self.async_token.is_none() { "" } else { " " }, p.values(&self.async_dependencies)));
         }
         if let Some(o) = self.async_object.first() {
-            out.push_str(&format!("<{} : {}>", p.value(*o), Printer::type_text(ctx, ssa.value(*o).ty())));
+            out.push_str(&format!("<{} : {}>", p.value(*o), Printer::ty(ctx, ssa.value(*o).ty())));
         }
-        out.push_str(&format!(" {}", Printer::attr_text(ctx, self.kernel)));
+        out.push_str(&format!(" {}", Printer::attr(ctx, self.kernel)));
         if let ([x], [y], [z]) = (&self.cluster_size_x[..], &self.cluster_size_y[..], &self.cluster_size_z[..]) {
             out.push_str(&format!(" clusters in ({}, {}, {})", p.value(*x), p.value(*y), p.value(*z)));
         }
@@ -143,7 +143,7 @@ impl IRPrint for LaunchFunc {
         out.push(' ');
         let index = ssa.value(self.grid_size_x).ty();
         if index != Ty::INDEX {
-            out.push_str(&format!(": {}", Printer::type_text(ctx, index)));
+            out.push_str(&format!(": {}", Printer::ty(ctx, index)));
         }
         if let Some(s) = self.dynamic_shared_memory_size.first() {
             out.push_str(&format!(" dynamic_shared_memory_size {}", p.value(*s)));
@@ -153,7 +153,7 @@ impl IRPrint for LaunchFunc {
         }
         out.push(' ');
         if !self.kernel_operands.is_empty() {
-            let parts: Vec<String> = self.kernel_operands.iter().map(|v| format!("{} : {}", p.value(*v), Printer::type_text(ctx, ssa.value(*v).ty()))).collect();
+            let parts: Vec<String> = self.kernel_operands.iter().map(|v| format!("{} : {}", p.value(*v), Printer::ty(ctx, ssa.value(*v).ty()))).collect();
             out.push_str(&format!("args({})", parts.join(", ")));
         }
         out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));

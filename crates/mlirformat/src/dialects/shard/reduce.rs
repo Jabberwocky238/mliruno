@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// Reduce over a device grid.
 #[mlir::op(
     "shard.reduce",
-    asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `root` `=` index_list($root_dynamic, $root) attr-dict `:` functional-type(operands, results)",
     traits(Pure, FlatSymbolRefAttr(grid), AnyRankedTensor(input, result), DenseI64ArrayAttr(root), Index(root_dynamic), AllShapesMatch(input, result))
 )]
@@ -20,6 +19,10 @@ pub struct ReduceOp {
     pub root: Attr,
     pub root_dynamic: Vec<ValueId>,
     pub result: Ty,
+}
+
+impl ReduceOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `ReduceOp::getAsmResultNames`

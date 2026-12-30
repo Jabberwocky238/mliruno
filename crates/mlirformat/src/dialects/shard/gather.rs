@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// Gather over a device grid.
 #[mlir::op(
     "shard.gather",
-    asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis `root` `=` index_list($root_dynamic, $root) attr-dict `:` functional-type(operands, results)",
     traits(Pure, FlatSymbolRefAttr(grid), AnyTypeOf<AnyNon0RankedTensor>(input, result), IndexAttr(gather_axis), DenseI64ArrayAttr(root), Index(root_dynamic), AllRanksMatch(input, result), AllElementTypesMatch(input, result))
 )]
@@ -20,6 +19,10 @@ pub struct GatherOp {
     pub root: Attr,
     pub root_dynamic: Vec<ValueId>,
     pub result: Ty,
+}
+
+impl GatherOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `GatherOp::getAsmResultNames`

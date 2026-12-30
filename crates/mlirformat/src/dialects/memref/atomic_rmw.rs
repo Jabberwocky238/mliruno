@@ -11,6 +11,6 @@ pub struct AtomicRMWOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     pub kind: AtomicRMWKind,
-    #[dtype(el = memref)]
+    #[dtype(map(memref, crate::Shaped::elem_of))]
     pub result: Ty,
 }

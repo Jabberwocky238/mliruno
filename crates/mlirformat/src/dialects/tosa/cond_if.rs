@@ -52,11 +52,11 @@ impl IRPrint for IfOp {
         let entry = ssa.region(self.then_graph).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = format!(" {}", p.value(self.condition));
         out.push_str(&crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list));
-        out.push_str(&format!(" : {}", Printer::type_text(ssa.ctx(), ssa.value(self.condition).ty())));
+        out.push_str(&format!(" : {}", Printer::ty(ssa.ctx(), ssa.value(self.condition).ty())));
         if !self.input_list.is_empty() {
-            out.push_str(&format!(" ({})", crate::Printer::types_text(ssa.ctx(), self.input_list.iter().map(|v| ssa.value(*v).ty()))));
+            out.push_str(&format!(" ({})", crate::Printer::tys(ssa.ctx(), self.input_list.iter().map(|v| ssa.value(*v).ty()))));
         }
-        out.push_str(&format!(" -> {}", crate::Printer::results_text(ssa.ctx(), &self.output_list)));
+        out.push_str(&format!(" -> {}", crate::Printer::results(ssa.ctx(), &self.output_list)));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.then_graph, true));
         if !ssa.region(self.else_graph).blocks().is_empty() {

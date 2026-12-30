@@ -3,7 +3,7 @@
 //!
 //! 语法借鉴旧 mliruno mlirformat 的 `Elem::list`：字面量 `` `kw` ``、变量 `$x`、`type($x)`、`qualified(..)`、
 //! `functional-type(..)`、`attr-dict`、`attr-dict-with-keyword`、`prop-dict`、可选组 `(..)?`（锚点 `^`）、
-//! 二选一 `(..):(..)?`、`custom<Name>(..)`、`ref(..)`、`oilist(..)`。
+//! 二选一 `(..):(..)?`、`ref(..)`、`oilist(..)`。
 
 /// 一个格式元素
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,8 +32,6 @@ pub enum Elem {
     Group { anchor: String, elems: Vec<Elem> },
     /// `( then ):( other )?`
     Either { anchor: String, then: Vec<Elem>, other: Vec<Elem> },
-    /// `custom<Name>(args)`：由手写的读写函数处理
-    Custom { name: String, args: Vec<Elem> },
     /// `oilist(a | b | ..)`：几个子句，次序任意、各至多一次
     OiList(Vec<Elem>),
     /// `index_list($dynamic, $static)`：动态值与静态整数混排的列表 `[%a, 4, %b]`（MLIR 的 `DynamicIndexList`），
@@ -107,12 +105,6 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
     let mut out = Vec::new();
     loop {
         rest = rest.trim_start();
-        if let Some(after) = rest.strip_prefix("custom<") {
-            let (elem, tail) = custom(after)?;
-            out.push(elem);
-            rest = tail.strip_prefix('^').unwrap_or(tail);
-            continue;
-        }
         if let Some(after) = rest.strip_prefix("oilist(").or_else(|| rest.strip_prefix("oilist (")) {
             let (elem, tail) = oilist(after)?;
             out.push(elem);
@@ -271,26 +263,6 @@ fn oilist(mut rest: &str) -> Result<(Elem, &str), String> {
     }
 }
 
-fn custom(after: &str) -> Result<(Elem, &str), String> {
-    let (name, tail) = after.split_once('>').ok_or("format: `custom<` without its `>`")?;
-    let tail = tail.trim_start().strip_prefix('(').ok_or_else(|| format!("format: `custom<{name}>` without `(`"))?;
-    let end = close_paren(tail).ok_or_else(|| format!("format: `custom<{name}>(` without `)`"))?;
-    let mut args = Vec::new();
-    for piece in pieces(&tail[..end]) {
-        // 原样传给手写函数的文本（`"{}"`、分隔符）
-        if let Some(text) = piece.trim().strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
-            args.push(Elem::Lit(text.to_string()));
-            continue;
-        }
-        let (mut elems, rest) = list(piece)?;
-        match (elems.pop(), elems.is_empty() && rest.trim().is_empty()) {
-            (Some(e), true) => args.push(e),
-            _ => return Err(format!("format: `custom<{name}>`: `{piece}` is not one element")),
-        }
-    }
-    Ok((Elem::Custom { name: name.to_string(), args }, &tail[end + 1..]))
-}
-
 /// 同层的第一个 `)`
 pub fn close_paren(s: &str) -> Option<usize> {
     let (mut depth, mut lit) = (0i32, false);
@@ -307,7 +279,7 @@ pub fn close_paren(s: &str) -> Option<usize> {
     None
 }
 
-/// 按同层逗号切开 `custom<..>(..)` 的参数
+/// 按同层逗号切开指令的参数
 pub fn pieces(s: &str) -> Vec<&str> {
     let (mut depth, mut lit, mut quoted, mut from) = (0i32, false, false, 0);
     let mut out = Vec::new();
@@ -381,7 +353,7 @@ fn collect(elems: &[Elem], out: &mut Vec<String>) {
             Elem::Fill(_, args) => out.extend(args.iter().filter(|a| !a.1).map(|a| a.0.clone())),
             Elem::Struct(entries) => entries.iter().for_each(|e| collect(core::slice::from_ref(&e.1), out)),
             Elem::Async(a, b) | Elem::IndexList(a, b, _) => out.extend([a.clone(), b.clone()]),
-            Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
+            Elem::Group { elems, .. } | Elem::OiList(elems) => collect(elems, out),
             Elem::Either { then, other, .. } => {
                 collect(then, out);
                 collect(other, out);
@@ -465,13 +437,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             quote!(let mut #id: #ty = ::core::default::Default::default();)
         })
         .collect();
-    let names_fn = if s.has_names {
-        quote! {
-            const RESULT_NAMES: ::core::option::Option<#root::ResultNamesFn<Self>> = ::core::option::Option::Some(Self::__result_names);
-        }
-    } else {
-        quote!()
-    };
+    let names_fn = super::names_hook(s);
     Ok(quote! {
         impl<'a> #root::IRParse<'a> for #ident {
             #[allow(unused_variables, unused_mut)]
@@ -534,26 +500,6 @@ impl Gen<'_> {
         match self.s.by_ident(id) {
             Some(f) if matches!(f.role, Role::TypeVar) => quote!(#id),
             _ => quote!(__op.#id),
-        }
-    }
-
-    /// 刚读完、放在 `list` 末尾的 region：有隐式终结符时补上
-    fn close_last(&self, list: TokenStream) -> TokenStream {
-        match &self.s.terminator {
-            Some(t) => quote! {
-                if let ::core::option::Option::Some(&__r) = #list.last() {
-                    p.close_region(ssa, __r, #t);
-                }
-            },
-            None => quote!(),
-        }
-    }
-
-    /// 写一个 region（入口块参数照写）；有隐式终结符时省掉不带 operand 的终结符
-    fn show_region(&self, r: TokenStream) -> TokenStream {
-        match &self.s.terminator {
-            Some(t) => quote!(p.region_eliding(ctx, ssa, #r, true, #t)),
-            None => quote!(p.region(ctx, ssa, #r, true)),
         }
     }
 
@@ -661,7 +607,6 @@ impl Gen<'_> {
                         },
                     }
                 });
-                let close_last = self.close_last(quote!(__rs));
                 quote! {
                     let mut __rs = ::std::vec::Vec::new();
                     loop {
@@ -670,7 +615,6 @@ impl Gen<'_> {
                             break;
                         }
                         __rs.push(p.region(ctx, ssa)?);
-                        #close_last
                         if !p.eat(",") {
                             break;
                         }
@@ -799,7 +743,6 @@ impl Gen<'_> {
                     }
                 }
             }
-            Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
             Elem::OiList(clauses) => {
                 // 子句次序任意、各至多一次：反复找下一个出现的子句
                 let mut arms = Vec::new();
@@ -864,10 +807,6 @@ impl Gen<'_> {
                     quote!(__op.#id = <#ty as #root::PropValue>::parse(p, &#sp)?;)
                 }
             }
-            (Role::Region, Arity::One) if let Some(t) = &self.s.terminator => quote! {
-                __op.#id = p.region(ctx, ssa)?;
-                p.close_region(ssa, __op.#id, #t);
-            },
             (Role::Region, Arity::One) if self.s.single_block => quote! {
                 __op.#id = p.region(ctx, ssa)?;
                 if ssa.region(__op.#id).blocks().is_empty() {
@@ -876,7 +815,6 @@ impl Gen<'_> {
             },
             (Role::Region, Arity::One) => quote!(__op.#id = p.region(ctx, ssa)?;),
             (Role::Region, _) => {
-                let close_last = self.close_last(quote!(__op.#id));
                 quote! {
                     loop {
                         p.ws();
@@ -884,7 +822,6 @@ impl Gen<'_> {
                             break;
                         }
                         __op.#id.push(p.region(ctx, ssa)?);
-                        #close_last
                         if !p.eat(",") {
                             break;
                         }
@@ -1278,35 +1215,19 @@ impl Gen<'_> {
         let ctx = quote!(ssa.ctx());
         let variadic = |x: &syn::Ident| self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic);
         match rule {
-            Infer::I1(x) => {
-                let x = self.at(x);
-                one(quote!(#root::Shaped::i1_like(#x, #ctx)))
-            }
             // 变长对变长：整列照抄（如 `memref.distinct_objects` 的结果类型即操作数类型）
             Infer::Eq(x) if f.arity == Arity::Variadic && variadic(x) => {
                 let x = self.at(x);
                 quote!(#me = ::core::clone::Clone::clone(&#x);)
             }
             Infer::Eq(x) => one(self.at(x)),
-            Infer::Of(x) => {
-                let x = self.at(x);
-                one(quote!(#ctx.attr_data(#x).own_type().unwrap_or_default()))
-            }
             Infer::IsTy(t) => one(quote!(<#t as #root::TypeTrait>::ty(&<#t as ::core::default::Default>::default(), #ctx))),
             Infer::Is(t) => one(quote!(#root::Cursor::fixed_type(#ctx, #t))),
-            Infer::El(x) => {
-                let x = self.at(x);
-                one(quote!(#root::Shaped::elem_of(#x, #ctx)))
-            }
-            Infer::Tensor(x) => {
-                let x = self.at(x);
-                quote!(#me = ::core::option::Option::Some(#x).filter(|t| #root::Shaped::tensor(*t, #ctx).is_some()).into_iter().collect();)
-            }
-            // 映射函数 `fn(&Context, Ty) -> Ty`；源是变长字段时收 `&[Ty]`
+            // 映射函数 `fn(Ty, &Context) -> Ty`；源是变长字段时收 `&[Ty]`
             Infer::Map(x, fun) => {
                 let at = self.at(x);
                 let x = if variadic(x) { quote!(&#at) } else { at };
-                one(quote!(#fun(#ctx, #x)))
+                one(quote!(#fun(#x, #ctx)))
             }
         }
     }
@@ -1384,7 +1305,7 @@ impl Gen<'_> {
                     return Ok(quote! {
                         #lead
                         if let ::core::option::Option::Some(__a) = <#ty as #root::PropValue>::to_attr(&self.#id, ssa.ctx(), &#sp) {
-                            out.push_str(&#root::Printer::attr_text(ssa.ctx(), __a));
+                            out.push_str(&#root::Printer::attr(ssa.ctx(), __a));
                         }
                     });
                 }
@@ -1418,7 +1339,7 @@ impl Gen<'_> {
                         _ => quote!(__rs.extend(self.#id.iter().copied());),
                     })
                 }).collect::<syn::Result<Vec<_>>>()?;
-                let show = self.show_region(quote!(*r));
+                let show = quote!(p.region(ctx, ssa, *r, true));
                 quote! {
                     #lead
                     let mut __rs: ::std::vec::Vec<#root::RegionId> = ::std::vec::Vec::new();
@@ -1440,7 +1361,7 @@ impl Gen<'_> {
                     },
                     None => quote! {
                         #lead
-                        out.push_str(&#root::Printer::types_text(ssa.ctx(), #ts));
+                        out.push_str(&#root::Printer::tys(ssa.ctx(), #ts));
                     },
                 }
             }
@@ -1454,7 +1375,7 @@ impl Gen<'_> {
                     #lead
                     let mut __ts = ::std::vec::Vec::new();
                     #(__ts.extend(#parts);)*
-                    out.push_str(&#root::Printer::types_text(ssa.ctx(), __ts));
+                    out.push_str(&#root::Printer::tys(ssa.ctx(), __ts));
                 }
             }
             Elem::FnType(ins, outs) => {
@@ -1467,7 +1388,7 @@ impl Gen<'_> {
                     #(__ins.extend(#a);)*
                     let mut __outs = ::std::vec::Vec::new();
                     #(__outs.extend(#b);)*
-                    out.push_str(&#root::Printer::signature_text(ssa.ctx(), &__ins, &__outs));
+                    out.push_str(&#root::Printer::signature(ssa.ctx(), &__ins, &__outs));
                 }
             }
             Elem::AttrDict(kw) => {
@@ -1560,7 +1481,6 @@ impl Gen<'_> {
                     }
                 }
             }
-            Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
             Elem::OiList(clauses) => {
                 let mut out = TokenStream::new();
                 for c in clauses {
@@ -1588,11 +1508,11 @@ impl Gen<'_> {
                 quote!(out.push_str(&<#ty as #root::PropValue>::print(&self.#id, ssa.ctx(), &#sp));)
             }
             (Role::Region, Arity::One) => {
-                let show = self.show_region(quote!(self.#id));
+                let show = quote!(p.region(ctx, ssa, self.#id, true));
                 quote!(out.push_str(&#show);)
             }
             (Role::Region, _) => {
-                let show = self.show_region(quote!(*r));
+                let show = quote!(p.region(ctx, ssa, *r, true));
                 quote! {
                     for (k, r) in self.#id.iter().enumerate() {
                         if k > 0 { out.push_str(", "); }
@@ -1693,11 +1613,10 @@ mod tests {
 
     #[test]
     fn directives() {
-        let f = parse("custom<Foo>($a, type($b), \"{}\") functional-type($x, $y) qualified(type($t)) oilist(`a` $a | `b` $b)").unwrap();
-        assert!(matches!(&f[0], Elem::Custom { name, args } if name == "Foo" && args.len() == 3));
-        assert_eq!(f[1], Elem::FnType(vec!["x".into()], vec!["y".into()]));
-        assert_eq!(f[2], Elem::TypeOf("t".into(), true));
-        assert!(matches!(&f[3], Elem::OiList(cs) if cs.len() == 2));
+        let f = parse("functional-type($x, $y) qualified(type($t)) oilist(`a` $a | `b` $b)").unwrap();
+        assert_eq!(f[0], Elem::FnType(vec!["x".into()], vec!["y".into()]));
+        assert_eq!(f[1], Elem::TypeOf("t".into(), true));
+        assert!(matches!(&f[2], Elem::OiList(cs) if cs.len() == 2));
         assert!(parse("$a (`x` $b)").is_err());
     }
 
@@ -1819,23 +1738,6 @@ mod tests {
     }
 
     #[test]
-    fn custom_args() {
-        let f = parse("custom<Dims>($a, ref($b), type($c), \"x, y\", `kw`)^ attr-dict").unwrap();
-        let Elem::Custom { name, args } = &f[0] else { panic!("{f:?}") };
-        assert_eq!(name, "Dims");
-        // 引号里的逗号不切开，原样传
-        assert_eq!(args, &vec![var("a"), var("b"), Elem::TypeOf("c".into(), false), lit("x, y"), lit("kw")]);
-        assert_eq!(f[1], Elem::AttrDict(false));
-        // 嵌套括号、尖括号里的逗号不切开
-        let f = parse("custom<F>(type($a, $b), qualified(type($c)))").unwrap();
-        assert!(matches!(&f[0], Elem::Custom { args, .. } if args.len() == 2));
-        assert!(parse("custom<F>").is_err());
-        assert!(parse("custom<F>($a").is_err());
-        assert!(parse("custom<F($a)").is_err());
-        assert!(parse("custom<F>($a $b)").is_err());
-    }
-
-    #[test]
     fn errors() {
         for bad in ["$", "`abc", "(`x` $a^)", "(`x` $a^", "type($a", "type(a)", "foo", "$a )", "$a |", "qualified($a $b)"] {
             assert!(parse(bad).is_err(), "`{bad}` 应当报错");
@@ -1844,9 +1746,9 @@ mod tests {
 
     #[test]
     fn names_in_order() {
-        let f = parse("$a (`x` $b^ ($c^)?)? custom<F>($d) oilist(`e` $e) ($f^):($g)? index_list($h, $i) async($j, $k) type($z) attr-dict").unwrap();
+        let f = parse("$a (`x` $b^ ($c^)?)? oilist(`e` $e) ($f^):($g)? index_list($h, $i) async($j, $k) type($z) attr-dict").unwrap();
         // type(..) 只是类型，不算出现变量
-        assert_eq!(names(&f), ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"]);
+        assert_eq!(names(&f), ["a", "b", "c", "e", "f", "g", "h", "i", "j", "k"]);
     }
 
     #[test]

@@ -19,6 +19,6 @@ pub struct DelinearizeIndexOp {
 }
 
 /// 第一个结果的类型
-fn first(_: &Context, ts: &[Ty]) -> Ty {
+fn first(ts: &[Ty], _: &Context) -> Ty {
     ts.first().copied().unwrap_or(Ty::INDEX)
 }

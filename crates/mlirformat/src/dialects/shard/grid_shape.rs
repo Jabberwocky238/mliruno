@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// Get the shape of the grid.
 #[mlir::op(
     "shard.grid_shape",
-    asm_names = names,
     format = "$grid (`axes` `=` $axes^)? attr-dict `:` type($result)",
     traits(Pure, FlatSymbolRefAttr(grid), Index(result))
 )]
@@ -14,6 +13,10 @@ pub struct GridShapeOp {
     #[attr(dense = "i16", default = "array<i16>")]
     pub axes: Option<Attr>,
     pub result: Vec<Ty>,
+}
+
+impl GridShapeOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `GridShapeOp::getAsmResultNames`

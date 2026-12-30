@@ -9,6 +9,6 @@ pub struct SubgroupMmaExtractThreadLocalOp {
     pub matrix: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    #[dtype(el = matrix)]
+    #[dtype(map(matrix, crate::Shaped::elem_of))]
     pub res: Ty,
 }

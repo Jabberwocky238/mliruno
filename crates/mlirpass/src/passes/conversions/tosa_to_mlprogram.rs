@@ -83,7 +83,7 @@ impl<'a> Rule<'a> for VariableWriteToStore {
 
     fn rewrite(&self, w: &tosa::VariableWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(name) = symbol_name(ctx, w.name) else { return false };
+        let Some(name) = symbol_name(ctx, w.name.0) else { return false };
         rw.create(&ml_program::GlobalStoreOp { global: symbol_ref(ctx, name), value: w.input1, ..Default::default() }, op);
         rw.erase(op);
         true
@@ -97,7 +97,7 @@ impl<'a> Rule<'a> for VariableReadToLoad {
 
     fn rewrite(&self, r: &tosa::VariableReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(name) = symbol_name(ctx, r.name) else { return false };
+        let Some(name) = symbol_name(ctx, r.name.0) else { return false };
         let result = r.output1;
         rw.replace_with(op, &ml_program::GlobalLoadOp { global: symbol_ref(ctx, name), result, ..Default::default() })
     }

@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// `linalg.transpose ins(%x : t) outs(%y : u) permutation = [..] {attrs}`：函数体只是把输入原样交出（文本里不写），按 `permutation` 转置
 #[mlir::op(
     "linalg.transpose",
-    asm_name = "transposed",
     traits(HasRecursiveMemoryEffects, LinalgOp, Reads(input), Writes(input), Reads(init), Writes(init))
 )]
 pub struct Transpose {
@@ -63,8 +62,8 @@ impl IRPrint for Transpose {
 }
 
 impl Transpose {
-    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-        self.__result_names(ssa)
+    fn result_names(&self, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+        alloc::vec![Some("transposed".into())]
     }
 }
 

@@ -62,9 +62,9 @@ impl IRPrint for MaskOp {
         }
         out.push_str(" }");
         out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &[]));
-        out.push_str(&format!(" : {}", Printer::type_text(ssa.ctx(), ssa.value(self.mask).ty())));
+        out.push_str(&format!(" : {}", Printer::ty(ssa.ctx(), ssa.value(self.mask).ty())));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", Printer::types_text(ssa.ctx(), self.results.iter().copied())));
+            out.push_str(&format!(" -> {}", Printer::tys(ssa.ctx(), self.results.iter().copied())));
         }
         out
     }

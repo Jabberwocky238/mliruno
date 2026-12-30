@@ -27,7 +27,7 @@ impl MyDspDialect {
 
 `#[mlir::dialect]` generates the `Dialect` impl (namespace, op table, `Default`). Options:
 
-- `aliases = [..]` — which attribute kinds get printed as aliases (`#foo = ...`), like MLIR's
+- `aliases(..)` — which attribute kinds get printed as aliases (`#foo = ...`), like MLIR's
   `OpAsmDialectInterface::getAlias`.
 
 ## Define an op
@@ -56,6 +56,20 @@ What you get: `IRParse` / `IRPrint` from `format`, `Op` (`NAME = "sat_add"`, `DI
 `TRAITS`, `state()`, `from_op`) and `Default`. No `asmfmt`/`mcfmt` → no assembly or
 machine-code traits.
 
+### Macro parameters
+
+The parameters of the three definition macros are a fixed set. None is added and none is removed:
+
+| macro | parameters |
+| --- | --- |
+| `#[mlir::op]` | `format`, `asmfmt`, `mcfmt`, `traits(..)`, `verify(..)` |
+| `#[mlir::ty]` | `format` |
+| `#[mlir::attr]` | `format`, `bits` |
+
+Anything they cannot express is written next to the op as ordinary Rust: a constant (`NAMES` for result names,
+`IRPrint::DEFAULT_DIALECT` for the default dialect inside regions), a field type (`SymbolName` for `@name`), or a handwritten
+`IRParse` / `IRPrint`.
+
 ### Field kinds
 
 | field | role |
@@ -66,7 +80,8 @@ machine-code traits.
 | `#[dtype(reg = Gpr)] rs: ValueId` | operand whose value type must be the register class `Gpr` |
 | `#[dtype(reg = Frm, when = rm)] frm: Option<ValueId>` | operand present only when `rm` says so (implicit operand) |
 | `#[dtype(is = ..)]` | result with a fixed type (not printed) |
-| `#[attr(..)] x: Option<Attribute<'static>>` or a typed value | attribute / property; `dialect = "..", default = "..", int = .., symbol, dense = ..` |
+| `#[attr(..)] x: Option<Attr>` or a typed value | attribute / property; `default = "..", int = "..", dense = ".."` |
+| `SymbolName` | symbol name attribute, spelled `@name` |
 | `RegionId` or `#[region]` | region |
 | `BlockId` / `Vec<BlockId>` or `#[successor]` | successor(s) |
 | `#[name = "overflowFlags"]` | spelling in the text, if different from the field name |

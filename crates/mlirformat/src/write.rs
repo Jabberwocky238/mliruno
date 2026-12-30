@@ -7,28 +7,39 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use mlircontext::{Attr, AttrData, Dim, Context, ShapedKind, Sym, Syntax, Ty, TypeData};
+use crate::alias::Mark;
 use crate::{ApFloat, ApInt, Cursor, Printer, Scalar};
 use crate::AffineMap;
 
 // ---- 属性 ----
 
 impl Printer<'_> {
-    /// 属性 `a` 的写法，带自己的类型
+    /// 属性的完整文字，别名不用
     pub fn attr_text(ctx: &Context, a: Attr) -> String {
+        Printer::plain(ctx, Printer::attr(ctx, a))
+    }
+
+    /// 同 [`attr_text`](Self::attr_text)，不写最外层自带的 `: type`
+    pub fn attr_untyped(ctx: &Context, a: Attr) -> String {
+        Printer::plain(ctx, Printer::attr_bare(ctx, a))
+    }
+
+    /// 打印 op、类型、属性时用：能取别名的属性留下标记（见 `alias.rs`）；拿文字去报错、比较的用 [`attr_text`](Self::attr_text)
+    pub fn attr(ctx: &Context, a: Attr) -> String {
         let mut out = String::new();
         Printer::write_attr(&mut out, ctx, a);
         out
     }
 
-    /// 同 [`attr_text`](Self::attr_text)，不写最外层自带的 `: type`
-    pub fn attr_untyped(ctx: &Context, a: Attr) -> String {
+    /// 同 [`attr`](Self::attr)，不写最外层自带的 `: type`
+    pub fn attr_bare(ctx: &Context, a: Attr) -> String {
         let mut out = String::new();
         Printer::write_untyped(&mut out, ctx, a);
         out
     }
 
-    /// 带名字的属性：`x = v`，单元属性只写 `x`
-    pub fn named_text(ctx: &Context, n: Sym, a: Attr) -> String {
+    /// 打印时带名字的属性：`x = v`，单元属性只写 `x`
+    pub fn named(ctx: &Context, n: Sym, a: Attr) -> String {
         let mut out = String::new();
         Printer::write_named(&mut out, ctx, [(ctx.sym_str(n), a)]);
         out
@@ -73,6 +84,22 @@ impl Printer<'_> {
     }
 
     pub(crate) fn write_untyped(out: &mut String, ctx: &Context, a: Attr) {
+        let bare = match ctx.attr_data(a) {
+            AttrData::Builtin { name, .. } | AttrData::Extended { name, .. } if ctx.alias(*name).is_none() => None,
+            AttrData::Builtin { ty: None, .. } | AttrData::Extended { ty: None, .. } => Some(a),
+            // 别名只代表属性自己，后面的类型照写
+            AttrData::Builtin { name, body, .. } => Some(ctx.attr(AttrData::Builtin { name: *name, body: *body, ty: None })),
+            AttrData::Extended { name, params, .. } => Some(ctx.attr(AttrData::Extended { name: *name, params: params.clone(), ty: None })),
+            _ => None,
+        };
+        match bare {
+            Some(a) => Mark::Attr.put_attr(out, a),
+            None => Printer::write_body(out, ctx, a),
+        }
+    }
+
+    /// 属性自己的正文，不带类型；里面嵌套的能取别名的留标记
+    pub(crate) fn write_body(out: &mut String, ctx: &Context, a: Attr) {
         let data = ctx.attr_data(a);
         match data {
             AttrData::Unit => out.push_str("unit"),
@@ -119,8 +146,10 @@ impl Printer<'_> {
                 out.push('>');
             }
             AttrData::Builtin { name, body, .. } => {
-                out.push_str(ctx.sym_str(*name));
-                out.push_str(ctx.sym_str(*body));
+                let (name, body) = (ctx.sym_str(*name), ctx.sym_str(*body));
+                out.push_str(name);
+                // 只有位置里面会嵌套属性；其余的（`dense<..>` 等）可以很长，不查
+                if name == "loc" { Printer::write_raw(out, ctx, body) } else { out.push_str(body) }
             }
             AttrData::Extended { name, params, .. } => Printer::write_extended(out, ctx, '#', *name, params, ctx.attr_syntax(*name)),
         }
@@ -152,8 +181,7 @@ impl Printer<'_> {
             [] => return,
             [p] => {
                 if let AttrData::Str { text, ty: None } = ctx.attr_data(*p) {
-                    out.push_str(ctx.sym_str(*text));
-                    return;
+                    return Printer::write_raw(out, ctx, ctx.sym_str(*text));
                 }
             }
             _ => {}
@@ -249,27 +277,32 @@ impl Printer<'_> {
 impl Printer<'_> {
     /// 类型 `t` 的写法
     pub fn type_text(ctx: &Context, t: Ty) -> String {
+        Printer::plain(ctx, Printer::ty(ctx, t))
+    }
+
+    /// 打印时类型的写法：里面能取别名的属性留下标记（同 [`attr`](Self::attr)），下面几个也是
+    pub fn ty(ctx: &Context, t: Ty) -> String {
         let mut out = String::new();
         Printer::write_type(&mut out, ctx, t);
         out
     }
 
     /// 以 `, ` 分隔的各类型
-    pub fn types_text(ctx: &Context, ts: impl IntoIterator<Item = Ty>) -> String {
+    pub fn tys(ctx: &Context, ts: impl IntoIterator<Item = Ty>) -> String {
         let mut out = String::new();
         Printer::write_types(&mut out, ctx, ts);
         out
     }
 
     /// 结果类型：恰有一个且不是函数类型时不加括号，其余 `(A, B)`
-    pub fn results_text(ctx: &Context, results: &[Ty]) -> String {
+    pub fn results(ctx: &Context, results: &[Ty]) -> String {
         let mut out = String::new();
         Printer::write_results(&mut out, ctx, results);
         out
     }
 
     /// 函数类型 `(A, B) -> C`：恰有一个结果且它不是函数类型时不加括号
-    pub fn signature_text(ctx: &Context, inputs: &[Ty], results: &[Ty]) -> String {
+    pub fn signature(ctx: &Context, inputs: &[Ty], results: &[Ty]) -> String {
         let mut out = String::new();
         Printer::write_signature(&mut out, ctx, inputs, results);
         out
@@ -286,7 +319,7 @@ impl Printer<'_> {
         }
     }
 
-    fn write_signature(out: &mut String, ctx: &Context, inputs: &[Ty], results: &[Ty]) {
+    pub(crate) fn write_signature(out: &mut String, ctx: &Context, inputs: &[Ty], results: &[Ty]) {
         out.push('(');
         Printer::write_types(out, ctx, inputs.iter().copied());
         out.push_str(") -> ");
@@ -404,7 +437,7 @@ mod tests {
             assert_eq!(Printer::attr_text(&ctx, attr(s)), want);
         }
         assert_eq!(Printer::attr_untyped(&ctx, attr("5 : i32")), "5");
-        assert_eq!((Printer::named_text(&ctx, ctx.sym("x"), Attr::UNIT), Printer::named_text(&ctx, ctx.sym("x"), attr("5"))), ("x".into(), "x = 5 : i64".into()));
+        assert_eq!((Printer::named(&ctx, ctx.sym("x"), Attr::UNIT), Printer::named(&ctx, ctx.sym("x"), attr("5"))), ("x".into(), "x = 5 : i64".into()));
         assert!(crate::Cursor::parse_attr(&ctx, "[1").is_err() && crate::Cursor::parse_attr(&ctx, "array<i32: x>").is_err());
     }
 
@@ -452,6 +485,6 @@ mod tests {
         ] {
             assert_eq!(Printer::type_text(&ctx, ty(s)), want);
         }
-        assert_eq!((Printer::results_text(&ctx, &[]), Printer::results_text(&ctx, &[Ty::I1]), Printer::results_text(&ctx, &[ty("() -> i1")])), ("()".into(), "i1".into(), "(() -> i1)".into()));
+        assert_eq!((Printer::results(&ctx, &[]), Printer::results(&ctx, &[Ty::I1]), Printer::results(&ctx, &[ty("() -> i1")])), ("()".into(), "i1".into(), "(() -> i1)".into()));
     }
 }

@@ -257,7 +257,7 @@ fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Ty]
         top = p;
     }
     let existing = b.ssa.block(body).ops().find(|&o| {
-        b.ssa.op(o).get::<emitc::ClassOp>().is_some_and(|c| matches!(ctx.attr_data(c.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name))
+        b.ssa.op(o).get::<emitc::ClassOp>().is_some_and(|c| matches!(ctx.attr_data(c.sym_name.0), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name))
     });
     if let Some(c) = existing {
         let cls = b.ssa.op(c).get::<emitc::ClassOp>()?;
@@ -273,7 +273,7 @@ fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Ty]
             return None;
         }
     } else {
-        let c = b.op(&emitc::ClassOp { sym_name: ctx.str_attr(&name.clone()), class_type: Some(emitc::ClassType::Struct), ..Default::default() }, At::Before(top));
+        let c = b.op(&emitc::ClassOp { sym_name: mlirformat::SymbolName(ctx.str_attr(&name)), class_type: Some(emitc::ClassType::Struct), ..Default::default() }, At::Before(top));
         let r = b.ssa.op(c).regions()[0];
         let blk = b.ssa.region_mut(r).add_block();
         for (i, t) in types.iter().enumerate() {

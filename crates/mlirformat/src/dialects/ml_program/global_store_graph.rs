@@ -33,6 +33,6 @@ impl<'a> IRParse<'a> for GlobalStoreGraphOp {
 impl IRPrint for GlobalStoreGraphOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ordering = print_ordering(ssa.ctx(), p, &self.consume_tokens, Some(self.produce_token));
-        format!(" {} = {}{ordering} : {}{}", Printer::attr_text(ssa.ctx(), self.global), p.value(self.value), Printer::type_text(ssa.ctx(), ssa.value(self.value).ty()), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
+        format!(" {} = {}{ordering} : {}{}", Printer::attr(ssa.ctx(), self.global), p.value(self.value), Printer::ty(ssa.ctx(), ssa.value(self.value).ty()), p.attr_dict(ssa.ctx(), &self.attrs, &[]))
     }
 }

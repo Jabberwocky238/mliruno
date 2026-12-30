@@ -13,8 +13,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, mlir, ParseError, PrintEr
     "aarch64.ldrh_pre",
     format = "$rn ` ` `[` `offset` `=` $offset `]` attr-dict `:` type($rn) `->` type($rt) `,` type($wb)",
     mcfmt = "01 111 0 00 01 0 offset:9 11 {wb,rn}:5 rt:5",
-    traits(CustomMemAccess),
-    asm_names = super::common::unnamed
+    traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct LdrhPre {

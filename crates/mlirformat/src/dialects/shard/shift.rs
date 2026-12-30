@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// Shift over a device grid.
 #[mlir::op(
     "shard.shift",
-    asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `shift_axis` `=` $shift_axis `offset` `=` $offset (`rotate` $rotate^)? attr-dict `:` type($input) `->` type($result)",
     traits(Pure, AnyTypeOf<AnyNon0RankedTensor>(input), AnyRankedTensor(result), SameOperandsAndResultElementType, SameOperandsAndResultShape)
 )]
@@ -20,6 +19,10 @@ pub struct ShiftOp {
     pub offset: Attr,
     pub rotate: bool,
     pub result: Ty,
+}
+
+impl ShiftOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `ShiftOp::getAsmResultNames`

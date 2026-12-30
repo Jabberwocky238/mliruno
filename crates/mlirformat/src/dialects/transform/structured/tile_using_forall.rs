@@ -73,7 +73,7 @@ impl IRPrint for TileUsingForallOp {
             out.push_str(&format!(" tile_sizes {}", syntax::show_packed(p, self.packed_tile_sizes, &self.tile_sizes, syntax::ints(ctx, self.static_tile_sizes))));
         }
         if let Some(m) = self.mapping {
-            out.push_str(&format!("(mapping = {})", Printer::attr_text(ctx, m)));
+            out.push_str(&format!("(mapping = {})", Printer::attr(ctx, m)));
         }
         out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["static_num_threads", "static_tile_sizes", "mapping"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));

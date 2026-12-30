@@ -47,6 +47,8 @@ struct Inner {
     type_syntax: IdMap<Sym, Syntax>,
     /// 方言属性的写法，同上
     attr_syntax: IdMap<Sym, Syntax>,
+    /// 打印时取别名的属性：名字 → 别名的基础名
+    aliases: IdMap<Sym, Sym>,
     types: Interner<TypeData>,
     attrs: Interner<AttrData>,
     syms: Interner<Box<str>>,
@@ -62,7 +64,7 @@ impl Default for Inner {
         }
         let (unit, empty) = (attrs.intern(AttrData::Unit), syms.intern(Box::from("")));
         debug_assert_eq!((unit, empty), (Attr::UNIT.index(), Sym::EMPTY.index()));
-        Self { bits: IdMap::default(), ops: Vec::new(), props: Vec::new(), type_syntax: IdMap::default(), attr_syntax: IdMap::default(), types, attrs, syms }
+        Self { bits: IdMap::default(), ops: Vec::new(), props: Vec::new(), type_syntax: IdMap::default(), attr_syntax: IdMap::default(), aliases: IdMap::default(), types, attrs, syms }
     }
 }
 
@@ -116,6 +118,18 @@ impl Context {
     pub fn declare_attr(&mut self, name: &str, syntax: Syntax) {
         let name = self.sym(name);
         self.registry().attr_syntax.insert(name, syntax);
+    }
+
+    /// 登记打印时取别名的属性（MLIR 的 `OpAsmDialectInterface::getAlias`）：名为 `name`（方言属性带前缀，不带 `#`）的写成 `#base`、`#base1`、..
+    pub fn declare_alias(&mut self, name: &str, base: &str) {
+        let (name, base) = (self.sym(name), self.sym(base));
+        self.registry().aliases.insert(name, base);
+    }
+
+    /// 名为 `name` 的属性的别名基础名；不取别名为 `None`
+    #[inline]
+    pub fn alias(&self, name: Sym) -> Option<&str> {
+        self.0.aliases.get(&name).map(|&b| self.sym_str(b))
     }
 
     /// 方言类型 `name` 的写法；没有登记为 `None`

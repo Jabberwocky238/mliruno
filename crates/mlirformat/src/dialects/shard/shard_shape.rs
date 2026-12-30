@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// Get the shard shape for a given process/device.
 #[mlir::op(
     "shard.shard_shape",
-    asm_names = names,
     format = "`dims` `=` index_list($dims_dynamic, $dims) `sharding` `=` $sharding `device` `=` index_list($device_dynamic, $device) attr-dict `:` type(results)",
     traits(Pure, Index(dims_dynamic, device_dynamic, result), AnyTypeOf<Shard_Sharding>(sharding))
 )]
@@ -18,6 +17,10 @@ pub struct ShardShapeOp {
     pub device: Attr,
     pub device_dynamic: Vec<ValueId>,
     pub result: Vec<Ty>,
+}
+
+impl ShardShapeOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `ShardShapeOp::getAsmResultNames`

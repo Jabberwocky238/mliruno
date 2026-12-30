@@ -100,7 +100,7 @@ fn case_values(ctx: &Context, a: Option<Attr>, n: usize) -> Vec<String> {
 
 impl IRPrint for SwitchOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), Printer::type_text(ssa.ctx(), ssa.value(self.value).ty()), p.successor_typed_args(ssa, self.default_destination, &self.default_operands));
+        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), Printer::ty(ssa.ctx(), ssa.value(self.value).ty()), p.successor_typed_args(ssa, self.default_destination, &self.default_operands));
         out.push_str(&p.newline(0));
         let sizes = position_of(ssa.ctx(), self.case_operand_segments);
         let values = case_values(ssa.ctx(), self.case_values, self.case_destinations.len());

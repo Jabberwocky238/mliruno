@@ -17,8 +17,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse,
 /// JALR：间接跳转并链接
 #[mlir::op(
     "riscv.jalr",
-    format = "$rs1 (`implicit` `(` $implicit_uses^ `)`)? `` $offset (`(` $pair^ `)`)? attr-dict `:` type($rs1) (`,` type($pair)^)? (`,` type($implicit_uses)^)? `->` type($rd) (`,` type($implicit_defs)^)?",
-    asm_names = super::common::unnamed
+    format = "$rs1 (`implicit` `(` $implicit_uses^ `)`)? `` $offset (`(` $pair^ `)`)? attr-dict `:` type($rs1) (`,` type($pair)^)? (`,` type($implicit_uses)^)? `->` type($rd) (`,` type($implicit_defs)^)?"
 )]
 #[derive(PartialEq)]
 pub struct Jalr {

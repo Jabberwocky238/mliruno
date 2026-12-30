@@ -7,7 +7,7 @@ use super::*;
 )]
 pub struct InsertElementOp {
     pub vector: ValueId,
-    #[dtype(el = res)]
+    #[dtype(map(res, crate::Shaped::elem_of))]
     pub value: ValueId,
     pub position: ValueId,
     pub res: Ty,

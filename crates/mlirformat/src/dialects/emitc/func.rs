@@ -6,7 +6,6 @@ use mlircontext::Attr;
 /// 同 `func.func`；`specifiers` 写在 `attributes {..}` 里）
 #[mlir::op(
     "emitc.func",
-    default_dialect = "emitc",
     traits(AutomaticAllocationScope, IsIsolatedFromAbove)
 )]
 pub struct FuncOp {
@@ -58,6 +57,8 @@ impl<'a> IRParse<'a> for FuncOp {
 }
 
 impl IRPrint for FuncOp {
+    const DEFAULT_DIALECT: &str = "emitc";
+
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let (inputs, results) = match ssa.ctx().ty_data(self.function_type) {
             TypeData::Function { inputs, results } => (&inputs[..], &results[..]),

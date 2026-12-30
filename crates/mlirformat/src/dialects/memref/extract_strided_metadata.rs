@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "memref.extract_strided_metadata",
-    asm_names = names,
     format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict",
     traits(Pure, SameVariadicResultSize, AnyStridedMemRef(source), AnyStridedMemRefOfRank<0>(base_buffer), Index(offset, sizes, strides))
 )]
@@ -15,6 +14,10 @@ pub struct ExtractStridedMetadataOp {
     pub sizes: Vec<Ty>,
     #[dtype(is = index)]
     pub strides: Vec<Ty>,
+}
+
+impl ExtractStridedMetadataOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `getAsmResultNames`：`%base_buffer`、`%offset`，有维度时再加 `%sizes`、`%strides`（各组第一个）

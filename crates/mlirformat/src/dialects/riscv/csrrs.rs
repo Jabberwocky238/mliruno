@@ -15,8 +15,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse,
 #[mlir::op(
     "riscv.csrrs",
     format = "$rs1 ` ` `[` `csr` `=` $csr `]` attr-dict `:` type($rs1) `->` type($rd) (`,` type($frm)^)?",
-    traits(CustomMemAccess),
-    asm_names = super::common::unnamed
+    traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct Csrrs {

@@ -168,6 +168,14 @@ impl Cursor<'_, '_> {
         Ok(a)
     }
 
+    /// 读 `text` 开头的一个属性（不带类型）：属性与读掉的字节数；读不成为 `None`
+    pub(crate) fn attr_prefix(ctx: &Context, text: &str) -> Option<(Attr, usize)> {
+        let d = Dialects::new();
+        let mut p = Cursor::new(&d, ctx, text);
+        let a = p.attr_bare().ok()?;
+        Some((a, p.pos))
+    }
+
     /// 单独读一个类型（固定类型的文字等）
     pub fn parse_type(ctx: &Context, text: &str) -> Result<Ty, ParseError> {
         let d = Dialects::new();

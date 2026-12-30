@@ -49,7 +49,7 @@ impl<'a> IRParse<'a> for IfOp {
 impl IRPrint for IfOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let dims = AffineSet::of(self.condition, ctx).map_or(0, |s| s.dims as usize);
-        let mut out = format!(" {}{}{} ", Printer::attr_text(ctx, self.condition), show_call(p, &self.operands, dims), show_arrow(ctx, &self.results));
+        let mut out = format!(" {}{}{} ", Printer::attr(ctx, self.condition), show_call(p, &self.operands, dims), show_arrow(ctx, &self.results));
         let region = |r| if self.results.is_empty() { p.region_eliding(ctx, ssa, r, false, "affine.yield") } else { p.region(ctx, ssa, r, false) };
         out.push_str(&region(self.then_region));
         if !ssa.region(self.else_region).blocks().is_empty() {

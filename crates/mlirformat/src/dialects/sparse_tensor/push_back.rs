@@ -15,7 +15,6 @@ pub struct PushBackOp {
     pub n: Option<ValueId>,
     pub inbounds: bool,
     #[name = "outBuffer"]
-    #[dtype(eq = in_buffer)]
     pub out_buffer: Ty,
     #[name = "newSize"]
     #[dtype(is = index)]

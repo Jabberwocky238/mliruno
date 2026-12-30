@@ -111,7 +111,7 @@ pub fn linker() -> Linker<MyArch> {
 
 ```rust
 use mliruno::context::OpId;
-use mliruno::format::{Linkage, SsaCfg, mlir};
+use mliruno::format::{Const, Linkage, SsaCfg, SymbolName, mlir};
 use mliruno::target::{Global, GlobalData, Init, Layout, TargetError};
 
 /// `mydsp.word @name 42`: a read-only 32-bit word
@@ -120,16 +120,16 @@ use mliruno::target::{Global, GlobalData, Init, Layout, TargetError};
     format = "$sym_name $value attr-dict"
 )]
 pub struct Word {
-    #[attr(symbol)]
-    pub sym_name: String,
+    pub sym_name: SymbolName,
     #[attr]
     pub value: i64,
 }
 
 impl<'a> GlobalData<'a> for Word {
-    fn global(&self, _: &SsaCfg<'a>, _: OpId, _: &Layout) -> Result<Global, TargetError> {
+    fn global(&self, ssa: &SsaCfg<'a>, _: OpId, _: &Layout) -> Result<Global, TargetError> {
         let init = Init::Bytes { bytes: (self.value as u32).to_le_bytes().to_vec(), relocs: Vec::new() };
-        Ok(Global::new(self.sym_name.clone(), Linkage::External, init, 4).read_only(true))
+        let name = Const::str_of(ssa.ctx(), self.sym_name.0).unwrap_or("");
+        Ok(Global::new(String::from(name), Linkage::External, init, 4).read_only(true))
     }
 }
 ```

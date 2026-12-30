@@ -177,7 +177,7 @@ impl IRPrint for ParallelOp {
         }
         if !self.results.is_empty() {
             let kinds: Vec<String> = ints_of(ctx, self.reductions).into_iter().map(|k| format!("\"{}\"", AtomicRMWKind::from_index(k).map_or("", |k| k.word()))).collect();
-            out.push_str(&format!(" reduce ({}) -> ({})", kinds.join(", "), Printer::types_text(ctx, self.results.iter().copied())));
+            out.push_str(&format!(" reduce ({}) -> ({})", kinds.join(", "), Printer::tys(ctx, self.results.iter().copied())));
         }
         out.push(' ');
         if self.results.is_empty() {

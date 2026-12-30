@@ -17,7 +17,7 @@ pub struct FCmpOp {
     #[name = "fastmathFlags"]
     #[attr(default = "none")]
     pub fastmath_flags: Option<FastmathFlags>,
-    #[dtype(i1 = lhs)]
+    #[dtype(map(lhs, crate::Shaped::i1_like))]
     pub res: Ty,
 }
 

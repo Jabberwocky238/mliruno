@@ -66,7 +66,7 @@ fn word(ctx: &Context, a: Attr) -> Option<&'static str> {
 fn show(ctx: &Context, name: &str, a: Attr) -> String {
     match word(ctx, a) {
         Some(w) => format!("{name} = {w}"),
-        None => Printer::named_text(ctx, ctx.sym(name), a),
+        None => Printer::named(ctx, ctx.sym(name), a),
     }
 }
 
@@ -85,7 +85,7 @@ pub(super) fn print<T: Op>(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, op
         let parts: Vec<String> = attrs.iter().map(|a| show(ctx, a.0, a.1)).collect();
         out.push_str(&format!(" {{{}}}", parts.join(", ")));
     }
-    out.push_str(&format!(" : ({}) -> ", Printer::types_text(ctx, operands.iter().map(|v| ssa.value(*v).ty()))));
-    out.push_str(&Printer::results_text(ctx, s.result_types()));
+    out.push_str(&format!(" : ({}) -> ", Printer::tys(ctx, operands.iter().map(|v| ssa.value(*v).ty()))));
+    out.push_str(&Printer::results(ctx, s.result_types()));
     out
 }

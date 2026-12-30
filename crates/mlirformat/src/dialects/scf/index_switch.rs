@@ -55,7 +55,7 @@ impl IRPrint for IndexSwitch {
         let mut out = format!(" {}", p.value(self.arg));
         out.push_str(&p.attr_dict(ssa.ctx(), &self.attrs, &[]));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", crate::Printer::types_text(ssa.ctx(), self.results.iter().copied())));
+            out.push_str(&format!(" -> {}", crate::Printer::tys(ssa.ctx(), self.results.iter().copied())));
         }
         out.push(' ');
         let values = Const::ints_of(ssa.ctx(), self.cases).unwrap_or_default();

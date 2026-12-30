@@ -57,7 +57,7 @@ impl PropValue for DistributeLayout {
     }
 
     fn print(&self, ctx: &Context, _: &Slot) -> String {
-        Printer::attr_text(ctx, self.attr(ctx))
+        Printer::attr(ctx, self.attr(ctx))
     }
 
     fn present(&self, _: &Context, _: &Slot) -> bool {

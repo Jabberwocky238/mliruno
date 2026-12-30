@@ -61,7 +61,7 @@ impl IRPrint for PrefetchOp {
         let on = |a| *ctx.attr_data(a) == AttrData::Bool(true);
         let rw = if on(self.is_write) { "write" } else { "read" };
         let cache = if on(self.is_data_cache) { "data" } else { "instr" };
-        let hint = ctx.attr_data(self.locality_hint).as_i64().map_or_else(|| Printer::attr_text(ctx, self.locality_hint), |v| v.to_string());
-        format!(" {}{access}, {rw}, locality<{hint}>, {cache}{} : {}", p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]), Printer::type_text(ctx, ssa.value(self.memref).ty()))
+        let hint = ctx.attr_data(self.locality_hint).as_i64().map_or_else(|| Printer::attr(ctx, self.locality_hint), |v| v.to_string());
+        format!(" {}{access}, {rw}, locality<{hint}>, {cache}{} : {}", p.value(self.memref), p.attr_dict(ctx, &self.attrs, &[]), Printer::ty(ctx, ssa.value(self.memref).ty()))
     }
 }

@@ -8,7 +8,7 @@ use mlircontext::Attr;
     traits(IndexedAccess(memref, indices), Writes(memref))
 )]
 pub struct StoreOp {
-    #[dtype(el = memref)]
+    #[dtype(map(memref, crate::Shaped::elem_of))]
     pub value: ValueId,
     pub memref: ValueId,
     #[dtype(is = index)]

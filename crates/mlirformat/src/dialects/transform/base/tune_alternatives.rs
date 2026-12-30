@@ -70,7 +70,7 @@ impl<'a> IRParse<'a> for TuneAlternativesOp {
 impl IRPrint for TuneAlternativesOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let s = self.to_op(ctx);
-        let mut out = format!("<{}>", Printer::attr_text(ctx, self.name));
+        let mut out = format!("<{}>", Printer::attr(ctx, self.name));
         match (self.selected_region_param, self.selected_region_attr.and_then(|a| ctx.attr_data(a).as_i64())) {
             (Some(v), _) => out.push_str(&format!(" selected_region = {}", p.value(v))),
             (None, Some(n)) => out.push_str(&format!(" selected_region = {n}")),
@@ -78,10 +78,10 @@ impl IRPrint for TuneAlternativesOp {
         }
         out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["name", "selected_region_attr"], &[], true));
         if let Some(v) = self.selected_region_param {
-            out.push_str(&format!(" : {}", Printer::type_text(ctx, ssa.value(v).ty())));
+            out.push_str(&format!(" : {}", Printer::ty(ctx, ssa.value(v).ty())));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", Printer::types_text(ctx, self.results.iter().copied())));
+            out.push_str(&format!(" -> {}", Printer::tys(ctx, self.results.iter().copied())));
         }
         let regions: Vec<String> = self.alternatives.iter().map(|r| p.region_eliding(ctx, ssa, *r, true, "transform.yield")).collect();
         if !regions.is_empty() {

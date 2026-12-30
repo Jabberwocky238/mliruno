@@ -170,8 +170,8 @@ impl IRPrint for MmaOp {
         }
         all.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
         out.push_str(&p.attr_dict(ctx, &all, &["operandSegmentSizes"]));
-        let tys: Vec<String> = frags.iter().map(|(_, vs)| first_ty(vs).map_or_else(String::new, |t| Printer::type_text(ctx, t))).collect();
-        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::type_text(ctx, self.res)));
+        let tys: Vec<String> = frags.iter().map(|(_, vs)| first_ty(vs).map_or_else(String::new, |t| Printer::ty(ctx, t))).collect();
+        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), Printer::ty(ctx, self.res)));
         out
     }
 }

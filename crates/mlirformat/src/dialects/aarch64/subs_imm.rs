@@ -16,8 +16,7 @@ use crate::traits::Imm12Range;
 #[mlir::op(
     "aarch64.subs_imm",
     format = "$rn `,` $imm12 (`,` `lsl` `12` $lsl12^)? attr-dict `:` type($rn) `->` type($rd) `,` type($nzcv)",
-    traits(NoMemoryEffect, Imm12Range(imm12)),
-    asm_names = super::common::unnamed
+    traits(NoMemoryEffect, Imm12Range(imm12))
 )]
 #[derive(PartialEq)]
 pub struct SubsImm {

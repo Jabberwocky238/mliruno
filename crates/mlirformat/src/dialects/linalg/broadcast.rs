@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// `linalg.broadcast ins(%x : t) outs(%y : u) dimensions = [..] {attrs}`：函数体只是把输入原样交出（文本里不写），沿 `dimensions` 广播
 #[mlir::op(
     "linalg.broadcast",
-    asm_name = "broadcasted",
     traits(HasRecursiveMemoryEffects, LinalgOp, Reads(input), Writes(input), Reads(init), Writes(init))
 )]
 pub struct Broadcast {
@@ -63,8 +62,8 @@ impl IRPrint for Broadcast {
 }
 
 impl Broadcast {
-    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-        self.__result_names(ssa)
+    fn result_names(&self, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+        alloc::vec![Some("broadcasted".into())]
     }
 }
 

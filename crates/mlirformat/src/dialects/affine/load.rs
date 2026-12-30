@@ -12,7 +12,7 @@ pub struct LoadOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     pub map: Attr,
-    #[dtype(el = memref)]
+    #[dtype(map(memref, crate::Shaped::elem_of))]
     pub result: Ty,
 }
 
@@ -32,6 +32,6 @@ impl<'a> IRParse<'a> for LoadOp {
 impl IRPrint for LoadOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
-        format!(" {}{}{} : {}", p.value(self.memref), show_access(p, ctx, self.map, &self.indices), p.attr_dict(ctx, &self.attrs, &[]), Printer::type_text(ctx, ssa.value(self.memref).ty()))
+        format!(" {}{}{} : {}", p.value(self.memref), show_access(p, ctx, self.map, &self.indices), p.attr_dict(ctx, &self.attrs, &[]), Printer::ty(ctx, ssa.value(self.memref).ty()))
     }
 }

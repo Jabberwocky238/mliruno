@@ -10,6 +10,5 @@ use mlircontext::Attr;
 pub struct PromoteTensorOp {
     pub tensor: ValueId,
     pub memory_space: Option<Attr>,
-    #[dtype(eq = tensor)]
     pub promoted: Ty,
 }

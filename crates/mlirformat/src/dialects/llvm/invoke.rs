@@ -87,7 +87,7 @@ impl IRPrint for InvokeOp {
         let fnptr = if self.callee.is_none() { self.callee_operands.first().copied() } else { None };
         let args = &self.callee_operands[usize::from(fnptr.is_some())..];
         let callee = match (&self.callee, fnptr) {
-            (Some(c), _) => Printer::attr_text(ssa.ctx(), *c),
+            (Some(c), _) => Printer::attr(ssa.ctx(), *c),
             (None, Some(f)) => p.value(f),
             (None, None) => String::new(),
         };

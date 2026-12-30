@@ -146,7 +146,7 @@ fn conditional_implicit_operand() {
     );
 }
 
-/// `Op::SLOTS`：每个字段一项、按字段次序；属性槽 `Option` 与单元属性可缺；`from_op` 按它分组；`OPCODE` 缺省为 `None`
+/// `Op::SLOTS`：每个字段一项、按字段次序；属性槽 `Option` 与单元属性可缺；`from_op` 按它分组
 #[test]
 fn slots() {
     let s = <crate::dialects::cf::CondBr as Op>::SLOTS;
@@ -168,7 +168,6 @@ fn slots() {
     assert_eq!((unsigned.part, unsigned.arity, unsigned.rust), (None, SlotArity::Optional, "bool"));
     let results = f.iter().find(|x| x.part == Some(Part::Results)).expect("results");
     assert_eq!((results.name, results.arity), ("results", SlotArity::Variadic));
-    assert_eq!(<AddI as Op>::OPCODE, None);
 }
 
 /// `mcfmt` 总宽 64：汇编 ⇒ 8 字节小端；8 字节读回 ⇒ 同一条汇编、再编码不变；高位（第 63 位）也在

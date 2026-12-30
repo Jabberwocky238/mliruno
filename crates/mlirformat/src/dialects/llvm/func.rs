@@ -166,7 +166,7 @@ impl IRPrint for LLVMFuncOp {
             out.push_str(w.word());
             out.push(' ');
         }
-        let name = Const::str_of(ctx, self.sym_name).map_or_else(|| Printer::attr_text(ctx, self.sym_name), String::from);
+        let name = Const::str_of(ctx, self.sym_name).map_or_else(|| Printer::attr(ctx, self.sym_name), String::from);
         out.push_str(&Printer::symbol_text(&name));
         let ty = match ctx.attr_data(self.function_type) {
             AttrData::Type(t) => super::LlvmFunc::of(*t, ctx),
@@ -185,7 +185,7 @@ impl IRPrint for LLVMFuncOp {
             out.push_str(&alloc::format!(" vscale_range({}, {})", r.0, r.1));
         }
         if let Some(c) = &self.comdat {
-            out.push_str(&alloc::format!(" comdat({})", Printer::attr_text(ctx, *c)));
+            out.push_str(&alloc::format!(" comdat({})", Printer::attr(ctx, *c)));
         }
         out.push_str(&p.attributes(ctx, &self.__attrs_with_props(ctx, &FUNC_ELIDED), &[]));
         if entry.is_some() {

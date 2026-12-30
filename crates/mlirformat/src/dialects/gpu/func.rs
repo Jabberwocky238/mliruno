@@ -57,7 +57,7 @@ fn print_attributions(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &st
         return String::new();
     }
     let ctx = ssa.ctx();
-    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), Printer::type_text(ctx, ssa.value(*v).ty()), Args::dict_text(ctx, Args::dict_at(ctx, dicts, i)))).collect();
+    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), Printer::ty(ctx, ssa.value(*v).ty()), Args::dict_text(ctx, Args::dict_at(ctx, dicts, i)))).collect();
     format!(" {kw}({})", parts.join(", "))
 }
 

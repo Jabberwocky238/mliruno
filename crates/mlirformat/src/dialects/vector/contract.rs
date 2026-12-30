@@ -86,23 +86,23 @@ impl IRPrint for ContractionOp {
         let ctx = ssa.ctx();
         let mut head = Vec::new();
         if let Some(f) = self.fastmath.filter(|f| !f.is_empty()) {
-            head.push(format!("fastmath = {}", Printer::attr_text(ctx, f.attr(ctx))));
+            head.push(format!("fastmath = {}", Printer::attr(ctx, f.attr(ctx))));
         }
-        head.push(format!("indexing_maps = {}", Printer::attr_text(ctx, self.indexing_maps)));
+        head.push(format!("indexing_maps = {}", Printer::attr(ctx, self.indexing_maps)));
         let iters: Vec<String> = match ctx.attr_data(self.iterator_types) {
             AttrData::Array(xs) => xs
                 .iter()
-                .map(|&x| IteratorType::of(x, ctx).map_or_else(|| Printer::attr_text(ctx, x), |t| format!("\"{}\"", t.word())))
+                .map(|&x| IteratorType::of(x, ctx).map_or_else(|| Printer::attr(ctx, x), |t| format!("\"{}\"", t.word())))
                 .collect(),
-            _ => vec![Printer::attr_text(ctx, self.iterator_types)],
+            _ => vec![Printer::attr(ctx, self.iterator_types)],
         };
         head.push(format!("iterator_types = [{}]", iters.join(", ")));
         if let Some(k) = self.kind {
-            head.push(format!("kind = {}", Printer::attr_text(ctx, k.attr(ctx))));
+            head.push(format!("kind = {}", Printer::attr(ctx, k.attr(ctx))));
         }
         let mut out = format!(" {{{}}} {}, {}, {}", head.join(", "), p.value(self.lhs), p.value(self.rhs), p.value(self.acc));
         out.push_str(&p.attr_dict(ctx, &self.attrs, &TRAIT));
-        out.push_str(&format!(" : {} into {}", Printer::types_text(ctx, [ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty()]), Printer::type_text(ctx, self.result)));
+        out.push_str(&format!(" : {} into {}", Printer::tys(ctx, [ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty()]), Printer::ty(ctx, self.result)));
         out
     }
 }

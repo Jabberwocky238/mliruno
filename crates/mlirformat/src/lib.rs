@@ -11,6 +11,7 @@ extern crate self as mlirformat;
 // 照搬上游算法的地方多，按下标循环、与运算符同名的方法都是有意的
 #[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::result_unit_err)]
 mod affine;
+mod alias;
 mod asm;
 mod constant;
 mod cursor;
@@ -57,7 +58,7 @@ pub use mlircontext::{Attr, AttrData, AttrTrait, BlockId, Context, Op, OpId, Ope
 #[doc(hidden)]
 pub use prop::OpField;
 pub use printer::{PrintFlags, Printer};
-pub use prop::{BitCases, Cases, EnumAttr, PropValue};
+pub use prop::{BitCases, Cases, EnumAttr, PropValue, SymbolName};
 pub use mc::{MC, MCParse, MCPrint, McBits, McCursor};
 pub use num::{ApFloat, ApInt, WideFloat};
 pub use reg::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc, ImpliesReg, Reg};

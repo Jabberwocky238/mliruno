@@ -44,7 +44,7 @@ impl IRPrint for LandingpadOp {
         for &v in &self.operand {
             let t = ssa.value(v).ty();
             let filter = LlvmArray::of(t, ssa.ctx()).is_some();
-            out.push_str(&alloc::format!("({} {} : {}) ", if filter { "filter" } else { "catch" }, p.value(v), Printer::type_text(ssa.ctx(), t)));
+            out.push_str(&alloc::format!("({} {} : {}) ", if filter { "filter" } else { "catch" }, p.value(v), Printer::ty(ssa.ctx(), t)));
         }
         let dict = p.attr_dict(ssa.ctx(), &self.attrs, &[]);
         // attr-dict 自带前导空格；子句后已有空格
@@ -52,7 +52,7 @@ impl IRPrint for LandingpadOp {
         if !dict.is_empty() {
             out.push(' ');
         }
-        out.push_str(&alloc::format!(": {}", Printer::type_text(ssa.ctx(), self.res)));
+        out.push_str(&alloc::format!(": {}", Printer::ty(ssa.ctx(), self.res)));
         out
     }
 }

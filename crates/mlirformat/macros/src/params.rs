@@ -19,7 +19,7 @@
 //! 枚举只用于属性：`format` 为 `"$value"`（`#gpu<dim x>`）或 `` "`<` $value `>`" ``（`#gpu.address_space<global>`），同时派生
 //! `Cases`。`bits = ", "` 是可以组合的标志（MLIR 的 `BitEnumAttr`），变体要写出数值，值为 0 的是一个都没有，含几个位的是一组：
 //! 展开成同名的结构体，各变体是它的关联常量，用 `|` 组合、`contains` 判断；引号里是分隔符。
-//! 一组的位都在时只写组名（`fast`）；`groups = false` 时组与各位都写。
+//! 一组的位都在时只写组名（`fast`）。
 
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
@@ -39,13 +39,12 @@ struct Args {
     name: LitStr,
     format: LitStr,
     bits: Option<LitStr>,
-    groups: bool,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let name: LitStr = input.parse()?;
-        let (mut format, mut bits, mut groups) = (None, None, true);
+        let (mut format, mut bits) = (None, None);
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             input.parse::<Token![=]>()?;
@@ -53,33 +52,29 @@ impl Parse for Args {
                 bits = Some(input.parse()?);
                 continue;
             }
-            if key == "groups" {
-                groups = input.parse::<syn::LitBool>()?.value;
-                continue;
-            }
             if key != "format" {
-                return Err(Error::new(key.span(), "只有 `format`、`bits`、`groups`"));
+                return Err(Error::new(key.span(), "只有 `format`、`bits`"));
             }
             format = Some(input.parse()?);
         }
         let Some(format) = format else { return Err(Error::new(name.span(), "要写 `format = \"..\"`，没有参数的写 `\"\"`")) };
-        Ok(Self { name, format, bits, groups })
+        Ok(Self { name, format, bits })
     }
 }
 
 pub fn expand(kind: Kind, args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     crate::layout::check(&args)?;
-    let Args { name, format, bits, groups } = Parser::parse2(Args::parse, args)?;
+    let Args { name, format, bits } = Parser::parse2(Args::parse, args)?;
     let full = name.value();
     let Some((ns, mnemonic)) = full.split_once('.') else { return Err(Error::new(name.span(), "名字写成 \"方言.名字\"")) };
     match syn::parse2(item)? {
         Item::Struct(s) if bits.is_none() => of_struct(kind, &full, ns, mnemonic, &format, &s),
-        Item::Enum(e) if kind == Kind::Attr => of_enum(&full, ns, mnemonic, &name, &format, bits.map(|b| (b, groups)), &e),
+        Item::Enum(e) if kind == Kind::Attr => of_enum(&full, ns, mnemonic, &name, &format, bits, &e),
         other => Err(Error::new_spanned(other, if kind == Kind::Attr { "#[mlir::attr] 放在结构体或枚举上" } else { "#[mlir::ty] 放在结构体上" })),
     }
 }
 
-fn of_enum(full: &str, ns: &str, mnemonic: &str, at: &LitStr, format: &LitStr, bits: Option<(LitStr, bool)>, e: &ItemEnum) -> syn::Result<TokenStream> {
+fn of_enum(full: &str, ns: &str, mnemonic: &str, at: &LitStr, format: &LitStr, bits: Option<LitStr>, e: &ItemEnum) -> syn::Result<TokenStream> {
     let root = &crate::root::root();
     let ident = &e.ident;
     let bad = || Error::new(at.span(), "枚举的 format 只能是 \"$value\" 或 \"`<` $value `>`\"");
@@ -93,7 +88,7 @@ fn of_enum(full: &str, ns: &str, mnemonic: &str, at: &LitStr, format: &LitStr, b
         return Err(bad());
     };
     let def = match bits {
-        Some((sep, groups)) => flags(root, full, angle, &sep, groups, e)?,
+        Some(sep) => flags(root, full, angle, &sep, e)?,
         None => quote! {
             #[derive(#root::mlir::Cases)]
             #[cases(attr = #full, angle = #angle)]
@@ -124,7 +119,7 @@ fn of_enum(full: &str, ns: &str, mnemonic: &str, at: &LitStr, format: &LitStr, b
 }
 
 /// 可以组合的标志：结构体与它的 `Cases`
-fn flags(root: &TokenStream, full: &str, angle: bool, sep: &LitStr, groups: bool, e: &ItemEnum) -> syn::Result<TokenStream> {
+fn flags(root: &TokenStream, full: &str, angle: bool, sep: &LitStr, e: &ItemEnum) -> syn::Result<TokenStream> {
     let (attrs, vis, ident) = (&e.attrs, &e.vis, &e.ident);
     let (mut ids, mut words, mut values, mut docs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for v in &e.variants {
@@ -185,7 +180,7 @@ fn flags(root: &TokenStream, full: &str, angle: bool, sep: &LitStr, groups: bool
         impl #root::Cases for #ident {
             const CASES: &'static [(&'static str, i64)] = &[#((#words, #ints)),*];
             const ATTR: ::core::option::Option<#root::EnumAttr> = ::core::option::Option::Some(#root::EnumAttr { name: #full, angle: #angle });
-            const BITS: ::core::option::Option<#root::BitCases> = ::core::option::Option::Some(#root::BitCases { sep: #sep, groups: #groups });
+            const BITS: ::core::option::Option<#root::BitCases> = ::core::option::Option::Some(#root::BitCases { sep: #sep });
 
             fn index(self) -> i64 {
                 self.0.into()
@@ -627,7 +622,7 @@ impl Gen<'_> {
                     let (id, root, lead) = (&p.ident, self.root, *last != Last::Open);
                     let slot = slot(root, p);
                     write.extend(quote!(if let ::core::option::Option::Some(a) = #root::PropValue::to_attr(&self.#id, ctx, &#slot) {
-                        #root::Printer::write_param(out, &#root::Printer::attr_text(ctx, a), #lead);
+                        #root::Printer::write_param(out, &#root::Printer::attr(ctx, a), #lead);
                     }));
                     *last = Last::Word;
                 }

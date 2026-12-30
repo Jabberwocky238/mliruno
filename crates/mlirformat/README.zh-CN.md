@@ -21,6 +21,19 @@ mliruno 的格式层，依赖 `mlircontext`。
 
 x86、aarch64、riscv 的方言由特性 `dialect-x86`、`dialect-aarch64`、`dialect-riscv` 开关，缺省都不开。
 
+## 宏参数
+
+三个定义宏的参数是固定的一组，不增加也不删除：
+
+| 宏 | 参数 |
+| --- | --- |
+| `#[mlir::op]` | `format`、`asmfmt`、`mcfmt`、`traits(..)`、`verify(..)` |
+| `#[mlir::ty]` | `format` |
+| `#[mlir::attr]` | `format`、`bits` |
+
+它们表达不了的，在 op 旁边用普通 Rust 写：常量（结果名写 `NAMES`，region 里的默认方言写 `IRPrint::DEFAULT_DIALECT`）、
+字段类型（`@name` 用 `SymbolName`），或手写 `IRParse` / `IRPrint`。
+
 ## 约束
 
 每条规则只属于下面两个文件夹之一，一类一个文件：

@@ -6,7 +6,7 @@ use super::*;
     traits(Pure, FixedVectorOfAnyRank<AnyType>(dest))
 )]
 pub struct FromElementsOp {
-    #[dtype(el = dest)]
+    #[dtype(map(dest, crate::Shaped::elem_of))]
     pub elements: Vec<ValueId>,
     pub dest: Ty,
 }

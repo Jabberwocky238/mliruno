@@ -4,7 +4,6 @@ use mlircontext::Attr;
 
 #[mlir::op(
     "tensor.expand_shape",
-    asm_name = "expanded",
     format = "$src $reassociation `output_shape` index_list($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)",
     traits(Pure, TensorExpandShape(src, output_shape, reassociation, static_output_shape, result))
 )]
@@ -16,4 +15,8 @@ pub struct ExpandShapeOp {
     #[attr(dense = "i64")]
     pub static_output_shape: Attr,
     pub result: Ty,
+}
+
+impl ExpandShapeOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(|_, _| alloc::vec![Some("expanded".into())]);
 }

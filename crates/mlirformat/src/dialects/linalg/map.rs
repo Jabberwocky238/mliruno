@@ -5,7 +5,6 @@ use super::*;
 /// 函数体只有一个 op 时写短形式 `{ arith.addf }`（读入时按名字造出 op），否则写长形式；入口参数名 `%in` / `%init`。
 #[mlir::op(
     "linalg.map",
-    asm_name = "mapped",
     traits(HasRecursiveMemoryEffects, LinalgOp, Reads(inputs), Writes(inputs), Reads(init), Writes(init))
 )]
 pub struct Map {
@@ -53,8 +52,8 @@ impl IRPrint for Map {
 }
 
 impl Map {
-    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-        self.__result_names(ssa)
+    fn result_names(&self, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+        alloc::vec![Some("mapped".into())]
     }
 
     fn arg_names(&self, ssa: &StaticSingleAssignment<'_>, _: usize) -> Vec<Option<String>> {

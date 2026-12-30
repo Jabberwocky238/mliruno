@@ -16,8 +16,9 @@ impl Attr {
     /// 单元属性（预置）
     pub const UNIT: Attr = Attr(NonZeroU32::MIN);
 
+    /// 编号为 `id` 的属性；`id` 须来自 [`index`](Self::index)
     #[inline]
-    pub(crate) const fn at(id: u32) -> Self {
+    pub const fn at(id: u32) -> Self {
         match NonZeroU32::new(id.wrapping_add(1)) {
             Some(n) => Self(n),
             None => panic!("属性编号溢出"),

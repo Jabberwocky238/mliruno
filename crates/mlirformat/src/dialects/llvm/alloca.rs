@@ -48,15 +48,15 @@ impl<'a> IRParse<'a> for AllocaOp {
 impl IRPrint for AllocaOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
-        let elem = Printer::attr_text(ctx, self.elem_type);
+        let elem = Printer::attr(ctx, self.elem_type);
         let dict = with_props(ctx, &self.attrs, &[("alignment", self.alignment.filter(|&a| !is_zero(ctx, a)))]);
         alloc::format!(
             "{} {} x {elem}{} : ({}) -> {}",
             if self.inalloca { " inalloca" } else { "" },
             p.value(self.array_size),
             p.attr_dict(ctx, &dict, &[]),
-            Printer::type_text(ctx, ssa.value(self.array_size).ty()),
-            Printer::type_text(ctx, self.res)
+            Printer::ty(ctx, ssa.value(self.array_size).ty()),
+            Printer::ty(ctx, self.res)
         )
     }
 }

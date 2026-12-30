@@ -40,7 +40,7 @@ impl Cursor<'_, '_> {
 impl Printer<'_> {
     pub(crate) fn block_tdesc(ctx: &Context, slm: &bool, array_length: &i64, boundary_check: &bool) -> String {
         let memory_space = if *slm { MemorySpace::slm } else { MemorySpace::global };
-        Printer::attr_text(ctx, BlockTensorDesc { memory_space, array_length: *array_length, boundary_check: *boundary_check }.attr(ctx))
+        Printer::attr(ctx, BlockTensorDesc { memory_space, array_length: *array_length, boundary_check: *boundary_check }.attr(ctx))
     }
 }
 

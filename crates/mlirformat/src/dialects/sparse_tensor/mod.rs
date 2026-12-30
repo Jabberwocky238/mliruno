@@ -14,7 +14,7 @@ pub use types::{IterSpaceType, IteratorType, StorageSpecifierType};
 
 #[mlir::dialect(
     "sparse_tensor",
-    aliases = [("#sparse_tensor.encoding<", "sparse")],
+    aliases(encoding = "sparse"),
     types(
         IterSpaceType,
         IteratorType,

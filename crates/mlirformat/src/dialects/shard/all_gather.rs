@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// All-gather over a device grid.
 #[mlir::op(
     "shard.all_gather",
-    asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis attr-dict `:` type($input) `->` type($result)",
     traits(Pure, AnyTypeOf<(AnyMemRef, AnyRankedTensor)>(input, result), SameOperandsAndResultElementType)
 )]
@@ -17,6 +16,10 @@ pub struct AllGatherOp {
     #[attr(int = "index")]
     pub gather_axis: Attr,
     pub result: Ty,
+}
+
+impl AllGatherOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `AllGatherOp::getAsmResultNames`

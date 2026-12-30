@@ -86,7 +86,7 @@ impl IRPrint for ForOp {
         }
         out.push_str(&crate::dialects::scf::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.inits));
         if !self.inits.is_empty() {
-            out.push_str(&format!(" -> ({})", Printer::types_text(ctx, self.results.iter().copied())));
+            out.push_str(&format!(" -> ({})", Printer::tys(ctx, self.results.iter().copied())));
         }
         out.push(' ');
         if self.inits.is_empty() {

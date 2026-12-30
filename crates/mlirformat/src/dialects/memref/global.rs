@@ -81,11 +81,11 @@ impl IRPrint for GlobalOp {
         if self.constant {
             out.push_str(" constant");
         }
-        out.push_str(&format!(" {} : {}", Printer::symbol_text(&self.sym_name), Printer::type_text(ctx, self.type_)));
+        out.push_str(&format!(" {} : {}", Printer::symbol_text(&self.sym_name), Printer::ty(ctx, self.type_)));
         match self.initial_value {
             None => {}
             Some(a) if a == Attr::UNIT => out.push_str(" = uninitialized"),
-            Some(a) => out.push_str(&format!(" = {}", Printer::attr_untyped(ctx, a))),
+            Some(a) => out.push_str(&format!(" = {}", Printer::attr_bare(ctx, a))),
         }
         let mut attrs = self.attrs.clone();
         if let Some(a) = self.alignment {

@@ -33,7 +33,7 @@ impl Cursor<'_, '_> {
 
 impl Printer<'_> {
     pub(crate) fn dl_entries(ctx: &Context, entries: &[DlEntry]) -> String {
-        let items: Vec<String> = entries.iter().map(|e| format!("{} = {}", Printer::attr_text(ctx, e.key), Printer::attr_text(ctx, e.value))).collect();
+        let items: Vec<String> = entries.iter().map(|e| format!("{} = {}", Printer::attr(ctx, e.key), Printer::attr(ctx, e.value))).collect();
         items.join(", ")
     }
 }

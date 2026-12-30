@@ -236,7 +236,7 @@ pub struct OpRecord {
     pub name: &'static str,
     /// region 是否与外部隔离（`Op::ISOLATED_FROM_ABOVE`）
     pub isolated: bool,
-    /// region 内 op 的默认方言（`Op::DEFAULT_DIALECT`）
+    /// region 内 op 的默认方言（`IRPrint::DEFAULT_DIALECT`）
     pub default_dialect: &'static str,
     /// op 的 trait 名（`Op::TRAITS`）
     pub traits: &'static [&'static TraitNameType],
@@ -244,8 +244,6 @@ pub struct OpRecord {
     pub slots: &'static [Slot],
     /// 有没有 operand / 结果分段属性（`Op::SEGMENTS`）
     pub segs: [bool; 2],
-    /// 字节码里的指令编号（`Op::OPCODE`）
-    pub opcode: Option<u32>,
     pub ir: IrFns,
     /// op 结构体的类型名：认出同名的另一个类型
     type_name: fn() -> &'static str,
@@ -258,11 +256,10 @@ impl OpRecord {
             dialect: <T as Op>::DIALECT,
             name: <T as Op>::NAME,
             isolated: <T as Op>::ISOLATED_FROM_ABOVE,
-            default_dialect: <T as Op>::DEFAULT_DIALECT,
+            default_dialect: <T as crate::IRPrint>::DEFAULT_DIALECT,
             traits: <T as Op>::TRAITS,
             slots: <T as Op>::SLOTS,
             segs: <T as Op>::SEGMENTS,
-            opcode: <T as Op>::OPCODE,
             ir: <IrFns as FnSetOf<T>>::OF,
             type_name: core::any::type_name::<T>,
         }
@@ -419,15 +416,6 @@ pub trait Dialect {
     }
 
     fn ops(&self) -> &OpTable;
-
-    /// 本方言给出别名的属性（MLIR 的 `OpAsmDialectInterface::getAlias`）：属性文字的开头与别名的基础名，
-    /// 如 builtin 的 `("affine_map<", "map")`。默认没有。
-    fn aliases() -> &'static [(&'static str, &'static str)]
-    where
-        Self: Sized,
-    {
-        &[]
-    }
 
     fn ops_mut(&mut self) -> &mut OpTable;
 
@@ -687,8 +675,6 @@ pub struct Dialects {
     ops: Vec<OpEntry>,
     /// `(方言, op 名)` → 编号：解析时每个 op 按名字查一次，用哈希（有序表逐层比较字符串，曾占读入的 5%）
     index: IdMap<(&'static str, &'static str), u32>,
-    /// 各方言给出的别名规则（属性文字的开头，基础名）
-    aliases: Vec<(&'static str, &'static str)>,
     /// 各方言的 [`Dialect::declare`]
     declares: Vec<fn(&mut Context)>,
     /// 各方言登记的缓冲区类型名（[`Dialect::buffer_types`]）
@@ -720,7 +706,6 @@ impl Dialects {
 
     /// 加入方言 `d`（取走它已注册的 op）。同名 op 以后加入的为准。
     pub fn add<D: Dialect>(&mut self, mut d: D) {
-        self.aliases.extend_from_slice(D::aliases());
         self.buffers.extend_from_slice(D::buffer_types());
         self.declares.push(D::declare);
         if let Some(f) = D::GENERIC {
@@ -791,17 +776,12 @@ impl Dialects {
         k
     }
 
-    /// 各方言给出的别名规则（打印时照此取别名）
-    pub fn aliases(&self) -> &[(&'static str, &'static str)] {
-        &self.aliases
-    }
-
     /// 值的类型是缓冲区：内建的（[`Access::is_buffer`]），或某个方言登记的（[`Dialect::buffer_types`]）
     pub fn is_buffer(&self, ctx: &Context, t: Ty) -> bool {
         Access::is_buffer(ctx, t) || matches!(ctx.ty_data(t), TypeData::Extended { name, .. } if self.buffers.contains(&ctx.sym_str(*name)))
     }
 
-    /// 把各方言登记进 `ctx`，在建图之前：每个 op 的 trait（之后 `ctx.has_trait(op, Traits::X)` 可查），方言类型、属性的写法
+    /// 把各方言登记进 `ctx`，在建图之前：每个 op 的 trait（之后 `ctx.has_trait(op, Traits::X)` 可查），方言类型、属性的写法，取别名的属性
     pub fn declare(&self, ctx: &mut Context) {
         self.declares.iter().for_each(|f| f(ctx));
         for (k, e) in (0u32..).zip(&self.ops) {

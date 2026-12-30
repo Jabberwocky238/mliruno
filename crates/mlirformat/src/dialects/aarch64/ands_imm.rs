@@ -15,8 +15,7 @@ use crate::traits::BitMask;
 #[mlir::op(
     "aarch64.ands_imm",
     format = "$rn ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($rn) `->` type($rd) `,` type($nzcv)",
-    traits(NoMemoryEffect, BitMask(imm, rd)),
-    asm_names = super::common::unnamed
+    traits(NoMemoryEffect, BitMask(imm, rd))
 )]
 #[derive(PartialEq)]
 pub struct AndsImm {

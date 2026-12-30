@@ -67,7 +67,7 @@ impl Storage {
     fn text(ctx: &Context, signed: bool, ty: Ty, bounds: (Option<i64>, Option<i64>)) -> String {
         let mut out = match ctx.ty_data(ty) {
             TypeData::Integer { signedness: Signedness::Signless, width } if !signed => format!("u{width}"),
-            _ => Printer::type_text(ctx, ty),
+            _ => Printer::ty(ctx, ty),
         };
         if let (Some(lo), Some(hi)) = bounds {
             out.push_str(&format!("<{lo}:{hi}>"));

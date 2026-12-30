@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Attr;
+use crate::SymbolName;
 
 #[mlir::op(
     "llvm.comdat",
@@ -8,8 +8,7 @@ use mlircontext::Attr;
     traits(NoRegionArguments, NoTerminator, SymbolTable, StrAttr(sym_name))
 )]
 pub struct ComdatOp {
-    #[attr(symbol)]
-    pub sym_name: Attr,
+    pub sym_name: SymbolName,
     pub body: RegionId,
 }
 
@@ -17,7 +16,7 @@ pub struct ComdatOp {
 impl crate::Symbol for ComdatOp {
     #[inline]
     fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
-        crate::Const::str_of(ctx, self.sym_name).unwrap_or("")
+        crate::Const::str_of(ctx, self.sym_name.0).unwrap_or("")
     }
 
     #[inline]

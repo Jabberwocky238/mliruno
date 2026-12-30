@@ -6,7 +6,7 @@ use super::*;
     traits(Pure, AnyTypeOf<AnyIntegerOrFloat>(value), AnyTypeOf<GPU_MMAMatrix>(matrix, res), Index(indices))
 )]
 pub struct SubgroupMmaInsertThreadLocalOp {
-    #[dtype(el = matrix)]
+    #[dtype(map(matrix, crate::Shaped::elem_of))]
     pub value: ValueId,
     pub matrix: ValueId,
     #[dtype(is = index)]

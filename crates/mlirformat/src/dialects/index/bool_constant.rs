@@ -4,7 +4,6 @@ use mlircontext::Attr;
 
 #[mlir::op(
     "index.bool.constant",
-    asm_names = names,
     format = "attr-dict $value",
     traits(Pure, ConstantLike, BoolAttr(value), I1(result))
 )]
@@ -12,6 +11,10 @@ pub struct BoolConstantOp {
     pub value: Attr,
     #[dtype(is = i1)]
     pub result: Ty,
+}
+
+impl BoolConstantOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `index::BoolConstantOp::getAsmResultNames`：`%true` / `%false`

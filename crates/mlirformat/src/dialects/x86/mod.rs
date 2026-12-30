@@ -103,7 +103,7 @@ fn reg_form(op: &mlircontext::Operation, ssa: &mlircontext::StaticSingleAssignme
 }
 
 /// 位数等于向量 `t` 首维长度的整数（`vector<16xf32>` → `i16`），上游 x86 方言掩码 / 立即数的类型
-fn lane_bits(ctx: &Context, t: Ty) -> Ty {
+fn lane_bits(t: Ty, ctx: &Context) -> Ty {
     let width = match crate::Shaped::of(t, ctx).and_then(|s| s.shape) {
         Some([Dim::Static(n), ..]) => *n as u32,
         _ => 0,

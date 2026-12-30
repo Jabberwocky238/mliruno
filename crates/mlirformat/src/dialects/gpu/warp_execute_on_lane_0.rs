@@ -56,15 +56,15 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
 impl IRPrint for WarpExecuteOnLane0Op {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let size = match ctx.attr_data(self.warp_size) {
-            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(ctx, self.warp_size),
-            _ => Printer::attr_text(ctx, self.warp_size),
+            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_bare(ctx, self.warp_size),
+            _ => Printer::attr(ctx, self.warp_size),
         };
         let mut out = format!("({})[{size}]", p.value(self.laneid));
         if !self.args.is_empty() {
-            out.push_str(&format!(" args({} : {})", p.values(&self.args), Printer::types_text(ctx, self.args.iter().map(|v| ssa.value(*v).ty()))));
+            out.push_str(&format!(" args({} : {})", p.values(&self.args), Printer::tys(ctx, self.args.iter().map(|v| ssa.value(*v).ty()))));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> ({})", Printer::types_text(ctx, self.results.iter().copied())));
+            out.push_str(&format!(" -> ({})", Printer::tys(ctx, self.results.iter().copied())));
         }
         out.push(' ');
         if self.results.is_empty() {

@@ -11,9 +11,9 @@ pub struct SmeTileLoadOp {
     pub base: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    #[dtype(el = result)]
+    #[dtype(map(result, crate::Shaped::elem_of))]
     pub padding: Option<ValueId>,
-    #[dtype(i1 = result)]
+    #[dtype(map(result, crate::Shaped::i1_like))]
     pub mask: Option<ValueId>,
     #[attr(default = "horizontal")]
     pub layout: Option<TileSliceLayout>,

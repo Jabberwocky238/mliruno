@@ -217,7 +217,7 @@ pub enum ClassType {
 }
 
 /// `!emitc.lvalue<T>` 的 `T`（`emitc.load` 的结果类型，上游 `LValueType::getValueType`）；不是左值类型时为它本身
-fn lvalue_value_type(ctx: &Context, t: Ty) -> Ty {
+fn lvalue_value_type(t: Ty, ctx: &Context) -> Ty {
     LValueType::of(t, ctx).map_or(t, |l| l.value)
 }
 
@@ -249,9 +249,9 @@ fn parse_type_and_initial_value(ctx: &Context, p: &mut Cursor<'_, '_>) -> Result
 
 /// 写 `type [= value]`（初值不写类型，上游 `printAttributeWithoutType`）
 fn print_type_and_initial_value(ctx: &Context, ty: Ty, init: Option<Attr>) -> String {
-    let ty = Printer::type_text(ctx, ty);
+    let ty = Printer::ty(ctx, ty);
     match init {
-        Some(a) => format!("{ty} = {}", Printer::attr_untyped(ctx, a)),
+        Some(a) => format!("{ty} = {}", Printer::attr_bare(ctx, a)),
         None => ty,
     }
 }

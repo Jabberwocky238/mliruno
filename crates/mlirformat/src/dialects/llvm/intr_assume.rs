@@ -36,7 +36,7 @@ impl IRPrint for AssumeOp {
             " {}{} : {}{}",
             p.value(self.cond),
             print_bundles(p, ssa, &self.op_bundle_operands, self.op_bundle_sizes, self.op_bundle_tags),
-            Printer::type_text(ssa.ctx(), ssa.value(self.cond).ty()),
+            Printer::ty(ssa.ctx(), ssa.value(self.cond).ty()),
             p.attr_dict(ssa.ctx(), &self.attrs, &[])
         )
     }

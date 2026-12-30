@@ -51,9 +51,9 @@ impl IRPrint for GlobalOp {
         }
         out.push_str(&format!(" {}", crate::Printer::symbol_text(&self.sym_name)));
         if let Some(a) = self.value {
-            out.push_str(&format!("({})", Printer::attr_text(ssa.ctx(), a)));
+            out.push_str(&format!("({})", Printer::attr(ssa.ctx(), a)));
         }
-        out.push_str(&format!(" : {}{}", crate::Printer::type_text(ssa.ctx(), self.type_), p.attr_dict(ssa.ctx(), &self.attrs, &[])));
+        out.push_str(&format!(" : {}{}", crate::Printer::ty(ssa.ctx(), self.type_), p.attr_dict(ssa.ctx(), &self.attrs, &[])));
         out
     }
 }

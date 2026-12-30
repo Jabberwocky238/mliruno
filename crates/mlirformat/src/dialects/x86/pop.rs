@@ -36,7 +36,6 @@ impl crate::IRParse<'_> for Pop {}
 
 impl crate::IRPrint for Pop {
     const PRINT: Option<crate::PrintFn<Self>> = None;
-    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::__result_names);
 }
 
 const OP: &str = "x86.pop";

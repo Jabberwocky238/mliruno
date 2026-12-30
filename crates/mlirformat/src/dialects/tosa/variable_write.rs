@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Attr;
+use crate::SymbolName;
 
 #[mlir::op(
     "tosa.variable_write",
@@ -8,7 +8,6 @@ use mlircontext::Attr;
     traits(AnyTypeOf<Tosa_Tensor>(input1))
 )]
 pub struct VariableWriteOp {
-    #[attr(symbol)]
-    pub name: Attr,
+    pub name: SymbolName,
     pub input1: ValueId,
 }

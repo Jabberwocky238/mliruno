@@ -4,7 +4,6 @@ use super::*;
 /// （上游 `shadowRegionArgs`，入口块不写参数），否则写出入口块参数。同上游，打印时不写 `noinline`
 #[mlir::op(
     "emitc.expression",
-    default_dialect = "emitc",
     traits(HasOnlyGraphRegion, IsIsolatedFromAbove, SingleBlock)
 )]
 pub struct ExpressionOp {
@@ -57,14 +56,16 @@ impl<'a> IRParse<'a> for ExpressionOp {
 }
 
 impl IRPrint for ExpressionOp {
+    const DEFAULT_DIALECT: &str = "emitc";
+
     const SHADOW_ARGS: Option<crate::ShadowArgsFn<Self>> = Some(Self::shadow_args);
 
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
         out.push_str(&p.values(&self.defs));
         // 同上游 print：不写 noinline
-        let inputs = Printer::types_text(ctx, self.defs.iter().map(|&v| ssa.value(v).ty()));
-        out.push_str(&format!(" : ({inputs}) -> {} ", Printer::type_text(ctx, self.result)));
+        let inputs = Printer::tys(ctx, self.defs.iter().map(|&v| ssa.value(v).ty()));
+        out.push_str(&format!(" : ({inputs}) -> {} ", Printer::ty(ctx, self.result)));
         out.push_str(&p.region(ctx, ssa, self.region, !self.unique_defs()));
         out
     }

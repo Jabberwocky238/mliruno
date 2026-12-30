@@ -93,7 +93,7 @@ impl IRPrint for DmaStartOp {
             out.push_str(&format!(", {}", at(end, vs.len())));
         }
         out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
-        out.push_str(&format!(" : {}", Printer::types_text(ctx, [ty(0), ty(dst), ty(tag)])));
+        out.push_str(&format!(" : {}", Printer::tys(ctx, [ty(0), ty(dst), ty(tag)])));
         out
     }
 }

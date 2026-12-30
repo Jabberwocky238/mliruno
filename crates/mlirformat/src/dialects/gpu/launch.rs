@@ -105,7 +105,7 @@ fn print_attributions(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &st
     if args.is_empty() {
         return String::new();
     }
-    let parts: Vec<String> = args.iter().map(|v| format!("{} : {}", p.value(*v), Printer::type_text(ssa.ctx(), ssa.value(*v).ty()))).collect();
+    let parts: Vec<String> = args.iter().map(|v| format!("{} : {}", p.value(*v), Printer::ty(ssa.ctx(), ssa.value(*v).ty()))).collect();
     format!(" {kw}({})", parts.join(", "))
 }
 
@@ -197,10 +197,10 @@ impl IRPrint for LaunchOp {
             out.push_str(&format!(" dynamic_shared_memory_size {}", p.value(*s)));
         }
         if let Some(m) = self.module {
-            out.push_str(&format!(" module({})", Printer::attr_text(ssa.ctx(), m)));
+            out.push_str(&format!(" module({})", Printer::attr(ssa.ctx(), m)));
         }
         if let Some(f) = self.function {
-            out.push_str(&format!(" function({})", Printer::attr_text(ssa.ctx(), f)));
+            out.push_str(&format!(" function({})", Printer::attr(ssa.ctx(), f)));
         }
         if self.cooperative {
             out.push_str(" cooperative");

@@ -9,7 +9,6 @@ use crate::{AffineMap, Const};
 /// 置换写成裸的 affine map（不带 `affine_map<..>`）。
 #[mlir::op(
     "memref.transpose",
-    asm_name = "transpose",
     traits(Pure, TransposePermutation(in_, permutation))
 )]
 pub struct TransposeOp {
@@ -51,17 +50,17 @@ impl IRPrint for TransposeOp {
         let ctx = ssa.ctx();
         let map = match ctx.attr_data(self.permutation) {
             AttrData::Builtin { body, .. } => ctx.sym_str(*body).trim_start_matches('<').trim_end_matches('>').to_string(),
-            _ => Printer::attr_text(ctx, self.permutation),
+            _ => Printer::attr(ctx, self.permutation),
         };
         let mut out = format!(" {} {map}", p.value(self.in_));
         out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
-        out.push_str(&format!(" : {} to {}", Printer::type_text(ctx, ssa.value(self.in_).ty()), Printer::type_text(ctx, self.result)));
+        out.push_str(&format!(" : {} to {}", Printer::ty(ctx, ssa.value(self.in_).ty()), Printer::ty(ctx, self.result)));
         out
     }
 }
 
 impl TransposeOp {
-    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-        self.__result_names(ssa)
+    fn result_names(&self, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+        alloc::vec![Some("transpose".into())]
     }
 }

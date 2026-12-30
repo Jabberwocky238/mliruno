@@ -9,6 +9,5 @@ pub struct LoadOp {
     pub tensor: ValueId,
     #[name = "hasInserts"]
     pub has_inserts: bool,
-    #[dtype(eq = tensor)]
     pub result: Ty,
 }

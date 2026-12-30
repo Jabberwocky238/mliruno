@@ -45,7 +45,7 @@ impl IRPrint for MultiTileSizesOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let s = self.to_op(ctx);
         let d = syntax::dict::<Self>(p, ctx, &s, &[], &[("divisor", "1 : i64")], false);
-        format!(" {}{d} : ({}) -> {}", p.value(self.target), Printer::type_text(ctx, ssa.value(self.target).ty()), Printer::type_text(ctx, s.result_types()[0]))
+        format!(" {}{d} : ({}) -> {}", p.value(self.target), Printer::ty(ctx, ssa.value(self.target).ty()), Printer::ty(ctx, s.result_types()[0]))
     }
 }
 

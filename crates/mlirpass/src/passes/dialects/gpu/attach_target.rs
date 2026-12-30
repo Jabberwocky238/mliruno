@@ -181,7 +181,7 @@ impl<E: Executor + Sync> Pass<E> for AttachTarget {
         }
         for m in modules {
             let Some(g) = ssa.op(m).get::<gpu::GPUModuleOp>() else { continue };
-            let name = match ctx.attr_data(g.sym_name) {
+            let name = match ctx.attr_data(g.sym_name.0) {
                 AttrData::Str { text: lit, .. } => String::from(ctx.sym_str(*lit)),
                 _ => String::new(),
             };

@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// Reduce-scatter over a device grid.
 #[mlir::op(
     "shard.reduce_scatter",
-    asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `scatter_dim` `=` $scatter_dim attr-dict `:` type($input) `->` type($result)",
     traits(Pure, AnyTypeOf<(AnyMemRef, AnyRankedTensor)>(input, result), FlatSymbolRefAttr(grid), IndexAttr(scatter_dim))
 )]
@@ -19,6 +18,10 @@ pub struct ReduceScatterOp {
     #[attr(int = "index")]
     pub scatter_dim: Attr,
     pub result: Ty,
+}
+
+impl ReduceScatterOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `ReduceScatterOp::getAsmResultNames`

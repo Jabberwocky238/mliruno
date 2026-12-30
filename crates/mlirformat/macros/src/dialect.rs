@@ -1,7 +1,7 @@
 //! `#[mlir::dialect("ns")]`：放在一个空结构体上，生成方言。
 //!
 //! 生成：结构体的 op 表字段、`Dialect`（`NAMESPACE` 与注册表），以及空表的 `Default`。
-//! `aliases = [("affine_map<", "map"), ..]` 给出本方言的别名规则（`Dialect::aliases`）。
+//! `aliases(loop_unroll, encoding = "sparse")` 列出本方言打印时取别名的属性；基础名同助记符的不用写。
 //! `types(..)`、`attrs(..)` 列出本方言的类型、属性结构体（`#[mlir::ty]`、`#[mlir::attr]`），`Dialects::declare` 时登记进 `Context`。
 //! 注册哪些 op 由使用者自己负责：`dialect.register_op::<AddI>()`。
 
@@ -9,11 +9,12 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
-use syn::{Error, ExprTuple, Fields, Ident, ItemStruct, LitStr, Path, Token};
+use syn::{Error, Fields, Ident, ItemStruct, LitStr, Path, Token};
 
 struct Args {
     ns: LitStr,
-    aliases: Vec<ExprTuple>,
+    /// （属性的助记符，别名的基础名）
+    aliases: Vec<(String, String)>,
     types: Vec<Path>,
     attrs: Vec<Path>,
 }
@@ -24,22 +25,29 @@ impl Parse for Args {
         let (mut aliases, mut types, mut attrs) = (Vec::new(), Vec::new(), Vec::new());
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
-            if key == "types" || key == "attrs" {
-                let c;
-                syn::parenthesized!(c in input);
+            let c;
+            syn::parenthesized!(c in input);
+            if key == "aliases" {
+                aliases = Punctuated::<Alias, Token![,]>::parse_terminated(&c)?.into_iter().map(|a| (a.0, a.1)).collect();
+            } else if key == "types" || key == "attrs" {
                 let list = Punctuated::<Path, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                 *(if key == "types" { &mut types } else { &mut attrs }) = list;
-                continue;
+            } else {
+                return Err(Error::new(key.span(), "expected `aliases(..)`, `types(..)` or `attrs(..)`"));
             }
-            if key != "aliases" {
-                return Err(Error::new(key.span(), "expected `aliases = [(\"prefix\", \"name\"), ..]`, `types(..)` or `attrs(..)`"));
-            }
-            input.parse::<Token![=]>()?;
-            let c;
-            syn::bracketed!(c in input);
-            aliases = Punctuated::<ExprTuple, Token![,]>::parse_terminated(&c)?.into_iter().collect();
         }
         Ok(Self { ns, aliases, types, attrs })
+    }
+}
+
+/// `aliases(..)` 的一项：`助记符` 或 `助记符 = "基础名"`
+struct Alias(String, String);
+
+impl Parse for Alias {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let name = input.parse::<Ident>()?.to_string();
+        let base = if input.parse::<Option<Token![=]>>()?.is_some() { input.parse::<LitStr>()?.value() } else { name.clone() };
+        Ok(Self(name, base))
     }
 }
 
@@ -51,6 +59,11 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     if !matches!(item.fields, Fields::Unit) || !item.generics.params.is_empty() {
         return Err(Error::new_spanned(&item, "#[mlir::dialect] 放在不带字段、不带泛型的结构体上"));
     }
+    // 内建属性的名字不带方言前缀
+    let aliases = aliases.iter().map(|(name, base)| {
+        let name = if ns.value() == "builtin" { name.clone() } else { format!("{}.{name}", ns.value()) };
+        quote!(ctx.declare_alias(#name, #base);)
+    });
     let (attrs, vis, ident) = (&item.attrs, &item.vis, &item.ident);
     Ok(quote! {
         #(#attrs)*
@@ -61,13 +74,10 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         impl #root::Dialect for #ident {
             const NAMESPACE: &str = #ns;
 
-            fn aliases() -> &'static [(&'static str, &'static str)] {
-                &[#(#aliases),*]
-            }
-
             fn declare(ctx: &mut #root::Context) {
                 #(ctx.declare_type(&::std::format!("{}.{}", #ns, <#types as #root::TypeTrait>::NAME), <#types>::SYNTAX);)*
                 #(ctx.declare_attr(&::std::format!("{}.{}", #ns, <#attributes as #root::AttrTrait>::NAME), <#attributes>::SYNTAX);)*
+                #(#aliases)*
                 let _ = ctx;
             }
 

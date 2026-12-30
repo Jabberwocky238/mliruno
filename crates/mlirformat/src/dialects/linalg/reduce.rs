@@ -7,7 +7,6 @@ use mlircontext::Attr;
 /// operand 前一半是输入、后一半是 init；短形式 `{ arith.addf }` 的 op 以 `(init, in)` 为 operand；入口参数名 `%in` / `%init`。
 #[mlir::op(
     "linalg.reduce",
-    asm_name = "reduced",
     traits(HasRecursiveMemoryEffects, LinalgOp, Reads(operands), Writes(operands))
 )]
 pub struct Reduce {
@@ -71,8 +70,8 @@ impl IRPrint for Reduce {
 }
 
 impl Reduce {
-    fn result_names(&self, ssa: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-        self.__result_names(ssa)
+    fn result_names(&self, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
+        alloc::vec![Some("reduced".into())]
     }
 
     fn arg_names(&self, ssa: &StaticSingleAssignment<'_>, _: usize) -> Vec<Option<String>> {

@@ -7,7 +7,6 @@ use crate::Const;
 /// Define a sharding of a tensor.
 #[mlir::op(
     "shard.sharding",
-    asm_names = names,
     format = "$grid `split_axes` `=` $split_axes (`halo_sizes` `=` index_list($dynamic_halo_sizes, $static_halo_sizes)^)? (`sharded_dims_offsets` `=` index_list($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)",
     traits(Pure, I64(dynamic_sharded_dims_offsets, dynamic_halo_sizes), AnyTypeOf<Shard_Sharding>(result), Sharding(split_axes, static_halo_sizes, static_sharded_dims_offsets))
 )]
@@ -24,6 +23,10 @@ pub struct ShardingOp {
     pub dynamic_halo_sizes: Vec<ValueId>,
     #[dtype(stripped = ShardingType)]
     pub result: Ty,
+}
+
+impl ShardingOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 impl ShardingOp {

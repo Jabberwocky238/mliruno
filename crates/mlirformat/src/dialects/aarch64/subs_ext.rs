@@ -15,8 +15,7 @@ use crate::traits::ExtRange;
 #[mlir::op(
     "aarch64.subs_ext",
     format = "$rn `,` $rm ` ` `[` `option` `=` $option `,` `amount` `=` $amount `]` attr-dict `:` type($rn) `,` type($rm) `->` type($rd) `,` type($nzcv)",
-    traits(NoMemoryEffect, ExtRange(option, amount)),
-    asm_names = super::common::unnamed
+    traits(NoMemoryEffect, ExtRange(option, amount))
 )]
 #[derive(PartialEq)]
 pub struct SubsExt {

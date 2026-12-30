@@ -6,7 +6,7 @@ use super::*;
     traits(Pure, AnyTypeOf<(SI<8>, UI<8>, I<32>, F<16>, F<32>)>(value), AnyTypeOf<GPU_MMAMatrix>(res))
 )]
 pub struct SubgroupMmaConstantMatrixOp {
-    #[dtype(el = res)]
+    #[dtype(map(res, crate::Shaped::elem_of))]
     pub value: ValueId,
     pub res: Ty,
 }

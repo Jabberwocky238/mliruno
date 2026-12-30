@@ -23,7 +23,7 @@ use super::vreg::{Elem, Kreg, Vreg};
 )]
 #[derive(PartialEq)]
 pub struct MaskCompressOp {
-    #[dtype(i1 = dst)]
+    #[dtype(map(dst, crate::Shaped::i1_like))]
     pub k: ValueId,
     pub a: ValueId,
     pub src: Vec<ValueId>,

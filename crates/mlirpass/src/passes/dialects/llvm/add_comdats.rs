@@ -67,7 +67,7 @@ impl<E: Executor + Sync> Pass<E> for AddComdats {
         if funcs.is_empty() {
             return Ok(());
         }
-        let existing = ssa.block(top).ops().find(|&o| ssa.op(o).get::<llvm::ComdatOp>().is_some_and(|c| symbol_name(ctx, c.sym_name).as_deref() == Some(COMDAT)));
+        let existing = ssa.block(top).ops().find(|&o| ssa.op(o).get::<llvm::ComdatOp>().is_some_and(|c| symbol_name(ctx, c.sym_name.0).as_deref() == Some(COMDAT)));
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         let body = match existing {
             Some(c) => {
@@ -78,7 +78,7 @@ impl<E: Executor + Sync> Pass<E> for AddComdats {
                 }
             }
             None => {
-                let c = rw.create_at(&llvm::ComdatOp { sym_name: ctx.str_attr(&COMDAT), ..Default::default() }, At::Start(top));
+                let c = rw.create_at(&llvm::ComdatOp { sym_name: mlirformat::SymbolName(ctx.str_attr(&COMDAT)), ..Default::default() }, At::Start(top));
                 let region = rw.ssa().op(c).regions()[0];
                 rw.add_block(region)
             }
@@ -86,7 +86,7 @@ impl<E: Executor + Sync> Pass<E> for AddComdats {
         for f in funcs {
             let Some(mut fo) = rw.ssa().op(f).get::<llvm::LLVMFuncOp>() else { continue };
             let Some(name) = symbol_name(ctx, fo.sym_name) else { continue };
-            let sel = llvm::ComdatSelectorOp { sym_name: ctx.str_attr(&name.clone()), comdat: Comdat::Any, ..Default::default() };
+            let sel = llvm::ComdatSelectorOp { sym_name: mlirformat::SymbolName(ctx.str_attr(&name)), comdat: Comdat::Any, ..Default::default() };
             rw.create_at(&sel, At::Start(body));
             fo.comdat = Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&COMDAT), ctx.sym(&name)]).into())));
             rw.update(f, &fo);

@@ -71,13 +71,13 @@ impl IRPrint for Generic {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" {");
         if let Some(d) = self.doc {
-            out.push_str(&format!("doc = {}, ", Printer::attr_text(ctx, d)));
+            out.push_str(&format!("doc = {}, ", Printer::attr(ctx, d)));
         }
         let names = self.iterators(ctx).unwrap_or_default();
         let names: Vec<String> = names.iter().map(|n| format!("\"{}\"", n.word())).collect();
-        out.push_str(&format!("indexing_maps = {}, iterator_types = [{}]", Printer::attr_text(ctx, self.indexing_maps), names.join(", ")));
+        out.push_str(&format!("indexing_maps = {}, iterator_types = [{}]", Printer::attr(ctx, self.indexing_maps), names.join(", ")));
         if let Some(l) = self.library_call {
-            out.push_str(&format!(", library_call = {}", Printer::attr_text(ctx, l)));
+            out.push_str(&format!(", library_call = {}", Printer::attr(ctx, l)));
         }
         out.push('}');
         out.push_str(&print_named(p, ssa, None, &[], &[], &self.inputs, &self.outputs, &[]));
@@ -91,8 +91,8 @@ impl IRPrint for Generic {
         }
         match &self.result_tensors[..] {
             [] => {}
-            [t] => out.push_str(&format!(" -> {}", Printer::type_text(ctx, *t))),
-            ts => out.push_str(&format!(" -> ({})", Printer::types_text(ctx, ts.iter().copied()))),
+            [t] => out.push_str(&format!(" -> {}", Printer::ty(ctx, *t))),
+            ts => out.push_str(&format!(" -> ({})", Printer::tys(ctx, ts.iter().copied()))),
         }
         out
     }

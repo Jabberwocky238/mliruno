@@ -64,8 +64,8 @@ impl IRPrint for PrefetchOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
         let locality = match ctx.attr_data(self.locality_hint) {
-            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_untyped(ctx, self.locality_hint),
-            _ => Printer::attr_text(ctx, self.locality_hint),
+            AttrData::Int { .. } | AttrData::WideInt { .. } => Printer::attr_bare(ctx, self.locality_hint),
+            _ => Printer::attr(ctx, self.locality_hint),
         };
         let on = |a: Attr| matches!(ctx.attr_data(a), AttrData::Bool(true));
         let mut out = format!(
@@ -76,7 +76,7 @@ impl IRPrint for PrefetchOp {
             if on(self.is_data_cache) { "data" } else { "instr" }
         );
         out.push_str(&p.attr_dict(ctx, &self.attrs, &[]));
-        out.push_str(&format!(" : {}", Printer::type_text(ctx, ssa.value(self.memref).ty())));
+        out.push_str(&format!(" : {}", Printer::ty(ctx, ssa.value(self.memref).ty())));
         out
     }
 }

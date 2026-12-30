@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::Attr;
+use crate::SymbolName;
 
 /// Represents a C++ class definition, encapsulating fields and methods.
 #[mlir::op(
@@ -9,8 +9,7 @@ use mlircontext::Attr;
     traits(AutomaticAllocationScope, HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, SingleBlock, SymbolTable)
 )]
 pub struct ClassOp {
-    #[attr(symbol)]
-    pub sym_name: Attr,
+    pub sym_name: SymbolName,
     pub final_specifier: bool,
     #[attr(default = "0")]
     pub class_type: Option<ClassType>,

@@ -3,12 +3,11 @@ use super::*;
 #[mlir::op(
     "arith.mulsi_extended",
     format = "$lhs `,` $rhs attr-dict `:` type($lhs)",
-    traits(Pure, IsCommutative, Scalarizable, Tensorizable, Vectorizable, AllTypesMatch(lhs, rhs, low), NonZeroSignlessIntegerOrIndexLike(lhs, rhs, low, high), Elementwise)
+    traits(Pure, IsCommutative, Scalarizable, Tensorizable, Vectorizable, AllTypesMatch(lhs, rhs, low, high), NonZeroSignlessIntegerOrIndexLike(lhs, rhs, low, high), Elementwise)
 )]
 pub struct MulSIExtended {
     pub lhs: ValueId,
     pub rhs: ValueId,
     pub low: Ty,
-    #[dtype(eq = low)]
     pub high: Ty,
 }

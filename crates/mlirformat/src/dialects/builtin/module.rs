@@ -3,7 +3,6 @@ use super::*;
 /// `module [@name] [attributes {..}] { .. }`：单个块、没有终结符
 #[mlir::op(
     "builtin.module",
-    default_dialect = "builtin",
     traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, SingleBlock, SymbolTable)
 )]
 pub struct ModuleOp {
@@ -32,6 +31,8 @@ impl<'a> IRParse<'a> for ModuleOp {
 }
 
 impl IRPrint for ModuleOp {
+    const DEFAULT_DIALECT: &str = "builtin";
+
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let mut out = String::new();
         if let Some(n) = &self.sym_name {

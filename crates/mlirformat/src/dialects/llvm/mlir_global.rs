@@ -121,11 +121,11 @@ impl IRPrint for GlobalOp {
         out.push_str(&crate::Printer::symbol_text(&self.sym_name));
         out.push('(');
         if let Some(v) = &self.value {
-            out.push_str(&Printer::attr_text(ssa.ctx(), *v));
+            out.push_str(&Printer::attr(ssa.ctx(), *v));
         }
         out.push(')');
         if let Some(c) = &self.comdat {
-            out.push_str(&alloc::format!(" comdat({})", Printer::attr_text(ssa.ctx(), *c)));
+            out.push_str(&alloc::format!(" comdat({})", Printer::attr(ssa.ctx(), *c)));
         }
         // 写在 attr-dict 里、实际是 property 的项
         let unit = |on: bool| on.then_some(Attr::UNIT);
@@ -145,7 +145,7 @@ impl IRPrint for GlobalOp {
         out.push_str(&p.attr_dict(ssa.ctx(), &dict, &[]));
         let empty = ssa.region(self.initializer).blocks().is_empty();
         if !string || !empty {
-            out.push_str(&alloc::format!(" : {}", Printer::type_text(ssa.ctx(), self.global_type)));
+            out.push_str(&alloc::format!(" : {}", Printer::ty(ssa.ctx(), self.global_type)));
             if !empty {
                 out.push(' ');
                 out.push_str(&p.region(ctx, ssa, self.initializer, false));

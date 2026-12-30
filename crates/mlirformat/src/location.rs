@@ -11,7 +11,7 @@ use core::fmt;
 
 use mlircontext::{Attr, AttrData, Context, Slot};
 
-use crate::{Cursor, ParseError, PropValue};
+use crate::{Cursor, ParseError, Printer, PropValue};
 
 /// 一个位置
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,8 +274,10 @@ impl PropValue for Location {
         p.bare_loc()
     }
 
-    fn print(&self, _: &Context, _: &Slot) -> String {
-        format!("{self}")
+    fn print(&self, ctx: &Context, _: &Slot) -> String {
+        let mut out = String::new();
+        Printer::write_raw(&mut out, ctx, &format!("{self}"));
+        out
     }
 
     fn present(&self, _: &Context, _: &Slot) -> bool {

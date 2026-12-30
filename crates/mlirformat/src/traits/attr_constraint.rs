@@ -27,6 +27,12 @@ impl AttrField for Attr {
     }
 }
 
+impl AttrField for crate::SymbolName {
+    fn attr(&self) -> Option<Attr> {
+        Some(self.0)
+    }
+}
+
 impl AttrField for Option<Attr> {
     fn attr(&self) -> Option<Attr> {
         *self

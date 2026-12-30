@@ -1,8 +1,6 @@
 //! riscv 各 op 共用的小工具：属性读写、寄存器取用、汇编读写的零件、统一 IR 文字形式。不是 op。
 
 use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::{StaticSingleAssignment, ValueId};
 
@@ -110,7 +108,3 @@ pub(super) const fn rs2_of(w: u32) -> Gpr {
     Gpr::x(((w >> 20) & 31) as u8)
 }
 
-/// 有几个结果的机器指令打印时不给结果起名（op 宏 `asm_names`），写成 `%1:2 = ..`
-pub(super) fn unnamed<T>(_: &T, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-    Vec::new()
-}

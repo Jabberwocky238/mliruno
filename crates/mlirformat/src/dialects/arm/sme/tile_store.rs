@@ -13,7 +13,7 @@ pub struct SmeTileStoreOp {
     pub base: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    #[dtype(i1 = value_to_store)]
+    #[dtype(map(value_to_store, crate::Shaped::i1_like))]
     pub mask: Option<ValueId>,
     #[attr(default = "horizontal")]
     pub layout: Option<TileSliceLayout>,

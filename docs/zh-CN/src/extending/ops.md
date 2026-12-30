@@ -27,7 +27,7 @@ impl MyDspDialect {
 
 `#[mlir::dialect]` 生成 `Dialect` 实现（命名空间、op 表、`Default`）。选项：
 
-- `aliases = [..]`——哪些属性打印成别名（`#foo = ...`），同 MLIR 的 `OpAsmDialectInterface::getAlias`。
+- `aliases(..)`——哪些属性打印成别名（`#foo = ...`），同 MLIR 的 `OpAsmDialectInterface::getAlias`。
 
 ## 定义 op
 
@@ -54,6 +54,19 @@ pub struct SatAdd {
 得到的东西：来自 `format` 的 `IRParse` / `IRPrint`，`Op`（`NAME = "sat_add"`、`DIALECT = "mydsp"`、`TRAITS`、`state()`、`from_op`）
 和 `Default`。没写 `asmfmt`/`mcfmt` → 不实现汇编和机器码 trait。
 
+### 宏参数
+
+三个定义宏的参数是固定的一组，不增加也不删除：
+
+| 宏 | 参数 |
+| --- | --- |
+| `#[mlir::op]` | `format`、`asmfmt`、`mcfmt`、`traits(..)`、`verify(..)` |
+| `#[mlir::ty]` | `format` |
+| `#[mlir::attr]` | `format`、`bits` |
+
+它们表达不了的，在 op 旁边用普通 Rust 写：常量（结果名写 `NAMES`，region 里的默认方言写 `IRPrint::DEFAULT_DIALECT`）、
+字段类型（`@name` 用 `SymbolName`），或手写 `IRParse` / `IRPrint`。
+
 ### 字段角色
 
 | 字段 | 角色 |
@@ -64,7 +77,8 @@ pub struct SatAdd {
 | `#[dtype(reg = Gpr)] rs: ValueId` | 值类型必须是寄存器类 `Gpr` 的 operand |
 | `#[dtype(reg = Frm, when = rm)] frm: Option<ValueId>` | 只在 `rm` 要求时出现的 operand（隐式 operand） |
 | `#[dtype(is = ..)]` | 类型固定的结果（不打印） |
-| `#[attr(..)] x: Option<Attribute<'static>>` 或类型化的值 | 属性 / property；`dialect = "..", default = "..", int = .., symbol, dense = ..` |
+| `#[attr(..)] x: Option<Attr>` 或类型化的值 | 属性 / property；`default = "..", int = "..", dense = ".."` |
+| `SymbolName` | 符号名属性，写成 `@name` |
 | `RegionId` 或 `#[region]` | region |
 | `BlockId` / `Vec<BlockId>` 或 `#[successor]` | successor |
 | `#[name = "overflowFlags"]` | 文本里的写法与字段名不同时 |

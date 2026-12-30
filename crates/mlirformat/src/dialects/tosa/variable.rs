@@ -13,7 +13,6 @@ use crate::{Shaped, Const};
     traits(TypeAttr(type_))
 )]
 pub struct VariableOp {
-    #[attr(symbol)]
     pub sym_name: Attr,
     pub var_shape: Attr,
     #[name = "type"]
@@ -86,16 +85,16 @@ impl<'a> IRParse<'a> for VariableOp {
 impl IRPrint for VariableOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
-        let name = Const::str_of(ctx, self.sym_name).map_or_else(|| Printer::attr_text(ctx, self.sym_name), Printer::symbol_text);
+        let name = Const::str_of(ctx, self.sym_name).map_or_else(|| Printer::attr(ctx, self.sym_name), Printer::symbol_text);
         let mut out = format!(" {name}{}", p.attr_dict(ctx, &self.attrs, &[]));
         if self.initial_value.and_then(|a| written_type(ctx, a)).is_none() {
             match self.variable_type(ctx) {
-                Some(t) => out.push_str(&format!(" : {}", Printer::type_text(ctx, t))),
+                Some(t) => out.push_str(&format!(" : {}", Printer::ty(ctx, t))),
                 None => out.push_str(" : <<invalid>>"),
             }
         }
         if let Some(a) = self.initial_value {
-            out.push_str(&format!(" = {}", Printer::attr_text(ctx, a)));
+            out.push_str(&format!(" = {}", Printer::attr(ctx, a)));
         }
         out
     }

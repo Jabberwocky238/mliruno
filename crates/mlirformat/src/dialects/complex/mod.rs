@@ -48,7 +48,7 @@ impl ComplexDialect {
 }
 
 /// `complex<T>` 的实部、虚部类型 `T`（MLIR 的 `ComplexType::getElementType`）；不是复数类型时为它本身
-fn part_type(ctx: &Context, t: Ty) -> Ty {
+fn part_type(t: Ty, ctx: &Context) -> Ty {
     match ctx.ty_data(t) {
         TypeData::Complex(e) => *e,
         _ => t,

@@ -11,6 +11,6 @@ pub struct CmpF {
     pub rhs: ValueId,
     #[attr(default = "none")]
     pub fastmath: Option<FastMathFlags>,
-    #[dtype(i1 = lhs)]
+    #[dtype(map(lhs, crate::Shaped::i1_like))]
     pub result: Ty,
 }

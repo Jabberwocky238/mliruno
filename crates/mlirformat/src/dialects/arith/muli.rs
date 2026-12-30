@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "arith.muli",
-    asm_names = names,
     format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)",
     traits(Pure, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable, NonZeroSignlessIntegerOrIndexLike(lhs, rhs, result), Elementwise)
 )]
@@ -13,6 +12,10 @@ pub struct MulI {
     #[attr(default = "none")]
     pub overflow_flags: IntegerOverflowFlags,
     pub result: Ty,
+}
+
+impl MulI {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `MulIOp::getAsmResultNames`：`index` 上常量乘 `vector.vscale`（按名字认，不依赖 vector 方言）

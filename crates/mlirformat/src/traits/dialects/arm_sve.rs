@@ -114,7 +114,7 @@ pub struct ToSvbool;
 
 impl ToSvbool {
     /// svbool：末维换成 `[16]`（可伸缩）的同形谓词（上游 `convert_to_svbool` / `convert_from_svbool` 的类型变换）
-    pub(crate) fn svbool(ctx: &Context, t: Ty) -> Ty {
+    pub(crate) fn svbool(t: Ty, ctx: &Context) -> Ty {
         let mut data = ctx.ty_data(t).clone();
         if let TypeData::Shaped { shape: Some(dims), .. } = &mut data
             && let Some(last) = dims.last_mut()
@@ -127,7 +127,7 @@ impl ToSvbool {
 
 impl Constraint<(Ty, Ty)> for ToSvbool {
     fn check(ctx: &Context, (source, result): (Ty, Ty)) -> Result<(), String> {
-        if ToSvbool::svbool(ctx, source) == result {
+        if ToSvbool::svbool(source, ctx) == result {
             return Ok(());
         }
         fail("expected corresponding svbool type widened to [16]xi1")
@@ -139,7 +139,7 @@ pub struct FromSvbool;
 
 impl Constraint<(Ty, Ty)> for FromSvbool {
     fn check(ctx: &Context, (source, result): (Ty, Ty)) -> Result<(), String> {
-        if ToSvbool::svbool(ctx, result) == source {
+        if ToSvbool::svbool(result, ctx) == source {
             return Ok(());
         }
         fail("expected corresponding svbool type widened to [16]xi1")

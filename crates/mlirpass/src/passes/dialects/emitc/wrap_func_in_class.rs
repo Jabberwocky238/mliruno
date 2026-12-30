@@ -88,7 +88,7 @@ impl WrapFuncInClass {
         let ctx = &b.ssa.ctx().clone();
         let Some(f) = b.ssa.op(op).get::<emitc::FuncOp>() else { return };
         let Some(sig) = Signature::of(ctx, f.function_type) else { return };
-        let class = b.op(&emitc::ClassOp { sym_name: ctx.str_attr(&alloc::format!("{}Class", f.sym_name)), ..Default::default() }, At::Before(op));
+        let class = b.op(&emitc::ClassOp { sym_name: mlirformat::SymbolName(ctx.str_attr(&alloc::format!("{}Class", f.sym_name))), ..Default::default() }, At::Before(op));
         let cr = b.ssa.op(class).regions()[0];
         let cb = b.ssa.region_mut(cr).add_block();
         let arg_dicts: Vec<Attr> = match f.arg_attrs.map(|x| ctx.attr_data(x)) {

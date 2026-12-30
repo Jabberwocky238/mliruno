@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// All-to-all over a device grid.
 #[mlir::op(
     "shard.all_to_all",
-    asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `split_axis` `=` $split_axis `concat_axis` `=` $concat_axis attr-dict `:` type($input) `->` type($result)",
     traits(Pure, AnyTypeOf<AnyNon0RankedTensor>(input, result), SameOperandsAndResultElementType)
 )]
@@ -19,6 +18,10 @@ pub struct AllToAllOp {
     #[attr(int = "index")]
     pub concat_axis: Attr,
     pub result: Ty,
+}
+
+impl AllToAllOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `AllToAllOp::getAsmResultNames`

@@ -217,13 +217,13 @@ pub(super) fn show_bound(p: &Printer<'_>, ctx: &Context, map: Attr, operands: &[
         }
     }
     let prefix = if m.results.len() > 1 { format!("{kw} ") } else { String::new() };
-    format!("{prefix}{}{}", Printer::attr_text(ctx, map), show_call(p, operands, m.dims as usize))
+    format!("{prefix}{}{}", Printer::attr(ctx, map), show_call(p, operands, m.dims as usize))
 }
 
 /// `-> t` / `-> (t, u)`（MLIR 的 `printOptionalArrowTypeList`：单个非函数类型不加括号）；没有类型时为空串
 pub(super) fn show_arrow(ctx: &Context, types: &[Ty]) -> String {
     match types {
         [] => String::new(),
-        ts => format!(" -> {}", Printer::results_text(ctx, ts)),
+        ts => format!(" -> {}", Printer::results(ctx, ts)),
     }
 }

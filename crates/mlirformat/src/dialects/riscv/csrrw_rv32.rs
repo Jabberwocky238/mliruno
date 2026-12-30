@@ -14,8 +14,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse,
 /// CSRRW：读出旧值写入 rs1
 #[mlir::op(
     "riscv.csrrw_rv32",
-    format = "$rs1 ` ` `[` `csr` `=` $csr `]` attr-dict `:` type($rs1) `->` type($rd) (`,` type($frm)^)?",
-    asm_names = super::common::unnamed
+    format = "$rs1 ` ` `[` `csr` `=` $csr `]` attr-dict `:` type($rs1) `->` type($rd) (`,` type($frm)^)?"
 )]
 #[derive(PartialEq)]
 pub struct CsrrwRv32 {

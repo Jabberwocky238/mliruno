@@ -3,7 +3,6 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::{StaticSingleAssignment, Ty, ValueId};
 
@@ -292,10 +291,5 @@ pub(super) fn cond_name(c: u8) -> &'static str {
 pub(super) fn read_nzcv(ssa: &mut StaticSingleAssignment<'_>, read: &mut impl FnMut(&mut StaticSingleAssignment<'_>, u32, Ty) -> ValueId) -> ValueId {
     let ty = super::reg::Nzcv.ty(ssa.ctx());
     read(ssa, super::reg::NZCV_UNIT, ty)
-}
-
-/// 有几个结果的机器指令打印时不给结果起名（op 宏 `asm_names`），写成 `%1:2 = ..`
-pub(super) fn unnamed<T>(_: &T, _: &StaticSingleAssignment<'_>) -> Vec<Option<String>> {
-    Vec::new()
 }
 

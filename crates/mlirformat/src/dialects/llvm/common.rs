@@ -22,7 +22,7 @@ pub(super) struct Common {
 
 /// 字符串属性写成 `"..."`；不是字符串的照属性写
 pub(super) fn str_text(ctx: &Context, a: Attr) -> String {
-    Const::str_of(ctx, a).map_or_else(|| Printer::attr_text(ctx, a), Printer::quoted)
+    Const::str_of(ctx, a).map_or_else(|| Printer::attr(ctx, a), Printer::quoted)
 }
 
 /// 读 `linkage? visibility? thread_local? unnamed_addr? constant?`（顺序同 MLIR：链接属性只能在最前）
@@ -108,7 +108,7 @@ pub(super) fn parse_cmp(ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_,
 /// 比较 op 的 ` "pred" %lhs, %rhs attr-dict : type`（`attrs` 已含要写出的 property）
 pub(super) fn print_cmp(ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>, pred: &str, lhs: ValueId, rhs: ValueId, attrs: &[(Sym, Attr)]) -> String {
     let ctx = ssa.ctx();
-    alloc::format!(" \"{pred}\" {}, {}{} : {}", p.value(lhs), p.value(rhs), p.attr_dict(ctx, attrs, &[]), Printer::type_text(ctx, ssa.value(lhs).ty()))
+    alloc::format!(" \"{pred}\" {}, {}{} : {}", p.value(lhs), p.value(rhs), p.attr_dict(ctx, attrs, &[]), Printer::ty(ctx, ssa.value(lhs).ty()))
 }
 
 /// `[i, j, ..]`（`llvm.extractvalue` / `llvm.insertvalue` 的位置、`llvm.shufflevector` 的 mask）
@@ -201,7 +201,7 @@ pub(super) fn parse_vararg(ctx: &Context, p: &mut Cursor<'_, '_>) -> Result<Opti
 
 /// ` vararg(type)`（没有为空串）
 pub(super) fn print_vararg(ctx: &Context, v: Option<Attr>) -> String {
-    v.map_or_else(String::new, |a| alloc::format!(" vararg({})", Printer::attr_text(ctx, a)))
+    v.map_or_else(String::new, |a| alloc::format!(" vararg({})", Printer::attr(ctx, a)))
 }
 
 /// 读到的 operand bundle：平铺的操作数、各 bundle 的操作数个数（`array<i32: ..>`）、标签（`["tag", ..]`，没有 bundle 时没有）
@@ -266,7 +266,7 @@ pub(super) fn print_bundles(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, o
             if vs.is_empty() {
                 return alloc::format!("{tag}()");
             }
-            alloc::format!("{tag}({} : {})", p.values(vs), Printer::types_text(ctx, vs.iter().map(|v| ssa.value(*v).ty())))
+            alloc::format!("{tag}({} : {})", p.values(vs), Printer::tys(ctx, vs.iter().map(|v| ssa.value(*v).ty())))
         })
         .collect();
     alloc::format!(" [{}]", parts.join(", "))
@@ -299,7 +299,7 @@ pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleA
 /// ` : (fnptr-type, )?(args {attrs}) -> results`（没有结果写 `-> ()`）
 pub(super) fn print_call_sig(ssa: &StaticSingleAssignment<'_>, fnptr: Option<ValueId>, args: &[ValueId], results: &[Ty], arg_attrs: Option<Attr>, res_attrs: Option<Attr>) -> String {
     let ctx = ssa.ctx();
-    let ty = |v: ValueId| Printer::type_text(ctx, ssa.value(v).ty());
+    let ty = |v: ValueId| Printer::ty(ctx, ssa.value(v).ty());
     let mut out = String::from(" : ");
     if let Some(f) = fnptr {
         out.push_str(&alloc::format!("{}, ", ty(f)));

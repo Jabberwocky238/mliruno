@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// Creates a constant of type `shape.size`
 #[mlir::op(
     "shape.const_size",
-    asm_names = names,
     format = "$value attr-dict",
     traits(Pure, ConstantLike, IndexAttr(value), AnyTypeOf<Shape_SizeType>(result))
 )]
@@ -14,6 +13,10 @@ pub struct ConstSizeOp {
     pub value: Attr,
     #[dtype(is = SizeType)]
     pub result: Ty,
+}
+
+impl ConstSizeOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `ConstSizeOp::getAsmResultNames`：`%c<值>`

@@ -7,7 +7,6 @@ use mlircontext::{Attr, Sym, TypeData};
 /// 没有函数体（声明）时参数只写类型：`func.func private @f(i32) -> i32`。
 #[mlir::op(
     "func.func",
-    default_dialect = "func",
     traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove, DictArrayAttr(arg_attrs, res_attrs)),
     verify(EntryMatchesSignature(function_type, body))
 )]
@@ -60,6 +59,8 @@ impl<'a> IRParse<'a> for FuncOp {
 }
 
 impl IRPrint for FuncOp {
+    const DEFAULT_DIALECT: &str = "func";
+
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let (inputs, results) = match ctx.ty_data(self.function_type) {
             TypeData::Function { inputs, results } => (&inputs[..], &results[..]),

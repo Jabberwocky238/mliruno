@@ -200,8 +200,8 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
 - 解析：别名定义（`#map = ..`、`!t = ..`）只在读入时有效，引用处展开成定义（方言 body、`loc(..)` 里的文字引用也展开），
   `SsaCfg` 中不保留别名。
-- 打印：照 MLIR `AliasInitializer` 重新取别名。哪些属性取别名由**方言提供**（`Dialect::aliases()`，同 MLIR 的
-  `OpAsmDialectInterface::getAlias`；`#[mlir::dialect("ns", aliases = [..])]`），不用全局表：builtin 给 `affine_map`、`affine_set`、
+- 打印：照 MLIR `AliasInitializer` 重新取别名。哪些属性取别名由**方言提供**（同 MLIR 的 `OpAsmDialectInterface::getAlias`）：
+  `#[mlir::dialect("ns", aliases(loop_unroll, encoding = "sparse"))]` 列出属性名，短名与属性名不同时才写 `= ".."`；登记在 `Context` 里，不用全局表，打印时按属性句柄取别名、不扫描文本。builtin 给 `affine_map`、`affine_set`、
   属性值 `loc(..)`，sparse_tensor 给 `#sparse_tensor.encoding`，llvm 给若干 `#llvm.*`。可取别名的属性按（嵌套深度、基础名、首次出现）排序，同名依次编号 `map`、`map1`、..，
   定义写在最前。mlir-opt 不统计别名的位置（如 custom 形式下带函数体的 `func.func` 的参数属性）由 `Printer::unvisited` 标出。
 
@@ -340,9 +340,21 @@ mlircontext 的东西也经 mlirformat 引用。mlirformat 自身以 `extern cra
 
 **参数排版由宏强制**（用户 2026-12-06 定，`macros/src/layout.rs`，不合规即编译错误）：`#[mlir::op(..)]` / `#[mlir::dialect(..)]`
 有两个以上参数时，每个参数单独一行、比 `#` 多缩进 4 格，`)]` 单独一行、与 `#` 对齐；参数里嵌套的括号组（`traits(..)`、
-`aliases = [..]` 等）要么开闭在同一行，要么每项单独一行、多缩进一级、闭括号单独一行；只有一个参数时可以整个写在一行。
+`aliases(..)` 等）要么开闭在同一行，要么每项单独一行、多缩进一级、闭括号单独一行；只有一个参数时可以整个写在一行。
 
-三个核心部分，**不写就不实现**对应的 trait：
+**宏参数固定**（用户 2026-12-29 定）：下表就是三个定义宏的全部参数，是本库的核心，不再增加，也不再删除。表达不了的不加参数，
+在 op 旁边用普通 Rust 写：关联常量、字段类型，或手写 `IRParse` / `IRPrint`。
+
+| 宏 | 参数 |
+| --- | --- |
+| `#[mlir::op]` | `format`、`asmfmt`、`mcfmt`、`traits(..)`、`verify(..)` |
+| `#[mlir::ty]` | `format` |
+| `#[mlir::attr]` | `format`、`bits` |
+
+- `traits(..)` 放静态约束，`verify(..)` 放要看上下文的约束（分界见 6.4）。
+- `bits = "|"` 表示枚举属性是可以组合的标志（MLIR 的 `BitEnumAttr`），引号里是打印时的分隔符。
+
+其中三个格式参数**不写就不实现**对应的 trait：
 
 | 参数 | 定义 | 生成 |
 |---|---|---|
@@ -361,7 +373,7 @@ pub struct AddI {
     pub rhs: ValueId,
     #[name = "overflowFlags"]
     #[attr(default = "none")]
-    pub overflow_flags: Option<Attribute<'static>>,
+    pub overflow_flags: IntegerOverflowFlags,
     pub result: Ty,
 }
 ```
@@ -369,13 +381,14 @@ pub struct AddI {
 - 字段的角色按**字段类型**定：`ValueId` / `Vec<ValueId>` 是 operand（组），`Ty` / `Vec<Ty>` 是结果类型（组），
   `RegionId` 是 region，`BlockId` 是 successor，其余（`bool`、整数、`Attribute`、`Option<..>` 等）是属性 / property。
   结构体不带生命周期（见 6.3）。
-- 字段标记：`#[name = ".."]` 给出 MLIR 里的名字（缺省同字段名）；`#[attr(..)]` 属性的取值方式（`dialect`、`default`、`int`、`dense` 等）；
+- 字段标记：`#[name = ".."]` 给出 MLIR 里的名字（缺省同字段名）；`#[attr(..)]` 属性的取值方式（`default`、`int`、`dense`）；写成 `@name` 的符号名字段用类型 `SymbolName`；
   `#[dtype(is = "..")]` 固定的值类型；`#[dtype(reg = R)]` operand 的寄存器类型；`#[dtype] pub rd: R` 寄存器结果，也可以是 `Option<R>` / `Vec<R>`（隐式写的寄存器；见 6.8.1）。
 - 只写类型的可选组（`` (`,` type($x)^)? ``，`$x` 是前面已读过的可选 / 变长 operand）读的时候按 `$x` 有没有值决定，不看后面的文字：几个这样的组可以相邻。
 - 类型约束写进 `traits(..)`，如 `AllTypesMatch(lower_bound, upper_bound, step)`。
-- 宏的其他参数：`asm_name` / `asm_names`、`default_dialect`、`terminator` 等。机器指令（有 `asmfmt` / `mcfmt`）不写 `format` 就没有 custom 形式；别的 op 没有 custom 形式时手写 `IRPrint::PRINT = None`。
+- 不经宏参数的：region 里 op 的默认方言写成 `IRPrint::DEFAULT_DIALECT`；隐式终结符由手写的读写调 `Cursor::close_region` / `Printer::region_eliding`；
+  没有专门写法的结果类型用 `#[dtype(map(x, f))]` 推出，`f: fn(Ty, &Context) -> Ty`。结果名写成 op 结构体上的常量 `NAMES`，不写时多个结果用字段名、结果全是寄存器的不起名。机器指令（有 `asmfmt` / `mcfmt`）不写 `format` 就没有 custom 形式；别的 op 没有 custom 形式时手写 `IRPrint::PRINT = None`。
 - 宏还生成：`Op` 的 `NAME` / `DIALECT` / `state()`、`from_op`（按字段的个数把平铺的 operand / result 分组，
-  必要时读 `operandSegmentSizes` / `resultSegmentSizes`）、`ISOLATED_FROM_ABOVE` / `DEFAULT_DIALECT`。
+  必要时读 `operandSegmentSizes` / `resultSegmentSizes`）、`ISOLATED_FROM_ABOVE`。
 - 宏只管 format、verify、asmfmt、mcfmt 与访存数据（12.17.1）四块加 op 的构造 / 取出，不再往里加东西：x86 的 SDM 编码串在宏展开时解析成常量（宏的 `x86_table.rs`），注册表与游标不认识具体 target；
   打印钩子是关联常量，不加宏参数。
 - **traits 是位图**（用户 2026-12-06 定）：不再对应一堆 Rust trait。trait 名是 `mlircontext::Traits` 上的字符串常量

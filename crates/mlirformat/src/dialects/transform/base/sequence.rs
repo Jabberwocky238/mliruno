@@ -6,7 +6,6 @@ use crate::Const;
 /// MLIR 的格式：`custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings)) (`->` type($results)^)? `failures` `(` $failure_propagation_mode `)` attr-dict-with-keyword regions`
 #[mlir::op(
     "transform.sequence",
-    default_dialect = "transform",
     traits(TransformOpInterface, PossibleTopLevelTransformOpTrait, SingleBlock),
     verify(Sequence(body))
 )]
@@ -71,6 +70,8 @@ impl<'a> IRParse<'a> for SequenceOp {
 }
 
 impl IRPrint for SequenceOp {
+    const DEFAULT_DIALECT: &str = "transform";
+
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let s = self.to_op(ctx);
@@ -78,15 +79,15 @@ impl IRPrint for SequenceOp {
         if let Some(r) = self.root {
             out.push_str(&p.value(r));
             if self.extra_bindings.is_empty() {
-                out.push_str(&format!(" : {}", Printer::type_text(ctx, ssa.value(r).ty())));
+                out.push_str(&format!(" : {}", Printer::ty(ctx, ssa.value(r).ty())));
             } else {
                 out.push_str(&format!(", {}", p.values(&self.extra_bindings)));
                 let ts = syntax::types_of(ssa, &self.extra_bindings);
-                out.push_str(&format!(" : ({}, {})", Printer::type_text(ctx, ssa.value(r).ty()), Printer::types_text(ctx, ts)));
+                out.push_str(&format!(" : ({}, {})", Printer::ty(ctx, ssa.value(r).ty()), Printer::tys(ctx, ts)));
             }
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", Printer::types_text(ctx, self.results.iter().copied())));
+            out.push_str(&format!(" -> {}", Printer::tys(ctx, self.results.iter().copied())));
         }
         out.push_str(&format!(" failures({})", crate::Cases::word(self.failure_propagation_mode)));
         out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["failure_propagation_mode"], &[], true));

@@ -71,7 +71,7 @@ impl IRPrint for DmaStartOp {
             let n = AffineMap::inputs_of(ctx, map);
             let (Some(m), Some(idx)) = (vs.get(at), vs.get(at + 1..at + 1 + n)) else { return String::from(" <<invalid affine.dma_start>>") };
             parts.push(format!("{}{}", p.value(*m), show_access(p, ctx, map, idx)));
-            types.push(Printer::type_text(ctx, ssa.value(*m).ty()));
+            types.push(Printer::ty(ctx, ssa.value(*m).ty()));
             at += 1 + n;
         }
         let rest = vs.get(at..).unwrap_or(&[]);

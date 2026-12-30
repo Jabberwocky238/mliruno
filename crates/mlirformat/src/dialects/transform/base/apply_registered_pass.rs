@@ -59,7 +59,7 @@ impl IRPrint for ApplyRegisteredPassOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let s = self.to_op(ctx);
-        let mut out = format!(" {}", Printer::attr_text(ctx, self.pass_name));
+        let mut out = format!(" {}", Printer::attr(ctx, self.pass_name));
         if let Some(AttrData::Dict(d)) = self.options.map(|a| ctx.attr_data(a))
             && !d.is_empty()
         {
@@ -102,6 +102,6 @@ fn show_option(p: &Printer<'_>, ctx: &Context, a: Attr, dynamic: &[ValueId]) -> 
         let parts: Vec<String> = items.iter().map(|&i| show_option(p, ctx, i, dynamic)).collect();
         return format!("[{}]", parts.join(", "));
     }
-    Printer::attr_text(ctx, a)
+    Printer::attr(ctx, a)
 }
 

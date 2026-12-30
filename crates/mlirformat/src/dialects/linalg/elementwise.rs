@@ -81,7 +81,7 @@ impl IRPrint for Elementwise {
         let n = self.inputs.len() + self.outputs.len();
         let rank = self.outputs.last().and_then(|&v| Shaped::dims_of(ssa.value(v).ty(), ctx)).map_or(0, |d| d.len() as u32);
         let maps = self.indexing_maps.filter(|&m| !is_default_maps(ctx, m, &Self::default_maps(n, rank)));
-        format!(" kind={}{}", Printer::attr_text(ctx, self.kind.attr(ctx)), print_named(p, ssa, maps, &[], &self.attrs, &self.inputs, &self.outputs, &self.result_tensors))
+        format!(" kind={}{}", Printer::attr(ctx, self.kind.attr(ctx)), print_named(p, ssa, maps, &[], &self.attrs, &self.inputs, &self.outputs, &self.result_tensors))
     }
 }
 

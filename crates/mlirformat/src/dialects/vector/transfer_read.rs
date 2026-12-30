@@ -59,7 +59,7 @@ impl IRPrint for TransferReadOp {
             out.push_str(&format!(", {}", p.value(*v)));
         }
         out.push_str(&p.attr_dict(ssa.ctx(), &super::transfer::shown(&self.attrs, self.permutation_map, self.in_bounds, ssa.ctx(), base_ty, vector), &["operandSegmentSizes"]));
-        out.push_str(&format!(" : {}", Printer::types_text(ssa.ctx(), [base_ty, vector])));
+        out.push_str(&format!(" : {}", Printer::tys(ssa.ctx(), [base_ty, vector])));
         out
     }
 }

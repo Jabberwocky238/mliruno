@@ -54,10 +54,10 @@ impl IRPrint for AliasOp {
         let common = print_common(self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
         let mut out = String::from(" ");
         out.push_str(&common);
-        let name = Const::str_of(ssa.ctx(), self.sym_name).map_or_else(|| Printer::attr_text(ssa.ctx(), self.sym_name), String::from);
+        let name = Const::str_of(ssa.ctx(), self.sym_name).map_or_else(|| Printer::attr(ssa.ctx(), self.sym_name), String::from);
         out.push_str(&Printer::symbol_text(&name));
         out.push_str(&p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]), &[]));
-        let ty = Printer::attr_text(ssa.ctx(), self.alias_type);
+        let ty = Printer::attr(ssa.ctx(), self.alias_type);
         out.push_str(&alloc::format!(" : {ty} "));
         out.push_str(&p.region(ctx, ssa, self.initializer, false));
         out

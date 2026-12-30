@@ -46,7 +46,7 @@ impl<'a> IRParse<'a> for IndirectBrOp {
 
 impl IRPrint for IndirectBrOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let mut out = alloc::format!(" {} : {}, [", p.value(self.addr), Printer::type_text(ssa.ctx(), ssa.value(self.addr).ty()));
+        let mut out = alloc::format!(" {} : {}, [", p.value(self.addr), Printer::ty(ssa.ctx(), ssa.value(self.addr).ty()));
         let sizes = position_of(ssa.ctx(), self.indbr_operand_segments);
         let mut at = 0;
         for (i, b) in self.successors.iter().enumerate() {

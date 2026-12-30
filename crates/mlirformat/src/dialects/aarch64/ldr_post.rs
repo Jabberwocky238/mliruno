@@ -16,8 +16,7 @@ use crate::traits::{Checked, Encodable};
 #[mlir::op(
     "aarch64.ldr_post",
     format = "$rn ` ` `[` `offset` `=` $offset `]` attr-dict `:` type($rn) `->` type($rt) `,` type($wb)",
-    traits(CustomMemAccess, Fits()),
-    asm_names = super::common::unnamed
+    traits(CustomMemAccess, Fits())
 )]
 #[derive(PartialEq)]
 pub struct LdrPost {

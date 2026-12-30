@@ -25,9 +25,9 @@ use super::vreg::{Elem, Kreg, VecWidth, Vreg};
 pub struct Vp2IntersectOp {
     pub a: ValueId,
     pub b: ValueId,
-    #[dtype(i1 = a)]
+    #[dtype(map(a, crate::Shaped::i1_like))]
     pub k1: Ty,
-    #[dtype(i1 = a)]
+    #[dtype(map(a, crate::Shaped::i1_like))]
     pub k2: Ty,
 }
 

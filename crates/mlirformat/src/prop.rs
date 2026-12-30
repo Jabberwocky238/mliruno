@@ -14,6 +14,7 @@ use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, Operation, Part, Slo
 
 use crate::{AffineMap, ApInt, Cursor, ParseError, Printer};
 use crate::Const;
+use crate::alias::Mark;
 
 impl OpField {
     /// 缺省值对应的属性
@@ -109,11 +110,6 @@ impl PropValue for Attr {
         if let Some(el) = spec.dense {
             return Cursor::parse_dense(p, el);
         }
-        if spec.symbol {
-            p.ws();
-            let name = p.symbol_name()?;
-            return Ok(Const::str_attr(p.ctx(), &name));
-        }
         // 带整数类型的属性（`#[attr(int = "i32")]`）：custom 形式只写数字
         match spec.int_type(p.ctx()) {
             Some(t) => p.int_attr(t),
@@ -128,14 +124,9 @@ impl PropValue for Attr {
         {
             return format!("[{}]", values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "));
         }
-        if spec.symbol
-            && let AttrData::Str { text, .. } = data
-        {
-            return Printer::symbol_text(ctx.sym_str(*text));
-        }
         match data {
-            AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } if spec.int_type(ctx) == Some(*t) => Printer::attr_untyped(ctx, *self),
-            _ => Printer::attr_text(ctx, *self),
+            AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } if spec.int_type(ctx) == Some(*t) => Printer::attr_bare(ctx, *self),
+            _ => Printer::attr(ctx, *self),
         }
     }
 
@@ -203,6 +194,42 @@ impl<T: PropValue> PropValue for Option<T> {
     }
 }
 
+/// 符号名：属性是字符串，custom 形式写 `@name`（MLIR 的 `SymbolNameAttr`）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SymbolName(pub Attr);
+
+impl PropValue for SymbolName {
+    fn from_attr(ctx: &Context, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
+        Attr::from_attr(ctx, a, spec).map(Self)
+    }
+
+    fn to_attr(&self, _: &Context, _: &Slot) -> Option<Attr> {
+        Some(self.0)
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        p.ws();
+        let name = p.symbol_name()?;
+        Ok(Self(Const::str_attr(p.ctx(), &name)))
+    }
+
+    fn print(&self, ctx: &Context, _: &Slot) -> String {
+        Const::str_of(ctx, self.0).map_or_else(|| Printer::attr(ctx, self.0), Printer::symbol_text)
+    }
+
+    fn present(&self, _: &Context, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Context, _: &Slot) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.at(b'@')
+    }
+}
+
 /// 字符串属性：存内容（转义已展开），custom 形式写 `"text"`
 impl PropValue for String {
     fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
@@ -253,7 +280,7 @@ impl PropValue for Ty {
     }
 
     fn print(&self, ctx: &Context, _: &Slot) -> String {
-        Printer::type_text(ctx, *self)
+        Printer::ty(ctx, *self)
     }
 
     fn present(&self, _: &Context, _: &Slot) -> bool {
@@ -314,8 +341,6 @@ impl PropValue for bool {
 pub struct BitCases {
     /// 打印时的分隔符
     pub sep: &'static str,
-    /// 一组的位都在时只写组名
-    pub groups: bool,
 }
 
 /// `#[mlir::attr]` 放在枚举上时的写法
@@ -352,7 +377,7 @@ pub trait Cases: Copy + Sized {
         Self::CASES.iter().find(|(k, _)| *k == w).and_then(|(_, v)| Self::from_index(*v))
     }
 
-    /// 写法：标志写出各位，其余的就是关键字
+    /// 写法：标志写出各位（一组的位都在时只写组名），其余的就是关键字
     fn text(self) -> String {
         let Some(b) = Self::BITS else { return Printer::word_text(self.word()) };
         let mut left = self.index();
@@ -361,15 +386,13 @@ pub trait Cases: Copy + Sized {
         }
         let mut words: Vec<&str> = Vec::new();
         let group = |v: i64| v.count_ones() > 1;
-        if b.groups {
-            for &(w, v) in Self::CASES.iter().rev().filter(|c| group(c.1)) {
-                if left & v == v {
-                    words.push(w);
-                    left &= !v;
-                }
+        for &(w, v) in Self::CASES.iter().rev().filter(|c| group(c.1)) {
+            if left & v == v {
+                words.push(w);
+                left &= !v;
             }
         }
-        words.extend(Self::CASES.iter().filter(|(_, v)| *v != 0 && left & v == *v && !(b.groups && group(*v))).map(|(w, _)| *w));
+        words.extend(Self::CASES.iter().filter(|(_, v)| *v != 0 && left & v == *v && !group(*v)).map(|(w, _)| *w));
         words.join(b.sep)
     }
 }
@@ -567,11 +590,14 @@ impl Printer<'_> {
 
     /// 去掉前缀的方言属性（`<..>` 部分），能取别名的写别名
     pub fn stripped_attr(ctx: &Context, a: Attr) -> String {
-        let full = Printer::attr_text(ctx, a);
+        let full = Printer::attr(ctx, a);
+        if let Some(marked) = Mark::stripped(&full) {
+            return marked;
+        }
         match full.split_once('<') {
             // `#xevm<src_etype src_etype = f16>`：去掉方言名与助记符
             Some((n, rest)) if n.starts_with('#') && !n.contains('.') => rest.strip_suffix('>').and_then(|r| r.split_once(' ')).map_or_else(|| full.clone(), |(_, r)| String::from(r)),
-            Some(_) => Printer::stripped(&full),
+            Some((n, _)) => String::from(&full[n.len()..]),
             None => full,
         }
     }
@@ -647,7 +673,7 @@ impl PropValue for ApInt {
     }
 
     fn print(&self, ctx: &Context, spec: &Slot) -> String {
-        self.to_attr(ctx, spec).map_or_else(String::new, |a| Printer::attr_text(ctx, a))
+        self.to_attr(ctx, spec).map_or_else(String::new, |a| Printer::attr(ctx, a))
     }
 
     fn present(&self, _: &Context, _: &Slot) -> bool {

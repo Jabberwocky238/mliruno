@@ -69,12 +69,12 @@ impl IRPrint for For {
         out.push_str(&format!(" {iv} = {} to {} step {}", p.value(self.lower_bound), p.value(self.upper_bound), p.value(self.step)));
         out.push_str(&super::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.init_args));
         if !self.init_args.is_empty() {
-            out.push_str(&format!(" -> ({})", crate::Printer::types_text(ssa.ctx(), self.init_args.iter().map(|v| ssa.value(*v).ty()))));
+            out.push_str(&format!(" -> ({})", crate::Printer::tys(ssa.ctx(), self.init_args.iter().map(|v| ssa.value(*v).ty()))));
         }
         out.push(' ');
         let ty = ssa.value(self.lower_bound).ty();
         if ty != Ty::INDEX {
-            out.push_str(&format!(" : {} ", Printer::type_text(ssa.ctx(), ty)));
+            out.push_str(&format!(" : {} ", Printer::ty(ssa.ctx(), ty)));
         }
         if self.init_args.is_empty() {
             out.push_str(&p.region_eliding(ctx, ssa, self.region, false, "scf.yield"));

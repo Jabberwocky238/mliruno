@@ -113,7 +113,7 @@ impl Cursor<'_, '_> {
 impl Printer<'_> {
     pub fn shape(ctx: &Context, shape: &[i64], elem: &Ty) -> String {
         let mut out: String = shape.iter().map(|&d| if d == Shaped::DYNAMIC { String::from("?x") } else { format!("{d}x") }).collect();
-        out.push_str(&Printer::type_text(ctx, *elem));
+        out.push_str(&Printer::ty(ctx, *elem));
         out
     }
 
@@ -146,19 +146,19 @@ impl Printer<'_> {
     }
 
     pub fn float_type<T: Copy + Into<Option<Ty>>>(ctx: &Context, t: &T) -> String {
-        (*t).into().map_or_else(String::new, |t| Printer::type_text(ctx, t))
+        (*t).into().map_or_else(String::new, |t| Printer::ty(ctx, t))
     }
 
     pub fn untyped(ctx: &Context, v: &[Attr]) -> String {
-        v.iter().map(|&a| Printer::attr_untyped(ctx, a)).collect::<Vec<_>>().join(", ")
+        v.iter().map(|&a| Printer::attr_bare(ctx, a)).collect::<Vec<_>>().join(", ")
     }
 
     pub fn string_attr(ctx: &Context, a: &Attr) -> String {
-        Printer::attr_text(ctx, *a)
+        Printer::attr(ctx, *a)
     }
 
     pub fn dict_attr(ctx: &Context, a: &Attr) -> String {
         let AttrData::Dict(items) = ctx.attr_data(*a) else { return String::new() };
-        items.iter().map(|&(k, v)| format!("{} = {}", ctx.sym_str(k), Printer::attr_text(ctx, v))).collect::<Vec<_>>().join(", ")
+        items.iter().map(|&(k, v)| format!("{} = {}", ctx.sym_str(k), Printer::attr(ctx, v))).collect::<Vec<_>>().join(", ")
     }
 }

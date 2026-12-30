@@ -31,18 +31,11 @@ pub struct Args {
     items: Vec<verify::Item>,
     /// `verify(..)` 里的项：要上下文（父 op、region、操作数从哪来）才能判断的约束
     context: Vec<verify::Item>,
-    default_dialect: Option<LitStr>,
-    /// `terminator = ".."`：MLIR 的 `SingleBlockImplicitTerminator<"..">`，读时补上、写时省掉不带 operand 的终结符
-    terminator: Option<LitStr>,
-    asm_name: Option<LitStr>,
-    asm_names: Option<syn::Path>,
-    /// `opcode = N`：字节码里的指令编号（`Op::OPCODE`）
-    opcode: Option<syn::LitInt>,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), items: Vec::new(), context: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, opcode: None };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), items: Vec::new(), context: Vec::new() };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -53,17 +46,6 @@ impl Parse for Args {
                 "format" => a.format = Some(lit(input)?),
                 "asmfmt" => a.asmfmt = Some(lit(input)?),
                 "mcfmt" => a.mcfmt = Some(lit(input)?),
-                "default_dialect" => a.default_dialect = Some(lit(input)?),
-                "terminator" => a.terminator = Some(lit(input)?),
-                "asm_name" => a.asm_name = Some(lit(input)?),
-                "opcode" => {
-                    input.parse::<Token![=]>()?;
-                    a.opcode = Some(input.parse()?);
-                }
-                "asm_names" => {
-                    input.parse::<Token![=]>()?;
-                    a.asm_names = Some(input.parse()?);
-                }
                 "traits" => {
                     for (t, generics, list) in items(input)? {
                         match list {
@@ -91,7 +73,7 @@ impl Parse for Args {
                     }
                 }
                 "verify" => a.context = items(input)?,
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)`, `verify(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names` or `opcode`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)` or `verify(..)`")),
             }
         }
         Ok(a)
@@ -145,21 +127,13 @@ impl Arity {
 /// 结果类型的推导规则（`#[dtype(..)]`）
 #[derive(Clone)]
 pub enum Infer {
-    /// `i1 = x`：形状同 `x` 的 i1
-    I1(Ident),
-    /// `eq = x`：同 `x`
+    /// 同 `x`（`AllTypesMatch` 等给出）
     Eq(Ident),
-    /// `of = x`：属性 `x` 自带的类型
-    Of(Ident),
     /// `is = index` / `is = "!async.token"`：固定类型
     Is(String),
     /// `is = AsyncToken`：没有参数的方言类型（`#[mlir::ty]`）
     IsTy(Ident),
-    /// `el = x`：`x` 的元素类型（`vector<4xf32>` 得 `f32`；不是带形状的类型时为它本身）
-    El(Ident),
-    /// `tensor = x`：`x` 是张量类型时结果就是它，否则没有结果（目标风格 op 的结果）
-    Tensor(Ident),
-    /// `map(x, f)`：`f(ctx, x)`，`f: fn(&Context, Ty) -> Ty`（MLIR 的 `TypesMatchWith` 带变换）
+    /// `map(x, f)`：`f(x, ctx)`，`f: fn(Ty, &Context) -> Ty`（`x` 是属性时收 `Attr`）（MLIR 的 `TypesMatchWith` 带变换）
     Map(Ident, syn::Path),
 }
 
@@ -174,7 +148,7 @@ pub enum Role {
     /// 宏按 traits 合成的类型变量（operand 的类型）：不是结构体字段，读 custom 形式时是局部变量
     TypeVar,
     /// 属性 / property
-    Prop { name: String, default: Option<String>, int: Option<String>, symbol: bool, dense: Option<String> },
+    Prop { name: String, default: Option<String>, int: Option<String>, dense: Option<String> },
     Region,
     Successor,
 }
@@ -205,14 +179,12 @@ pub struct Schema {
     pub ident: Ident,
     pub op: String,
     pub fields: Vec<Field>,
-    /// 是否生成了 `__result_names`（给了 `asm_name` / `asm_names`，或有多个结果）：生成的 IRPrint 的 `result_names` 转给它
+    /// 有多个结果，生成了缺省的结果名 `__result_names`
     pub has_names: bool,
-    /// 带推导规则的类型变量（`#[dtype(is = ..)]`、`#[dtype(el = ..)]` 等，不在 results 中）
+    /// 带推导规则的类型变量（`#[dtype(is = ..)]`、`#[dtype(map(..))]`，不在 results 中）
     pub fixed: Vec<(Ident, Infer)>,
     /// region 只有一个块（`SingleBlock` / `NoTerminator` / `SingleBlockImplicitTerminator`）：读到空 region 时补一个空块
     pub single_block: bool,
-    /// 隐式终结符（`terminator = ".."`）
-    pub terminator: Option<String>,
     /// 生成代码里 mlirformat 的根路径（[`crate::root::root`]）
     pub root: TokenStream,
 }
@@ -300,7 +272,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             continue;
         }
         let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
-        let (mut infer, mut default, mut int, mut symbol, mut dense) = (None, None, None, false, None);
+        let (mut infer, mut default, mut int, mut dense) = (None, None, None, None);
         // `#[dtype(reg = Gpr)]`：寄存器 operand，寄存器类型
         let mut reg_class: Option<Ident> = None;
         let mut when: Option<Ident> = None;
@@ -329,19 +301,8 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                         body.parse::<syn::Token![,]>()?;
                         infer = Some(Infer::Map(x, body.parse()?));
                     }
-                    ("dtype", "i1" | "eq" | "of" | "el" | "tensor") => {
-                        let x: Ident = m.value()?.parse()?;
-                        infer = Some(match key.as_str() {
-                            "i1" => Infer::I1(x),
-                            "eq" => Infer::Eq(x),
-                            "el" => Infer::El(x),
-                            "tensor" => Infer::Tensor(x),
-                            _ => Infer::Of(x),
-                        });
-                    }
                     ("attr", "default") => default = Some(value(&m)?),
                     ("attr", "int") => int = Some(value(&m)?),
-                    ("attr", "symbol") => symbol = true,
                     ("attr", "dense") => dense = Some(value(&m)?),
                     _ => return Err(m.error(format!("`#[{marker}(..)]` 不支持 `{key}`"))),
                 }
@@ -376,7 +337,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
         }
         let r = match marker {
             "dtype" => Role::Result { infer },
-            "attr" => Role::Prop { name: name.clone(), default, int, symbol, dense },
+            "attr" => Role::Prop { name: name.clone(), default, int, dense },
             "region" => Role::Region,
             _ => Role::Successor,
         };
@@ -402,13 +363,13 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     }
     // 结果：`Ty` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
     let role = match role {
-        Some(Role::Prop { default, int, symbol, dense, .. }) => Role::Prop { name: name.clone(), default, int, symbol, dense },
+        Some(Role::Prop { default, int, dense, .. }) => Role::Prop { name: name.clone(), default, int, dense },
         Some(r) => r,
         None if results.contains(&ident) => Role::Result { infer: None },
         None => match last_segment(inner).as_deref() {
             Some("RegionId") => Role::Region,
             Some("BlockId") => Role::Successor,
-            _ => Role::Prop { name: name.clone(), default: None, int: None, symbol: false, dense: None },
+            _ => Role::Prop { name: name.clone(), default: None, int: None, dense: None },
         },
     };
     // 属性字段的个数由它自己的 PropValue 决定，不按 Option / Vec 拆
@@ -510,7 +471,7 @@ fn type_groups(root: &TokenStream, args: &Args, fields: &mut Vec<Field>, fixed: 
     }
     // 规则里引用的 operand 换成它的类型变量
     let remap = |r: &mut Infer| match r {
-        Infer::I1(x) | Infer::Eq(x) | Infer::Of(x) | Infer::El(x) | Infer::Tensor(x) | Infer::Map(x, _) => *x = var(x),
+        Infer::Eq(x) | Infer::Map(x, _) => *x = var(x),
         Infer::Is(_) | Infer::IsTy(_) => {}
     };
     for (_, r) in fixed.iter_mut() {
@@ -566,11 +527,11 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     })?);
     let op = args.name.value();
     let Some((dialect, short)) = op.split_once('.') else { return Err(Error::new(args.name.span(), "op 名须为 `方言.名字`")) };
-    // 给了结果名，或有多个结果（MLIR 的 ODS 生成器此时总会生成 `getAsmResultNames`，与格式是否声明式无关）
-    let has_names = args.asm_name.is_some() || args.asm_names.is_some() || fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).count() >= 2;
+    // 有多个结果时给缺省的名字（MLIR 的 ODS 生成器总会生成 `getAsmResultNames`，与格式是否声明式无关）；全是寄存器的机器指令不起名
+    let results = || fields.iter().filter(|f| matches!(f.role, Role::Result { .. }));
+    let has_names = results().count() >= 2 && !results().all(|f| f.reg);
     let single_block = args.traits.iter().any(|t| t == "SingleBlock" || t == "NoTerminator" || t == "SingleBlockImplicitTerminator");
-    let terminator = args.terminator.as_ref().map(LitStr::value);
-    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block, terminator, root: root.clone() };
+    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block, root: root.clone() };
 
     let from_op = from_op(&schema)?;
     let op_impl = op_impl(&schema, &args, dialect, short, from_op);
@@ -591,7 +552,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             (asm.unwrap_or_default(), mc.unwrap_or_default())
         }
     };
-    let names = result_names(&schema, &args);
+    let names = result_names(&schema);
     let segs = segments(&schema, &args);
     let check = verify::body(&schema, &args.items, &args.context, segs)?;
     let props = verify::props(&schema, &args.items);
@@ -815,13 +776,7 @@ fn generic_ir(s: &Schema) -> TokenStream {
     let (ident, op) = (&s.ident, &s.op);
     let msg = format!("`{op}` has no custom assembly form");
     // 结果名字与 custom 形式无关（MLIR ODS 给多个结果的 op 生成的 `getAsmResultNames` 在通用格式下也用）
-    let names_fn = if s.has_names {
-        quote! {
-            const RESULT_NAMES: ::core::option::Option<#root::ResultNamesFn<Self>> = ::core::option::Option::Some(Self::__result_names);
-        }
-    } else {
-        quote!()
-    };
+    let names_fn = names_hook(s);
     quote! {
         impl<'a> #root::IRParse<'a> for #ident {
             fn ir_parse(_: &#root::Context, _: &mut #root::StaticSingleAssignment<'_>, p: &mut #root::Cursor<'_, 'a>) -> ::core::result::Result<Self, #root::ParseError> {
@@ -859,7 +814,6 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             traits.push(Ident::new(name, Span::call_site()));
         }
     }
-    let default_dialect = args.default_dialect.as_ref().map_or_else(String::new, LitStr::value);
     // 一个分组字段接在建 op 的链上；四类依次排，每类里按字段次序
     let with = |part: &str, f: &Field| -> TokenStream {
         let id = &f.ident;
@@ -912,19 +866,13 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
         })
         .collect();
     let slots = slots(s);
-    let opcode = match &args.opcode {
-        Some(n) => quote!(::core::option::Option::Some(#n)),
-        None => quote!(::core::option::Option::None),
-    };
     quote! {
         impl #root::Op for #ident {
             const NAME: &str = #short;
             const SLOTS: &[#root::Slot] = &[#(#slots),*];
-            const OPCODE: ::core::option::Option<u32> = #opcode;
             const SEGMENTS: [bool; 2] = [#op_has, #res_has];
             const DIALECT: &str = #dialect;
             const ISOLATED_FROM_ABOVE: bool = #isolated;
-            const DEFAULT_DIALECT: &str = #default_dialect;
             const TRAITS: &[&str] = &[#(#root::Traits::#traits),*];
 
             fn to_op(&self, ctx: &#root::Context) -> #root::Operation {
@@ -939,8 +887,6 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
     }
 }
 
-/// custom 形式下结果的名字：`asm_name = ".."`、`asm_names = f`（`fn f(op: &Self, ssa: &StaticSingleAssignment) -> Vec<Option<String>>`），
-/// 或多个结果时的缺省名字；手写 IRPrint 的 op 在 `result_names` 里转调 `__result_names`
 /// `Op::SLOTS`：每个字段一项，按字段次序（宏按 traits 合成的类型变量不是字段，不列）
 fn slots(s: &Schema) -> Vec<TokenStream> {
     let root = &s.root;
@@ -969,13 +915,13 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
             }
             .tokens(root);
             let none = None;
-            let (default, int, dense, symbol) = match &f.role {
-                Role::Prop { default, int, dense, symbol, .. } => (default, int, dense, *symbol),
-                _ => (&none, &none, &none, false),
+            let (default, int, dense) = match &f.role {
+                Role::Prop { default, int, dense, .. } => (default, int, dense),
+                _ => (&none, &none, &none),
             };
             let name = &f.name;
             // 绝大多数字段只有名字、个数、类型：写成一行调用，不展开成十几行的字面量
-            if !symbol && [default, int, dense].iter().all(|x| x.is_none()) {
+            if [default, int, dense].iter().all(|x| x.is_none()) {
                 return match group {
                     Some(part) => quote!(#root::OpField::group_slot(#root::Part::#part, #name, #arity, #rust)),
                     None => quote!(#root::OpField::attr_slot(#name, #arity, #rust)),
@@ -993,7 +939,6 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
                     arity: #arity,
                     default: #default,
                     int: #int,
-                    symbol: #symbol,
                     dense: #dense,
                     rust: #rust,
                 }
@@ -1002,50 +947,61 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
         .collect()
 }
 
-fn result_names(s: &Schema, args: &Args) -> TokenStream {
+/// `IRPrint::RESULT_NAMES`：op 自己写了 `const NAMES: Option<ResultNamesFn<Self>>` 就用它，没写用缺省的
+/// （结构体自己的常量先于 trait 的，所以缺省的放在一个局部 trait 上）
+pub fn names_hook(s: &Schema) -> TokenStream {
+    let (root, ident) = (&s.root, &s.ident);
+    let default = if s.has_names { quote!(::core::option::Option::Some(<#ident>::__result_names)) } else { quote!(::core::option::Option::None) };
+    let ty = quote!(::core::option::Option<#root::ResultNamesFn<Self>>);
+    quote! {
+        const RESULT_NAMES: #ty = {
+            #[allow(dead_code)]
+            trait Default: Sized {
+                const NAMES: #ty;
+            }
+            impl Default for #ident {
+                const NAMES: #ty = #default;
+            }
+            <#ident>::NAMES
+        };
+    }
+}
+
+/// 有多个结果时的缺省名字；手写 IRPrint 的 op 自己转调
+fn result_names(s: &Schema) -> TokenStream {
+    if !s.has_names {
+        return quote!();
+    }
     let root = &s.root;
     let ident = &s.ident;
-    let body = match (&args.asm_name, &args.asm_names) {
-        (_, Some(f)) => quote!(#f(self, ssa)),
-        (Some(n), None) => quote!(::std::vec![::core::option::Option::Some(::std::string::String::from(#n))]),
-        (None, None) => {
-            let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).collect();
-            if results.len() < 2 {
-                return quote!();
-            }
-            // MLIR 的 ODS 生成器：多个结果分组时，每个非空分组的第一个值用该结果的名字（`%sum, %overflow`）
-            let pushes: Vec<TokenStream> = results
-                .iter()
-                .map(|f| {
-                    let (id, name) = (&f.ident, &f.name);
-                    match f.arity {
-                        Arity::One => quote!(v.push(::core::option::Option::Some(::std::string::String::from(#name)));),
-                        Arity::Optional => quote! {
-                            if self.#id.is_some() {
-                                v.push(::core::option::Option::Some(::std::string::String::from(#name)));
-                            }
-                        },
-                        Arity::Variadic => quote! {
-                            for k in 0..self.#id.len() {
-                                v.push(if k == 0 { ::core::option::Option::Some(::std::string::String::from(#name)) } else { ::core::option::Option::None });
-                            }
-                        },
+    let results = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. }));
+    // MLIR 的 ODS 生成器：多个结果分组时，每个非空分组的第一个值用该结果的名字（`%sum, %overflow`）
+    let pushes: Vec<TokenStream> = results
+        .map(|f| {
+            let (id, name) = (&f.ident, &f.name);
+            match f.arity {
+                Arity::One => quote!(v.push(::core::option::Option::Some(::std::string::String::from(#name)));),
+                Arity::Optional => quote! {
+                    if self.#id.is_some() {
+                        v.push(::core::option::Option::Some(::std::string::String::from(#name)));
                     }
-                })
-                .collect();
-            quote! {
-                let mut v = ::std::vec::Vec::new();
-                #(#pushes)*
-                v
+                },
+                Arity::Variadic => quote! {
+                    for k in 0..self.#id.len() {
+                        v.push(if k == 0 { ::core::option::Option::Some(::std::string::String::from(#name)) } else { ::core::option::Option::None });
+                    }
+                },
             }
-        }
-    };
+        })
+        .collect();
     quote! {
         impl #ident {
             #[doc(hidden)]
             pub fn __result_names(&self, ssa: &#root::StaticSingleAssignment<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
                 let _ = ssa;
-                #body
+                let mut v = ::std::vec::Vec::new();
+                #(#pushes)*
+                v
             }
         }
     }

@@ -37,6 +37,6 @@ impl<'a> IRParse<'a> for ISendOp {
 impl IRPrint for ISendOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ops: Vec<String> = [self.ref_, self.tag, self.dest, self.comm].iter().map(|&v| p.value(v)).collect();
-        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(ssa.ctx(), &self.attrs, &[]), alloc::format!("{} -> ", Printer::types_text(ssa.ctx(), [self.ref_, self.tag, self.dest].map(|v| ssa.value(v).ty()))), print_results(ssa, &self.retval, self.req))
+        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(ssa.ctx(), &self.attrs, &[]), alloc::format!("{} -> ", Printer::tys(ssa.ctx(), [self.ref_, self.tag, self.dest].map(|v| ssa.value(v).ty()))), print_results(ssa, &self.retval, self.req))
     }
 }

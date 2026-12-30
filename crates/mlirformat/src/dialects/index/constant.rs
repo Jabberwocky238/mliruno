@@ -6,7 +6,6 @@ use crate::ApInt;
 
 #[mlir::op(
     "index.constant",
-    asm_names = names,
     format = "attr-dict $value",
     traits(Pure, ConstantLike, IndexAttr(value), Index(result))
 )]
@@ -15,6 +14,10 @@ pub struct ConstantOp {
     pub value: Attr,
     #[dtype(is = index)]
     pub result: Ty,
+}
+
+impl ConstantOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `index::ConstantOp::getAsmResultNames`：`%idx<值>`

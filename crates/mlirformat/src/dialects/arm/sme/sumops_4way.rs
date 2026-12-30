@@ -10,10 +10,10 @@ pub struct SmeSumops4wayOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "lhsMask"]
-    #[dtype(i1 = lhs)]
+    #[dtype(map(lhs, crate::Shaped::i1_like))]
     pub lhs_mask: Option<ValueId>,
     #[name = "rhsMask"]
-    #[dtype(i1 = rhs)]
+    #[dtype(map(rhs, crate::Shaped::i1_like))]
     pub rhs_mask: Option<ValueId>,
     pub acc: Option<ValueId>,
     pub result: Ty,

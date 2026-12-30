@@ -13,8 +13,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, mlir, ParseError, PrintEr
     "aarch64.ldrsh_x_post",
     format = "$rn ` ` `[` `offset` `=` $offset `]` attr-dict `:` type($rn) `->` type($rt) `,` type($wb)",
     mcfmt = "01 111 0 00 10 0 offset:9 01 {wb,rn}:5 rt:5",
-    traits(CustomMemAccess),
-    asm_names = super::common::unnamed
+    traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct LdrshXPost {

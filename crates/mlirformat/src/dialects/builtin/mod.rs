@@ -8,7 +8,7 @@ use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[mlir::dialect(
     "builtin",
-    aliases = [("affine_map<", "map"), ("affine_set<", "set"), ("loc(", "loc")]
+    aliases(affine_map = "map", affine_set = "set", loc)
 )]
 pub struct BuiltinDialect;
 

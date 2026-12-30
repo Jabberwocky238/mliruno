@@ -15,8 +15,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse,
 /// JAL：跳转并链接
 #[mlir::op(
     "riscv.jal",
-    format = "$target (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` type($rd) (`,` type($implicit_defs)^)?",
-    asm_names = super::common::unnamed
+    format = "$target (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` type($rd) (`,` type($implicit_defs)^)?"
 )]
 #[derive(PartialEq)]
 pub struct Jal {

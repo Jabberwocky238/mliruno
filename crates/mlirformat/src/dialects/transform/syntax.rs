@@ -208,22 +208,22 @@ pub(super) fn read_semi(p: &mut Cursor<'_, '_>, optional: bool) -> Result<(Ty, V
 
 /// MLIR 的 `printSemiFunctionType`：没有结果时只写参数类型
 pub(super) fn show_semi(ctx: &Context, arg: Ty, results: &[Ty]) -> String {
-    let arg = Printer::type_text(ctx, arg);
+    let arg = Printer::ty(ctx, arg);
     match results {
         [] => arg,
-        [r] => format!("({arg}) -> {}", Printer::type_text(ctx, *r)),
-        rs => format!("({arg}) -> ({})", Printer::types_text(ctx, rs.iter().copied())),
+        [r] => format!("({arg}) -> {}", Printer::ty(ctx, *r)),
+        rs => format!("({arg}) -> ({})", Printer::tys(ctx, rs.iter().copied())),
     }
 }
 
 /// ` : (a, ..) -> r`：全部 operand 与结果的类型（`functional-type(operands, results)`；单个非函数结果不加括号）
 pub(super) fn show_fn(ssa: &StaticSingleAssignment<'_>, s: &Operation) -> String {
-    format!(" : {}", Printer::signature_text(ssa.ctx(), &types_of(ssa, s.operands()), s.result_types()))
+    format!(" : {}", Printer::signature(ssa.ctx(), &types_of(ssa, s.operands()), s.result_types()))
 }
 
 /// ` : t, u`：全部 operand 的类型（`type(operands)`）
 pub(super) fn show_operand_types(ssa: &StaticSingleAssignment<'_>, s: &Operation) -> String {
-    format!(" : {}", Printer::types_text(ssa.ctx(), types_of(ssa, s.operands())))
+    format!(" : {}", Printer::tys(ssa.ctx(), types_of(ssa, s.operands())))
 }
 
 // ---- `$target attr-dict : custom<SemiFunctionType>(..)` ----
@@ -443,4 +443,35 @@ pub(super) fn signed(p: &mut Cursor<'_, '_>) -> Result<i64, ParseError> {
     let neg = p.eat("-");
     let n: i64 = p.number()?;
     Ok(if neg { -n } else { n })
+}
+
+/// 可有可无的 `%v : t`
+pub fn opt_typed(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>) -> Result<Option<ValueId>, ParseError> {
+    if !p.at(b'%') {
+        return Ok(None);
+    }
+    let v = p.value(ssa)?;
+    p.expect(":")?;
+    read_types(p, ssa, &[v])?;
+    Ok(Some(v))
+}
+
+/// `vs` 各自的类型，以逗号分隔
+pub fn read_types(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, vs: &[ValueId]) -> Result<(), ParseError> {
+    let types = p.types()?;
+    if types.len() != vs.len() {
+        return p.err(format!("expected {} types, but got {}", vs.len(), types.len()));
+    }
+    vs.iter().zip(types).for_each(|(&v, t)| p.typed(ssa, v, t));
+    Ok(())
+}
+
+/// ` %v, .. : t, ..`；没有值时为空串
+pub fn show_typed(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, vs: &[ValueId]) -> String {
+    if vs.is_empty() { String::new() } else { format!(" {} : {}", p.values(vs), Printer::tys(ssa.ctx(), types_of(ssa, vs))) }
+}
+
+/// ` -> t, ..`；没有类型时为空串
+pub fn arrow(ctx: &Context, types: &[Ty]) -> String {
+    if types.is_empty() { String::new() } else { format!(" -> {}", Printer::tys(ctx, types.iter().copied())) }
 }

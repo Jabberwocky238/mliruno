@@ -1,6 +1,6 @@
 //! mlirformat 的过程宏，经 mlirformat 导出（`mlirformat::mlir::op`）；每个宏一个文件，这里只有入口。
 //!
-//! * `#[op("ns.name", format = "..", asmfmt = "..", mc = "..", ..)]`：op；三段格式字符串在编译期生成
+//! * `#[op("ns.name", format = "..", asmfmt = "..", mcfmt = "..", ..)]`：op；三段格式字符串在编译期生成
 //!   IRParse/IRPrint、AsmParse/AsmPrint、MCParse/MCPrint，不写就不实现。
 //! * `#[dialect("ns")]`：方言（op 表与 `mlirformat::Dialect`）；注册哪些 op 由使用者负责。
 //! * `#[ty("ns.name", format = "..")]`、`#[attr("ns.name", format = "..")]`：方言类型、方言属性。

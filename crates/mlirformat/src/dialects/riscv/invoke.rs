@@ -22,8 +22,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse,
 #[mlir::op(
     "riscv.invoke",
     format = "($rn^):($callee)? (`implicit` `(` $implicit_uses^ `:` type($implicit_uses) `)`)? `to` $dest (`(` $dest_args^ `:` type($dest_args) `)`)? `unwind` $unwind (`(` $unwind_args^ `:` type($unwind_args) `)`)? attr-dict `:` (type($rn)^)? `->` type($ra) (`,` type($implicit_defs)^)?",
-    traits(IsTerminator),
-    asm_names = super::common::unnamed
+    traits(IsTerminator)
 )]
 #[derive(PartialEq)]
 pub struct Invoke {

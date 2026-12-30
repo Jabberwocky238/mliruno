@@ -89,8 +89,8 @@ pub struct AddI {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "overflowFlags"]
-    #[attr(dialect = "arith.overflow", default = "<none>")]
-    pub overflow_flags: Option<Attribute<'static>>,
+    #[attr(default = "none")]
+    pub overflow_flags: IntegerOverflowFlags,
     pub result: Ty,
 }
 ```
@@ -109,6 +109,18 @@ Field kinds are inferred from field types and marked with attributes where neede
 Format language extras, used instead of `custom<...>`: optional groups anchored on optional results,
 the whitespace literal `` ` ` ``, fixed types `#[dtype(is = ..)]`, the built-in `async($token, $deps)`
 (the gpu async prefix) and `index_list($dynamic, $static)` (MLIR's `DynamicIndexList`).
+
+The parameters of the three definition macros are a fixed set. None is added and none is removed:
+
+| macro | parameters |
+| --- | --- |
+| `#[mlir::op]` | `format`, `asmfmt`, `mcfmt`, `traits(..)`, `verify(..)` |
+| `#[mlir::ty]` | `format` |
+| `#[mlir::attr]` | `format`, `bits` |
+
+Anything they cannot express is written next to the op as ordinary Rust: a constant (`NAMES` for result names,
+`IRPrint::DEFAULT_DIALECT` for the default dialect inside regions), a field type (`SymbolName` for `@name`), or a handwritten
+`IRParse` / `IRPrint`.
 
 For the `asmfmt` / `mcfmt` languages see [Machine Ops](../extending/machine-ops.md).
 

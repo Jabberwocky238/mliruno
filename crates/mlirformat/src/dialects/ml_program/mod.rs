@@ -94,7 +94,7 @@ fn print_ordering(ctx: &Context, p: &Printer<'_>, consume: &[ValueId], produce: 
         out.push_str(&p.values(consume));
     }
     if let Some(t) = produce {
-        out.push_str(&format!(" -> {t}", t = Printer::type_text(ctx, t)));
+        out.push_str(&format!(" -> {t}", t = Printer::ty(ctx, t)));
     }
     out.push(')');
     out

@@ -11,7 +11,6 @@ use crate::{Cases, Const};
     traits(IsIsolatedFromAbove, StrAttr(sym_name), TypeAttr(i_func_type), TypeAttr(resolver_type), ConfinedAttr<I32Attr, IntNonNegative>(address_space), IFuncLinkage(linkage))
 )]
 pub struct IFuncOp {
-    #[attr(symbol)]
     pub sym_name: Attr,
     pub i_func_type: Attr,
     pub resolver: Attr,
@@ -85,7 +84,7 @@ impl IRPrint for IFuncOp {
                 out.push(' ');
             }
         }
-        let text = |a: Attr| Printer::attr_text(ssa.ctx(), a);
+        let text = |a: Attr| Printer::attr(ssa.ctx(), a);
         let name = Const::str_of(ssa.ctx(), self.sym_name).map_or_else(|| text(self.sym_name), Printer::symbol_text);
         out.push_str(&alloc::format!("{name} : {}, {} {}", text(self.i_func_type), text(self.resolver_type), text(self.resolver)));
         out.push_str(&p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["sym_name", "i_func_type", "resolver", "resolver_type", "linkage", "unnamed_addr", "visibility_"]), &[]));

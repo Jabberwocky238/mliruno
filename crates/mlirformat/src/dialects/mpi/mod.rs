@@ -128,7 +128,7 @@ fn parse_results(p: &mut Cursor<'_, '_>) -> Result<(Vec<Ty>, Ty), ParseError> {
 
 fn print_results(ssa: &StaticSingleAssignment<'_>, retval: &[Ty], last: Ty) -> String {
     let ctx = ssa.ctx();
-    Printer::types_text(ctx, retval.iter().copied().take(1).chain([last]))
+    Printer::tys(ctx, retval.iter().copied().take(1).chain([last]))
 }
 
 /// `(%a, %b, ..)` 里的操作数

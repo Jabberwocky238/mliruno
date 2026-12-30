@@ -9,6 +9,6 @@ pub struct CmpI {
     pub predicate: CmpIPredicate,
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[dtype(i1 = lhs)]
+    #[dtype(map(lhs, crate::Shaped::i1_like))]
     pub result: Ty,
 }

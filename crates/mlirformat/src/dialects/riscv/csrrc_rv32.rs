@@ -14,8 +14,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse,
 /// CSRRC：读出旧值并清掉 rs1 中为 1 的位
 #[mlir::op(
     "riscv.csrrc_rv32",
-    format = "$rs1 ` ` `[` `csr` `=` $csr `]` attr-dict `:` type($rs1) `->` type($rd) (`,` type($frm)^)?",
-    asm_names = super::common::unnamed
+    format = "$rs1 ` ` `[` `csr` `=` $csr `]` attr-dict `:` type($rs1) `->` type($rd) (`,` type($frm)^)?"
 )]
 #[derive(PartialEq)]
 pub struct CsrrcRv32 {

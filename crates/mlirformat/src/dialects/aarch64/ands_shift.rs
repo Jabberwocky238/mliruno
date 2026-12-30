@@ -15,8 +15,7 @@ use crate::traits::RotateRange;
 #[mlir::op(
     "aarch64.ands_shift",
     format = "$rn `,` $rm ` ` `[` `shift` `=` $shift `,` `amount` `=` $amount `]` attr-dict `:` type($rn) `,` type($rm) `->` type($rd) `,` type($nzcv)",
-    traits(NoMemoryEffect, RotateRange(shift, amount, rd)),
-    asm_names = super::common::unnamed
+    traits(NoMemoryEffect, RotateRange(shift, amount, rd))
 )]
 #[derive(PartialEq)]
 pub struct AndsShift {

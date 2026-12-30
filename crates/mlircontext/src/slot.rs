@@ -30,8 +30,6 @@ pub struct Slot {
     pub default: Option<&'static str>,
     /// 枚举 / 整数属性在通用格式里的整数类型（`i32`、`i64`）
     pub int: Option<&'static str>,
-    /// 符号名：custom 形式写 `@name`，通用格式里是字符串
-    pub symbol: bool,
     /// 整数数组属性（`dense = "i64"`）：custom 形式写 `[1, 0]`，通用格式是 `array<i64: 1, 0>`
     pub dense: Option<&'static str>,
     /// 字段的 Rust 类型名的最后一段（`bool`、`String`、`Type`、`Attribute`、枚举名等）：区分单元 / 字符串 / 类型属性
@@ -56,7 +54,7 @@ impl Slot {
 
     /// 只有名字的属性槽（手写的读写用）
     pub const fn prop(name: &'static str) -> Self {
-        Self { part: None, name, arity: SlotArity::One, default: None, int: None, symbol: false, dense: None, rust: "" }
+        Self { part: None, name, arity: SlotArity::One, default: None, int: None, dense: None, rust: "" }
     }
 
     /// `int` 的类型（`i32`、`ui8`、`index`）；没有或写法不对为 `None`

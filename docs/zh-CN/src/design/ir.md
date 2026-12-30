@@ -87,7 +87,7 @@ context 内可以匹配——而且是普通值：自己创建、按引用传递
 ## 别名
 
 别名定义（`#map = ...`、`!t = ...`）在解析时展开；`SsaCfg` 不保留别名。打印时重新取别名。哪些属性取别名由各方言决定
-（`Dialect::aliases()`、`#[mlir::dialect("ns", aliases = [..])]`），不用全局表。
+（`#[mlir::dialect("ns", aliases(loop_unroll, encoding = "sparse"))]`），不用全局表。
 
 ## affine map
 

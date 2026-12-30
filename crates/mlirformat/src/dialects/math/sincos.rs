@@ -11,6 +11,5 @@ pub struct SincosOp {
     #[attr(default = "none")]
     pub fastmath: Option<FastMathFlags>,
     pub sin: Ty,
-    #[dtype(eq = sin)]
     pub cos: Ty,
 }

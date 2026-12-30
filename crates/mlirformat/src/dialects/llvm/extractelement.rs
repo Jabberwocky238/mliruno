@@ -8,6 +8,6 @@ use super::*;
 pub struct ExtractElementOp {
     pub vector: ValueId,
     pub position: ValueId,
-    #[dtype(el = vector)]
+    #[dtype(map(vector, crate::Shaped::elem_of))]
     pub res: Ty,
 }

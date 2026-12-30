@@ -57,7 +57,7 @@ fn read_mapped<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>,
 
 /// ` #map(%d, ..)[%s, ..]`
 fn show_mapped(p: &Printer<'_>, ctx: &Context, map: Attr, operands: &[ValueId]) -> String {
-    format!(" {}{}", Printer::attr_text(ctx, map), show_call(p, operands, map_of(ctx, map).dims as usize))
+    format!(" {}{}", Printer::attr(ctx, map), show_call(p, operands, map_of(ctx, map).dims as usize))
 }
 
 /// `[%i + 1, symbol(%n)]`：读下标，得映射属性与操作数

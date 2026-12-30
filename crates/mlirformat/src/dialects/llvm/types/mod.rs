@@ -121,7 +121,7 @@ impl Printer<'_> {
         // 字段里对自己的引用与自己一样兼容或不兼容
         let me = |t: Ty| name.is_some() && LlvmStruct::of(t, ctx).is_some_and(|s| s.name == *name && s.fields.is_none() && !s.opaque);
         let ok = fields.iter().all(|&t| LlvmTy::compatible(ctx, t));
-        let show = |&t: &Ty| if !ok && me(t) { Printer::type_text(ctx, t) } else { LlvmTy::text(ctx, t) };
+        let show = |&t: &Ty| if !ok && me(t) { Printer::ty(ctx, t) } else { LlvmTy::text(ctx, t) };
         let fields: Vec<String> = fields.iter().map(show).collect();
         format!("{sep}{}({})", if *packed { "packed " } else { "" }, fields.join(", "))
     }
@@ -157,7 +157,7 @@ impl LlvmTy {
 
     /// [`Self::parse`] 读的写法（上游 `printPrettyLLVMType`）：llvm 不兼容的写完整
     pub(crate) fn text(ctx: &Context, t: Ty) -> String {
-        let s = Printer::type_text(ctx, t);
+        let s = Printer::ty(ctx, t);
         match s.strip_prefix("!llvm.") {
             // `ppc_fp128` 是浮点类型，同 `f32` 一样写完整
             Some(short) if Self::compatible(ctx, t) && LlvmPpcFp128::of(t, ctx).is_none() => String::from(short),

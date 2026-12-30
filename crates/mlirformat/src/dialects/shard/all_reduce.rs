@@ -5,7 +5,6 @@ use mlircontext::Attr;
 /// All-reduce over a device grid.
 #[mlir::op(
     "shard.all_reduce",
-    asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? attr-dict `:` type($input) `->` type($result)",
     traits(Pure, AnyTypeOf<(AnyMemRef, AnyRankedTensor)>(input, result), SameOperandsAndResultShape)
 )]
@@ -17,6 +16,10 @@ pub struct AllReduceOp {
     #[attr(default = "sum")]
     pub reduction: Option<ReductionKind>,
     pub result: Ty,
+}
+
+impl AllReduceOp {
+    const NAMES: Option<crate::ResultNamesFn<Self>> = Some(names);
 }
 
 /// MLIR 的 `AllReduceOp::getAsmResultNames`

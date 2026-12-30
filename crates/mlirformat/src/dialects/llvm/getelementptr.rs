@@ -118,7 +118,7 @@ impl IRPrint for GEPOp {
             .map(|&i| if i == DYNAMIC_INDEX { dynamic.next().map_or_else(String::new, |v| p.value(*v)) } else { alloc::format!("{i}") })
             .collect();
         let ins: Vec<Ty> = core::iter::once(self.base).chain(self.dynamic_indices.iter().copied()).map(|v| ssa.value(v).ty()).collect();
-        let elem = Printer::attr_text(ssa.ctx(), self.elem_type);
+        let elem = Printer::attr(ssa.ctx(), self.elem_type);
         alloc::format!(
             " {}{}{}[{}]{} : {}, {elem}",
             flags,
@@ -126,7 +126,7 @@ impl IRPrint for GEPOp {
             p.value(self.base),
             indices.join(", "),
             p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["elem_type", "noWrapFlags", "rawConstantIndices"]), &[]),
-            crate::Printer::signature_text(ssa.ctx(), &ins, &[self.res]),
+            crate::Printer::signature(ssa.ctx(), &ins, &[self.res]),
         )
     }
 }

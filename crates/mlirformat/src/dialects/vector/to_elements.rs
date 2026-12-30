@@ -7,6 +7,6 @@ use super::*;
 )]
 pub struct ToElementsOp {
     pub source: ValueId,
-    #[dtype(el = source)]
+    #[dtype(map(source, crate::Shaped::elem_of))]
     pub elements: Vec<Ty>,
 }

@@ -75,8 +75,8 @@ pub struct AddI {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "overflowFlags"]
-    #[attr(dialect = "arith.overflow", default = "<none>")]
-    pub overflow_flags: Option<Attribute<'static>>,
+    #[attr(default = "none")]
+    pub overflow_flags: IntegerOverflowFlags,
     pub result: Ty,
 }
 ```
@@ -94,6 +94,17 @@ pub struct AddI {
 
 格式语言为替代 `custom<...>` 而加的元素：以可选结果为锚点的可选组、空白字面量 `` ` ` ``、固定类型 `#[dtype(is = ..)]`、
 内建 `async($token, $deps)`（gpu 的异步前缀）和 `index_list($dynamic, $static)`（MLIR 的 `DynamicIndexList`）。
+
+三个定义宏的参数是固定的一组，不增加也不删除：
+
+| 宏 | 参数 |
+| --- | --- |
+| `#[mlir::op]` | `format`、`asmfmt`、`mcfmt`、`traits(..)`、`verify(..)` |
+| `#[mlir::ty]` | `format` |
+| `#[mlir::attr]` | `format`、`bits` |
+
+它们表达不了的，在 op 旁边用普通 Rust 写：常量（结果名写 `NAMES`，region 里的默认方言写 `IRPrint::DEFAULT_DIALECT`）、
+字段类型（`@name` 用 `SymbolName`），或手写 `IRParse` / `IRPrint`。
 
 `asmfmt` / `mcfmt` 的语法见[机器指令 op](../extending/machine-ops.md)。
 

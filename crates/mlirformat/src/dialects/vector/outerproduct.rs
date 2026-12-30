@@ -72,7 +72,7 @@ impl IRPrint for OuterProductOp {
             }
             out.push_str(&p.attr_dict(ctx, &attrs, &[]));
         }
-        out.push_str(&format!(" : {}", Printer::types_text(ctx, [ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty()])));
+        out.push_str(&format!(" : {}", Printer::tys(ctx, [ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty()])));
         out
     }
 }

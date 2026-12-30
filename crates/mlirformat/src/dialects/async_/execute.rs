@@ -88,11 +88,11 @@ impl IRPrint for ExecuteOp {
                 .body_operands
                 .iter()
                 .enumerate()
-                .map(|(i, &v)| alloc::format!("{} as {}: {}", p.value(v), args.get(i).map(|&a| p.value(a)).unwrap_or_default(), Printer::type_text(ssa.ctx(), ssa.value(v).ty())))
+                .map(|(i, &v)| alloc::format!("{} as {}: {}", p.value(v), args.get(i).map(|&a| p.value(a)).unwrap_or_default(), Printer::ty(ssa.ctx(), ssa.value(v).ty())))
                 .collect();
             out.push_str(&alloc::format!(" ({})", items.join(", ")));
         }
-        let body_results = Printer::types_text(ssa.ctx(), self.body_results.iter().copied());
+        let body_results = Printer::tys(ssa.ctx(), self.body_results.iter().copied());
         match self.body_results.len() {
             0 => {}
             1 => out.push_str(&alloc::format!(" -> {body_results}")),
