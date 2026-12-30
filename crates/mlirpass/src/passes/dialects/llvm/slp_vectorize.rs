@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{OpId, Traits, Ty, TypeData, ValueId, AttrData};
+use mlirformat::AccessKind;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -127,9 +128,11 @@ fn disjoint(ssa: &StaticSingleAssignment<'_>, (ab, a0, an): (ValueId, i64, i64),
     matches!((on_stack(ssa, ab), on_stack(ssa, bb)), (Some(x), Some(y)) if x != y)
 }
 
-/// op `o` 访问的内存（基址，偏移，字节数）；读写以外可能碰内存的为 `Err(())`，不碰的为 `Ok(None)`
-fn access(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Result<Option<(ValueId, i64, i64)>, ()> {
+/// op `o` 访问的内存（基址，偏移，字节数）；`llvm.load` / `llvm.store` 以外可能碰内存的为 `Err(())`，不碰的为 `Ok(None)`
+fn access(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Result<Option<(ValueId, i64, i64)>, ()> {
     let x = ssa.op(o);
+    // 没声明访存的（调用、原子读改写、生命期标记等）、volatile / 原子的读写都不能越过
+    let acc = cx.dialects().mem_access(cx.ctx(), ssa, o).filter(|acc| !acc.iter().any(|a| a.ordered)).ok_or(())?;
     if let Some(l) = x.get::<llvm::LoadOp>() {
         let n = lane_of(ssa, x.results()[0]).map_or(16, |(w, _)| i64::from(w / 8));
         let (b, off) = place(ssa, l.addr);
@@ -140,11 +143,8 @@ fn access(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Result<Option<(ValueId, 
         let (b, off) = place(ssa, s.addr);
         return Ok(Some((b, off, n)));
     }
-    let name = x.name();
-    if name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem") || name.starts_with("llvm.intr.lifetime") {
-        return Err(());
-    }
-    Ok(None)
+    // 栈上分配不碰已有的内存
+    if acc.iter().all(|a| a.kind == AccessKind::Alloc) { Ok(None) } else { Err(()) }
 }
 
 /// 树节点
@@ -164,6 +164,7 @@ enum Node {
 }
 
 struct Tree<'w, T> {
+    cx: PassCx<'w>,
     widen: &'w WidenTable,
     /// 道数（种子写的个数；树里各节点都一样）
     vf: u64,
@@ -225,7 +226,7 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
                 let (b, o) = place(ssa, l.addr);
                 b == b0 && o == o0 + j as i64 * size && !l.volatile_ && l.ordering.is_none_or(|x| x == llvm::AtomicOrdering::NotAtomic)
             });
-            if contiguous && T::vector_op(VecOp::Load, w, float) && loads_movable(ssa, block, &defs) {
+            if contiguous && T::vector_op(VecOp::Load, w, float) && loads_movable(self.cx, ssa, block, &defs) {
                 self.members.extend(defs.iter().copied());
                 return Node::Load { lanes: defs };
             }
@@ -346,19 +347,19 @@ fn position(ssa: &StaticSingleAssignment<'_>, o: OpId) -> usize {
 }
 
 /// 各道的读合并到最后一道的位置：第一道到最后一道之间没有可能重叠的写 / 调用
-fn loads_movable(ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, lanes: &[OpId]) -> bool {
+fn loads_movable(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, lanes: &[OpId]) -> bool {
     let ops: Vec<OpId> = ssa.block(block).ops().collect();
     let pos: Vec<usize> = lanes.iter().filter_map(|&o| ops.iter().position(|&x| x == o)).collect();
     let (Some(&lo), Some(&hi)) = (pos.iter().min(), pos.iter().max()) else { return false };
-    let reads: Vec<(ValueId, i64, i64)> = lanes.iter().filter_map(|&o| access(ssa, o).ok().flatten()).collect();
+    let reads: Vec<(ValueId, i64, i64)> = lanes.iter().filter_map(|&o| access(cx, ssa, o).ok().flatten()).collect();
     for &o in &ops[lo..hi] {
         if !ssa.op(o).is::<llvm::StoreOp>() {
-            if access(ssa, o).is_err() {
+            if access(cx, ssa, o).is_err() {
                 return false;
             }
             continue;
         }
-        let Ok(Some(w)) = access(ssa, o) else { return false };
+        let Ok(Some(w)) = access(cx, ssa, o) else { return false };
         if reads.iter().any(|&r| !disjoint(ssa, r, w)) {
             return false;
         }
@@ -367,14 +368,14 @@ fn loads_movable(ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, 
 }
 
 /// 种子写合并到最后一个的位置：第一个到最后一个之间没有别的可能与种子区间重叠的读写 / 调用
-fn stores_movable(ssa: &StaticSingleAssignment<'_>, ops: &[OpId], seeds: &[OpId], range: (ValueId, i64, i64)) -> bool {
+fn stores_movable(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ops: &[OpId], seeds: &[OpId], range: (ValueId, i64, i64)) -> bool {
     let pos: Vec<usize> = seeds.iter().filter_map(|&o| ops.iter().position(|&x| x == o)).collect();
     let (Some(&lo), Some(&hi)) = (pos.iter().min(), pos.iter().max()) else { return false };
     for &o in &ops[lo..=hi] {
         if seeds.contains(&o) {
             continue;
         }
-        match access(ssa, o) {
+        match access(cx, ssa, o) {
             Err(()) => return false,
             Ok(Some(a)) if !disjoint(ssa, a, range) => return false,
             _ => {}
@@ -434,11 +435,11 @@ fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment
             continue;
         }
         let range = (b, off, size * vf as i64);
-        if !stores_movable(ssa, &ops, &seeds, range) {
+        if !stores_movable(cx, ssa, &ops, &seeds, range) {
             continue;
         }
         let vals: Vec<ValueId> = seeds.iter().map(|&o| ssa.op(o).get::<llvm::StoreOp>().expect("写").value).collect();
-        let mut tree = Tree::<T> { widen, vf, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
+        let mut tree = Tree::<T> { cx, widen, vf, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
         let root = tree.build(ssa, blk, &vals, 0);
         // 根就是逐道拼的不值得
         if matches!(tree.nodes[root], Node::Gather(_)) {
@@ -532,6 +533,7 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignmen
         return false;
     }
     let mut tree = Tree::<T> {
+        cx,
         widen,
         vf: vf as u64,
         nodes: Vec::new(),
@@ -677,7 +679,7 @@ fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAs
             i += 1;
             continue;
         }
-        let mut tree = Tree::<T> { widen, vf: vf as u64, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
+        let mut tree = Tree::<T> { cx, widen, vf: vf as u64, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
         let root = tree.build(ssa, blk, vals, 0);
         if !matches!(tree.nodes[root], Node::Op { .. }) {
             i += 1;
@@ -856,6 +858,34 @@ mod tests {
         let got = run(src);
         assert_eq!(got.matches("llvm.store").count(), 1, "{got}");
         assert!(got.contains(": vector<4xf32>, !llvm.ptr"), "写的是整个向量：{got}");
+    }
+
+    /// 四道写之间夹着别的 op：访存查公共接口。无关的普通读不挡；有序的（原子读改写）挡住，写不许越过它
+    #[test]
+    fn ordered_access_between_stores() {
+        let with = |mid: &str| {
+            run(&alloc::format!(
+                r#"llvm.func @f(%x: f32, %one: i32) -> !llvm.ptr {{
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %q = llvm.alloca %n x i8 : (i64) -> !llvm.ptr
+  %p = llvm.alloca %n x i8 : (i64) -> !llvm.ptr
+  %p4 = llvm.getelementptr %p[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %p8 = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %p12 = llvm.getelementptr %p[12] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %x, %p : f32, !llvm.ptr
+  llvm.store %x, %p4 : f32, !llvm.ptr
+  {mid}
+  llvm.store %x, %p8 : f32, !llvm.ptr
+  llvm.store %x, %p12 : f32, !llvm.ptr
+  llvm.return %p : !llvm.ptr
+}}
+"#
+            ))
+        };
+        let got = with("%v = llvm.load %q : !llvm.ptr -> i32");
+        assert_eq!(got.matches("llvm.store").count(), 1, "{got}");
+        let got = with("%v = llvm.atomicrmw add %q, %one seq_cst : !llvm.ptr, i32");
+        assert_eq!(got.matches("llvm.store").count(), 4, "{got}");
     }
 
     /// 读与种子写的区间重叠（同一基址）时不做
