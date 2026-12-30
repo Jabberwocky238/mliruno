@@ -93,7 +93,9 @@ pub(crate) fn from_read<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: V
 /// `getJumpConditionMergingParams` 决定拆不拆；笔记 ~/.cache/mliruno-share/llvm-study/backend-ccmp.md）：`v` 只给一个 `cond_br`
 /// 当条件，是两个整数比较的与 / 或（比较各只用这一次），且 LLVM 会拆——两个比较都比读出来的值（经 zext / sext / trunc 到
 /// `load`：合成一条跳转要把读出的值留在寄存器里一直到那条跳转），或两个都能单独成 `cbz` / `cbnz` / `tbz` / `tbnz`
-/// （`eq / ne x, 0`、`slt x, 0`、`sgt x, -1`）。给（是与, 先判的, 后判的）。其余的与 / 或在 aarch64 上走 cmp + ccmp 链（`llvm_to_aarch64/ccmp.rs`）
+/// （`eq / ne x, 0`、`slt x, 0`、`sgt x, -1`）。给（是与, 先判的, 后判的）。其余的与 / 或在 aarch64 上走 cmp + ccmp 链（`llvm_to_aarch64/ccmp.rs`）。
+/// 这几条看的是操作数此刻的样子，选指令途中会变（x86 的 `movsxd` / `movzx` 读没有声明访存）：已经为它推迟过比较的
+/// （[`SPLIT`]）不再重新判断
 pub(crate) fn split_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
@@ -111,6 +113,9 @@ pub(crate) fn split_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
         Some(k)
     };
     let (cx, cy) = (leaf(x)?, leaf(y)?);
+    if ssa.op(u.op).data().has_attr(ctx, SPLIT) {
+        return Some((and, x, y));
+    }
     let loaded = |c: &IntCmp| from_read::<E>(rw, c.lhs) || from_read::<E>(rw, c.rhs);
     let fused = |c: &IntCmp| {
         let k = |v: ValueId| mlirformat::ConstQuery::const_int(rw.ssa(), v).and_then(|a| a.as_i64());
@@ -124,13 +129,25 @@ pub(crate) fn split_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
     ((loaded(&cx) && loaded(&cy)) || (fused(&cx) && fused(&cy))).then_some((and, x, y))
 }
 
-/// `op`（比较或链节点）在某条拆成两次跳转的条件（[`split_root`]）里：留给链根的 `cond_br`
-fn in_chain<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
-    in_logic_tree::<E>(rw, op, |rw, v| split_root::<E>(rw, v).is_some())
+/// 选指令途中挂在 `cond_br` 上的标记：它的条件定了拆成两次跳转（[`split_root`]），比较已经为它推迟；随 `cond_br` 一起删
+const SPLIT: &str = "split";
+
+/// `op`（比较或链节点）在某条拆成两次跳转的条件（[`split_root`]）里：留给链根的 `cond_br`，并在那里记下（[`SPLIT`]）——
+/// 之后改了主意，推迟的比较就没人转
+fn in_chain<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
+    let mut br = None;
+    in_logic_tree::<E>(e.rw(), op, |rw, v| {
+        br = split_root::<E>(rw, v).and_then(|_| rw.ssa().value(v).uses().first()).map(|u| u.op);
+        br.is_some()
+    });
+    let Some(br) = br else { return false };
+    let unit = e.rw().ctx().attr(AttrData::Unit);
+    e.rw().set_attr(br, SPLIT, unit);
+    true
 }
 
 /// `op`（比较或 [`logic_of`] 节点）往上至多 4 层（每层只给上一层用）走到某个 `root` 为真的节点
-pub(crate) fn in_logic_tree<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId, root: impl Fn(&Rewriter<'_, '_>, ValueId) -> bool) -> bool {
+pub(crate) fn in_logic_tree<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId, mut root: impl FnMut(&Rewriter<'_, '_>, ValueId) -> bool) -> bool {
     let ssa = rw.ssa();
     let &[mut v] = ssa.op(op).results() else { return false };
     for _ in 0..4 {
@@ -319,12 +336,12 @@ fn binary<'s, 'a: 's, O: IntBinary<'a>, E: ISel<'s, 'a>>(
     // 只当条件用的比较取反、只给 `zext` 用（[`not_to_zext`]）：留给 `zext`。不带使用者数的下限：比较那边已经决定推迟，
     // 前面的 `zext` 做完后取反可能是它剩下的唯一使用者
     if w == 1 {
-        let rw = &*e.rw();
-        let res = rw.ssa().op(op).results()[0];
         // 条件链的节点：留给链根的 `cond_br`
-        if in_chain::<E>(rw, op) {
+        if in_chain(e, op) {
             return false;
         }
+        let rw = &*e.rw();
+        let res = rw.ssa().op(op).results()[0];
         if let Some(c) = not_of(rw, res)
             && let Some(d) = rw.ssa().value(c).defining_op()
             && flag_users::<E>(rw, d, false)
@@ -649,7 +666,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if fused_into_branch::<E>(rw, op).is_some() || fused_into_select::<E>(rw, op, true).is_some() || fused_into_fselect::<E>(rw, op) || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
+        if fused_into_branch::<E>(rw, op).is_some() || fused_into_select::<E>(rw, op, true).is_some() || fused_into_fselect::<E>(rw, op) || flag_users::<E>(rw, op, true) || in_chain(e, op) {
             return false;
         }
         let Some((flags, cond)) = icmp(ctx, e, &r.int_cmp()) else { return false };
@@ -793,7 +810,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
         }
         let r = self;
         // 条件链的节点（`select x, y, false` 一类）：留给链根的 `cond_br`
-        if in_chain::<E>(e.rw(), op) {
+        if in_chain(e, op) {
             return false;
         }
         if E::FEATURES.saturating_fcvt {
