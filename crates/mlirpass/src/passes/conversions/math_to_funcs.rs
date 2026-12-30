@@ -9,7 +9,7 @@
 //!   `min-width-of-fpowi-exponent`（缺省 1）的 `fpowi`。
 
 use mlircontext::AttrTrait;
-use crate::consts::Signature;
+use crate::consts::{IrBuild, Signature};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -133,8 +133,7 @@ struct B<'r, 's, 'a> {
 
 impl<'a> B<'_, '_, 'a> {
     fn value<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
-        let o = self.rw.create_at(t, self.at);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.new_value(t, self.at)
     }
 
     fn op<T: mlircontext::Op>(&mut self, t: &T) -> OpId {
@@ -157,7 +156,7 @@ impl<'a> B<'_, '_, 'a> {
 
     fn block(&mut self, r: mlircontext::RegionId, args: &[Ty]) -> (BlockId, Vec<ValueId>) {
         let b = self.rw.add_block(r);
-        let vs = args.iter().map(|t| { let h_ty = t; self.rw.add_arg(b, *h_ty) }).collect();
+        let vs = args.iter().map(|&t| self.rw.add_arg(b, t)).collect();
         (b, vs)
     }
 
@@ -221,8 +220,7 @@ fn ipowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: 
     let b_is_zero = b.cmp(eq, base, zero);
     let (then2, _) = b.block(r, &[]);
     b.at = At::End(then2);
-    let result_ty = t;
-    let div = b.value(&arith::DivSI { lhs: one, rhs: zero, result: result_ty, ..Default::default() });
+    let div = b.value(&arith::DivSI { lhs: one, rhs: zero, result: t, ..Default::default() });
     b.ret(div);
     let (fall2, _) = b.block(r, &[]);
     b.at = At::End(neg_b);
@@ -239,8 +237,7 @@ fn ipowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: 
     let b_is_minus_one = b.cmp(eq, base, minus_one);
     let (odd_b, _) = b.block(r, &[]);
     b.at = At::End(odd_b);
-    let result_ty = t;
-    let and = b.value(&arith::AndI { lhs: pow, rhs: one, result: result_ty, ..Default::default() });
+    let and = b.value(&arith::AndI { lhs: pow, rhs: one, result: t, ..Default::default() });
     let p_is_odd = b.cmp(ne, and, zero);
     let (then4, _) = b.block(r, &[]);
     b.at = At::End(then4);
@@ -262,21 +259,18 @@ fn ipowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: 
     b.cond_br(p_is_neg, neg_b, vec![], header, vec![one, base, pow]);
     let (res, bs, pw) = (hargs[0], hargs[1], hargs[2]);
     b.at = At::End(header);
-    let result_ty = t;
-    let and = b.value(&arith::AndI { lhs: pw, rhs: one, result: result_ty, ..Default::default() });
+    let and = b.value(&arith::AndI { lhs: pw, rhs: one, result: t, ..Default::default() });
     let odd = b.cmp(ne, and, zero);
     let (then6, _) = b.block(r, &[]);
     b.at = At::End(then6);
-    let result_ty = t;
-    let mul = b.value(&arith::MulI { lhs: res, rhs: bs, result: result_ty, ..Default::default() });
+    let mul = b.value(&arith::MulI { lhs: res, rhs: bs, result: t, ..Default::default() });
     let (fall6, fargs) = b.block(r, core::slice::from_ref(&t));
     b.br(fall6, vec![mul]);
     b.at = At::End(header);
     b.cond_br(odd, then6, vec![], fall6, vec![res]);
     let new_res = fargs[0];
     b.at = At::End(fall6);
-    let result_ty = t;
-    let new_pow = b.value(&arith::ShRUI { lhs: pw, rhs: one, result: result_ty, ..Default::default() });
+    let new_pow = b.value(&arith::ShRUI { lhs: pw, rhs: one, result: t, ..Default::default() });
     let done = b.cmp(eq, new_pow, zero);
     let (then7, _) = b.block(r, &[]);
     b.at = At::End(then7);
@@ -285,8 +279,7 @@ fn ipowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: 
     b.at = At::End(fall6);
     b.cond_br(done, then7, vec![], fall7, vec![]);
     b.at = At::End(fall7);
-    let result_ty = t;
-    let new_base = b.value(&arith::MulI { lhs: bs, rhs: bs, result: result_ty, ..Default::default() });
+    let new_base = b.value(&arith::MulI { lhs: bs, rhs: bs, result: t, ..Default::default() });
     b.br(header, vec![new_res, new_base, new_pow]);
 }
 
@@ -316,36 +309,29 @@ fn fpowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: Ty,
     b.at = At::End(fall1);
     let p_is_neg = b.cmp(sle, pow, zero);
     let p_is_min = b.cmp(eq, pow, min);
-    let result_ty = pt;
-    let neg_p = b.value(&arith::SubI { lhs: zero, rhs: pow, result: result_ty, ..Default::default() });
-    let result_ty = pt;
-    let p_init = b.value(&arith::Select { condition: p_is_neg, true_value: neg_p, false_value: pow, result: result_ty, ..Default::default() });
-    let result_ty = pt;
-    let p_init = b.value(&arith::Select { condition: p_is_min, true_value: max, false_value: p_init, result: result_ty, ..Default::default() });
+    let neg_p = b.value(&arith::SubI { lhs: zero, rhs: pow, result: pt, ..Default::default() });
+    let p_init = b.value(&arith::Select { condition: p_is_neg, true_value: neg_p, false_value: pow, result: pt, ..Default::default() });
+    let p_init = b.value(&arith::Select { condition: p_is_min, true_value: max, false_value: p_init, result: pt, ..Default::default() });
     let (header, hargs) = b.block(r, &[bt, bt, pt]);
     b.br(header, vec![one_b, base, p_init]);
     let (res, bs, pw) = (hargs[0], hargs[1], hargs[2]);
     b.at = At::End(header);
-    let result_ty = pt;
-    let and = b.value(&arith::AndI { lhs: pw, rhs: one, result: result_ty, ..Default::default() });
+    let and = b.value(&arith::AndI { lhs: pw, rhs: one, result: pt, ..Default::default() });
     let odd = b.cmp(ne, and, zero);
     let (then2, _) = b.block(r, &[]);
     b.at = At::End(then2);
-    let result_ty = bt;
-    let mul = b.value(&arith::MulF { lhs: res, rhs: bs, result: result_ty, ..Default::default() });
+    let mul = b.value(&arith::MulF { lhs: res, rhs: bs, result: bt, ..Default::default() });
     let (fall2, fargs) = b.block(r, core::slice::from_ref(&bt));
     b.br(fall2, vec![mul]);
     b.at = At::End(header);
     b.cond_br(odd, then2, vec![], fall2, vec![res]);
     let new_res = fargs[0];
     b.at = At::End(fall2);
-    let result_ty = pt;
-    let new_pow = b.value(&arith::ShRUI { lhs: pw, rhs: one, result: result_ty, ..Default::default() });
+    let new_pow = b.value(&arith::ShRUI { lhs: pw, rhs: one, result: pt, ..Default::default() });
     let done = b.cmp(eq, new_pow, zero);
     let (fall3, _) = b.block(r, &[]);
     b.at = At::End(fall3);
-    let result_ty = bt;
-    let new_base = b.value(&arith::MulF { lhs: bs, rhs: bs, result: result_ty, ..Default::default() });
+    let new_base = b.value(&arith::MulF { lhs: bs, rhs: bs, result: bt, ..Default::default() });
     b.br(header, vec![new_res, new_base, new_pow]);
     let (exit, eargs) = b.block(r, core::slice::from_ref(&bt));
     b.at = At::End(fall2);
@@ -356,8 +342,7 @@ fn fpowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: Ty,
     b.at = At::End(exit);
     b.cond_br(p_is_min, then4, vec![], fall4, vec![res2]);
     b.at = At::End(then4);
-    let result_ty = bt;
-    let m = b.value(&arith::MulF { lhs: res2, rhs: base, result: result_ty, ..Default::default() });
+    let m = b.value(&arith::MulF { lhs: res2, rhs: base, result: bt, ..Default::default() });
     b.br(fall4, vec![m]);
     let res3 = f4args[0];
     let (then5, _) = b.block(r, &[]);
@@ -365,8 +350,7 @@ fn fpowi(ctx: &Context, b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: Ty,
     b.at = At::End(fall4);
     b.cond_br(p_is_neg, then5, vec![], ret_b, vec![res3]);
     b.at = At::End(then5);
-    let result_ty = bt;
-    let d = b.value(&arith::DivF { lhs: one_b, rhs: res3, result: result_ty, ..Default::default() });
+    let d = b.value(&arith::DivF { lhs: one_b, rhs: res3, result: bt, ..Default::default() });
     b.br(ret_b, vec![d]);
     b.at = At::End(ret_b);
     b.ret(rargs[0]);
@@ -379,8 +363,7 @@ fn ctlz(ctx: &Context, b: &mut B<'_, '_, '_>, t: Ty, arg: ValueId) {
     let width = b.int(ctx, i128::from(w), t);
     let zero = b.int(ctx, 0, t);
     let is_zero = b.cmp(eq, arg, zero);
-    let results_ty: Vec<Ty> = vec![t];
-    let if_op = b.op(&scf::If { condition: is_zero, results: results_ty, ..Default::default() });
+    let if_op = b.op(&scf::If { condition: is_zero, results: vec![t], ..Default::default() });
     let outer_at = b.at;
     let regions = b.rw.ssa().op(if_op).regions().to_vec();
     let (then_b, _) = b.block(regions[0], &[]);
@@ -407,10 +390,8 @@ fn ctlz(ctx: &Context, b: &mut B<'_, '_, '_>, t: Ty, arg: ValueId) {
     b.op(&scf::YieldOp { results: vec![a, cnt], ..Default::default() });
     let (eb, _) = b.block(ir[1], &[]);
     b.at = At::End(eb);
-    let result_ty = t;
-    let n_next = b.value(&arith::AddI { lhs: cnt, rhs: one, result: result_ty, ..Default::default() });
-    let result_ty = t;
-    let a_next = b.value(&arith::ShLI { lhs: a, rhs: one, result: result_ty, ..Default::default() });
+    let n_next = b.value(&arith::AddI { lhs: cnt, rhs: one, result: t, ..Default::default() });
+    let a_next = b.value(&arith::ShLI { lhs: a, rhs: one, result: t, ..Default::default() });
     b.op(&scf::YieldOp { results: vec![a_next, n_next], ..Default::default() });
     b.at = At::End(body);
     let ir_res = b.rw.ssa().op(inner).results().to_vec();
@@ -431,8 +412,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
     let rty = rw.ssa().value(rw.ssa().op(o).results()[0]).ty();
     let callee = AttrData::SymbolRef((vec![ctx.sym(name)]).into());
     let Some(shape) = Shaped::of(rty, ctx).and_then(|s| s.shape) else {
-        let results_ty: Vec<Ty> = fty.results.clone();
-        let c = rw.create(&func::Call { callee: ctx.attr(callee), operands, results: results_ty, ..Default::default() }, o);
+        let c = rw.create(&func::Call { callee: ctx.attr(callee), operands, results: fty.results.clone(), ..Default::default() }, o);
         let r = rw.ssa().op(c).results().to_vec();
         rw.replace(o, &r);
         return;
@@ -457,9 +437,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
             .zip(&fty.inputs)
             .map(|(&v, t)| rw.create_value(&vector::ExtractOp { source: v, static_position, result: *t, ..Default::default() }, o))
             .collect();
-        let results_ty: Vec<Ty> = fty.results.clone();
-        let c = rw.create(&func::Call { callee: ctx.attr(callee.clone()), operands: scalars, results: results_ty, ..Default::default() }, o);
-        let s = rw.ssa().op(c).results()[0];
+        let s = rw.create_value(&func::Call { callee: ctx.attr(callee.clone()), operands: scalars, results: fty.results.clone(), ..Default::default() }, o);
         acc = rw.create_value(&vector::InsertOp { value_to_store: s, dest: acc, static_position, result: rty_id, ..Default::default() }, o);
     }
     rw.replace(o, &[acc]);

@@ -9,6 +9,7 @@ mod coords;
 mod ops;
 
 use crate::analysis::{LayoutOps, LayoutSnapshot, fixed_vector_dims};
+use crate::consts::IrBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -124,7 +125,7 @@ impl Cx<'_, '_, '_> {
                 Some((t, n)) => (*t, *n),
                 None => (self.rw.ssa().value(a).ty(), 1),
             };
-            let new: Vec<ValueId> = (0..n).map(|_| { let h_ty = t; self.rw.add_arg(b, h_ty) }).collect();
+            let new: Vec<ValueId> = (0..n).map(|_| self.rw.add_arg(b, t)).collect();
             self.st.set(a, new);
         }
         self.st.old_args.push((b, skip, old.len()));
@@ -268,7 +269,6 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St) {
         if uses.is_empty() {
             continue;
         }
-        let ty_id = rw.ssa().value(v).ty();
         let ty = rw.ssa().value(v).ty();
         let whole = if ps.len() == 1 && rw.ssa().value(ps[0]).ty() == ty {
             ps[0]
@@ -278,9 +278,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St) {
                 Def::Arg(b, _) => At::Start(b),
                 Def::Forward(_) => continue,
             };
-            let h_outputs = alloc::vec![ty_id];
-            let c = rw.create_at(&builtin::UnrealizedConversionCast { inputs: ps.clone(), outputs: h_outputs, ..Default::default() }, at);
-            rw.ssa().op(c).results()[0]
+            rw.new_value(&builtin::UnrealizedConversionCast { inputs: ps.clone(), outputs: alloc::vec![ty], ..Default::default() }, at)
         };
         for (o, i) in uses {
             rw.set_operand(o, i, whole);

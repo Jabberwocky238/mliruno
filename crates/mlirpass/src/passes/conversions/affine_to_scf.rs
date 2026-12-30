@@ -16,6 +16,7 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
 use mlirformat::dialects::arith::IntegerOverflowFlags;
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -96,8 +97,7 @@ impl AffineToScf {
             } else if let Some(x) = b.ssa.op(o).get::<affine::LoadOp>() {
                 let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
                 let ty = b.ty(b.ssa.op(o).results()[0]);
-                let result_ty = ty;
-                let v = b.value(&memref::LoadOp { memref: x.memref, indices, result: result_ty, ..Default::default() }, at);
+                let v = b.value(&memref::LoadOp { memref: x.memref, indices, result: ty, ..Default::default() }, at);
                 b.ssa.op_mut(o).replace(&[v]);
             } else if let Some(x) = b.ssa.op(o).get::<affine::StoreOp>() {
                 let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
@@ -106,8 +106,7 @@ impl AffineToScf {
             } else if let Some(x) = b.ssa.op(o).get::<affine::VectorLoadOp>() {
                 let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
                 let ty = b.ty(b.ssa.op(o).results()[0]);
-                let result_ty = ty;
-                let v = b.value(&vector::LoadOp { base: x.memref, indices, result: result_ty, ..Default::default() }, at);
+                let v = b.value(&vector::LoadOp { base: x.memref, indices, result: ty, ..Default::default() }, at);
                 b.ssa.op_mut(o).replace(&[v]);
             } else if let Some(x) = b.ssa.op(o).get::<affine::VectorStoreOp>() {
                 let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
@@ -182,7 +181,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
     /// `affine.parallel` 的 fold（`canonicalizeLoopBounds` → `canonicalizeMapAndOperands`）把常量操作数换成
     /// 常量表达式，展开后常量是新物化的
     fn folding(b: &'x mut Build<'s, 'a>, operands: &[ValueId], dims: u32, at: At) -> Self {
-        let ctx = &b.ssa.ctx().clone();
+        let ctx = b.ssa.ctx();
         let consts = operands
             .iter()
             .map(|&v| {
@@ -222,14 +221,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
     }
 
     fn constant(&mut self, ctx: &Context, v: i64) -> ValueId {
-        self.b.value(
-            &arith::Constant {
-                value: ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX))),
-                result: Ty::INDEX,
-                ..Default::default()
-            },
-            self.at,
-        )
+        self.b.index_const(ctx, v, self.at)
     }
 
     fn cmp(&mut self, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -361,8 +353,7 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &affine::ForOp) {
     let upper_bound = Expand::new(b, &f.upper_bound_operands, ub.dims, at).fold(ctx, &ub.results, false);
     let step = Expand::new(b, &[], 0, at).constant(ctx, f.step_value(ctx));
     let results = result_types(b, op);
-    let results_ty: Vec<Ty> = results.clone();
-    let n = b.op(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results: results_ty, ..Default::default() }, at);
+    let n = b.op(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results, ..Default::default() }, at);
     let r = take_region(b, f.region, n, 0);
     yields_to_scf(b, r);
     let vs = b.ssa.op(n).results().to_vec();
@@ -389,12 +380,11 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
         }
         match acc {
             Some(a) => a,
-            None => e.b.value(&arith::Constant { value: ctx.attr(AttrData::Bool(true)), result: Ty::I1, ..Default::default() }, at),
+            None => e.b.int_const(ctx, 1, 1, at),
         }
     };
     let results = result_types(b, op);
-    let results_ty: Vec<Ty> = results.clone();
-    let n = b.op(&scf::If { condition, results: results_ty, ..Default::default() }, at);
+    let n = b.op(&scf::If { condition, results, ..Default::default() }, at);
     let t = take_region(b, i.then_region, n, 0);
     let e = take_region(b, i.else_region, n, 1);
     yields_to_scf(b, t);
@@ -419,14 +409,6 @@ fn bounds(b: &mut Build<'_, '_>, (lm, lg, lo): (&AffineMap, &[i64], &[ValueId]),
     (lower, upper)
 }
 
-/// 整数数组属性 `[1, 2]`（`steps`、`reductions`）
-fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
-    match ctx.attr_data(a) {
-        AttrData::Array(xs) => xs.iter().filter_map(|&a| ctx.attr_data(a).as_i64()).collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// 界的分组 `dense<[1, 2]> : tensor<2xi32>` / 等值的 `dense<1> : tensor<Nxi32>`：每组的表达式个数
 fn groups(ctx: &Context, a: Attr) -> Vec<i64> {
     let AttrData::Builtin { name, body, ty: Some(t) } = ctx.attr_data(a) else { return Vec::new() };
@@ -445,7 +427,7 @@ fn groups(ctx: &Context, a: Attr) -> Vec<i64> {
 /// 有归约时初值是各归约的单位元，`affine.yield` 换成带各归约体（`arith` 运算 + `scf.reduce.return`）的 `scf.reduce`
 fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
     let ctx = &b.ssa.ctx().clone();
-    let kinds = ints(ctx, p.reductions);
+    let kinds = Const::ints_of(ctx, p.reductions).unwrap_or_default();
     let results = b.ssa.op(op).results().to_vec();
     // 归约种类都支持（有单位元）才转，先查好再建 op，转不了不留下半截
     if kinds.len() != results.len() || kinds.iter().zip(&results).any(|(&k, &r)| identity(ctx, k, b.ty(r)).is_none()) {
@@ -460,7 +442,7 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
     let (lower_bound, upper_bound) = bounds(b, (&lm, &lg, lo_ops), (&um, &ug, up_ops), at);
     let step = {
         let mut e = Expand::new(b, &[], 0, at);
-        ints(ctx, p.steps).into_iter().map(|s| e.constant(ctx, s)).collect()
+        p.step_values(ctx).into_iter().map(|s| e.constant(ctx, s)).collect()
     };
     let mut init_vals = Vec::with_capacity(kinds.len());
     for (&k, &r) in kinds.iter().zip(&results) {

@@ -6,13 +6,13 @@
 //! 3. 线性化（MLIR `populateVectorLinearize*`）：vector 方言的 op、常量与可向量化 op 的秩 ≥ 2 向量换成一维，
 //!    `extract` / `insert`（及 strided 版）与 `shuffle` 改成一维 `shuffle`；与没改的 op 之间用 `vector.shape_cast` 接上。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use crate::analysis::{fixed_vector_dims, tile_offsets};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, OpId, Traits, Ty, ValueId, Context};
+use mlircontext::{OpId, Traits, Ty, ValueId, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{affine, arith, memref, scf, ub, vector};
 use mlircontext::{At, Def, StaticSingleAssignment};
@@ -85,10 +85,6 @@ fn flat(ctx: &Context, ty: Ty) -> Ty {
     ctx.vector(&[n], ctx.elem(ty))
 }
 
-fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
-    Const::ints_of(ctx, a).unwrap_or_default()
-}
-
 /// 本 pass 建的 `shape_cast`：(原值, 一维值) 的缓存与建过的 op（最后删掉没用上的）
 #[derive(Default)]
 struct Casts {
@@ -118,8 +114,7 @@ fn flat_of(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId 
         Def::Arg(b, _) => At::Start(b),
         Def::Forward(_) => return v,
     };
-    let result_ty = want;
-    let c = rw.create_at(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, at);
+    let c = rw.create_at(&vector::ShapeCastOp { source: v, result: want, ..Default::default() }, at);
     casts.made.push(c);
     let f = rw.ssa().op(c).results()[0];
     casts.flat.push((v, f));
@@ -128,9 +123,8 @@ fn flat_of(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId 
 
 /// 一维结果 `lin` 换回 `op` 原来的结果类型，替换 `op`
 fn finish(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, op: OpId, lin: ValueId) {
-    let orig = rw.ty_of(rw.ssa().op(op).results()[0]);
-    let result_ty = orig;
-    let c = rw.create(&vector::ShapeCastOp { source: lin, result: result_ty, ..Default::default() }, op);
+    let result = rw.ty_of(rw.ssa().op(op).results()[0]);
+    let c = rw.create(&vector::ShapeCastOp { source: lin, result, ..Default::default() }, op);
     casts.made.push(c);
     let back = rw.ssa().op(c).results()[0];
     rw.replace(op, &[back]);
@@ -207,15 +201,13 @@ fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, behaviors: &B
     for r in results {
         let ty = ssa.value(r).ty();
         if linearizable(ctx, ty) {
-            let h_ty = flat(ctx, ty);
-            ssa.value_mut(r).set_ty(h_ty);
+            ssa.value_mut(r).set_ty(flat(ctx, ty));
             changed.push((r, ty));
         }
     }
     let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
-    for (r, ty) in changed.into_iter().rev() {
-        let result_ty = ty;
-        let c = rw.create_at(&vector::ShapeCastOp { source: r, result: result_ty, ..Default::default() }, At::After(o));
+    for (r, result) in changed.into_iter().rev() {
+        let c = rw.create_at(&vector::ShapeCastOp { source: r, result, ..Default::default() }, At::After(o));
         casts.made.push(c);
         let back = rw.ssa().op(c).results()[0];
         rw.replace_all_uses(r, back);
@@ -229,10 +221,10 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
     let op = rw.ssa().op(o);
     if let Some(e) = op.get::<vector::ExtractStridedSliceOp>() {
         let (Some(large), Some(small)) = (fixed_vector_dims(ctx, rw.ssa().value(e.source).ty()), fixed_vector_dims(ctx, e.result)) else { return false };
-        if ints(ctx, e.strides).iter().any(|&s| s != 1) {
+        if Const::ints_of(ctx, e.strides).unwrap_or_default().iter().any(|&s| s != 1) {
             return false;
         }
-        let idx = slice_indices(&small, &large, &ints(ctx, e.offsets));
+        let idx = slice_indices(&small, &large, &Const::ints_of(ctx, e.offsets).unwrap_or_default());
         let src = flat_of(rw, casts, e.source);
         let lin = shuffle(rw, src, src, &idx, flat(ctx, e.result), o);
         finish(rw, casts, o, lin);
@@ -240,12 +232,12 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
     }
     if let Some(s) = op.get::<vector::InsertStridedSliceOp>() {
         let (Some(small), Some(large)) = (fixed_vector_dims(ctx, rw.ssa().value(s.value_to_store).ty()), fixed_vector_dims(ctx, s.result)) else { return false };
-        if ints(ctx, s.strides).iter().any(|&x| x != 1) {
+        if Const::ints_of(ctx, s.strides).unwrap_or_default().iter().any(|&x| x != 1) {
             return false;
         }
         let n: i64 = large.iter().product();
         let mut mask: Vec<i64> = (0..n).collect();
-        for (i, k) in slice_indices(&small, &large, &ints(ctx, s.offsets)).into_iter().enumerate() {
+        for (i, k) in slice_indices(&small, &large, &Const::ints_of(ctx, s.offsets).unwrap_or_default()).into_iter().enumerate() {
             mask[k as usize] = i as i64 + n;
         }
         let dest = flat_of(rw, casts, s.dest);
@@ -257,7 +249,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
     if let Some(s) = op.get::<vector::Shuffle>() {
         let Some(shape) = fixed_vector_dims(ctx, rw.ssa().value(s.v1).ty()) else { return false };
         let len: i64 = shape[1..].iter().product();
-        let mask: Vec<i64> = ints(ctx, s.mask).iter().flat_map(|&m| (0..len).map(move |j| if m < 0 { m } else { m * len + j })).collect();
+        let mask: Vec<i64> = Const::ints_of(ctx, s.mask).unwrap_or_default().iter().flat_map(|&m| (0..len).map(move |j| if m < 0 { m } else { m * len + j })).collect();
         let (v1, v2) = (flat_of(rw, casts, s.v1), flat_of(rw, casts, s.v2));
         let lin = shuffle(rw, v1, v2, &mask, flat(ctx, s.vector), o);
         finish(rw, casts, o, lin);
@@ -268,13 +260,11 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         if !e.dynamic_position.is_empty() {
             return false;
         }
-        let off = linear_offset(&shape, &ints(ctx, e.static_position));
+        let off = linear_offset(&shape, &Const::ints_of(ctx, e.static_position).unwrap_or_default());
         let src = flat_of(rw, casts, e.source);
         match fixed_vector_dims(ctx, e.result) {
             None => {
-                let result_ty = e.result;
-                let v = rw.create_value(&vector::ExtractOp { source: src, static_position: ctx.dense_i64(&[off]), result: result_ty, ..Default::default() }, o);
-                rw.replace(o, &[v]);
+                rw.replace_with(o, &vector::ExtractOp { source: src, static_position: ctx.dense_i64(&[off]), result: e.result, ..Default::default() });
             }
             Some(d) => {
                 let n: i64 = d.iter().product();
@@ -294,7 +284,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         if !i.dynamic_position.is_empty() {
             return false;
         }
-        let off = linear_offset(&shape, &ints(ctx, i.static_position));
+        let off = linear_offset(&shape, &Const::ints_of(ctx, i.static_position).unwrap_or_default());
         let dest = flat_of(rw, casts, i.dest);
         let src = flat_of(rw, casts, i.value_to_store);
         let n: i64 = shape.iter().product();
@@ -314,9 +304,9 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
             return false;
         }
         let Some(k) = Const::of(ctx, c.value) else { return false };
-        let value = Const { ty: flat(ctx, c.result), ..k }.into_attr(ctx);
-        let h_result = flat(ctx, c.result);
-        let lin = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, o);
+        let result = flat(ctx, c.result);
+        let value = Const { ty: result, ..k }.into_attr(ctx);
+        let lin = rw.create_value(&arith::Constant { value, result, ..Default::default() }, o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -324,15 +314,13 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         if !linearizable(ctx, p.result) {
             return false;
         }
-        let h_result = flat(ctx, p.result);
-        let lin = rw.create_value(&ub::PoisonOp { result: h_result, ..p }, o);
+        let lin = rw.create_value(&ub::PoisonOp { result: flat(ctx, p.result), ..p }, o);
         finish(rw, casts, o, lin);
         return true;
     }
     if let Some(b) = op.get::<vector::BitCastOp>() {
         let src = flat_of(rw, casts, b.source);
-        let result_ty = flat(ctx, b.result);
-        let lin = rw.create_value(&vector::BitCastOp { source: src, result: result_ty, ..Default::default() }, o);
+        let lin = rw.create_value(&vector::BitCastOp { source: src, result: flat(ctx, b.result), ..Default::default() }, o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -340,8 +328,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         if !fixed_vector_dims(ctx, l.result).is_some_and(|d| d[..d.len() - 1].iter().all(|&x| x == 1)) {
             return false;
         }
-        let result_ty = flat(ctx, l.result);
-        let lin = rw.create_value(&vector::LoadOp { result: result_ty, ..l }, o);
+        let lin = rw.create_value(&vector::LoadOp { result: flat(ctx, l.result), ..l }, o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -377,24 +364,18 @@ impl<'a> Rule<'a> for TransposeToShuffle {
         let ctx = rw.ctx();
         let src_ty = rw.ty_of(t.vector);
         let Some(shape) = fixed_vector_dims(ctx, src_ty) else { return false };
-        let Some((m, n)) = transpose_2d(&shape, &ints(ctx, t.permutation)) else { return false };
+        let Some((m, n)) = transpose_2d(&shape, &Const::ints_of(ctx, t.permutation).unwrap_or_default()) else { return false };
         let elem = ctx.elem(src_ty);
         let flat_ty = ctx.vector(&[m * n], elem);
-        let result_ty = flat_ty;
-        let input = rw.create_value(&vector::ShapeCastOp { source: t.vector, result: result_ty, ..Default::default() }, op);
+        let input = rw.create_value(&vector::ShapeCastOp { source: t.vector, result: flat_ty, ..Default::default() }, op);
         let res = if m == 16 && n == 16 {
-            let square = ctx.vector(&[m, n], elem);
-            let result_ty = square;
-            let input = rw.create_value(&vector::ShapeCastOp { source: input, result: result_ty, ..Default::default() }, op);
+            let input = rw.create_value(&vector::ShapeCastOp { source: input, result: ctx.vector(&[m, n], elem), ..Default::default() }, op);
             shuffle_16x16(rw, input, op)
         } else {
             let mask: Vec<i64> = (0..n).flat_map(|j| (0..m).map(move |i| i * n + j)).collect();
             shuffle(rw, input, input, &mask, flat_ty, op)
         };
-        let result_ty = t.result;
-        let out = rw.create_value(&vector::ShapeCastOp { source: res, result: result_ty, ..Default::default() }, op);
-        rw.replace(op, &[out]);
-        true
+        rw.replace_with(op, &vector::ShapeCastOp { source: res, result: t.result, ..Default::default() })
     }
 }
 
@@ -473,7 +454,7 @@ fn slice_indices_at(rw: &mut Rewriter<'_, '_>, indices: &[ValueId], offsets: &[i
     let skip = indices.len() - offsets.len();
     let mut out = indices.to_vec();
     for (i, &off) in offsets.iter().enumerate() {
-        let k = rw.create_value(&arith::Constant { value: ctx.integer(i128::from(off), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before);
+        let k = rw.index_const(ctx, off, At::Before(before));
         out[skip + i] = rw.create_value(&arith::AddI { lhs: indices[skip + i], rhs: k, result: Ty::INDEX, ..Default::default() }, before);
     }
     out
@@ -496,8 +477,7 @@ impl<'a> Rule<'a> for UnrollLoad {
         let ones = vec![1; tile.len()];
         for off in tile_offsets(&shape, &tile) {
             let indices = slice_indices_at(rw, &l.indices, &off, op);
-            let result_ty = tile_ty;
-            let part = rw.create_value(&vector::LoadOp { indices, result: result_ty, ..l.clone() }, op);
+            let part = rw.create_value(&vector::LoadOp { indices, result: tile_ty, ..l.clone() }, op);
             let ins = vector::InsertStridedSliceOp {
                 value_to_store: part,
                 dest: res,
@@ -577,7 +557,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         if delinearize {
             for (d, &n) in base_shape.iter().enumerate() {
                 if n == Shaped::DYNAMIC {
-                    let k = rw.create_value(&arith::Constant { value: ctx.integer(d as i128, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, op);
+                    let k = rw.index_const(ctx, d as i64, At::Before(op));
                     basis.0.push(rw.create_value(&memref::DimOp { source: g.base, index: k, result: Ty::INDEX, ..Default::default() }, op));
                 }
                 basis.1.push(n);
@@ -594,10 +574,8 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         let mut result = g.pass_thru;
         for i in 0..shape[0] {
             let pos = ctx.dense_i64(&[i]);
-            let result_ty = mlircontext::Ty::I1;
-            let cond = rw.create_value(&vector::ExtractOp { source: g.mask, static_position: pos, result: result_ty, ..Default::default() }, op);
-            let result_ty = Ty::INDEX;
-            let index = rw.create_value(&vector::ExtractOp { source: index_vec, static_position: pos, result: result_ty, ..Default::default() }, op);
+            let cond = rw.create_value(&vector::ExtractOp { source: g.mask, static_position: pos, result: Ty::I1, ..Default::default() }, op);
+            let index = rw.create_value(&vector::ExtractOp { source: index_vec, static_position: pos, result: Ty::INDEX, ..Default::default() }, op);
             if let Some(lin) = linear {
                 let flat_idx = rw.create_value(&arith::AddI { lhs: lin, rhs: index, result: Ty::INDEX, ..Default::default() }, op);
                 let de = affine::DelinearizeIndexOp {
@@ -612,19 +590,12 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
             } else if let Some(o) = offsets.last_mut() {
                 *o = rw.create_value(&arith::AddI { lhs: last, rhs: index, result: Ty::INDEX, ..Default::default() }, op);
             }
-            let res_ty = g.result;
-            let results_ty: Vec<Ty> = vec![res_ty];
-            let i_op = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, op);
+            let i_op = rw.create(&scf::If { condition: cond, results: vec![g.result], ..Default::default() }, op);
             let regions = rw.ssa().op(i_op).regions().to_vec();
             let then_b = rw.add_block(regions[0]);
-            let result_ty = one_ty;
-            let ld = rw.create_at(&vector::LoadOp { base: g.base, indices: offsets.clone(), alignment: g.alignment, result: result_ty, ..Default::default() }, At::End(then_b));
-            let ld = rw.ssa().op(ld).results()[0];
-            let result_ty = elem;
-            let e = rw.create_at(&vector::ExtractOp { source: ld, static_position: ctx.dense_i64(&[0]), result: result_ty, ..Default::default() }, At::End(then_b));
-            let e = rw.ssa().op(e).results()[0];
-            let ins = rw.create_at(&vector::InsertOp { value_to_store: e, dest: result, static_position: pos, result: res_ty, ..Default::default() }, At::End(then_b));
-            let ins = rw.ssa().op(ins).results()[0];
+            let ld = rw.new_value(&vector::LoadOp { base: g.base, indices: offsets.clone(), alignment: g.alignment, result: one_ty, ..Default::default() }, At::End(then_b));
+            let e = rw.new_value(&vector::ExtractOp { source: ld, static_position: ctx.dense_i64(&[0]), result: elem, ..Default::default() }, At::End(then_b));
+            let ins = rw.new_value(&vector::InsertOp { value_to_store: e, dest: result, static_position: pos, result: g.result, ..Default::default() }, At::End(then_b));
             rw.create_at(&scf::YieldOp { results: vec![ins], ..Default::default() }, At::End(then_b));
             let else_b = rw.add_block(regions[1]);
             rw.create_at(&scf::YieldOp { results: vec![result], ..Default::default() }, At::End(else_b));

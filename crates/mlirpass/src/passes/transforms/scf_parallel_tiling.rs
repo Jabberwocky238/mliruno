@@ -15,7 +15,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AttrData, BlockId, OpId, Ty, ValueId, AttrTrait};
+use mlircontext::{BlockId, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
@@ -95,11 +95,6 @@ impl<E: Executor + Sync> Pass<E> for ScfParallelLoopTiling {
     }
 }
 
-fn value<'a, T: mlircontext::Op>(rw: &mut Rewriter<'_, 'a>, t: &T, at: At) -> ValueId {
-    let o = rw.create_at(t, at);
-    rw.ssa().op(o).results()[0]
-}
-
 /// 建一个 `scf.parallel`，体是一个带归纳变量的块（终结符 `scf.reduce` 由调用方决定是否补）
 fn parallel(rw: &mut Rewriter<'_, '_>, lb: Vec<ValueId>, ub: Vec<ValueId>, step: Vec<ValueId>, at: At) -> (OpId, BlockId, Vec<ValueId>) {
     let n = lb.len();
@@ -133,7 +128,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
         })
         .collect();
     let new_steps: Vec<ValueId> =
-        x.step.iter().zip(&tiles).map(|(&s, &(_, t))| value(rw, &arith::MulI { lhs: s, rhs: t, result: Ty::INDEX, ..Default::default() }, before)).collect();
+        x.step.iter().zip(&tiles).map(|(&s, &(_, t))| rw.new_value(&arith::MulI { lhs: s, rhs: t, result: Ty::INDEX, ..Default::default() }, before)).collect();
     let (_, outer_b, outer_ivs) = parallel(rw, x.lower_bound.clone(), x.upper_bound.clone(), new_steps.clone(), before);
     let outer_term = rw.create_at(&scf::ReduceOp::default(), At::End(outer_b));
     let at = At::Before(outer_term);
@@ -156,7 +151,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
             need_check = true;
             continue;
         }
-        bounds.push(value(rw, &affine::MinOp { map: min_map.attr(ctx), operands: vec![new_steps[i], ub, outer_ivs[i]], result: Ty::INDEX, ..Default::default() }, at));
+        bounds.push(rw.new_value(&affine::MinOp { map: min_map.attr(ctx), operands: vec![new_steps[i], ub, outer_ivs[i]], result: Ty::INDEX, ..Default::default() }, at));
     }
     let inner = rw.create_at(&scf::ParallelOp { lower_bound: vec![zero; n], upper_bound: bounds, step: x.step.clone(), ..Default::default() }, at);
     let inner_r = rw.ssa().op(inner).regions()[0];
@@ -167,12 +162,12 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
         let ivs: Vec<ValueId> = (0..n).map(|_| rw.add_arg(b, mlircontext::Ty::INDEX)).collect();
         let term = rw.create_at(&scf::ReduceOp::default(), At::End(b));
         let at = At::Before(term);
-        let mut inbound = value(rw, &arith::Constant { value: ctx.attr(AttrData::Bool(true)), result: Ty::I1, ..Default::default() }, at);
+        let mut inbound = rw.int_const(ctx, 1, 1, at);
         for i in 0..n {
-            let m = value(rw, &arith::MulI { lhs: ivs[i], rhs: x.step[i], result: Ty::INDEX, ..Default::default() }, at);
-            let idx = value(rw, &arith::AddI { lhs: m, rhs: outer_ivs[i], result: Ty::INDEX, ..Default::default() }, at);
-            let c = value(rw, &arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: idx, rhs: x.upper_bound[i], result: Ty::I1, ..Default::default() }, at);
-            inbound = value(rw, &arith::AndI { lhs: inbound, rhs: c, result: Ty::I1, ..Default::default() }, at);
+            let m = rw.new_value(&arith::MulI { lhs: ivs[i], rhs: x.step[i], result: Ty::INDEX, ..Default::default() }, at);
+            let idx = rw.new_value(&arith::AddI { lhs: m, rhs: outer_ivs[i], result: Ty::INDEX, ..Default::default() }, at);
+            let c = rw.new_value(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: idx, rhs: x.upper_bound[i], result: Ty::I1, ..Default::default() }, at);
+            inbound = rw.new_value(&arith::AndI { lhs: inbound, rhs: c, result: Ty::I1, ..Default::default() }, at);
         }
         let iff = rw.create_at(&scf::If { condition: inbound, ..Default::default() }, at);
         let then_r = rw.ssa().op(iff).regions()[0];

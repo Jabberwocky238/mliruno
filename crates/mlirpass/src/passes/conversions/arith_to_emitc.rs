@@ -17,6 +17,7 @@ use mlirformat::Shaped;
 
 use super::emitc_lower::{EmitcTypes, adapt, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
 use super::{Cast, Lowering};
+use crate::consts::IrBuild;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// arith → emitc
@@ -117,9 +118,7 @@ fn is_i1(ctx: &Context, t: Ty) -> bool {
 }
 
 fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
-    let result_ty = result;
-    let c = rw.create(&emitc::ConstantOp { value: attr, result: result_ty, ..Default::default() }, before);
-    value(rw, c)
+    rw.create_value(&emitc::ConstantOp { value: attr, result, ..Default::default() }, before)
 }
 
 
@@ -208,29 +207,23 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
     let width = if is_pointer_wide(ctx, ty) {
         let eight = constant(rw, ctx.attr(AttrData::int(8, Some(Ty::INDEX))), rhs_ty, op);
         let result_ty: Vec<Ty> = [rhs_ty].to_vec();
-        let call = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), arg_operands: vec![eight], result: result_ty, ..Default::default() }, op);
-        let size = value(rw, call);
-        let result_ty = rhs_ty;
-        let m = rw.create(&emitc::MulOp { lhs: eight, rhs: size, result: result_ty, ..Default::default() }, op);
-        value(rw, m)
+        let size = rw.create_value(&emitc::CallOpaqueOp { callee: String::from("sizeof"), arg_operands: vec![eight], result: result_ty, ..Default::default() }, op);
+        rw.create_value(&emitc::MulOp { lhs: eight, rhs: size, result: rhs_ty, ..Default::default() }, op)
     } else {
         let TypeData::Integer { width, .. } = ctx.ty_data(ty) else { return false };
         constant(rw, ctx.attr(AttrData::int((*width).into(), Some(rhs_ty))), rhs_ty, op)
     };
-    let cmp = rw.create(&emitc::CmpOp { predicate: emitc::CmpPredicate::lt, lhs: r, rhs: width, result: Ty::I1, ..Default::default() }, op);
-    let excess = value(rw, cmp);
+    let excess = rw.create_value(&emitc::CmpOp { predicate: emitc::CmpPredicate::lt, lhs: r, rhs: width, result: Ty::I1, ..Default::default() }, op);
     let zero = if matches!(ctx.ty_data(arith_ty), TypeData::Integer { .. }) { ctx.attr(AttrData::int(0, Some(arith_ty))) } else { ctx.attr(AttrData::int(0, Some(Ty::INDEX))) };
     let poison = constant(rw, zero, arith_ty, op);
     let result_ty = arith_ty;
     let e = rw.create(&emitc::ExpressionOp { defs: vec![l, r, excess, poison], result: result_ty, ..Default::default() }, op);
     let region = rw.ssa().op(e).regions()[0];
     let b = rw.add_block(region);
-    let args: Vec<ValueId> = [arith_ty, rhs_ty, Ty::I1, arith_ty].into_iter().map(|t| { let h_ty = t; rw.add_arg(b, h_ty) }).collect();
+    let args: Vec<ValueId> = [arith_ty, rhs_ty, Ty::I1, arith_ty].into_iter().map(|t| rw.add_arg(b, t)).collect();
     let n = make(rw, args[0], args[1], arith_ty, At::End(b));
     let res = value(rw, n);
-    let result_ty = arith_ty;
-    let c = rw.create_at(&emitc::ConditionalOp { condition: args[2], true_value: res, false_value: args[3], result: result_ty, ..Default::default() }, At::End(b));
-    let c = value(rw, c);
+    let c = rw.new_value(&emitc::ConditionalOp { condition: args[2], true_value: res, false_value: args[3], result: arith_ty, ..Default::default() }, At::End(b));
     rw.create_at(&emitc::YieldOp { result: Some(c), ..Default::default() }, At::End(b));
     let ev = value(rw, e);
     let out = adapt(rw, ev, ty, op);
@@ -254,9 +247,7 @@ fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool)
     if is_i1(ctx, ret) {
         let attr_ty = if is_pointer_wide(ctx, in_ty) { Ty::INDEX } else { in_ty };
         let one = constant(rw, ctx.attr(AttrData::int(1, Some(attr_ty))), in_ty, op);
-        let result_ty = in_ty;
-        let and = rw.create(&emitc::BitwiseAndOp { lhs: input, rhs: one, result: result_ty, ..Default::default() }, op);
-        let and = value(rw, and);
+        let and = rw.create_value(&emitc::BitwiseAndOp { lhs: input, rhs: one, result: in_ty, ..Default::default() }, op);
         return Cast::replace_with(rw, op, &emitc::CastOp { source: and, dest: ret, ..Default::default() });
     }
     let trunc = matches!((ctx.ty_data(in_ty), ctx.ty_data(ret)), (TypeData::Integer { width: a, .. }, TypeData::Integer { width: b, .. }) if a > b);
@@ -264,9 +255,7 @@ fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool)
     let dest = with_signedness(ctx, ret, unsigned);
     let src = with_signedness(ctx, in_ty, unsigned);
     let actual = adapt(rw, input, src, op);
-    let dest_ty = dest;
-    let c = rw.create(&emitc::CastOp { source: actual, dest: dest_ty, ..Default::default() }, op);
-    let c = value(rw, c);
+    let c = rw.create_value(&emitc::CastOp { source: actual, dest, ..Default::default() }, op);
     let out = adapt(rw, c, ret, op);
     Cast::replace(rw, op, &[out]);
     true
@@ -288,8 +277,7 @@ fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
     if unsigned && let TypeData::Integer { width, .. } = ctx.ty_data(in_ty) {
         let actual = ctx.ty(TypeData::Integer { signedness: Signedness::Unsigned, width: *width });
         if actual != in_ty {
-            let c = rw.create(&emitc::CastOp { source: v, dest: actual, ..Default::default() }, op);
-            v = value(rw, c);
+            v = rw.create_value(&emitc::CastOp { source: v, dest: actual, ..Default::default() }, op);
         }
     }
     Cast::replace_with(rw, op, &emitc::CastOp { source: v, dest: dst, ..Default::default() })
@@ -309,12 +297,9 @@ fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
     }
     let actual = if unsigned { ctx.ty(TypeData::Integer { signedness: Signedness::Unsigned, width: *width }) } else { dst };
     let dest_ty = actual;
-    let c = rw.create(&emitc::CastOp { source: input, dest: dest_ty, ..Default::default() }, op);
-    let mut v = value(rw, c);
+    let mut v = rw.create_value(&emitc::CastOp { source: input, dest: dest_ty, ..Default::default() }, op);
     if unsigned {
-        let dest_ty = dst;
-        let c = rw.create(&emitc::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
-        v = value(rw, c);
+        v = rw.create_value(&emitc::CastOp { source: v, dest: dst, ..Default::default() }, op);
     }
     Cast::replace(rw, op, &[v]);
     true
@@ -728,8 +713,7 @@ struct CmpFRule;
 
 impl CmpFRule {
     fn cmp(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: emitc::CmpPredicate, l: ValueId, r: ValueId) -> ValueId {
-        let c = rw.create(&emitc::CmpOp { predicate, lhs: l, rhs: r, result: Ty::I1, ..Default::default() }, op);
-        value(rw, c)
+        rw.create_value(&emitc::CmpOp { predicate, lhs: l, rhs: r, result: Ty::I1, ..Default::default() }, op)
     }
 
     /// 两边都不是 NaN（`ordered`）或有一边是 NaN
@@ -737,12 +721,11 @@ impl CmpFRule {
         let p = if ordered { emitc::CmpPredicate::eq } else { emitc::CmpPredicate::ne };
         let a = Self::cmp(rw, op, p, l, l);
         let b = Self::cmp(rw, op, p, r, r);
-        let c = if ordered {
-            rw.create(&emitc::LogicalAndOp { lhs: a, rhs: b, result: Ty::I1, ..Default::default() }, op)
+        if ordered {
+            rw.create_value(&emitc::LogicalAndOp { lhs: a, rhs: b, result: Ty::I1, ..Default::default() }, op)
         } else {
-            rw.create(&emitc::LogicalOrOp { lhs: a, rhs: b, result: Ty::I1, ..Default::default() }, op)
-        };
-        value(rw, c)
+            rw.create_value(&emitc::LogicalOrOp { lhs: a, rhs: b, result: Ty::I1, ..Default::default() }, op)
+        }
     }
 }
 

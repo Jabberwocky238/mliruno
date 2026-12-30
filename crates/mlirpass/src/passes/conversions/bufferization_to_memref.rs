@@ -7,14 +7,14 @@
 //!
 //! 整个 bufferization 方言非法，别的 op 剩下就报错。根须是 `builtin.module` 或函数。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{OpId, Ty, ValueId};
-use mlirformat::{ApInt, Const, Shaped};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -79,17 +79,12 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
                 if d != i64::MIN {
                     continue;
                 }
-                let k = index(&mut rw, i as i64, at);
-                let dim = rw.create_at(&memref::DimOp { source: x.input, index: k, result: Ty::INDEX, ..Default::default() }, at);
-                dyn_sizes.push(rw.ssa().op(dim).results()[0]);
+                let k = rw.index_const(ctx, i as i64, at);
+                dyn_sizes.push(rw.new_value(&memref::DimOp { source: x.input, index: k, result: Ty::INDEX, ..Default::default() }, at));
             }
-            let memref_ty = alloc_ty;
-            let a = rw.create_at(&memref::AllocOp { dynamic_sizes: dyn_sizes, memref: memref_ty, ..Default::default() }, at);
-            let mut alloc = rw.ssa().op(a).results()[0];
+            let mut alloc = rw.new_value(&memref::AllocOp { dynamic_sizes: dyn_sizes, memref: alloc_ty, ..Default::default() }, at);
             if alloc_ty != output {
-                let dest_ty = output;
-                let cast = rw.create_at(&memref::CastOp { source: alloc, dest: dest_ty, ..Default::default() }, at);
-                alloc = rw.ssa().op(cast).results()[0];
+                alloc = rw.new_value(&memref::CastOp { source: alloc, dest: output, ..Default::default() }, at);
             }
             rw.create_at(&memref::CopyOp { source: x.input, target: alloc, ..Default::default() }, at);
             rw.replace(c, &[alloc]);
@@ -105,43 +100,28 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
     }
 }
 
-fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let ctx = rw.ctx();
-    let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-    let o = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
-    rw.ssa().op(o).results()[0]
-}
-
 /// 无秩的 clone：逐维取长度存进 `memref<?xindex>`、乘出总长，分配一维的再 `memref.reshape` 回去
 fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> ValueId {
     let ctx = rw.ctx();
     let output = x.output;
-    let zero = index(rw, 0, at);
-    let one = index(rw, 1, at);
-    let r = rw.create_at(&memref::RankOp { memref: x.input, result: Ty::INDEX, ..Default::default() }, at);
-    let rank = rw.ssa().op(r).results()[0];
+    let zero = rw.index_const(ctx, 0, at);
+    let one = rw.index_const(ctx, 1, at);
+    let rank = rw.new_value(&memref::RankOp { memref: x.input, result: Ty::INDEX, ..Default::default() }, at);
     let shape_ty = BufferAnalysis::memref_of(ctx, ctx.tensor(&[i64::MIN], Ty::INDEX), LayoutMap::Identity, None);
     let memref_ty = shape_ty;
-    let sh = rw.create_at(&memref::AllocaOp { dynamic_sizes: vec![rank], memref: memref_ty, ..Default::default() }, at);
-    let shape = rw.ssa().op(sh).results()[0];
+    let shape = rw.new_value(&memref::AllocaOp { dynamic_sizes: vec![rank], memref: memref_ty, ..Default::default() }, at);
     let results_ty: Vec<Ty> = vec![Ty::INDEX];
     let f = rw.create_at(&scf::For { lower_bound: zero, upper_bound: rank, step: one, init_args: vec![one], results: results_ty, ..Default::default() }, at);
     let body = rw.add_block(rw.ssa().op(f).regions()[0]);
     let i = rw.add_arg(body, mlircontext::Ty::INDEX);
     let acc = rw.add_arg(body, mlircontext::Ty::INDEX);
     let end = At::End(body);
-    let d = rw.create_at(&memref::DimOp { source: x.input, index: i, result: Ty::INDEX, ..Default::default() }, end);
-    let d = rw.ssa().op(d).results()[0];
+    let d = rw.new_value(&memref::DimOp { source: x.input, index: i, result: Ty::INDEX, ..Default::default() }, end);
     rw.create_at(&memref::StoreOp { value: d, memref: shape, indices: vec![i], ..Default::default() }, end);
-    let m = rw.create_at(&arith::MulI { lhs: acc, rhs: d, result: Ty::INDEX, ..Default::default() }, end);
-    let m = rw.ssa().op(m).results()[0];
+    let m = rw.new_value(&arith::MulI { lhs: acc, rhs: d, result: Ty::INDEX, ..Default::default() }, end);
     rw.create_at(&scf::YieldOp { results: vec![m], ..Default::default() }, end);
     let size = rw.ssa().op(f).results()[0];
     let flat = BufferAnalysis::memref_of(ctx, ctx.tensor(&[i64::MIN], ctx.elem(output)), LayoutMap::Identity, None);
-    let memref_ty = flat;
-    let a = rw.create_at(&memref::AllocOp { dynamic_sizes: vec![size], memref: memref_ty, ..Default::default() }, at);
-    let a = rw.ssa().op(a).results()[0];
-    let result_ty = output;
-    let re = rw.create_at(&memref::ReshapeOp { source: a, shape, result: result_ty, ..Default::default() }, at);
-    rw.ssa().op(re).results()[0]
+    let a = rw.new_value(&memref::AllocOp { dynamic_sizes: vec![size], memref: flat, ..Default::default() }, at);
+    rw.new_value(&memref::ReshapeOp { source: a, shape, result: output, ..Default::default() }, at)
 }

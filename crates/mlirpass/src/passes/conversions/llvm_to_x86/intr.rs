@@ -47,9 +47,7 @@ impl<'a> Rule<'a> for FAbs {
         let Some(x) = e.get(r.in_) else { return false };
         let (fw, mask) = if c == Class::F32 { (crate::behaviors::FpWidth::F32, 0x7fff_ffff) } else { (crate::behaviors::FpWidth::F64, i64::MAX) };
         let m = crate::behaviors::FISel::fbits(&mut e, fw, mask);
-        let v = e.v(&x86::AndpsRr { src1: x, src2: m, dst: VV, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &x86::AndpsRr { src1: x, src2: m, dst: VV, ..Default::default() })
     }
 }
 

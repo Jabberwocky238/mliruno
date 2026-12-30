@@ -72,7 +72,6 @@ impl<E: Executor + Sync> Pass<E> for ComplexToLibm {
         for o in ops {
             let Some((f, d)) = names(rw.ssa(), o) else { continue };
             let ssa = rw.ssa();
-            let res_id = ssa.value(ssa.op(o).results()[0]).ty();
             let res = ssa.value(ssa.op(o).results()[0]).ty();
             let elem = match ctx.ty_data(res) {
                 TypeData::Complex(e) => *e,
@@ -96,7 +95,7 @@ impl<E: Executor + Sync> Pass<E> for ComplexToLibm {
                 let sig = Signature { inputs, results: vec![res] };
                 rw.create_at(&func::FuncOp { sym_name: String::from(name), function_type: sig.ty(ctx), sym_visibility: Some(String::from("private")), ..Default::default() }, At::Start(top));
             }
-            let results = vec![res_id];
+            let results = vec![res];
             let call = func::Call { callee: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into())), operands, results, ..Default::default() };
             rw.replace_with(o, &call);
         }

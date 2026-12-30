@@ -1,12 +1,11 @@
 //! 循环界、静态下标数组与 tensor 类型的公用小工具（MLIR 的 `OpFoldResult`、`dispatchIndexOpFoldResults`、
 //! `getValueOrCreateConstantIndexOp`、`tensor::preservesStaticInformation` 一类）
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, OpId, Ty, ValueId, Context};
-use mlirformat::{ApInt, Const, Shaped};
-use mlirformat::dialects::arith;
+use mlircontext::{At, Attr, OpId, Ty, ValueId, Context};
+use mlirformat::{Const, Shaped};
 
 use crate::behaviors::region_branch::{Bound, trip_count};
 use super::Rewriter;
@@ -72,16 +71,7 @@ pub(super) fn fold_constants(rw: &Rewriter<'_, '_>, bs: &mut [Bound], non_negati
 
 /// 新建 `arith.constant k : index`
 pub(super) fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    let ctx = rw.ctx();
-    let c = rw.create(
-        &arith::Constant {
-            value: Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx),
-            result: Ty::INDEX,
-            ..Default::default()
-        },
-        before,
-    );
-    rw.ssa().op(c).results()[0]
+    rw.index_const(rw.ctx(), k, At::Before(before))
 }
 
 /// 界的 SSA 值，静态的就新建常量（MLIR 的 `getValueOrCreateConstantIndexOp`）

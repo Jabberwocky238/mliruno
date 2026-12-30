@@ -10,7 +10,7 @@
 //!
 //! 同上游的部分转换：只改 `dealloc`，不折叠、不去重常量。
 
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{IrBuild, Signature};
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -123,46 +123,38 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     fn index(&mut self, ctx: &Context, n: i64) -> ValueId {
-        let o = self.rw.create_at(&arith::Constant { value: ctx.integer(i128::from(n), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, self.at);
-        self.result(o)
+        self.rw.index_const(ctx, n, self.at)
     }
 
     fn boolean(&mut self, ctx: &Context, b: bool) -> ValueId {
-        let o = self.rw.create_at(&arith::Constant { value: ctx.attr(AttrData::Bool(b)), result: Ty::I1, ..Default::default() }, self.at);
-        self.result(o)
+        self.rw.int_const(ctx, 1, i64::from(b), self.at)
     }
 
     fn base_pointer(&mut self, m: ValueId) -> ValueId {
-        let o = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: m, aligned_pointer: Ty::INDEX, ..Default::default() }, self.at);
-        self.result(o)
+        self.rw.new_value(&memref::ExtractAlignedPointerAsIndexOp { source: m, aligned_pointer: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn cmp(&mut self, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at);
-        self.result(o)
+        self.rw.new_value(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at)
     }
 
     fn and(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&arith::AndI { lhs, rhs, result: Ty::I1, ..Default::default() }, self.at);
-        self.result(o)
+        self.rw.new_value(&arith::AndI { lhs, rhs, result: Ty::I1, ..Default::default() }, self.at)
     }
 
     fn alloc(&mut self, ctx: &Context, n: usize, elem: Ty) -> ValueId {
         let memref_ty = Self::memref(ctx, Dim::Static(n as i64), elem);
-        let o = self.rw.create_at(&memref::AllocOp { memref: memref_ty, ..Default::default() }, self.at);
-        self.result(o)
+        self.rw.new_value(&memref::AllocOp { memref: memref_ty, ..Default::default() }, self.at)
     }
 
     fn cast_dynamic(&mut self, ctx: &Context, m: ValueId, elem: Ty) -> ValueId {
         let dest_ty = Self::dyn_memref(ctx, elem);
-        let o = self.rw.create_at(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, self.at);
-        self.result(o)
+        self.rw.new_value(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, self.at)
     }
 
     fn load(&mut self, m: ValueId, i: ValueId, elem: Ty) -> ValueId {
         let result_ty = elem;
-        let o = self.rw.create_at(&memref::LoadOp { memref: m, indices: alloc::vec![i], result: result_ty, ..Default::default() }, self.at);
-        self.result(o)
+        self.rw.new_value(&memref::LoadOp { memref: m, indices: alloc::vec![i], result: result_ty, ..Default::default() }, self.at)
     }
 
     fn store(&mut self, v: ValueId, m: ValueId, i: ValueId) {
@@ -206,8 +198,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let t = self.boolean(ctx, true);
         let mut out = Vec::with_capacity(not_alias.len());
         for n in not_alias {
-            let o = self.rw.create_at(&arith::XOrI { lhs: n, rhs: t, result: Ty::I1, ..Default::default() }, self.at);
-            let aliases = self.result(o);
+            let aliases = self.rw.new_value(&arith::XOrI { lhs: n, rhs: t, result: Ty::I1, ..Default::default() }, self.at);
             out.push(self.and(aliases, x.conditions[0]));
         }
         out
@@ -290,17 +281,15 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         );
         let fr = rw.ssa().op(f).regions()[0];
         let entry = rw.add_block(fr);
-        let args: Vec<ValueId> = inputs.into_iter().map(|t| { let h_ty = t; rw.add_arg(entry, h_ty) }).collect();
+        let args: Vec<ValueId> = inputs.into_iter().map(|t| rw.add_arg(entry, t)).collect();
         let (to_dealloc, to_retain, conds, dealloc_out, retain_out) = (args[0], args[1], args[2], args[3], args[4]);
         let mut l = Lowering { rw, at: At::End(entry) };
         let c0 = l.index(ctx, 0);
         let c1 = l.index(ctx, 1);
         let t = l.boolean(ctx, true);
         let fls = l.boolean(ctx, false);
-        let o = l.rw.create_at(&memref::DimOp { source: to_dealloc, index: c0, result: Ty::INDEX, ..Default::default() }, l.at);
-        let dealloc_size = l.result(o);
-        let o = l.rw.create_at(&memref::DimOp { source: to_retain, index: c0, result: Ty::INDEX, ..Default::default() }, l.at);
-        let retain_size = l.result(o);
+        let dealloc_size = l.rw.new_value(&memref::DimOp { source: to_dealloc, index: c0, result: Ty::INDEX, ..Default::default() }, l.at);
+        let retain_size = l.rw.new_value(&memref::DimOp { source: to_retain, index: c0, result: Ty::INDEX, ..Default::default() }, l.at);
         let top = l.at;
         // 先把保留值的所有权都置为 false
         let (_, b, i, _) = l.for_loop(c0, retain_size, c1, Vec::new());
@@ -322,8 +311,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let then_b = l.if_then(does_alias);
         let loop_at = core::mem::replace(&mut l.at, At::End(then_b));
         let rc = l.load(retain_out, i, Ty::I1);
-        let o = l.rw.create_at(&arith::OrI { lhs: rc, rhs: cond, result: Ty::I1, ..Default::default() }, l.at);
-        let agg = l.result(o);
+        let agg = l.rw.new_value(&arith::OrI { lhs: rc, rhs: cond, result: Ty::I1, ..Default::default() }, l.at);
         l.store(agg, retain_out, i);
         l.yield_(Vec::new());
         l.at = loop_at;

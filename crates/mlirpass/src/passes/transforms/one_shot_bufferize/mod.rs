@@ -120,7 +120,7 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     fn run(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), Failure> {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
@@ -160,7 +160,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 上游 `bufferizeModuleOp`：按调用顺序逐个缓冲化函数（不分析的函数每次写都先拷贝），
     /// 推断返回值布局时化掉返回处的 `memref.cast`；再缓冲化顶层其余的 op；最后去掉参数上缓冲化用的属性
     fn bufferize_module(&mut self, ssa: &mut StaticSingleAssignment<'_>, module: OpId) -> Result<(), Failure> {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let (mut funcs, remaining) = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).ordered(ctx, module)?;
         funcs.extend(remaining);
         let options = &self.pass.options;
@@ -197,7 +197,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 返回值是 `memref.cast` 的取转换前的值，函数结果类型随之改成更精确的（上游 `foldMemRefCasts`）
     fn fold_casts(&mut self, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
         if ssa.region(fo.body).blocks().is_empty() {
             return;
@@ -242,7 +242,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 参数上 `bufferization.access = "read" | "write" | "read-write" | "none"`，
     /// 返回处 `__equivalent_func_args__ = [与各返回值等价的参数下标，没有为 -1]`
     fn annotate_funcs(&mut self, ssa: &mut StaticSingleAssignment<'_>, module: OpId, state: &OneShotState) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let m = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx());
         let mut equivalents: Vec<(OpId, Vec<i64>)> = Vec::new();
         let mut funcs: Vec<(OpId, func::FuncOp)> = Vec::new();
@@ -285,7 +285,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 上游 `bufferizeOp`：按后序逐个缓冲化 `root` 之下的 op，化掉 `to_buffer(to_tensor)`，删没用的 `to_tensor`，检查遗漏
     fn bufferize_op(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), Failure> {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let mut to_buffer: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<bufferization::ToBufferOp>()).collect();
         let mut work: Vec<OpId> = {
             let a = self.analysis(ssa);
@@ -383,15 +383,14 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 按名字有序地设置 op 的属性（属性字典有序）
     fn set_attr(ssa: &mut StaticSingleAssignment<'_>, o: OpId, name: &str, value: Attr) {
-        let ctx = &ssa.ctx().clone();
-        let a = (ctx.sym(name), value);
-        ssa.op_mut(o).edit(|op, ctx| op.set_attr_sorted(ctx, a.0, a.1));
+        let name = ssa.ctx().sym(name);
+        ssa.op_mut(o).edit(|op, ctx| op.set_attr_sorted(ctx, name, value));
     }
 
     /// 把各张量结果、块参数的别名集合（打印出的值名）标在 op 上：`__opresult_alias_set_attr__ = [[..], ..]`、
     /// `__bbarg_alias_set_attr__ = [[[..], ..], ..]`（每个 region 每个块一组）（上游 `annotateOpsWithAliasSets`）
     fn annotate_aliases(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, state: &OneShotState) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut wanted: Vec<ValueId> = Vec::new();
         for &o in &ops {

@@ -7,14 +7,14 @@
 //!
 //! 同上游（一次 partial conversion）：按先序访问各 op，只改写一次，不折叠、不删死代码。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use functable::Executor;
 use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Ty, ValueId, Context, AttrTrait};
-use mlirformat::{AffineMap, ApInt, Const, Shaped};
+use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -71,13 +71,6 @@ fn identity_strides(shape: &[i64]) -> Vec<i64> {
         s[i] = s[i + 1] * shape[i + 1];
     }
     s
-}
-
-fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let ctx = rw.ctx();
-    let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-    let c = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
-    rw.ssa().op(c).results()[0]
 }
 
 /// 结果的非单位维，与静态偏移拆到源各维上的下标（上游 `getResultNonUnitDimsAndOffsetsForRC`）
@@ -162,9 +155,9 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
     let mut constant = |rw: &mut Rewriter<'_, '_>, k: i64| -> ValueId {
         if k == 0 || k == 1 {
             let slot = &mut cached[k as usize];
-            return *slot.get_or_insert_with(|| index(rw, k, at));
+            return *slot.get_or_insert_with(|| rw.index_const(ctx, k, at));
         }
-        index(rw, k, at)
+        rw.index_const(ctx, k, at)
     };
     let uppers: Vec<ValueId> = d.non_unit.iter().map(|&i| constant(rw, res_shape[i])).collect();
     let mut store_idx: Vec<ValueId> = if dst_shape.is_empty() { Vec::new() } else { vec![constant(rw, 0); dst_shape.len()] };
@@ -196,15 +189,13 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
             if store_idx[dim] == zero {
                 store_idx[dim] = iv;
             } else {
-                let a = rw.create_at(&arith::AddI { lhs: store_idx[dim], rhs: iv, result: Ty::INDEX, ..Default::default() }, here);
-                store_idx[dim] = rw.ssa().op(a).results()[0];
+                store_idx[dim] = rw.new_value(&arith::AddI { lhs: store_idx[dim], rhs: iv, result: Ty::INDEX, ..Default::default() }, here);
             }
         }
     }
     let elem = ctx.elem(rw.ssa().value(x.source).ty());
     let result_ty = elem;
-    let l = rw.create_at(&memref::LoadOp { memref: x.source, indices: load_idx, result: result_ty, ..Default::default() }, here);
-    let val = rw.ssa().op(l).results()[0];
+    let val = rw.new_value(&memref::LoadOp { memref: x.source, indices: load_idx, result: result_ty, ..Default::default() }, here);
     rw.create_at(&memref::StoreOp { value: val, memref: dst, indices: store_idx, ..Default::default() }, here);
     let erase_rc = rw.ssa().value(x.target).uses().len() == 1;
     rw.erase(op);
@@ -262,7 +253,7 @@ fn load(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::LoadOp) -> bool {
     let rank = Shaped::dims_of(ssa.value(rc.source).ty(), ctx).map_or(0, |d| d.len());
     let zero = match x.indices.iter().copied().find(|&v| ssa.const_index(v) == Some(0)) {
         Some(z) => z,
-        None => index(rw, 0, At::Before(op)),
+        None => rw.index_const(ctx, 0, At::Before(op)),
     };
     let mut idx = vec![zero; rank];
     for (i, o) in mapping {

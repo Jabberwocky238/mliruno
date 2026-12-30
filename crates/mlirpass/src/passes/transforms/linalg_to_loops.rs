@@ -9,13 +9,14 @@
 //!   克隆函数体，`linalg.yield` 的值写回各输出；`linalg.index` 换成对应的归纳变量；
 //! - 最后同上游跑一遍贪心驱动（这里只折叠：常量合并上提、死 op 删掉、纯维度的 `affine.apply` 折掉）。
 
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{AttrData, OpId, RegionId, Ty, ValueId, AttrTrait, Context};
-use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
-use mlirformat::dialects::{affine, arith, linalg, memref, scf};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
+use mlirformat::dialects::{affine, linalg, memref, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::linalg_generalize::{GeneralizeTable, maps_of};
@@ -121,8 +122,7 @@ struct Lower<'r, 's, 'a> {
 impl Lower<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
         let ctx = self.rw.ctx();
-        let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-        self.rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.op)
+        self.rw.index_const(ctx, k, At::Before(self.op))
     }
 
     /// 各循环的大小（上游 `createLoopRanges`：按操作数、维的次序取第一个直接以该循环为下标的维）
@@ -268,8 +268,7 @@ impl Lower<'_, '_, '_> {
             let map = AffineMap { dims: used.len() as u32, syms: 0, results: vec![e.replace(&renum, &[])] };
             let operands = used.iter().map(|&d| ivs[d as usize]).collect();
             let apply = affine::ApplyOp { map: map.attr(ctx), map_operands: operands, result: Ty::INDEX, ..Default::default() };
-            let a = self.rw.create_at(&apply, at);
-            out.push(self.rw.ssa().op(a).results()[0]);
+            out.push(self.rw.new_value(&apply, at));
         }
         out
     }
@@ -277,14 +276,12 @@ impl Lower<'_, '_, '_> {
     fn load(&mut self, buf: ValueId, indices: Vec<ValueId>, at: At) -> ValueId {
         let ctx = self.rw.ctx();
         let elem = ctx.elem(self.rw.ssa().value(buf).ty());
-        let o = if self.kind == LoopKind::Affine {
+        if self.kind == LoopKind::Affine {
             let map = AffineMap::identity(indices.len() as u32).attr(ctx);
-            let result = elem;
-            self.rw.create_at(&affine::LoadOp { memref: buf, indices, map, result, ..Default::default() }, at)
+            self.rw.new_value(&affine::LoadOp { memref: buf, indices, map, result: elem, ..Default::default() }, at)
         } else {
-            self.rw.create_at(&memref::LoadOp { memref: buf, indices, result: elem, ..Default::default() }, at)
-        };
-        self.rw.ssa().op(o).results()[0]
+            self.rw.new_value(&memref::LoadOp { memref: buf, indices, result: elem, ..Default::default() }, at)
+        }
     }
 
     fn store(&mut self, value: ValueId, buf: ValueId, indices: Vec<ValueId>, at: At) {

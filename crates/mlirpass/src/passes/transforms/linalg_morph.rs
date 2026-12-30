@@ -183,7 +183,7 @@ fn yield_first(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, new: OpId) 
     let mut args = Vec::new();
     for v in operands {
         let ty = ctx.elem(ssa.value(v).ty());
-        args.push({ let h_ty = ty; ssa.block_mut(b).add_arg(h_ty, None) });
+        args.push(ssa.block_mut(b).add_arg(ty, None));
     }
     cx.dialects().create_op(ssa, &linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }, At::End(b));
 }

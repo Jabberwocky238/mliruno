@@ -64,8 +64,7 @@ impl<'a> Rule<'a> for Permlane {
             };
             let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: ctx.dense_i64(&[0]), res: vt, ..Default::default() });
             let d1 = make(rw, op, &llvm::ExtractValueOp { container: res, position: ctx.dense_i64(&[1]), res: vt, ..Default::default() });
-            let h_res = int(ctx, 1);
-            let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: h_res, ..Default::default() });
+            let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: int(ctx, 1), ..Default::default() });
             out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: vt, ..Default::default() }));
         }
         let st = rw.ty_of(src);

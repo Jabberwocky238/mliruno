@@ -4,10 +4,10 @@
 //! `IfOp::fold`（条件是 `xori %c, true` 时换成 `%c` 并交换两个分支）是原地折叠，要搬动块，折叠表的形状装不下，
 //! 这里做成最高优先级的规则：MLIR 先折叠再套规则，效果相同。
 
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, ValueId};
-use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, cf, scf, tensor};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -140,31 +140,12 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Ty>, be
 /// 新建 `arith.select`
 fn create_select(rw: &mut Rewriter<'_, '_>, condition: ValueId, true_value: ValueId, false_value: ValueId, before: OpId) -> ValueId {
     let result_id = rw.ssa().value(true_value).ty();
-    let s = rw.create(
-        &arith::Select {
-            condition,
-            true_value,
-            false_value,
-            result: result_id,
-            ..Default::default()
-        },
-        before,
-    );
-    rw.ssa().op(s).results()[0]
+    rw.create_value(&arith::Select { condition, true_value, false_value, result: result_id, ..Default::default() }, before)
 }
 
 /// 新建 `i1` 常量
 fn create_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
-    let ctx = rw.ctx();
-    let c = rw.create(
-        &arith::Constant {
-            value: Const::int(ApInt::new(1, i128::from(b)), Ty::I1).into_attr(ctx),
-            result: Ty::I1,
-            ..Default::default()
-        },
-        before,
-    );
-    rw.ssa().op(c).results()[0]
+    rw.int_const(rw.ctx(), 1, i64::from(b), At::Before(before))
 }
 
 /// 结果类型
@@ -306,16 +287,7 @@ impl<'a> Rule<'a> for CombineNestedIfs {
             to_select.push(i);
         }
 
-        let and = rw.create(
-            &arith::AndI {
-                lhs: r.condition,
-                rhs: nested.condition,
-                result: mlircontext::Ty::I1,
-                ..Default::default()
-            },
-            op,
-        );
-        let cond = rw.ssa().op(and).results()[0];
+        let cond = rw.create_value(&arith::AndI { lhs: r.condition, rhs: nested.condition, result: mlircontext::Ty::I1, ..Default::default() }, op);
         let types = result_types(rw.ssa(), op);
         let new_if = create_if(rw, cond, types, op);
         let new_then = rw.ssa().op(new_if).regions()[0];
@@ -485,16 +457,7 @@ impl<'a> Rule<'a> for ReplaceIfYieldWithConditionOrValue {
             let (Some(tb), Some(fb)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), t).and_then(|k| k.scalar_bool()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), f).and_then(|k| k.scalar_bool())) else { continue };
             if !tb && fb && rw.ssa().value(res).has_uses() {
                 let one = create_bool(rw, true, op);
-                let x = rw.create(
-                    &arith::XOrI {
-                        lhs: r.condition,
-                        rhs: one,
-                        result: mlircontext::Ty::I1,
-                        ..Default::default()
-                    },
-                    op,
-                );
-                let not = rw.ssa().op(x).results()[0];
+                let not = rw.create_value(&arith::XOrI { lhs: r.condition, rhs: one, result: mlircontext::Ty::I1, ..Default::default() }, op);
                 rw.replace_all_uses(res, not);
                 changed = true;
             }
@@ -553,7 +516,7 @@ impl<'a> Rule<'a> for MultiBlockExecuteInliner {
             rw.erase(y);
         }
         rw.inline_region_before(r.region, post);
-        let args: Vec<ValueId> = result_types(rw.ssa(), op).into_iter().map(|ty| { let h_ty = ty; rw.add_arg(post, h_ty) }).collect();
+        let args: Vec<ValueId> = result_types(rw.ssa(), op).into_iter().map(|ty| rw.add_arg(post, ty)).collect();
         rw.replace(op, &args);
         true
     }
@@ -693,10 +656,10 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
             .map(|&v| rw.ssa().value(v).ty())
             .collect::<Vec<_>>()
             .into_iter()
-            .map(|ty| { let h_ty = ty; rw.add_arg(new_before, h_ty) })
+            .map(|ty| rw.add_arg(new_before, ty))
             .collect();
         let new_after = rw.add_block(na);
-        let after_new_args: Vec<ValueId> = types.into_iter().map(|ty| { let h_ty = ty; rw.add_arg(new_after, h_ty) }).collect();
+        let after_new_args: Vec<ValueId> = types.into_iter().map(|ty| rw.add_arg(new_after, ty)).collect();
         let mut new_results = alloc::vec![ValueId::default(); mapping.len()];
         let mut new_after_args = alloc::vec![ValueId::default(); mapping.len()];
         for (i, &j) in mapping.iter().enumerate() {
@@ -765,7 +728,7 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
         rw.inline_region(r.before, nb);
         rw.inline_region(r.after, na);
         let after_block = block(rw.ssa(), na).expect("after 块");
-        let new_args: Vec<ValueId> = extra_types.into_iter().map(|ty| { let h_ty = ty; rw.add_arg(after_block, h_ty) }).collect();
+        let new_args: Vec<ValueId> = extra_types.into_iter().map(|ty| rw.add_arg(after_block, ty)).collect();
         let mut args = rw.ssa().op(term).data().operand_group(1).to_vec();
         args.extend_from_slice(&extra);
         rw.set_operand_group(term, 1, &args);
@@ -829,42 +792,19 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             }
             // 块开头把新迭代参数 cast 回旧类型，旧循环体并进来
             let iter_arg = args[1 + k];
-            let cin = rw.create_at(
-                &tensor::CastOp {
-                    source: iter_arg,
-                    dest: old_ty,
-                    ..Default::default()
-                },
-                At::End(nb),
-            );
-            args[1 + k] = rw.ssa().op(cin).results()[0];
+            args[1 + k] = rw.new_value(&tensor::CastOp { source: iter_arg, dest: old_ty, ..Default::default() }, At::End(nb));
             rw.merge_blocks(old_block, nb, &args);
             // yield 前把第 k 个值 cast 成新类型
             let y = rw.ssa().block(nb).last_op().expect("循环体以 scf.yield 结尾");
             let yv = rw.ssa().op(y).operands()[k];
-            let cout = rw.create(
-                &tensor::CastOp {
-                    source: yv,
-                    dest: src_ty_id,
-                    ..Default::default()
-                },
-                y,
-            );
+            let cout = rw.create_value(&tensor::CastOp { source: yv, dest: src_ty_id, ..Default::default() }, y);
             let mut vals = rw.ssa().op(y).operands().to_vec();
-            vals[k] = rw.ssa().op(cout).results()[0];
+            vals[k] = cout;
             create_yield(rw, vals, At::Before(y));
             rw.erase(y);
             // 循环后把第 k 个结果 cast 回旧类型
             let mut new_results = rw.ssa().op(new_op).results().to_vec();
-            let back = rw.create_at(
-                &tensor::CastOp {
-                    source: new_results[k],
-                    dest: old_ty,
-                    ..Default::default()
-                },
-                At::After(new_op),
-            );
-            new_results[k] = rw.ssa().op(back).results()[0];
+            new_results[k] = rw.new_value(&tensor::CastOp { source: new_results[k], dest: old_ty, ..Default::default() }, At::After(new_op));
             rw.replace(op, &new_results);
             return true;
         }

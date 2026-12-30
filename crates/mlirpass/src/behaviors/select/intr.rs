@@ -85,7 +85,7 @@ impl<'a> Select<'a> for llvm::MemcpyOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         copy_inline(ctx, e, op, r.dst, r.src, r.len, r.is_volatile) || libc(e, op, "memcpy", &[r.dst, r.src, r.len])
     }
@@ -96,7 +96,7 @@ impl<'a> Select<'a> for llvm::MemmoveOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         copy_inline(ctx, e, op, r.dst, r.src, r.len, r.is_volatile) || libc(e, op, "memmove", &[r.dst, r.src, r.len])
     }
@@ -108,7 +108,7 @@ impl<'a> Select<'a> for llvm::MemsetOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         set_inline(ctx, e, op, r.dst, r.val, r.len, r.is_volatile) || libc(e, op, "memset", &[r.dst, r.val, r.len])
     }

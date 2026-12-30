@@ -52,18 +52,15 @@ impl<'r, 's, 'a> VectorUnroll<'r, 's, 'a> {
     }
 
     pub(super) fn poison(&mut self) -> ValueId {
-        let o = self.rw.create(&ub::PoisonOp { result: self.ty, ..Default::default() }, self.before);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.create_value(&ub::PoisonOp { result: self.ty, ..Default::default() }, self.before)
     }
 
     pub(super) fn extract(&mut self, ctx: &Context, source: ValueId, pos: &[i64]) -> ValueId {
-        let o = self.rw.create(&vector::ExtractOp { source, static_position: ctx.dense_i64(pos), result: Ty::INDEX, ..Default::default() }, self.before);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.create_value(&vector::ExtractOp { source, static_position: ctx.dense_i64(pos), result: Ty::INDEX, ..Default::default() }, self.before)
     }
 
     pub(super) fn insert(&mut self, ctx: &Context, value: ValueId, dest: ValueId, pos: &[i64]) -> ValueId {
         let result_ty = self.ty;
-        let o = self.rw.create(&vector::InsertOp { value_to_store: value, dest, static_position: ctx.dense_i64(pos), result: result_ty, ..Default::default() }, self.before);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.create_value(&vector::InsertOp { value_to_store: value, dest, static_position: ctx.dense_i64(pos), result: result_ty, ..Default::default() }, self.before)
     }
 }

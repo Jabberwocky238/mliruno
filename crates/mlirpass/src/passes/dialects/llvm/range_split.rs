@@ -17,13 +17,14 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, ValueId, AttrData};
+use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
+use super::vec_build::int_const;
 
 use crate::analysis::{loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
@@ -181,7 +182,7 @@ fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
     // 入口处算主循环的上界
     let at = At::Before(pt);
     let mut b = Build::new(ssa, cx.dialects());
-    let k_of = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((v as i64) as i128, Some(ty))), res: ty, ..Default::default() }, at);
+    let k_of = |b: &mut Build<'_, '_>, v: u64| int_const(b, ty, v as i64, at);
     let umin = |b: &mut Build<'_, '_>, x: ValueId, y: ValueId| {
         let lt = b.value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: ICmpPredicate::Ult, res: mlircontext::Ty::I1, ..Default::default() }, at);
         b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: ty, ..Default::default() }, at)

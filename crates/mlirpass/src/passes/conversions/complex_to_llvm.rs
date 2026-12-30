@@ -13,7 +13,7 @@ use mlirformat::dialects::{complex, llvm};
 use mlircontext::StaticSingleAssignment;
 
 use super::positions;
-use super::{Cast, Lowering, LlvmTypes, llvm_fastmath};
+use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// 复数除法的算法（MLIR 选项 `complex-range`）
@@ -130,9 +130,7 @@ impl Emit<'_, '_, '_> {
     /// 元素类型的浮点常量（`lit` 照 MLIR 打印的写）
     fn constant(&mut self, lit: &str) -> ValueId {
         let ctx = self.rw.ctx();
-        let ty = self.ty;
-        let value = mlirformat::Scalar::parse(ctx, lit, ty).expect("浮点字面量").into_attr(ctx, ty);
-        Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: ty, ..Default::default() })
+        LlvmConst::new(self.rw, self.op).float(ctx, self.ty, lit)
     }
 }
 
@@ -161,9 +159,7 @@ fn pack(rw: &mut Rewriter<'_, '_>, st: Ty, re: ValueId, im: ValueId, op: OpId) -
     let ctx = rw.ctx();
     let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(ctx, &[0]), res: st, ..Default::default() });
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: st, ..Default::default() });
-    Cast::replace(rw, op, &[s]);
-    true
+    Cast::replace_with(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: st, ..Default::default() })
 }
 
 struct Abs(LlvmTypes);
@@ -323,9 +319,7 @@ impl<'a> Rule<'a> for Div {
 fn finish(rw: &mut Rewriter<'_, '_>, st: Ty, p: ValueId, re: ValueId, im: ValueId, op: OpId) -> bool {
     let ctx = rw.ctx();
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(ctx, &[0]), res: st, ..Default::default() });
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: st, ..Default::default() });
-    Cast::replace(rw, op, &[s]);
-    true
+    Cast::replace_with(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(ctx, &[1]), res: st, ..Default::default() })
 }
 
 /// 正无穷的浮点字面量（MLIR 按位模式打印）

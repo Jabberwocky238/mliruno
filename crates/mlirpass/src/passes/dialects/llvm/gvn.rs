@@ -18,7 +18,7 @@
 //!
 //! 指针宽度同 `llvm-sroa`，由选项 `ptr-bits` 给（缺省 64）。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -294,7 +294,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
     /// 做一处沿块参数的读；做了返回 `true`
     fn phi_load(&self, ssa: &mut StaticSingleAssignment<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>, memo: &mut PhiMemo) -> bool {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.ctx;
         /// 前驱的着落
         enum Src {
             Have(ValueId),
@@ -414,7 +414,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// 走到第一个有多个前驱的块 H（途中的写按位置判断改不到它），在 H 上加块参数接各前驱末尾已有的值（至多一个前驱
     /// 以 `br` 进 H 时补读）。没转过的循环：头里先调用、下一块再读的循环变量（hex encode 里 String 的 len 跨过 next 的调用）
     fn phi_load_up(&self, ssa: &mut StaticSingleAssignment<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>) -> bool {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.ctx;
         let branches = &self.gvn.branches;
         for (x, &xb) in blocks.iter().enumerate().skip(1) {
             if preds[x].len() != 1 {
@@ -599,7 +599,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
     /// 由 `from` 的终结符进入 `to`（`to` 只有这一个前驱）：把能确定的值换成常量
     fn propagate(&mut self, ssa: &mut StaticSingleAssignment<'_>, tree: &RegionDom, from: usize, to: usize) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.ctx;
         let (pb, tb) = (tree.blocks[from], tree.blocks[to]);
         let Some(term) = ssa.block(pb).last_op() else { return };
         let mut facts: Vec<(ValueId, u64)> = Vec::new();
@@ -706,14 +706,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             if !ssa.value(v).uses().iter().any(|u| dominated(ssa, u.op)) {
                 continue;
             }
-            let value = if w == 1 {
-                ctx.attr(AttrData::Bool(k & 1 == 1))
-            } else {
-                let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
-                ctx.attr(AttrData::int(k as i128, Some(ty)))
-            };
             let mut b = Build::new(ssa, self.cx.dialects());
-            let c = b.value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, At::Start(tb));
+            let c = b.llvm_const_bits(ctx, w, k, At::Start(tb));
             let at = |ssa: &StaticSingleAssignment<'_>, o: OpId| o != ssa.value(c).defining_op().expect("constant") && dominated(ssa, o);
             let uses: Vec<_> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| at(ssa, o)).collect();
             ssa.value_mut(v).replace_uses_if(c, |u| uses.contains(&u.op));

@@ -16,7 +16,7 @@
 //!
 //! 同上游：只支持结构化循环（块间有回边时报错），输入里不能已有 `bufferization.dealloc`。
 
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -306,8 +306,7 @@ impl Dealloc<'_, '_, '_> {
 
     fn boolean(&mut self, v: bool, at: At) -> ValueId {
         let ctx = self.rw.ctx();
-        let c = self.rw.create_at(&arith::Constant { value: ctx.attr(AttrData::Bool(v)), result: Ty::I1, ..Default::default() }, at);
-        self.rw.ssa().op(c).results()[0]
+        self.rw.int_const(ctx, 1, i64::from(v), at)
     }
 
     fn result(&self, o: OpId, i: usize) -> ValueId {
@@ -537,8 +536,7 @@ impl Dealloc<'_, '_, '_> {
             }
             if let Ownership::Unique(ind) = self.st.get(x, b) {
                 let t = self.boolean(true, At::Before(o));
-                let inv = self.rw.create(&arith::XOrI { lhs: ind, rhs: t, result: Ty::I1, ..Default::default() }, o);
-                let inv = self.result(inv, 0);
+                let inv = self.rw.create_value(&arith::XOrI { lhs: ind, rhs: t, result: Ty::I1, ..Default::default() }, o);
                 self.rw.create(&cf::Assert { arg: inv, msg: String::from("expected that the block does not have ownership"), ..Default::default() }, o);
             }
         }
@@ -698,8 +696,7 @@ impl Dealloc<'_, '_, '_> {
             let mut rank = Shaped::dims_of(ty, ctx).map_or(0, |d| d.len());
             if Shaped::dims_of(ty, ctx).is_none() {
                 let c = memref::ReinterpretCastOp { source: m, static_offsets: ctx.dense_i64(&[0]), static_sizes: ctx.dense_i64(&[]), static_strides: ctx.dense_i64(&[]), result: scalar, ..Default::default() };
-                let c = self.rw.create_at(&c, at);
-                src = self.result(c, 0);
+                src = self.rw.new_value(&c, at);
                 rank = 0;
             }
             let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: scalar, offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
@@ -766,14 +763,11 @@ impl Dealloc<'_, '_, '_> {
             let mut adapted = Vec::new();
             for &c in &conds {
                 let v = if then {
-                    let a = self.rw.create_at(&arith::AndI { lhs: c, rhs: x.condition, result: Ty::I1, ..Default::default() }, at);
-                    self.result(a, 0)
+                    self.rw.new_value(&arith::AndI { lhs: c, rhs: x.condition, result: Ty::I1, ..Default::default() }, at)
                 } else {
                     let t = self.boolean(true, at);
-                    let neg = self.rw.create_at(&arith::XOrI { lhs: t, rhs: x.condition, result: Ty::I1, ..Default::default() }, at);
-                    let neg = self.result(neg, 0);
-                    let a = self.rw.create_at(&arith::AndI { lhs: c, rhs: neg, result: Ty::I1, ..Default::default() }, at);
-                    self.result(a, 0)
+                    let neg = self.rw.new_value(&arith::XOrI { lhs: t, rhs: x.condition, result: Ty::I1, ..Default::default() }, at);
+                    self.rw.new_value(&arith::AndI { lhs: c, rhs: neg, result: Ty::I1, ..Default::default() }, at)
                 };
                 adapted.push(v);
             }
@@ -801,8 +795,7 @@ impl Dealloc<'_, '_, '_> {
         }
         for v in common {
             self.reset(&[v], b);
-            let s = self.rw.create_at(&arith::Select { condition: x.condition, true_value: maps[0][&v], false_value: maps[1][&v], result: Ty::I1, ..Default::default() }, at);
-            let s = self.result(s, 0);
+            let s = self.rw.new_value(&arith::Select { condition: x.condition, true_value: maps[0][&v], false_value: maps[1][&v], result: Ty::I1, ..Default::default() }, at);
             self.update(v, Ownership::Unique(s), Some(b));
         }
         Ok(())
@@ -858,8 +851,7 @@ impl Dealloc<'_, '_, '_> {
             && let Some(s) = self.rw.ssa().value(m).defining::<arith::Select>()
         {
             if let (Ownership::Unique(t), Ownership::Unique(f)) = (self.st.get(s.true_value, b), self.st.get(s.false_value, b)) {
-                let o = self.rw.create_at(&arith::Select { condition: s.condition, true_value: t, false_value: f, result: Ty::I1, ..Default::default() }, at);
-                return (m, self.result(o, 0));
+                return (m, self.rw.new_value(&arith::Select { condition: s.condition, true_value: t, false_value: f, result: Ty::I1, ..Default::default() }, at));
             }
         }
         self.with_unique(m, b, at)
@@ -871,8 +863,7 @@ impl Dealloc<'_, '_, '_> {
             return (m, ind);
         }
         let ty = self.rw.ssa().value(m).ty();
-        let c = self.rw.create_at(&bufferization::CloneOp { input: m, output: ty, ..Default::default() }, at);
-        let c = self.result(c, 0);
+        let c = self.rw.new_value(&bufferization::CloneOp { input: m, output: ty, ..Default::default() }, at);
         let t = self.boolean(true, at);
         self.update(c, Ownership::Unique(t), None);
         self.add_dealloc(c, None);
@@ -893,8 +884,7 @@ impl Dealloc<'_, '_, '_> {
         self.rw.create_at(&scf::YieldOp { results: vec![n], ..Default::default() }, At::End(then_b));
         let else_r = self.rw.ssa().op(i).regions()[1];
         let else_b = self.rw.add_block(else_r);
-        let c = self.rw.create_at(&bufferization::CloneOp { input: n, output: ty, ..Default::default() }, At::End(else_b));
-        let c = self.result(c, 0);
+        let c = self.rw.new_value(&bufferization::CloneOp { input: n, output: ty, ..Default::default() }, At::End(else_b));
         self.rw.create_at(&scf::YieldOp { results: vec![c], ..Default::default() }, At::End(else_b));
         let r = self.result(i, 0);
         let t = self.boolean(true, at);

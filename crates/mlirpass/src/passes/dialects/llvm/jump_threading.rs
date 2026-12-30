@@ -737,7 +737,7 @@ impl Updater<'_> {
 
     /// 块 `u` 入口的值；多个前驱汇合的块加块参数，接各前驱末尾的值
     fn value_in(&mut self, ssa: &mut StaticSingleAssignment<'_>, u: usize) -> ValueId {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         // 还没接上值的入边（汇合块，前驱），后进先出
         let mut edges = Vec::new();
         let value = self.reaching(ssa, u, &mut edges);

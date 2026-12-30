@@ -81,7 +81,7 @@ fn mentions(ctx: &Context, a: Attr, renames: &[(&str, &str)]) -> bool {
 
 /// 改写 `o` 里对要删的函数的引用
 fn rename_uses(ssa: &mut StaticSingleAssignment<'_>, o: OpId, renames: &[(&str, &str)]) -> Result<(), String> {
-    let ctx = &ssa.ctx().clone();
+    let ctx = ssa.ctx();
     if let Some(mut c) = ssa.op(o).get::<func::Call>() {
         if let Some(n) = renamed(ctx, c.callee, renames) {
             c.callee = n;

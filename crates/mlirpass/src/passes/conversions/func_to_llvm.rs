@@ -287,8 +287,7 @@ impl FuncToLlvm {
 
     /// 值转成转换后的类型（插转换）
     fn arg(&self, b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
-        let to = self.types.convert(ctx, b.ssa.value(v).ty());
+        let to = self.types.convert(b.ssa.ctx(), b.ssa.value(v).ty());
         b.cast_to(v, to, at)
     }
 
@@ -396,8 +395,7 @@ impl FuncToLlvm {
         let size = add(b, double_ptr, rank_bytes);
         let memory = if to_dynamic {
             need.insert("malloc");
-            let c = b.op(&self.call_op(b.ssa.ctx(), "malloc", alloc::vec![size], Some(t.ptr(ctx))), at);
-            b.ssa.op(c).results()[0]
+            b.value(&self.call_op(b.ssa.ctx(), "malloc", alloc::vec![size], Some(t.ptr(ctx))), at)
         } else {
             b.value(&llvm::AllocaOp { array_size: size, elem_type: ctx.attr(AttrData::Type(Ty::I8)), res: t.ptr(ctx), ..Default::default() }, at)
         };
@@ -407,8 +405,7 @@ impl FuncToLlvm {
             need.insert("free");
             b.op(&self.call_op(b.ssa.ctx(), "free", alloc::vec![source], None), at);
         }
-        let h_res = t.unranked_descriptor(ctx);
-        let desc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
+        let desc = b.value(&llvm::PoisonOp { res: t.unranked_descriptor(ctx), ..Default::default() }, at);
         let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at);
         self.insert_all_into(b, desc, [(alloc::vec![0], rank), (alloc::vec![1], memory)], at)
     }
@@ -451,7 +448,7 @@ impl FuncToLlvm {
             }
             let mut fields = Vec::new();
             self.expand_input(ctx, pass, old, bare, &mut fields)?;
-            let news: Vec<ValueId> = fields.iter().enumerate().map(|(k, ty)| { let h_ty = ty; b.ssa.block_mut(entry).insert_arg(i + 1 + k, *h_ty, None) }).collect();
+            let news: Vec<ValueId> = fields.iter().enumerate().map(|(k, ty)| b.ssa.block_mut(entry).insert_arg(i + 1 + k, *ty, None)).collect();
             // 同 MLIR：没人用的参数不拼描述符（参数物化只在有使用者时留下）
             if !b.ssa.value(*a).has_uses() {
                 b.ssa.block_mut(entry).erase_arg(i);
@@ -470,8 +467,7 @@ impl FuncToLlvm {
                 let space = t.memref_space(ctx, old).unwrap_or(0);
                 self.insert_all(b, t.descriptor_in(ctx, rank, space), pack_order(rank).map(|k| (LlvmTypes::descriptor_field_pos(k, rank), news[k])), at)
             };
-            let h_outputs = alloc::vec![old];
-            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![desc], outputs: h_outputs, ..Default::default() }, at);
+            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![desc], outputs: alloc::vec![old], ..Default::default() }, at);
             b.ssa.value_mut(*a).replace_all_uses(back);
             b.ssa.block_mut(entry).erase_arg(i);
         }
@@ -635,21 +631,19 @@ impl FuncToLlvm {
             // 同 MLIR `wrapForExternalCallers`：读出描述符、拆开，调原函数，结构体结果写回第一个参数
             let r = b.ssa.op(w).regions()[0];
             let blk = b.ssa.region_mut(r).add_block();
-            let wargs: Vec<ValueId> = w_inputs.iter().map(|ty| { let h_ty = ty; b.ssa.block_mut(blk).add_arg(*h_ty, None) }).collect();
+            let wargs: Vec<ValueId> = w_inputs.iter().map(|ty| b.ssa.block_mut(blk).add_arg(*ty, None)).collect();
             let at = At::End(blk);
             let off = usize::from(struct_result.is_some());
             let mut args = Vec::new();
             for (i, o) in orig_in.iter().enumerate() {
                 let a = wargs[i + off];
                 if t.is_unranked_memref(ctx, *o) {
-                    let h_res = t.unranked_descriptor(ctx);
-                    let loaded = b.value(&llvm::LoadOp { addr: a, res: h_res, ..Default::default() }, at);
+                    let loaded = b.value(&llvm::LoadOp { addr: a, res: t.unranked_descriptor(ctx), ..Default::default() }, at);
                     args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at));
                     args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &[1]), res: t.ptr(ctx), ..Default::default() }, at));
                 } else if let Some(rank) = t.memref_rank(ctx, *o) {
                     let space = t.memref_space(ctx, *o).unwrap_or(0);
-                    let h_res = t.descriptor_in(ctx, rank, space);
-                    let loaded = b.value(&llvm::LoadOp { addr: a, res: h_res, ..Default::default() }, at);
+                    let loaded = b.value(&llvm::LoadOp { addr: a, res: t.descriptor_in(ctx, rank, space), ..Default::default() }, at);
                     for (k, ty) in t.descriptor_fields_in(ctx, rank, space).into_iter().enumerate() {
                         args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &LlvmTypes::descriptor_field_pos(k, rank)), res: ty, ..Default::default() }, at));
                     }
@@ -674,7 +668,7 @@ impl FuncToLlvm {
         // 同 MLIR `wrapExternalFunction`：原函数改成 private 并补上函数体，描述符存到栈上调外部的包装函数
         let r = b.ssa.op(n).regions()[0];
         let blk = b.ssa.region_mut(r).add_block();
-        let nargs: Vec<ValueId> = inputs.iter().map(|ty| { let h_ty = ty; b.ssa.block_mut(blk).add_arg(*h_ty, None) }).collect();
+        let nargs: Vec<ValueId> = inputs.iter().map(|ty| b.ssa.block_mut(blk).add_arg(*ty, None)).collect();
         let at = At::End(blk);
         let mut args = Vec::new();
         if let Some(st) = &struct_result {
@@ -761,13 +755,12 @@ impl FuncToLlvm {
         let old_tys: Vec<Ty> = olds.iter().map(|&v| b.ty(v)).collect();
         let res_tys: Vec<Ty> = old_tys.iter().map(|ty| self.result_type(ctx, pass, *ty, bare)).collect::<Result<_, _>>().map_err(|e: PassError| e.at(op))?;
         let packed = t.packed(ctx, &res_tys);
-        let h_result = packed.iter().copied().collect();
         let c = b.op(
             &llvm::CallOp {
                 callee_operands,
                 callee,
                 op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
-                result: h_result,
+                result: packed.iter().copied().collect(),
                 ..Default::default()
             },
             at,

@@ -3,10 +3,9 @@
 
 use alloc::vec;
 
-use mlircontext::{AttrData, OpId, Ty};
-use mlircontext::At;
-use mlirformat::dialects::llvm;
+use mlircontext::{At, OpId, Ty};
 
+use crate::consts::IrBuild;
 use crate::passes::conversions::{Build, LlvmTypes};
 use super::{FuncAttrs, device_call, mangle};
 
@@ -42,7 +41,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
     let call = match dim {
         Some(d) => {
             let i32t = Ty::I32;
-            let v = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(d.into(), Some(i32t))), res: i32t, ..Default::default() }, At::Before(o));
+            let v = b.llvm_const_bits(ctx, 32, d as u64, At::Before(o));
             device_call(b, o, &mangle(ctx, base, std::slice::from_ref(&i32t), &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
         }
         None => device_call(b, o, &mangle(ctx, base, &[], &[]), Some(ret), &[], vec![], &[], fa, true),

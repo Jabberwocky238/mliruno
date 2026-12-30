@@ -589,7 +589,7 @@ impl Isa for X86 {
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         match reg_of(ctx, cx.ssa.value(src).ty()) {
             Some((RegClass::Float, _)) => cx.val(c, &x86::MovapsRr { src1: src, dst: Vreg::new(VecWidth::X, dst), ..Default::default() }),
             _ => cx.val(c, &x86::MovRr { src, rd: Gpr::q(dst), ..Default::default() }),
@@ -597,7 +597,7 @@ impl Isa for X86 {
     }
 
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         match reg_of(ctx, ty) {
             Some((RegClass::Float, _)) => cx.val(c, &x86::MovupsRm { base: Some(base), index: None, addr: disp(off), dst: Vreg::new(VecWidth::X, rd), ..Default::default() }),
             _ => cx.val(c, &x86::MovRm { base: Some(base), addr: disp(off), rd: Gpr::q(rd), ..Default::default() }),
@@ -605,7 +605,7 @@ impl Isa for X86 {
     }
 
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         match reg_of(ctx, cx.ssa.value(v).ty()) {
             Some((RegClass::Float, _)) => cx.put(c, &x86::MovupsMr { src1: v, base: Some(base), index: None, addr: disp(off), ..Default::default() }),
             _ => cx.put(c, &x86::MovMr { base: Some(base), addr: disp(off), src: v, size: Size::Q, ..Default::default() }),

@@ -165,8 +165,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 插一条单结果的指令，返回结果
     pub(in crate::passes::conversions) fn v<T: Op>(&mut self, t: &T) -> ValueId {
-        let n = self.rw.create(t, self.at);
-        self.rw.ssa().op(n).results()[0]
+        self.rw.create_value(t, self.at)
     }
 
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）

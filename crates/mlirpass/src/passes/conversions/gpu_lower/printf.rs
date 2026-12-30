@@ -7,7 +7,7 @@
 //! - 未指定运行时：不转。
 
 use mlircontext::TypeTrait;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -118,11 +118,6 @@ fn call(b: &mut Build<'_, '_>, name: &str, args: Vec<ValueId>, ret: Ty, at: At) 
     b.value(&llvm::CallOp { callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into()))), callee_operands: args, result: [ret].to_vec(), ..Default::default() }, at)
 }
 
-fn constant(b: &mut Build<'_, '_>, v: i64, bits: u32, at: At) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v.into(), Some(i(ctx, bits)))), res: i(ctx, bits), ..Default::default() }, at)
-}
-
 pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, runtime: Runtime, v: Vendor) {
     let ctx = cx.ctx();
     let nvvm = matches!(v, Vendor::Nvvm);
@@ -185,18 +180,18 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                     md.declare(&mut b, "__ockl_printf_append_args", t.func_type(ctx, &ins, std::slice::from_ref(&i64t)));
                 }
                 md.declare(&mut b, "__ockl_printf_append_string_n", t.func_type(ctx, &[i64t, t.ptr(ctx), i64t, i32t], std::slice::from_ref(&i64t)));
-                let zero64 = constant(&mut b, 0, 64, at);
+                let zero64 = b.llvm_const_bits(ctx, 64, 0, at);
                 let mut desc = call(&mut b, "__ockl_printf_begin", vec![zero64], i64t, at);
                 let (name, n) = md.string(&mut b, &text, 0);
                 let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: t.ptr(ctx), ..Default::default() }, at);
                 let start = gep0(&mut b, addr, n, t.ptr(ctx), at);
-                let len = constant(&mut b, n as i64, 64, at);
-                let one = constant(&mut b, 1, 32, at);
-                let zero = constant(&mut b, 0, 32, at);
+                let len = b.llvm_const_bits(ctx, 64, n as u64, at);
+                let one = b.llvm_const_bits(ctx, 32, 1, at);
+                let zero = b.llvm_const_bits(ctx, 32, 0, at);
                 let last = if p.args.is_empty() { one } else { zero };
                 desc = call(&mut b, "__ockl_printf_append_string_n", vec![desc, start, len, last], i64t, at);
                 for (g, chunk) in p.args.chunks(ARGS_PER_APPEND).enumerate() {
-                    let count = constant(&mut b, chunk.len() as i64, 32, at);
+                    let count = b.llvm_const_bits(ctx, 32, chunk.len() as u64, at);
                     let mut args = vec![desc, count];
                     for &a in chunk {
                         let ty = b.ty(a);
@@ -241,8 +236,7 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
         vals.push(v);
     }
     let st = llvm::LlvmStruct { fields: Some(vals.iter().map(|&v| b.ty(v)).collect()), ..Default::default() }.ty(ctx);
-    let h_res = i(ctx, 64);
-    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::INDEX))), res: h_res, ..Default::default() }, at);
+    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::INDEX))), res: i(ctx, 64), ..Default::default() }, at);
     let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(st)), res: ptr, ..Default::default() }, at);
     for (k, &v) in vals.iter().enumerate() {
         let idx = AttrData::DenseArray { elem: i(ctx, 32), values: vec![0, k as i64].into() };

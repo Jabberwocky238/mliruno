@@ -98,8 +98,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
             n /= 2;
         }
         let num = b.llvm_const_bits(ctx, 32, (n) as u64, at);
-        let h_res = crate::passes::conversions::LlvmTypes::new(0).ptr(ctx);
-        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: ctx.attr(AttrData::Type(elem)), res: h_res, ..Default::default() }, at);
+        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: ctx.attr(AttrData::Type(elem)), res: crate::passes::conversions::LlvmTypes::new(0).ptr(ctx), ..Default::default() }, at);
         args.push(buf);
         dst = Some(buf);
         match &kind {

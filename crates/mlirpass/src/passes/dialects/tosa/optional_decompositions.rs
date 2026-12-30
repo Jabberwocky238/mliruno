@@ -7,7 +7,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::tosa;
 use mlircontext::StaticSingleAssignment;
@@ -115,10 +115,6 @@ fn pad(rw: &mut Rewriter<'_, '_>, v: ValueId, padding: &[i64], value: ValueId, b
     rw.create_value(&tosa::PadOp { input1: v, padding: p, pad_const: value, output: ctx.tensor(&shape, ctx.elem(ty)), ..Default::default() }, before)
 }
 
-fn ints(ctx: &Context, a: Attr) -> Option<Vec<i64>> {
-    Const::ints_of(ctx, a)
-}
-
 /// 除批维外输入、结果都是静态的
 fn static_but_batch(input: &[i64], result: &[i64]) -> bool {
     input.len() == 4 && result.len() == 4 && (1..4).all(|i| input[i] != DYNAMIC && result[i] != DYNAMIC)
@@ -138,7 +134,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
         if !static_but_batch(&in_shape, &out_shape) || w_shape.contains(&DYNAMIC) || w_shape.len() != 4 {
             return false;
         }
-        if !ints(ctx, r.stride).is_some_and(|s| s.iter().all(|&v| v == 1)) || w_shape[0] != 1 || w_shape[1] != 1 {
+        if !Const::ints_of(ctx, r.stride).is_some_and(|s| s.iter().all(|&v| v == 1)) || w_shape[0] != 1 || w_shape[1] != 1 {
             return false;
         }
         let int_or_float = |t: Ty| matches!(ctx.ty_data(t), TypeData::Integer { .. } | TypeData::Float(_));
@@ -150,7 +146,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
         if !zero_point_ok(rw, r.input_zp, izp) || !zero_point_ok(rw, r.weight_zp, wzp) {
             return false;
         }
-        let Some(pads) = ints(ctx, r.pad) else { return false };
+        let Some(pads) = Const::ints_of(ctx, r.pad) else { return false };
         // [N, H, W, C] → [N, H, W, C, 1]
         let mut in_shape5 = in_shape;
         in_shape5.push(1);
@@ -209,7 +205,7 @@ impl<'a> Rule<'a> for TransposeConvNonStrided {
 
     fn rewrite(&self, r: &tosa::TransposeConv2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let (Some(stride), Some(out_pad)) = (ints(ctx, r.stride), ints(ctx, r.out_pad)) else { return false };
+        let (Some(stride), Some(out_pad)) = (Const::ints_of(ctx, r.stride), Const::ints_of(ctx, r.out_pad)) else { return false };
         if stride.iter().any(|&s| s != 1) || out_pad.len() != 4 {
             return false;
         }
@@ -246,7 +242,7 @@ impl<'a> Rule<'a> for TransposeConvStrided {
 
     fn rewrite(&self, r: &tosa::TransposeConv2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let (Some(stride), Some(out_pad)) = (ints(ctx, r.stride), ints(ctx, r.out_pad)) else { return false };
+        let (Some(stride), Some(out_pad)) = (Const::ints_of(ctx, r.stride), Const::ints_of(ctx, r.out_pad)) else { return false };
         if stride.iter().all(|&s| s == 1) || stride.len() != 2 || out_pad.len() != 4 {
             return false;
         }

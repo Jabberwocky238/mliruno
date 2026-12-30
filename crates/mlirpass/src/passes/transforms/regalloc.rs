@@ -425,7 +425,7 @@ pub(super) fn run<I: Isa>(exec: &(impl Executor + Sync), ssa: &mut StaticSingleA
 
 /// 分配之后函数 `f` 的类型：参数取入口块参数（已是物理寄存器类型），没有结果
 fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<(), String> {
-    let ctx = &ssa.ctx().clone();
+    let ctx = ssa.ctx();
     let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
     let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     if let Some(mut func) = ssa.op(f).get::<func::FuncOp>() {
@@ -544,7 +544,7 @@ struct Func<'s, 'a, 'i, I: Isa> {
 
 impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn new(ssa: &'s mut StaticSingleAssignment<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
-        let ctx = &ssa.ctx().clone();
+        let ctx = ssa.ctx();
         let regs = isa.regs(ctx, false);
         let h_ty = phys(ctx, isa, &regs, RegClass::Int, regs.sp);
         let sp1 = ssa.forward(h_ty);
@@ -575,8 +575,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.tail_ok = no_stack_args && frame == 0;
         // 帧对象、栈上传进来的实参经帧指针访问（先用占位值，序言里定义）
         let fp = self.ssa().value(sp_in).has_uses().then(|| {
-            let h_ty = phys(ctx, self.isa, &regs, RegClass::Int, regs.fp);
-            let fp = self.cx.ssa.forward(h_ty);
+            let fp = self.cx.ssa.forward(phys(ctx, self.isa, &regs, RegClass::Int, regs.fp));
             self.cx.ssa.value_mut(sp_in).replace_all_uses(fp);
             fp
         });

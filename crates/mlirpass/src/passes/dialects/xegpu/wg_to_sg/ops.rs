@@ -19,10 +19,6 @@ use super::coords::{self, Bin, as_ofr};
 use super::Cx;
 use crate::behaviors::vector_combine;
 
-fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
-    Const::ints_of(ctx, a).unwrap_or_default()
-}
-
 fn of(ctx: &Context, a: Option<Attr>) -> Option<Layout> {
     a.and_then(|a| Layout::of(a, ctx))
 }
@@ -128,7 +124,7 @@ fn create_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 /// `load_nd` / `store_nd` / `prefetch_nd` 共用：描述符布局、原偏移、各块偏移
 fn nd_offsets(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId, desc: ValueId, statics: Attr, dynamic: &[ValueId]) -> Option<Vec<Vec<Ofr>>> {
     let l = c.info.wg(desc)?.clone();
-    let orig = mixed(&ints(ctx, statics), dynamic);
+    let orig = mixed(&Const::ints_of(ctx, statics).unwrap_or_default(), dynamic);
     let shape = TensorDesc::of(ty(c, desc), ctx)?.shape;
     offsets_list(c, op, &l, &orig, &shape)
 }
@@ -492,8 +488,7 @@ fn constant(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             acc = coords::bin(c.rw, Bin::Add, acc, m, op);
         }
         let b = c.rw.create_value(&vector::BroadcastOp { source: acc, vector: nt, ..Default::default() }, op);
-        let h = nt;
-        ps.push(c.rw.create_value(&arith::AddI { lhs: base, rhs: b, result: h, ..Default::default() }, op));
+        ps.push(c.rw.create_value(&arith::AddI { lhs: base, rhs: b, result: nt, ..Default::default() }, op));
     }
     c.st.set(res, ps);
     true
@@ -546,7 +541,7 @@ fn load_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(l) = c.rw.ssa().op(op).get::<xegpu::LoadMatrixOp>() else { return false };
     let Some(layout) = wg(ctx, l.layout) else { return false };
     let Some(shape) = fixed_vector_dims(ctx, l.res) else { return false };
-    let orig = mixed(&ints(ctx, l.const_offsets), &l.offsets);
+    let orig = mixed(&Const::ints_of(ctx, l.const_offsets).unwrap_or_default(), &l.offsets);
     let Some(offs) = offsets_list(c, op, &layout, &orig, &shape) else { return false };
     let nt = ctx.vector(&layout.sg_shape_and_count(&shape).0, ctx.elem(l.res));
     let new_layout = drop_sg(ctx, Some(&layout));
@@ -563,7 +558,7 @@ fn store_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(s) = c.rw.ssa().op(op).get::<xegpu::StoreMatrixOp>() else { return false };
     let Some(layout) = wg(ctx, s.layout) else { return false };
     let Some(shape) = fixed_vector_dims(ctx, ty(c, s.data)) else { return false };
-    let orig = mixed(&ints(ctx, s.const_offsets), &s.offsets);
+    let orig = mixed(&Const::ints_of(ctx, s.const_offsets).unwrap_or_default(), &s.offsets);
     let Some(offs) = offsets_list(c, op, &layout, &orig, &shape) else { return false };
     let new_layout = drop_sg(ctx, Some(&layout));
     for (v, off) in c.st.pieces(s.data).into_iter().zip(offs) {
@@ -583,8 +578,7 @@ fn step(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let mut ps = Vec::new();
     for o in offs {
         let b = c.rw.create_value(&vector::BroadcastOp { source: o[0], vector: nt, ..Default::default() }, op);
-        let h = nt;
-        ps.push(c.rw.create_value(&arith::AddI { lhs: steps, rhs: b, result: h, ..Default::default() }, op));
+        ps.push(c.rw.create_value(&arith::AddI { lhs: steps, rhs: b, result: nt, ..Default::default() }, op));
     }
     c.st.set(c.rw.ssa().op(op).results()[0], ps);
     true
@@ -596,7 +590,7 @@ fn mask(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(shape) = fixed_vector_dims(ctx, ty(c, res)) else { return false };
     let Some((l, sub, nt, _)) = result_split(ctx, c, op) else { return false };
     let sizes: Vec<ValueId> = match (r.get::<vector::ConstantMaskOp>(), r.get::<vector::CreateMaskOp>()) {
-        (Some(cm), _) => ints(ctx, cm.mask_dim_sizes).into_iter().map(|k| c.rw.index_const(ctx, k, At::Before(op))).collect(),
+        (Some(cm), _) => Const::ints_of(ctx, cm.mask_dim_sizes).unwrap_or_default().into_iter().map(|k| c.rw.index_const(ctx, k, At::Before(op))).collect(),
         (_, Some(cm)) => cm.mask_dim_sizes,
         _ => return false,
     };
@@ -666,7 +660,7 @@ fn multi_reduction(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let (sg_layout, sg_data) = (parent.sg_layout(), parent.sg_data());
     let Some(src_shape) = fixed_vector_dims(ctx, ty(c, m.source)) else { return false };
     let kind = m.kind;
-    let red = ints(ctx, m.reduction_dims);
+    let red = Const::ints_of(ctx, m.reduction_dims).unwrap_or_default();
     let srcs = c.st.pieces(m.source);
     let Some(sg_src) = fixed_vector_dims(ctx, ty(c, srcs[0])) else { return false };
     let elem = ctx.elem(m.dest);

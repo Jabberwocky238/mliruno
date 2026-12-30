@@ -41,10 +41,9 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
     }
 
     fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId> {
-        let ctx = &ssa.ctx().clone();
         // 同上游 `LLVM::AllocaOp::getDefaultValue`：没写过就读到 `llvm.mlir.undef`
-        let u = llvm::UndefOp { res: elem, ..Default::default() };
-        let op = ssa.create(mlircontext::Op::to_op(&u, ctx));
+        let state = mlircontext::Op::to_op(&llvm::UndefOp { res: elem, ..Default::default() }, ssa.ctx());
+        let op = ssa.create(state);
         ssa.op_mut(op).insert(at);
         Some(ssa.op(op).results()[0])
     }
@@ -260,8 +259,7 @@ struct Conv<'s, 'a> {
 impl Conv<'_, '_> {
     /// 类型的位数（按 `before` 外层的数据布局）
     fn bits(&self, t: Ty) -> u32 {
-        let ctx = &self.ssa.ctx().clone();
-        bits(ctx, layout(self.ssa, self.before).flatten(), t).unwrap_or(0)
+        bits(self.ssa.ctx(), layout(self.ssa, self.before).flatten(), t).unwrap_or(0)
     }
 }
 

@@ -24,6 +24,7 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 use crate::passes::conversions::Cast;
 use crate::layout::LlvmTy;
 use crate::Rewriter;
+use crate::consts::IrBuild;
 
 /// 64 位虚拟通用寄存器
 pub(super) const XV: Gpr = Gpr { size: Size::Q, num: None };
@@ -252,8 +253,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
         if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::from_type(ctx, self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        let h_ty = r.ty(ctx);
-        self.rw.add_arg(entry, h_ty)
+        self.rw.add_arg(entry, r.ty(ctx))
     }
 
     /// 进入函数时的 `rsp`（返回地址在 `[rsp]`）
@@ -340,8 +340,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             Test::Flags(f, c) => (f, c),
             Test::Nonzero(v, low) => {
                 let width = if low { Some(x86::OpWidth::W32) } else { width };
-                let t = rw.create_at(&x86::TestRr { src1: v, src2: v, width, ..Default::default() }, at);
-                (rw.ssa().op(t).results()[0], CC_NE)
+                (rw.new_value(&x86::TestRr { src1: v, src2: v, width, ..Default::default() }, at), CC_NE)
             }
             // BIT_TEST 为假：通用层不会给出
             Test::Bit(..) => unreachable!("x86 不按一位跳转"),
@@ -355,8 +354,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if rhs == Err(0)
             && let Some((x, k)) = and_only_for_flags(self.rw.ssa(), v)
         {
-            let t = self.rw.create_at(&x86::TestRi { src1: x, imm: k, width, ..Default::default() }, at);
-            return self.rw.ssa().op(t).results()[0];
+            return self.rw.new_value(&x86::TestRi { src1: x, imm: k, width, ..Default::default() }, at);
         }
         let rw = &mut *self.rw;
         let cmp = match rhs {

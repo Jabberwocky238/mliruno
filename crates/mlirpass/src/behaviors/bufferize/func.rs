@@ -5,7 +5,7 @@
 //! - `func.call`：被调函数分析过时按它的参数读写、返回值别名回答，否则最保守；改写时操作数类型对不上就转换或拷贝。
 //! - `func.return`：只读；随所在函数一起改写。
 
-use crate::consts::Signature;
+use crate::consts::{IrBuild, Signature};
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
@@ -75,7 +75,6 @@ impl<'a> Bufferize<'a> for func::FuncOp {
             }
             let args = b.ssa().block(blk).args().to_vec();
             for v in args {
-                let tensor_id = b.ssa().value(v).ty();
                 let tensor = b.ssa().value(v).ty();
                 if !BufferAnalysis::is_tensor(ctx, tensor) {
                     continue;
@@ -86,8 +85,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                 if uses.is_empty() {
                     continue;
                 }
-                let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, At::Start(blk));
-                let t = b.ssa().op(t).results()[0];
+                let t = b.rw().new_value(&bufferization::ToTensorOp { buffer: v, result: tensor, ..Default::default() }, At::Start(blk));
                 for (u, i) in uses {
                     b.rw().set_operand(u, i, t);
                 }
@@ -104,9 +102,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                     continue;
                 }
                 let buffer = results.get(i).copied().unwrap_or_default();
-                let buffer_ty = buffer;
-                let tb = b.rw().create(&bufferization::ToBufferOp { tensor: v, buffer: buffer_ty, ..Default::default() }, ret);
-                let tb = b.ssa().op(tb).results()[0];
+                let tb = b.rw().create_value(&bufferization::ToBufferOp { tensor: v, buffer, ..Default::default() }, ret);
                 b.rw().set_operand(ret, i, tb);
             }
         }

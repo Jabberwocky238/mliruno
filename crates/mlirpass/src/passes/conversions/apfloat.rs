@@ -11,7 +11,7 @@
 //!   `sitofp` / `uitofp`（`convert_from_int`），`cmpf`（`compare` 返回 `i8`，按谓词比对结果）；
 //! - math：`absf`、`isfinite` / `isinf` / `isnan` / `isnormal`（返回 `i1`）、`fma`。
 
-use crate::consts::Signature;
+use crate::consts::{IrBuild, Signature};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -194,16 +194,11 @@ struct Lower<'r, 's, 'a> {
 }
 
 impl Lower<'_, '_, '_> {
-    fn v(&self, o: OpId) -> ValueId {
-        self.rw.ssa().op(o).results()[0]
-    }
-
     fn constant(&mut self, k: i64, ty: Ty) -> ValueId {
         let ctx = self.rw.ctx();
         let w = ctx.bit_width(ty).unwrap_or(64);
         let value = Const::int(ApInt::new(w, i128::from(k)), ty).into_attr(ctx);
-        let o = self.rw.create_at(&arith::Constant { value, result: ty, ..Default::default() }, self.at);
-        self.v(o)
+        self.rw.new_value(&arith::Constant { value, result: ty, ..Default::default() }, self.at)
     }
 
     /// 没有就在模块开头补声明（上游 `lookupOrCreateFnDecl`）；已有但类型不同时给出（那个函数，报错信息）
@@ -232,8 +227,7 @@ impl Lower<'_, '_, '_> {
         let ctx = self.rw.ctx();
         let results = vec![result];
         let c = func::Call { callee: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into())), operands: args, results, ..Default::default() };
-        let o = self.rw.create_at(&c, self.at);
-        self.v(o)
+        self.rw.new_value(&c, self.at)
     }
 
     /// 浮点按位转成 `i64`
@@ -241,11 +235,9 @@ impl Lower<'_, '_, '_> {
         let ctx = self.rw.ctx();
         let w = ctx.bit_width(self.rw.ssa().value(x).ty()).unwrap_or(64);
         let out_ty = int(ctx, w);
-        let b = self.rw.create_at(&arith::Bitcast { input: x, out: out_ty, ..Default::default() }, self.at);
-        let b = self.v(b);
+        let b = self.rw.new_value(&arith::Bitcast { input: x, out: out_ty, ..Default::default() }, self.at);
         let out_ty = int(ctx, 64);
-        let e = self.rw.create_at(&arith::ExtUI { input: b, out: out_ty, ..Default::default() }, self.at);
-        self.v(e)
+        self.rw.new_value(&arith::ExtUI { input: b, out: out_ty, ..Default::default() }, self.at)
     }
 
     /// `i64` 按位转回浮点 `ty`
@@ -253,11 +245,8 @@ impl Lower<'_, '_, '_> {
         let ctx = self.rw.ctx();
         let w = ctx.bit_width(ty).unwrap_or(64);
         let out_ty = int(ctx, w);
-        let t = self.rw.create_at(&arith::TruncI { input: x, out: out_ty, ..Default::default() }, self.at);
-        let t = self.v(t);
-        let out_ty = ty;
-        let b = self.rw.create_at(&arith::Bitcast { input: t, out: out_ty, ..Default::default() }, self.at);
-        self.v(b)
+        let t = self.rw.new_value(&arith::TruncI { input: x, out: out_ty, ..Default::default() }, self.at);
+        self.rw.new_value(&arith::Bitcast { input: t, out: ty, ..Default::default() }, self.at)
     }
 
     fn sem(&mut self, ty: Ty) -> ValueId {
@@ -295,20 +284,17 @@ impl Lower<'_, '_, '_> {
                 let w = self.constant(i64::from(ctx.bit_width(res).unwrap_or(64)), int(ctx, 32));
                 let u = self.constant(i64::from(*unsigned), int(ctx, 1));
                 let r = self.call("_mlir_apfloat_convert_to_int", vec![si, w, u, b], int(ctx, 64));
-                let out_ty = res;
-                let t = self.rw.create_at(&arith::TruncI { input: r, out: out_ty, ..Default::default() }, self.at);
-                self.v(t)
+                self.rw.new_value(&arith::TruncI { input: r, out: res, ..Default::default() }, self.at)
             }
             Kind::FromInt(unsigned) => {
                 let in_w = ctx.bit_width(self.rw.ssa().value(xs[0]).ty()).unwrap_or(64);
                 let mut b = xs[0];
                 if in_w < 64 {
-                    let o = if *unsigned {
-                        self.rw.create_at(&arith::ExtUI { input: b, out: int(ctx, 64), ..Default::default() }, self.at)
+                    b = if *unsigned {
+                        self.rw.new_value(&arith::ExtUI { input: b, out: int(ctx, 64), ..Default::default() }, self.at)
                     } else {
-                        self.rw.create_at(&arith::ExtSI { input: b, out: int(ctx, 64), ..Default::default() }, self.at)
+                        self.rw.new_value(&arith::ExtSI { input: b, out: int(ctx, 64), ..Default::default() }, self.at)
                     };
-                    b = self.v(o);
                 }
                 let so = self.sem(res);
                 let w = self.constant(i64::from(in_w), int(ctx, 32));
@@ -365,14 +351,12 @@ impl Lower<'_, '_, '_> {
     fn check(&mut self, c: ValueId, vals: &[i64]) -> ValueId {
         let ctx = self.rw.ctx();
         let k = self.constant(vals[0], int(ctx, 8));
-        let first = self.rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: c, rhs: k, result: Ty::I1, ..Default::default() }, self.at);
-        let first = self.v(first);
+        let first = self.rw.new_value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: c, rhs: k, result: Ty::I1, ..Default::default() }, self.at);
         if vals.len() == 1 {
             return first;
         }
         let rest = self.check(c, &vals[1..]);
-        let o = self.rw.create_at(&arith::OrI { lhs: first, rhs: rest, result: Ty::I1, ..Default::default() }, self.at);
-        self.v(o)
+        self.rw.new_value(&arith::OrI { lhs: first, rhs: rest, result: Ty::I1, ..Default::default() }, self.at)
     }
 }
 
@@ -430,8 +414,7 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root
                     outs.push(l.scalar(&kind, &xs, elem_res));
                 }
                 let dest = Shaped::with_elem(l.rw.ssa().value(operands[0]).ty(), elem_res, ctx);
-                let f = l.rw.create_at(&vector::FromElementsOp { elements: outs, dest, ..Default::default() }, l.at);
-                l.v(f)
+                l.rw.new_value(&vector::FromElementsOp { elements: outs, dest, ..Default::default() }, l.at)
             }
             None => l.scalar(&kind, &operands, res),
         };

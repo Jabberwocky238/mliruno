@@ -4,13 +4,13 @@
 //! `cf.switch` 各登记一次，展开到每个分支 op 上时排在登记位置：`cf.cond_br` 上在它自己的规则之后，`cf.switch`
 //! 上在它自己的规则之前，`cf.br` 上在 `BranchOp::canonicalize` 之后（那里已经对唯一的后继做过同样的事，不再重复）。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::collections::HashSet;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Signedness, Ty, ValueId, Context};
-use mlirformat::{ApInt, Const, Shaped, Printer};
+use mlircontext::{At, Attr, AttrData, BlockId, OpId, Signedness, Ty, ValueId, Context};
+use mlirformat::{Const, Shaped, Printer};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, cf, ub};
 
@@ -284,7 +284,7 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                 continue;
             }
             let result_id = rw.ssa().value(t).ty();
-            let s = rw.create(
+            merged.push(rw.create_value(
                 &arith::Select {
                     condition: r.condition,
                     true_value: t,
@@ -293,8 +293,7 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                     ..Default::default()
                 },
                 op,
-            );
-            merged.push(rw.ssa().op(s).results()[0]);
+            ));
         }
         replace_with_br(rw, op, dest, merged)
     }
@@ -340,15 +339,7 @@ impl CondBranchTruthPropagation {
             }
             replaced = true;
             let k = *c.get_or_insert_with(|| {
-                let n = rw.create(
-                    &arith::Constant {
-                        value: Const::int(ApInt::new(1, i128::from(value)), Ty::I1).into_attr(ctx),
-                        result: mlircontext::Ty::I1,
-                        ..Default::default()
-                    },
-                    op,
-                );
-                rw.ssa().op(n).results()[0]
+                rw.int_const(ctx, 1, i64::from(value), At::Before(op))
             });
             rw.set_operand(u.op, u.index as usize, k);
         }

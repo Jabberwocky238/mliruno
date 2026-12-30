@@ -8,7 +8,7 @@
 //!
 //! 上游每一步都建一个中间 op 再替换；这里直接算出最终的 map 与各 pack，只建一次（中间 op 本就会被删掉）。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -16,7 +16,7 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, AttrTrait, Context};
 use mlirformat::{AffineExpr, AffineMap, ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor};
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::linalg_generalize::{GeneralizeTable, maps_of};
 use super::Canonicalize;
@@ -221,14 +221,8 @@ fn dim_of(rw: &mut Rewriter<'_, '_>, v: ValueId, i: usize, before: OpId) -> Opti
     if k != i64::MIN {
         return Some(Ofr::C(k));
     }
-    let c = index_constant(rw, i as i64, before);
+    let c = rw.index_const(ctx, i as i64, At::Before(before));
     Some(Ofr::V(rw.create_value(&tensor::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, before)))
-}
-
-fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    let ctx = rw.ctx();
-    let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-    rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// `out[i] = v[perm[i]]`（上游 `applyPermutationToVector`）
@@ -414,9 +408,7 @@ impl Packer {
             result: mm.result,
             ..Default::default()
         };
-        let v = rw.create_value(&un, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &un)
     }
 }
 

@@ -5,7 +5,7 @@
 
 use mlircontext::AttrTrait;
 use mlirformat::ApInt;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -89,11 +89,9 @@ pub(super) fn to_index(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, from: u3
     let ctx = rw.ctx();
     let bits = t.index_bits();
     if bits > from {
-        let h_res = int(ctx, bits);
-        Cast::make(rw, op, &llvm::SExtOp { arg: v, res: h_res, ..Default::default() })
+        Cast::make(rw, op, &llvm::SExtOp { arg: v, res: int(ctx, bits), ..Default::default() })
     } else if bits < from {
-        let h_res = int(ctx, bits);
-        Cast::make(rw, op, &llvm::TruncOp { arg: v, res: h_res, ..Default::default() })
+        Cast::make(rw, op, &llvm::TruncOp { arg: v, res: int(ctx, bits), ..Default::default() })
     } else {
         v
     }
@@ -139,9 +137,9 @@ impl<'a> Rule<'a> for BlockId {
 pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize, ub: Option<i64>, block: bool) -> ValueId {
     let ctx = rw.ctx();
     if let Some(n) = known(rw, op, !block, d) {
-        return Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(AttrData::int(n.into(), Some(I64))), res: I64, ..Default::default() });
+        return rw.llvm_const_bits(ctx, 64, n as u64, At::Before(op));
     }
-    let c = Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64).into(), Some(I32))), res: I32, ..Default::default() });
+    let c = rw.llvm_const_bits(ctx, 32, d as u64, At::Before(op));
     let range = match (ub, block) {
         (Some(n), _) => Some(range(ctx, 64, 1, n + 1)),
         (None, true) => Some(range(ctx, 64, 1, MAX_THREADS_PER_BLOCK_DIM + 1)),
@@ -189,8 +187,8 @@ impl<'a> Rule<'a> for GridDim {
 /// `mbcnt.lo(-1, 0)` 再 `mbcnt.hi(-1, ·)`（上游 `getLaneId`）
 pub(super) fn lane_id(rw: &mut Rewriter<'_, '_>, op: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let zero = Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(AttrData::int(0.into(), Some(I32))), res: I32, ..Default::default() });
-    let minus1 = Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(AttrData::int((-1i64).into(), Some(I32))), res: I32, ..Default::default() });
+    let zero = rw.llvm_const_bits(ctx, 32, 0, At::Before(op));
+    let minus1 = rw.llvm_const_bits(ctx, 32, u64::MAX, At::Before(op));
     let attrs = |hi: i64| res_attrs(ctx, vec![(ctx.sym("llvm.noundef"), Attr::UNIT), (ctx.sym("llvm.range"), range(ctx, 32, 0, hi).attr(ctx))]);
     let lo = Cast::make(rw, op, &rocdl::MbcntLoOp { in0: minus1, in1: zero, res_attrs: Some(attrs(32)), res: Ty::I32, ..Default::default() });
     Cast::make(rw, op, &rocdl::MbcntHiOp { in0: minus1, in1: lo, res_attrs: Some(attrs(64)), res: Ty::I32, ..Default::default() })
@@ -265,8 +263,6 @@ impl<'a> Rule<'a> for GlobalId {
         let bdim = rw.create_value(&gpu::BlockDimOp { dimension: r.dimension, result: index, ..Default::default() }, op);
         let mul = rw.create_value(&arith::MulI { lhs: bid, rhs: bdim, result: index, ..Default::default() }, op);
         let tid = rw.create_value(&gpu::ThreadIdOp { dimension: r.dimension, result: index, ..Default::default() }, op);
-        let add = rw.create_value(&arith::AddI { lhs: tid, rhs: mul, result: index, ..Default::default() }, op);
-        rw.replace(op, &[add]);
-        true
+        rw.replace_with(op, &arith::AddI { lhs: tid, rhs: mul, result: index, ..Default::default() })
     }
 }

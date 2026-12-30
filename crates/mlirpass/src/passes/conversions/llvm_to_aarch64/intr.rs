@@ -31,9 +31,7 @@ impl<'a> Rule<'a> for FAbs {
         let Some(rd) = fp(rw, r.in_) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
-        let v = e.v(&aarch64::Fabs { rn: x, rd, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &aarch64::Fabs { rn: x, rd, ..Default::default() })
     }
 }
 
@@ -124,9 +122,7 @@ impl<'a> Rule<'a> for MaxNum {
         let Some(rd) = fp(rw, r.a) else { return false };
         let mut e = Emit::new(rw, op);
         let (Some(x), Some(y)) = (e.get(r.a), e.get(r.b)) else { return false };
-        let v = e.v(&aarch64::Fmaxnm { rn: x, rm: y, rd, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &aarch64::Fmaxnm { rn: x, rm: y, rd, ..Default::default() })
     }
 }
 
@@ -139,9 +135,7 @@ impl<'a> Rule<'a> for MinNum {
         let Some(rd) = fp(rw, r.a) else { return false };
         let mut e = Emit::new(rw, op);
         let (Some(x), Some(y)) = (e.get(r.a), e.get(r.b)) else { return false };
-        let v = e.v(&aarch64::Fminnm { rn: x, rm: y, rd, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &aarch64::Fminnm { rn: x, rm: y, rd, ..Default::default() })
     }
 }
 

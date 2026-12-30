@@ -71,19 +71,16 @@ fn join(rw: &mut Rewriter<'_, '_>, before: OpId, t: &LlvmTy, xs: &[ValueId]) -> 
         return Some(Cast::to(rw, x, t, before));
     }
     let outputs = alloc::vec![t];
-    let c = rw.create(&UnrealizedConversionCast { inputs: xs.to_vec(), outputs, ..Default::default() }, before);
-    Some(rw.ssa().op(c).results()[0])
+    Some(rw.create_value(&UnrealizedConversionCast { inputs: xs.to_vec(), outputs, ..Default::default() }, before))
 }
 
 /// 各叶子在寄存器里的部分（`parts[i]` 为第 i 个叶子的，见 `Class::parts`）拼成 `ty` 类型的聚合值，插在 `before` 前
 pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: Ty, leaves: &[Leaf], parts: &[Vec<ValueId>]) -> Option<ValueId> {
     let ctx = rw.ctx();
-    let undef = rw.create(&llvm::UndefOp { res: ty, ..Default::default() }, before);
-    let mut cur = rw.ssa().op(undef).results()[0];
+    let mut cur = rw.create_value(&llvm::UndefOp { res: ty, ..Default::default() }, before);
     for ((path, lt, _), xs) in leaves.iter().zip(parts) {
         let x = join(rw, before, lt, xs)?;
-        let ins = rw.create(&llvm::InsertValueOp { container: cur, value: x, position: position(ctx, path), res: ty, ..Default::default() }, before);
-        cur = rw.ssa().op(ins).results()[0];
+        cur = rw.create_value(&llvm::InsertValueOp { container: cur, value: x, position: position(ctx, path), res: ty, ..Default::default() }, before);
     }
     Some(cur)
 }
@@ -102,8 +99,7 @@ pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext
         };
         let mut cur = b.value(&llvm::UndefOp { res: ty, ..Default::default() }, At::Before(first));
         for (k, (path, lt, _)) in leaves.iter().enumerate() {
-            let h_ty = lt.ir(ctx)?;
-            let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None);
+            let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, lt.ir(ctx)?, None);
             cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: position(ctx, path), res: ty, ..Default::default() }, At::Before(first));
         }
         b.ssa.value_mut(a).replace_uses_if(cur, |_| true);

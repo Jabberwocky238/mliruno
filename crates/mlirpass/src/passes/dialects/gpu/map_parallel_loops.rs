@@ -68,7 +68,7 @@ fn has_mapping(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 
 /// MLIR `mapParallelOp`
 fn map(ssa: &mut StaticSingleAssignment<'_>, o: OpId, level: usize, policy: MappingPolicy) {
-    let ctx = &ssa.ctx().clone();
+    let ctx = ssa.ctx();
     let Some(p) = ssa.op(o).get::<scf::ParallelOp>() else { return };
     let nested_in_parallel = ssa.op(o).ancestors().any(|a| ssa.op(a).is::<scf::ParallelOp>());
     if has_mapping(ssa, o) || (level == 0 && nested_in_parallel) {

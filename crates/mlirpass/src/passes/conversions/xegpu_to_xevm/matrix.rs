@@ -2,10 +2,10 @@
 //! 共享内存基址（i32）加按 `mem_layout` 算出的线性偏移（同上游 `MemDescType::getLinearOffsets`）
 
 use mlirformat::Shaped;
-use crate::consts::CtxBuild;
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{AttrData, OpId, Ty, ValueId, TypeTrait, Context};
+use mlircontext::{OpId, Ty, ValueId, TypeTrait, Context};
 use mlircontext::At;
 use mlirformat::dialects::{arith, llvm, xegpu, xevm};
 
@@ -47,15 +47,11 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     }
     let at = At::Before(o);
     let lin = layout.linear(b, &offsets, at);
-    let out_ty = mlircontext::Ty::I32;
-    let lin = b.value(&arith::IndexCastUI { input: lin, out: out_ty, ..Default::default() }, at);
-    let size = b.value(&arith::Constant { value: ctx.attr(AttrData::int((eb / 8).into(), Some(Ty::I32))), result: mlircontext::Ty::I32, ..Default::default() }, at);
-    let result_ty = mlircontext::Ty::I32;
-    let off = b.value(&arith::MulI { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, at);
-    let result_ty = mlircontext::Ty::I32;
-    let addr = b.value(&arith::AddI { lhs: base, rhs: off, result: result_ty, ..Default::default() }, at);
-    let h_res = mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr<3>");
-    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
+    let lin = b.value(&arith::IndexCastUI { input: lin, out: Ty::I32, ..Default::default() }, at);
+    let size = b.int_const(ctx, 32, eb / 8, at);
+    let off = b.value(&arith::MulI { lhs: lin, rhs: size, result: Ty::I32, ..Default::default() }, at);
+    let addr = b.value(&arith::AddI { lhs: base, rhs: off, result: Ty::I32, ..Default::default() }, at);
+    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr<3>"), ..Default::default() }, at);
     if block_io {
         let n = Shaped::of(data_ty, ctx).and_then(|s| s.shape).map_or(1, |_| super::lanes(ctx, data_ty));
         let int_ty = vec_of(ctx, n, ctx.int(eb as u32));
@@ -69,8 +65,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
                 Conv::replace(b, o, v);
             }
             Some(d) => {
-                let result_ty = int_ty;
-                let d = if vec_ty != int_ty { b.value(&mlirformat::dialects::vector::BitCastOp { source: d, result: result_ty, ..Default::default() }, at) } else { d };
+                let d = if vec_ty != int_ty { b.value(&mlirformat::dialects::vector::BitCastOp { source: d, result: int_ty, ..Default::default() }, at) } else { d };
                 b.op(&xevm::BlockStoreOp { ptr, val: d, ..Default::default() }, at);
                 b.ssa.op_mut(o).erase();
             }
@@ -136,7 +131,7 @@ impl MemStrides {
 
     fn index(b: &mut Build<'_, '_>, k: i64, at: At) -> ValueId {
         let ctx = &b.ssa.ctx().clone();
-        b.value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at)
+        b.index_const(ctx, k, at)
     }
 
     fn value(b: &mut Build<'_, '_>, x: &Ofr, at: At) -> ValueId {

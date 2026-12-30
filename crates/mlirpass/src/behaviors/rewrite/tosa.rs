@@ -606,8 +606,7 @@ impl<'a> Rule<'a> for PadSliceOptimization {
         }
         let padding = tosa_const_shape(rw, &new_pads, pad_op);
         let new_pad_ty = ctx.tensor(&new_shape, ctx.elem(in_ty));
-        let output_ty = new_pad_ty;
-        let new_pad = rw.create_value(&tosa::PadOp { input1: pad.input1, padding, pad_const: pad.pad_const, output: output_ty, ..Default::default() }, pad_op);
+        let new_pad = rw.create_value(&tosa::PadOp { input1: pad.input1, padding, pad_const: pad.pad_const, output: new_pad_ty, ..Default::default() }, pad_op);
         let start = tosa_const_shape(rw, &new_starts, op);
         rw.replace_with(op, &tosa::SliceOp { input1: new_pad, start, size: r.size, output: r.output, ..Default::default() })
     }

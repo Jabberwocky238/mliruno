@@ -6,7 +6,7 @@
 //! 其余 nvgpu op 暂不转换。
 
 use mlirformat::Shaped;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -93,10 +93,6 @@ fn vec_of(ctx: &Context, n: i64, e: Ty) -> Ty {
     ctx.vector(&[n], e)
 }
 
-fn int_array(ctx: &Context, v: &[i64]) -> Attr {
-    ctx.int_array(v)
-}
-
 /// 标量 / 多维 / 需补齐的输入先变成补齐的一维向量再转换（上游 `NVGPUFPCanonicalizePattern`）；改写了返回新的 nvgpu op
 fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let ctx = &b.ssa.ctx().clone();
@@ -137,7 +133,7 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     if pad {
         let pt = vec_of(ctx, padded, se);
         let zero = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(pt) }), result: pt, ..Default::default() }, at);
-        v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: int_array(ctx, &[0]), strides: int_array(ctx, &[1]), result: pt, ..Default::default() }, at);
+        v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: ctx.int_array(&[0]), strides: ctx.int_array(&[1]), result: pt, ..Default::default() }, at);
     }
     let ct = vec_of(ctx, if pad { padded } else { n }, de);
     let new = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
@@ -149,7 +145,7 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let mut res = b.ssa.op(new).results()[0];
     let after = At::Before(o);
     if pad {
-        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: int_array(ctx, &[0]), sizes: int_array(ctx, &[n]), strides: int_array(ctx, &[1]), result: vec_of(ctx, n, de), ..Default::default() }, after);
+        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: ctx.int_array(&[0]), sizes: ctx.int_array(&[n]), strides: ctx.int_array(&[1]), result: vec_of(ctx, n, de), ..Default::default() }, after);
     }
     if multi {
         res = b.value(&vector::ShapeCastOp { source: res, result: out, ..Default::default() }, after);
@@ -178,7 +174,7 @@ impl Em<'_, '_, '_> {
 
     fn c64(&mut self, v: i64) -> ValueId {
         let ctx = &self.b.ssa.ctx().clone();
-        self.put(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v.into(), Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() })
+        self.b.llvm_const_bits(ctx, 64, v as u64, self.at)
     }
 
     fn bc(&mut self, v: ValueId, res: Ty) -> ValueId {

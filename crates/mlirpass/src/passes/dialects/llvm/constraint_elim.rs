@@ -13,10 +13,10 @@
 
 
 use functable::Executor;
-use mlircontext::{AttrData, OpId, Traits};
-use mlirformat::dialects::llvm::self;
+use mlircontext::{OpId, Traits};
 use mlircontext::{At, StaticSingleAssignment};
 
+use crate::consts::IrBuild;
 use crate::analysis::decide_by_constraints;
 use crate::passes::conversions::Build;
 
@@ -56,7 +56,7 @@ impl<E: Executor + Sync> Pass<E> for ConstraintElimination {
             let decided = decide_by_constraints(ssa, &cfg, &rng);
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(k)), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(o));
+                let c = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, 1, u64::from(k), At::Before(o));
                 ssa.value_mut(res).replace_all_uses(c);
                 ssa.op_mut(o).erase();
             }

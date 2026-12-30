@@ -320,7 +320,7 @@ pub(super) fn halves<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> 
 
 /// 扩展到 `i128`（值已按约定符号扩展到 64 位）
 pub(super) fn extend<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
-    let ctx = &e.ir().ctx().clone();
+    let ctx = e.rw().ctx();
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }

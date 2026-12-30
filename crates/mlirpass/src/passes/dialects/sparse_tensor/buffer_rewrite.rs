@@ -6,7 +6,7 @@
 //!
 //! 同上游用贪心驱动（顺带折叠）。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -52,32 +52,19 @@ impl<E: Executor + Sync> Pass<E> for SparseBufferRewrite {
     }
 }
 
-fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let ctx = rw.ctx();
-    let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-    let c = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
-    rw.ssa().op(c).results()[0]
-}
-
 fn zero(rw: &mut Rewriter<'_, '_>, ty: Ty, at: At) -> ValueId {
     let ctx = rw.ctx();
     let s = match ctx.ty_data(ty) {
         TypeData::Float(k) => Scalar::Float(mlirformat::ApFloat::from_f64(*k, 0.0).expect("能表示 0")),
         _ => Scalar::Int(ApInt::new(Shaped::int_width_of(ty, ctx).map_or(64, |(w, _)| w), 0)),
     };
-    let c = rw.create_at(&arith::Constant { value: Const::scalar(s, ty).into_attr(ctx), result: ty, ..Default::default() }, at);
-    rw.ssa().op(c).results()[0]
-}
-
-fn value_at(rw: &mut Rewriter<'_, '_>, t: &impl for<'b> mlircontext::Op, at: At) -> ValueId {
-    let o = rw.create_at(t, at);
-    rw.ssa().op(o).results()[0]
+    rw.new_value(&arith::Constant { value: Const::scalar(s, ty).into_attr(ctx), result: ty, ..Default::default() }, at)
 }
 
 /// `buffer[offset .. offset + size]` 的一维子视图（偏移、大小、步长都按值给，同上游）
 fn subview(rw: &mut Rewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: ValueId, at: At) -> Option<ValueId> {
     let ctx = rw.ctx();
-    let one = index(rw, 1, at);
+    let one = rw.index_const(ctx, 1, at);
     let src = rw.ssa().value(buffer).ty();
     let d = i64::MIN;
     let result = ViewTypes::subview(ctx, src, &[d], &[d], &[d], &[d])?;
@@ -93,7 +80,7 @@ fn subview(rw: &mut Rewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: Va
         result,
         ..Default::default()
     };
-    Some(value_at(rw, &v, at))
+    Some(rw.new_value(&v, at))
 }
 
 fn fill(rw: &mut Rewriter<'_, '_>, value: ValueId, buffer: ValueId, at: At) {
@@ -110,45 +97,43 @@ impl<'a> Rule<'a> for PushBack {
     fn rewrite(&self, r: &sparse_tensor::PushBackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let at = At::Before(op);
-        let c0 = index(rw, 0, at);
+        let c0 = rw.index_const(ctx, 0, at);
         let mut buffer = r.in_buffer;
-        let capacity = value_at(rw, &memref::DimOp { source: buffer, index: c0, result: Ty::INDEX, ..Default::default() }, at);
+        let capacity = rw.new_value(&memref::DimOp { source: buffer, index: c0, result: Ty::INDEX, ..Default::default() }, at);
         let n = match r.n {
             Some(n) => n,
-            None => index(rw, 1, at),
+            None => rw.index_const(ctx, 1, at),
         };
-        let new_size = value_at(rw, &arith::AddI { lhs: r.cur_size, rhs: n, result: Ty::INDEX, ..Default::default() }, at);
+        let new_size = rw.new_value(&arith::AddI { lhs: r.cur_size, rhs: n, result: Ty::INDEX, ..Default::default() }, at);
         let n_is_one = rw.ssa().value(n).defining::<arith::Constant>().and_then(|c| Const::of(ctx, c.value)).and_then(|k| k.scalar_i64()) == Some(1);
         let elem = rw.ssa().value(r.value).ty();
         let Some(s) = Shaped::of(ctx.tensor(&[i64::MIN], elem), ctx) else { return false };
         let buffer_ty = ctx.shaped(Shaped { kind: mlircontext::ShapedKind::MemRef, ..s });
         if !r.inbounds {
-            let cond = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: capacity, result: Ty::I1, ..Default::default() }, at);
-            let c2 = index(rw, 2, at);
-            let results_ty: Vec<Ty> = vec![buffer_ty];
-            let if_op = rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
+            let cond = rw.new_value(&arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: capacity, result: Ty::I1, ..Default::default() }, at);
+            let c2 = rw.index_const(ctx, 2, at);
+            let if_op = rw.create_at(&scf::If { condition: cond, results: vec![buffer_ty], ..Default::default() }, at);
             let then_b = rw.add_block(rw.ssa().op(if_op).regions()[0]);
             let else_b = rw.add_block(rw.ssa().op(if_op).regions()[1]);
             let then_at = At::End(then_b);
             let cap = if n_is_one {
-                value_at(rw, &arith::MulI { lhs: capacity, rhs: c2, result: Ty::INDEX, ..Default::default() }, then_at)
+                rw.new_value(&arith::MulI { lhs: capacity, rhs: c2, result: Ty::INDEX, ..Default::default() }, then_at)
             } else {
                 // 翻倍到放得下为止
-                let results_ty: Vec<Ty> = vec![Ty::INDEX];
-                let w = rw.create_at(&scf::While { inits: vec![capacity], results: results_ty, ..Default::default() }, then_at);
+                let w = rw.create_at(&scf::While { inits: vec![capacity], results: vec![Ty::INDEX], ..Default::default() }, then_at);
                 let before = rw.add_block(rw.ssa().op(w).regions()[0]);
                 let arg = rw.add_arg(before, mlircontext::Ty::INDEX);
-                let cap = value_at(rw, &arith::MulI { lhs: arg, rhs: c2, result: Ty::INDEX, ..Default::default() }, At::End(before));
-                let c = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: cap, result: Ty::I1, ..Default::default() }, At::End(before));
+                let cap = rw.new_value(&arith::MulI { lhs: arg, rhs: c2, result: Ty::INDEX, ..Default::default() }, At::End(before));
+                let c = rw.new_value(&arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: cap, result: Ty::I1, ..Default::default() }, At::End(before));
                 rw.create_at(&scf::ConditionOp { condition: c, args: vec![cap], ..Default::default() }, At::End(before));
                 let after = rw.add_block(rw.ssa().op(w).regions()[1]);
                 let a = rw.add_arg(after, mlircontext::Ty::INDEX);
                 rw.create_at(&scf::YieldOp { results: vec![a], ..Default::default() }, At::End(after));
                 rw.ssa().op(w).results()[0]
             };
-            let new_buffer = value_at(rw, &memref::ReallocOp { source: buffer, dynamic_result_size: vec![cap], result: buffer_ty, ..Default::default() }, then_at);
+            let new_buffer = rw.new_value(&memref::ReallocOp { source: buffer, dynamic_result_size: vec![cap], result: buffer_ty, ..Default::default() }, then_at);
             if self.init {
-                let fill_size = value_at(rw, &arith::SubI { lhs: cap, rhs: new_size, result: Ty::INDEX, ..Default::default() }, then_at);
+                let fill_size = rw.new_value(&arith::SubI { lhs: cap, rhs: new_size, result: Ty::INDEX, ..Default::default() }, then_at);
                 let z = zero(rw, elem, then_at);
                 let Some(sub) = subview(rw, new_buffer, new_size, fill_size, then_at) else { return false };
                 fill(rw, z, sub, then_at);

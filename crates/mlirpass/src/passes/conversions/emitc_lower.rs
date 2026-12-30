@@ -111,7 +111,5 @@ pub(super) fn adapt(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Ty, before: OpId)
     if rw.ssa().value(v).ty() == ty {
         return v;
     }
-    let dest_ty = ty;
-    let c = rw.create(&emitc::CastOp { source: v, dest: dest_ty, ..Default::default() }, before);
-    rw.ssa().op(c).results()[0]
+    rw.create_value(&emitc::CastOp { source: v, dest: ty, ..Default::default() }, before)
 }

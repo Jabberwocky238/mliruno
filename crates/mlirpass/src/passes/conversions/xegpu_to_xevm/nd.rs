@@ -83,8 +83,7 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
     let h = Conv::ofr(b, &sizes[rank - 2], i32t, at);
     let pitch = Conv::ofr(b, &strides[rank - 2], i32t, at);
     let p64 = vec_of(ctx, 4, Ty::I64);
-    let result_ty = p64;
-    let mut as64 = b.value(&vector::BitCastOp { source: payload, result: result_ty, ..Default::default() }, at);
+    let mut as64 = b.value(&vector::BitCastOp { source: payload, result: p64, ..Default::default() }, at);
     as64 = b.value(&vector::InsertOp { value_to_store: base, dest: as64, static_position: ctx.dense_array(64, &[0]), result: p64, ..Default::default() }, at);
     payload = b.value(&vector::BitCastOp { source: as64, result: payload_ty, ..Default::default() }, at);
     for (v, pos) in [(w, 2), (h, 3), (pitch, 4)] {
@@ -136,8 +135,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     if rank >= 2 {
         let ebs = b.int_const(ctx, 32, ebits / 8, at);
         let p64t = vec_of(ctx, 4, Ty::I64);
-        let result_ty = p64t;
-        let as64 = b.value(&vector::BitCastOp { source: payload, result: result_ty, ..Default::default() }, at);
+        let as64 = b.value(&vector::BitCastOp { source: payload, result: p64t, ..Default::default() }, at);
         let extract = |b: &mut Build<'_, '_>, v: ValueId, pos: i64, t: Ty| { let result = t; b.value(&vector::ExtractOp { source: v, static_position: ctx.dense_array(64, &[pos]), result, ..Default::default() }, at) };
         let base = extract(b, as64, 0, Ty::I64);
         let w = extract(b, payload, 2, i32t);
@@ -146,14 +144,11 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
         let mut off_w = Conv::ofr(b, &offsets[rank - 1], i32t, at);
         let off_h = Conv::ofr(b, &offsets[rank - 2], i32t, at);
         let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: ptr_t, ..Default::default() }, at);
-        let result_ty = i32t;
-        let mut wb = b.value(&arith::MulI { lhs: w, rhs: ebs, result: result_ty, ..Default::default() }, at);
-        let result_ty = i32t;
-        let mut pb = b.value(&arith::MulI { lhs: pitch, rhs: ebs, result: result_ty, ..Default::default() }, at);
+        let mut wb = b.value(&arith::MulI { lhs: w, rhs: ebs, result: i32t, ..Default::default() }, at);
+        let mut pb = b.value(&arith::MulI { lhs: pitch, rhs: ebs, result: i32t, ..Default::default() }, at);
         if wscale > 1 {
             let l = b.int_const(ctx, 32, i64::from(wscale.trailing_zeros()), at);
-            let result_ty = mlircontext::Ty::I32;
-            let shr = |b: &mut Build<'_, '_>, v: ValueId| b.value(&arith::ShRSI { lhs: v, rhs: l, result: result_ty, ..Default::default() }, at);
+            let shr = |b: &mut Build<'_, '_>, v: ValueId| b.value(&arith::ShRSI { lhs: v, rhs: l, result: Ty::I32, ..Default::default() }, at);
             wb = shr(b, wb);
             pb = shr(b, pb);
             off_w = shr(b, off_w);
@@ -208,15 +203,14 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     let i64t = Ty::I64;
     let off = Conv::ofr(b, &offsets[0], i64t, at);
     let ebs_n = ebits / 8;
-    let ebs = b.value(&arith::Constant { value: ctx.attr(AttrData::int(i128::from(ebs_n), Some(Ty::I64))), result: i64t, ..Default::default() }, at);
+    let ebs = b.int_const(ctx, 64, ebs_n, at);
     // createOrFold：常量相乘、乘 1、加 0 直接折掉
     let byte_off = match (b.ssa.const_int(off).map(ApInt::signed), ebs_n) {
-        (Some(k), n) => b.value(&arith::Constant { value: ctx.attr(AttrData::int(i128::from(k as i64 * n), Some(Ty::I64))), result: i64t, ..Default::default() }, at),
+        (Some(k), n) => b.int_const(ctx, 64, k as i64 * n, at),
         (None, 1) => off,
         _ => b.value(&arith::MulI { lhs: off, rhs: ebs, result: i64t, ..Default::default() }, at),
     };
-    let result_ty = i64t;
-    let addr = if b.ssa.const_int(byte_off).map(ApInt::signed) == Some(0) { payload } else { b.value(&arith::AddI { lhs: payload, rhs: byte_off, result: result_ty, ..Default::default() }, at) };
+    let addr = if b.ssa.const_int(byte_off).map(ApInt::signed) == Some(0) { payload } else { b.value(&arith::AddI { lhs: payload, rhs: byte_off, result: i64t, ..Default::default() }, at) };
     let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_t, ..Default::default() }, at);
     match kind {
         Kind::Store { val, cc } => {

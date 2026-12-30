@@ -78,8 +78,7 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
         let y = UniqueYield::of(b.ssa(), self.region).ok_or_else(|| BufferizeError::from("'scf.execute_region' op op without unique scf.yield is not supported"))?;
         let types: Vec<Ty> = b.ssa().op(y).operands().iter().map(|&v| b.ssa().value(v).ty()).collect();
         let blocks = b.ssa().region(self.region).blocks().to_vec();
-        let result_ty = types;
-        let new = b.rw().create(&scf::ExecuteRegion { no_inline: self.no_inline, result: result_ty, ..Default::default() }, op);
+        let new = b.rw().create(&scf::ExecuteRegion { no_inline: self.no_inline, result: types, ..Default::default() }, op);
         let dst = b.ssa().op(new).regions()[0];
         b.rw().inline_region(self.region, dst);
         for blk in blocks {
@@ -90,13 +89,12 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
         let mut at = At::After(new);
         let mut with = Vec::with_capacity(news.len());
         for (&o, &n) in olds.iter().zip(&news) {
-            let ty_id = b.ssa().value(o).ty();
             let ty = b.ssa().value(o).ty();
             if !BufferAnalysis::is_tensor(ctx, ty) {
                 with.push(n);
                 continue;
             }
-            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: n, result: ty_id, ..Default::default() }, at);
+            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: n, result: ty, ..Default::default() }, at);
             at = At::After(t);
             with.push(b.ssa().op(t).results()[0]);
         }

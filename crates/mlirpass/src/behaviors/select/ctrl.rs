@@ -89,7 +89,7 @@ impl<'a> Select<'a> for llvm::BrOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return false };
         let Some(args) = pass_args(ctx, e, &r.dest_operands) else { return false };
@@ -104,7 +104,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         if super::overflow::select_branch(ctx, e, op, r) {
             return true;
@@ -279,7 +279,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let s = match switch_prepare(ctx, e, op, self) {
             Ok(s) => s,
             Err(done) => return done,

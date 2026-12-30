@@ -25,7 +25,7 @@
 //! 外层合并后统一往模块里加声明；模块级的 `memref.global` 在外层原地转。
 
 use mlirformat::dialects::llvm::IntegerOverflowFlags;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -555,16 +555,14 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 值存到栈上（`alloca` + `store`），返回地址
     fn promote(&mut self, ctx: &Context, v: ValueId, one: ValueId) -> ValueId {
         let ty = self.b.ty(v);
-        let h_res = self.t.ptr(ctx);
-        let p = self.b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(ty)), res: h_res, ..Default::default() }, self.at);
+        let p = self.b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(ty)), res: self.t.ptr(ctx), ..Default::default() }, self.at);
         self.b.op(&llvm::StoreOp { value: v, addr: p, ..Default::default() }, self.at);
         p
     }
 
     /// 一个 `elem` 的字节数，同 MLIR `getSizeInBytes`：`ptrtoint(getelementptr null[1])`
     fn elem_bytes(&mut self, ctx: &Context, elem: Ty) -> ValueId {
-        let h_res = self.t.ptr(ctx);
-        let null = self.b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, self.at);
+        let null = self.b.value(&llvm::ZeroOp { res: self.t.ptr(ctx), ..Default::default() }, self.at);
         let g = self.gep_const(ctx, null, &[1], elem);
         let res = self.t.index(ctx);
         self.b.value(&llvm::PtrToIntOp { arg: g, res, ..Default::default() }, self.at)
@@ -690,7 +688,7 @@ impl MemRefToLlvm {
                     bytes = d.round_up(ctx, bytes, a);
                 }
                 let ptr = t.ptr(ctx);
-                let call = d.b.op(
+                let mut p = d.b.value(
                     &llvm::CallOp {
                         callee_operands: alloc::vec![a, bytes],
                         callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(callee)]).into()))),
@@ -701,7 +699,6 @@ impl MemRefToLlvm {
                     d.at,
                 );
                 need.insert(callee);
-                let mut p = d.b.ssa.op(call).results()[0];
                 if lay.space != 0 {
                     p = d.addrspacecast(p, lay.ptr);
                 }
@@ -722,7 +719,7 @@ impl MemRefToLlvm {
                 bytes = d.add(ctx, bytes, a);
             }
             let ptr = t.ptr(ctx);
-            let call = d.b.op(
+            let mut allocated = d.b.value(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![bytes],
                     callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(callee)]).into()))),
@@ -733,7 +730,6 @@ impl MemRefToLlvm {
                 d.at,
             );
             need.insert(callee);
-            let mut allocated = d.b.ssa.op(call).results()[0];
             // 同 MLIR `castAllocFuncResult`：地址空间不是 0 时 `addrspacecast`
             if lay.space != 0 {
                 allocated = d.addrspacecast(allocated, lay.ptr);
@@ -926,7 +922,7 @@ impl MemRefToLlvm {
         if let Some(x) = d.b.ssa.op(o).get::<memref::AssumeAlignmentOp>() {
             let (m, lay) = d.desc(ctx, x.memref)?;
             let ptr = d.address(ctx, m, &lay, &[]);
-            let cond = d.b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(true)), res: Ty::I1, ..Default::default() }, d.at);
+            let cond = d.b.llvm_const_bits(ctx, 1, 1, d.at);
             let align: i64 = match ctx.attr_data(x.alignment) {
                 a @ AttrData::Int { .. } => a.as_i64()?,
                 _ => return None,
@@ -1022,7 +1018,7 @@ impl MemRefToLlvm {
                     let (m, lay) = d.desc(ctx, v)?;
                     ptrs.push(d.address(ctx, m, &lay, &[]));
                 }
-                let cond = d.b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(true)), res: Ty::I1, ..Default::default() }, d.at);
+                let cond = d.b.llvm_const_bits(ctx, 1, 1, d.at);
                 for i in 0..ptrs.len() - 1 {
                     for j in i + 1..ptrs.len() {
                         d.b.op(

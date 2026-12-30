@@ -27,6 +27,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::InductionRanges;
 use crate::passes::conversions::Build;
+use super::vec_build::int_const;
 
 use crate::analysis::{edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
@@ -155,15 +156,14 @@ impl IndVarSimplify {
                     if !ssa.value(b).has_uses() {
                         continue;
                     }
-                    let ty_id = ssa.value(b).ty();
                     let ty = ssa.value(b).ty();
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = if d == 0 {
                         args[i]
                     } else {
                         let mut bld = Build::new(ssa, cx.dialects());
-                        let dc = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64) as i128, Some(ty))), res: ty_id, ..Default::default() }, at);
-                        bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: ty_id, ..Default::default() }, at)
+                        let dc = int_const(&mut bld, ty, d as i64, at);
+                        bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: ty, ..Default::default() }, at)
                     };
                     // repl 只用到 a，不用 b：b 的用处全部换掉
                     ssa.value_mut(b).replace_all_uses(repl);
@@ -265,18 +265,17 @@ impl IndVarSimplify {
                         let ty = ssa.value(args[j]).ty();
                         D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
                     };
-                    let ty_id = ssa.value(b).ty();
                     let ty = ssa.value(b).ty();
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = match d {
                         D::Const(0) => a,
                         D::Const(d) => {
                             let mut bld = Build::new(ssa, cx.dialects());
-                            let dc = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64) as i128, Some(ty))), res: ty_id, ..Default::default() }, at);
-                            bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty_id, ..Default::default() }, at)
+                            let dc = int_const(&mut bld, ty, d as i64, at);
+                            bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty, ..Default::default() }, at)
                         }
                         D::Value(dv) => {
-                            Build::new(ssa, cx.dialects()).value(&llvm::AddOp { lhs: a, rhs: dv, res: ty_id, ..Default::default() }, at)
+                            Build::new(ssa, cx.dialects()).value(&llvm::AddOp { lhs: a, rhs: dv, res: ty, ..Default::default() }, at)
                         }
                     };
                     for u in uses {
@@ -333,11 +332,10 @@ impl IndVarSimplify {
                     (end <= ApInt::low_bits(u64::MAX, w)).then_some((a, end))
                 });
                 let Some((i, end)) = counter else { continue };
-                let ty_id = ssa.value(i).ty();
                 let ty = ssa.value(i).ty();
                 let pred = if cmp.predicate == ICmpPredicate::Eq { ICmpPredicate::Uge } else { ICmpPredicate::Ult };
                 let mut b = Build::new(ssa, cx.dialects());
-                let k = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(end as i128, Some(ty))), res: ty_id, ..Default::default() }, At::Before(term));
+                let k = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(end as i128, Some(ty))), res: ty, ..Default::default() }, At::Before(term));
                 let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: mlircontext::Ty::I1, ..Default::default() }, At::Before(term));
                 let old = br.condition;
                 ssa.value_mut(old).replace_uses_if(new, |u| u.op == term);

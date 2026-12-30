@@ -29,6 +29,7 @@ use mlirformat::dialects::{builtin, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::{case_values, Build};
+use super::vec_build::int_const;
 
 use crate::{BranchTable, Pass, PassCx, PassError};
 
@@ -200,10 +201,9 @@ fn split_runs<'a>(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, branches
         taken[i..=j].iter_mut().for_each(|t| *t = true);
         let (table, next) = (ssa.region_mut(region).add_block(), ssa.region_mut(region).add_block());
         let mut b = Build::new(ssa, cx.dialects());
-        let int = |b: &mut Build<'_, '_>, v: i64| b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(xty))), res: xty, ..Default::default() }, at);
-        let lo = int(&mut b, vals[order[i]]);
+        let lo = int_const(&mut b, xty, vals[order[i]], at);
         let idx = b.value(&llvm::SubOp { lhs: s.value, rhs: lo, res: xty, ..Default::default() }, at);
-        let n = int(&mut b, span(i, j).expect("取段时算过"));
+        let n = int_const(&mut b, xty, span(i, j).expect("取段时算过"), at);
         let inside = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Ult, lhs: idx, rhs: n, res: i1, ..Default::default() }, at);
         b.op(&llvm::CondBrOp { condition: inside, true_dest: table, false_dest: next, ..Default::default() }, at);
         made.push(b.op(&part(&(i..=j).collect::<Vec<_>>()), At::End(table)));
@@ -362,18 +362,17 @@ impl<E: Executor + Sync> Pass<E> for SwitchToTable {
                 let at = At::Before(sw);
                 let mut b = Build::new(ssa, cx.dialects());
                 let xty = b.ty(x);
-                let int = |b: &mut Build<'_, '_>, v: i64, t: Ty| b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(t))), res: t, ..Default::default() }, at);
                 let idx = if lo == 0 {
                     x
                 } else {
-                    let c = int(&mut b, lo, xty);
+                    let c = int_const(&mut b, xty, lo, at);
                     b.value(&llvm::SubOp { lhs: x, rhs: c, res: xty, ..Default::default() }, at)
                 };
                 let (inb, safe) = if has_default && !covered && !full && !checked.contains(&sw) {
-                    let n = int(&mut b, range, xty);
+                    let n = int_const(&mut b, xty, range, at);
                     let i1 = mlirformat::Cursor::fixed_type(ctx, "i1");
                     let inb = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Ult, lhs: idx, rhs: n, res: i1, ..Default::default() }, at);
-                    let z = int(&mut b, 0, xty);
+                    let z = int_const(&mut b, xty, 0, at);
                     (Some(inb), b.value(&llvm::SelectOp { condition: inb, true_value: idx, false_value: z, res: xty, ..Default::default() }, at))
                 } else {
                     (None, idx)

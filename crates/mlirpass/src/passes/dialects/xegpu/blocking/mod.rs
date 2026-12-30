@@ -227,7 +227,7 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
             }
             _ => 1,
         };
-        let args: Vec<ValueId> = types[k..k + count].iter().map(|t| { let h_ty = t; rw.add_arg(body, *h_ty) }).collect();
+        let args: Vec<ValueId> = types[k..k + count].iter().map(|&t| rw.add_arg(body, t)).collect();
         let res = new_results[k..k + count].to_vec();
         match s {
             None => {

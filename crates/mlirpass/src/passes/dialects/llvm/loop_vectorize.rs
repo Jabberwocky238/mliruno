@@ -18,7 +18,7 @@
 //! AArch64 上（[`Mode::Lanes`]）：算式里只有 `i64` 除 / 取余常量没有向量指令时，除法按道做标量、结果
 //! `insertelement` 拼成向量，其余的加减与累加走向量（同 LLVM 的 scalarize）。标量那边每个元素省下累加的 ALU 运算。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
@@ -1159,13 +1159,12 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         let mut vargs: Vec<Vec<ValueId>> = Vec::with_capacity(args.len());
         for (i, &a) in args.iter().enumerate() {
             let ty = ssa.value(a).ty();
-            let ty = ty;
             let n = match self.roles[i] {
-                Role::Iv(_) | Role::Ord(..) => vec![{ let h_ty = ty; ssa.block_mut(body).add_arg(h_ty, None) }],
+                Role::Iv(_) | Role::Ord(..) => vec![ssa.block_mut(body).add_arg(ty, None)],
                 Role::Red(..) => {
                     let w = lane_of(ssa, a).map_or(64, |(w, _)| w);
                     let vt = vector_ty(ctx, ty, self.sub_lanes(w));
-                    (0..ic * self.sub(w)).map(|_| { let h_ty = vt; ssa.block_mut(body).add_arg(h_ty, None) }).collect()
+                    (0..ic * self.sub(w)).map(|_| ssa.block_mut(body).add_arg(vt, None)).collect()
                 }
             };
             vargs.push(n);
@@ -1369,11 +1368,11 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             let hi = b.value(&llvm::AddOp { lhs: lo, rhs: span, res: i64t, ..Default::default() }, at);
             Some((lo, hi))
         };
-        let mut ok = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(true)), res: mlircontext::Ty::I1, ..Default::default() }, at);
+        let mut ok = b.llvm_const_bits(ctx, 1, 1, at);
         for &(st, m) in &self.checks {
             let (Some((l1, h1)), Some((l2, h2))) = (range(b, st), range(b, m)) else {
                 // 算不出就当重叠（不进向量循环）
-                return b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(false)), res: mlircontext::Ty::I1, ..Default::default() }, at);
+                return b.llvm_const_bits(ctx, 1, 0, at);
             };
             let c1 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h1, rhs: l2, res: mlircontext::Ty::I1, ..Default::default() }, at);
             let c2 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h2, rhs: l1, res: mlircontext::Ty::I1, ..Default::default() }, at);
@@ -1507,8 +1506,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         let mut out = Vec::new();
         for h in 0..2 {
             let mask = AttrData::DenseArray { elem: Ty::I32, values: (0..half).map(|k| (h * half + k) as i64).collect() };
-            let h_res = vector_ty(ctx, et, half);
-            let part = b.value(&llvm::ShuffleVectorOp { v1: v, v2: v, mask: ctx.attr(mask), res: h_res, ..Default::default() }, at);
+            let part = b.value(&llvm::ShuffleVectorOp { v1: v, v2: v, mask: ctx.attr(mask), res: vector_ty(ctx, et, half), ..Default::default() }, at);
             let x = if signed {
                 b.value(&llvm::SExtOp { arg: part, res: vector_ty(ctx, wt, half), ..Default::default() }, at)
             } else {
@@ -1714,8 +1712,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                         let x = self.operand(b, operands[0], q, t, sn, parts, uni, at);
                         for h in 0..ln / lw {
                             let mask = AttrData::DenseArray { elem: Ty::I32, values: (0..lw).map(|k| (h * lw + k) as i64).collect() };
-                            let h_res = vector_ty(ctx, nt, lw);
-                            let part = b.value(&llvm::ShuffleVectorOp { v1: x, v2: x, mask: ctx.attr(mask), res: h_res, ..Default::default() }, at);
+                            let part = b.value(&llvm::ShuffleVectorOp { v1: x, v2: x, mask: ctx.attr(mask), res: vector_ty(ctx, nt, lw), ..Default::default() }, at);
                             out.push(self.widen.widen(b.ssa, o, &[part], vector_ty(ctx, ty, lw), at).expect("分类时查过表"));
                         }
                     }

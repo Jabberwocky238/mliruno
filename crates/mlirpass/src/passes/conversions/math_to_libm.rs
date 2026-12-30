@@ -186,8 +186,7 @@ fn scalar(b: &mut Build<'_, '_>, base: &str, ty: Ty, operands: &[ValueId], at: A
         &TypeData::Float(mlircontext::FloatKind::F32) => Some(call(b, alloc::format!("{base}f"), ty, operands, at, need)),
         TypeData::Float(FloatKind::F16 | FloatKind::BF16) => {
             let f32 = Ty::F32;
-            let out_ty = f32;
-            let ext: Vec<ValueId> = operands.iter().map(|&v| b.value(&arith::ExtF { input: v, out: out_ty, ..Default::default() }, at)).collect();
+            let ext: Vec<ValueId> = operands.iter().map(|&v| b.value(&arith::ExtF { input: v, out: f32, ..Default::default() }, at)).collect();
             let r = call(b, alloc::format!("{base}f"), f32, &ext, at, need);
             Some(b.value(&arith::TruncF { input: r, out: ty, ..Default::default() }, at))
         }
@@ -197,7 +196,7 @@ fn scalar(b: &mut Build<'_, '_>, base: &str, ty: Ty, operands: &[ValueId], at: A
 
 fn call(b: &mut Build<'_, '_>, name: String, ty: Ty, operands: &[ValueId], at: At, need: &mut Needed) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
-    let c = b.op(
+    let v = b.value(
         &func::Call {
             callee: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())),
             operands: operands.to_vec(),
@@ -209,5 +208,5 @@ fn call(b: &mut Build<'_, '_>, name: String, ty: Ty, operands: &[ValueId], at: A
     if !need.iter().any(|(n, _)| *n == name) {
         need.push((name, Signature { inputs: alloc::vec![ty; operands.len()], results: alloc::vec![ty] }));
     }
-    b.ssa.op(c).results()[0]
+    v
 }

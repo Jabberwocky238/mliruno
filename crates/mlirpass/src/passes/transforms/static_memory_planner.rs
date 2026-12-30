@@ -6,7 +6,7 @@
 //! - 竞技场：`allocate` 在第一个分配处建 `memref.alloc() {alignment = 各对齐的最小公倍数} : memref<总大小xi8>`；
 //!   `arg` 用函数第一个参数（须是一维 `memref<..xi8>`）。
 
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
 use mlirformat::Shaped;
-use mlirformat::dialects::{arith, func, memref};
-use mlircontext::StaticSingleAssignment;
+use mlirformat::dialects::{func, memref};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -113,9 +113,8 @@ impl Planning<'_, '_, '_> {
         let arena = self.arena_value(candidates[0].alloc, total, align)?;
         for (c, &off) in candidates.iter().zip(&offsets) {
             let ty = self.rw.ssa().value(self.rw.ssa().op(c.alloc).results()[0]).ty();
-            let shift = self.rw.create_value(&arith::Constant { value: ctx.integer(i128::from(off), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, c.alloc);
-            let view = self.rw.create_value(&memref::ViewOp { source: arena, byte_shift: shift, sizes: Vec::new(), result: ty, ..Default::default() }, c.alloc);
-            self.rw.replace(c.alloc, &[view]);
+            let shift = self.rw.index_const(ctx, off, At::Before(c.alloc));
+            self.rw.replace_with(c.alloc, &memref::ViewOp { source: arena, byte_shift: shift, sizes: Vec::new(), result: ty, ..Default::default() });
             self.rw.erase(c.dealloc);
         }
         Ok(())

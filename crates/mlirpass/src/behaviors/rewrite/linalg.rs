@@ -21,7 +21,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::{ConstQuery, Shaped};
-use mlircontext::{Attr, Dim, OpId, Ty, ValueId, Context};
+use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineExpr, AffineMap, Const};
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
@@ -192,18 +192,6 @@ fn same_constant(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
 
 // ---------------------------------------------------------------- transpose / broadcast
 
-fn dense(ctx: &Context, a: Attr) -> Vec<i64> {
-    Const::ints_of(ctx, a).unwrap_or_default()
-}
-
-fn dense_attr(ctx: &Context, v: &[i64]) -> Attr {
-    ctx.dense_array(64, v)
-}
-
-fn is_tensor(ctx: &Context, t: Ty) -> bool {
-    Shaped::tensor(t, ctx).is_some()
-}
-
 /// 新建 transpose / broadcast 的函数体：只交出输入的元素
 fn yield_input_body(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, init: ValueId) {
     let ctx = rw.ctx();
@@ -224,7 +212,7 @@ impl<'a> Rule<'a> for TransposeIdentity {
 
     fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        if !is_tensor(ctx, rw.ssa().value(r.input).ty()) || dense(ctx, r.permutation).iter().enumerate().any(|(i, &p)| p != i as i64) {
+        if Shaped::tensor(rw.ssa().value(r.input).ty(), ctx).is_none() || Const::ints_of(ctx, r.permutation).unwrap_or_default().iter().enumerate().any(|(i, &p)| p != i as i64) {
             return false;
         }
         rw.replace(op, &[r.input]);
@@ -240,9 +228,9 @@ impl<'a> Rule<'a> for FoldTransposeWithTranspose {
     fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.input).defining::<linalg::Transpose>() else { return false };
-        let (dp, p) = (dense(ctx, def.permutation), dense(ctx, r.permutation));
+        let (dp, p) = (Const::ints_of(ctx, def.permutation).unwrap_or_default(), Const::ints_of(ctx, r.permutation).unwrap_or_default());
         let Some(folded) = p.iter().map(|&i| dp.get(i as usize).copied()).collect::<Option<Vec<i64>>>() else { return false };
-        let new = linalg::Transpose { input: def.input, permutation: dense_attr(ctx, &folded), ..r.clone() };
+        let new = linalg::Transpose { input: def.input, permutation: ctx.dense_i64(&folded), ..r.clone() };
         rw.update(op, &new)
     }
 }
@@ -273,8 +261,8 @@ impl<'a> Rule<'a> for SwapTransposeWithBroadcast {
         if rw.ssa().value(r.input).uses().len() != 1 || r.result.len() != 1 {
             return false;
         }
-        let dims = dense(ctx, b.dimensions);
-        let perms = dense(ctx, r.permutation);
+        let dims = Const::ints_of(ctx, b.dimensions).unwrap_or_default();
+        let perms = Const::ints_of(ctx, r.permutation).unwrap_or_default();
         // 去掉广播出的维后重新编号（上游 `dropDims`）
         let kept: Vec<i64> = perms.iter().copied().filter(|p| !dims.contains(p)).collect();
         let mut sorted = kept.clone();
@@ -310,14 +298,11 @@ impl<'a> Rule<'a> for SwapTransposeWithBroadcast {
             dyn_dims.extend(v);
         }
         let empty_ty = ctx.tensor(&new_shape, elem);
-        let result_ty = empty_ty;
-        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes: dyn_dims, result: result_ty, ..Default::default() }, op);
-        let result_ty: Vec<Ty> = [empty_ty].to_vec();
-        let t = rw.create(&linalg::Transpose { input: b.input, init: empty, permutation: dense_attr(ctx, &result_perms), result: result_ty, ..Default::default() }, op);
+        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes: dyn_dims, result: empty_ty, ..Default::default() }, op);
+        let t = rw.create(&linalg::Transpose { input: b.input, init: empty, permutation: ctx.dense_i64(&result_perms), result: vec![empty_ty], ..Default::default() }, op);
         yield_input_body(rw, t, b.input, empty);
         let tv = rw.ssa().op(t).results()[0];
-        let result_ty: Vec<Ty> = r.result.clone();
-        let nb = rw.create(&linalg::Broadcast { input: tv, init: r.init, dimensions: dense_attr(ctx, &result_dims), result: result_ty, ..Default::default() }, op);
+        let nb = rw.create(&linalg::Broadcast { input: tv, init: r.init, dimensions: ctx.dense_i64(&result_dims), result: r.result.clone(), ..Default::default() }, op);
         yield_input_body(rw, nb, tv, r.init);
         let v = rw.ssa().op(nb).results()[0];
         rw.replace(op, &[v]);
@@ -333,16 +318,16 @@ impl<'a> Rule<'a> for FoldBroadcasts {
     fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.input).defining::<linalg::Broadcast>() else { return false };
-        let dims = dense(ctx, r.dimensions);
+        let dims = Const::ints_of(ctx, r.dimensions).unwrap_or_default();
         let rank = Shaped::of(rw.ssa().value(r.init).ty(), ctx).and_then(|s| s.shape).map_or(0, <[Dim]>::len) as i64;
         let map: Vec<i64> = (0..rank).filter(|d| !dims.contains(d)).collect();
         let mut folded = dims;
-        for d in dense(ctx, def.dimensions) {
+        for d in Const::ints_of(ctx, def.dimensions).unwrap_or_default() {
             let Some(&m) = map.get(d as usize) else { return false };
             folded.push(m);
         }
         folded.sort_unstable();
-        rw.update(op, &linalg::Broadcast { input: def.input, dimensions: dense_attr(ctx, &folded), ..r.clone() })
+        rw.update(op, &linalg::Broadcast { input: def.input, dimensions: ctx.dense_i64(&folded), ..r.clone() })
     }
 }
 
@@ -395,7 +380,7 @@ fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::Regi
         let ty = res;
         if xt == ty {
             out.push(x);
-        } else if Shaped::of(xt, ctx).and_then(|s| s.shape).map(<[Dim]>::len) == Shaped::of(ty, ctx).and_then(|s| s.shape).map(<[Dim]>::len) && ctx.elem(xt) == ctx.elem(ty) && is_tensor(ctx, xt) {
+        } else if Shaped::of(xt, ctx).and_then(|s| s.shape).map(<[Dim]>::len) == Shaped::of(ty, ctx).and_then(|s| s.shape).map(<[Dim]>::len) && ctx.elem(xt) == ctx.elem(ty) && Shaped::tensor(xt, ctx).is_some() {
             out.push(rw.create_value(&tensor::CastOp { source: x, dest: res, ..Default::default() }, op));
         } else {
             return false;
@@ -408,7 +393,7 @@ fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::Regi
 /// 缓冲区与张量混用时不动
 fn mixed(rw: &Rewriter<'_, '_>, vs: &[ValueId]) -> bool {
     let ctx = rw.ctx();
-    let t = vs.iter().filter(|&&v| is_tensor(ctx, rw.ssa().value(v).ty())).count();
+    let t = vs.iter().filter(|&&v| Shaped::tensor(rw.ssa().value(v).ty(), ctx).is_some()).count();
     let m = vs.iter().filter(|&&v| Shaped::memref(rw.ssa().value(v).ty(), ctx).is_some()).count();
     t > 0 && m > 0
 }
@@ -440,7 +425,7 @@ impl<'a> Rule<'a> for EraseIdentityBroadcast {
 
     fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        if !dense(ctx, r.dimensions).is_empty() || mixed(rw, &[r.input, r.init]) {
+        if !Const::ints_of(ctx, r.dimensions).unwrap_or_default().is_empty() || mixed(rw, &[r.input, r.init]) {
             return false;
         }
         erase_identity(rw, op, r.region, &[r.input, r.init], 1, &r.result)
@@ -515,7 +500,7 @@ pub(super) fn dps_init(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
         return Some(i.dest);
     }
     let name = o.name();
-    if !name.starts_with("linalg.") || matches!(name, "linalg.index" | "linalg.yield") || !is_tensor(ctx, ssa.value(v).ty()) {
+    if !name.starts_with("linalg.") || matches!(name, "linalg.index" | "linalg.yield") || Shaped::tensor(ssa.value(v).ty(), ctx).is_none() {
         return None;
     }
     let operands = o.operands();
@@ -558,12 +543,11 @@ fn replace_casting_back(rw: &mut Rewriter<'_, '_>, op: OpId, new: OpId) {
     let news = rw.ssa().op(new).results().to_vec();
     let mut out = Vec::new();
     for (o, n) in olds.into_iter().zip(news) {
-        let ot_id = rw.ssa().value(o).ty();
         let ot = rw.ssa().value(o).ty();
         if rw.ssa().value(n).ty() == ot {
             out.push(n);
         } else {
-            out.push(rw.create_value(&tensor::CastOp { source: n, dest: ot_id, ..Default::default() }, op));
+            out.push(rw.create_value(&tensor::CastOp { source: n, dest: ot, ..Default::default() }, op));
         }
     }
     rw.replace(op, &out);
@@ -708,8 +692,7 @@ impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
         let Some((inputs, inits, _)) = structured(&self.0, rw.ssa(), producer) else { return false };
         let Some(n) = rw.ssa().op(producer).results().iter().position(|&x| x == r.source) else { return false };
         let Some(&init) = inits.get(n) else { return false };
-        let dest_ty = r.dest;
-        let new_init = rw.create_value(&tensor::CastOp { source: init, dest: dest_ty, ..Default::default() }, producer);
+        let new_init = rw.create_value(&tensor::CastOp { source: init, dest: r.dest, ..Default::default() }, producer);
         let mut operands = rw.ssa().op(producer).operands().to_vec();
         operands[inputs.len() + n] = new_init;
         let mut results: Vec<Ty> = rw.ssa().op(producer).results().iter().map(|&v| rw.ssa().value(v).ty()).collect();
@@ -717,8 +700,7 @@ impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
         results[n] = r.dest;
         let new = rebuild(rw, producer, &operands, &results);
         let new_results = rw.ssa().op(new).results().to_vec();
-        let dest_ty = old_ty;
-        let back = rw.create_value(&tensor::CastOp { source: new_results[n], dest: dest_ty, ..Default::default() }, producer);
+        let back = rw.create_value(&tensor::CastOp { source: new_results[n], dest: old_ty, ..Default::default() }, producer);
         let mut repl = new_results.clone();
         repl[n] = back;
         rw.replace(producer, &repl);
@@ -759,7 +741,7 @@ impl<'a> Rule<'a> for FoldTensorCastProducerOp {
             let mut k = 0;
             for v in &operands[first_init..] {
                 let t = rw.ssa().value(*v).ty();
-                if is_tensor(ctx, t) {
+                if Shaped::tensor(t, ctx).is_some() {
                     if let Some(slot) = results.get_mut(k) {
                         *slot = t;
                     }
@@ -793,11 +775,9 @@ impl<'a> Rule<'a> for FoldFillWithPad {
         let dims: Vec<i64> = shape.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect();
         let dynamic_sizes: Vec<ValueId> = shape.iter().filter_map(|x| if let Ofr::V(v) = x { Some(*v) } else { None }).collect();
         let empty_ty = ctx.tensor(&dims, elem);
-        let result_ty = empty_ty;
-        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
+        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: empty_ty, ..Default::default() }, op);
         let filled = rw.create_value(&linalg::Fill { inputs: vec![value], outputs: vec![empty], result_tensors: vec![empty_ty], ..Default::default() }, op);
-        let dest_ty = r.result;
-        let v = if empty_ty == r.result { filled } else { rw.create_value(&tensor::CastOp { source: filled, dest: dest_ty, ..Default::default() }, op) };
+        let v = if empty_ty == r.result { filled } else { rw.create_value(&tensor::CastOp { source: filled, dest: r.result, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }

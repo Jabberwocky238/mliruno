@@ -139,7 +139,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
         let (offsets, static_offsets) = split(ctx, &s.offsets);
         let (sizes, static_sizes) = split(ctx, &s.sizes);
         let (strides, static_strides) = split(ctx, &s.strides);
-        let n = rw.create(
+        let mut v = rw.create_value(
             &tensor::ExtractSliceOp {
                 source: r.source,
                 offsets,
@@ -153,7 +153,6 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
             },
             op,
         );
-        let mut v = rw.ssa().op(n).results()[0];
         if ty != r.result {
             v = rw.create_value(&tensor::CastOp { source: v, dest: r.result, ..Default::default() }, op);
         }
@@ -214,7 +213,8 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
         let (offsets, static_offsets) = split(ctx, &s.offsets);
         let (sizes, static_sizes) = split(ctx, &s.sizes);
         let (strides, static_strides) = split(ctx, &s.strides);
-        let n = rw.create(
+        rw.replace_with(
+            op,
             &tensor::InsertSliceOp {
                 source,
                 dest: r.dest,
@@ -227,11 +227,7 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
                 result: r.result,
                 ..Default::default()
             },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        )
     }
 }
 
@@ -314,19 +310,8 @@ impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
             return false;
         }
         let Some(ty) = tensor_like(ctx, r.result, &shape, true) else { return false };
-        let n = rw.create(
-            &tensor::EmptyOp {
-                dynamic_sizes: dynamic,
-                result: ty,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        let v = rw.create_value(&tensor::EmptyOp { dynamic_sizes: dynamic, result: ty, ..Default::default() }, op);
+        rw.replace_with(op, &tensor::CastOp { source: v, dest: r.result, ..Default::default() })
     }
 }
 
@@ -381,10 +366,7 @@ impl<'a> Rule<'a> for ChainedTensorCast {
         if join(&src, &res) != Some(first) {
             return false;
         }
-        let dest_ty = r.dest;
-        let v = rw.create_value(&tensor::CastOp { source: inner.source, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: inner.source, dest: r.dest, ..Default::default() })
     }
 }
 
@@ -398,17 +380,7 @@ impl<'a> Rule<'a> for ChainedTensorBitcast {
         let Some(inner) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::BitcastOp>()) else {
             return false;
         };
-        let n = rw.create(
-            &tensor::BitcastOp {
-                source: inner.source,
-                dest: r.dest,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::BitcastOp { source: inner.source, dest: r.dest, ..Default::default() })
     }
 }
 
@@ -469,7 +441,8 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
             }
         }
         let (sizes, static_sizes) = split(ctx, &sizes);
-        let n = rw.create(
+        rw.replace_with(
+            op,
             &tensor::ExtractSliceOp {
                 source: slice.source,
                 offsets: slice.offsets.clone(),
@@ -481,11 +454,7 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
                 result: r.dest,
                 ..Default::default()
             },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        )
     }
 }
 
@@ -499,18 +468,7 @@ impl<'a> Rule<'a> for DimOfCastOp {
         let Some(c) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::CastOp>()) else {
             return false;
         };
-        let n = rw.create(
-            &tensor::DimOp {
-                source: c.source,
-                index: r.index,
-                result: r.result,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::DimOp { source: c.source, index: r.index, result: r.result, ..Default::default() })
     }
 }
 
@@ -539,7 +497,7 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
             return false;
         };
         let elem = ctx.elem(rw.ssa().value(reshape.shape).ty());
-        let e = rw.create(
+        let mut v = rw.create_value(
             &tensor::ExtractOp {
                 tensor: reshape.shape,
                 indices: alloc::vec![r.index],
@@ -548,17 +506,8 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
             },
             op,
         );
-        let mut v = rw.ssa().op(e).results()[0];
         if elem != r.result {
-            let c = rw.create(
-                &arith::IndexCast {
-                    input: v,
-                    out: r.result,
-                    ..Default::default()
-                },
-                op,
-            );
-            v = rw.ssa().op(c).results()[0];
+            v = rw.create_value(&arith::IndexCast { input: v, out: r.result, ..Default::default() }, op);
         }
         rw.replace(op, &[v]);
         true
@@ -579,18 +528,7 @@ impl<'a> Rule<'a> for ExtractFromTensorCast {
         if tensor_shape(ctx, rw.ssa().value(c.source).ty()).is_none() {
             return false;
         }
-        let n = rw.create(
-            &tensor::ExtractOp {
-                tensor: c.source,
-                indices: r.indices.clone(),
-                result: r.result,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::ExtractOp { tensor: c.source, indices: r.indices.clone(), result: r.result, ..Default::default() })
     }
 }
 
@@ -606,27 +544,8 @@ impl<'a> Rule<'a> for ExtractElementFromIndexCast {
             return false;
         };
         let elem = ctx.elem(rw.ssa().value(c.input).ty());
-        let e = rw.create(
-            &tensor::ExtractOp {
-                tensor: c.input,
-                indices: r.indices.clone(),
-                result: elem,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(e).results()[0];
-        let n = rw.create(
-            &arith::IndexCast {
-                input: v,
-                out: r.result,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        let v = rw.create_value(&tensor::ExtractOp { tensor: c.input, indices: r.indices.clone(), result: elem, ..Default::default() }, op);
+        rw.replace_with(op, &arith::IndexCast { input: v, out: r.result, ..Default::default() })
     }
 }
 
@@ -695,17 +614,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCastOp {
         }
         // 结果类型：cast 的元素类型与编码、新形状
         let Some(ty) = tensor_like(ctx, r.dest, &shape, true) else { return false };
-        let n = rw.create(
-            &tensor::EmptyOp {
-                dynamic_sizes: sizes,
-                result: ty,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::EmptyOp { dynamic_sizes: sizes, result: ty, ..Default::default() })
     }
 }
 
@@ -755,10 +664,7 @@ impl<'a> Rule<'a> for SingleInputConcatOp {
 
     fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let [x] = *r.inputs else { return false };
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: x, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: x, dest: r.result, ..Default::default() })
     }
 }
 
@@ -781,8 +687,7 @@ impl<'a> Rule<'a> for InferConcatOperandTypes {
             if preserves_static_information(ctx, ty, operand_ty) {
                 continue;
             }
-            let dest_ty = ty;
-            let c = rw.create_value(&tensor::CastOp { source: x, dest: dest_ty, ..Default::default() }, op);
+            let c = rw.create_value(&tensor::CastOp { source: x, dest: ty, ..Default::default() }, op);
             rw.set_operand(op, i, c);
             changed = true;
         }
@@ -805,20 +710,8 @@ impl<'a> Rule<'a> for InferConcatResultType {
         if preserves_static_information(ctx, ty, r.result) {
             return false;
         }
-        let n = rw.create(
-            &tensor::ConcatOp {
-                inputs: r.inputs.clone(),
-                dim: r.dim,
-                result: ty,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        let v = rw.create_value(&tensor::ConcatOp { inputs: r.inputs.clone(), dim: r.dim, result: ty, ..Default::default() }, op);
+        rw.replace_with(op, &tensor::CastOp { source: v, dest: r.result, ..Default::default() })
     }
 }
 
@@ -865,10 +758,7 @@ impl<'a> Rule<'a> for StaticTensorGenerate {
         let nr = rw.ssa().op(n).regions()[0];
         rw.inline_region(r.body, nr);
         let v = rw.ssa().op(n).results()[0];
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: v, dest: r.result, ..Default::default() })
     }
 }
 
@@ -941,10 +831,7 @@ impl<'a> Rule<'a> for ExtractSliceOpCastFolder {
         if !s.in_bounds(&shape) {
             return false;
         }
-        let n = rw.create(&tensor::ExtractSliceOp { source: src, ..r.clone() }, op);
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::ExtractSliceOp { source: src, ..r.clone() })
     }
 }
 
@@ -1009,7 +896,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
         let (offsets, static_offsets) = split(ctx, &s.offsets);
         let (sizes, static_sizes) = split(ctx, &s.sizes);
         let (strides, static_strides) = split(ctx, &s.strides);
-        let n = rw.create(
+        let mut v = rw.create_value(
             &tensor::InsertSliceOp {
                 source,
                 dest,
@@ -1024,7 +911,6 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
             },
             op,
         );
-        let mut v = rw.ssa().op(n).results()[0];
         if dest_ty != r.result {
             v = rw.create_value(&tensor::CastOp { source: v, dest: r.result, ..Default::default() }, op);
         }
@@ -1099,12 +985,8 @@ impl<'a> Rule<'a> for InsertSliceOpSourceCastInserter {
         let Some(ty) = source_cast_type(rw, r.source, r.dest, &mixed(ctx, r.static_sizes, &r.sizes)) else {
             return false;
         };
-        let dest_ty = ty;
-        let c = rw.create_value(&tensor::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op);
-        let n = rw.create(&tensor::InsertSliceOp { source: c, ..r.clone() }, op);
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        let c = rw.create_value(&tensor::CastOp { source: r.source, dest: ty, ..Default::default() }, op);
+        rw.replace_with(op, &tensor::InsertSliceOp { source: c, ..r.clone() })
     }
 }
 
@@ -1120,8 +1002,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpSourceCastInserter {
         };
         // cast 放在 `scf.forall.in_parallel` 之前
         let at = rw.ssa().op(op).parent_op().filter(|&p| rw.ssa().op(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
-        let dest_ty = ty;
-        let c = rw.create_value(&tensor::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, at);
+        let c = rw.create_value(&tensor::CastOp { source: r.source, dest: ty, ..Default::default() }, at);
         rw.create(&tensor::ParallelInsertSliceOp { source: c, ..r.clone() }, op);
         rw.replace(op, &[]);
         true

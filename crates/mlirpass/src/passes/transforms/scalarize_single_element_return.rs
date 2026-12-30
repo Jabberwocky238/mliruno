@@ -5,15 +5,15 @@
 //! - 函数的使用者都得是直接的 `func.call`；调用者是公开函数时不改；调用者本身也是候选时，它得先能改才行；
 //! - 返回处取出元素（`tensor.extract`，能折就折），调用处新建返回标量的调用，结果还有人用时用 `tensor.from_elements` 包回张量。
 
-use crate::consts::Signature;
+use crate::consts::{IrBuild, Signature};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
-use mlirformat::{ApInt, Const, Shaped};
-use mlirformat::dialects::{arith, func, tensor};
+use mlirformat::Shaped;
+use mlirformat::dialects::{func, tensor};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::SymbolVisibility;
 
@@ -193,10 +193,7 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, re
     let mut indices = Vec::new();
     if rank != 0 {
         let Some(&entry) = rw.ssa().region(fo.body).blocks().first() else { return };
-        let value = Const::int(ApInt::new(64, 0), Ty::INDEX).into_attr(ctx);
-        let zero = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, At::Start(entry));
-        let z = rw.ssa().op(zero).results()[0];
-        indices = vec![z; rank];
+        indices = vec![rw.index_const(ctx, 0, At::Start(entry)); rank];
     }
     for &r in returns {
         let Some(ret) = rw.ssa().op(r).get::<func::Return>() else { continue };
@@ -210,13 +207,10 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, re
     for &c in calls {
         let Some(call) = rw.ssa().op(c).get::<func::Call>() else { continue };
         let results_ty: Vec<Ty> = vec![elem];
-        let new = rw.create(&func::Call { results: results_ty, ..call }, c);
+        let s = rw.create_value(&func::Call { results: results_ty, ..call }, c);
         let old = rw.ssa().op(c).results()[0];
         if rw.ssa().value(old).has_uses() {
-            let s = rw.ssa().op(new).results()[0];
-            let result_ty = ty;
-            let boxed = rw.create_value(&tensor::FromElementsOp { elements: vec![s], result: result_ty, ..Default::default() }, c);
-            rw.replace(c, &[boxed]);
+            rw.replace_with(c, &tensor::FromElementsOp { elements: vec![s], result: ty, ..Default::default() });
         } else {
             rw.erase(c);
         }

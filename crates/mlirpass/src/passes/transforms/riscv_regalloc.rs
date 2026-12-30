@@ -502,7 +502,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         match reg_of(ctx, cx.ssa.value(src).ty()) {
             Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
             Some((RegClass::Float, _)) => cx.val(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
@@ -553,7 +553,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
 
     /// 整数 ↔ 浮点寄存器的位拷贝：`fmv.w.x` / `fmv.x.w`（RV64 为 `fmv.d.x` / `fmv.x.d`）
     fn cross_mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, ty: Ty, dst: u8) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         match reg_of(ctx, ty) {
             Some((RegClass::Float, _)) => cx.val(c, &X::mv_to_fp(src, Fpr::f(dst))),
             _ => cx.val(c, &X::mv_to_gp(src, Gpr::x(dst))),

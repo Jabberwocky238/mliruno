@@ -109,12 +109,8 @@ impl<'a> Rule<'a> for AllocConst {
 
     fn rewrite(&self, r: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = ConstSizes::of(rw, r.memref, &r.dynamic_sizes) else { return false };
-        let memref_ty = c.ty;
-        let new = rw.create_value(&memref::AllocOp { dynamic_sizes: c.dynamic, memref: memref_ty, ..r.clone() }, op);
-        let dest_ty = r.memref;
-        let cast = rw.create_value(&memref::CastOp { source: new, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[cast]);
-        true
+        let new = rw.create_value(&memref::AllocOp { dynamic_sizes: c.dynamic, memref: c.ty, ..r.clone() }, op);
+        rw.replace_with(op, &memref::CastOp { source: new, dest: r.memref, ..Default::default() })
     }
 }
 
@@ -125,12 +121,8 @@ impl<'a> Rule<'a> for AllocaConst {
 
     fn rewrite(&self, r: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = ConstSizes::of(rw, r.memref, &r.dynamic_sizes) else { return false };
-        let memref_ty = c.ty;
-        let new = rw.create_value(&memref::AllocaOp { dynamic_sizes: c.dynamic, memref: memref_ty, ..r.clone() }, op);
-        let dest_ty = r.memref;
-        let cast = rw.create_value(&memref::CastOp { source: new, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[cast]);
-        true
+        let new = rw.create_value(&memref::AllocaOp { dynamic_sizes: c.dynamic, memref: c.ty, ..r.clone() }, op);
+        rw.replace_with(op, &memref::CastOp { source: new, dest: r.memref, ..Default::default() })
     }
 }
 
@@ -236,12 +228,10 @@ impl<'a> Rule<'a> for DimOfMemRefReshape {
             }
         }
         let elem = ctx.elem(ssa.value(reshape.shape).ty());
-        let result_ty = elem;
-        let load = rw.create_at(&memref::LoadOp { memref: reshape.shape, indices: alloc::vec![r.index], result: result_ty, ..Default::default() }, At::After(reshape_op));
+        let load = rw.create_at(&memref::LoadOp { memref: reshape.shape, indices: alloc::vec![r.index], result: elem, ..Default::default() }, At::After(reshape_op));
         let mut v = rw.ssa().op(load).results()[0];
         if elem != r.result {
-            let out_ty = r.result;
-            let c = rw.create_at(&arith::IndexCast { input: v, out: out_ty, ..Default::default() }, At::After(load));
+            let c = rw.create_at(&arith::IndexCast { input: v, out: r.result, ..Default::default() }, At::After(load));
             v = rw.ssa().op(c).results()[0];
         }
         rw.replace(op, &[v]);
@@ -282,10 +272,8 @@ impl SubViewType {
         let (offsets, static_offsets) = split(ctx, bounds[0]);
         let (sizes, static_sizes) = split(ctx, bounds[1]);
         let (strides, static_strides) = split(ctx, bounds[2]);
-        let result_ty = ty;
-        let n = rw.create_value(&memref::SubViewOp { source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: result_ty, ..Default::default() }, op);
-        let dest_ty = old.result;
-        let v = if ty != old.result { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) } else { n };
+        let n = rw.create_value(&memref::SubViewOp { source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: ty, ..Default::default() }, op);
+        let v = if ty != old.result { rw.create_value(&memref::CastOp { source: n, dest: old.result, ..Default::default() }, op) } else { n };
         rw.replace(op, &[v]);
     }
 }
@@ -342,11 +330,9 @@ impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
         let src = rw.ssa().value(source).ty();
         let (offsets, sizes, strides) = (mixed(ctx, r.static_offsets, &r.offsets), mixed(ctx, r.static_sizes, &r.sizes), mixed(ctx, r.static_strides, &r.strides));
         let Some(ty) = SubViewType::infer(rw.ssa(), src, r, [&offsets, &sizes, &strides]) else { return false };
-        let result_ty = ty;
-        let n = rw.create_value(&memref::SubViewOp { source, result: result_ty, ..r.clone() }, op);
+        let n = rw.create_value(&memref::SubViewOp { source, result: ty, ..r.clone() }, op);
         // 同类型的 cast 会被折掉，不建
-        let dest_ty = r.result;
-        let v = if ty == r.result { n } else { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) };
+        let v = if ty == r.result { n } else { rw.create_value(&memref::CastOp { source: n, dest: r.result, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -373,8 +359,7 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
         if !all(mixed(ctx, r.static_sizes, &r.sizes), &|i, x| matches!((x, ss.get(i)), (Some(n), Some(Dim::Static(m))) if n == *m)) {
             return false;
         }
-        let dest_ty = r.result;
-        let v = if src == r.result { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op) };
+        let v = if src == r.result { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: r.result, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -388,12 +373,8 @@ impl<'a> Rule<'a> for ViewOpShapeFolder {
 
     fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = ConstSizes::of(rw, r.result, &r.sizes) else { return false };
-        let result_ty = c.ty;
-        let n = rw.create_value(&memref::ViewOp { sizes: c.dynamic, result: result_ty, ..r.clone() }, op);
-        let dest_ty = r.result;
-        let v = rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        let n = rw.create_value(&memref::ViewOp { sizes: c.dynamic, result: c.ty, ..r.clone() }, op);
+        rw.replace_with(op, &memref::CastOp { source: n, dest: r.result, ..Default::default() })
     }
 }
 
@@ -405,8 +386,6 @@ impl<'a> Rule<'a> for ViewOpMemrefCastFolder {
 
     fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.source).defining::<memref::CastOp>() else { return false };
-        let v = rw.create_value(&memref::ViewOp { source: c.source, ..r.clone() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &memref::ViewOp { source: c.source, ..r.clone() })
     }
 }

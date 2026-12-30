@@ -91,9 +91,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
         let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(elem)), res: pty, ..Default::default() }, at);
         let ty0 = Cursor::fixed_type(ctx, &Printer::type_text(ctx, ty).replacen("?x", "0x", 1));
         let d = desc.from_static_shape(&mut b, ty0, p, at);
-        let h_outputs = alloc::vec![ty];
-        let cast = b.op(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: h_outputs, ..Default::default() }, at);
-        let v = b.ssa.op(cast).results()[0];
+        let v = b.value(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: alloc::vec![ty], ..Default::default() }, at);
         b.ssa.op_mut(o).replace(&[v]);
     }
 }

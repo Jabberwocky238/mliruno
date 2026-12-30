@@ -7,7 +7,7 @@
 //! `s.barrier.signal id = -1` + `wait`。
 
 use mlircontext::AttrTrait;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Sym, OpId, Ty, StaticSingleAssignment};
@@ -151,8 +151,7 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
     let init = rw.ssa().op(g).get::<llvm::GlobalOp>().map(|x| x.initializer);
     if let Some(reg) = init {
         let b = rw.add_block(reg);
-        let p = rw.create_at(&llvm::PoisonOp { res: target, ..Default::default() }, mlircontext::At::End(b));
-        let pv = rw.ssa().op(p).results()[0];
+        let pv = rw.new_value(&llvm::PoisonOp { res: target, ..Default::default() }, mlircontext::At::End(b));
         rw.create_at(&llvm::ReturnOp { arg: alloc::vec![pv], ..Default::default() }, mlircontext::At::End(b));
     }
     let ptr = mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr<3>");

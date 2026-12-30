@@ -718,8 +718,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
 
     /// 插一条指令，返回第一个结果
     pub(super) fn v<T: Op>(&mut self, t: &T) -> ValueId {
-        let n = self.rw.create(t, self.at);
-        self.rw.ssa().op(n).results()[0]
+        self.rw.create_value(t, self.at)
     }
 
     /// 插一条设标志的指令，返回标志（第二个结果）
@@ -753,8 +752,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             if let Some(&v) = found.get(k) {
                 return v;
             }
-            let h_ty = Gpr::x(R31).ty(ctx);
-            self.rw.add_arg(entry, h_ty);
+            self.rw.add_arg(entry, Gpr::x(R31).ty(ctx));
         }
     }
 
@@ -769,8 +767,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::from_type(ctx, self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        let h_ty = r.ty(ctx);
-        self.rw.add_arg(entry, h_ty)
+        self.rw.add_arg(entry, r.ty(ctx))
     }
 
     // ---- 整数 ----

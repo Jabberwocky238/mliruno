@@ -2,13 +2,13 @@
 //! `fat_raw_buffer_cast` 的结果时，改成取 cast 的源；基址用 cast 结果（类型不同时 `reinterpret_cast` 成 0 维），
 //! `resetOffset` 的偏移为 0。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{OpId, Ty, ValueId};
-use mlirformat::dialects::{amdgpu, arith, memref};
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{OpId, ValueId};
+use mlirformat::dialects::{amdgpu, memref};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::memref_view::StridedMetadata;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -79,7 +79,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
             }
         }
         if cast.reset_offset {
-            results.push(Some(rw.create_value(&arith::Constant { value: ctx.integer(0, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, op)));
+            results.push(Some(rw.index_const(ctx, 0, At::Before(op))));
         } else {
             results.push(Some(nr[1]));
         }

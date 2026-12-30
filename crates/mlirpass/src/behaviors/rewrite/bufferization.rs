@@ -10,10 +10,10 @@
 //! - `dealloc`：要释放的去重（条件取或）、保留的去重、没有要释放的换成 `false`、条件恒假的去掉、
 //!   `extract_strided_metadata` 的源是分配时直接释放源、只被它用的分配连同这一项删掉。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, ValueId, AttrData};
+use mlircontext::{At, Dim, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 
@@ -130,8 +130,7 @@ impl DeallocUpdate {
     }
 
     pub(super) fn constant_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
-        let ctx = rw.ctx();
-        rw.create_value(&arith::Constant { value: ctx.attr(AttrData::Bool(b)), result: Ty::I1, ..Default::default() }, before)
+        rw.int_const(rw.ctx(), 1, i64::from(b), At::Before(before))
     }
 }
 
@@ -164,10 +163,7 @@ impl<'a> Rule<'a> for ReplaceStaticShapeDims {
             return false;
         }
         let n = rw.create_value(&bufferization::AllocTensorOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() }, op);
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: n, dest: r.result, ..Default::default() })
     }
 }
 
@@ -245,8 +241,7 @@ impl<'a> Rule<'a> for SimplifyClones {
             }
             pos = ssa.op(p).next();
         }
-        let dest_ty = output;
-        let source = if src_ty != output { rw.create_value(&memref::CastOp { source: r.input, dest: dest_ty, ..Default::default() }, op) } else { r.input };
+        let source = if src_ty != output { rw.create_value(&memref::CastOp { source: r.input, dest: output, ..Default::default() }, op) } else { r.input };
         rw.replace(op, &[source]);
         rw.erase(redundant);
         true
@@ -260,9 +255,7 @@ impl<'a> Rule<'a> for DimOfToTensorFolder {
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(t) = rw.ssa().value(r.source).defining::<bufferization::ToTensorOp>() else { return false };
-        let v = rw.create_value(&memref::DimOp { source: t.buffer, index: r.index, result: Ty::INDEX, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &memref::DimOp { source: t.buffer, index: r.index, result: Ty::INDEX, ..Default::default() })
     }
 }
 
@@ -273,9 +266,7 @@ impl<'a> Rule<'a> for DimOfCastOp {
 
     fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.source).defining::<bufferization::ToBufferOp>() else { return false };
-        let v = rw.create_value(&tensor::DimOp { source: b.tensor, index: r.index, result: Ty::INDEX, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::DimOp { source: b.tensor, index: r.index, result: Ty::INDEX, ..Default::default() })
     }
 }
 
@@ -289,10 +280,7 @@ impl<'a> Rule<'a> for LoadOfToBuffer {
         if !b.read_only {
             return false;
         }
-        let result_ty = r.result;
-        let v = rw.create_value(&tensor::ExtractOp { tensor: b.tensor, indices: r.indices.clone(), result: result_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::ExtractOp { tensor: b.tensor, indices: r.indices.clone(), result: r.result, ..Default::default() })
     }
 }
 
@@ -314,10 +302,7 @@ impl<'a> Rule<'a> for ToBufferOfCast {
         let Some(s) = Shaped::of(buffer, ctx) else { return false };
         let buffer_ty = ctx.shaped(Shaped { shape: Some(&shape), elem: ctx.elem(src), ..s });
         let m = rw.create_value(&bufferization::ToBufferOp { tensor: c.source, read_only: r.read_only, buffer: buffer_ty, ..Default::default() }, op);
-        let dest_ty = r.buffer;
-        let v = rw.create_value(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &memref::CastOp { source: m, dest: r.buffer, ..Default::default() })
     }
 }
 

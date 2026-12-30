@@ -124,16 +124,14 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Opti
         if st != int(ctx, sb) {
             src = bitcast(rw, op, src, int(ctx, sb));
         }
-        let h_res = int(ctx, db);
-        return Some(alloc::vec![make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() })]);
+        return Some(alloc::vec![make(rw, op, &llvm::ZExtOp { arg: src, res: int(ctx, db), ..Default::default() })]);
     }
     let n = sb.div_ceil(db);
     if n * db != sb {
         if st != int(ctx, sb) {
             src = bitcast(rw, op, src, int(ctx, sb));
         }
-        let h_res = int(ctx, n * db);
-        src = make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() });
+        src = make(rw, op, &llvm::ZExtOp { arg: src, res: int(ctx, n * db), ..Default::default() });
     }
     let vt = ctx.vector(&[i64::from(n)], dst);
     let v = bitcast(rw, op, src, vt);
@@ -159,8 +157,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> Val
             if ft != int(ctx, fb) {
                 res = bitcast(rw, op, res, int(ctx, fb));
             }
-            let h_res = int(ctx, db);
-            res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
+            res = make(rw, op, &llvm::TruncOp { arg: res, res: int(ctx, db), ..Default::default() });
         }
         if rw.ty_of(res) != dst {
             res = bitcast(rw, op, res, dst);
@@ -176,8 +173,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> Val
     }
     if n * fb != db {
         res = bitcast(rw, op, res, int(ctx, n * fb));
-        let h_res = int(ctx, db);
-        res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
+        res = make(rw, op, &llvm::TruncOp { arg: res, res: int(ctx, db), ..Default::default() });
         if dst != int(ctx, db) {
             res = bitcast(rw, op, res, dst);
         }

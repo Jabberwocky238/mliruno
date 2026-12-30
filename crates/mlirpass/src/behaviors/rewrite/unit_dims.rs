@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Op, OpId, Ty, ValueId, Context, AttrTrait};
-use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped, StridedLayout};
+use mlirformat::{AffineExpr, AffineMap, Shaped, StridedLayout};
 use mlirformat::dialects::{arith, linalg, memref, tensor};
 use mlircontext::{At, Mapping};
 
@@ -56,8 +56,7 @@ fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Bound>
             out.push(Bound::Index(d));
             continue;
         }
-        let k = Const::int(ApInt::new(64, i as i128), Ty::INDEX).into_attr(ctx);
-        let index = put(rw, &arith::Constant { value: k, result: Ty::INDEX, ..Default::default() }, at);
+        let index = put(rw, &arith::Constant { value: ctx.integer(i as i128, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at);
         let dim = if is_memref {
             put(rw, &memref::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, at)
         } else {
@@ -370,8 +369,7 @@ fn replace_unit_dim_index_ops(rw: &mut Rewriter<'_, '_>, generic: OpId, unit: &[
         let dropped = unit.iter().take(dim).filter(|&&u| u).count();
         if dropped != 0 {
             let dim = ctx.attr(AttrData::int((dim - dropped) as i128, Some(Ty::I64)));
-            let n = rw.create_value(&linalg::IndexOp { dim, result: Ty::INDEX, ..Default::default() }, o);
-            rw.replace(o, &[n]);
+            rw.replace_with(o, &linalg::IndexOp { dim, result: Ty::INDEX, ..Default::default() });
         }
     }
 }

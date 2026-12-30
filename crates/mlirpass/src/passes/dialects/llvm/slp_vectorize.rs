@@ -22,7 +22,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use super::loop_vectorize::vector_ty;
-use super::vec_build::splat;
+use super::vec_build::{int_const, splat};
 use crate::analysis::decompose;
 use crate::behaviors::{ISelTarget, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
@@ -302,7 +302,7 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
                 let vt = vector_ty(ctx, ty, vs.len() as u64);
                 let mut v = b.value(&llvm::PoisonOp { res: vt, ..Default::default() }, at);
                 for (j, &x) in vs.iter().enumerate() {
-                    let pos = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(j as i128, Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() }, at);
+                    let pos = int_const(b, Ty::I64, j as i64, at);
                     v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: vt, ..Default::default() }, at);
                 }
                 v
@@ -563,7 +563,7 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignmen
     let ety: Vec<Ty> = groups.iter().map(|&g| ssa.value(hargs[g]).ty()).collect();
     let vts: Vec<Ty> = ety.iter().map(|t| vector_ty(ctx, *t, vf as u64)).collect();
     // h 的向量块参数
-    let vargs: Vec<ValueId> = vts.iter().map(|vt| { let h_ty = vt; ssa.block_mut(h).add_arg(*h_ty, None) }).collect();
+    let vargs: Vec<ValueId> = vts.iter().map(|&vt| ssa.block_mut(h).add_arg(vt, None)).collect();
     let mut done = vec![None; tree.nodes.len()];
     for (k, n) in tree.nodes.iter().enumerate() {
         if let Node::Phi(g) = n {
@@ -573,13 +573,11 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignmen
     let at = At::Before(term);
     let mut b = Build::new(ssa, cx.dialects());
     let rootv: Vec<ValueId> = roots.iter().map(|&r| tree.emit(&mut b, r, at, &mut done)).collect();
-    let lane = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(j as i128, Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() }, at);
     // 树外用处：逐道取（放在用处前）
     for (gi, j, user) in outside {
         let at = At::Before(user);
-        let k = lane(&mut b, j, at);
-        let h_res = ety[gi];
-        let x = b.value(&llvm::ExtractElementOp { vector: vargs[gi], position: k, res: h_res, ..Default::default() }, at);
+        let k = int_const(&mut b, Ty::I64, j as i64, at);
+        let x = b.value(&llvm::ExtractElementOp { vector: vargs[gi], position: k, res: ety[gi], ..Default::default() }, at);
         let old = hargs[groups[gi] + j];
         let n = b.ssa.op(user).operands().len();
         for o in 0..n {
@@ -599,10 +597,9 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignmen
                 .iter()
                 .enumerate()
                 .map(|(gi, &g)| {
-                    let h_res = vts[gi];
-                    let mut v = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
+                    let mut v = b.value(&llvm::PoisonOp { res: vts[gi], ..Default::default() }, at);
                     for j in 0..vf {
-                        let k = lane(&mut b, j, at);
+                        let k = int_const(&mut b, Ty::I64, j as i64, at);
                         v = b.value(&llvm::InsertElementOp { vector: v, value: ops[g + j], position: k, res: vts[gi], ..Default::default() }, at);
                     }
                     v
@@ -656,7 +653,6 @@ fn edge_values(ssa: &StaticSingleAssignment<'_>, p: OpId, h: mlircontext::BlockI
 /// 第二种种子：块尾 `llvm.br` 传给后继的连续 VF 个同类标量实参（循环携带的值，如 matmul4 展开后每圈的 m[i][0..4]——
 /// 种子写没有，m 已在寄存器里；同 LLVM SLP 从 phi 出发）。树照常建，向量值建在跳转前，实参换成逐道 extractelement。
 fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
-    let ctx = cx.ctx();
     let Some(term) = ssa.block(blk).last_op() else { return false };
     let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
     let args = br.dest_operands.clone();
@@ -703,7 +699,7 @@ fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAs
             let mut b = Build::new(ssa, cx.dialects());
             let ety = b.ty(vals[0]);
             for (j, _) in vals.iter().enumerate() {
-                let k = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(j as i128, Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() }, at);
+                let k = int_const(&mut b, Ty::I64, j as i64, at);
                 let x = b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety, ..Default::default() }, at);
                 b.ssa.op_mut(term).set_operand(i + j, x);
             }
@@ -727,7 +723,6 @@ fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAs
 /// 块 `dest` 的第 `i`..`i + vf` 个块参数换成一个向量块参数：`latch` 这条边传 `v`，别的前驱在跳转前逐道拼；块里原来的用处改用
 /// 块首的逐道 extractelement（随后 instcombine 把"取一道再铺满"合成按道铺满）。有前驱的跳转改不了实参返回假（IR 没动）
 fn vectorize_phi(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, latch: OpId, dest: mlircontext::BlockId, i: usize, vf: usize, v: ValueId) -> bool {
-    let ctx = cx.ctx();
     let branches = crate::BranchTable::upstream();
     // 各前驱的（跳转, 第几个后继）
     let mut edges: Vec<(OpId, usize)> = Vec::new();
@@ -753,7 +748,6 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, latch: Op
     let args: Vec<ValueId> = b.ssa.block(dest).args()[i..i + vf].to_vec();
     let ety = b.ty(args[0]);
     let nv = b.ssa.block_mut(dest).add_arg(vt, None);
-    let k64 = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(j as i128, Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() }, at);
     // 每道的 extractelement 放在用到它的块里、第一个用处前（不放块首：matmul4 的 m 只在循环后的出口块里逐道用，放块首就每圈都取）
     for (j, &a) in args.iter().enumerate() {
         let users: Vec<OpId> = b.ssa.value(a).uses().iter().map(|u| u.op).collect();
@@ -767,7 +761,7 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, latch: Op
             });
             let Some(first) = first else { continue };
             let at = At::Before(first);
-            let k = k64(&mut b, j, at);
+            let k = int_const(&mut b, Ty::I64, j as i64, at);
             let e = b.value(&llvm::ExtractElementOp { vector: nv, position: k, res: ety, ..Default::default() }, at);
             let here: Vec<(OpId, usize)> = b.ssa.value(a).uses().iter().filter(|u| b.ssa.op(u.op).parent_block() == Some(blk)).map(|u| (u.op, u.index as usize)).collect();
             for (o, idx) in here {
@@ -783,7 +777,7 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, latch: Op
             let pat = At::Before(p);
             let mut acc = b.value(&llvm::PoisonOp { res: vt, ..Default::default() }, pat);
             for j in 0..vf {
-                let k = k64(&mut b, j, pat);
+                let k = int_const(&mut b, Ty::I64, j as i64, pat);
                 acc = b.value(&llvm::InsertElementOp { vector: acc, value: ops[i + j], position: k, res: vt, ..Default::default() }, pat);
             }
             acc

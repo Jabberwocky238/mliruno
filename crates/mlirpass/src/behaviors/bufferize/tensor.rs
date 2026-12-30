@@ -139,8 +139,7 @@ impl<'a> Bufferize<'a> for tensor::FromElementsOp {
         };
         let t = b.allocate_tensor(ctx, r, false, op)?;
         let ty = b.buffer_type(ctx, t)?;
-        let buffer_ty = ty;
-        let buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
+        let buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: ty, ..Default::default() }, op);
         if self.elements.is_empty() {
             b.replace(ctx, op, &[buffer]);
             return Ok(());
@@ -223,8 +222,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
         // 恒等布局、无内存空间（上游：有内存空间的未实现）
         let Some(ts) = Shaped::of(ctx.tensor(&shape, elem), ctx) else { return Err(BufferizeError::from("")) };
         let memref_ty = ctx.shaped(Shaped { kind: mlircontext::ShapedKind::MemRef, ..ts });
-        let buffer_ty = memref_ty;
-        let dst = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
+        let dst = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: memref_ty, ..Default::default() }, op);
         let dim = ctx.attr_data(self.dim).as_i64().ok_or_else(|| BufferizeError::from(""))? as usize;
         let rank = shape.len();
         let mut sizes: Vec<Ofr> = Vec::new();

@@ -5,7 +5,7 @@
 //! - `tensor.splat`：`linalg.map` 直接 yield 输入的标量。
 //! - `tensor.pad`：先按填充体生成整块，再把源 `tensor.insert_slice` 到低端填充处；结果是恒等布局、源的内存空间。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
@@ -27,8 +27,7 @@ impl GenerateBody {
         let ty = b.ssa().value(self.dest).ty();
         let elem = ctx.elem(ty);
         let rank = Shaped::of(ty, ctx).and_then(|s| s.shape).map_or(0, <[Dim]>::len);
-        let result_ty: Vec<Ty> = alloc::vec![ty].to_vec();
-        let map = b.rw().create(&linalg::Map { inputs: Vec::new(), init: self.dest, result: result_ty, ..Default::default() }, before);
+        let map = b.rw().create(&linalg::Map { inputs: Vec::new(), init: self.dest, result: alloc::vec![ty], ..Default::default() }, before);
         let r = b.ssa().op(map).regions()[0];
         let blk: BlockId = b.rw().add_block(r);
         b.rw().add_arg(blk, elem);
@@ -36,8 +35,7 @@ impl GenerateBody {
             Some(src) => {
                 let mut indices = Vec::with_capacity(rank);
                 for d in 0..rank {
-                    let i = b.rw().create_at(&linalg::IndexOp { dim: ctx.integer(i128::from(d as i64), Ty::I64), result: Ty::INDEX, ..Default::default() }, At::End(blk));
-                    indices.push(b.ssa().op(i).results()[0]);
+                    indices.push(b.rw().new_value(&linalg::IndexOp { dim: ctx.integer(i128::from(d as i64), Ty::I64), result: Ty::INDEX, ..Default::default() }, At::End(blk)));
                 }
                 let &from = b.ssa().region(src).blocks().first().ok_or_else(|| BufferizeError::from("生成体没有块"))?;
                 b.rw().merge_blocks(from, blk, &indices);

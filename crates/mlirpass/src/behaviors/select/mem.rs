@@ -21,7 +21,7 @@ impl<'a> Select<'a> for llvm::GEPOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         let AttrData::Type(t) = ctx.attr_data(r.elem_type) else { return false };
         let Some(elem) = E::layout_ty(ctx, *t) else { return false };
@@ -81,7 +81,7 @@ impl<'a> Select<'a> for llvm::LoadOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         if super::wide::wide_load(ctx, e, op, r) {
             return true;
@@ -108,7 +108,7 @@ impl<'a> Select<'a> for llvm::StoreOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         if super::wide::wide_store(ctx, e, op, r) {
             return true;
@@ -134,7 +134,7 @@ impl<'a> Select<'a> for llvm::AddressOfOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let AttrData::SymbolRef(path) = ctx.attr_data(self.global_name) else { return false };
         let Some(name) = path.last() else { return false };
         if e.addr_of_skip(op) {
@@ -152,7 +152,7 @@ impl<'a> Select<'a> for llvm::FenceOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let single = matches!(self.syncscope.map(|x| ctx.attr_data(x)), Some(AttrData::Str { text: lit, .. }) if ctx.sym_str(*lit) == "singlethread");
         if !single {
             e.atomic_fence(self.ordering);

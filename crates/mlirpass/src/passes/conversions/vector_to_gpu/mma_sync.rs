@@ -220,8 +220,7 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
     if tiles == 0 {
         return None;
     }
-    let result_ty = Ty::INDEX;
-    let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
+    let lane = rw.create_value(&gpu::LaneIdOp { result: Ty::INDEX, ..Default::default() }, op);
     // lane 号 → 矩阵坐标（MLIR `getLaneIdToLdMatrixMatrixCoord`）
     let per128 = 128 / eb;
     let idx = if reduction_contig { 0 } else { 1 };
@@ -248,13 +247,11 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
 fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
     let ctx = rw.ctx();
     let f = reg_type(ctx, w)?;
-    let result_ty = Ty::INDEX;
-    let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
+    let lane = rw.create_value(&gpu::LaneIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let vt = operand_type(ctx, &f);
     let ve = ctx.elem(vt);
     let fill = rw.create_value(&arith::Constant { value: Const { ty: ve, values: vec![Scalar::zero(ctx, ve)?], elements: false }.into_attr(ctx), result: ve, ..Default::default() }, op);
-    let vector_ty = vt;
-    let mut result = rw.create_value(&vector::BroadcastOp { source: fill, vector: vector_ty, ..Default::default() }, op);
+    let mut result = rw.create_value(&vector::BroadcastOp { source: fill, vector: vt, ..Default::default() }, op);
     let vshape = fixed_dims(ctx, vt)?;
     if minor_identity(pm) {
         let loaded = if is_vec(ctx, f.reg) { f.reg } else { ctx.vector(&[1], f.reg) };
@@ -262,8 +259,7 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
             let coords = lane_value_coord(ctx, w)?;
             let id = index(rw, i * f.per_reg, op);
             let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
-            let result_ty = loaded;
-            let el = rw.create_value(&vector::LoadOp { base: t.base, indices: idx, result: result_ty, ..Default::default() }, op);
+            let el = rw.create_value(&vector::LoadOp { base: t.base, indices: idx, result: loaded, ..Default::default() }, op);
             result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: ctx.dense_i64(&[i]), result: vt, ..Default::default() }, op);
         }
     } else {
@@ -273,8 +269,7 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
                 let id = index(rw, i * f.per_reg + j, op);
                 let coords = lane_value_coord(ctx, w)?;
                 let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
-                let result_ty = loaded;
-                let el = rw.create_value(&memref::LoadOp { memref: t.base, indices: idx, result: result_ty, ..Default::default() }, op);
+                let el = rw.create_value(&memref::LoadOp { memref: t.base, indices: idx, result: loaded, ..Default::default() }, op);
                 result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: ctx.dense_i64(&[i, j]), result: vt, ..Default::default() }, op);
             }
         }
@@ -292,14 +287,12 @@ fn write(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
     let f = reg_type(ctx, &w)?;
     let vt = operand_type(ctx, &f);
     let pm = perm_map(ctx, t.permutation_map)?;
-    let result_ty = Ty::INDEX;
-    let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
+    let lane = rw.create_value(&gpu::LaneIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let row = ctx.vector(&[f.per_reg], ctx.elem(vt));
     for i in 0..fixed_dims(ctx, vt)?[0] {
         let id = index(rw, i * f.per_reg, op);
         let coords = lane_value_coord(ctx, &w)?;
-        let result_ty = row;
-        let el = rw.create_value(&vector::ExtractOp { source: m, static_position: ctx.dense_i64(&[i]), result: result_ty, ..Default::default() }, op);
+        let el = rw.create_value(&vector::ExtractOp { source: m, static_position: ctx.dense_i64(&[i]), result: row, ..Default::default() }, op);
         let idx = xfer_indices(rw, &pm, &t.indices, &coords, &[lane, id], op);
         rw.create(&vector::StoreOp { value_to_store: el, base: t.base, indices: idx, ..Default::default() }, op);
     }

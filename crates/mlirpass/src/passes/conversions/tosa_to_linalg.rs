@@ -8,7 +8,8 @@
 //!
 //! 部分转换：其余 tosa op 原样留着。
 
-use crate::consts::CtxBuild;
+use crate::behaviors::groups_attr;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -19,7 +20,7 @@ use mlirformat::dialects::{arith, linalg, tensor, tosa};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::Lowering;
-use super::tosa_to_tensor::{const_shape, dim, groups_attr};
+use super::tosa_to_tensor::{const_shape, dim};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// tosa → linalg
@@ -93,12 +94,11 @@ struct Body<'r, 's, 'a> {
 
 impl<'a> Body<'_, '_, 'a> {
     fn i32(&mut self, ctx: &Context, v: i64) -> ValueId {
-        let ty = Ty::I32;
-        self.rw.create_value(&arith::Constant { value: ctx.integer(i128::from(v), ty), result: ty, ..Default::default() }, self.at)
+        self.rw.int_const(ctx, 32, v, At::Before(self.at))
     }
 
     fn index(&mut self, ctx: &Context, v: i64) -> ValueId {
-        self.rw.create_value(&arith::Constant { value: ctx.integer(i128::from(v), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.index_const(ctx, v, At::Before(self.at))
     }
 
     /// 元素类型 `ty` 的常量 `v`（整数或浮点）
@@ -226,7 +226,7 @@ fn generic<'a>(
     let new = rw.create(&g, before);
     let region = rw.ssa().op(new).regions()[0];
     let block = rw.add_block(region);
-    let block_args: Vec<ValueId> = args.iter().map(|t| { let h_ty = t; rw.add_arg(block, *h_ty) }).collect();
+    let block_args: Vec<ValueId> = args.iter().map(|&t| rw.add_arg(block, t)).collect();
     let y = rw.create_at(&linalg::Yield { values: Vec::new(), ..Default::default() }, At::End(block));
     let v = body(&mut Body { rw, at: y }, &block_args)?;
     rw.update(y, &linalg::Yield { values: vec![v], ..Default::default() });

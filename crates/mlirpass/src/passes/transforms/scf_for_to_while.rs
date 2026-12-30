@@ -14,6 +14,7 @@
 //!
 //! 同上游：规则交给贪心驱动（同时折叠、删死代码，region 化简为 aggressive）；`scf.while` 带上原 `scf.for` 的属性。
 
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -73,17 +74,15 @@ impl<'a> Rule<'a> for ForLoopLowering {
         let (before_r, after_r) = { let rs = rw.ssa().op(w).regions(); (rs[0], rs[1]) };
         // before：比较归纳变量与上界，把参数原样交给 after
         let before = rw.add_block(before_r);
-        let bargs: Vec<_> = types.iter().map(|t| { let h_ty = t; rw.add_arg(before, *h_ty) }).collect();
+        let bargs: Vec<_> = types.iter().map(|&t| rw.add_arg(before, t)).collect();
         let predicate = if r.unsigned_cmp { arith::CmpIPredicate::ult } else { arith::CmpIPredicate::slt };
-        let cmp = rw.create_at(&arith::CmpI { predicate, lhs: bargs[0], rhs: r.upper_bound, result: Ty::I1, ..Default::default() }, At::End(before));
-        let cond = rw.ssa().op(cmp).results()[0];
+        let cond = rw.new_value(&arith::CmpI { predicate, lhs: bargs[0], rhs: r.upper_bound, result: Ty::I1, ..Default::default() }, At::End(before));
         rw.create_at(&scf::ConditionOp { condition: cond, args: bargs, ..Default::default() }, At::End(before));
         // after：先算下一个归纳变量，再接上原循环体
         let after = rw.add_block(after_r);
-        let aargs: Vec<_> = types.iter().map(|t| { let h_ty = t; rw.add_arg(after, *h_ty) }).collect();
+        let aargs: Vec<_> = types.iter().map(|&t| rw.add_arg(after, t)).collect();
         let result_ty = types[0];
-        let inc = rw.create_at(&arith::AddI { lhs: aargs[0], rhs: r.step, result: result_ty, ..Default::default() }, At::End(after));
-        let next = rw.ssa().op(inc).results()[0];
+        let next = rw.new_value(&arith::AddI { lhs: aargs[0], rhs: r.step, result: result_ty, ..Default::default() }, At::End(after));
         rw.merge_blocks(body, after, &aargs);
         let yields: Vec<OpId> = rw.ssa().block(after).ops().filter(|&o| rw.ssa().op(o).is::<scf::YieldOp>()).collect();
         for y in yields {

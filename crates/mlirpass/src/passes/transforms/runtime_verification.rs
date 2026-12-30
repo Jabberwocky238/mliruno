@@ -9,14 +9,14 @@
 //! 同上游用 `createOrFold` 的地方建出就试着折叠（常量按方言物化）。tensor 方言的检查尚未移植。
 //! 出错信息：`ERROR: Runtime op verification failed\n<op>\n^ <原因>\nLocation: <位置>`；`verbose-level=0` 时不写 op。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
-use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::index::{self as idx, IndexCmpPredicate};
 use mlirformat::dialects::{cf, linalg, memref, scf};
@@ -87,9 +87,7 @@ impl Gen<'_, '_, '_> {
 
     fn index(&mut self, k: i64) -> ValueId {
         let ctx = self.rw.ctx();
-        let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-        let c = self.rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.at);
-        self.rw.ssa().op(c).results()[0]
+        self.rw.index_const(ctx, k, self.at)
     }
 
     fn ofr(&mut self, x: Ofr) -> ValueId {
@@ -122,13 +120,11 @@ impl Gen<'_, '_, '_> {
     }
 
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.new_value(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at)
     }
 
     fn andi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&arith::AndI { lhs, rhs, result: Ty::I1, ..Default::default() }, self.at);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.new_value(&arith::AndI { lhs, rhs, result: Ty::I1, ..Default::default() }, self.at)
     }
 
     fn assert(&mut self, arg: ValueId, m: &str) {
@@ -155,8 +151,7 @@ impl Gen<'_, '_, '_> {
 
     fn dim(&mut self, memref: ValueId, d: i64) -> ValueId {
         let c = self.index(d);
-        let o = self.rw.create_at(&memref::DimOp { source: memref, index: c, result: Ty::INDEX, ..Default::default() }, self.at);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.new_value(&memref::DimOp { source: memref, index: c, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn verify(&mut self, table: &GeneralizeTable) {
@@ -203,8 +198,7 @@ impl Gen<'_, '_, '_> {
             let mut prod = self.ofr(out[first]);
             for &d in &g[1..] {
                 let v = self.ofr(out[d]);
-                let o = self.rw.create_at(&arith::MulI { lhs: prod, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at);
-                prod = self.rw.ssa().op(o).results()[0];
+                prod = self.rw.new_value(&arith::MulI { lhs: prod, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at);
             }
             let eq = self.cmpi(CmpIPredicate::eq, prod, src);
             self.assert(eq, "product of output dims in reassoc group does not equal input dim");
@@ -240,18 +234,11 @@ impl Gen<'_, '_, '_> {
             // 末位置：offset + (size - 1) * stride 在 [0, 维长) 里
             let nonzero = self.cmpi(CmpIPredicate::sgt, size, zero);
             let check = self.if_i1(nonzero, |g| {
-                let s1 = g.rw.create_at(&arith::SubI { lhs: size, rhs: one, result: Ty::INDEX, ..Default::default() }, g.at);
-                let s1 = g.rw.ssa().op(s1).results()[0];
-                let m = g.rw.create_at(&arith::MulI { lhs: s1, rhs: stride, result: Ty::INDEX, ..Default::default() }, g.at);
-                let m = g.rw.ssa().op(m).results()[0];
-                let last = g.rw.create_at(&arith::AddI { lhs: offset, rhs: m, result: Ty::INDEX, ..Default::default() }, g.at);
-                let last = g.rw.ssa().op(last).results()[0];
+                let s1 = g.rw.new_value(&arith::SubI { lhs: size, rhs: one, result: Ty::INDEX, ..Default::default() }, g.at);
+                let m = g.rw.new_value(&arith::MulI { lhs: s1, rhs: stride, result: Ty::INDEX, ..Default::default() }, g.at);
+                let last = g.rw.new_value(&arith::AddI { lhs: offset, rhs: m, result: Ty::INDEX, ..Default::default() }, g.at);
                 g.in_bounds(last, zero, dim_size)
-            }, |g| {
-                let value = Const::int(ApInt::new(1, 1), Ty::I1).into_attr(ctx);
-                let c = g.rw.create_at(&arith::Constant { value, result: Ty::I1, ..Default::default() }, g.at);
-                g.rw.ssa().op(c).results()[0]
-            });
+            }, |g| g.rw.int_const(ctx, 1, 1, g.at));
             self.assert(check, &alloc::format!("subview runs out-of-bounds along dimension {i}"));
         }
     }
@@ -301,8 +288,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn dim_op(&mut self, x: &memref::DimOp) {
-        let r = self.rw.create_at(&memref::RankOp { memref: x.source, result: Ty::INDEX, ..Default::default() }, self.at);
-        let rank = self.rw.ssa().op(r).results()[0];
+        let rank = self.rw.new_value(&memref::RankOp { memref: x.source, result: Ty::INDEX, ..Default::default() }, self.at);
         let zero = self.index(0);
         let ok = self.in_bounds(x.index, zero, rank);
         self.assert(ok, "index is out of bounds");
@@ -325,11 +311,9 @@ impl Gen<'_, '_, '_> {
     fn assume_alignment(&mut self, x: &memref::AssumeAlignmentOp) {
         let ctx = self.rw.ctx();
         let Some(align) = ctx.attr_data(x.alignment).as_i64() else { return };
-        let p = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: x.memref, aligned_pointer: Ty::INDEX, ..Default::default() }, self.at);
-        let p = self.rw.ssa().op(p).results()[0];
+        let p = self.rw.new_value(&memref::ExtractAlignedPointerAsIndexOp { source: x.memref, aligned_pointer: Ty::INDEX, ..Default::default() }, self.at);
         let a = self.index(align);
-        let rest = self.rw.create_at(&arith::RemUI { lhs: p, rhs: a, result: Ty::INDEX, ..Default::default() }, self.at);
-        let rest = self.rw.ssa().op(rest).results()[0];
+        let rest = self.rw.new_value(&arith::RemUI { lhs: p, rhs: a, result: Ty::INDEX, ..Default::default() }, self.at);
         let zero = self.index(0);
         let eq = self.cmpi(CmpIPredicate::eq, rest, zero);
         self.assert(eq, &alloc::format!("memref is not aligned to {align}"));
@@ -341,8 +325,7 @@ impl Gen<'_, '_, '_> {
         let Some(rdims) = Shaped::dims_of(x.dest, ctx) else { return };
         let sdims = Shaped::dims_of(src_ty, ctx);
         if sdims.is_none() {
-            let r = self.rw.create_at(&memref::RankOp { memref: x.source, result: Ty::INDEX, ..Default::default() }, self.at);
-            let r = self.rw.ssa().op(r).results()[0];
+            let r = self.rw.new_value(&memref::RankOp { memref: x.source, result: Ty::INDEX, ..Default::default() }, self.at);
             let n = self.index(rdims.len() as i64);
             let eq = self.cmpi(CmpIPredicate::eq, r, n);
             self.assert(eq, "rank mismatch");
@@ -351,8 +334,7 @@ impl Gen<'_, '_, '_> {
         let space = Shaped::of(x.dest, ctx).and_then(|s| s.memory_space(ctx));
         let dyn_ty = crate::BufferAnalysis::memref_of(ctx, ctx.tensor(&vec![i64::MIN; rdims.len()], ctx.elem(x.dest)), crate::LayoutMap::FullyDynamic, space);
         let dest_ty = dyn_ty;
-        let helper = self.rw.create_at(&memref::CastOp { source: x.source, dest: dest_ty, ..Default::default() }, self.at);
-        let helper = self.rw.ssa().op(helper).results()[0];
+        let helper = self.rw.new_value(&memref::CastOp { source: x.source, dest: dest_ty, ..Default::default() }, self.at);
         let base = crate::BufferAnalysis::memref_of(ctx, ctx.tensor(&[], ctx.elem(x.dest)), crate::LayoutMap::Identity, space);
         let md = memref::ExtractStridedMetadataOp { source: helper, base_buffer: base, offset: Ty::INDEX, sizes: vec![Ty::INDEX; rdims.len()], strides: vec![Ty::INDEX; rdims.len()], ..Default::default() };
         let md = self.rw.create_at(&md, self.at);
@@ -386,8 +368,7 @@ impl Gen<'_, '_, '_> {
     // ------------------------------------------------------------ linalg
 
     fn icmp(&mut self, pred: IndexCmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&idx::CmpOp { pred, lhs, rhs, result: mlircontext::Ty::I1, ..Default::default() }, self.at);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.new_value(&idx::CmpOp { pred, lhs, rhs, result: mlircontext::Ty::I1, ..Default::default() }, self.at)
     }
 
     fn structured(&mut self, inputs: &[ValueId], outputs: &[ValueId], maps: &[AffineMap]) {

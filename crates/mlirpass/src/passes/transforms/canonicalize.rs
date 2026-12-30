@@ -365,7 +365,6 @@ impl Driver<'_> {
 
     /// 预扫描时登记常量 `o`：与已登记的同值常量重复就并过去、删掉，返回 `false`；否则必要时挪到入口块开头
     fn insert_known(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId) -> bool {
-        let ctx = &ssa.ctx().clone();
         if !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
             return true;
         }
@@ -393,7 +392,7 @@ impl Driver<'_> {
                     _ => false,
                 };
                 if !same {
-                    ssa.op_mut(keep).edit(|o, _| o.set_loc(Some(ctx.sym("unknown"))));
+                    ssa.op_mut(keep).edit(|o, _| o.set_loc(Some(self.ctx.sym("unknown"))));
                 }
                 self.replace_uses(ssa, o, &[ssa.op(keep).results()[0]]);
                 self.erase(ssa, o);

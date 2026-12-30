@@ -676,9 +676,7 @@ impl<'a> Rule<'a> for VFNeg {
         let Some((lane, true)) = lanes(ctx, r.res) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(rn) = e.get(r.operand) else { return false };
-        let v = e.v(&aarch64::FnegV { rn, rd: VRegF::q(lane == 64), ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &aarch64::FnegV { rn, rd: VRegF::q(lane == 64), ..Default::default() })
     }
 }
 
@@ -906,16 +904,12 @@ impl<'a> Rule<'a> for VFMulAdd {
         if class.is_float() {
             let rd = super::emit::fv(class.fp().expect("浮点"));
             let m = e.v(&aarch64::Fmul { rn: a, rm: b, rd, ..Default::default() });
-            let v = e.v(&aarch64::Fadd { rn: m, rm: c, rd, ..Default::default() });
-            Cast::replace(e.rw, op, &[v]);
-            return true;
+            return Cast::replace_with(e.rw, op, &aarch64::Fadd { rn: m, rm: c, rd, ..Default::default() });
         }
         let Some((lane, true)) = lanes(ctx, res) else { return false };
         let rd = VRegF::q(lane == 64);
         let m = e.v(&aarch64::FmulV { rn: a, rm: b, rd, ..Default::default() });
-        let v = e.v(&aarch64::FaddV { rn: m, rm: c, rd, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &aarch64::FaddV { rn: m, rm: c, rd, ..Default::default() })
     }
 }
 
@@ -1129,7 +1123,6 @@ impl<'a> Rule<'a> for VBitcastWide {
         let i128_ = |t: Ty| matches!(ctx.ty_data(t), TypeData::Integer { width: 128, .. });
         let v128 = |t: Ty| matches!(Class::of(ctx, t), Some(Class::V { bits: 128, .. })) && !is_mask(ctx, t);
         let res = r.res;
-        let res_ty = r.res;
         let mut e = Emit::new(rw, op);
         if i128_(ty) && v128(res) {
             let Some(p) = e.parts(ctx, r.arg) else { return false };
@@ -1140,7 +1133,7 @@ impl<'a> Rule<'a> for VBitcastWide {
             Cast::replace(e.rw, op, &[b]);
             return true;
         }
-        if v128(ty) && i128_(res_ty) {
+        if v128(ty) && i128_(r.res) {
             let Some(a) = e.get(r.arg) else { return false };
             let lo = extract(&mut e, a, 64, false, false, 0);
             let hi = extract(&mut e, a, 64, false, false, 1);
@@ -1273,9 +1266,7 @@ impl<'a> Rule<'a> for VInsert {
                 && let Some(g) = e.rw.ssa().value(s).defining::<aarch64::FmovToGp>()
                 && g.from == FpSize::D
             {
-                let x = e.v(&aarch64::Fmov { rn: g.rn, rd: super::emit::fv(FpSize::D), ..Default::default() });
-                Cast::replace(e.rw, op, &[x]);
-                return true;
+                return Cast::replace_with(e.rw, op, &aarch64::Fmov { rn: g.rn, rd: super::emit::fv(FpSize::D), ..Default::default() });
             }
             // 放的是只为它读的 64 位整数（`ldr x` 只给这里用）：直接读进 d（`ldr d`，同 LLVM），新的读放在原来那条读的位置
             // （中间可能有写内存的 op）
@@ -1444,14 +1435,10 @@ impl<'a> Rule<'a> for VShuffleSpecial {
         let n = count(lane);
         let at = |f: &dyn Fn(u32) -> u32| m.len() == n as usize && m.iter().enumerate().all(|(i, &k)| k == f(i as u32));
         if at(&|i| 2 * i) {
-            let v = e.v(&aarch64::Uzp1V { rn: a, rm: b, rd: vq(lane), ..Default::default() });
-            Cast::replace(e.rw, op, &[v]);
-            return true;
+            return Cast::replace_with(e.rw, op, &aarch64::Uzp1V { rn: a, rm: b, rd: vq(lane), ..Default::default() });
         }
         if at(&|i| 2 * i + 1) {
-            let v = e.v(&aarch64::Uzp2V { rn: a, rm: b, rd: vq(lane), ..Default::default() });
-            Cast::replace(e.rw, op, &[v]);
-            return true;
+            return Cast::replace_with(e.rw, op, &aarch64::Uzp2V { rn: a, rm: b, rd: vq(lane), ..Default::default() });
         }
         if at(&|i| if i % 2 == 0 { i / 2 } else { n + i / 2 }) {
             let v = zip1(&mut e, lane, a, b);
@@ -1725,9 +1712,7 @@ fn widen_half(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, r
                 t |= u128::from(base + i) << (32 * i);
             }
             let idx = const128(&mut e, t);
-            let v = e.v(&aarch64::Tbl1V { rn: src, rm: idx, rd: VB, ..Default::default() });
-            Cast::replace(e.rw, op, &[v]);
-            return true;
+            return Cast::replace_with(e.rw, op, &aarch64::Tbl1V { rn: src, rm: idx, rd: VB, ..Default::default() });
         }
     }
     let w = match (l, hi, signed) {
@@ -2467,9 +2452,7 @@ impl<'a> Rule<'a> for VFpExt {
         }
         let mut e = Emit::new(rw, op);
         let Some(rn) = e.get(r.arg) else { return false };
-        let v = e.v(&aarch64::FcvtlV2s { rn, rd: aarch64::V2d::default(), ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &aarch64::FcvtlV2s { rn, rd: aarch64::V2d::default(), ..Default::default() })
     }
 }
 
@@ -2488,9 +2471,7 @@ impl<'a> Rule<'a> for VFpTrunc {
         }
         let mut e = Emit::new(rw, op);
         let Some(rn) = e.get(r.arg) else { return false };
-        let v = e.v(&aarch64::FcvtnV2d { rn, rd: aarch64::V2s::default(), ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &aarch64::FcvtnV2d { rn, rd: aarch64::V2s::default(), ..Default::default() })
     }
 }
 

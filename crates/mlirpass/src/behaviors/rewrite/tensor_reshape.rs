@@ -195,7 +195,7 @@ pub(super) fn collapse_groups(src: &[i64], target: &[i64]) -> Option<Vec<Vec<usi
 fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Bound], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let (output_shape, static_output_shape) = split(ctx, shape);
-    let n = rw.create(
+    rw.create_value(
         &tensor::ExpandShapeOp {
             src,
             output_shape,
@@ -205,23 +205,13 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[B
             ..Default::default()
         },
         before,
-    );
-    rw.ssa().op(n).results()[0]
+    )
 }
 
 /// 新建 `tensor.collapse_shape`
 fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let n = rw.create(
-        &tensor::CollapseShapeOp {
-            src,
-            reassociation: groups_attr(ctx, gs),
-            result,
-            ..Default::default()
-        },
-        before,
-    );
-    rw.ssa().op(n).results()[0]
+    rw.create_value(&tensor::CollapseShapeOp { src, reassociation: groups_attr(ctx, gs), result, ..Default::default() }, before)
 }
 
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
@@ -304,7 +294,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
 
 /// 新建 `arith.muli %a, %b overflow<nsw> : index`
 pub(super) fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
-    let n = rw.create(
+    rw.create_value(
         &arith::MulI {
             lhs: a,
             rhs: b,
@@ -313,8 +303,7 @@ pub(super) fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before
             ..Default::default()
         },
         before,
-    );
-    rw.ssa().op(n).results()[0]
+    )
 }
 
 /// `expand(collapse(x))`：组内形状一致时合成一个 `collapse` / `expand`（MLIR 的 `ComposeExpandOfCollapseOp`）
@@ -433,13 +422,9 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
                 }
             })
             .collect();
-        let dest_ty = in_ty;
-        let c = rw.create_value(&tensor::CastOp { source: r.src, dest: dest_ty, ..Default::default() }, op);
+        let c = rw.create_value(&tensor::CastOp { source: r.src, dest: in_ty, ..Default::default() }, op);
         let e = expand(rw, c, &gs, &shape, out_ty, op);
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: e, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: e, dest: r.result, ..Default::default() })
     }
 }
 
@@ -450,17 +435,7 @@ fn reshape_splat(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, op: OpId) 
     if ctx.element_count(s.aggregate).is_none() {
         return false;
     }
-    let n = rw.create(
-        &tensor::SplatOp {
-            input: s.input,
-            aggregate: result,
-            ..Default::default()
-        },
-        op,
-    );
-    let v = rw.ssa().op(n).results()[0];
-    rw.replace(op, &[v]);
-    true
+    rw.replace_with(op, &tensor::SplatOp { input: s.input, aggregate: result, ..Default::default() })
 }
 
 /// 源是 `tensor.from_elements`、结果静态：直接按结果类型 from_elements（MLIR 的 `FoldReshapeWithFromElements`）
@@ -470,17 +445,7 @@ fn reshape_from_elements(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, op
     if ctx.element_count(result).is_none() {
         return false;
     }
-    let n = rw.create(
-        &tensor::FromElementsOp {
-            elements: f.elements,
-            result,
-            ..Default::default()
-        },
-        op,
-    );
-    let v = rw.ssa().op(n).results()[0];
-    rw.replace(op, &[v]);
-    true
+    rw.replace_with(op, &tensor::FromElementsOp { elements: f.elements, result, ..Default::default() })
 }
 
 struct FoldExpandWithSplat;
@@ -554,10 +519,7 @@ impl<'a> Rule<'a> for FoldCollapseOfCastOp {
             return true;
         }
         let v = collapse(rw, src, &gs, ty, op);
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: v, dest: r.result, ..Default::default() })
     }
 }
 

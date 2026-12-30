@@ -58,8 +58,7 @@ impl<E: Executor + Sync> Pass<E> for MathToEmitC {
                 LanguageTarget::C99 if matches!(ssa.value(operands[0]).ty(), Ty::F32) => alloc::format!("{name}f"),
                 LanguageTarget::C99 => String::from(name),
             };
-            let result_ty: Vec<Ty> = results.clone();
-            rw.replace_with(o, &emitc::CallOpaqueOp { callee, arg_operands: operands, result: result_ty, ..Default::default() });
+            rw.replace_with(o, &emitc::CallOpaqueOp { callee, arg_operands: operands, result: results.clone(), ..Default::default() });
         }
         Ok(())
     }

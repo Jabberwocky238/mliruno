@@ -45,10 +45,6 @@ impl State {
     }
 }
 
-fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
-    Const::ints_of(ctx, a).unwrap_or_default()
-}
-
 fn drop_inst(ctx: &Context, a: &Option<Attr>) -> Option<Attr> {
     a.as_ref().and_then(|a| Layout::of(*a, ctx)).and_then(|l| l.drop_inst_data()).map(|l| l.attr(ctx))
 }
@@ -226,8 +222,7 @@ pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     let src_ty = rw.ty_of(c.source);
     let rank = shape.len();
     if rank <= 2 || Shaped::memref(src_ty, ctx).is_none() {
-        let tensor_desc_ty = new_ty;
-        let n = rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: tensor_desc_ty, ..c }, op);
+        let n = rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: new_ty, ..c }, op);
         st.descs.push((rw.ssa().op(op).results()[0], vec![n]));
         st.done.push(op);
         return true;
@@ -266,7 +261,7 @@ pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
     let ctx = rw.ctx();
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, l.tensor_desc), st.desc(l.tensor_desc)) else { return false };
-    let offsets = mixed(&ints(ctx, l.const_offsets), &l.offsets);
+    let offsets = mixed(&Const::ints_of(ctx, l.const_offsets).unwrap_or_default(), &l.offsets);
     let Some(parts) = nd_tiles(rw, &shape, tile, &offsets, &descs, op) else { return false };
     let value = ctx.vector(tile, ctx.elem(l.value));
     let layout = drop_inst(ctx, &l.layout);
@@ -288,7 +283,7 @@ pub(super) fn store_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, s.tensor_desc), st.desc(s.tensor_desc)) else { return false };
     let Some(values) = tiles(rw, st, s.value, tile, op) else { return false };
-    let offsets = mixed(&ints(ctx, s.const_offsets), &s.offsets);
+    let offsets = mixed(&Const::ints_of(ctx, s.const_offsets).unwrap_or_default(), &s.offsets);
     let Some(parts) = nd_tiles(rw, &shape, tile, &offsets, &descs, op) else { return false };
     if parts.len() != values.len() {
         return false;
@@ -309,7 +304,7 @@ pub(super) fn prefetch_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     let ctx = rw.ctx();
     let Some(p) = rw.ssa().op(op).get::<xegpu::PrefetchNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, p.tensor_desc), st.desc(p.tensor_desc)) else { return false };
-    let offsets = mixed(&ints(ctx, p.const_offsets), &p.offsets);
+    let offsets = mixed(&Const::ints_of(ctx, p.const_offsets).unwrap_or_default(), &p.offsets);
     let Some(parts) = nd_tiles(rw, &shape, tile, &offsets, &descs, op) else { return false };
     let layout = drop_inst(ctx, &p.layout);
     for (d, offs) in parts {
@@ -354,7 +349,6 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
     let (mi, ki, ni) = (a_shape[nb] / m, a_shape[nb + 1] / k, b_shape[nb + 1] / n);
     let bi: i64 = (0..nb).map(|i| a_shape[i] / batch[i]).product();
     let res_ty = ctx.vector(&cb, ctx.elem(d.result));
-    let res_h = res_ty;
     let (la, lb, lc) = (drop_inst(ctx, &d.layout_a), drop_inst(ctx, &d.layout_b), drop_inst(ctx, &d.layout_cd));
     let mut out = Vec::new();
     for bt in 0..bi {
@@ -364,7 +358,7 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
                 for kk in 0..ki {
                     let a = av[(bt * mi * ki + i * ki + kk) as usize];
                     let b = bv[(bt * ki * ni + kk * ni + j) as usize];
-                    let x = xegpu::DpasOp { lhs: a, rhs: b, acc, layout_a: la, layout_b: lb, layout_cd: lc, result: res_h, ..d.clone() };
+                    let x = xegpu::DpasOp { lhs: a, rhs: b, acc, layout_a: la, layout_b: lb, layout_cd: lc, result: res_ty, ..d.clone() };
                     acc = Some(rw.create_value(&x, op));
                 }
                 if let Some(a) = acc {
@@ -450,7 +444,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
         st.done.push(op);
         return true;
     }
-    let red = ints(ctx, m.reduction_dims);
+    let red = Const::ints_of(ctx, m.reduction_dims).unwrap_or_default();
     let kept: Vec<usize> = (0..src.len()).filter(|d| !red.contains(&(*d as i64))).collect();
     let rdims: Vec<usize> = (0..src.len()).filter(|d| red.contains(&(*d as i64))).collect();
     let kept_shape: Vec<i64> = kept.iter().map(|&d| src[d]).collect();
@@ -481,8 +475,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
             reduced = v;
         }
         let Some(acc) = piece(rw, st, m.acc, &kept_tile, &koff, op) else { return false };
-        let dest_ty = dest;
-        let n = rw.create_value(&vector::MultiDimReductionOp { source: reduced, acc, dest: dest_ty, ..m.clone() }, op);
+        let n = rw.create_value(&vector::MultiDimReductionOp { source: reduced, acc, dest, ..m.clone() }, op);
         chain.push(rw, n, &koff, op);
         out.push(n);
     }
@@ -496,7 +489,7 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     let ctx = rw.ctx();
     let Some(t) = rw.ssa().op(op).get::<vector::TransposeOp>() else { return false };
     let Some(res) = fixed_vector_dims(ctx, t.result) else { return false };
-    let perm = ints(ctx, t.permutation);
+    let perm = Const::ints_of(ctx, t.permutation).unwrap_or_default();
     if perm.len() != tile.len() || res.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
     }
@@ -514,8 +507,7 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
             soff[p as usize] = off[i];
         }
         let Some(p) = piece(rw, st, t.vector, &src_tile, &soff, op) else { return false };
-        let result_ty = res_tile_ty;
-        let n = rw.create_value(&vector::TransposeOp { vector: p, result: result_ty, ..t.clone() }, op);
+        let n = rw.create_value(&vector::TransposeOp { vector: p, result: res_tile_ty, ..t.clone() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }
@@ -548,8 +540,7 @@ pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
                 p
             }
         };
-        let vector_ty = ty;
-        let n = rw.create_value(&vector::BroadcastOp { source, vector: vector_ty, ..b.clone() }, op);
+        let n = rw.create_value(&vector::BroadcastOp { source, vector: ty, ..b.clone() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }
@@ -577,9 +568,8 @@ fn gather_parts(rw: &mut Rewriter<'_, '_>, st: &State, offsets: ValueId, mask: V
         for i in 0..n {
             ms.push(bm);
             let inc = index(rw, i * blocked, op);
-            let oty_h = oty;
-            let incv = rw.create_value(&vector::BroadcastOp { source: inc, vector: oty_h, ..Default::default() }, op);
-            os.push(rw.create_value(&arith::AddI { lhs: bo, rhs: incv, result: oty_h, ..Default::default() }, op));
+            let incv = rw.create_value(&vector::BroadcastOp { source: inc, vector: oty, ..Default::default() }, op);
+            os.push(rw.create_value(&arith::AddI { lhs: bo, rhs: incv, result: oty, ..Default::default() }, op));
         }
     }
     Some((os, ms, blocked))
@@ -647,7 +637,7 @@ pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     if shape.len() != tile.len() {
         return false;
     }
-    let base = mixed(&ints(ctx, l.const_offsets), &l.offsets);
+    let base = mixed(&Const::ints_of(ctx, l.const_offsets).unwrap_or_default(), &l.offsets);
     let res = ctx.vector(tile, ctx.elem(l.res));
     let layout = drop_inst(ctx, &l.layout);
     let mut out = Vec::new();
@@ -667,7 +657,7 @@ pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, 
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreMatrixOp>() else { return false };
     let Some(shape) = fixed_vector_dims(ctx, rw.ty_of(s.data)) else { return false };
     let Some(vs) = tiles(rw, st, s.data, tile, op) else { return false };
-    let base = mixed(&ints(ctx, s.const_offsets), &s.offsets);
+    let base = mixed(&Const::ints_of(ctx, s.const_offsets).unwrap_or_default(), &s.offsets);
     let layout = drop_inst(ctx, &s.layout);
     for (v, off) in vs.into_iter().zip(tile_offsets(&shape, tile)) {
         let (dynamic, statics) = matrix_offsets(rw, &base, &off, op);
@@ -699,8 +689,7 @@ pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
             let nn = rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Ty::INDEX, ..Default::default() }, op);
             sizes.push(rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Ty::INDEX, ..Default::default() }, op));
         }
-        let result_ty = ty;
-        let n = rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: sizes, result: result_ty, ..Default::default() }, op);
+        let n = rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: sizes, result: ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }
@@ -714,7 +703,7 @@ pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
     let ctx = rw.ctx();
     let Some(c) = rw.ssa().op(op).get::<vector::ConstantMaskOp>() else { return false };
     let Some(shape) = fixed_vector_dims(ctx, c.result) else { return false };
-    let dims = ints(ctx, c.mask_dim_sizes);
+    let dims = Const::ints_of(ctx, c.mask_dim_sizes).unwrap_or_default();
     if shape.len() != tile.len() || dims.len() != tile.len() {
         return false;
     }
@@ -723,8 +712,7 @@ pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let sizes: Vec<i64> = dims.iter().enumerate().map(|(i, &d)| (d - off[i]).max(0).min(tile[i])).collect();
-        let result_ty = ty;
-        let n = rw.create_value(&vector::ConstantMaskOp { mask_dim_sizes: ctx.dense_i64(&sizes), result: result_ty, ..Default::default() }, op);
+        let n = rw.create_value(&vector::ConstantMaskOp { mask_dim_sizes: ctx.dense_i64(&sizes), result: ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }
@@ -744,15 +732,13 @@ pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
     let elem = ctx.elem(s.result);
     let ty = ctx.vector(tile, elem);
     let Some(mut chain) = Chain::new(rw, s.result, op) else { return false };
-    let result_ty = ty;
-    let base = rw.create_value(&vector::StepOp { result: result_ty, ..Default::default() }, op);
+    let base = rw.create_value(&vector::StepOp { result: ty, ..Default::default() }, op);
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let Some(k) = Shaped::int_width_of(elem, ctx).map(|(w, _)| Scalar::Int(mlirformat::ApInt::new(w, i128::from(off[0])))) else { return false };
         let value = Const::splat(k, ty).into_attr(ctx);
         let c = rw.create_value(&arith::Constant { value, result: ty, ..Default::default() }, op);
-        let result_ty = ty;
-        let n = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: result_ty, ..Default::default() }, op);
+        let n = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }

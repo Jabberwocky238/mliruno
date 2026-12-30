@@ -13,6 +13,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, LayoutMap, Relation};
 use crate::{BranchTable, BufferizeError};
+use crate::consts::IrBuild;
 
 /// 分支 op 给各后继传的操作数在 op 操作数里的（起点, 个数）：按后继顺序在操作数里依次往后找
 fn forwarded_ranges(ssa: &StaticSingleAssignment<'_>, branch: &BranchTable, op: OpId) -> Vec<(usize, usize)> {
@@ -89,7 +90,6 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
             types.push(if BufferAnalysis::is_tensor(ctx, ty) { self.buffer_type(ctx, v)? } else { ty });
         }
         for (&v, ty) in args.iter().zip(&types) {
-            let tensor_id = self.ssa().value(v).ty();
             let tensor = self.ssa().value(v).ty();
             if tensor == *ty {
                 continue;
@@ -99,8 +99,7 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
             if uses.is_empty() {
                 continue;
             }
-            let t = self.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, At::Start(blk));
-            let t = self.ssa().op(t).results()[0];
+            let t = self.rw().new_value(&bufferization::ToTensorOp { buffer: v, result: tensor, ..Default::default() }, At::Start(blk));
             for (u, i) in uses {
                 self.rw().set_operand(u, i, t);
             }
@@ -123,13 +122,10 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
                     Def::Arg(b, _) => At::Start(b),
                     Def::Forward(_) => return Err(BufferizeError::from("")),
                 };
-                let buffer_ty = buf_ty;
-                let tb = self.rw().create_at(&bufferization::ToBufferOp { tensor: x, buffer: buffer_ty, ..Default::default() }, at);
+                let tb = self.rw().create_at(&bufferization::ToBufferOp { tensor: x, buffer: buf_ty, ..Default::default() }, at);
                 let mut y = self.ssa().op(tb).results()[0];
                 if buf_ty != *ty {
-                    let dest_ty = ty;
-                    let c = self.rw().create_at(&memref::CastOp { source: y, dest: *dest_ty, ..Default::default() }, At::After(tb));
-                    y = self.ssa().op(c).results()[0];
+                    y = self.rw().new_value(&memref::CastOp { source: y, dest: *ty, ..Default::default() }, At::After(tb));
                 }
                 new.push(y);
             }

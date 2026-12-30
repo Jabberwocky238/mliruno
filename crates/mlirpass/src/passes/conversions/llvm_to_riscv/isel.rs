@@ -26,6 +26,7 @@ use super::float::{MinMax, cvt_to_fp, cvt_to_int, fbits_value, fcmp_value, min_m
 use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
 use crate::Rewriter;
+use crate::consts::IrBuild;
 use crate::passes::RvXlen;
 use crate::behaviors::{Dest, FBin, FCond, FISel, Features, FpWidth, Full, IntForm, ISel, ISelTarget, Ret, Test, VecOp, Word};
 
@@ -120,8 +121,7 @@ impl<X: RvXlen, W: IntForm> RvISel<'_, '_, '_, X, W> {
             Err(0) => self.e.zero(ctx),
             Err(k) => {
                 let z = self.e.zero(ctx);
-                let n = self.e.rw.create_at(&riscv::Addi { rs1: z, imm: Lo12::Imm(k), ..Default::default() }, at);
-                self.e.rw.ssa().op(n).results()[0]
+                self.e.rw.new_value(&riscv::Addi { rs1: z, imm: Lo12::Imm(k), ..Default::default() }, at)
             }
         }
     }

@@ -311,8 +311,7 @@ fn call(b: &mut Build<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool
         let fty = t.func_type(ctx, &arg_tys, std::slice::from_ref(&cty));
         declare(b, block, &name, fty, lib.cconv(), At::Before(parent));
     }
-    let h_result: Vec<mlircontext::Ty> = alloc::vec![cty];
-    let c = llvm::CallOp { callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))), callee_operands: args, result: h_result, c_conv: lib.cconv(), ..Default::default() };
+    let c = llvm::CallOp { callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))), callee_operands: args, result: alloc::vec![cty], c_conv: lib.cconv(), ..Default::default() };
     let r = b.value(&c, at);
     if promote { b.value(&llvm::FPTruncOp { arg: r, res: ty, ..Default::default() }, at) } else { r }
 }
@@ -380,8 +379,7 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
         let fty = llvm::LlvmFunc { inputs: tys, result: Some(ty), variadic: false }.ty(ctx);
         declare(&mut b, top, &fname, fty, None, At::Start(top));
         let flags = crate::passes::conversions::llvm_fastmath(fm.and_then(|a| mlirformat::dialects::arith::FastMathFlags::of(a, ctx)));
-        let h_result: Vec<mlircontext::Ty> = alloc::vec![ty];
-        let c = llvm::CallOp { callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&fname)]).into()))), callee_operands: operands, fastmath_flags: flags, result: h_result, ..Default::default() };
+        let c = llvm::CallOp { callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&fname)]).into()))), callee_operands: operands, fastmath_flags: flags, result: alloc::vec![ty], ..Default::default() };
         let v = b.value(&c, At::Before(o));
         b.ssa.op_mut(o).replace(&[v]);
     }

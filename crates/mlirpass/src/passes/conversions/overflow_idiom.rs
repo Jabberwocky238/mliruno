@@ -10,7 +10,7 @@
 //! 溢出位放在原来加减的地方，是一个普通的 i1；合进跳转还是物化由选指令定（`behaviors/select/overflow.rs`）。
 //! 只给有设标志加减的目标用：riscv 没有标志，原来的写法已是最短。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use mlircontext::{AttrData, BlockId, OpId, RegionId, Ty, ValueId};
@@ -228,8 +228,7 @@ impl Flagged {
             (Sign::Unsigned, false) => b.value(&llvm::UAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
             (Sign::Unsigned, true) => b.value(&llvm::USubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
         };
-        let h = ty;
-        let value = b.value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[0]), res: h, ..Default::default() }, at);
+        let value = b.value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[0]), res: ty, ..Default::default() }, at);
         let bit = b.value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[1]), res: Ty::I1, ..Default::default() }, at);
         Self { value, bit }
     }
@@ -307,7 +306,7 @@ fn deliver(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId,
         return;
     }
     let mut b = Build::new(ssa, dialects);
-    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(true)), res: Ty::I1, ..Default::default() }, At::Before(cmp));
+    let one = b.llvm_const_bits(ctx, 1, 1, At::Before(cmp));
     let x = b.value(&llvm::XOrOp { lhs: bit, rhs: one, res: Ty::I1, ..Default::default() }, At::Before(cmp));
     ssa.value_mut(old).replace_all_uses(x);
 }

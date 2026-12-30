@@ -242,8 +242,7 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut Static
             let g: Ty = Gpr::default().ty(ctx);
             b.ssa.value_mut(a).set_ty(g);
             let hi = b.ssa.block_mut(blk).add_arg(g, None);
-            let h_outputs = alloc::vec![ty];
-            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
+            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
             let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
             b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
         }
@@ -350,8 +349,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
     };
     // 隐藏的结果地址：`a0`，拷进虚拟寄存器
     let hidden = if demoted {
-        let h_ty = Gpr::x(10).ty(ctx);
-        let a0 = b.ssa.block_mut(entry).add_arg(h_ty, None);
+        let a0 = b.ssa.block_mut(entry).add_arg(Gpr::x(10).ty(ctx), None);
         locs.remove(0);
         Some(b.value(&riscv::Addi { rs1: a0, imm: Lo12::Imm(0), ..Default::default() }, at()))
     } else {
@@ -366,8 +364,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             let s = sp_arg(b, &mut sp);
             let base = b.value(&riscv::Addi { rs1: s, imm: Lo12::Imm(-i64::from(regs - k) * step), ..Default::default() }, at());
             for j in k..regs {
-                let h_ty = Gpr::x(cc.gpr_arg(j)).ty(ctx);
-                let r = b.ssa.block_mut(entry).add_arg(h_ty, None);
+                let r = b.ssa.block_mut(entry).add_arg(Gpr::x(cc.gpr_arg(j)).ty(ctx), None);
                 let offset = Lo12::Imm(i64::from(j - k) * step);
                 b.op(&X::store_word(r, base, offset), at());
             }
@@ -467,8 +464,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             pending.push((a, old, vals, copies));
             continue;
         }
-        let h_outputs = alloc::vec![old];
-        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, at());
+        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, at());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
     }
@@ -482,8 +478,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             abi::pair_to_f64(ctx, &mut e, vals[0], vals[1])
         };
         let fop = b.ssa.value(f).defining_op().expect("刚建的取数");
-        let h_outputs = alloc::vec![old];
-        let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![f], outputs: h_outputs, ..Default::default() }, At::After(fop));
+        let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![f], outputs: alloc::vec![old], ..Default::default() }, At::After(fop));
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
     }

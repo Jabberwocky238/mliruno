@@ -74,10 +74,7 @@ impl<'a> Rule<'a> for FoldStaticZeroPadding {
         if !all_zero(rw, &mixed(ctx, r.static_low, &r.low)) || !all_zero(rw, &mixed(ctx, r.static_high, &r.high)) || r.nofold {
             return false;
         }
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: r.source, dest: r.result, ..Default::default() })
     }
 }
 
@@ -126,10 +123,7 @@ impl<'a> Rule<'a> for FoldSourceTensorCast {
         let nr = rw.ssa().op(n).regions()[0];
         rw.clone_region(r.region, nr, &mut Mapping::default());
         let v = rw.ssa().op(n).results()[0];
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: v, dest: r.result, ..Default::default() })
     }
 }
 
@@ -246,7 +240,7 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
         let elem = ctx.elem(rw.ssa().value(outer_slice.source).ty());
         let (offsets, static_offsets) = split(ctx, &offsets);
         let (sz, static_sz) = split(ctx, &sizes);
-        let s = rw.create(
+        let sv = rw.create_value(
             &tensor::ExtractSliceOp {
                 source: outer_slice.source,
                 offsets,
@@ -260,7 +254,6 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
             },
             op,
         );
-        let sv = rw.ssa().op(s).results()[0];
         let n = create_pad(rw, sv, &mixed(ctx, r.static_low, &r.low), &high, r.nofold, r.result, op);
         let nr = rw.ssa().op(n).regions()[0];
         rw.inline_region(r.region, nr);
@@ -326,10 +319,7 @@ impl<'a> Rule<'a> for FoldStaticPadding {
         let nr = rw.ssa().op(n).regions()[0];
         rw.clone_region(r.region, nr, &mut Mapping::default());
         let v = rw.ssa().op(n).results()[0];
-        let dest_ty = r.result;
-        let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &tensor::CastOp { source: v, dest: r.result, ..Default::default() })
     }
 }
 

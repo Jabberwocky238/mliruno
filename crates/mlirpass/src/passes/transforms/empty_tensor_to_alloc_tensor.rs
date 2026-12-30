@@ -47,9 +47,6 @@ impl<'a> Rule<'a> for EmptyToAlloc {
     type Root = tensor::EmptyOp;
 
     fn rewrite(&self, r: &tensor::EmptyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let result_ty = r.result;
-        let v = rw.create_value(&bufferization::AllocTensorOp { dynamic_sizes: r.dynamic_sizes.clone(), result: result_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &bufferization::AllocTensorOp { dynamic_sizes: r.dynamic_sizes.clone(), result: r.result, ..Default::default() })
     }
 }

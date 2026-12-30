@@ -48,7 +48,7 @@ use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::arith;
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 pub use instruction_select::SelectAs;
 #[cfg(feature = "dialect-aarch64")]
 mod llvm_to_aarch64;
@@ -643,15 +643,14 @@ impl Cast {
             Ok(c) => return c,
             Err(at) => at,
         };
-        let c = rw.create_at(
+        rw.new_value(
             &UnrealizedConversionCast {
                 inputs: alloc::vec![v],
                 outputs: alloc::vec![to],
                 ..Default::default()
             },
             at,
-        );
-        rw.ssa().op(c).results()[0]
+        )
     }
 
     /// `v` 拆成 `to` 这几个类型的值（一转多，如 RV32 的 `i64` 拆成一对寄存器）：`v` 本身是从这几个类型合来的，
@@ -675,8 +674,7 @@ impl Cast {
             }
             next = rw.ssa().op(o).next();
         }
-        let h_outputs: Vec<mlircontext::Ty> = to.to_vec();
-        let c = rw.create_at(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: h_outputs, ..Default::default() }, at);
+        let c = rw.create_at(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: to.to_vec(), ..Default::default() }, at);
         rw.ssa().op(c).results().to_vec()
     }
 
@@ -688,10 +686,7 @@ impl Cast {
             return;
         }
         let ty = rw.ssa().value(old).ty();
-        let h_outputs = alloc::vec![ty];
-        let c = rw.create(&UnrealizedConversionCast { inputs: parts.to_vec(), outputs: h_outputs, ..Default::default() }, root);
-        let v = rw.ssa().op(c).results()[0];
-        rw.replace(root, &[v]);
+        rw.replace_with(root, &UnrealizedConversionCast { inputs: parts.to_vec(), outputs: alloc::vec![ty], ..Default::default() });
     }
 
     /// 源 op 的操作数 `v` 换成转换后的类型
@@ -722,8 +717,7 @@ impl Cast {
     where
         for<'b> T: mlircontext::Op,
     {
-        let n = rw.create(t, root);
-        let v = rw.ssa().op(n).results()[0];
+        let v = rw.create_value(t, root);
         Self::replace(rw, root, &[v]);
         true
     }
@@ -733,8 +727,7 @@ impl Cast {
     where
         for<'b> T: mlircontext::Op,
     {
-        let n = rw.create(t, before);
-        rw.ssa().op(n).results()[0]
+        rw.create_value(t, before)
     }
 }
 

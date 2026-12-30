@@ -12,7 +12,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{arith, llvm};
 use mlircontext::StaticSingleAssignment;
 
-use super::{Cast, Lowering, LlvmTypes, nd_lead, positions, llvm_fastmath, llvm_overflow, unroll};
+use super::{Cast, LlvmConst, Lowering, LlvmTypes, nd_lead, positions, llvm_fastmath, llvm_overflow, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// arith → llvm
@@ -778,8 +778,7 @@ impl<'a> Rule<'a> for Bitcast {
         if same_descriptor(rw, &self.0, r.input, out, op) {
             return true;
         }
-        let out_ty = r.out;
-        let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, out_ty, op) else { return false };
+        let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, r.out, op) else { return false };
         if arg_ty == res {
             Cast::replace(rw, op, &[arg]);
             return true;
@@ -963,8 +962,7 @@ impl<'a> Rule<'a> for AddUIExtended {
 
     fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let sum_ty = r.sum;
-        let Some((a, b, sum)) = binary(rw, &self.0, r.lhs, r.rhs, sum_ty, op) else { return false };
+        let Some((a, b, sum)) = binary(rw, &self.0, r.lhs, r.rhs, r.sum, op) else { return false };
         let overflow = self.0.convert(ctx, r.overflow);
         let pair = llvm_struct(ctx, &[sum, overflow]);
         let s = Cast::make(
@@ -999,11 +997,7 @@ impl Expand<'_, '_, '_> {
 
     fn constant(&mut self, v: i64) -> ValueId {
         let ctx = self.rw.ctx();
-        let value = match &self.ty {
-            _ if let Some(_s) = Shaped::of(self.ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{v}>")), ty: Some(self.ty) }),
-            _ => ctx.attr(AttrData::int(v as i128, Some(self.ty))),
-        };
-        Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: self.ty, ..Default::default() })
+        LlvmConst::new(self.rw, self.op).int(ctx, self.ty, v)
     }
 
     fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -1319,8 +1313,7 @@ impl<'a> Rule<'a> for SubUIExtended {
 
     fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let diff_ty = r.diff;
-        let Some((operand0, operand1, diff)) = binary(rw, &self.0, r.lhs, r.rhs, diff_ty, op) else { return false };
+        let Some((operand0, operand1, diff)) = binary(rw, &self.0, r.lhs, r.rhs, r.diff, op) else { return false };
         let borrow = self.0.convert(ctx, r.borrow);
         let pair = llvm_struct(ctx, &[diff, borrow]);
         let s = Cast::make(rw, op, &llvm::USubWithOverflowOp { operand0, operand1, res: pair, ..Default::default() });

@@ -127,10 +127,6 @@ fn alignment(ctx: &Context, a: &Option<Attr>) -> Option<i64> {
     }
 }
 
-fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
-    rw.ssa().op(o).results()[0]
-}
-
 fn ptr(ctx: &Context, t: Ty) -> Ty {
     emitc::PointerType { pointee: t }.ty(ctx)
 }
@@ -152,9 +148,7 @@ fn index_attr(ctx: &Context, n: i64) -> Attr {
 }
 
 fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
-    let result_ty = result;
-    let c = rw.create(&emitc::ConstantOp { value: attr, result: result_ty, ..Default::default() }, before);
-    value(rw, c)
+    rw.create_value(&emitc::ConstantOp { value: attr, result, ..Default::default() }, before)
 }
 
 /// `#emitc.opaque<"">`：不初始化
@@ -185,25 +179,17 @@ fn memref_pointer(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
 /// 上游 `calculateMemrefTotalSizeBytes`：`sizeof(元素) * 元素个数`
 fn total_size(rw: &mut Rewriter<'_, '_>, dims: &[i64], elem: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let result_ty: Vec<Ty> = [size_t(ctx)].to_vec();
-    let size = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), args: Some(ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Type(elem))]).into()))), result: result_ty, ..Default::default() }, before);
-    let size = value(rw, size);
+    let size = rw.create_value(&emitc::CallOpaqueOp { callee: String::from("sizeof"), args: Some(ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Type(elem))]).into()))), result: vec![size_t(ctx)], ..Default::default() }, before);
     let n = constant(rw, index_attr(ctx, dims.iter().product()), Ty::INDEX, before);
-    let result_ty = size_t(ctx);
-    let m = rw.create(&emitc::MulOp { lhs: size, rhs: n, result: result_ty, ..Default::default() }, before);
-    value(rw, m)
+    rw.create_value(&emitc::MulOp { lhs: size, rhs: n, result: size_t(ctx), ..Default::default() }, before)
 }
 
 /// 上游 `createPointerFromEmitcArray`：`&a[0][0]..`
 fn array_pointer(rw: &mut Rewriter<'_, '_>, a: ValueId, rank: usize, elem: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let zero = constant(rw, index_attr(ctx, 0), Ty::INDEX, before);
-    let result_ty = lvalue(ctx, elem);
-    let s = rw.create(&emitc::SubscriptOp { value: a, indices: vec![zero; rank], result: result_ty, ..Default::default() }, before);
-    let s = value(rw, s);
-    let result_ty = ptr(ctx, elem);
-    let p = rw.create(&emitc::AddressOfOp { reference: s, result: result_ty, ..Default::default() }, before);
-    value(rw, p)
+    let s = rw.create_value(&emitc::SubscriptOp { value: a, indices: vec![zero; rank], result: lvalue(ctx, elem), ..Default::default() }, before);
+    rw.create_value(&emitc::AddressOfOp { reference: s, result: ptr(ctx, elem), ..Default::default() }, before)
 }
 
 /// 上游 `computeRowMajorLinearIndex`
@@ -216,12 +202,8 @@ fn linear_index(rw: &mut Rewriter<'_, '_>, dims: &[i64], indices: &[ValueId], be
     let mut lin = first;
     for (&d, &i) in dims.iter().skip(1).zip(rest) {
         let size = constant(rw, index_attr(ctx, d), ty, before);
-        let result_ty = ty;
-        let m = rw.create(&emitc::MulOp { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, before);
-        let m = value(rw, m);
-        let result_ty = ty;
-        let a = rw.create(&emitc::AddOp { lhs: m, rhs: i, result: result_ty, ..Default::default() }, before);
-        lin = value(rw, a);
+        let m = rw.create_value(&emitc::MulOp { lhs: lin, rhs: size, result: ty, ..Default::default() }, before);
+        lin = rw.create_value(&emitc::AddOp { lhs: m, rhs: i, result: ty, ..Default::default() }, before);
     }
     lin
 }
@@ -235,14 +217,14 @@ fn element(rw: &mut Rewriter<'_, '_>, types: EmitcTypes, mem: ValueId, indices: 
     let idx: Vec<ValueId> = indices.iter().map(|&i| operand(rw, types, i, op)).collect::<Option<_>>()?;
     let p = memref_pointer(rw, m);
     let s = match p {
-        None if is(ctx, rw.ty_of(m), "array") => rw.create(&emitc::SubscriptOp { value: m, indices: idx, result: lvalue(ctx, elem), ..Default::default() }, op),
+        None if is(ctx, rw.ty_of(m), "array") => rw.create_value(&emitc::SubscriptOp { value: m, indices: idx, result: lvalue(ctx, elem), ..Default::default() }, op),
         None => return None,
         Some(p) => {
             let lin = linear_index(rw, &dims?, &idx, op);
-            rw.create(&emitc::SubscriptOp { value: p, indices: vec![lin], result: lvalue(ctx, elem), ..Default::default() }, op)
+            rw.create_value(&emitc::SubscriptOp { value: p, indices: vec![lin], result: lvalue(ctx, elem), ..Default::default() }, op)
         }
     };
-    Some(value(rw, s))
+    Some(s)
 }
 
 /// `memref.alloca` → 局部变量（秩 0 的再取地址）
@@ -262,9 +244,7 @@ impl<'a> Rule<'a> for AllocaRule {
         let Some(ty) = self.0.convert(ctx, r.memref) else { return false };
         if Shaped::of(r.memref, ctx).is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.is_empty())) {
             let Some(elem) = elem_of(ctx, r.memref).and_then(|e| self.0.convert(ctx, e)) else { return false };
-            let result_ty = lvalue(ctx, elem);
-            let var = rw.create(&emitc::VariableOp { value: no_init(ctx), result: result_ty, ..Default::default() }, op);
-            let var = value(rw, var);
+            let var = rw.create_value(&emitc::VariableOp { value: no_init(ctx), result: lvalue(ctx, elem), ..Default::default() }, op);
             return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: var, result: ty, ..Default::default() });
         }
         Cast::replace_with(rw, op, &emitc::VariableOp { value: no_init(ctx), result: ty, ..Default::default() })
@@ -290,16 +270,10 @@ impl<'a> Rule<'a> for AllocRule {
             }
             None => ("malloc", vec![total]),
         };
-        let result_ty: Vec<Ty> = [void_ptr(ctx)].to_vec();
-        let call = rw.create(&emitc::CallOpaqueOp { callee: String::from(callee), arg_operands: args, result: result_ty, ..Default::default() }, op);
-        let call = value(rw, call);
-        let dest_ty = ptr(ctx, elem);
-        let c = rw.create(&emitc::CastOp { source: call, dest: dest_ty, ..Default::default() }, op);
-        let mut v = value(rw, c);
+        let call = rw.create_value(&emitc::CallOpaqueOp { callee: String::from(callee), arg_operands: args, result: vec![void_ptr(ctx)], ..Default::default() }, op);
+        let mut v = rw.create_value(&emitc::CastOp { source: call, dest: ptr(ctx, elem), ..Default::default() }, op);
         if ty != ptr(ctx, elem) {
-            let h_outputs = alloc::vec![ty];
-            let u = rw.create(&UnrealizedConversionCast { inputs: vec![v], outputs: h_outputs, ..Default::default() }, op);
-            v = value(rw, u);
+            v = rw.create_value(&UnrealizedConversionCast { inputs: vec![v], outputs: vec![ty], ..Default::default() }, op);
         }
         Cast::replace(rw, op, &[v]);
         true
@@ -316,9 +290,7 @@ impl<'a> Rule<'a> for DeallocRule {
         let ctx = rw.ctx();
         let Some(m) = operand(rw, self.0, r.memref, op) else { return false };
         let Some(p) = memref_pointer(rw, m) else { return false };
-        let dest_ty = void_ptr(ctx);
-        let c = rw.create(&emitc::CastOp { source: p, dest: dest_ty, ..Default::default() }, op);
-        let c = value(rw, c);
+        let c = rw.create_value(&emitc::CastOp { source: p, dest: void_ptr(ctx), ..Default::default() }, op);
         rw.create(&emitc::CallOpaqueOp { callee: String::from("free"), arg_operands: vec![c], ..Default::default() }, op);
         rw.erase(op);
         true
@@ -340,15 +312,9 @@ impl<'a> Rule<'a> for CopyRule {
         if dims.is_empty() {
             let (Some(sp), Some(dp)) = (memref_pointer(rw, src), memref_pointer(rw, dst)) else { return false };
             let zero = constant(rw, index_attr(ctx, 0), Ty::INDEX, op);
-            let result_ty = lvalue(ctx, elem);
-            let s = rw.create(&emitc::SubscriptOp { value: sp, indices: vec![zero], result: result_ty, ..Default::default() }, op);
-            let s = value(rw, s);
-            let result_ty = elem;
-            let v = rw.create(&emitc::LoadOp { operand: s, result: result_ty, ..Default::default() }, op);
-            let v = value(rw, v);
-            let result_ty = lvalue(ctx, elem);
-            let d = rw.create(&emitc::SubscriptOp { value: dp, indices: vec![zero], result: result_ty, ..Default::default() }, op);
-            let d = value(rw, d);
+            let s = rw.create_value(&emitc::SubscriptOp { value: sp, indices: vec![zero], result: lvalue(ctx, elem), ..Default::default() }, op);
+            let v = rw.create_value(&emitc::LoadOp { operand: s, result: elem, ..Default::default() }, op);
+            let d = rw.create_value(&emitc::SubscriptOp { value: dp, indices: vec![zero], result: lvalue(ctx, elem), ..Default::default() }, op);
             rw.create(&emitc::AssignOp { var: d, value: v, ..Default::default() }, op);
             rw.erase(op);
             return true;
@@ -422,9 +388,7 @@ impl<'a> Rule<'a> for GetGlobalRule {
         let Some(ty) = self.0.convert(ctx, r.result) else { return false };
         if Shaped::of(r.result, ctx).is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.is_empty())) {
             let Some(elem) = elem_of(ctx, r.result).and_then(|e| self.0.convert(ctx, e)) else { return false };
-            let result_ty = lvalue(ctx, elem);
-            let g = rw.create(&emitc::GetGlobalOp { name: r.name, result: result_ty, ..Default::default() }, op);
-            let g = value(rw, g);
+            let g = rw.create_value(&emitc::GetGlobalOp { name: r.name, result: lvalue(ctx, elem), ..Default::default() }, op);
             return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: g, result: ty, ..Default::default() });
         }
         Cast::replace_with(rw, op, &emitc::GetGlobalOp { name: r.name, result: ty, ..Default::default() })

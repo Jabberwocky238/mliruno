@@ -4,7 +4,7 @@
 
 use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
-use crate::consts::CtxBuild;
+use crate::consts::IrBuild;
 use functable::Executor;
 use mlirformat::{ApInt, Shaped};
 use crate::consts::ConstQuery;
@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, memref, nvgpu, vector};
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
@@ -50,7 +50,7 @@ fn log2(x: i64) -> i64 {
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    rw.create_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
+    rw.index_const(ctx, k, At::Before(before))
 }
 
 /// 最内维下标异或上次内维的几位（MLIR `permuteVectorOffset`）

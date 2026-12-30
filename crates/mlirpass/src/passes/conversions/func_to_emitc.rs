@@ -216,8 +216,7 @@ impl FuncToEmitC {
         for (o, n) in olds.into_iter().zip(news) {
             let Some(n) = n else { continue };
             let old_ty = b.ty(o);
-            let h_outputs = vec![old_ty];
-            let back = if b.ty(n) == old_ty { n } else { b.value(&UnrealizedConversionCast { inputs: vec![n], outputs: h_outputs, ..Default::default() }, at) };
+            let back = if b.ty(n) == old_ty { n } else { b.value(&UnrealizedConversionCast { inputs: vec![n], outputs: vec![old_ty], ..Default::default() }, at) };
             b.ssa.value_mut(o).replace_all_uses(back);
         }
         b.ssa.op_mut(op).erase();

@@ -8,8 +8,8 @@ use crate::passes::conversions::Build;
 
 /// `ty` 型整数常量（按无符号的位给）
 pub(super) fn int_const(b: &mut Build<'_, '_>, ty: Ty, v: i64, at: At) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(ty))), res: ty, ..Default::default() }, at)
+    let value = b.ssa.ctx().attr(AttrData::int(v as i128, Some(ty)));
+    b.value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, at)
 }
 
 /// 标量 `s` 铺满 `vt` 的各道（insertelement 进第 0 道再 shufflevector 全取第 0 道）

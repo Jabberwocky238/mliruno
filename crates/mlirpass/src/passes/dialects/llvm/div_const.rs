@@ -23,6 +23,7 @@ use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
+use super::vec_build::int_const;
 
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -367,7 +368,7 @@ impl DivByConstant {
         let (t, wt, tty) = if w <= 32 {
             let i64t = Ty::I64;
             let x64 = b.value(&llvm::SExtOp { arg: x, res: i64t, ..Default::default() }, at);
-            let mc = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(m as i128, Some(i64t))), res: i64t, ..Default::default() }, cat);
+            let mc = int_const(b, i64t, m, cat);
             let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: i64t, ..Default::default() }, at);
             let cw = k(b, i128::from(w), i64t);
             let hi = b.value(&llvm::AShrOp { lhs: prod, rhs: cw, res: i64t, ..Default::default() }, at);
@@ -375,7 +376,7 @@ impl DivByConstant {
         } else {
             let i128t = ctx.int(128);
             let x128 = b.value(&llvm::SExtOp { arg: x, res: i128t, ..Default::default() }, at);
-            let m64 = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((sign_w(m as u64, w)) as i128, Some(ty))), res: ty, ..Default::default() }, cat);
+            let m64 = int_const(b, ty, sign_w(m as u64, w), cat);
             let m128 = b.value(&llvm::SExtOp { arg: m64, res: i128t, ..Default::default() }, at);
             let prod = b.value(&llvm::MulOp { lhs: x128, rhs: m128, res: i128t, ..Default::default() }, at);
             let cw = k(b, i128::from(w), i128t);
@@ -502,7 +503,7 @@ impl<E: Executor + Sync> Pass<E> for DivByConstant {
             let at = At::Before(o);
             // 求商用的被除数（偶数除数先右移，见 udiv_plan）；取余仍用原来的 x
             let xq = if pre > 0 {
-                let c = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(pre as i128, Some(res))), res, ..Default::default() }, at);
+                let c = int_const(&mut b, res, i64::from(pre), at);
                 b.value(&llvm::LShrOp { lhs: x, rhs: c, res, ..Default::default() }, at)
             } else {
                 x
@@ -580,7 +581,7 @@ fn widen_shl_index(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, root: O
         let mut bld = Build::new(ssa, cx.dialects());
         let at = At::Before(o);
         let wide = bld.value(&llvm::ZExtOp { arg: sh.lhs, res, ..Default::default() }, at);
-        let c = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(k as i128, Some(res))), res: z.res, ..Default::default() }, at);
+        let c = int_const(&mut bld, res, k as i64, at);
         let n = bld.value(&llvm::ShlOp { lhs: wide, rhs: c, res, ..Default::default() }, at);
         let r = ssa.op(o).results()[0];
         ssa.value_mut(r).replace_all_uses(n);

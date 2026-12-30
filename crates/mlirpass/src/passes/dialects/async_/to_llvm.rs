@@ -10,13 +10,13 @@
 //!   → `llvm.intr.coro.suspend` 加 `llvm.switch`）；运行时 op → `func.call` 对应的 API（值的读写经
 //!   `mlirAsyncRuntimeGetValueStorage` 拿到存储指针后 `llvm.load` / `llvm.store`）。
 
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
-use mlirformat::dialects::{arith, async_, builtin, func, llvm};
+use mlirformat::dialects::{async_, builtin, func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::{Cursor, SymbolOp, Table};
 
@@ -119,7 +119,7 @@ impl<'c> Conv<'c> {
 
     /// 上游 `addAsyncRuntimeApiDeclarations`
     fn declare_api(&self, ssa: &mut StaticSingleAssignment<'_>) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let (p, i1, i64) = (ptr(ctx), Ty::I1, Ty::I64);
         let decls: [(&str, Vec<Ty>, Vec<Ty>); 22] = [
             (ADD_REF, alloc::vec![p, i64], alloc::vec![]),
@@ -158,7 +158,7 @@ impl<'c> Conv<'c> {
 
     /// 上游 `addResumeFunction`
     fn resume_fn(&self, ssa: &mut StaticSingleAssignment<'_>) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         if self.has_symbol(ssa, RESUME) {
             return;
         }
@@ -174,8 +174,7 @@ impl<'c> Conv<'c> {
         );
         let r = ssa.op(f).regions()[0];
         let entry = ssa.region_mut(r).add_block();
-        let h_ty = ptr(ctx);
-        let h = ssa.block_mut(entry).add_arg(h_ty, None);
+        let h = ssa.block_mut(entry).add_arg(ptr(ctx), None);
         let mut b = self.b(ssa);
         b.op(&llvm::CoroResumeOp { handle: h, ..Default::default() }, At::End(entry));
         b.op(&llvm::ReturnOp::default(), At::End(entry));
@@ -183,7 +182,7 @@ impl<'c> Conv<'c> {
 
     /// `llvm.func @name : ty` 声明放到模块开头（上游 `lookupOrCreateFn`）
     fn llvm_decl(&self, ssa: &mut StaticSingleAssignment<'_>, name: &str, ty: &str) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         if self.has_symbol(ssa, name) {
             return;
         }
@@ -191,25 +190,19 @@ impl<'c> Conv<'c> {
     }
 
     fn call(&self, ssa: &mut StaticSingleAssignment<'_>, callee: &str, operands: Vec<ValueId>, results: Vec<Ty>, at: At) -> OpId {
-        let ctx = &ssa.ctx().clone();
-        let results = results.clone();
+        let ctx = self.cx.ctx();
         self.b(ssa).op(&func::Call { callee: sym(ctx, callee), operands, results, ..Default::default() }, at)
     }
 
-    fn llvm_const(&self, ssa: &mut StaticSingleAssignment<'_>, value: Attr, res: Ty, at: At) -> ValueId {
-        self.b(ssa).value(&llvm::ConstantOp { value, res, ..Default::default() }, at)
-    }
-
     fn resume_ptr(&self, ssa: &mut StaticSingleAssignment<'_>, at: At) -> ValueId {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         self.resume_fn(ssa);
-        let h3 = ptr(ctx);
-        self.b(ssa).value(&llvm::AddressOfOp { global_name: sym(ctx, RESUME), res: h3, ..Default::default() }, at)
+        self.b(ssa).value(&llvm::AddressOfOp { global_name: sym(ctx, RESUME), res: ptr(ctx), ..Default::default() }, at)
     }
 
     /// 走 LLVM 类型转换器的操作数（上游 `ConvertOpToLLVMPattern` 的 adaptor）：类型要变时接 `unrealized_conversion_cast`
     fn llvm_operand(&self, ssa: &mut StaticSingleAssignment<'_>, v: ValueId, at: At) -> ValueId {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let ty = ssa.value(v).ty();
         let conv = self.types.convert(ctx, ty);
         if conv == ty {
@@ -225,15 +218,13 @@ impl<'c> Conv<'c> {
 
     /// 改写一个 op（上游各个 `*Lowering` / `*Conversion`）
     fn lower(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let at = At::Before(op);
         let ty_of = |ssa: &StaticSingleAssignment<'_>, v: ValueId| kind(ctx, ssa.value(v).ty());
         if ssa.op(op).is::<async_::CoroIdOp>() {
-            let c0 = self.llvm_const(ssa, ctx.attr(AttrData::int(0, Some(Ty::I32))), Ty::I32, at);
-            let h2 = ptr(ctx);
-            let null = self.b(ssa).value(&llvm::ZeroOp { res: h2, ..Default::default() }, at);
-            let h_res = token(ctx);
-            let v = self.b(ssa).value(&llvm::CoroIdOp { align: c0, promise: null, coroaddr: null, fnaddrs: null, res: h_res, ..Default::default() }, at);
+            let c0 = self.b(ssa).llvm_const_bits(ctx, 32, 0, at);
+            let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(ctx), ..Default::default() }, at);
+            let v = self.b(ssa).value(&llvm::CoroIdOp { align: c0, promise: null, coroaddr: null, fnaddrs: null, res: token(ctx), ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::CoroBeginOp>() {
             let i64 = Ty::I64;
@@ -241,38 +232,33 @@ impl<'c> Conv<'c> {
             let size = b.value(&llvm::CoroSizeOp { res: i64, ..Default::default() }, at);
             let align = b.value(&llvm::CoroAlignOp { res: i64, ..Default::default() }, at);
             let sum = b.value(&llvm::AddOp { lhs: size, rhs: align, res: i64, ..Default::default() }, at);
-            let one = self.llvm_const(ssa, ctx.attr(AttrData::int(1, Some(i64))), i64, at);
+            let one = self.b(ssa).llvm_const_bits(ctx, 64, 1, at);
             let less = self.b(ssa).value(&llvm::SubOp { lhs: sum, rhs: one, res: i64, ..Default::default() }, at);
-            let zero = self.llvm_const(ssa, ctx.attr(AttrData::int(0, Some(i64))), i64, at);
+            let zero = self.b(ssa).llvm_const_bits(ctx, 64, 0, at);
             let neg = self.b(ssa).value(&llvm::SubOp { lhs: zero, rhs: align, res: i64, ..Default::default() }, at);
             let rounded = self.b(ssa).value(&llvm::AndOp { lhs: less, rhs: neg, res: i64, ..Default::default() }, at);
             self.llvm_decl(ssa, "aligned_alloc", "!llvm.func<ptr (i64, i64)>");
-            let h_ptr = ptr(ctx);
             let alloc = self.b(ssa).value(
-                &llvm::CallOp { callee: Some(sym(ctx, "aligned_alloc")), callee_operands: alloc::vec![align, rounded], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), result: alloc::vec![h_ptr], ..Default::default() },
+                &llvm::CallOp { callee: Some(sym(ctx, "aligned_alloc")), callee_operands: alloc::vec![align, rounded], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), result: alloc::vec![ptr(ctx)], ..Default::default() },
                 at,
             );
-            let h_res = ptr(ctx);
-            let v = self.b(ssa).value(&llvm::CoroBeginOp { token: c.id, mem: alloc, res: h_res, ..Default::default() }, at);
+            let v = self.b(ssa).value(&llvm::CoroBeginOp { token: c.id, mem: alloc, res: ptr(ctx), ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::CoroFreeOp>() {
-            let h_res = ptr(ctx);
-            let mem = self.b(ssa).value(&llvm::CoroFreeOp { id: c.id, handle: c.handle, res: h_res, ..Default::default() }, at);
+            let mem = self.b(ssa).value(&llvm::CoroFreeOp { id: c.id, handle: c.handle, res: ptr(ctx), ..Default::default() }, at);
             self.llvm_decl(ssa, "free", "!llvm.func<void (ptr)>");
             self.b(ssa).op(&llvm::CallOp { callee: Some(sym(ctx, "free")), callee_operands: alloc::vec![mem], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), ..Default::default() }, at);
             ssa.op_mut(op).erase();
         } else if let Some(c) = ssa.op(op).get::<async_::CoroEndOp>() {
-            let f = self.llvm_const(ssa, ctx.attr(AttrData::Bool(false)), Ty::I1, at);
-            let h_res = token(ctx);
-            let none = self.b(ssa).value(&llvm::NoneTokenOp { res: h_res, ..Default::default() }, at);
+            let f = self.b(ssa).llvm_const_bits(ctx, 1, 0, at);
+            let none = self.b(ssa).value(&llvm::NoneTokenOp { res: token(ctx), ..Default::default() }, at);
             self.b(ssa).op(&llvm::CoroEndOp { handle: c.handle, unwind: f, retvals: none, res: Ty::I1, ..Default::default() }, at);
             ssa.op_mut(op).erase();
         } else if let Some(c) = ssa.op(op).get::<async_::CoroSaveOp>() {
-            let h_res = token(ctx);
-            let v = self.b(ssa).value(&llvm::CoroSaveOp { handle: c.handle, res: h_res, ..Default::default() }, at);
+            let v = self.b(ssa).value(&llvm::CoroSaveOp { handle: c.handle, res: token(ctx), ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::CoroSuspendOp>() {
-            let f = self.llvm_const(ssa, ctx.attr(AttrData::Bool(false)), Ty::I1, at);
+            let f = self.b(ssa).llvm_const_bits(ctx, 1, 0, at);
             let s = self.b(ssa).value(&llvm::CoroSuspendOp { save: c.state, final_: f, res: mlircontext::Ty::I8, ..Default::default() }, at);
             let ext = self.b(ssa).value(&llvm::SExtOp { arg: s, res: mlircontext::Ty::I32, ..Default::default() }, at);
             self.b(ssa).op(
@@ -297,15 +283,13 @@ impl<'c> Conv<'c> {
                 // 值的字节数：`ptrtoint (gep null[1])`
                 let inner = value_inner(ctx, c.result).unwrap_or(Ty::I8);
                 let stored = self.types.convert(ctx, inner);
-                let h1 = ptr(ctx);
-                let null = self.b(ssa).value(&llvm::ZeroOp { res: h1, ..Default::default() }, at);
-                let h_res = ptr(ctx);
+                let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(ctx), ..Default::default() }, at);
                 let gep = self.b(ssa).value(
                     &llvm::GEPOp {
                         base: null,
                         raw_constant_indices: ctx.dense_array(32, &[1]),
                         elem_type: ctx.attr(AttrData::Type(stored)),
-                        res: h_res,
+                        res: ptr(ctx),
                         ..Default::default()
                     },
                     at,
@@ -394,17 +378,16 @@ impl<'c> Conv<'c> {
 
     /// 上游 `RefCountingOpLowering`
     fn ref_count(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, f: &str, operand: ValueId, count: Attr) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let at = At::Before(op);
-        let n = ctx.attr_data(count).as_i64().map_or(1, i128::from);
-        let c = self.b(ssa).value(&arith::Constant { value: ctx.attr(AttrData::int(n, Some(Ty::I64))), result: mlircontext::Ty::I64, ..Default::default() }, at);
+        let c = self.b(ssa).int_const(ctx, 64, ctx.attr_data(count).as_i64().unwrap_or(1), at);
         self.call(ssa, f, alloc::vec![operand, c], Vec::new(), at);
         ssa.op_mut(op).erase();
     }
 
     /// 剩下的 async 类型原地换掉：块参数、op 结果、`func.func` 的签名
     fn retype(&self, ssa: &mut StaticSingleAssignment<'_>) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         for o in ssa.op(self.module).preorder().collect::<Vec<_>>() {
             for v in ssa.op(o).results().to_vec() {
                 if let Some(t) = convert_async(ctx, ssa.value(v).ty()) {

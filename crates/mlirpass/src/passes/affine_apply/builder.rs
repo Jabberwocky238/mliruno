@@ -3,12 +3,13 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, ValueId, Context, AttrTrait};
-use mlirformat::{AffineExpr, AffineMap, ApInt, Const};
-use mlirformat::dialects::{affine, arith};
+use mlircontext::{At, OpId, Ty, ValueId, Context, AttrTrait};
+use mlirformat::{AffineExpr, AffineMap};
+use mlirformat::dialects::affine;
 
 use super::{MapComposer, Ofr};
 use crate::Rewriter;
+use crate::consts::IrBuild;
 
 /// 在 `before` 之前建 op
 pub(crate) struct ComposedApply<'r, 's, 'a> {
@@ -46,8 +47,7 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
     }
 
     fn create_apply(&mut self, ctx: &Context, map: AffineMap, operands: Vec<ValueId>) -> ValueId {
-        let o = self.rw.create(&affine::ApplyOp { map: map.attr(ctx), map_operands: operands, result: Ty::INDEX, ..Default::default() }, self.before);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.create_value(&affine::ApplyOp { map: map.attr(ctx), map_operands: operands, result: Ty::INDEX, ..Default::default() }, self.before)
     }
 
     /// 上游 `makeComposedAffineApply`：总是建 op
@@ -81,19 +81,14 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         {
             return Ofr::C(m);
         }
-        let o = self.rw.create(&affine::MaxOp { map: map.attr(ctx), operands: values, result: Ty::INDEX, ..Default::default() }, self.before);
-        Ofr::V(self.rw.ssa().op(o).results()[0])
+        Ofr::V(self.rw.create_value(&affine::MaxOp { map: map.attr(ctx), operands: values, result: Ty::INDEX, ..Default::default() }, self.before))
     }
 
     /// 上游 `getValueOrCreateConstantIndexOp`
     pub(crate) fn value(&mut self, ctx: &Context, x: Ofr) -> ValueId {
         match x {
             Ofr::V(v) => v,
-            Ofr::C(c) => {
-                let value = Const::int(ApInt::new(64, i128::from(c)), Ty::INDEX).into_attr(ctx);
-                let o = self.rw.create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.before);
-                self.rw.ssa().op(o).results()[0]
-            }
+            Ofr::C(c) => self.rw.index_const(ctx, c, At::Before(self.before)),
         }
     }
 

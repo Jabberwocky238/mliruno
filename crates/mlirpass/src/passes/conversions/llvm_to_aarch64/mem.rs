@@ -229,8 +229,7 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
         let mut e = Emit::new(rw, op);
         let tp = e.v(&aarch64::Mrs { rd: XV, sysreg: TPIDR_EL0, ..Default::default() });
         let hi = e.v(&aarch64::AddTprel { rn: tp, rd: XV, sym: sym.clone(), hi: true, ..Default::default() });
-        let v = e.v(&aarch64::AddTprel { rn: hi, rd: XV, sym, hi: false, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
+        Cast::replace_with(e.rw, op, &aarch64::AddTprel { rn: hi, rd: XV, sym, hi: false, ..Default::default() });
         if !rw.ssa().value(rw.ssa().op(def).results()[0]).has_uses() {
             rw.erase(def);
         }

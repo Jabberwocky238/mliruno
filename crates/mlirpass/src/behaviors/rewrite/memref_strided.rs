@@ -9,13 +9,13 @@
 use mlircontext::AttrTrait;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, Dim, OpId, ShapedKind, Ty, TypeData};
 use mlirformat::{Shaped, StridedLayout};
-use mlirformat::dialects::{arith, memref};
+use mlirformat::dialects::memref;
 
 use crate::behaviors::fold::strides_and_offset;
 use crate::behaviors::region_branch::Bound;
-use super::bounds::{bound_int, mixed, split, DYNAMIC};
+use super::bounds::{bound_int, index_constant, mixed, split, DYNAMIC};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -83,8 +83,7 @@ impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
             rw.update(op, &memref::ReinterpretCastOp { source: em.source, ..r.clone() });
             return true;
         }
-        let dest_ty = r.result;
-        let v = if src_ty == r.result { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
+        let v = if src_ty == r.result { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: r.result, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -126,12 +125,8 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
         let (offsets, static_offsets) = split(ctx, &[c.offset]);
         let (sizes, static_sizes) = split(ctx, &c.sizes);
         let (strides, static_strides) = split(ctx, &c.strides);
-        let result_ty = ty;
-        let n = rw.create_value(&memref::ReinterpretCastOp { source: r.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: result_ty, ..Default::default() }, op);
-        let dest_ty = r.result;
-        let v = rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        let n = rw.create_value(&memref::ReinterpretCastOp { source: r.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: ty, ..Default::default() }, op);
+        rw.replace_with(op, &memref::CastOp { source: n, dest: r.result, ..Default::default() })
     }
 }
 
@@ -141,7 +136,6 @@ impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
     type Root = memref::ExtractStridedMetadataOp;
 
     fn rewrite(&self, r: &memref::ExtractStridedMetadataOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
         let results = rw.ssa().op(op).results().to_vec();
         let rank = r.sizes.len();
         let as_bounds: Vec<Bound> = results.iter().map(|&v| Bound::Value(v)).collect();
@@ -154,7 +148,7 @@ impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
             if !rw.ssa().value(v).has_uses() {
                 continue;
             }
-            let k = rw.create_value(&arith::Constant { value: ctx.attr(AttrData::int(n as i128, Some(Ty::INDEX))), result: Ty::INDEX, ..Default::default() }, op);
+            let k = index_constant(rw, n, op);
             rw.replace_all_uses(v, k);
             changed = true;
         }

@@ -162,8 +162,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         let Some(perm) = Const::ints_of(ctx, t.permutation) else { return false };
         let pm = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
         let new_map = pm.compose(&map);
-        let vector_ty = result_ty;
-        let mut v = rw.create_value(&vector::TransferReadOp { vector: vector_ty, permutation_map: new_map.attr(ctx), ..read }, op);
+        let mut v = rw.create_value(&vector::TransferReadOp { vector: result_ty, permutation_map: new_map.attr(ctx), ..read }, op);
         match ext {
             Some((0, _)) => v = rw.create_value(&arith::ExtSI { input: v, out: t.result, ..Default::default() }, op),
             Some((1, _)) => v = rw.create_value(&arith::ExtUI { input: v, out: t.result, ..Default::default() }, op),

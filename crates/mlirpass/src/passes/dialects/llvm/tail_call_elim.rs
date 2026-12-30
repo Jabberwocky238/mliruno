@@ -227,7 +227,7 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionI
             let value = if w == 1 { ctx.attr(AttrData::Bool(id & 1 == 1)) } else { ctx.attr(AttrData::int(id as i128, Some(*ty))) };
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: *ty, ..Default::default() }, At::End(new_entry));
             init.push(c);
-            Some((k, { let h_ty = ty; ssa.block_mut(entry).add_arg(*h_ty, None) }, *ty))
+            Some((k, ssa.block_mut(entry).add_arg(*ty, None), *ty))
         }
         _ => None,
     };

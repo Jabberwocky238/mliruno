@@ -216,7 +216,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let discriminator = if map.len() > 1 {
             let s = self.switch_value(ctx, 0);
             let t = self.ty(s);
-            Some({ let h_ty = t; self.add_arg(block, h_ty) })
+            Some(self.add_arg(block, t))
         } else {
             None
         };
@@ -409,7 +409,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             let t = self.b.value(&arith::TruncI { input: cond, out: Ty::I1, ..Default::default() }, At::End(latch));
             self.b.op(&scf::ConditionOp { condition: t, args: iter_values, ..Default::default() }, At::End(latch));
             let ab = self.b.ssa.region_mut(after).add_block();
-            let aargs: Vec<ValueId> = types.iter().map(|t| { let h_ty = t; self.add_arg(ab, *h_ty) }).collect();
+            let aargs: Vec<ValueId> = types.iter().map(|&t| self.add_arg(ab, t)).collect();
             self.b.op(&scf::YieldOp { results: aargs, ..Default::default() }, At::End(ab));
             out.push(header);
 
@@ -520,7 +520,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                             let mut argument = v;
                             let vblock = self.ssa().value(v).block();
                             if vblock != Some(latch) && self.preds(latch).iter().any(|p| !dom.dominates(lb, p.from)) {
-                                argument = { let h_ty = t; self.add_arg(latch, h_ty) };
+                                argument = self.add_arg(latch, t);
                                 for p in self.preds(latch) {
                                     let x = if dom.dominates(lb, p.from) { v } else { self.undef(t) };
                                     let mut ops = self.edge_ops(p);

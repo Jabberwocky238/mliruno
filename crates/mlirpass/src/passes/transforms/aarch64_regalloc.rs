@@ -1305,8 +1305,7 @@ impl Isa for Aarch64 {
         if cx.ssa.op_mut(op).update(&s).is_err() {
             return false;
         }
-        let h_ty = Gpr::w(31).ty(ctx);
-        cx.ssa.value_mut(r).set_ty(h_ty);
+        cx.ssa.value_mut(r).set_ty(Gpr::w(31).ty(ctx));
         let ext = cx.ssa.op(d).results()[0];
         if !cx.ssa.value(ext).has_uses() {
             cx.ssa.op_mut(d).erase();
@@ -1451,14 +1450,14 @@ impl Isa for Aarch64 {
     }
 
     fn tuple_get(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, tuple: ValueId, i: u8) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         let l = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, cx.ssa.value(tuple).ty()).expect("元组类型");
         let rd = aarch64::VReg { q: l.q, size: l.size, num: l.num.map(|n| (n + i) % 32) };
         cx.val(c, &aarch64::VTupleGet { tuple, index: i, rd, ..Default::default() })
     }
 
     fn tuple_make(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, parts: &[ValueId], ty: Ty) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         let rd = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, ty).expect("元组类型");
         cx.val(c, &aarch64::VTuple { parts: parts.to_vec(), rd, ..Default::default() })
     }
@@ -1479,7 +1478,7 @@ impl Isa for Aarch64 {
     }
 
     fn tail_call(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, call: OpId, ra: Option<ValueId>) -> bool {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         // 间接调用：`br` 经 x16 / x17 跳（同 LLVM TCRETURNri，兼容 BTI），地址不在这两个里先拷进 x16
         if let Some(blr) = cx.ssa.op(call).get::<aarch64::Blr>() {
             let Some((RegClass::Int, Some(n))) = reg_of(ctx, cx.ssa.value(blr.rn).ty()) else { return false };
@@ -1519,7 +1518,7 @@ impl Isa for Aarch64 {
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         let t = cx.ssa.value(src).ty();
         if let Ok(f) = Fpr::from_type(ctx, t) {
             if f.size == FpSize::Q {
@@ -1532,7 +1531,7 @@ impl Isa for Aarch64 {
     }
 
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         let rd = Some(rd);
         let rt = match (Gpr::from_type(ctx, ty), Fpr::from_type(ctx, ty)) {
             (Ok(g), _) => DataReg::Gpr(Gpr { num: rd, ..g }),
@@ -1550,7 +1549,7 @@ impl Isa for Aarch64 {
     }
 
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         let kind = kind_of(ctx, cx.ssa.value(v).ty());
         let size = match kind {
             DataKind::W | DataKind::Fp(FpSize::S) => 4,
@@ -1566,7 +1565,7 @@ impl Isa for Aarch64 {
     /// BTreeMap::insert 的搜索下标：块参数 64 位，"没找到"那条边传的是 `ldrh` 出来的 32 位节点长度，只写 4 字节时
     /// `ldr x` 读回的高半截是栈上的旧值，当下标写到野地址）
     fn spill(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         let (kind, size) = if Fpr::from_type(ctx, cx.ssa.value(v).ty()).is_ok() { (DataKind::Fp(FpSize::Q), 16) } else { (DataKind::X, 8) };
         let (base, off) = self.addr(cx, c, base, off, size);
         cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
@@ -1589,7 +1588,7 @@ impl Isa for Aarch64 {
     }
 
     fn store_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         let x = |v: ValueId| Gpr::from_type(ctx, cx.ssa.value(v).ty()).is_ok_and(|g| g.wide);
         // `stp` 的偏移：imm7 × 8，即 [-512, 504] 里 8 的倍数
         // d 寄存器（被调用者保存的 v8–v15 只保存低 64 位）：SIMD 与浮点的 `stp d`（同 LLVM 序言 `stp d8, d9`）
@@ -1605,7 +1604,7 @@ impl Isa for Aarch64 {
     }
 
     fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, ra: u8, rb: u8) {
-        let ctx = &cx.ssa.ctx().clone();
+        let ctx = cx.ssa.ctx();
         if Gpr::from_type(ctx, ty).is_ok_and(|g| g.wide) && off % 8 == 0 && (-512..=504).contains(&off) {
             cx.put(c, &aarch64::LdpX { rn: base, rt: Gpr::x(ra).into(), rt2: Gpr::x(rb).into(), offset: mlirformat::PairOff(off), ..Default::default() });
         } else if Fpr::from_type(ctx, ty).is_ok_and(|f| f.size == FpSize::D) && off % 8 == 0 && (-512..=504).contains(&off) {

@@ -20,9 +20,8 @@ impl<'a> Allocation<'a> for memref::AllocaOp {
     }
 
     fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId> {
-        let ctx = &ssa.ctx().clone();
-        let p = ub::PoisonOp { result: elem, ..Default::default() };
-        let op = ssa.create(mlircontext::Op::to_op(&p, ctx));
+        let state = mlircontext::Op::to_op(&ub::PoisonOp { result: elem, ..Default::default() }, ssa.ctx());
+        let op = ssa.create(state);
         ssa.op_mut(op).insert(at);
         Some(ssa.op(op).results()[0])
     }

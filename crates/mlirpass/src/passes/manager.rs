@@ -133,7 +133,7 @@ impl<E: Executor + Sync> PassManager<E> {
 
 /// 跑 `f`；`on` 时往 stderr 打一行 pass 名、耗时（微秒）、跑之前 `op` 里的 op 数与函数名（`llvm.func` 的符号名，别的 op 空）
 fn timed<'a, T>((on, stats): (bool, bool), name: &str, ssa: &mut StaticSingleAssignment<'_>, op: OpId, f: impl FnOnce(&mut StaticSingleAssignment<'_>) -> T) -> T {
-    let ctx = &ssa.ctx().clone();
+    let ctx = ssa.ctx();
     if !on && !stats {
         return f(ssa);
     }

@@ -18,7 +18,7 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
 use mlirformat::Const;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -113,7 +113,7 @@ fn cond_br(b: &mut Build<'_, '_>, condition: ValueId, t: BlockId, ta: Vec<ValueI
 /// 循环 op 上值属于 llvm 方言的属性（`llvm.loop_annotation` 等）挪到回边的跳转上：LLVM 要求循环元数据挂在
 /// latch 的跳转上（同 MLIR `propagateLoopAttrs`）
 fn loop_attrs(b: &mut Build<'_, '_>, scf: OpId, latch: OpId) {
-    let ctx = &b.ssa.ctx().clone();
+    let ctx = b.ssa.ctx();
     let llvm: Vec<bool> = b.ssa.op(scf).data().attr_list(b.ssa.ctx()).map(|(_, v)| matches!(ctx.attr_data(v), AttrData::Extended { name, .. } if ctx.sym_str(*name).starts_with("llvm."))).collect();
     let attrs: Vec<_> = b.ssa.op(scf).data().attrs().iter().zip(llvm).filter(|(_, k)| *k).map(|(a, _)| *a).collect();
     b.ssa.op_mut(latch).edit(|o, _| o.attrs_mut().extend(attrs));
@@ -158,8 +158,7 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &scf::For) {
     // 末块：iv + step，跳回 cond
     let t = b.ssa.block(last_body).last_op().expect("循环体以 scf.yield 结尾");
     let bound_ty = b.ty(iv);
-    let result_ty = bound_ty;
-    let stepped = b.value(&arith::AddI { lhs: iv, rhs: f.step, result: result_ty, ..Default::default() }, At::Before(t));
+    let stepped = b.value(&arith::AddI { lhs: iv, rhs: f.step, result: bound_ty, ..Default::default() }, At::Before(t));
     let mut carried = alloc::vec![stepped];
     carried.extend_from_slice(b.ssa.op(t).operands());
     let latch = br(b, cond, carried, At::Before(t));
@@ -270,8 +269,7 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
     yields_to(b, &default, cont);
     // 同 MLIR：转成 i64，免得大的分支值被截断
     let flag_ty = Ty::I64;
-    let out_ty = flag_ty;
-    let flag = b.value(&arith::IndexCast { input: s.arg, out: out_ty, ..Default::default() }, At::End(pre));
+    let flag = b.value(&arith::IndexCast { input: s.arg, out: flag_ty, ..Default::default() }, At::End(pre));
     let values: Vec<i64> = Const::ints_of(ctx, s.cases).unwrap_or_default();
     let case_values = (!values.is_empty()).then(|| {
         let vs: Vec<alloc::string::String> = values.iter().map(|v| alloc::format!("{v}")).collect();
@@ -325,7 +323,7 @@ fn parallel_to_for(b: &mut Build<'_, '_>, op: OpId, p: &scf::ParallelOp) -> Vec<
         let r = b.ssa.op(f).regions()[0];
         let blk = b.ssa.region_mut(r).add_block();
         ivs.push(b.ssa.block_mut(blk).add_arg(mlircontext::Ty::INDEX, None));
-        let iters: Vec<ValueId> = tys.into_iter().map(|t| { let h_ty = t; b.ssa.block_mut(blk).add_arg(h_ty, None) }).collect();
+        let iters: Vec<ValueId> = tys.into_iter().map(|t| b.ssa.block_mut(blk).add_arg(t, None)).collect();
         let results = b.ssa.op(f).results().to_vec();
         match outer {
             None => loop_results = results,
@@ -397,8 +395,7 @@ fn mixed(b: &mut Build<'_, '_>, statics: Attr, dynamic: &[ValueId], at: At) -> V
         if v == i64::MIN {
             out.extend(dyn_it.next().copied());
         } else {
-            let value = ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX)));
-            out.push(b.value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at));
+            out.push(b.index_const(ctx, v, at));
         }
     }
     out

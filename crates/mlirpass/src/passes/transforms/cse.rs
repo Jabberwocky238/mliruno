@@ -212,14 +212,13 @@ impl Walk<'_> {
 
     /// 与表里相同的 op 合并，否则登记。`run` 为只读 op 所在的无写段，没有副作用的为 0
     fn simplify(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId, t: &mut Table, run: u32) {
-        let ctx = &ssa.ctx().clone();
         let op = ssa.op(o).data();
         let Some(kind) = op.kind() else { return };
         if ssa.op(o).results().is_empty() || !ssa.op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
             return;
         }
         // 结果在定死的寄存器里（条件标志、物理寄存器）：之间可能被别的 op 改写，不能合并
-        if ssa.op(o).results().iter().any(|&r| crate::behaviors::fixed_register(ctx, ssa.value(r).ty())) {
+        if ssa.op(o).results().iter().any(|&r| crate::behaviors::fixed_register(self.ctx, ssa.value(r).ty())) {
             return;
         }
         // 可交换的 op 不看操作数顺序（同 MLIR `OperationEquivalence`：操作数排序后再比）

@@ -6,7 +6,7 @@
 //! （如 max/min 的比较与选择、sitofp 的取绝对值）就地展开，位置与上游“先建再转换”相同。别的 op 用到改写过的值时
 //! 插 `builtin.unrealized_conversion_cast`。
 
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -199,10 +199,6 @@ impl Emu<'_, '_, '_> {
         self.orig.get(&v).copied().unwrap_or_else(|| self.ty(v))
     }
 
-    fn r(&self, o: OpId) -> ValueId {
-        self.rw.ssa().op(o).results()[0]
-    }
-
     /// 改写后的操作数（上游的 adaptor）：没改写过的宽类型值先转成新类型
     fn adapt(&mut self, v: ValueId) -> ValueId {
         if let Some(&m) = self.map.get(&v) {
@@ -213,9 +209,7 @@ impl Emu<'_, '_, '_> {
             return v;
         }
         let Some(n) = self.conv(t) else { return v };
-        let h_outputs = alloc::vec![n];
-        let c = self.rw.create_at(&builtin::UnrealizedConversionCast { inputs: vec![v], outputs: h_outputs, ..Default::default() }, self.at);
-        self.r(c)
+        self.rw.new_value(&builtin::UnrealizedConversionCast { inputs: vec![v], outputs: alloc::vec![n], ..Default::default() }, self.at)
     }
 
     fn illegal(&self, o: OpId) -> bool {
@@ -266,9 +260,7 @@ impl Emu<'_, '_, '_> {
                 let n = if self.ty(m) == t {
                     m
                 } else {
-                    let h_outputs = alloc::vec![t];
-                    let c = self.rw.create_at(&builtin::UnrealizedConversionCast { inputs: vec![m], outputs: h_outputs, ..Default::default() }, At::Before(o));
-                    self.r(c)
+                    self.rw.new_value(&builtin::UnrealizedConversionCast { inputs: vec![m], outputs: alloc::vec![t], ..Default::default() }, At::Before(o))
                 };
                 self.rw.replace_all_uses(r, n);
             }
@@ -287,9 +279,7 @@ impl Emu<'_, '_, '_> {
         let shape = vshape(ctx, t).unwrap_or_default();
         let elem = ctx.elem(t);
         if shape.len() <= 1 {
-            let result_ty = elem;
-            let o = self.rw.create_at(&vector::ExtractOp { source: v, static_position: ctx.dense_i64(&[off]), result: result_ty, ..Default::default() }, self.at);
-            return self.r(o);
+            return self.rw.new_value(&vector::ExtractOp { source: v, static_position: ctx.dense_i64(&[off]), result: elem, ..Default::default() }, self.at);
         }
         let mut offsets = vec![0i64; shape.len()];
         offsets[shape.len() - 1] = off;
@@ -297,9 +287,7 @@ impl Emu<'_, '_, '_> {
         sizes[shape.len() - 1] = 1;
         let strides = vec![1i64; shape.len()];
         let result = ctx.vector(&sizes, elem);
-        let result_ty = result;
-        let o = self.rw.create_at(&vector::ExtractStridedSliceOp { source: v, offsets: ctx.int_array(&offsets), sizes: ctx.int_array(&sizes), strides: ctx.int_array(&strides), result: result_ty, ..Default::default() }, self.at);
-        self.r(o)
+        self.rw.new_value(&vector::ExtractStridedSliceOp { source: v, offsets: ctx.int_array(&offsets), sizes: ctx.int_array(&sizes), strides: ctx.int_array(&strides), result, ..Default::default() }, self.at)
     }
 
     fn halves(&mut self, v: ValueId) -> (ValueId, ValueId) {
@@ -313,9 +301,7 @@ impl Emu<'_, '_, '_> {
         let Some(mut s) = vshape(ctx, t) else { return v };
         s.pop();
         let result = ctx.vector(&s, ctx.elem(t));
-        let result_ty = result;
-        let o = self.rw.create_at(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, self.at);
-        self.r(o)
+        self.rw.new_value(&vector::ShapeCastOp { source: v, result, ..Default::default() }, self.at)
     }
 
     /// 末尾添一个 `x1` 维（不是向量时原样）
@@ -325,9 +311,7 @@ impl Emu<'_, '_, '_> {
         let Some(mut s) = vshape(ctx, t) else { return v };
         s.push(1);
         let result = ctx.vector(&s, ctx.elem(t));
-        let result_ty = result;
-        let o = self.rw.create_at(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, self.at);
-        self.r(o)
+        self.rw.new_value(&vector::ShapeCastOp { source: v, result, ..Default::default() }, self.at)
     }
 
     /// 放进最内维的第 `off` 个（上游 `insertLastDimSlice`）
@@ -335,15 +319,14 @@ impl Emu<'_, '_, '_> {
         let ctx = self.rw.ctx();
         let dt = self.ty(dest);
         let rank = vshape(ctx, dt).map_or(1, |s| s.len());
-        let o = if matches!(ctx.ty_data(self.ty(src)), TypeData::Integer { .. }) {
-            self.rw.create_at(&vector::InsertOp { value_to_store: src, dest, static_position: ctx.dense_i64(&[off]), result: dt, ..Default::default() }, self.at)
+        if matches!(ctx.ty_data(self.ty(src)), TypeData::Integer { .. }) {
+            self.rw.new_value(&vector::InsertOp { value_to_store: src, dest, static_position: ctx.dense_i64(&[off]), result: dt, ..Default::default() }, self.at)
         } else {
             let mut offsets = vec![0i64; rank];
             offsets[rank - 1] = off;
             let strides = vec![1i64; rank];
-            self.rw.create_at(&vector::InsertStridedSliceOp { value_to_store: src, dest, offsets: ctx.int_array(&offsets), strides: ctx.int_array(&strides), result: dt, ..Default::default() }, self.at)
-        };
-        self.r(o)
+            self.rw.new_value(&vector::InsertStridedSliceOp { value_to_store: src, dest, offsets: ctx.int_array(&offsets), strides: ctx.int_array(&strides), result: dt, ..Default::default() }, self.at)
+        }
     }
 
     /// 整数（或整数向量）的常量 `k`（上游 `createScalarOrSplatConstant`）
@@ -352,8 +335,7 @@ impl Emu<'_, '_, '_> {
         let w = Shaped::int_width_of(ctx.elem(t), ctx).map_or(64, |(w, _)| w);
         let v = Scalar::Int(ApInt::new(w, k));
         let value = if vshape(ctx, t).is_some() { Const::splat(v, t).into_attr(ctx) } else { Const::scalar(v, t).into_attr(ctx) };
-        let o = self.rw.create_at(&arith::Constant { value, result: t, ..Default::default() }, self.at);
-        self.r(o)
+        self.rw.new_value(&arith::Constant { value, result: t, ..Default::default() }, self.at)
     }
 
     /// 浮点（或浮点向量）的常量 `x`
@@ -367,8 +349,7 @@ impl Emu<'_, '_, '_> {
         }
         let v = Scalar::Float(f.unwrap_or_else(|| ApFloat::from_f64(mlircontext::FloatKind::F64, x).unwrap_or_else(|| unreachable!())));
         let value = if vshape(ctx, t).is_some() { Const::splat(v, t).into_attr(ctx) } else { Const::scalar(v, t).into_attr(ctx) };
-        let o = self.rw.create_at(&arith::Constant { value, result: t, ..Default::default() }, self.at);
-        self.r(o)
+        self.rw.new_value(&arith::Constant { value, result: t, ..Default::default() }, self.at)
     }
 
     /// 由各半组成结果（上游 `constructResultVector`）
@@ -383,32 +364,27 @@ impl Emu<'_, '_, '_> {
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let ctx = self.rw.ctx();
         let result = i1_like(ctx, self.ty(lhs));
-        let result_ty = result;
-        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: result_ty, ..Default::default() }, self.at);
-        self.r(o)
+        self.rw.new_value(&arith::CmpI { predicate, lhs, rhs, result, ..Default::default() }, self.at)
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        let result_ty = result;
-        let o = self.rw.create_at(&arith::Select { condition, true_value, false_value, result: result_ty, ..Default::default() }, self.at);
-        self.r(o)
+        self.rw.new_value(&arith::Select { condition, true_value, false_value, result, ..Default::default() }, self.at)
     }
 
     fn bin(&mut self, k: Bin, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
         let at = self.at;
-        let o = match k {
-            Bin::Add => self.rw.create_at(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Sub => self.rw.create_at(&arith::SubI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Mul => self.rw.create_at(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::And => self.rw.create_at(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Or => self.rw.create_at(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Xor => self.rw.create_at(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Shl => self.rw.create_at(&arith::ShLI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Shru => self.rw.create_at(&arith::ShRUI { lhs, rhs, result, ..Default::default() }, at),
-        };
-        self.r(o)
+        match k {
+            Bin::Add => self.rw.new_value(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Sub => self.rw.new_value(&arith::SubI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Mul => self.rw.new_value(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::And => self.rw.new_value(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Or => self.rw.new_value(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Xor => self.rw.new_value(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Shl => self.rw.new_value(&arith::ShLI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Shru => self.rw.new_value(&arith::ShRUI { lhs, rhs, result, ..Default::default() }, at),
+        }
     }
 
     /// 窄类型的扩展（同类型时原样，同上游 `createOrFold`）
@@ -416,12 +392,11 @@ impl Emu<'_, '_, '_> {
         if self.ty(input) == out {
             return input;
         }
-        let o = if signed {
-            self.rw.create_at(&arith::ExtSI { input, out, ..Default::default() }, self.at)
+        if signed {
+            self.rw.new_value(&arith::ExtSI { input, out, ..Default::default() }, self.at)
         } else {
-            self.rw.create_at(&arith::ExtUI { input, out, ..Default::default() }, self.at)
-        };
-        self.r(o)
+            self.rw.new_value(&arith::ExtUI { input, out, ..Default::default() }, self.at)
+        }
     }
 
     // ------------------------------------------------------------ 各 op 的展开（操作数是改写后的值，`old` 是原类型）
@@ -439,8 +414,7 @@ impl Emu<'_, '_, '_> {
             parts.truncate(1);
         }
         let value = Const { ty: new, values: parts, elements: true }.into_attr(ctx);
-        let o = self.rw.create_at(&arith::Constant { value, result: new, ..Default::default() }, self.at);
-        Some(self.r(o))
+        Some(self.rw.new_value(&arith::Constant { value, result: new, ..Default::default() }, self.at))
     }
 
     fn wide_zero(&mut self, old: Ty) -> Option<ValueId> {
@@ -456,9 +430,8 @@ impl Emu<'_, '_, '_> {
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let sum_ty = t;
         let overflow_ty = i1_like(ctx, t);
-        let o = self.rw.create_at(&arith::AddUIExtended { lhs: l0, rhs: r0, sum: sum_ty, overflow: overflow_ty, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::AddUIExtended { lhs: l0, rhs: r0, sum: t, overflow: overflow_ty, ..Default::default() }, self.at);
         let (sum, ov) = (self.rw.ssa().op(o).results()[0], self.rw.ssa().op(o).results()[1]);
         let ov = self.ext(false, ov, elem);
         let h0 = self.bin(Bin::Add, ov, l1);
@@ -473,9 +446,8 @@ impl Emu<'_, '_, '_> {
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let diff_ty = t;
         let borrow_ty = i1_like(ctx, t);
-        let o = self.rw.create_at(&arith::SubUIExtended { lhs: l0, rhs: r0, diff: diff_ty, borrow: borrow_ty, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::SubUIExtended { lhs: l0, rhs: r0, diff: t, borrow: borrow_ty, ..Default::default() }, self.at);
         let (diff, b) = (self.rw.ssa().op(o).results()[0], self.rw.ssa().op(o).results()[1]);
         let b = self.ext(false, b, elem);
         let h0 = self.bin(Bin::Sub, l1, b);
@@ -488,9 +460,7 @@ impl Emu<'_, '_, '_> {
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let low_ty = t;
-        let high_ty = t;
-        let o = self.rw.create_at(&arith::MulUIExtended { lhs: l0, rhs: r0, low: low_ty, high: high_ty, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::MulUIExtended { lhs: l0, rhs: r0, low: t, high: t, ..Default::default() }, self.at);
         let (low, high) = (self.rw.ssa().op(o).results()[0], self.rw.ssa().op(o).results()[1]);
         let lh = self.bin(Bin::Mul, l0, r1);
         let hl = self.bin(Bin::Mul, l1, r0);
@@ -613,9 +583,7 @@ impl Emu<'_, '_, '_> {
         if signed {
             let zero = self.splat(comp, 0);
             let sign = self.cmpi(CmpIPredicate::slt, extended, zero);
-            let out_ty = comp;
-            let o = self.rw.create_at(&arith::ExtSI { input: sign, out: out_ty, ..Default::default() }, self.at);
-            let sv = self.r(o);
+            let sv = self.rw.new_value(&arith::ExtSI { input: sign, out: comp, ..Default::default() }, self.at);
             Some(self.construct(new, &[extended, sv]))
         } else {
             let zero = self.splat(new, 0);
@@ -632,9 +600,7 @@ impl Emu<'_, '_, '_> {
         if self.ty(e) == out {
             return Some(e);
         }
-        let out_ty = out;
-        let o = self.rw.create_at(&arith::TruncI { input: e, out: out_ty, ..Default::default() }, self.at);
-        Some(self.r(o))
+        Some(self.rw.new_value(&arith::TruncI { input: e, out, ..Default::default() }, self.at))
     }
 
     fn uitofp(&mut self, input: ValueId, old: Ty, out: Ty) -> Option<ValueId> {
@@ -646,18 +612,12 @@ impl Emu<'_, '_, '_> {
         let zero = self.splat(ht, 0);
         let hi_zero = self.cmpi(CmpIPredicate::eq, hi, zero);
         let out_ty = out;
-        let lo_fp = self.rw.create_at(&arith::UIToFP { input: lo, out: out_ty, ..Default::default() }, self.at);
-        let lo_fp = self.r(lo_fp);
-        let out_ty = out;
-        let hi_fp = self.rw.create_at(&arith::UIToFP { input: hi, out: out_ty, ..Default::default() }, self.at);
-        let hi_fp = self.r(hi_fp);
+        let lo_fp = self.rw.new_value(&arith::UIToFP { input: lo, out: out_ty, ..Default::default() }, self.at);
+        let hi_fp = self.rw.new_value(&arith::UIToFP { input: hi, out, ..Default::default() }, self.at);
         let pow = self.float(out, 2f64.powi(self.w as i32));
         let result_ty = out;
-        let m = self.rw.create_at(&arith::MulF { lhs: hi_fp, rhs: pow, result: result_ty, ..Default::default() }, self.at);
-        let m = self.r(m);
-        let result_ty = out;
-        let a = self.rw.create_at(&arith::AddF { lhs: lo_fp, rhs: m, result: result_ty, ..Default::default() }, self.at);
-        let a = self.r(a);
+        let m = self.rw.new_value(&arith::MulF { lhs: hi_fp, rhs: pow, result: result_ty, ..Default::default() }, self.at);
+        let a = self.rw.new_value(&arith::AddF { lhs: lo_fp, rhs: m, result: out, ..Default::default() }, self.at);
         Some(self.select(hi_zero, lo_fp, a))
     }
 
@@ -667,9 +627,7 @@ impl Emu<'_, '_, '_> {
         let neg = self.subi(zero, input, old)?;
         let abs = self.sel(neg_c, neg, input, old)?;
         let abs_fp = self.uitofp(abs, old, out)?;
-        let result_ty = out;
-        let n = self.rw.create_at(&arith::NegF { operand: abs_fp, result: result_ty, ..Default::default() }, self.at);
-        let n = self.r(n);
+        let n = self.rw.new_value(&arith::NegF { operand: abs_fp, result: out, ..Default::default() }, self.at);
         Some(self.select(neg_c, n, abs_fp))
     }
 
@@ -683,17 +641,11 @@ impl Emu<'_, '_, '_> {
         };
         let pow = self.float(fp, 2f64.powi(self.w as i32));
         let result_ty = fp;
-        let d = self.rw.create_at(&arith::DivF { lhs: input, rhs: pow, result: result_ty, ..Default::default() }, self.at);
-        let d = self.r(d);
+        let d = self.rw.new_value(&arith::DivF { lhs: input, rhs: pow, result: result_ty, ..Default::default() }, self.at);
         let out_ty = half;
-        let hi = self.rw.create_at(&arith::FPToUI { input: d, out: out_ty, ..Default::default() }, self.at);
-        let hi = self.r(hi);
-        let result_ty = fp;
-        let rem = self.rw.create_at(&arith::RemF { lhs: input, rhs: pow, result: result_ty, ..Default::default() }, self.at);
-        let rem = self.r(rem);
-        let out_ty = half;
-        let lo = self.rw.create_at(&arith::FPToUI { input: rem, out: out_ty, ..Default::default() }, self.at);
-        let lo = self.r(lo);
+        let hi = self.rw.new_value(&arith::FPToUI { input: d, out: out_ty, ..Default::default() }, self.at);
+        let rem = self.rw.new_value(&arith::RemF { lhs: input, rhs: pow, result: fp, ..Default::default() }, self.at);
+        let lo = self.rw.new_value(&arith::FPToUI { input: rem, out: half, ..Default::default() }, self.at);
         let hi = self.append_x1(hi);
         let lo = self.append_x1(lo);
         Some(self.construct(new, &[lo, hi]))
@@ -707,11 +659,8 @@ impl Emu<'_, '_, '_> {
         let zero_int = self.wide_zero(old)?;
         let result = i1_like(ctx, fp);
         let result_ty = result;
-        let neg = self.rw.create_at(&arith::CmpF { predicate: CmpFPredicate::olt, lhs: input, rhs: zero, result: result_ty, ..Default::default() }, self.at);
-        let neg = self.r(neg);
-        let result_ty = fp;
-        let n = self.rw.create_at(&arith::NegF { operand: input, result: result_ty, ..Default::default() }, self.at);
-        let n = self.r(n);
+        let neg = self.rw.new_value(&arith::CmpF { predicate: CmpFPredicate::olt, lhs: input, rhs: zero, result: result_ty, ..Default::default() }, self.at);
+        let n = self.rw.new_value(&arith::NegF { operand: input, result: fp, ..Default::default() }, self.at);
         let abs = self.select(neg, n, input);
         let res = self.fptoui(abs, old)?;
         let negated = self.subi(zero_int, res, old)?;
@@ -742,17 +691,13 @@ impl Emu<'_, '_, '_> {
             let memref = self.conv(x.memref)?;
             let dynamic_sizes: Vec<ValueId> = x.dynamic_sizes.iter().map(|&v| self.adapt(v)).collect();
             let symbol_operands: Vec<ValueId> = x.symbol_operands.iter().map(|&v| self.adapt(v)).collect();
-            let memref_ty = memref;
-            let n = self.rw.create_at(&memref::AllocOp { dynamic_sizes, symbol_operands, memref: memref_ty, ..x }, self.at);
-            return Some(Done::Replace(vec![self.r(n)]));
+            return Some(Done::Replace(vec![self.rw.new_value(&memref::AllocOp { dynamic_sizes, symbol_operands, memref, ..x }, self.at)]));
         }
         if let Some(x) = op.get::<memref::LoadOp>() {
             let result = self.conv(x.result)?;
             let m = self.adapt(x.memref);
             let indices: Vec<ValueId> = x.indices.iter().map(|&v| self.adapt(v)).collect();
-            let result_ty = result;
-            let n = self.rw.create_at(&memref::LoadOp { memref: m, indices, result: result_ty, ..x }, self.at);
-            return Some(Done::Replace(vec![self.r(n)]));
+            return Some(Done::Replace(vec![self.rw.new_value(&memref::LoadOp { memref: m, indices, result, ..x }, self.at)]));
         }
         if let Some(x) = op.get::<memref::StoreOp>() {
             self.conv(self.orig_ty(x.memref))?;
@@ -818,12 +763,11 @@ impl Emu<'_, '_, '_> {
                 self.conv(in_ty)?;
                 let e = self.slice(a[0], 0);
                 let e = self.drop_x1(e);
-                let n = if unsigned {
-                    self.rw.create_at(&arith::IndexCastUI { input: e, out: res, ..Default::default() }, self.at)
+                if unsigned {
+                    self.rw.new_value(&arith::IndexCastUI { input: e, out: res, ..Default::default() }, self.at)
                 } else {
-                    self.rw.create_at(&arith::IndexCast { input: e, out: res, ..Default::default() }, self.at)
-                };
-                self.r(n)
+                    self.rw.new_value(&arith::IndexCast { input: e, out: res, ..Default::default() }, self.at)
+                }
             } else if matches!(ctx.elem(in_ty), Ty::INDEX) {
                 self.conv(res)?;
                 let narrow = match vshape(ctx, res) {
@@ -831,11 +775,10 @@ impl Emu<'_, '_, '_> {
                     None => int_ty(ctx, self.w),
                 };
                 let n = if unsigned {
-                    self.rw.create_at(&arith::IndexCastUI { input: a[0], out: narrow, ..Default::default() }, self.at)
+                    self.rw.new_value(&arith::IndexCastUI { input: a[0], out: narrow, ..Default::default() }, self.at)
                 } else {
-                    self.rw.create_at(&arith::IndexCast { input: a[0], out: narrow, ..Default::default() }, self.at)
+                    self.rw.new_value(&arith::IndexCast { input: a[0], out: narrow, ..Default::default() }, self.at)
                 };
-                let n = self.r(n);
                 self.extend(!unsigned, n, res)?
             } else {
                 return None;

@@ -49,10 +49,6 @@ fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
     rw.ssa().value(v).ty()
 }
 
-fn is_tensor(ctx: &Context, t: Ty) -> bool {
-    Shaped::tensor(t, ctx).is_some()
-}
-
 /// 两个分块大小相同（同一个值或同一个常量）
 fn same_tile(rw: &Rewriter<'_, '_>, a: Bound, b: Bound) -> bool {
     match (a, b) {
@@ -166,7 +162,7 @@ impl<'a> Rule<'a> for PackCanonicalize {
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let dest_ty = ty(rw, r.dest);
-        if !is_tensor(ctx, dest_ty) {
+        if Shaped::tensor(dest_ty, ctx).is_none() {
             return false;
         }
         if let Some(u) = rw.ssa().value(r.source).defining::<linalg::UnPackOp>() {
@@ -199,7 +195,6 @@ impl<'a> Rule<'a> for PackCanonicalize {
         let new_ty = ty(rw, dest);
         let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::PackOp { source, dest, result: result_ty, ..r.clone() }, op);
-        let dest_ty = dest_ty;
         let v = if new_ty == dest_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
@@ -238,7 +233,7 @@ impl<'a> Rule<'a> for FoldTensorCastPack {
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let old_ty = ty(rw, r.dest);
-        if !is_tensor(ctx, old_ty) {
+        if Shaped::tensor(old_ty, ctx).is_none() {
             return false;
         }
         let (s, d) = (cast_source(rw, r.source), cast_source(rw, r.dest));
@@ -254,8 +249,7 @@ impl<'a> Rule<'a> for FoldTensorCastPack {
         let (inner_tiles, static_inner_tiles) = split(ctx, &tiles);
         let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::PackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
-        let dest_ty = old_ty;
-        let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
+        let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: old_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -270,7 +264,7 @@ impl<'a> Rule<'a> for PackSplat {
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = ty(rw, r.dest);
-        if !is_tensor(ctx, t) || !is_static(ctx, t) {
+        if Shaped::tensor(t, ctx).is_none() || !is_static(ctx, t) {
             return false;
         }
         let Some(s) = rw.ssa().const_splat(r.source) else { return false };
@@ -330,7 +324,7 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let dest_ty = ty(rw, r.dest);
-        if !is_tensor(ctx, dest_ty) {
+        if Shaped::tensor(dest_ty, ctx).is_none() {
             return false;
         }
         if let Some(p) = rw.ssa().value(r.source).defining::<linalg::PackOp>() {
@@ -389,7 +383,7 @@ impl<'a> Rule<'a> for FoldTensorCastUnPack {
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let old_ty = ty(rw, r.dest);
-        if !is_tensor(ctx, old_ty) {
+        if Shaped::tensor(old_ty, ctx).is_none() {
             return false;
         }
         let (s, d) = (cast_source(rw, r.source), cast_source(rw, r.dest));
@@ -402,8 +396,7 @@ impl<'a> Rule<'a> for FoldTensorCastUnPack {
         let new_ty = ty(rw, dest);
         let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::UnPackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
-        let dest_ty = old_ty;
-        let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
+        let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: old_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -417,7 +410,7 @@ impl<'a> Rule<'a> for UnPackSplat {
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let t = ty(rw, r.dest);
-        if !is_tensor(ctx, t) || !is_static(ctx, t) {
+        if Shaped::tensor(t, ctx).is_none() || !is_static(ctx, t) {
             return false;
         }
         let Some(s) = rw.ssa().const_splat(r.source) else { return false };

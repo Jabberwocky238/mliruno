@@ -19,7 +19,7 @@
 //! 同上游的部分转换：只改 `realloc`，不折叠、不删死代码；静态的大小建成 `arith.constant`。
 
 use mlirformat::Shaped;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -76,13 +76,7 @@ struct Expansion<'r, 's, 'a> {
 impl Expansion<'_, '_, '_> {
     fn constant(&mut self, n: i64, at: At) -> ValueId {
         let ctx = self.rw.ctx();
-        let c = self.rw.create_at(&arith::Constant { value: ctx.integer(i128::from(n), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at);
-        self.rw.ssa().op(c).results()[0]
-    }
-
-    /// op 的唯一结果
-    fn result(&self, o: OpId) -> ValueId {
-        self.rw.ssa().op(o).results()[0]
+        self.rw.index_const(ctx, n, at)
     }
 
     fn expand(&mut self, r: &memref::ReallocOp) -> Result<(), String> {
@@ -102,14 +96,14 @@ impl Expansion<'_, '_, '_> {
             Some(n) => self.constant(n, at),
             None => {
                 let zero = self.constant(0, at);
-                { let o = self.rw.create_at(&memref::DimOp { source: r.source, index: zero, result: Ty::INDEX, ..Default::default() }, at); self.result(o) }
+                self.rw.new_value(&memref::DimOp { source: r.source, index: zero, result: Ty::INDEX, ..Default::default() }, at)
             }
         };
         let target = match out_size {
             Some(n) => self.constant(n, at),
             None => *r.dynamic_result_size.first().ok_or_else(|| String::from("'memref.realloc' 缺动态大小"))?,
         };
-        let cond = { let o = self.rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: curr, rhs: target, result: Ty::I1, ..Default::default() }, at); self.result(o) };
+        let cond = self.rw.new_value(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: curr, rhs: target, result: Ty::I1, ..Default::default() }, at);
         let results_ty: Vec<Ty> = vec![r.result];
         let iff = self.rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
         let regions = self.rw.ssa().op(iff).regions().to_vec();
@@ -117,13 +111,13 @@ impl Expansion<'_, '_, '_> {
         // 新分配、把旧内容拷进前一段、（释放旧的）
         let t = At::End(then_b);
         let memref_ty = r.result;
-        let new = { let o = self.rw.create_at(&memref::AllocOp { dynamic_sizes: r.dynamic_result_size.clone(), alignment: r.alignment, memref: memref_ty, ..Default::default() }, t); self.result(o) };
+        let new = self.rw.new_value(&memref::AllocOp { dynamic_sizes: r.dynamic_result_size.clone(), alignment: r.alignment, memref: memref_ty, ..Default::default() }, t);
         let (sizes, static_size) = match in_size {
             Some(n) => (Vec::new(), n),
             None => (alloc::vec![curr], i64::MIN),
         };
         let sub_ty = ViewTypes::subview(ctx, r.result, &[0], &[static_size], &[1], &[static_size]).ok_or_else(|| String::from("'memref.realloc' 的结果不是恒等布局"))?;
-        let sub = { let o = self.rw.create_at(
+        let sub = self.rw.new_value(
             &memref::SubViewOp {
                 source: new,
                 sizes,
@@ -134,7 +128,7 @@ impl Expansion<'_, '_, '_> {
                 ..Default::default()
             },
             t,
-        ); self.result(o) };
+        );
         self.rw.create_at(&memref::CopyOp { source: r.source, target: sub, ..Default::default() }, t);
         if self.emit_deallocs {
             self.rw.create_at(&memref::DeallocOp { memref: r.source, ..Default::default() }, t);
@@ -146,7 +140,7 @@ impl Expansion<'_, '_, '_> {
             Some(n) => (Vec::new(), n),
             None => (alloc::vec![target], i64::MIN),
         };
-        let cast = { let o = self.rw.create_at(
+        let cast = self.rw.new_value(
             &memref::ReinterpretCastOp {
                 source: r.source,
                 sizes,
@@ -157,7 +151,7 @@ impl Expansion<'_, '_, '_> {
                 ..Default::default()
             },
             e,
-        ); self.result(o) };
+        );
         self.rw.create_at(&scf::YieldOp { results: alloc::vec![cast], ..Default::default() }, e);
         let v = self.rw.ssa().op(iff).results()[0];
         self.rw.replace(self.op, &[v]);

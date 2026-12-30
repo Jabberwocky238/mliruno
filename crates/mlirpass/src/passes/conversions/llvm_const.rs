@@ -25,8 +25,7 @@ impl<'r, 's, 'a> LlvmConst<'r, 's, 'a> {
             _ if let Some(_s) = Shaped::of(ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{v}>")), ty: Some(ty) }),
             _ => ctx.attr(AttrData::int(v as i128, Some(ty))),
         };
-        let res = ty;
-        Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res, ..Default::default() })
+        Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res: ty, ..Default::default() })
     }
 
     /// 下标 `v : index`，结果是 `t` 转换后的 `index` 类型
@@ -42,7 +41,6 @@ impl<'r, 's, 'a> LlvmConst<'r, 's, 'a> {
             _ if let Some(_s) = Shaped::of(ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{lit}>")), ty: Some(ty) }),
             _ => Scalar::parse(ctx, lit, ty).expect("浮点字面量").into_attr(ctx, ty),
         };
-        let res = ty;
-        Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res, ..Default::default() })
+        Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res: ty, ..Default::default() })
     }
 }

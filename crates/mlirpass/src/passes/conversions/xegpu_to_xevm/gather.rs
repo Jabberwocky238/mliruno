@@ -43,8 +43,7 @@ fn add_offset(b: &mut Build<'_, '_>, base: ValueId, offset: ValueId, bytes: i64,
     let ctx = &b.ssa.ctx().clone();
     let t = b.ty(base);
     let size = b.value(&arith::Constant { value: ctx.attr(AttrData::int(bytes.into(), Some(t))), result: t, ..Default::default() }, at);
-    let result_ty = t;
-    let off = b.value(&arith::MulI { lhs: offset, rhs: size, result: result_ty, ..Default::default() }, at);
+    let off = b.value(&arith::MulI { lhs: offset, rhs: size, result: t, ..Default::default() }, at);
     b.value(&arith::AddI { lhs: base, rhs: off, result: t, ..Default::default() }, at)
 }
 
@@ -66,10 +65,8 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let at = At::Before(o);
     let base = base64(b, src, at);
     let addr = add_offset(b, base, off, eb / 8, at);
-    let h_res = ptr_ty(ctx, b.ty(r.source));
-    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
-    let results_ty: Vec<Ty> = vec![res];
-    let n = b.op(&scf::If { condition: mask, results: results_ty, ..Default::default() }, at);
+    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_ty(ctx, b.ty(r.source)), ..Default::default() }, at);
+    let n = b.op(&scf::If { condition: mask, results: vec![res], ..Default::default() }, at);
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
     let else_b = b.ssa.region_mut(regions[1]).add_block();
@@ -100,8 +97,7 @@ fn store(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::StoreScatterOp
     let at = At::Before(o);
     let base = base64(b, dst, at);
     let addr = add_offset(b, base, off, eb / 8, at);
-    let h_res = ptr_ty(ctx, b.ty(r.dest));
-    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
+    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_ty(ctx, b.ty(r.dest)), ..Default::default() }, at);
     let n = b.op(&scf::If { condition: mask, results: vec![], ..Default::default() }, at);
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
@@ -130,8 +126,7 @@ fn prefetch(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::PrefetchOp)
         },
     };
     base = add_offset(b, base, off, bytes, at);
-    let h_res = ptr_ty(ctx, st);
-    let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: h_res, ..Default::default() }, at);
+    let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: ptr_ty(ctx, st), ..Default::default() }, at);
     b.op(&xevm::PrefetchOp { ptr, cache_control: Some(load_cc(r.l1_hint, r.l3_hint)), ..Default::default() }, at);
     b.ssa.op_mut(o).erase();
     true

@@ -65,9 +65,7 @@ impl<'a> Rule<'a> for MaskedTransferRead {
         if !m.passthru.is_empty() {
             return false;
         }
-        let v = rw.create_value(&vector::TransferReadOp { mask: vec![m.mask], ..r }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &vector::TransferReadOp { mask: vec![m.mask], ..r })
     }
 }
 
@@ -80,14 +78,12 @@ impl<'a> Rule<'a> for MaskedTransferWrite {
     fn rewrite(&self, m: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(i) = inner(rw, m) else { return false };
         let Some(w) = rw.ssa().op(i).get::<vector::TransferWriteOp>() else { return false };
-        let tensor = !w.result.is_empty();
-        let n = rw.create(&vector::TransferWriteOp { mask: vec![m.mask], ..w }, op);
-        if tensor {
-            let v = rw.ssa().op(n).results()[0];
-            rw.replace(op, &[v]);
-        } else {
-            rw.erase(op);
+        let new = vector::TransferWriteOp { mask: vec![m.mask], ..w };
+        if !new.result.is_empty() {
+            return rw.replace_with(op, &new);
         }
+        rw.create(&new, op);
+        rw.erase(op);
         true
     }
 }
@@ -111,8 +107,6 @@ impl<'a> Rule<'a> for MaskedGather {
                 rw.create_value(&arith::Constant { value: ctx.attr(value), result: ty, ..Default::default() }, op)
             }
         };
-        let v = rw.create_value(&vector::GatherOp { mask: m.mask, pass_thru, ..g }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &vector::GatherOp { mask: m.mask, pass_thru, ..g })
     }
 }

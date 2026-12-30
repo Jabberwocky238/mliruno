@@ -14,7 +14,7 @@
 //!   合法源的不合法转置直接写出时，逐片插进 SME 瓦片（`arm.sme.get_tile` + `vector.insert`）再按转置映射写（经 ZA）；
 //!   列读（`vector<[n]x1xT>`）改成逐元素 `memref.load` 的循环，最后 `shape_cast`。
 
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -206,7 +206,7 @@ fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignm
     let mut old_args = Vec::new();
     for (i, &a) in args.iter().enumerate().rev() {
         let Some(s) = Split::of(ctx, ssa.value(a).ty()) else { continue };
-        let tiles: Vec<ValueId> = (0..s.count()).map(|k| { let h_ty = s.tile; ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None) }).collect();
+        let tiles: Vec<ValueId> = (0..s.count()).map(|k| ssa.block_mut(entry).insert_arg(i + 1 + k, s.tile, None)).collect();
         map.insert(a, tiles);
         old_args.push(i);
     }
@@ -257,16 +257,14 @@ struct At2<'r, 's, 'a> {
 impl At2<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
         let ctx = self.rw.ctx();
-        let c = arith::Constant { value: ctx.attr(AttrData::int(i128::from(k), Some(Ty::INDEX))), result: Ty::INDEX, ..Default::default() };
-        self.rw.create_value(&c, self.before)
+        self.rw.index_const(ctx, k, At::Before(self.before))
     }
 
     fn vscale(&mut self) -> ValueId {
         if let Some(v) = self.vscale {
             return v;
         }
-        let res_ty = Ty::INDEX;
-        let v = self.rw.create_value(&vector::VectorScaleOp { res: res_ty, ..Default::default() }, self.before);
+        let v = self.rw.create_value(&vector::VectorScaleOp { res: Ty::INDEX, ..Default::default() }, self.before);
         self.vscale = Some(v);
         v
     }
@@ -513,9 +511,7 @@ impl<'a> Rule<'a> for FoldExtractFromSmeMask {
         let cmp = arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: idx, rhs: front, result: Ty::I1, ..Default::default() };
         let inside = at.rw.create_value(&cmp, op);
         let sel = at.rw.create_value(&arith::Select { condition: inside, true_value: cm.mask_dim_sizes[1], false_value: zero, result: Ty::INDEX, ..Default::default() }, op);
-        let m = at.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: vec![sel, cm.mask_dim_sizes[2]], result: x.result, ..Default::default() }, op);
-        at.rw.replace(op, &[m]);
-        true
+        at.rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: vec![sel, cm.mask_dim_sizes[2]], result: x.result, ..Default::default() })
     }
 }
 
@@ -726,8 +722,7 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
         let zero = if matches!(ctx.ty_data(elem), TypeData::Float(_)) { "0.000000e+00" } else { "0" };
         let init_v = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{zero}>")), ty: Some(col_ty) };
         let init = at.rw.create_value(&arith::Constant { value: ctx.attr(init_v), result: col_ty, ..Default::default() }, op);
-        let col_h = col_ty;
-        let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: vec![init], results: vec![col_h], ..Default::default() }, op);
+        let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: vec![init], results: vec![col_ty], ..Default::default() }, op);
         let body = at.rw.add_block(at.rw.ssa().op(lp).regions()[0]);
         let iv = at.rw.add_arg(body, mlircontext::Ty::INDEX);
         let acc = at.rw.add_arg(body, col_ty);
@@ -740,8 +735,6 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
         let nv = inner.rw.create_value(&ins, y);
         inner.rw.update(y, &scf::YieldOp { results: vec![nv], ..Default::default() });
         let out = inner.rw.ssa().op(lp).results()[0];
-        let sc = inner.rw.create_value(&vector::ShapeCastOp { source: out, result: r.vector, ..Default::default() }, op);
-        inner.rw.replace(op, &[sc]);
-        true
+        inner.rw.replace_with(op, &vector::ShapeCastOp { source: out, result: r.vector, ..Default::default() })
     }
 }

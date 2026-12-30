@@ -1,10 +1,10 @@
 //! 本目录各 pass 共用的小工具：混写的偏移（MLIR `OpFoldResult`）、index 常量与加法、定长向量的形状、分块起点。
 
 use mlirformat::Shaped;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, OpId, Ty, ValueId, Context};
+use mlircontext::{At, Attr, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
 
 use crate::Rewriter;
@@ -32,7 +32,7 @@ pub(super) fn split_mixed(ctx: &Context, xs: &[Ofr]) -> (Vec<ValueId>, Attr) {
 
 pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    rw.create_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
+    rw.index_const(ctx, k, At::Before(before))
 }
 
 pub(super) fn value_of(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {

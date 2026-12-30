@@ -138,8 +138,7 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
                 let g: Ty = XV.ty(ctx);
                 b.ssa.value_mut(a).set_ty(g);
                 let hi = b.ssa.block_mut(blk).add_arg(g, None);
-                let h_outputs = alloc::vec![ty];
-                let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
+                let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
                 let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
                 b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
             }
@@ -258,12 +257,10 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     let phys = ctrl::reg(c, n);
                     // 第一部分用原参数，其余的添新参数
                     let x = if p == 0 {
-                        let h_ty = phys.ty(ctx);
-                        b.ssa.value_mut(a).set_ty(h_ty);
+                        b.ssa.value_mut(a).set_ty(phys.ty(ctx));
                         a
                     } else {
-                        let h_ty = phys.ty(ctx);
-                        b.ssa.block_mut(entry).add_arg(h_ty, None)
+                        b.ssa.block_mut(entry).add_arg(phys.ty(ctx), None)
                     };
                     // AAPCS64 不保证窄整数的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
                     let v = match (phys, c) {
@@ -307,8 +304,7 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
             };
             vals.push(v);
         }
-        let h_outputs = alloc::vec![old];
-        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, at());
+        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, at());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
     }

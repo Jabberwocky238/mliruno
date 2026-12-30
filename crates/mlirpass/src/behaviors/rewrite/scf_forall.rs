@@ -3,6 +3,7 @@
 //! 并行合并 op（MLIR 问 `ParallelCombiningOpInterface`）目前只有 `tensor.parallel_insert_slice`：
 //! 它的目标操作数是第 1 个。
 
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
@@ -128,18 +129,10 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         let nr = rw.ssa().op(new_op).regions()[0];
         let nb = rw.add_block(nr);
         let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, mlircontext::Ty::INDEX)).collect();
-        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| { let h_ty = ty; rw.add_arg(nb, h_ty) }).collect();
+        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| rw.add_arg(nb, ty)).collect();
         let mut cast_args = iter_args.clone();
         for (i, dst) in &casts {
-            let c = rw.create_at(
-                &tensor::CastOp {
-                    source: cast_args[*i],
-                    dest: *dst,
-                    ..Default::default()
-                },
-                At::End(nb),
-            );
-            cast_args[*i] = rw.ssa().op(c).results()[0];
+            cast_args[*i] = rw.new_value(&tensor::CastOp { source: cast_args[*i], dest: *dst, ..Default::default() }, At::End(nb));
         }
         let mut args = ivs;
         args.extend(cast_args);
@@ -161,15 +154,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         // 结果再 cast 回原来的类型
         let mut results = rw.ssa().op(new_op).results().to_vec();
         for (i, dst) in &casts {
-            let c = rw.create(
-                &tensor::CastOp {
-                    source: results[*i],
-                    dest: *dst,
-                    ..Default::default()
-                },
-                op,
-            );
-            results[*i] = rw.ssa().op(c).results()[0];
+            results[*i] = rw.create_value(&tensor::CastOp { source: results[*i], dest: *dst, ..Default::default() }, op);
         }
         rw.replace(op, &results);
         true

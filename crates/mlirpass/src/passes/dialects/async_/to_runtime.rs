@@ -13,7 +13,7 @@
 //! - `async-func-to-async-runtime`：`async.func` 换成带协程骨架的 `func.func`，`async.call` 换成 `func.call`，
 //!   `async.return` 同 `async.yield`；await 等只在这些协程函数里（且不在 `async.execute` 里）改写，不做阻塞等待。
 
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -69,7 +69,7 @@ impl<'c> Lowering<'c> {
 
     /// 上游 `setupCoroMachinery`
     fn setup(&mut self, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let fo = ssa.op(f).get::<func::FuncOp>().expect("func.func");
         let entry = ssa.region(fo.body).blocks()[0];
         let first = ssa.block(entry).first_op().expect("函数体有 op");
@@ -81,9 +81,8 @@ impl<'c> Lowering<'c> {
         let stateful = results.first().is_some_and(|t| *t == token_ty(ctx));
         let mut b = self.build(ssa);
         let at = At::End(entry);
-        let result_ty = token_ty(ctx);
-        let token = stateful.then(|| b.value(&async_::RuntimeCreateOp { result: result_ty, ..Default::default() }, at));
-        let values: Vec<ValueId> = results[usize::from(stateful)..].iter().map(|t| { let result = t; b.value(&async_::RuntimeCreateOp { result: *result, ..Default::default() }, at) }).collect();
+        let token = stateful.then(|| b.value(&async_::RuntimeCreateOp { result: token_ty(ctx), ..Default::default() }, at));
+        let values: Vec<ValueId> = results[usize::from(stateful)..].iter().map(|&result| b.value(&async_::RuntimeCreateOp { result, ..Default::default() }, at)).collect();
         let id_ty = Cursor::fixed_type(ctx, "!async.coro.id");
         let id = b.value(&async_::CoroIdOp { id: id_ty, ..Default::default() }, at);
         let handle_ty = Cursor::fixed_type(ctx, "!async.coro.handle");
@@ -151,7 +150,7 @@ impl<'c> Lowering<'c> {
 
     /// 上游 `outlineExecuteOp`
     fn outline(&mut self, ssa: &mut StaticSingleAssignment<'_>, module_body: BlockId, names: &mut Names, exec: OpId) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let e = ssa.op(exec).get::<async_::ExecuteOp>().expect("async.execute");
         let region = e.body_region;
         clone_constants_into(self.cx, ssa, region);
@@ -175,7 +174,7 @@ impl<'c> Lowering<'c> {
         );
         let body = Self::body(ssa, f);
         let entry = ssa.region_mut(body).add_block();
-        let args: Vec<ValueId> = input_types.iter().map(|t| { let h_ty = t; ssa.block_mut(entry).add_arg(*h_ty, None) }).collect();
+        let args: Vec<ValueId> = input_types.iter().map(|&t| ssa.block_mut(entry).add_arg(t, None)).collect();
         let (nd, no) = (e.dependencies.len(), e.body_operands.len());
         let mut b = self.build(ssa);
         for &a in &args[..nd] {
@@ -183,7 +182,7 @@ impl<'c> Lowering<'c> {
         }
         let mut unwrapped = Vec::with_capacity(no);
         for &a in &args[nd..nd + no] {
-            let inner = value_inner(ctx, b.ssa.value(a).ty()).map(|t| t);
+            let inner = value_inner(ctx, b.ssa.value(a).ty());
             unwrapped.push(b.value(&async_::AwaitOp { operand: a, result: inner, ..Default::default() }, At::End(entry)));
         }
         let mut map = Mapping::new();
@@ -235,7 +234,7 @@ impl<'c> Lowering<'c> {
 
     /// 上游 `AwaitOpLoweringBase`：`result` 是 `async.await` 的值结果（换成 `runtime.load`）
     fn await_op(&mut self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, operand: ValueId, blocking: bool) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let f = Self::func_of(ssa, op);
         let in_coro = f.is_some_and(|f| self.coros.contains_key(&f));
         if !in_coro && !blocking {
@@ -263,7 +262,7 @@ impl<'c> Lowering<'c> {
             let mut b = self.build(ssa);
             b.op(&async_::RuntimeAwaitOp { operand, ..Default::default() }, At::Before(op));
             let is_error = b.value(&async_::RuntimeIsErrorOp { operand, is_error: Ty::I1, ..Default::default() }, At::Before(op));
-            let one = b.value(&arith::Constant { value: ctx.attr(AttrData::Bool(true)), result: Ty::I1, ..Default::default() }, At::Before(op));
+            let one = b.int_const(ctx, 1, 1, At::Before(op));
             let not_error = b.value(&arith::XOrI { lhs: is_error, rhs: one, result: Ty::I1, ..Default::default() }, At::Before(op));
             b.op(&cf::Assert { arg: not_error, msg: String::from("Awaited async operand is in error state"), ..Default::default() }, At::Before(op));
             at = At::Before(op);

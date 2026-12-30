@@ -7,6 +7,7 @@
 
 mod ptx;
 
+use crate::consts::IrBuild;
 use mlirformat::Cases;
 use mlirformat::dialects::llvm::LlvmPtr;
 use functable::Executor;
@@ -14,8 +15,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AttrData, OpId, Ty, ValueId, TypeTrait};
-use mlirformat::dialects::{llvm, nvvm};
+use mlircontext::{OpId, Ty, ValueId, TypeTrait};
+use mlirformat::dialects::nvvm;
 use mlircontext::{At, StaticSingleAssignment};
 
 use self::ptx::{Mod, Ptx};
@@ -89,8 +90,7 @@ fn reads(vals: impl IntoIterator<Item = ValueId>) -> Vec<Arg> {
 }
 
 fn shared(b: &Build<'_, '_>, v: ValueId) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    LlvmPtr::of(b.ty(v), ctx).map(|p| p.space) == Some(3)
+    LlvmPtr::of(b.ty(v), b.ssa.ctx()).map(|p| p.space) == Some(3)
 }
 
 fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
@@ -181,7 +181,7 @@ fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
 
 fn const_i32(b: &mut Build<'_, '_>, o: OpId, v: i64) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
-    b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v.into(), Some(Ty::I32))), res: mlircontext::Ty::I32, ..Default::default() }, At::Before(o))
+    b.llvm_const_bits(ctx, 32, v as u64, At::Before(o))
 }
 
 /// wgmma.mma_async：自己编号占位符（同上游 `WgmmaMmaAsyncOp::getPtx` / `getAsmValues`）

@@ -8,11 +8,11 @@
 //! - 条件：`llvm.cond_br` 的条件在循环外定义（循环不变）、不是常量。
 //! - hashbrown 的 `get` 在循环里：`items == 0`（空表）每次查找都判；拆出去后另一份循环里的读种子等也成了必经、可以提出循环。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId, AttrData};
+use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment, Use};
@@ -359,7 +359,7 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
             llvm::CondBrOp { condition: inv, true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands, ..Default::default() }
         };
         let dialects = cx.dialects();
-        let k = Build::new(ssa, dialects).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(and_tree)), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(pt));
+        let k = Build::new(ssa, dialects).llvm_const_bits(ctx, 1, u64::from(and_tree), At::Before(pt));
         Build::new(ssa, dialects).op(&n, At::Before(pt));
         ssa.op_mut(pt).erase();
         // 循环里的 inv 换成常量（进了循环 inv 就是 and 时的真 / or 时的假）

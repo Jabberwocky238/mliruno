@@ -3,18 +3,18 @@
 //! 算完再 expand 回原形状。只管张量语义。
 
 use mlirformat::Shaped;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{OpId, Ty, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::{linalg, tensor};
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::behaviors::groups_attr;
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{BufferAnalysis, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// 简化乘数为 1 的逐通道卷积
 pub struct SimplifyDepthwiseConv {
@@ -41,18 +41,13 @@ impl<E: Executor + Sync> Pass<E> for SimplifyDepthwiseConv {
     }
 }
 
-fn is_tensor(ctx: &Context, t: Ty) -> bool {
-    Shaped::tensor(t, ctx).is_some()
-}
-
 /// 核 `[h, w, c, 1]` → `[h, w, c]`、init `[n, h, w, c, 1]` → `[n, h, w, c]`；不合要求为 `None`
 fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId, result: &[Ty]) -> Option<(ValueId, ValueId, Ty)> {
     let ctx = rw.ctx();
     let &[rt] = result else { return None };
-    let rt = rt;
     let kt = rw.ty_of(kernel);
     let it = rw.ty_of(init);
-    if !is_tensor(ctx, kt) || !is_tensor(ctx, it) || !is_tensor(ctx, rt) {
+    if [kt, it, rt].iter().any(|&t| !BufferAnalysis::is_tensor(ctx, t)) {
         return None;
     }
     let (kd, id) = (Shaped::dims_of(kt, ctx)?, Shaped::dims_of(it, ctx)?);
@@ -72,10 +67,9 @@ fn init_groups() -> Vec<Vec<usize>> {
     vec![vec![0], vec![1], vec![2], vec![3, 4]]
 }
 
-/// 新卷积的结果 expand 回原形状，替换 `op`
-fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: Ty) -> bool {
+/// 新卷积的结果 `v` expand 回原形状，替换 `op`
+fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, result: Ty) -> bool {
     let ctx = rw.ctx();
-    let v = rw.ssa().op(conv).results()[0];
     let dims = Shaped::dims_of(result, ctx).unwrap_or_default();
     // 动态维：前四维与卷积结果一一对应（最后一维是静态的 1），取 `tensor.dim`
     let mut output_shape = Vec::new();
@@ -84,7 +78,7 @@ fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: Ty) -> b
             continue;
         }
         let src_dim = d.min(3);
-        let c = rw.create_value(&mlirformat::dialects::arith::Constant { value: mlirformat::Const::int(mlirformat::ApInt::new(64, src_dim as i128), Ty::INDEX).into_attr(ctx), result: Ty::INDEX, ..Default::default() }, op);
+        let c = rw.index_const(ctx, src_dim as i64, At::Before(op));
         output_shape.push(rw.create_value(&tensor::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, op));
     }
     let static_output_shape = ctx.dense_i64(&dims);
@@ -99,7 +93,7 @@ impl<'a> Rule<'a> for SimplifyHwcm {
     fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcm, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ([input, kernel], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
-        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides, dilations: r.dilations, result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
+        let conv = rw.create_value(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides, dilations: r.dilations, result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
         expand_back(rw, op, conv, r.result_tensors[0])
     }
 }
@@ -112,7 +106,7 @@ impl<'a> Rule<'a> for SimplifyHwcmQ {
     fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcmQ, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ([input, kernel, izp, kzp], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
-        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides, dilations: r.dilations, result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
+        let conv = rw.create_value(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides, dilations: r.dilations, result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
         expand_back(rw, op, conv, r.result_tensors[0])
     }
 }

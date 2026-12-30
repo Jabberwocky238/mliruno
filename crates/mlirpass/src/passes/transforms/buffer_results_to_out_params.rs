@@ -165,7 +165,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         fo.res_attrs = ctx.dicts(res);
         self.rw.update(f, &fo);
         let Some(&entry) = self.ssa().region(fo.body).blocks().first() else { return Ok(()) };
-        let outs: Vec<ValueId> = erased.iter().map(|&i| { let h_ty = ft.results[i]; self.rw.add_arg(entry, h_ty) }).collect();
+        let outs: Vec<ValueId> = erased.iter().map(|&i| self.rw.add_arg(entry, ft.results[i])).collect();
         let args_now = self.ssa().block(entry).args().to_vec();
         let returns: Vec<OpId> = self.ssa().op(f).preorder().filter(|&o| self.ssa().op(o).is::<func::Return>()).collect();
         for r in returns {

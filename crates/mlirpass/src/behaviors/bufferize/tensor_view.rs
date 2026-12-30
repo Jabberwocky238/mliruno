@@ -110,8 +110,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
                 let t = b.allocate_tensor(ctx, self.src, true, op)?;
                 let shape = ViewTypes::shape_of(ctx, b.ssa().value(self.src).ty()).ok_or_else(|| BufferizeError::from(""))?;
                 let ty = ViewTypes::identity_of(ctx, src_ty, &shape);
-                let buffer_ty = ty;
-                buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
+                buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: ty, ..Default::default() }, op);
                 ViewTypes::collapsed(ctx, ty, &groups).ok_or_else(|| BufferizeError::from(""))?
             }
         };

@@ -20,6 +20,7 @@
 //! 就地展开后（`match name { "eax" => .. }`），字面量那一侧的读就是这样的——原来每个候选都要取字面量的地址再读出来。
 
 use mlirformat::Shaped;
+use crate::consts::IrBuild;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -215,10 +216,7 @@ fn fold_const_loads(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &
         let byte = |i: u64| (vals[(i / each) as usize] >> (8 * (i % each))) & 0xff;
         let v = (0..n).fold(0u64, |acc, i| acc | byte(off + i) << (8 * i));
         // 按有符号写（`i8` 的 200 写成 -56），同常量层读回的约定
-        let signed = ((v << (64 - w)) as i64) >> (64 - w);
-        let ty = ssa.value(res).ty();
-        let c = llvm::ConstantOp { value: ctx.attr(AttrData::int(signed.into(), Some(ty))), res: ssa.value(res).ty(), ..Default::default() };
-        let new = Build::new(ssa, cx.dialects()).value(&c, At::Before(o));
+        let new = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, *w, v, At::Before(o));
         ssa.value_mut(res).replace_all_uses(new);
         ssa.op_mut(o).erase();
     }
@@ -288,7 +286,7 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
         if !res.all(|r| r == first) {
             continue;
         }
-        let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(first)), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(o));
+        let k1 = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, 1, u64::from(first), At::Before(o));
         let r = ssa.op(o).results()[0];
         ssa.value_mut(r).replace_all_uses(k1);
         ssa.op_mut(o).erase();

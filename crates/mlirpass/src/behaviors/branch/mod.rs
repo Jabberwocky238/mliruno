@@ -72,12 +72,11 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
     }
 
     fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
-        let ctx = &ssa.ctx().clone();
         let Some(mut t) = ssa.op(op).get::<T>() else { return false };
         if !t.accepts(i, vs.len()) {
             return false;
         }
-        t.set_successor_operands(ctx, i, vs);
+        t.set_successor_operands(ssa.ctx(), i, vs);
         ssa.op_mut(op).update(&t).is_ok()
     }
 

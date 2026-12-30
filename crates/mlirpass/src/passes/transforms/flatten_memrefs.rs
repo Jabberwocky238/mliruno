@@ -110,8 +110,7 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
     let (offsets, static_offsets) = Ofr::split(ctx, &[off]);
     let (sizes, static_sizes) = Ofr::split(ctx, &[size]);
     let cast = memref::ReinterpretCastOp { source: src, offsets, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: ctx.dense_i64(&[1]), result: flat_ty, ..Default::default() };
-    let cast = b.rw().create(&cast, op);
-    let flat = b.rw().ssa().op(cast).results()[0];
+    let flat = b.rw().create_value(&cast, op);
     let index = b.value(ctx, linear);
     Some((flat, index))
 }
@@ -296,8 +295,7 @@ impl<'a> Rule<'a> for AllocFlatten {
     fn rewrite(&self, x: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, x.memref, &x.dynamic_sizes) else { return false };
         let memref_ty = flat_ty;
-        let n = rw.create(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment, memref: memref_ty, ..Default::default() }, op);
-        let flat = rw.ssa().op(n).results()[0];
+        let flat = rw.create_value(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment, memref: memref_ty, ..Default::default() }, op);
         cast_back(rw, op, flat, x.memref, &sizes, &strides, offset)
     }
 }
@@ -310,8 +308,7 @@ impl<'a> Rule<'a> for AllocaFlatten {
     fn rewrite(&self, x: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, x.memref, &x.dynamic_sizes) else { return false };
         let memref_ty = flat_ty;
-        let n = rw.create(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment, memref: memref_ty, ..Default::default() }, op);
-        let flat = rw.ssa().op(n).results()[0];
+        let flat = rw.create_value(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment, memref: memref_ty, ..Default::default() }, op);
         cast_back(rw, op, flat, x.memref, &sizes, &strides, offset)
     }
 }

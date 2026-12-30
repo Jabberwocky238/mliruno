@@ -134,8 +134,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty, out: &m
         if st != ctx.int(sb) {
             src = bitcast(rw, op, src, ctx.int(sb));
         }
-        let h_res = ctx.int(n * db);
-        src = Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() });
+        src = Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: ctx.int(n * db), ..Default::default() });
     }
     let v = bitcast(rw, op, src, ctx.vector(&[i64::from(n)], dst));
     for i in 0..n {
@@ -247,9 +246,7 @@ impl<'a> Rule<'a> for Ballot {
         if !matches!(ctx.ty_data(r.result), TypeData::Integer { width: 32 | 64, .. }) {
             return false;
         }
-        let v = Cast::make(rw, op, &rocdl::BallotOp { pred: r.predicate, res: r.result, ..Default::default() });
-        Cast::replace(rw, op, &[v]);
-        true
+        Cast::replace_with(rw, op, &rocdl::BallotOp { pred: r.predicate, res: r.result, ..Default::default() })
     }
 }
 

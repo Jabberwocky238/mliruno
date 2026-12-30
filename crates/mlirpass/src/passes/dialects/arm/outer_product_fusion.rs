@@ -75,12 +75,11 @@ impl Ext {
 
     /// 在 `before` 前建一个这种扩展：`input` → `out`
     fn create(self, rw: &mut Rewriter<'_, '_>, input: ValueId, out: Ty, before: OpId) -> ValueId {
-        let o = match self {
-            Self::F => rw.create(&arith::ExtF { input, out, ..Default::default() }, before),
-            Self::SI => rw.create(&arith::ExtSI { input, out, ..Default::default() }, before),
-            Self::UI => rw.create(&arith::ExtUI { input, out, ..Default::default() }, before),
-        };
-        rw.ssa().op(o).results()[0]
+        match self {
+            Self::F => rw.create_value(&arith::ExtF { input, out, ..Default::default() }, before),
+            Self::SI => rw.create_value(&arith::ExtSI { input, out, ..Default::default() }, before),
+            Self::UI => rw.create_value(&arith::ExtUI { input, out, ..Default::default() }, before),
+        }
     }
 }
 
@@ -107,9 +106,7 @@ fn interleaved(ctx: &Context, t: Ty) -> Ty {
 fn interleave(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = interleaved(ctx, rw.ssa().value(a).ty());
-    let result_ty = result;
-    let o = rw.create(&vector::InterleaveOp { lhs: a, rhs: b, result: result_ty, ..Default::default() }, before);
-    rw.ssa().op(o).results()[0]
+    rw.create_value(&vector::InterleaveOp { lhs: a, rhs: b, result, ..Default::default() }, before)
 }
 
 /// 外积是不是减（`kind<sub>`；缺省是加）
@@ -192,17 +189,14 @@ impl<'a> Rule<'a> for Fuse2Way {
             None => (None, None),
         };
         let (acc, result) = (op1.acc, op2.result);
-        let n = match (op2.lhs.0, op2.sub) {
-            (Ext::F, false) => rw.create(&arm::SmeFmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::SI, false) => rw.create(&arm::SmeSmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::UI, false) => rw.create(&arm::SmeUmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::F, true) => rw.create(&arm::SmeFmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::SI, true) => rw.create(&arm::SmeSmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::UI, true) => rw.create(&arm::SmeUmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-        };
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        match (op2.lhs.0, op2.sub) {
+            (Ext::F, false) => rw.replace_with(op, &arm::SmeFmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            (Ext::SI, false) => rw.replace_with(op, &arm::SmeSmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            (Ext::UI, false) => rw.replace_with(op, &arm::SmeUmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            (Ext::F, true) => rw.replace_with(op, &arm::SmeFmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            (Ext::SI, true) => rw.replace_with(op, &arm::SmeSmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            (Ext::UI, true) => rw.replace_with(op, &arm::SmeUmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+        }
     }
 }
 
@@ -242,20 +236,17 @@ impl<'a> Rule<'a> for Fuse4Way {
             None => (None, None),
         };
         let (acc, result) = (op1.acc, op4.result);
-        let n = match (ext, op4.sub) {
-            ((Ext::SI, Ext::SI), false) => rw.create(&arm::SmeSmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::UI, Ext::UI), false) => rw.create(&arm::SmeUmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::SI, Ext::UI), false) => rw.create(&arm::SmeSumopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::UI, Ext::SI), false) => rw.create(&arm::SmeUsmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::SI, Ext::SI), true) => rw.create(&arm::SmeSmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::UI, Ext::UI), true) => rw.create(&arm::SmeUmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::SI, Ext::UI), true) => rw.create(&arm::SmeSumops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::UI, Ext::SI), true) => rw.create(&arm::SmeUsmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            _ => return false,
-        };
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        match (ext, op4.sub) {
+            ((Ext::SI, Ext::SI), false) => rw.replace_with(op, &arm::SmeSmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            ((Ext::UI, Ext::UI), false) => rw.replace_with(op, &arm::SmeUmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            ((Ext::SI, Ext::UI), false) => rw.replace_with(op, &arm::SmeSumopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            ((Ext::UI, Ext::SI), false) => rw.replace_with(op, &arm::SmeUsmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            ((Ext::SI, Ext::SI), true) => rw.replace_with(op, &arm::SmeSmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            ((Ext::UI, Ext::UI), true) => rw.replace_with(op, &arm::SmeUmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            ((Ext::SI, Ext::UI), true) => rw.replace_with(op, &arm::SmeSumops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            ((Ext::UI, Ext::SI), true) => rw.replace_with(op, &arm::SmeUsmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }),
+            _ => false,
+        }
     }
 }
 
@@ -274,9 +265,7 @@ impl<'a> Rule<'a> for SwapExtract {
         }
         let Some((ext, src)) = Ext::of(rw.ssa(), r.source) else { return false };
         let elem = ctx.elem(rw.ssa().value(src).ty());
-        let result_ty = with_elem(ctx, r.result, elem);
-        let n = rw.create(&vector::ExtractOp { source: src, result: result_ty, ..r.clone() }, op);
-        let x = rw.ssa().op(n).results()[0];
+        let x = rw.create_value(&vector::ExtractOp { source: src, result: with_elem(ctx, r.result, elem), ..r.clone() }, op);
         let e = ext.create(rw, x, r.result, op);
         rw.replace(op, &[e]);
         true
@@ -294,9 +283,7 @@ impl<'a> Rule<'a> for SwapScalableExtract {
         let ctx = rw.ctx();
         let Some((ext, src)) = Ext::of(rw.ssa(), r.source) else { return false };
         let elem = ctx.elem(rw.ssa().value(src).ty());
-        let result_ty = with_elem(ctx, r.result, elem);
-        let n = rw.create(&vector::ScalableExtractOp { source: src, result: result_ty, ..r.clone() }, op);
-        let x = rw.ssa().op(n).results()[0];
+        let x = rw.create_value(&vector::ScalableExtractOp { source: src, result: with_elem(ctx, r.result, elem), ..r.clone() }, op);
         let e = ext.create(rw, x, r.result, op);
         rw.replace(op, &[e]);
         true

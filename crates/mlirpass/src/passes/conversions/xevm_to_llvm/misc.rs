@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Dim, OpId, Ty, TypeData, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::{llvm, xevm};
 
@@ -87,7 +87,7 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
 fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp, ann: &mut Annotator) {
     let ctx = &b.ssa.ctx().clone();
     let at = At::Before(o);
-    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1.into(), Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() }, at);
+    let one = b.llvm_const_bits(ctx, 64, 1, at);
     let ptr = ann.annotate(b, o, r.ptr, r.cache_control.map_or_else(Levels::default, Levels::load), true, at);
     let args = vec![ptr, one];
     let tys: Vec<Ty> = args.iter().map(|&a| b.ty(a)).collect();

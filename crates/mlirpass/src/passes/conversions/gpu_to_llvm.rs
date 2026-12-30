@@ -6,7 +6,7 @@
 //! 以及把 `gpu.launch_func` 的实参换成 llvm 值（memref 展开成描述符各字段或 bare 指针，异步依赖换成流）。
 //! `!gpu.async.token` 换成流 / 事件指针 `!llvm.ptr`；`gpu.module` 里面不动。运行时函数在模块末尾按首次使用的先后声明。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -122,13 +122,12 @@ impl Lower {
             let fty = self.t.func_type(ctx, arg_tys, ret.as_slice());
             b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(fty)), ..Default::default() }, At::End(top));
         }
-        let h_result = ret.iter().copied().collect();
         let c = b.op(
             &llvm::CallOp {
                 callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
                 callee_operands: args,
                 op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
-                result: h_result,
+                result: ret.iter().copied().collect(),
                 ..Default::default()
             },
             at,
@@ -137,21 +136,19 @@ impl Lower {
     }
 
     fn ptr_call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, args: Vec<ValueId>) -> Option<ValueId> {
-        let ctx = &b.ssa.ctx().clone();
-        let p = self.t.ptr(ctx);
+        let p = self.t.ptr(b.ssa.ctx());
         let tys = alloc::vec![p; args.len()];
         self.call(b, op, at, name, Some(p), &tys, args)
     }
 
     fn void_call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, args: Vec<ValueId>) {
-        let ctx = &b.ssa.ctx().clone();
-        let tys = alloc::vec![self.t.ptr(ctx); args.len()];
+        let tys = alloc::vec![self.t.ptr(b.ssa.ctx()); args.len()];
         self.call(b, op, at, name, None, &tys, args);
     }
 
     /// 由 `mgpuStreamCreate` 建的流
     fn is_stream(b: &Build<'_, '_>, v: ValueId) -> bool {
-        let ctx = &b.ssa.ctx().clone();
+        let ctx = b.ssa.ctx();
         b.ssa.value(v).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::CallOp>()).is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && ctx.sym_str(p[0]) == STREAM_CREATE))
     }
 
@@ -223,7 +220,7 @@ impl Lower {
         };
         let null = self.zero(b, at, t.ptr(ctx));
         let stream = r.async_dependencies.first().copied().unwrap_or(null);
-        let shared = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i64::from(r.host_shared).into(), Some(Ty::I8))), res: mlircontext::Ty::I8, ..Default::default() }, at);
+        let shared = b.llvm_const_bits(ctx, 8, u64::from(r.host_shared), at);
         let mut p = self.call(b, o, at, "mgpuMemAlloc", Some(t.ptr(ctx)), &[t.index(ctx), t.ptr(ctx), Ty::I8], alloc::vec![bytes, stream, shared])?;
         if lay.space != 0 {
             p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: lay.ptr, ..Default::default() }, at);
@@ -241,7 +238,7 @@ impl Lower {
 
     /// memref 值的描述符与布局
     fn desc(&self, b: &mut Build<'_, '_>, m: ValueId, at: At) -> Option<(ValueId, Layout)> {
-        let ctx = &b.ssa.ctx().clone();
+        let ctx = b.ssa.ctx();
         let ty = b.ty(m);
         let lay = Layout::of(ctx, &self.t, ty)?;
         let to = self.t.descriptor_in(ctx, lay.sizes.len(), lay.space);
@@ -314,8 +311,7 @@ impl Lower {
         let n = self.num_elements(b, sd, &sl, at);
         let null = self.zero(b, at, sl.ptr);
         let g = Desc::new(b, self.t, at).gep(ctx, null, n, sl.elem);
-        let h_res = self.t.index(ctx);
-        let bytes = b.value(&llvm::PtrToIntOp { arg: g, res: h_res, ..Default::default() }, at);
+        let bytes = b.value(&llvm::PtrToIntOp { arg: g, res: self.t.index(ctx), ..Default::default() }, at);
         let src = self.aligned_generic(b, sd, &sl, at);
         let dst = self.aligned_generic(b, dd, &dl, at);
         let stream = r.async_dependencies[0];

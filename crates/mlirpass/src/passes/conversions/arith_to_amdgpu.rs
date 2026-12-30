@@ -218,8 +218,7 @@ impl<'a> Rule<'a> for ExtFp8 {
             let part = slice(rw, input, &[i], &[elems], in_elem, op);
             for j in (0..elems).step_by(2) {
                 if i + j + 1 < n {
-                    let res_ty = pair;
-                    let fs = rw.create_value(&amdgpu::ExtPackedFp8Op { source: part, index: ctx.integer((j / 2) as i128, I32), res: res_ty, ..Default::default() }, op);
+                    let fs = rw.create_value(&amdgpu::ExtPackedFp8Op { source: part, index: ctx.integer((j / 2) as i128, I32), res: pair, ..Default::default() }, op);
                     let v = cast_f32_to(rw, vec1(ctx, 2, out_elem), fs, op);
                     result = insert_slice(rw, v, result, &[i + j], op);
                 } else {
@@ -262,8 +261,7 @@ fn clamp(rw: &mut Rewriter<'_, '_>, out_elem: Ty, source: ValueId, before: OpId)
     let non_finite = rw.create_value(&arith::OrI { lhs: any, rhs: is_nan, result: result_ty, ..Default::default() }, before);
     let result_ty = src_ty;
     let below = rw.create_value(&arith::MaximumF { lhs: source, rhs: min, result: result_ty, ..Default::default() }, before);
-    let result_ty = src_ty;
-    let clamped = rw.create_value(&arith::MinimumF { lhs: below, rhs: max, result: result_ty, ..Default::default() }, before);
+    let clamped = rw.create_value(&arith::MinimumF { lhs: below, rhs: max, result: src_ty, ..Default::default() }, before);
     rw.create_value(&arith::Select { condition: non_finite, true_value: source, false_value: clamped, result: src_ty, ..Default::default() }, before)
 }
 
@@ -302,8 +300,7 @@ impl<'a> Rule<'a> for TruncFp8 {
         let in_dims = vector_dims(ctx, in_ty);
         let Some(in_dims) = in_dims else {
             let f = cast_to_f32(rw, input, op);
-            let res_ty = packed;
-            let t = rw.create_value(&amdgpu::PackedTrunc2xFp8Op { source_a: f, word_index: ctx.integer(0, I32), res: res_ty, ..Default::default() }, op);
+            let t = rw.create_value(&amdgpu::PackedTrunc2xFp8Op { source_a: f, word_index: ctx.integer(0, I32), res: packed, ..Default::default() }, op);
             let v = extract(rw, t, &[0], out_elem, op);
             rw.replace(op, &[v]);
             return true;
@@ -482,8 +479,7 @@ impl<'a> Rule<'a> for ScalingExt {
         if !out_vec {
             let vector_ty = vec1(ctx, 1, in_elem);
             let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vector_ty, ..Default::default() }, op);
-            let res_ty = pair;
-            let e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: cast, scale, index: ctx.integer(0, I32), res: res_ty, ..Default::default() }, op);
+            let e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: cast, scale, index: ctx.integer(0, I32), res: pair, ..Default::default() }, op);
             let v = extract(rw, e, &[0], out_elem, op);
             rw.replace(op, &[v]);
             return true;
@@ -503,8 +499,7 @@ impl<'a> Rule<'a> for ScalingExt {
                 let mut j = 0;
                 while j < w {
                     let ow = 2.min(w - j);
-                    let res_ty = pair;
-                    let mut e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: part, scale: uniform, index: ctx.integer((j / 2) as i128, I32), res: res_ty, ..Default::default() }, op);
+                    let mut e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: part, scale: uniform, index: ctx.integer((j / 2) as i128, I32), res: pair, ..Default::default() }, op);
                     if ow < 2 {
                         e = slice(rw, e, &[0], &[ow], out_elem, op);
                     }
@@ -543,8 +538,7 @@ impl<'a> Rule<'a> for ScalingTrunc {
         if !out_vec {
             let vector_ty = vec1(ctx, 1, in_elem);
             let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vector_ty, ..Default::default() }, op);
-            let res_ty = packed;
-            let t = rw.create_value(&amdgpu::PackedScaledTruncOp { source: cast, scale, index: ctx.integer(0, I32), res: res_ty, ..Default::default() }, op);
+            let t = rw.create_value(&amdgpu::PackedScaledTruncOp { source: cast, scale, index: ctx.integer(0, I32), res: packed, ..Default::default() }, op);
             let v = extract(rw, t, &[0], out_elem, op);
             rw.replace(op, &[v]);
             return true;
@@ -564,8 +558,7 @@ impl<'a> Rule<'a> for ScalingTrunc {
                     let part = slice(rw, flat, &[i], &[ow], in_elem, op);
                     rw.create_value(&amdgpu::PackedScaledTruncOp { source: part, scale: uniform, index: ctx.integer(0, I32), res: packed, ..Default::default() }, op)
                 } else {
-                    let vector_ty = packed;
-                    let mut t = rw.create_value(&vector::BroadcastOp { source: zero_s, vector: vector_ty, ..Default::default() }, op);
+                    let mut t = rw.create_value(&vector::BroadcastOp { source: zero_s, vector: packed, ..Default::default() }, op);
                     let mut j = 0;
                     while j < ow {
                         let iw = 2.min(ow - j);

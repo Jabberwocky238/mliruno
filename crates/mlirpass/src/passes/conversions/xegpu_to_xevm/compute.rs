@@ -97,8 +97,7 @@ fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
     let ct = b.ty(c);
     let (Some(pc), Some(pd)) = (precision(ctx, ctx.elem(ct)), precision(ctx, ctx.elem(res))) else { return false };
     let flat = vec_of(ctx, lanes(ctx, ct), ctx.elem(ct));
-    let result_ty = flat;
-    let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: result_ty, ..Default::default() }, at) } else { c };
+    let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: flat, ..Default::default() }, at) } else { c };
     let Some((shape, types)) = mma_attrs(lanes(ctx, ct), pa, pb, pc, pd) else { return false };
     let mut v = b.value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: flat, ..Default::default() }, at);
     if flat != ct {

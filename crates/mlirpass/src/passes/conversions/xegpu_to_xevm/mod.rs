@@ -20,7 +20,7 @@ use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
 use mlirformat::dialects::xevm;
 use mlirformat::dialects::xegpu;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -193,7 +193,7 @@ impl Conv {
         let ctx = &b.ssa.ctx().clone();
         let v = match *x {
             Ofr::Value(v) => v,
-            Ofr::Const(k) => b.value(&arith::Constant { value: ctx.attr(AttrData::int(i128::from(k), Some(Ty::I64))), result: mlircontext::Ty::I64, ..Default::default() }, at),
+            Ofr::Const(k) => b.int_const(ctx, 64, k, at),
         };
         Self::cast_int(b, v, to, at)
     }
@@ -211,8 +211,7 @@ impl Conv {
         } else if let TypeData::Integer { width, signedness: mlircontext::Signedness::Unsigned } = ctx.ty_data(t) {
             let mut c = Cursor::after_def(b, v);
             let i = c.put(b, &index::CastUOp { input: v, output: Ty::INDEX, ..Default::default() });
-            let h = ctx.int(*width);
-            c.put(b, &arith::IndexCastUI { input: i, out: h, ..Default::default() })
+            c.put(b, &arith::IndexCastUI { input: i, out: ctx.int(*width), ..Default::default() })
         } else if matches!(t, Ty::INDEX) {
             // 标量 index 没有登记物化：同上游留一个 unrealized_conversion_cast
             Cursor::after_def(b, v).put(b, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![self.index], ..Default::default() })
@@ -250,11 +249,9 @@ impl Conv {
             let rank = Shaped::of(t, ctx).and_then(|s| s.shape).map_or(0, <[Dim]>::len);
             let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: ctx.dense_array(64, &alloc::vec![0i64; rank]), result: e, ..Default::default() });
             if matches!(e, Ty::INDEX) {
-                let h = to;
-                x = c.put(b, &arith::IndexCastUI { input: x, out: h, ..Default::default() });
+                x = c.put(b, &arith::IndexCastUI { input: x, out: to, ..Default::default() });
             } else if e != to {
-                let h = to;
-                x = c.put(b, &arith::Bitcast { input: x, out: h, ..Default::default() });
+                x = c.put(b, &arith::Bitcast { input: x, out: to, ..Default::default() });
             }
             return x;
         }
@@ -294,15 +291,11 @@ impl Conv {
                 (c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: buf, aligned_pointer: Ty::INDEX, ..Default::default() }), offset)
             }
         };
-        let h = to;
-        let a = c.put(b, &arith::IndexCastUI { input: addr, out: h, ..Default::default() });
-        let h = to;
-        let o = c.put(b, &arith::IndexCastUI { input: offset, out: h, ..Default::default() });
+        let a = c.put(b, &arith::IndexCastUI { input: addr, out: to, ..Default::default() });
+        let o = c.put(b, &arith::IndexCastUI { input: offset, out: to, ..Default::default() });
         let bs = c.put(b, &arith::Constant { value: ctx.attr(AttrData::int(elem_bytes.into(), Some(to))), result: to, ..Default::default() });
-        let h = to;
-        let bo = c.put(b, &arith::MulI { lhs: o, rhs: bs, result: h, ..Default::default() });
-        let h = to;
-        Some(c.put(b, &arith::AddI { lhs: a, rhs: bo, result: h, ..Default::default() }))
+        let bo = c.put(b, &arith::MulI { lhs: o, rhs: bs, result: to, ..Default::default() });
+        Some(c.put(b, &arith::AddI { lhs: a, rhs: bo, result: to, ..Default::default() }))
     }
 
     /// 用转换后的值 `new` 替换 `o` 的结果：类型不同的给剩下的使用者转回原类型（同上游源物化

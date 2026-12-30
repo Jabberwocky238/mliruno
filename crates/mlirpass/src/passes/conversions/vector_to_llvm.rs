@@ -12,13 +12,13 @@
 
 use mlirformat::dialects::vector::CombiningKind;
 use mlirformat::dialects::arith;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
-use mlirformat::{Shaped, Printer};
+use mlirformat::{Const, Shaped, Printer};
 use mlirformat::dialects::{llvm, vector};
 use mlirformat::dialects::llvm::{IntegerOverflowFlags, LlvmArray};
 use mlircontext::StaticSingleAssignment;
@@ -329,14 +329,6 @@ fn rank(ctx: &Context, ty: Ty) -> Option<usize> {
     vshape(ctx, ty).map(|(d, _)| d.len())
 }
 
-/// `DenseArray` 属性的各项
-fn dense_values(ctx: &Context, a: Attr) -> Vec<i64> {
-    match ctx.attr_data(a) {
-        AttrData::DenseArray { values, .. } => values.to_vec(),
-        _ => Vec::new(),
-    }
-}
-
 /// 下标常量（同 MLIR `insertOne` / `extractOne`：`index` 属性、转换后的 `index` 类型）
 fn extract_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: Ty, rank: usize, pos: i64, op: OpId) -> ValueId {
     let ctx = rw.ctx();
@@ -512,7 +504,7 @@ impl<'a> Rule<'a> for Shuffle {
         let v2_ty = rw.ty_of(r.v2);
         let Some(rk) = rank(ctx, r.vector) else { return false };
         let llvm_ty = t.convert(ctx, r.vector);
-        let mask = dense_values(ctx, r.mask);
+        let mask = Const::ints_of(ctx, r.mask).unwrap_or_default();
         let v1 = Cast::operand(rw, t, r.v1, op);
         let v2 = Cast::operand(rw, t, r.v2, op);
         if rk <= 1 && v1_ty == v2_ty {
@@ -537,7 +529,7 @@ fn mixed_positions(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, stat: Attr, dynamic
     let ctx = rw.ctx();
     let dyns: Vec<ValueId> = dynamic.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
     let mut k = 0;
-    dense_values(ctx, stat)
+    Const::ints_of(ctx, stat).unwrap_or_default()
         .into_iter()
         .map(|p| {
             if p == i64::MIN {
@@ -948,18 +940,16 @@ impl<'a> Rule<'a> for CreateMask {
         let bound_ty_id = rw.ssa().value(bound).ty();
         let bound_ty = rw.ty_of(bound);
         if self.force_32bit {
-            let max = Cast::make(rw, op, &arith::Constant { value: ctx.attr(AttrData::int(2147483647, Some(Ty::INDEX))), result: Ty::INDEX, ..Default::default() });
+            let max = rw.index_const(ctx, 2147483647, mlircontext::At::Before(op));
             bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: bound_ty_id, ..Default::default() });
         }
         // `getValueOrCreateCastToIndexLike`：类型不同时 `arith.index_cast`
         if bound_ty != idx_ty {
-            let h = idx_ty;
-            bound = Cast::make(rw, op, &arith::IndexCast { input: bound, out: h, ..Default::default() });
+            bound = Cast::make(rw, op, &arith::IndexCast { input: bound, out: idx_ty, ..Default::default() });
         }
         let bounds = Cast::make(rw, op, &vector::BroadcastOp { source: bound, vector: vty, ..Default::default() });
         let i1v = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<[{}]xi1>", dims[0]));
-        let h = i1v;
-        Cast::replace_with(rw, op, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: indices, rhs: bounds, result: h, ..Default::default() })
+        Cast::replace_with(rw, op, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: indices, rhs: bounds, result: i1v, ..Default::default() })
     }
 }
 

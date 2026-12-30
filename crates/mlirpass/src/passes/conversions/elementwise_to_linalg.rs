@@ -103,13 +103,10 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
         for (i, d) in shape.iter().enumerate() {
             if matches!(d, Dim::Dynamic) {
                 let c = rw.index_const(ctx, i as i64, before);
-                let dim = rw.create_at(&tensor::DimOp { source: first, index: c, result: Ty::INDEX, ..Default::default() }, before);
-                dynamic_sizes.push(rw.ssa().op(dim).results()[0]);
+                dynamic_sizes.push(rw.new_value(&tensor::DimOp { source: first, index: c, result: Ty::INDEX, ..Default::default() }, before));
             }
         }
-        let result_ty = t;
-        let e = rw.create_at(&tensor::EmptyOp { dynamic_sizes, result: *result_ty, ..Default::default() }, before);
-        outputs.push(rw.ssa().op(e).results()[0]);
+        outputs.push(rw.new_value(&tensor::EmptyOp { dynamic_sizes, result: *t, ..Default::default() }, before));
     }
     let result_tensors = res_tys.clone();
     let g = rw.create_at(
@@ -129,20 +126,17 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     let mut map = Mapping::new();
     for &v in &operands {
         let t = rw.ty_of(v);
-        let h_ty = elem(t);
-        let a = rw.add_arg(b, h_ty);
+        let a = rw.add_arg(b, elem(t));
         map.map_value(v, a);
     }
     for &v in &outputs {
         let t = rw.ty_of(v);
-        let h_ty = elem(t);
-        rw.add_arg(b, h_ty);
+        rw.add_arg(b, elem(t));
     }
     let s = rw.clone(o, &mut map, At::End(b));
     let sres = rw.ssa().op(s).results().to_vec();
     for (&v, t) in sres.iter().zip(&res_tys) {
-        let h_ty = elem(*t);
-        rw.set_result_type(s, v, h_ty);
+        rw.set_result_type(s, v, elem(*t));
     }
     rw.create_at(&linalg::Yield { values: sres, ..Default::default() }, At::End(b));
     let gres = rw.ssa().op(g).results().to_vec();

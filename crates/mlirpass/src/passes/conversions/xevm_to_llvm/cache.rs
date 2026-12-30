@@ -5,7 +5,7 @@
 use mlircontext::AttrTrait;
 use mlircontext::TypeTrait;
 use mlirformat::dialects::xevm;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -111,9 +111,8 @@ impl Annotator {
             }
         }
         let Some(file) = self.string(b, op, "", ".str.file", at) else { return ptr };
-        let line = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(0.into(), Some(Ty::I32))), res: mlircontext::Ty::I32, ..Default::default() }, at);
-        let h_res = ptr1(ctx);
-        let null = b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, at);
+        let line = b.llvm_const_bits(ctx, 32, 0, at);
+        let null = b.value(&llvm::ZeroOp { res: ptr1(ctx), ..Default::default() }, at);
         let ty = b.ty(ptr);
         let mut cur = ptr;
         for p in payloads {
@@ -125,7 +124,7 @@ impl Annotator {
 
     /// 带 `cache_control` 的 `llvm.load` / `llvm.store`：改用注解过的指针，去掉该属性（上游 `LLVMLoadStoreToOCLPattern`）
     pub(super) fn load_store(&mut self, b: &mut Build<'_, '_>, o: OpId) -> bool {
-        let ctx = &b.ssa.ctx().clone();
+        let ctx = b.ssa.ctx();
         let (load, idx) = if b.ssa.op(o).is::<llvm::LoadOp>() {
             (true, 0)
         } else if b.ssa.op(o).is::<llvm::StoreOp>() {

@@ -317,9 +317,7 @@ fn cast_down(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, n: usize) -> Value
 /// 建降了秩的读，结果 `shape_cast` 回原类型并替换 `op`
 fn cast_back<'a, T: Op>(rw: &mut Rewriter<'_, 'a>, op: OpId, new: &T, orig: Ty) {
     let v = rw.create_value(new, op);
-    let result_ty = orig;
-    let back = rw.create_value(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, op);
-    rw.replace(op, &[back]);
+    rw.replace_with(op, &vector::ShapeCastOp { source: v, result: orig, ..Default::default() });
 }
 
 impl<'a> IndexedAccess<'a> for vector::LoadOp {

@@ -11,9 +11,9 @@
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context, AttrTrait};
-use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
-use mlirformat::dialects::{arith, tensor, vector};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Context, AttrTrait};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
+use mlirformat::dialects::{tensor, vector};
 use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
@@ -80,7 +80,7 @@ fn merge(ctx: &Context, b: &mut ComposedApply<'_, '_, '_>, producer: &SubViewPar
 }
 
 /// 读写的下标折过切片：`偏移 + 下标 × 步长`，降掉的维取偏移（上游 `resolveIndicesIntoOpWithOffsetsAndStrides`）
-fn resolve(ctx: &Context, b: &mut ComposedApply<'_, '_, '_>, parts: &SubViewParts, dropped: &[usize], indices: &[ValueId], before: OpId) -> Option<Vec<ValueId>> {
+fn resolve(ctx: &Context, b: &mut ComposedApply<'_, '_, '_>, parts: &SubViewParts, dropped: &[usize], indices: &[ValueId]) -> Option<Vec<ValueId>> {
     let map = AffineMap { dims: 0, syms: 3, results: alloc::vec![AffineExpr::Sym(0).add(AffineExpr::Sym(1).mul(AffineExpr::Sym(2)))] };
     let mut out = Vec::with_capacity(parts.offsets.len());
     let mut j = 0;
@@ -92,14 +92,7 @@ fn resolve(ctx: &Context, b: &mut ComposedApply<'_, '_, '_>, parts: &SubViewPart
             j += 1;
             b.apply(ctx, &map, &[parts.offsets[i], Ofr::V(idx), parts.strides[i]])
         };
-        out.push(match x {
-            Ofr::V(v) => v,
-            Ofr::C(k) => {
-                let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-                let c = b.rw().create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before);
-                b.rw().ssa().op(c).results()[0]
-            }
-        });
+        out.push(b.value(ctx, x));
     }
     Some(out)
 }
@@ -140,7 +133,7 @@ impl<'a> Rule<'a> for TransferReadOfExtractSlice {
         let rank = parts.offsets.len();
         let Some(map) = expand_map(ctx, r.permutation_map, rank, &dropped) else { return false };
         let mut b = ComposedApply::new(rw, op);
-        let Some(indices) = resolve(ctx, &mut b, &parts, &dropped, &r.indices, op) else { return false };
+        let Some(indices) = resolve(ctx, &mut b, &parts, &dropped, &r.indices) else { return false };
         let new = vector::TransferReadOp { base: ext.source, indices, permutation_map: map, ..r.clone() };
         b.rw().replace_with(op, &new)
     }
@@ -168,7 +161,7 @@ impl<'a> Rule<'a> for InsertSliceOfTransferWrite {
         let rank = parts.offsets.len();
         let Some(map) = expand_map(ctx, w.permutation_map, rank, &dropped) else { return false };
         let mut b = ComposedApply::new(rw, op);
-        let Some(indices) = resolve(ctx, &mut b, &parts, &dropped, &w.indices, op) else { return false };
+        let Some(indices) = resolve(ctx, &mut b, &parts, &dropped, &w.indices) else { return false };
         let dest_ty = b.rw().ssa().value(x.dest).ty();
         let new = vector::TransferWriteOp { value_to_store: w.value_to_store, base: x.dest, indices, mask: Vec::new(), permutation_map: map, in_bounds: w.in_bounds, result: alloc::vec![dest_ty], ..Default::default() };
         b.rw().replace_with(op, &new)

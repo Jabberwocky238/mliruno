@@ -96,8 +96,7 @@ fn loc_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Location {
 }
 
 fn set_loc(ssa: &mut StaticSingleAssignment<'_>, op: OpId, loc: &Location) {
-    let ctx = &ssa.ctx().clone();
-    ssa.op_mut(op).edit(|o, _| o.set_loc(Some(ctx.sym(&loc.to_string()))));
+    ssa.op_mut(op).edit(|o, ctx| o.set_loc(Some(ctx.sym(&loc.to_string()))));
 }
 
 /// IR 里已用到的 `distinct[N]` 编号的下一个

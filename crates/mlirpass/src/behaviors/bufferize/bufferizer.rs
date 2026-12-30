@@ -1,13 +1,13 @@
 //! 缓冲化改写：包着 [`Rewriter`]，提供取缓冲区、换结果、分配、拷贝等（上游 `getBuffer`、`replaceOpWithBufferizedValues`
 //! 与 `BufferizationOptions` 的 `allocationFn` / `memCpyFn` / `castFn`）。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{AttrData, Op, OpId, Ty, ValueId, Context};
+use mlircontext::{Op, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
-use mlirformat::dialects::{arith, bufferization, memref, tensor};
+use mlirformat::dialects::{bufferization, memref, tensor};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::buffer_cast::BufferCast;
@@ -74,9 +74,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
             Def::Arg(b, _) => At::Start(b),
             Def::Forward(_) => return Err(BufferizeError::from("值还没有定义")),
         };
-        let buffer_ty = buffer;
-        let op = self.rw.create_at(&bufferization::ToBufferOp { tensor: v, buffer: buffer_ty, ..Default::default() }, at);
-        Ok(self.ssa().op(op).results()[0])
+        Ok(self.rw.new_value(&bufferization::ToBufferOp { tensor: v, buffer, ..Default::default() }, at))
     }
 
     /// `op` 的各结果换成 `values`：张量结果先经 `to_tensor` 包回张量（上游 `replaceOpWithBufferizedValues`）
@@ -84,16 +82,13 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         let results = self.ssa().op(op).results().to_vec();
         let mut with = Vec::with_capacity(values.len());
         for (&r, &v) in results.iter().zip(values) {
-            let ty_id = self.ssa().value(r).ty();
             let ty = self.ssa().value(r).ty();
             if !BufferAnalysis::is_tensor(ctx, ty) {
                 with.push(v);
                 continue;
             }
             // 同上游：每个都插在紧接 `op` 之后，于是后面结果的 `to_tensor` 在前
-            let t = bufferization::ToTensorOp { buffer: v, result: ty_id, ..Default::default() };
-            let n = self.rw.create_at(&t, At::After(op));
-            with.push(self.ssa().op(n).results()[0]);
+            with.push(self.rw.new_value(&bufferization::ToTensorOp { buffer: v, result: ty, ..Default::default() }, At::After(op)));
         }
         self.rw.replace(op, &with);
     }
@@ -107,8 +102,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 在 `before` 前建 index 常量
     pub fn index(&mut self, ctx: &Context, i: i64, before: OpId) -> ValueId {
-        let value = ctx.attr(AttrData::int(i as i128, Some(Ty::INDEX)));
-        self.rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
+        self.rw.index_const(ctx, i, At::Before(before))
     }
 
     /// `v` 各动态维的大小（memref 用 `memref.dim`，张量用 `tensor.dim`）（上游 `populateDynamicDimSizes`）
@@ -154,12 +148,11 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     /// 在 `before` 前为张量 `v` 新分配一个同形状的张量（`bufferization.alloc_tensor`）；`copy` 时拷贝内容，
     /// 否则动态维按 `v` 的定义 op 推出（`tensor.empty` 直接取），推不出时用 `tensor.dim`（上游 `allocateTensorForShapedValue`）
     pub fn allocate_tensor(&mut self, ctx: &Context, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, BufferizeError> {
-        let ty_id = self.ssa().value(v).ty();
         let ty = self.ssa().value(v).ty();
         if !Shaped::tensor(ty, ctx).is_some_and(|t| t.rank().is_some()) {
             return Err(BufferizeError::from("copying of unranked tensors is not implemented"));
         }
-        let mut t = bufferization::AllocTensorOp { result: ty_id, ..Default::default() };
+        let mut t = bufferization::AllocTensorOp { result: ty, ..Default::default() };
         if copy {
             t.copy = Some(v);
         } else {

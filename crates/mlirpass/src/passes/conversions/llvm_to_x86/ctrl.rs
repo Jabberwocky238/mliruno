@@ -545,7 +545,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     if p == 0 {
                         gone.push(i);
                     }
-                    let sp = *sp.get_or_insert_with(|| { let h_ty = phys(RSP).ty(ctx); b.ssa.block_mut(entry).add_arg(h_ty, None) });
+                    let sp = *sp.get_or_insert_with(|| b.ssa.block_mut(entry).add_arg(phys(RSP).ty(ctx), None));
                     let (base, index, addr) = (Some(sp), None, at(off + 8));
                     match c {
                         // `i1` 取最低位（同寄存器里的）：调用方不保证其余各位
@@ -565,8 +565,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
             };
             vals.push(v);
         }
-        let h_outputs = alloc::vec![old];
-        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, pos());
+        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, pos());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
     }

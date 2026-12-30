@@ -22,17 +22,7 @@ fn neg_of_create(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)
 
 /// 用 `arith.negf(x)` 替换 `op`
 fn replace_with_negf(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, ty: Ty) -> bool {
-    let n = rw.create(
-        &arith::NegF {
-            operand: x,
-            result: ty,
-            ..Default::default()
-        },
-        op,
-    );
-    let v = rw.ssa().op(n).results()[0];
-    rw.replace(op, &[v]);
-    true
+    rw.replace_with(op, &arith::NegF { operand: x, result: ty, ..Default::default() })
 }
 
 /// re(neg(create(a, b))) → negf(a)（`FoldComponentNeg<ReOp, 0>`）
@@ -72,42 +62,17 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
         let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(d) = ssa.value(r.operand).defining_op() else { return false };
-        let n = if let Some(inner) = ssa.op(d).get::<complex::BitcastOp>() {
-            let result = r.result;
-            if matches!(ctx.ty_data(result), TypeData::Complex(_)) || matches!(ctx.ty_data(ssa.value(inner.operand).ty()), TypeData::Complex(_)) {
-                rw.create(
-                    &complex::BitcastOp {
-                        operand: inner.operand,
-                        result: r.result,
-                        ..Default::default()
-                    },
-                    op,
-                )
+        if let Some(inner) = ssa.op(d).get::<complex::BitcastOp>() {
+            if matches!(ctx.ty_data(r.result), TypeData::Complex(_)) || matches!(ctx.ty_data(ssa.value(inner.operand).ty()), TypeData::Complex(_)) {
+                rw.replace_with(op, &complex::BitcastOp { operand: inner.operand, result: r.result, ..Default::default() })
             } else {
-                rw.create(
-                    &arith::Bitcast {
-                        input: inner.operand,
-                        out: result,
-                        ..Default::default()
-                    },
-                    op,
-                )
+                rw.replace_with(op, &arith::Bitcast { input: inner.operand, out: r.result, ..Default::default() })
             }
         } else if let Some(inner) = ssa.op(d).get::<arith::Bitcast>() {
-            rw.create(
-                &complex::BitcastOp {
-                    operand: inner.input,
-                    result: r.result,
-                    ..Default::default()
-                },
-                op,
-            )
+            rw.replace_with(op, &complex::BitcastOp { operand: inner.input, result: r.result, ..Default::default() })
         } else {
-            return false;
-        };
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+            false
+        }
     }
 }
 
@@ -122,17 +87,6 @@ impl<'a> Rule<'a> for MergeArithBitcast {
         let Some(inner) = ssa.value(r.input).defining_op().and_then(|d| ssa.op(d).get::<complex::BitcastOp>()) else {
             return false;
         };
-        let result = r.out;
-        let n = rw.create(
-            &complex::BitcastOp {
-                operand: inner.operand,
-                result,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &complex::BitcastOp { operand: inner.operand, result: r.out, ..Default::default() })
     }
 }

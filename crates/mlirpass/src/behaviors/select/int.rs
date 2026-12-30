@@ -290,7 +290,7 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let (lhs, rhs) = self.operands();
         if O::wide(e, op, lhs, rhs) {
             return true;
@@ -634,7 +634,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         if wide_icmp(ctx, e, op, self) {
             return true;
         }
@@ -650,8 +650,8 @@ impl<'a> Select<'a> for llvm::ICmpOp {
     }
 }
 
-fn select<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<ValueId> {
-    let ctx = &e.ir().ctx().clone();
+fn select<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<ValueId> {
+    let ctx = e.rw().ctx();
     let w = E::width_of(ctx, r.res)?;
     let (c, a, b) = (e.get(r.condition)?, e.get(r.true_value)?, e.get(r.false_value)?);
     let flags = e.test(c);
@@ -778,7 +778,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         if wide_select(ctx, e, op, self) {
             return true;
         }
@@ -828,8 +828,8 @@ impl<'a> Select<'a> for llvm::SelectOp {
 
 // ---- 扩展、截断、常量 ----
 
-fn zext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId> {
-    let ctx = &e.ir().ctx().clone();
+fn zext<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId> {
+    let ctx = e.rw().ctx();
     let from = value_width(ctx, e, r.arg)?;
     let to = E::width_of(ctx, r.res)?;
     let a = e.get(r.arg)?;
@@ -849,7 +849,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         if wide_zext(e, op, self) {
             return true;
         }
@@ -883,8 +883,8 @@ impl<'a> Select<'a> for llvm::ZExtOp {
     }
 }
 
-fn sext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId> {
-    let ctx = &e.ir().ctx().clone();
+fn sext<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId> {
+    let ctx = e.rw().ctx();
     let from = value_width(ctx, e, r.arg)?;
     E::width_of(ctx, r.res)?;
     let a = e.get(r.arg)?;
@@ -927,8 +927,8 @@ fn narrow<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, arg: ValueId, to: u32) -> Option<V
     })
 }
 
-fn trunc<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueId> {
-    let ctx = &e.ir().ctx().clone();
+fn trunc<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueId> {
+    let ctx = e.rw().ctx();
     let to = E::width_of(ctx, r.res)?;
     value_width(ctx, e, r.arg)?;
     narrow(e, r.arg, to)
@@ -937,7 +937,7 @@ fn trunc<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueI
 /// 从 `i128` 截断：取低半，按约定扩展
 /// `llvm::TruncOp`（`i128`）
 fn wide_trunc<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncOp) -> bool {
-    let ctx = &e.ir().ctx().clone();
+    let ctx = e.rw().ctx();
     let Some(w) = E::width_of(ctx, r.res) else { return false };
     let Some((lo, _)) = e.pair(r.arg) else { return false };
     let v = match w {
@@ -971,7 +971,7 @@ impl<'a> Select<'a> for llvm::PtrToIntOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         let Some(to) = E::width_of(ctx, r.res) else { return false };
         let Some(v) = narrow(e, r.arg, to) else { return false };
@@ -986,7 +986,7 @@ impl<'a> Select<'a> for llvm::IntToPtrOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         let rw = &*e.rw();
         let Some(from) = E::width_of(ctx, rw.ssa().value(r.arg).ty()) else { return false };
@@ -1014,7 +1014,7 @@ impl<'a> Select<'a> for llvm::ConstantOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         if wide_constant(e, op, self) {
             return true;
         }
@@ -1041,7 +1041,7 @@ fn wide_zero<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
 
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
 fn zero<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, ty: Ty) -> bool {
-    let ctx = &e.ir().ctx().clone();
+    let ctx = e.rw().ctx();
     if wide_zero(e, op) {
         return true;
     }
@@ -1150,7 +1150,7 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         if E::FEATURES.zero_reg_sub
             && w == E::XLEN
             && e.const_int(ctx, self.lhs) == Some(0)
@@ -2036,7 +2036,7 @@ impl<'a> Select<'a> for arith::Select {
 /// arith / index 的整数位宽转换（含 `index`）：变宽扩展（`signed` 为符号扩展），变窄截断（同 llvm.sext / zext / trunc 的选法），
 /// 等宽不用指令
 fn resize<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, out: Ty) -> bool {
-    let ctx = &e.ir().ctx().clone();
+    let ctx = e.rw().ctx();
     let (Some(from), Some(to)) = (value_width(ctx, e, arg), E::width_of(ctx, out)) else { return false };
     if from > to {
         return llvm::TruncOp { arg, res: out, ..Default::default() }.select(op, e);

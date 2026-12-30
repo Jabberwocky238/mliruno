@@ -10,6 +10,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::consts::{CtxBuild, IrBuild};
 use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context, AttrTrait, TypeTrait};
 use mlirformat::{AffineExpr, AffineMap, Scalar, Shaped};
@@ -55,14 +56,6 @@ impl<E: Executor + Sync> Pass<E> for LowerQuantOps {
     }
 }
 
-fn tensor_of(ctx: &Context, shape: Vec<Dim>, elem: Ty) -> Ty {
-    ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(shape.into()), elem, extras: Default::default() })
-}
-
-fn statics(dims: &[i64]) -> Vec<Dim> {
-    dims.iter().map(|&d| Dim::Static(d)).collect()
-}
-
 /// 元素换成 `elem`（标量就是 `elem`）
 fn with_elem(ctx: &Context, t: Ty, elem: Ty) -> Ty {
     match Shaped::of(t, ctx) {
@@ -99,8 +92,7 @@ struct Lower<'r, 's, 'a> {
 
 impl<'a> Lower<'_, '_, 'a> {
     fn val<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
-        let o = self.rw.create_at(t, self.at);
-        self.rw.ssa().op(o).results()[0]
+        self.rw.new_value(t, self.at)
     }
 
     fn ty(&self, v: ValueId) -> Ty {
@@ -112,7 +104,7 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     fn index(&mut self, ctx: &Context, k: i64) -> ValueId {
-        self.constant(ctx.attr(AttrData::int(i128::from(k), Some(Ty::INDEX))), Ty::INDEX)
+        self.rw.index_const(ctx, k, self.at)
     }
 
     /// 上游 `tensor::getMixedSizes` 里的动态维（`tensor.dim`）
@@ -184,14 +176,13 @@ impl<'a> Lower<'_, '_, 'a> {
 
     /// 无秩张量摊平：`axis` 为 `Some((轴, 长))` 时摊成 `?x长x?`，否则摊成一维；返回摊平后的值与原形状
     fn flatten(&mut self, ctx: &Context, input: ValueId, axis: Option<(usize, i64)>) -> (ValueId, ValueId) {
-        let extent = tensor_of(ctx, vec![Dim::Dynamic], Ty::INDEX);
+        let extent = ctx.tensor(&[Shaped::DYNAMIC], Ty::INDEX);
         let elem = Shaped::of(self.ty(input), ctx).map(|s| s.elem).unwrap_or(Ty::NONE);
-        let extent = extent;
         let shape = self.val(&shape::ShapeOfOp { arg: input, result: extent, ..Default::default() });
         let (sizes, flat) = match axis {
             None => {
                 let n = self.val(&shape::NumElementsOp { shape, result: Ty::INDEX, ..Default::default() });
-                (vec![n], vec![Dim::Dynamic])
+                (vec![n], vec![Shaped::DYNAMIC])
             }
             Some((axis, len)) => {
                 let a = self.index(ctx, axis as i64);
@@ -203,12 +194,12 @@ impl<'a> Lower<'_, '_, 'a> {
                 let right = self.rw.ssa().op(r).results()[1];
                 let nr = self.val(&shape::NumElementsOp { shape: right, result: Ty::INDEX, ..Default::default() });
                 let n = self.index(ctx, len);
-                (vec![nl, n, nr], vec![Dim::Dynamic, Dim::Static(len), Dim::Dynamic])
+                (vec![nl, n, nr], vec![Shaped::DYNAMIC, len, Shaped::DYNAMIC])
             }
         };
-        let st = tensor_of(ctx, vec![Dim::Static(sizes.len() as i64)], Ty::INDEX);
+        let st = ctx.tensor(&[sizes.len() as i64], Ty::INDEX);
         let s = self.val(&tensor::FromElementsOp { elements: sizes, result: st, ..Default::default() });
-        let v = self.val(&tensor::ReshapeOp { source: input, shape: s, result: tensor_of(ctx, flat, elem), ..Default::default() });
+        let v = self.val(&tensor::ReshapeOp { source: input, shape: s, result: ctx.tensor(&flat, elem), ..Default::default() });
         (v, shape)
     }
 
@@ -220,7 +211,7 @@ impl<'a> Lower<'_, '_, 'a> {
 
     /// 常量张量（`leaves` 是元素的文字）
     fn dense(&mut self, ctx: &Context, shape: &[i64], leaves: &[String], elem: Ty) -> ValueId {
-        let t = tensor_of(ctx, statics(shape), elem);
+        let t = ctx.tensor(shape, elem);
         let a = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&dense_body(shape, leaves)), ty: Some(t) };
         self.constant(ctx.attr(a), t)
     }
@@ -326,19 +317,15 @@ impl<'a> Lower<'_, '_, 'a> {
         if !matches!(ctx.ty_data(q.expressed), TypeData::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64)) {
             return false;
         }
-        let res_ty = self.ty(result);
         if self.quantize {
             let Some(r) = self.quantized(ctx, &q, input) else { return false };
-            let result = res_ty;
-            let s = self.val(&quant::StorageCastOp { input: r, result, ..Default::default() });
-            self.rw.replace(o, &[s]);
+            let result = self.ty(result);
+            self.rw.replace_with(o, &quant::StorageCastOp { input: r, result, ..Default::default() })
         } else {
-            let st = with_elem(ctx, qty, q.storage);
-            let result = st;
-            let stored = self.val(&quant::StorageCastOp { input, result, ..Default::default() });
+            let stored = self.val(&quant::StorageCastOp { input, result: with_elem(ctx, qty, q.storage), ..Default::default() });
             let Some(r) = self.quantized(ctx, &q, stored) else { return false };
             self.rw.replace(o, &[r]);
+            true
         }
-        true
     }
 }

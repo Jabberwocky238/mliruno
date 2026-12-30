@@ -10,6 +10,7 @@
 //!
 //! 可达性同上游（`DeadCodeAnalysis` + 常量传播）取 sccp 的结果。
 
+use crate::consts::IrBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -228,20 +229,19 @@ fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: Ty, kind: CastKind, at:
         return src;
     }
     let index = matches!(ctx.elem(st), Ty::INDEX) || matches!(ctx.elem(dst), Ty::INDEX);
-    let o = if index {
+    if index {
         if kind == CastKind::Signed {
-            rw.create_at(&arith::IndexCast { input: src, out: dst, ..Default::default() }, at)
+            rw.new_value(&arith::IndexCast { input: src, out: dst, ..Default::default() }, at)
         } else {
-            rw.create_at(&arith::IndexCastUI { input: src, out: dst, ..Default::default() }, at)
+            rw.new_value(&arith::IndexCastUI { input: src, out: dst, ..Default::default() }, at)
         }
     } else if ConstantIntRanges::storage_width(ctx, dst) < ConstantIntRanges::storage_width(ctx, st) {
-        rw.create_at(&arith::TruncI { input: src, out: dst, ..Default::default() }, at)
+        rw.new_value(&arith::TruncI { input: src, out: dst, ..Default::default() }, at)
     } else if kind == CastKind::Signed {
-        rw.create_at(&arith::ExtSI { input: src, out: dst, ..Default::default() }, at)
+        rw.new_value(&arith::ExtSI { input: src, out: dst, ..Default::default() }, at)
     } else {
-        rw.create_at(&arith::ExtUI { input: src, out: dst, ..Default::default() }, at)
-    };
-    rw.ssa().op(o).results()[0]
+        rw.new_value(&arith::ExtUI { input: src, out: dst, ..Default::default() }, at)
+    }
 }
 
 /// 按范围把运算缩到更窄的位宽

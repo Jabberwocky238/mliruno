@@ -11,15 +11,15 @@ mod prepare;
 mod slice;
 mod wmma;
 
-use crate::consts::CtxBuild;
+use crate::consts::IrBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
-use mlirformat::dialects::{arith, scf, vector};
-use mlircontext::StaticSingleAssignment;
+use mlirformat::dialects::{scf, vector};
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
@@ -107,8 +107,7 @@ fn fixed_dims(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    let ctx = rw.ctx();
-    rw.create_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
+    rw.index_const(rw.ctx(), k, At::Before(before))
 }
 
 /// 次恒等：结果是最内的几维、按顺序（MLIR `isMinorIdentity`）

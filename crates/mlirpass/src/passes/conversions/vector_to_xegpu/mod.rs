@@ -17,14 +17,14 @@ mod transfer;
 use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
 use mlirformat::dialects::xevm;
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, memref, xegpu};
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::{ExtractStridedMetadataConstants, ViewTypes};
 use crate::passes::memref_view::StridedMetadata;
@@ -87,8 +87,7 @@ enum Ofr {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    let ctx = rw.ctx();
-    rw.create_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
+    rw.index_const(rw.ctx(), k, At::Before(before))
 }
 
 /// 常量定义的 index 值取成常数（MLIR `getAsOpFoldResult`）
@@ -187,8 +186,7 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Ty, src: ValueId, before: OpId) -> O
     let k = index(rw, bytes, before);
     let off_bytes = rw.create_value(&arith::MulI { lhs: off, rhs: k, result: Ty::INDEX, ..Default::default() }, before);
     let adj = rw.create_value(&arith::AddI { lhs: addr, rhs: off_bytes, result: Ty::INDEX, ..Default::default() }, before);
-    let out_ty = mlircontext::Ty::I64;
-    let ptr = rw.create_value(&arith::IndexCast { input: adj, out: out_ty, ..Default::default() }, before);
+    let ptr = rw.create_value(&arith::IndexCast { input: adj, out: Ty::I64, ..Default::default() }, before);
     // `getConstifiedMixedSizes` / `Strides`：类型里静态的取常数
     let mixed = |vals: &[ValueId], stat: &[i64]| -> Vec<Ofr> { vals.iter().zip(stat).map(|(&v, &s)| if s == DYNAMIC { Ofr::V(v) } else { Ofr::C(s) }).collect() };
     let (shape_d, const_shape) = split_mixed(ctx, &mixed(&sizes_v, &shape));

@@ -114,11 +114,9 @@ fn unsigned_to(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> Value
     if vw == w {
         v
     } else if vw > w {
-        let h_res = int(ctx, w);
-        make(rw, op, &llvm::TruncOp { arg: v, res: h_res, ..Default::default() })
+        make(rw, op, &llvm::TruncOp { arg: v, res: int(ctx, w), ..Default::default() })
     } else {
-        let h_res = int(ctx, w);
-        make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() })
+        make(rw, op, &llvm::ZExtOp { arg: v, res: int(ctx, w), ..Default::default() })
     }
 }
 

@@ -18,6 +18,7 @@ use mlirformat::dialects::{arith, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::strides_and_offset;
+use crate::consts::IrBuild;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
 use crate::passes::memref_view::StridedMetadata;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -70,28 +71,19 @@ fn full_mask(rw: &Rewriter<'_, '_>, mask: ValueId) -> Option<ValueId> {
     Shaped::of(ssa.value(b.source).ty(), ctx).is_none().then_some(b.source)
 }
 
-fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
-    rw.ssa().op(o).results()[0]
-}
-
 /// `vector.load` 整读，`select` 时再按掩码与 passthru 合并（MLIR `createVectorLoadForMaskedLoad`）
 fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: At) -> ValueId {
-    let result_ty = r.result;
-    let l = rw.create_at(&vector::LoadOp { base: r.base, indices: r.indices.clone(), result: result_ty, ..Default::default() }, at);
-    let l = value(rw, l);
+    let l = rw.new_value(&vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result, ..Default::default() }, at);
     if !select {
         return l;
     }
-    let result_ty = r.result;
-    let s = rw.create_at(&arith::Select { condition: r.mask, true_value: l, false_value: r.pass_thru, result: result_ty, ..Default::default() }, at);
-    value(rw, s)
+    rw.new_value(&arith::Select { condition: r.mask, true_value: l, false_value: r.pass_thru, result: r.result, ..Default::default() }, at)
 }
 
 /// `scf.if cond` 的两个块（`results` 为结果类型）；返回 if 与 then / else 块（无结果时 else 不建块）
 fn if_op(rw: &mut Rewriter<'_, '_>, cond: ValueId, results: Vec<Ty>, before: OpId) -> (OpId, mlircontext::BlockId, Option<mlircontext::BlockId>) {
     let with_else = !results.is_empty();
-    let results_ty: Vec<Ty> = results.clone();
-    let o = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, before);
+    let o = rw.create(&scf::If { condition: cond, results, ..Default::default() }, before);
     let regions = rw.ssa().op(o).regions().to_vec();
     let t = rw.add_block(regions[0]);
     let e = with_else.then(|| rw.add_block(regions[1]));
@@ -149,31 +141,24 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
         let linear = b.value(ctx, linear);
         let total = b.value(ctx, size);
         let rw = b.rw();
-        let at = At::Before(op);
-        let delta = rw.create_at(&arith::SubI { lhs: total, rhs: linear, result: Ty::INDEX, ..Default::default() }, at);
-        let delta = value(rw, delta);
-        let oob = rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: delta, rhs: vsize, result: Ty::I1, ..Default::default() }, at);
-        let oob = value(rw, oob);
+        let delta = rw.create_value(&arith::SubI { lhs: total, rhs: linear, result: Ty::INDEX, ..Default::default() }, op);
+        let oob = rw.create_value(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: delta, rhs: vsize, result: Ty::I1, ..Default::default() }, op);
         let mut b = ComposedApply::new(rw, op);
         let per_word = b.value(ctx, Ofr::C((32 + bits - 1) / bits));
         let rw = b.rw();
-        let rem = rw.create_at(&arith::RemUI { lhs: delta, rhs: per_word, result: Ty::INDEX, ..Default::default() }, at);
-        let rem = value(rw, rem);
+        let rem = rw.create_value(&arith::RemUI { lhs: delta, rhs: per_word, result: Ty::INDEX, ..Default::default() }, op);
         let zero = ComposedApply::new(rw, op).value(ctx, Ofr::C(0));
-        let unaligned = rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ne, lhs: rem, rhs: zero, result: Ty::I1, ..Default::default() }, at);
-        let unaligned = value(rw, unaligned);
-        let cond = rw.create_at(&arith::AndI { lhs: oob, rhs: unaligned, result: Ty::I1, ..Default::default() }, at);
-        let cond = value(rw, cond);
+        let unaligned = rw.create_value(&arith::CmpI { predicate: arith::CmpIPredicate::ne, lhs: rem, rhs: zero, result: Ty::I1, ..Default::default() }, op);
+        let cond = rw.create_value(&arith::AndI { lhs: oob, rhs: unaligned, result: Ty::I1, ..Default::default() }, op);
         let (iff, t, e) = if_op(rw, cond, vec![r.result], op);
         let mut attrs = r.attrs.clone();
         attrs.push((ctx.sym(NEEDS_MASK), Attr::UNIT));
-        let keep = rw.create_at(&vector::MaskedLoadOp { attrs, ..r.clone() }, At::End(t));
-        let keep = value(rw, keep);
+        let keep = rw.new_value(&vector::MaskedLoadOp { attrs, ..r.clone() }, At::End(t));
         yield_(rw, vec![keep], t);
         let e = e.expect("有结果时建了 else 块");
         let l = load(rw, r, true, At::End(e));
         yield_(rw, vec![l], e);
-        let v = value(rw, iff);
+        let v = rw.ssa().op(iff).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -195,7 +180,7 @@ impl<'a> Rule<'a> for FullMaskedLoad {
         let l = load(rw, r, false, At::End(t));
         yield_(rw, vec![l], t);
         yield_(rw, vec![r.pass_thru], e.expect("有结果时建了 else 块"));
-        let v = value(rw, iff);
+        let v = rw.ssa().op(iff).results()[0];
         rw.replace(op, &[v]);
         true
     }

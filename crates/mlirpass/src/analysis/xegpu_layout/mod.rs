@@ -259,10 +259,6 @@ impl XeGpuLayouts {
     }
 }
 
-fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
-    Const::ints_of(ctx, a).unwrap_or_default()
-}
-
 /// 从结果布局推操作数布局
 fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Layout, res_ty: Ty, src_ty: Ty) -> Option<Layout> {
     let ctx = ssa.ctx();
@@ -276,7 +272,7 @@ fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Lay
         };
     }
     if let Some(t) = r.get::<vector::TransposeOp>() {
-        let perm = ints(ctx, t.permutation);
+        let perm = Const::ints_of(ctx, t.permutation).unwrap_or_default();
         let mut inv = alloc::vec![0i64; perm.len()];
         for (i, &p) in perm.iter().enumerate() {
             *inv.get_mut(usize::try_from(p).ok()?)? = i as i64;

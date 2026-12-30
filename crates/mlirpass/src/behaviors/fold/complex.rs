@@ -71,7 +71,7 @@ impl<'a> Materialize<'a> for complex::ConstantOp {
         let ty = h;
         let TypeData::Complex(elem) = ctx.ty_data(ty) else { return None };
         let AttrData::Array(parts) = ctx.attr_data(value) else { return None };
-        let elem = (*elem);
+        let elem = *elem;
         (parts.len() == 2 && parts.iter().all(|p| part_type(ctx, *p).as_ref() == Some(&elem))).then(|| Self {
             value,
             complex: h,

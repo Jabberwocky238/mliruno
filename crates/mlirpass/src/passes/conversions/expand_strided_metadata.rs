@@ -16,12 +16,13 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{AttrData, Context, Dim, OpId, Ty, ValueId, AttrTrait};
+use mlircontext::{Context, Dim, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
-use mlirformat::dialects::{affine, arith, memref};
+use mlirformat::dialects::{affine, memref};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::{Build, Split};
@@ -184,9 +185,7 @@ impl<'a> Ex<'_, '_, 'a> {
 
     /// `arith.constant <c> : index`
     fn cst(&mut self, ctx: &Context, c: i64) -> ValueId {
-        let value = ctx.attr(AttrData::int(c as i128, Some(Ty::INDEX)));
-        let o = self.b.op(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.at);
-        self.b.ssa.op(o).results()[0]
+        self.b.index_const(ctx, c, self.at)
     }
 
     /// 值是常量时取常量（MLIR `getAsOpFoldResult`）
@@ -495,8 +494,7 @@ impl<'a> Ex<'_, '_, 'a> {
             let mut out = self.b.ssa.op(ex).results().to_vec();
             if base_used {
                 let bt = self.b.ty(self.b.ssa.op(o).results()[0]);
-                let dest_ty = bt;
-                let mc = self.b.op(&memref::MemorySpaceCastOp { source: out[0], dest: dest_ty, ..Default::default() }, self.at);
+                let mc = self.b.op(&memref::MemorySpaceCastOp { source: out[0], dest: bt, ..Default::default() }, self.at);
                 self.made.push(mc);
                 out[0] = self.b.ssa.op(mc).results()[0];
             }

@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, gpu, index, scf};
 
-use crate::passes::dialects::xegpu::common::{Ofr, index};
+use crate::passes::dialects::xegpu::common::{Ofr, index, value_of};
 use mlirformat::dialects::xegpu::DistributeLayout as Layout;
 use crate::Rewriter;
 
@@ -84,21 +84,13 @@ pub(super) fn bin(rw: &mut Rewriter<'_, '_>, k: Bin, lhs: ValueId, rhs: ValueId,
     }
 }
 
-/// 静态或动态的值（静态的新建常量，MLIR `getValueOrCreateConstantIndexOp`）
-pub(super) fn value(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {
-    match x {
-        Ofr::C(k) => index(rw, k, before),
-        Ofr::V(v) => v,
-    }
-}
-
 /// 逐对相加，短的一组右对齐（MLIR `addWithRightAligned`）
 pub(super) fn add_right_aligned(rw: &mut Rewriter<'_, '_>, lhs: &[Ofr], rhs: &[Ofr], before: OpId) -> Vec<Ofr> {
     let (a, b) = if lhs.len() >= rhs.len() { (lhs, rhs) } else { (rhs, lhs) };
     let lead = a.len() - b.len();
     let mut out: Vec<Ofr> = a[..lead].to_vec();
     for (&l, &r) in a[lead..].iter().zip(b) {
-        let (l, r) = (value(rw, l, before), value(rw, r, before));
+        let (l, r) = (value_of(rw, l, before), value_of(rw, r, before));
         let s = fold_bin(rw, Bin::Add, l, r, before);
         out.push(Ofr::V(s));
     }
@@ -107,8 +99,7 @@ pub(super) fn add_right_aligned(rw: &mut Rewriter<'_, '_>, lhs: &[Ofr], rhs: &[O
 
 /// `gpu.subgroup_id`；外层带 `sg_id_range` 的 `scf.if` 起点不为 0 时减去起点。子组数与范围对不上时为 `None`
 pub(super) fn sg_id(rw: &mut Rewriter<'_, '_>, op: OpId, layout: Option<&Layout>, before: OpId) -> Option<ValueId> {
-    let result_ty = Ty::INDEX;
-    let id = rw.create_value(&gpu::SubgroupIdOp { result: result_ty, ..Default::default() }, before);
+    let id = rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, before);
     let Some((start, end)) = range_of(rw, op) else { return Some(id) };
     if let Some(l) = layout
         && l.num_subgroups() != end - start

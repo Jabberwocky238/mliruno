@@ -9,7 +9,7 @@
 //!   `nvvm.kernel`、`nvvm.maxntid`（= known_block_size）与 `nvvm.cluster_dim`（= known_cluster_size）；
 //! - 参数属性：func-to-llvm 之后由 [`fix_arg_attrs`] 把展开成多项的 memref 参数上的指针类属性抄到各个指针项上。
 
-use crate::consts::{CtxBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -127,15 +127,12 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                     b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(arr)), res: pty, ..Default::default() }, at)
                 } else {
                     let idx = i - n_in - n_wg;
-                    let i64t = Ty::I64;
-                    let count = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(n.into(), Some(i64t))), res: i64t, ..Default::default() }, at);
+                    let count = b.llvm_const_bits(ctx, 64, n as u64, at);
                     let align = attribution_align(ctx, &g.private_attrib_attrs, idx);
                     b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: ctx.attr(AttrData::Type(elem)), res: t.ptr_in(ctx, private_space), ..Default::default() }, at)
                 };
                 let d = desc.from_static_shape(&mut b, ty, ptr, at);
-                let h_outputs = alloc::vec![ty];
-                let cast = b.op(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: h_outputs, ..Default::default() }, at);
-                let v = b.ssa.op(cast).results()[0];
+                let v = b.value(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: alloc::vec![ty], ..Default::default() }, at);
                 b.ssa.value_mut(a).replace_all_uses(v);
             }
             for i in (n_in..args.len()).rev() {

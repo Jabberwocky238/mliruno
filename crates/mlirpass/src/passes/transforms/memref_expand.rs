@@ -1,13 +1,13 @@
 //! `MemRefExpand`：`memref.reshape`（形状操作数是静态长度的 memref）展开成逐维 `memref.load` 取大小、
 //! 再 `memref.reinterpret_cast`（MLIR 的 `-memref-expand`，`ExpandOps.cpp`）。同上游是部分转换：新建的常量不合并、不折叠。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, ValueId};
-use mlirformat::{ApInt, Const, Shaped};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, memref};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -33,12 +33,6 @@ impl<E: Executor + Sync> Pass<E> for MemRefExpand {
     }
 }
 
-fn index(b: &mut Build<'_, '_>, k: i64, at: OpId) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-    b.value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, At::Before(at))
-}
-
 fn expand(b: &mut Build<'_, '_>, op: OpId) {
     let ctx = &b.ssa.ctx().clone();
     let Some(r) = b.ssa.op(op).get::<memref::ReshapeOp>() else { return };
@@ -58,7 +52,7 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
     for i in (0..rank).rev() {
         let dynamic = dims[i] == i64::MIN;
         let size = if dynamic {
-            let c = index(b, i as i64, op);
+            let c = b.index_const(ctx, i as i64, at);
             let result_ty = shape_elem;
             let mut s = b.value(&memref::LoadOp { memref: r.shape, indices: vec![c], result: result_ty, ..Default::default() }, at);
             if shape_elem != Ty::INDEX {
@@ -68,14 +62,14 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
             s
         } else {
             sizes[i] = Err(dims[i]);
-            index(b, dims[i], op)
+            b.index_const(ctx, dims[i], at)
         };
         strides[i] = stride.ok_or(static_stride);
         if i > 0 {
             if let Some(s) = stride {
                 stride = Some(b.value(&arith::MulI { lhs: s, rhs: size, result: Ty::INDEX, ..Default::default() }, at));
             } else if dynamic {
-                let c = index(b, static_stride, op);
+                let c = b.index_const(ctx, static_stride, at);
                 stride = Some(b.value(&arith::MulI { lhs: c, rhs: size, result: Ty::INDEX, ..Default::default() }, at));
             } else {
                 static_stride *= dims[i];

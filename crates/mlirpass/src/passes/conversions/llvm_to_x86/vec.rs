@@ -565,9 +565,7 @@ impl<'a> Rule<'a> for VFNeg {
         let mut e = Emit::new(rw, op);
         let Some(a) = e.get(r.operand) else { return false };
         let m = const128(&mut e, splat_bits(lane, 1u128 << (lane - 1)));
-        let v = e.v(&x86::XorpsRr { src1: a, src2: m, dst: VV, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        Cast::replace_with(e.rw, op, &x86::XorpsRr { src1: a, src2: m, dst: VV, ..Default::default() })
     }
 }
 
@@ -858,8 +856,7 @@ impl<'a> Rule<'a> for VBitcast {
                 let [lo, hi] = ps[..] else { return false };
                 let lo = e.v(&x86::MovqRg { src1: lo, dst: VV, ..Default::default() });
                 let hi = e.v(&x86::MovqRg { src1: hi, dst: VV, ..Default::default() });
-                let v = e.v(&x86::PunpcklqdqRr { src1: lo, src2: hi, dst: VV, ..Default::default() });
-                Cast::replace(e.rw, op, &[v]);
+                Cast::replace_with(e.rw, op, &x86::PunpcklqdqRr { src1: lo, src2: hi, dst: VV, ..Default::default() });
             } else {
                 let Some(v) = e.get(r.arg) else { return false };
                 let lo = e.v(&x86::MovqGr { src1: v, dst: XV, ..Default::default() });

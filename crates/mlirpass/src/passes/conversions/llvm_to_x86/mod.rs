@@ -111,8 +111,7 @@ impl SelectTarget for X86Select {
                 let g: Ty = XV.ty(ctx);
                 b.ssa.value_mut(a).set_ty(g);
                 let hi = b.ssa.block_mut(blk).add_arg(g, None);
-                let h_outputs = alloc::vec![ty];
-                let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
+                let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
                 let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
                 b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
             }

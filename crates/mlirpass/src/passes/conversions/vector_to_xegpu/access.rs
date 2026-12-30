@@ -23,13 +23,11 @@ fn gather_offsets(rw: &mut Rewriter<'_, '_>, offsets: &[ValueId], indices: Value
     }
     let it = rw.ty_of(indices);
     let shape = Shaped::dims_of(it, ctx)?;
-    let it_h = it;
-    let sv = rw.create_value(&vector::BroadcastOp { source: *strides.last()?, vector: it_h, ..Default::default() }, before);
-    let strided = rw.create_value(&arith::MulI { lhs: sv, rhs: indices, result: it_h, ..Default::default() }, before);
+    let sv = rw.create_value(&vector::BroadcastOp { source: *strides.last()?, vector: it, ..Default::default() }, before);
+    let strided = rw.create_value(&arith::MulI { lhs: sv, rhs: indices, result: it, ..Default::default() }, before);
     let full = ctx.vector(&shape, Ty::INDEX);
-    let full_h = full;
-    let bv = rw.create_value(&vector::BroadcastOp { source: base, vector: full_h, ..Default::default() }, before);
-    Some(rw.create_value(&arith::AddI { lhs: bv, rhs: strided, result: full_h, ..Default::default() }, before))
+    let bv = rw.create_value(&vector::BroadcastOp { source: base, vector: full, ..Default::default() }, before);
+    Some(rw.create_value(&arith::AddI { lhs: bv, rhs: strided, result: full, ..Default::default() }, before))
 }
 
 pub(super) struct GatherLowering;
@@ -45,12 +43,8 @@ impl<'a> Rule<'a> for GatherLowering {
         let Some((strides, base)) = memref_meta(rw, g.base, op) else { return false };
         let Some(offsets) = gather_offsets(rw, &g.offsets, g.indices, &strides, base, op) else { return false };
         let ptr = index_ptr(rw, g.base, op);
-        let value_ty = g.result;
-        let l = rw.create_value(&xegpu::LoadGatherOp { source: ptr, offsets, mask: g.mask, value: value_ty, ..Default::default() }, op);
-        let result_ty = g.result;
-        let s = rw.create_value(&arith::Select { condition: g.mask, true_value: l, false_value: g.pass_thru, result: result_ty, ..Default::default() }, op);
-        rw.replace(op, &[s]);
-        true
+        let l = rw.create_value(&xegpu::LoadGatherOp { source: ptr, offsets, mask: g.mask, value: g.result, ..Default::default() }, op);
+        rw.replace_with(op, &arith::Select { condition: g.mask, true_value: l, false_value: g.pass_thru, result: g.result, ..Default::default() })
     }
 }
 
@@ -97,10 +91,7 @@ impl<'a> Rule<'a> for LoadLowering {
             return false;
         }
         let Some((d, offsets, const_offsets)) = block_desc(rw, l.base, &l.indices, l.result, op) else { return false };
-        let value_ty = l.result;
-        let v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: value_ty, ..Default::default() }, op);
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: l.result, ..Default::default() })
     }
 }
 

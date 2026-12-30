@@ -88,15 +88,7 @@ fn is_all_ones(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
 fn constant(rw: &mut Rewriter<'_, '_>, k: Const, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let result = k.ty;
-    let c = rw.create(
-        &arith::Constant {
-            value: k.into_attr(ctx),
-            result,
-            ..Default::default()
-        },
-        before,
-    );
-    rw.ssa().op(c).results()[0]
+    rw.create_value(&arith::Constant { value: k.into_attr(ctx), result, ..Default::default() }, before)
 }
 
 /// 在 `before` 之前新建类型为 `ty`、值为 `v` 的整数标量常量
@@ -106,36 +98,12 @@ fn int_constant(rw: &mut Rewriter<'_, '_>, v: ApInt, ty: Ty, before: OpId) -> Va
 
 /// 新建 `addi(lhs, rhs)` 并替换根 `root`
 fn replace_with_addi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, ty: Ty) -> bool {
-    let n = rw.create(
-        &arith::AddI {
-            lhs,
-            rhs,
-            overflow_flags: flags,
-            result: ty,
-            ..Default::default()
-        },
-        root,
-    );
-    let r = rw.ssa().op(n).results()[0];
-    rw.replace(root, &[r]);
-    true
+    rw.replace_with(root, &arith::AddI { lhs, rhs, overflow_flags: flags, result: ty, ..Default::default() })
 }
 
 /// 新建 `subi(lhs, rhs)` 并替换根 `root`
 fn replace_with_subi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, ty: Ty) -> bool {
-    let n = rw.create(
-        &arith::SubI {
-            lhs,
-            rhs,
-            overflow_flags: flags,
-            result: ty,
-            ..Default::default()
-        },
-        root,
-    );
-    let r = rw.ssa().op(n).results()[0];
-    rw.replace(root, &[r]);
-    true
+    rw.replace_with(root, &arith::SubI { lhs, rhs, overflow_flags: flags, result: ty, ..Default::default() })
 }
 
 // ---- addi ----
@@ -360,7 +328,8 @@ impl<'a> Rule<'a> for MulIMulIConstant {
             return false;
         };
         let c = int_constant(rw, c0.mul(c1), r.result, op);
-        let n = rw.create(
+        rw.replace_with(
+            op,
             &arith::MulI {
                 lhs: inner.lhs,
                 rhs: c,
@@ -368,11 +337,7 @@ impl<'a> Rule<'a> for MulIMulIConstant {
                 result: r.result,
                 ..Default::default()
             },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        )
     }
 }
 
@@ -391,18 +356,7 @@ impl<'a> Rule<'a> for AndIAndIConstant {
             return false;
         };
         let c = int_constant(rw, c0.and(c1), r.result, op);
-        let n = rw.create(
-            &arith::AndI {
-                lhs: inner.lhs,
-                rhs: c,
-                result: r.result,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &arith::AndI { lhs: inner.lhs, rhs: c, result: r.result, ..Default::default() })
     }
 }
 
@@ -419,18 +373,7 @@ impl<'a> Rule<'a> for OrIOrIConstant {
             return false;
         };
         let c = int_constant(rw, c0.or(c1), r.result, op);
-        let n = rw.create(
-            &arith::OrI {
-                lhs: inner.lhs,
-                rhs: c,
-                result: r.result,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &arith::OrI { lhs: inner.lhs, rhs: c, result: r.result, ..Default::default() })
     }
 }
 
@@ -447,18 +390,7 @@ impl<'a> Rule<'a> for XOrIXOrIConstant {
             return false;
         };
         let c = int_constant(rw, c0.xor(c1), r.result, op);
-        let n = rw.create(
-            &arith::XOrI {
-                lhs: inner.lhs,
-                rhs: c,
-                result: r.result,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &arith::XOrI { lhs: inner.lhs, rhs: c, result: r.result, ..Default::default() })
     }
 }
 
@@ -492,19 +424,7 @@ impl<'a> Rule<'a> for XOrINotCmpI {
         if !int_const_of(rw, r.rhs, i1).is_some_and(ApInt::is_one) {
             return false;
         }
-        let n = rw.create(
-            &arith::CmpI {
-                predicate: invert(cmp.predicate),
-                lhs: cmp.lhs,
-                rhs: cmp.rhs,
-                result: cmp.result,
-                ..Default::default()
-            },
-            op,
-        );
-        let v = rw.ssa().op(n).results()[0];
-        rw.replace(op, &[v]);
-        true
+        rw.replace_with(op, &arith::CmpI { predicate: invert(cmp.predicate), lhs: cmp.lhs, rhs: cmp.rhs, result: cmp.result, ..Default::default() })
     }
 }
 

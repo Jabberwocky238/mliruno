@@ -13,7 +13,7 @@
 use functable::Executor;
 use mlirformat::{ApInt, Const, Scalar};
 use crate::analysis::used_values_defined_above;
-use crate::consts::{ConstQuery, Signature};
+use crate::consts::{ConstQuery, IrBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -100,12 +100,11 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     fn index(&self, ssa: &mut StaticSingleAssignment<'_>, v: i64, at: At) -> ValueId {
-        let ctx = &ssa.ctx().clone();
-        self.b(ssa).value(&arith::Constant { value: ctx.attr(AttrData::int(v.into(), Some(Ty::INDEX))), result: Ty::INDEX, ..Default::default() }, at)
+        self.b(ssa).index_const(self.cx.ctx(), v, at)
     }
 
     fn f32(&self, ssa: &mut StaticSingleAssignment<'_>, v: f32, at: At) -> ValueId {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let value = Const::scalar(Scalar::Float(mlirformat::ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }), Ty::F32).into_attr(ctx);
         self.b(ssa).value(&arith::Constant { value, result: Ty::F32, ..Default::default() }, at)
     }
@@ -181,7 +180,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// `async.execute { call @callee(operands); async.yield }`，并加进 `group`
     fn execute_call(&self, ssa: &mut StaticSingleAssignment<'_>, callee: &str, operands: Vec<ValueId>, group: ValueId, at: At) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let h3 = token_ty(ctx);
         let e = self.b(ssa).op(&async_::ExecuteOp { token: h3, ..Default::default() }, at);
         let r = ssa.op(e).regions()[0];
@@ -195,7 +194,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// 私有函数 `@name(inputs)`（不重名），放在模块末尾；返回（名字，入口块，参数）
     fn new_func(&mut self, ssa: &mut StaticSingleAssignment<'_>, name: &str, inputs: Vec<Ty>) -> (String, BlockId, Vec<ValueId>) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let name = self.names.unique(name);
         let f = self.b(ssa).op(
             &func::FuncOp { sym_name: name.clone(), function_type: ctx.ty(TypeData::Function { inputs: inputs.clone().into(), results: Vec::new().into() }), sym_visibility: Some(String::from("private")), ..Default::default() },
@@ -203,7 +202,7 @@ impl<'c> Rewrite<'c, '_> {
         );
         let r: RegionId = ssa.op(f).regions()[0];
         let entry = ssa.region_mut(r).add_block();
-        let args = inputs.into_iter().map(|t| { let h_ty = t; ssa.block_mut(entry).add_arg(h_ty, None) }).collect();
+        let args = inputs.into_iter().map(|t| ssa.block_mut(entry).add_arg(t, None)).collect();
         (name, entry, args)
     }
 
@@ -301,7 +300,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// 上游 `createAsyncDispatchFunction`
     fn dispatch_function(&mut self, ssa: &mut StaticSingleAssignment<'_>, compute: &Compute) -> String {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         // 组、起始块号，接着是计算函数的参数（块号作为结束块号）
         let mut inputs = alloc::vec![Cursor::fixed_type(ctx, "!async.group"), Ty::INDEX];
         inputs.extend(self.compute_types(ssa, &compute.func));
@@ -364,7 +363,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// 上游 `doAsyncDispatch`
     fn async_dispatch(&mut self, ssa: &mut StaticSingleAssignment<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let dispatch = self.dispatch_function(ssa, compute);
         let c0 = self.index(ssa, 0, at);
         let c1 = self.index(ssa, 1, at);
@@ -388,7 +387,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// 上游 `doSequentialDispatch`
     fn sequential_dispatch(&mut self, ssa: &mut StaticSingleAssignment<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let c0 = self.index(ssa, 0, at);
         let c1 = self.index(ssa, 1, at);
         let size = self.sub(ssa, block_count, c1, at);

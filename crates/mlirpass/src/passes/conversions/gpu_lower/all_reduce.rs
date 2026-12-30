@@ -267,7 +267,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let biased = g.add(wg, mask, at);
     let nsub = g.div_subgroup(biased, at);
     let valid = g.cmp(arith::CmpIPredicate::slt, inv, nsub, at);
-    let zero_idx = g.rw.create_value(&arith::Constant { value: ctx.integer(0, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at);
+    let zero_idx = g.rw.index_const(ctx, 0, At::Before(at));
     g.branch(
         valid,
         at,

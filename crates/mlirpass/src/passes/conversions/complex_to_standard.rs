@@ -85,7 +85,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId, ty: Ty) -> Option<Self> {
         let ctx = rw.ctx();
         let TypeData::Complex(e) = ctx.ty_data(ty) else { return None };
-        let ety = (*e);
+        let ety = *e;
         matches!(ctx.ty_data(ety), TypeData::Float(_)).then_some(Self { rw, at, ety })
     }
 

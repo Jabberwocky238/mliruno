@@ -13,7 +13,7 @@
 //! 还没做：reshape 的按展开折叠（`populateFoldReshapeOpsByExpansionPatterns`）、`tensor.expand_shape` 上浮、
 //! linalg 方言级的规范化（`EraseDeadLinalgOp`、`FoldTensorCast*`、`InferStaticShapeOfOperands`）。
 
-use crate::consts::CtxBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -311,16 +311,14 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
     if has_index {
         let mut indices = Vec::new();
         for d in 0..consumer.loops() {
-            let ix = rw.create_at(&linalg::IndexOp { dim: ctx.integer(i128::from(d as i64), Ty::I64), result: Ty::INDEX, ..Default::default() }, At::End(block));
-            indices.push(rw.ssa().op(ix).results()[0]);
+            indices.push(rw.new_value(&linalg::IndexOp { dim: ctx.integer(i128::from(d as i64), Ty::I64), result: Ty::INDEX, ..Default::default() }, At::End(block)));
         }
         for &o in &pblock_ops {
             let Some(ix) = rw.ssa().op(o).get::<linalg::IndexOp>() else { continue };
             let Some(d) = ctx.attr_data(ix.dim).as_i64() else { return false };
             let sub = AffineMap { dims: consumer_to_producer.dims, syms: consumer_to_producer.syms, results: vec![consumer_to_producer.results[d as usize].clone()] };
-            let ap = rw.create_at(&affine::ApplyOp { map: sub.attr(ctx), map_operands: indices.clone(), result: Ty::INDEX, ..Default::default() }, At::End(block));
-            let (from, to) = (rw.ssa().op(o).results()[0], rw.ssa().op(ap).results()[0]);
-            map.map_value(from, to);
+            let to = rw.new_value(&affine::ApplyOp { map: sub.attr(ctx), map_operands: indices.clone(), result: Ty::INDEX, ..Default::default() }, At::End(block));
+            map.map_value(rw.ssa().op(o).results()[0], to);
         }
     }
     let arg = |rw: &mut Rewriter<'_, '_>, map: &mut Mapping, old: ValueId| {
@@ -443,8 +441,7 @@ impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
                 return false;
             }
             let ty = scalar.ty;
-            let c = rw.create(&arith::Constant { value: scalar.into_attr(ctx), result: ty, ..Default::default() }, op);
-            let cv = rw.ssa().op(c).results()[0];
+            let cv = rw.create_value(&arith::Constant { value: scalar.into_attr(ctx), result: ty, ..Default::default() }, op);
             let inputs: Vec<ValueId> = (0..n).filter(|&k| k != i).map(|k| ge.inputs[k]).collect();
             let new = create_generic(rw, inputs, ge.outputs.clone(), &maps, ge.iterators, op);
             let mut map = Mapping::new();
@@ -500,14 +497,11 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
             let mut dynamic = Vec::new();
             for (d, dim) in shape.iter().enumerate() {
                 if matches!(dim, Dim::Dynamic) {
-                    let c = rw.create(&arith::Constant { value: ctx.attr(AttrData::int(d as i128, Some(Ty::INDEX))), result: Ty::INDEX, ..Default::default() }, op);
-                    let cv = rw.ssa().op(c).results()[0];
-                    let dm = rw.create(&tensor::DimOp { source: v, index: cv, result: Ty::INDEX, ..Default::default() }, op);
-                    dynamic.push(rw.ssa().op(dm).results()[0]);
+                    let cv = rw.index_const(ctx, d as i64, At::Before(op));
+                    dynamic.push(rw.create_value(&tensor::DimOp { source: v, index: cv, result: Ty::INDEX, ..Default::default() }, op));
                 }
             }
-            let e = rw.create(&tensor::EmptyOp { dynamic_sizes: dynamic, result: ty_id, ..Default::default() }, op);
-            let ev = rw.ssa().op(e).results()[0];
+            let ev = rw.create_value(&tensor::EmptyOp { dynamic_sizes: dynamic, result: ty_id, ..Default::default() }, op);
             rw.set_operand(op, n + k, ev);
             changed = true;
         }
@@ -734,8 +728,7 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
                 if Shaped::of(rw.ssa().value(v).ty(), ctx).is_some_and(|s| !s.extras.is_empty()) || Shaped::of(rty, ctx).is_some_and(|s| !s.extras.is_empty()) {
                     return false;
                 }
-                let c = rw.create(&tensor::CastOp { source: v, dest: rty_id, ..Default::default() }, op);
-                out.push(rw.ssa().op(c).results()[0]);
+                out.push(rw.create_value(&tensor::CastOp { source: v, dest: rty_id, ..Default::default() }, op));
             } else {
                 out.push(v);
             }
@@ -806,10 +799,7 @@ fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, 
         out[dst] = values[src];
     }
     let folded = Const { ty: out_ty, values: out, elements: true };
-    let k = rw.create(&arith::Constant { value: folded.into_attr(ctx), result: out_ty_id, ..Default::default() }, op);
-    let v = rw.ssa().op(k).results()[0];
-    rw.replace(op, &[v]);
-    true
+    rw.replace_with(op, &arith::Constant { value: folded.into_attr(ctx), result: out_ty_id, ..Default::default() })
 }
 
 struct FoldConstantTranspose;

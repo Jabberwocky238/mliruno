@@ -224,9 +224,7 @@ fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &Tens
     if arrays <= 1 {
         let zero = zeros(rw, data_ty, op)?;
         let data = generate_loads(rw, zero, &offsets, desc, new, &l, op)?;
-        let result_ty = l.value;
-        let cast = rw.create_value(&vector::BitCastOp { source: data, result: result_ty, ..Default::default() }, op);
-        rw.replace(op, &[cast]);
+        rw.replace_with(op, &vector::BitCastOp { source: data, result: l.value, ..Default::default() });
         return Some(());
     }
     let users = extract_users(rw, op)?;

@@ -9,12 +9,12 @@
 //! 静态的下界、上界、步长先依次建成 `arith.constant`（上游 `getLowerBound` / `getUpperBound` / `getStep`）。
 
 use mlirformat::Const;
-use crate::consts::CtxBuild;
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, OpId, Ty, ValueId};
-use mlirformat::dialects::{arith, scf};
+use mlircontext::{Attr, OpId, ValueId};
+use mlirformat::dialects::scf;
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -145,7 +145,7 @@ impl Lowering<'_, '_, '_> {
             if x == i64::MIN {
                 out.extend(d.next().copied());
             } else {
-                out.push(self.rw.create_value(&arith::Constant { value: ctx.integer(i128::from(x), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, self.op));
+                out.push(self.rw.index_const(ctx, x, At::Before(self.op)));
             }
         }
         out

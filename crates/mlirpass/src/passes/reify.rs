@@ -13,8 +13,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
-use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
-use mlirformat::dialects::{amdgpu, arith, linalg, memref, tensor, tosa};
+use mlirformat::{AffineExpr, AffineMap, Const, Shaped};
+use mlirformat::dialects::{amdgpu, linalg, memref, tensor, tosa};
 
 use super::affine_apply::{ComposedApply, Ofr};
 use super::memref_view::Reassociation;
@@ -48,14 +48,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
 
     /// 常量或值，常量就地建 `arith.constant : index`
     pub(crate) fn value(&mut self, ctx: &Context, x: Ofr) -> ValueId {
-        match x {
-            Ofr::V(v) => v,
-            Ofr::C(k) => {
-                let before = self.ap.before();
-                let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-                self.rw().create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
-            }
-        }
+        self.ap.value(ctx, x)
     }
 
     /// `v` 的第 `d` 维：静态的取常量，动态的建 `tensor.dim` / `memref.dim`（上游 `createOrFoldDimOp`）
@@ -319,9 +312,7 @@ fn empty_of_reshape<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, src: ValueId, resul
     if ty == result {
         rw.replace(op, &[e]);
     } else {
-        let dest_ty = result;
-        let c = rw.create_value(&tensor::CastOp { source: e, dest: dest_ty, ..Default::default() }, op);
-        rw.replace(op, &[c]);
+        rw.replace_with(op, &tensor::CastOp { source: e, dest: result, ..Default::default() });
     }
     true
 }

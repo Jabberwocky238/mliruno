@@ -57,7 +57,7 @@ impl<'a> Select<'a> for llvm::FshlOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         funnel(ctx, e, op, r.a, r.b, r.c, true)
     }
@@ -68,7 +68,7 @@ impl<'a> Select<'a> for llvm::FshrOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         funnel(ctx, e, op, r.a, r.b, r.c, false)
     }

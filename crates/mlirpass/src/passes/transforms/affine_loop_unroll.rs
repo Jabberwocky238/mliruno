@@ -12,9 +12,10 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
-use mlirformat::dialects::{affine, arith, func};
+use mlirformat::dialects::{affine, func};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
+use crate::consts::IrBuild;
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
 use crate::passes::conversions::Build;
 use crate::{Behaviors, Pass, PassCx, PassError};
@@ -145,8 +146,7 @@ pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors,
                 Some(b) => At::Start(b),
                 None => At::Before(lp),
             };
-            let value = ctx.attr(AttrData::int(c as i128, Some(Ty::INDEX)));
-            Build::new(ssa, cx.dialects()).value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at)
+            Build::new(ssa, cx.dialects()).index_const(ctx, c, at)
         } else if lb.is_identity() && lb.dims == 1 {
             f.lower_bound_operands[0]
         } else {
@@ -238,7 +238,7 @@ impl Unroller<'_> {
 
     /// 上游 `loopUnrollByFactor`
     fn by_factor(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, factor: u64, cleanup_unroll: bool) -> bool {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
         let trip = self.trip_count(ssa, lp);
         if factor == 1 {
@@ -277,7 +277,7 @@ impl Unroller<'_> {
 
     /// 上游 `generateUnrolledLoop`：循环体复制 `factor - 1` 份接在 yield 前
     fn generate(&self, ssa: &mut StaticSingleAssignment<'_>, body: BlockId, factor: u64, step: i64) {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let ops: Vec<OpId> = ssa.block(body).ops().collect();
         let (&yield_op, originals) = ops.split_last().expect("循环体有 yield");
         let args = ssa.block(body).args().to_vec();
@@ -313,7 +313,7 @@ impl Unroller<'_> {
     /// 上游 `generateCleanupLoopForUnroll`：复制一个接尾的清理循环，主循环上界与它的下界都设成
     /// `lb + tc - tc mod factor`（乘步长）
     fn cleanup_loop(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, factor: u64) -> bool {
-        let ctx = &ssa.ctx().clone();
+        let ctx = self.cx.ctx();
         let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
         let Some((tc, tc_ops)) = self.trip_count_map(ssa, &f) else { return false };
         let step = f.step_value(ctx);

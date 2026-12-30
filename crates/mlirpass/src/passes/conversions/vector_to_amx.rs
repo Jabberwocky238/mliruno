@@ -10,7 +10,8 @@
 //! - 结果：只给一个满足同样条件的 `vector.transfer_write` 用时直接 `tile_store` 到它的目标并删掉它；否则存进新缓冲
 //!   再 `vector.transfer_read` 出来。
 
-use crate::consts::CtxBuild;
+use crate::behaviors::groups_attr;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -18,7 +19,7 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped, Printer};
 use mlirformat::dialects::{arith, memref, ub, vector, x86};
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::{strides_and_offset, ViewTypes};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -126,12 +127,6 @@ fn amx_contract(ssa: &StaticSingleAssignment<'_>, c: &vector::ContractionOp) -> 
     va == vb && red(Some(va)) == Some(true) && ka == kb && red(Some(ka)) == Some(true) && ma == mc && red(Some(ma)) == Some(false) && nb == nc && red(Some(nb)) == Some(false)
 }
 
-/// 维分组属性（整数不带类型）
-fn groups_attr(ctx: &Context, gs: &[Vec<usize>]) -> Attr {
-    let int = |i: usize| ctx.attr(AttrData::Int { value: i as i64, ty: None });
-    ctx.attr(AttrData::Array(gs.iter().map(|g| AttrData::Array(g.iter().map(|&i| int(i)).collect())).map(|a| ctx.attr(a)).collect()))
-}
-
 /// 恒等布局的静态 memref
 fn memref_type(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
     let shape: Vec<Dim> = shape.iter().map(|&n| Shaped::dim(n)).collect();
@@ -151,9 +146,7 @@ struct Emit<'r, 's, 'a> {
 
 impl Emit<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let ctx = self.rw.ctx();
-        let c = arith::Constant { value: ctx.attr(AttrData::int(i128::from(k), Some(Ty::INDEX))), result: Ty::INDEX, ..Default::default() };
-        self.rw.create_value(&c, self.before)
+        self.rw.index_const(self.rw.ctx(), k, At::Before(self.before))
     }
 
     fn ty(&self, v: ValueId) -> Ty {
@@ -328,8 +321,7 @@ impl<'a> Rule<'a> for ContractionToAmx {
         }
         // 存进新缓冲再读出来（MLIR `storeTile`）
         let elem = ctx.elem(res_ty);
-        let h1 = memref_type(ctx, &shape, elem);
-        let buf = e.rw.create_value(&memref::AllocaOp { memref: h1, ..Default::default() }, op);
+        let buf = e.rw.create_value(&memref::AllocaOp { memref: memref_type(ctx, &shape, elem), ..Default::default() }, op);
         let z = e.index(0);
         e.rw.create(&x86::TileStoreOp { base: buf, indices: vec![z, z], val: mul, ..Default::default() }, op);
         let pad = e.rw.create_value(&ub::PoisonOp { result: elem, ..Default::default() }, op);
@@ -343,8 +335,6 @@ impl<'a> Rule<'a> for ContractionToAmx {
             vector: c.result,
             ..Default::default()
         };
-        let v = e.rw.create_value(&r, op);
-        e.rw.replace(op, &[v]);
-        true
+        e.rw.replace_with(op, &r)
     }
 }

@@ -89,8 +89,7 @@ fn transfer_offsets(rw: &mut Rewriter<'_, '_>, map: &AffineMap, vshape: &[i64], 
     for i in 0..vrank {
         let mut sh = vec![1; vrank];
         sh[i] = vshape[i];
-        let result_ty = ctx.vector(&sh, Ty::INDEX);
-        let c = rw.create_value(&vector::ShapeCastOp { source: mul[i], result: result_ty, ..Default::default() }, before);
+        let c = rw.create_value(&vector::ShapeCastOp { source: mul[i], result: ctx.vector(&sh, Ty::INDEX), ..Default::default() }, before);
         bcast.push(rw.create_value(&vector::BroadcastOp { source: c, vector: full, ..Default::default() }, before));
     }
     let mut local = bcast[0];
@@ -148,10 +147,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
             let md = rw.create_value(&xegpu::CreateMemDescOp { source: r.base, mem_desc: mem_desc_ty, ..Default::default() }, op);
             let offs: Vec<_> = r.indices.iter().map(|&v| as_ofr(rw, v)).collect();
             let (offsets, const_offsets) = split_mixed(ctx, &offs);
-            let res_ty = r.vector;
-            let v = rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets, const_offsets, res: res_ty, ..Default::default() }, op);
-            rw.replace(op, &[v]);
-            return true;
+            return rw.replace_with(op, &xegpu::LoadMatrixOp { mem_desc: md, offsets, const_offsets, res: r.vector, ..Default::default() });
         }
         let c = chip(rw.ssa(), op);
         if !block_io(c.as_deref()) || vshape.len() > 2 {
@@ -180,8 +176,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
         let Some((src, offs)) = to_target_rank(rw, r.base, offs, vshape.len(), op) else { return false };
         let Some(d) = nd_desc(rw, desc, src, op) else { return false };
         let (offsets, const_offsets) = split_mixed(ctx, &offs);
-        let value_ty = loaded;
-        let mut v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: value_ty, ..Default::default() }, op);
+        let mut v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: loaded, ..Default::default() }, op);
         if transpose {
             let k = map.results.len() as i64;
             let perm: Vec<i64> = (0..k).rev().collect();
@@ -197,10 +192,7 @@ fn scattered_load(rw: &mut Rewriter<'_, '_>, r: &vector::TransferReadOp, map: &A
     let offsets = transfer_offsets(rw, map, vshape, &r.indices, &strides, base, op);
     let ptr = index_ptr(rw, r.base, op);
     let mask = full_mask(rw, vshape, op);
-    let value_ty = r.vector;
-    let v = rw.create_value(&xegpu::LoadGatherOp { source: ptr, offsets, mask, value: value_ty, ..Default::default() }, op);
-    rw.replace(op, &[v]);
-    true
+    rw.replace_with(op, &xegpu::LoadGatherOp { source: ptr, offsets, mask, value: r.vector, ..Default::default() })
 }
 
 pub(super) struct TransferWriteLowering;

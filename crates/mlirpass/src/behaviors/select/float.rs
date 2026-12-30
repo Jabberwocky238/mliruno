@@ -216,7 +216,7 @@ impl<'a> Select<'a> for llvm::FRemOp {
 
 /// 整数转浮点：`signed` 为 `sitofp`
 fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let ctx = &e.ir().ctx().clone();
+    let ctx = e.rw().ctx();
     let Some(w) = E::width_of(ctx, e.rw().ssa().value(arg).ty()) else { return false };
     let Some(fw) = FpWidth::of(res) else { return false };
     let Some(a) = e.get(arg) else { return false };
@@ -245,7 +245,7 @@ impl<'a> Select<'a> for llvm::SIToFPOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         if wide_sitofp(ctx, e, op, self) {
             return true;
         }
@@ -266,7 +266,7 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         if wide_uitofp(ctx, e, op, self) {
             return true;
         }
@@ -278,7 +278,7 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
 
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
 fn fp_to_int<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let ctx = &e.ir().ctx().clone();
+    let ctx = e.rw().ctx();
     let Some(w) = E::width_of(ctx, res) else { return false };
     let Some(fw) = FpWidth::of(e.rw().ssa().value(arg).ty()) else { return false };
     let Some(a) = e.get(arg) else { return false };
@@ -384,7 +384,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         let r = self;
         let (Some(from), Some(to)) = (scalar::<E>(ctx, e.rw().ssa().value(r.arg).ty()), scalar::<E>(ctx, r.res)) else { return false };
         let Some(a) = e.get(r.arg) else { return false };
@@ -406,7 +406,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
 
 /// llvm.mlir.constant（浮点）：浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
 pub(crate) fn fconst<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ConstantOp) -> bool {
-    let ctx = &e.ir().ctx().clone();
+    let ctx = e.rw().ctx();
     {
         let Some(fw) = FpWidth::of(r.res) else { return false };
         let Some(bits) = fw.const_bits(ctx, r.value) else { return false };

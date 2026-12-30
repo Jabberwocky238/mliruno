@@ -15,7 +15,7 @@
 //!   挪到调用者入口块开头，其余位置的 `llvm.alloca` 不内联（上游会加 stacksave/stackrestore）；`llvm.return` 改成 `llvm.br`。
 
 use mlirformat::dialects::llvm::LlvmFunc;
-use crate::consts::{ConstQuery, CtxBuild};
+use crate::consts::{ConstQuery, CtxBuild, IrBuild};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1662,7 +1662,7 @@ fn concat_groups(ctx: &Context, old: &Option<Attr>, extra: &[Attr]) -> Option<At
 
 /// 访存 op（上游实现了 `AccessGroupOpInterface` 的）的 `access_groups` 后面接上 `extra`
 fn append_access_groups(ssa: &mut StaticSingleAssignment<'_>, o: OpId, extra: &[Attr]) {
-    let ctx = &ssa.ctx().clone();
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     let ok = if let Some(mut x) = op.get::<llvm::LoadOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
@@ -1774,11 +1774,11 @@ fn handle_byval(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, call: OpId
     let align = b.align.max(b.abi);
     let loc = value_loc(ssa, arg);
     let ptr = ssa.value(arg).ty();
-    let one = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(ctx, 1), res: mlircontext::Ty::I64, ..Default::default() }, At::Start(entry));
+    let one = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, 64, 1, At::Start(entry));
     let alloca = llvm::AllocaOp { array_size: one, alignment: Some(i64_attr(ctx, align)), elem_type: ctx.attr(AttrData::Type(b.elem)), res: ptr, ..Default::default() };
     let one_op = ssa.value(one).defining_op().expect("constant");
     let copy = Build::new(ssa, cx.dialects()).value(&alloca, At::After(one_op));
-    let size = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(ctx, b.size), res: mlircontext::Ty::I64, ..Default::default() }, At::Before(call));
+    let size = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, 64, b.size, At::Before(call));
     let attrs = AttrData::Array((alloc::vec![ctx.attr(AttrData::Dict((alloc::vec![(ctx.sym("llvm.align"), i64_attr(ctx, align))]).into()))]).into());
     let memcpy = llvm::MemcpyOp { dst: copy, src: arg, len: size, is_volatile: ctx.attr(AttrData::Bool(false)), arg_attrs: Some(ctx.attr(attrs)), ..Default::default() };
     let m = Build::new(ssa, cx.dialects()).op(&memcpy, At::Before(call));

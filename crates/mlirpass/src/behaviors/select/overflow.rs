@@ -169,7 +169,7 @@ impl<'a> Select<'a> for llvm::SAddWithOverflowOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         select(ctx, e, op)
     }
 }
@@ -179,7 +179,7 @@ impl<'a> Select<'a> for llvm::SSubWithOverflowOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         select(ctx, e, op)
     }
 }
@@ -189,7 +189,7 @@ impl<'a> Select<'a> for llvm::UAddWithOverflowOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         select(ctx, e, op)
     }
 }
@@ -199,7 +199,7 @@ impl<'a> Select<'a> for llvm::USubWithOverflowOp {
     where
         'a: 's,
     {
-        let ctx = &e.ir().ctx().clone();
+        let ctx = e.rw().ctx();
         select(ctx, e, op)
     }
 }

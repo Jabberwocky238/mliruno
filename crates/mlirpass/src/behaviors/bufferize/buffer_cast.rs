@@ -36,8 +36,7 @@ impl BufferCast<'_, '_, '_> {
             }
         }
         let alignment = (self.alignment != 0).then(|| ctx.integer(i128::from(self.alignment as i64), Ty::I64));
-        let memref_ty = dest;
-        let copy = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: memref_ty, ..Default::default() }, before);
+        let copy = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: dest, ..Default::default() }, before);
         self.rw.create(&memref::CopyOp { source: v, target: copy, ..Default::default() }, before);
         Some(copy)
     }

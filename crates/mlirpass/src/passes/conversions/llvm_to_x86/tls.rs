@@ -28,8 +28,7 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
         let sym = Symbol { name: alloc::string::String::from(ctx.sym_str(*name)), addend: 0 };
         let mut e = Emit::new(rw, op);
         let tp = e.v(&x86::MovRm { base: None, index: None, addr: Addr { seg: Some(FS), ..Addr::default() }, rd: XV, ..Default::default() });
-        let v = e.v(&x86::LeaTpoff { base: tp, target: PcRel::Symbol(sym), dst: XV, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
+        Cast::replace_with(e.rw, op, &x86::LeaTpoff { base: tp, target: PcRel::Symbol(sym), dst: XV, ..Default::default() });
         if !rw.ssa().value(rw.ssa().op(def).results()[0]).has_uses() {
             rw.erase(def);
         }

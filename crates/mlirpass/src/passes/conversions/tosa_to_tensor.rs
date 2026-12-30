@@ -4,13 +4,14 @@
 //! 部分转换：其余 tosa op（`const_shape` 等）原样留着。上游 `createOrFold` 的地方照样先建、能折就折
 //! （同类型的 `tensor.cast` / 重排直接取源，`divsi x, 1` 取 `x`，`tensor.extract` 常量取标量常量）；op 的创建顺序与上游一致。
 
-use crate::consts::CtxBuild;
+use crate::behaviors::groups_attr;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, AttrData, OpId, Signedness, Ty, TypeData, ValueId, Context};
-use mlirformat::{ApInt, Const, Shaped};
+use mlircontext::{Attr, OpId, Signedness, Ty, TypeData, ValueId, Context};
+use mlirformat::{Const, Shaped};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{arith, tensor, tosa};
 use mlircontext::{At, StaticSingleAssignment};
@@ -68,9 +69,7 @@ pub(super) fn const_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>>
 }
 
 pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    let ctx = rw.ctx();
-    let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
-    rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
+    rw.index_const(rw.ctx(), k, At::Before(before))
 }
 
 /// `tensor.dim v, d`（下标常量先建）
@@ -107,11 +106,6 @@ fn split(ctx: &Context, xs: &[Size]) -> (Vec<ValueId>, Attr) {
     let dynamic = xs.iter().filter_map(|x| if let Size::V(v) = x { Some(*v) } else { None }).collect();
     let statics: Vec<i64> = xs.iter().map(|x| if let Size::C(k) = x { *k } else { DYNAMIC }).collect();
     (dynamic, ctx.dense_i64(&statics))
-}
-
-pub(super) fn groups_attr(ctx: &Context, gs: &[Vec<usize>]) -> Attr {
-    let int = |i: usize| ctx.attr(AttrData::Int { value: i as i64, ty: None });
-    ctx.attr(AttrData::Array(gs.iter().map(|g| AttrData::Array(g.iter().map(|&i| int(i)).collect())).map(|a| ctx.attr(a)).collect()))
 }
 
 /// 类型不同才建 `tensor.cast`（`createOrFold`）
@@ -351,8 +345,7 @@ impl<'a> Rule<'a> for Slice {
             result: s.output,
             ..Default::default()
         };
-        let new = rw.create_value(&slice, op);
-        rw.replace(op, &[new]);
+        rw.replace_with(op, &slice);
         // 只给这个 slice 用的 const_shape 一并删掉
         for v in [s.start, s.size] {
             if let Some(d) = rw.ssa().value(v).defining_op()
@@ -458,8 +451,7 @@ impl<'a> Rule<'a> for Concat {
                 dynamic_sizes.push(sizes[i].value(rw, op));
             }
         }
-        let result_ty = c.output;
-        let mut result = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
+        let mut result = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: c.output, ..Default::default() }, op);
         for (&arg, &offset) in c.input1.iter().zip(&offsets) {
             let arg_sizes = mixed_sizes(rw, arg, op);
             let mut offs = vec![Size::C(0); rank];
