@@ -21,11 +21,12 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
-use mlirformat::{ConstQuery, Shaped};
+use mlirformat::{AccessKind, AccessResource, ConstQuery, Shaped};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{PtrUse, UseKind};
+use crate::behaviors::MemEffects;
 use crate::layout::{LlvmLayout, P64};
 use crate::{analysis, layout};
 use crate::{Rewriter, Rule, RuleTable};
@@ -324,11 +325,11 @@ impl MemcpyForward {
             return false;
         }
         let src = m1.1;
-        let src_root = analysis::root_alloca(ssa, src);
-        let guard = match root_of(ssa, src) {
-            Root::Arg(a) if noalias_unescaped(ssa, a) => Some(Root::Arg(a)),
-            Root::Alloca(a) if unescaped(ssa, ssa.op(a).results()[0]) => Some(Root::Alloca(a)),
-            _ => None,
+        let root = root_of(ssa, src);
+        let guarded = match root {
+            Root::Arg(a) => noalias_unescaped(ssa, a),
+            Root::Alloca(a) => unescaped(ssa, ssa.op(a).results()[0]),
+            _ => false,
         };
         let Some(b1) = ssa.op(c1).parent_block() else { return false };
         // S 自己的 lifetime 标记夹在中间时删掉它（只是把 S 的生命期放长）；S 不是 alloca 时，写进
@@ -342,12 +343,12 @@ impl MemcpyForward {
                     return true;
                 }
                 let x = ssa.op(o);
-                let own_life = src_root.is_some()
+                let own_life = matches!(root, Root::Alloca(_))
                     && (x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>())
-                    && x.operands().first().is_some_and(|&p| analysis::root_alloca(ssa, p) == src_root);
+                    && x.operands().first().is_some_and(|&p| root_of(ssa, p) == root);
                 if own_life {
                     drop_life.push(o);
-                } else if may_write(rw, o, src_root, guard.as_ref()) {
+                } else if may_write(rw, o, root, guarded) {
                     return false;
                 }
                 at = ssa.op(o).next();
@@ -396,8 +397,7 @@ impl MemcpyForward {
             rw.erase(o);
         }
         let ssa = rw.ssa();
-        let dst_root = analysis::root_alloca(ssa, dst0);
-        let disjoint = matches!((dst_root, src_root), (Some(a), Some(b)) if a != b);
+        let disjoint = matches!((root_of(ssa, dst0), root), (Root::Alloca(a), Root::Alloca(b)) if a != b);
         let (dst, len, is_volatile) = (dst0, len0, vol.clone());
         if disjoint {
             rw.create(&llvm::MemcpyOp { dst, src, len, is_volatile, ..Default::default() }, op);
@@ -409,12 +409,12 @@ impl MemcpyForward {
     }
 }
 
-/// `o` 可能改到根对象是 `src_root` 的内存（`None`：根对象不是 alloca，任何写都算）：lifetime 看是不是同一个 alloca；其余按访存
-/// 事实，写 / 释放的地址都落在别的 alloca 上才不算；访存不明的 op 算
+/// `o` 可能改到根是 `src`（[`root_of`]）的内存：lifetime 看是不是同一个 alloca；其余按访存事实，写 / 释放的地址都落在别的
+/// 对象上才不算；访存不明的 op、volatile / 原子的访问算
 ///
-/// `guard`：S 的根是地址不逃逸的对象（noalias 参数或 alloca）时，根不同的地址（别的 alloca / 参数、读出来的指针）、访存不明
+/// `guarded`：`src` 是地址不逃逸的对象（noalias 参数或 alloca）时，根不同的地址（别的 alloca / 参数、读出来的指针）、访存不明
 /// 的调用都碰不到它：拿不到它的地址
-fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>, guard: Option<&Root>) -> bool {
+fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src: Root, guarded: bool) -> bool {
     let ssa = rw.ssa();
     let x = ssa.op(o);
     // 地址没逃逸的 alloca：只经它自己派生的地址访问，碰不到别的指针指向的内存（逃逸的判断同别名层 `analysis::escapes`：
@@ -422,37 +422,32 @@ fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>, guard: Opti
     let private = |a: OpId| {
         analysis::uses_of(ssa, ssa.op(a).results()[0], &LlvmLayout::<P64>::new()).iter().all(|u| matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
     };
-    let other = |p: ValueId| {
-        if let Some(g) = guard {
-            return match (g, root_of(ssa, p)) {
-                (_, Root::Unknown) => false,
-                (_, Root::Loaded) => true,
-                (Root::Arg(a), Root::Arg(b)) => a != &b,
-                (Root::Alloca(a), Root::Alloca(b)) => a != &b,
-                _ => true,
-            };
-        }
-        match (src_root, analysis::root_alloca(ssa, p)) {
-            (Some(s), Some(d)) => d != s,
-            (None, Some(d)) => private(d),
-            _ => false,
-        }
+    let other = |p: ValueId| match (src, root_of(ssa, p)) {
+        (Root::TooDeep, _) | (_, Root::TooDeep | Root::Unknown) => false,
+        (a, b) if guarded => a != b,
+        (Root::Alloca(s), Root::Alloca(d)) => s != d,
+        (_, Root::Alloca(d)) => private(d),
+        _ => false,
     };
     if x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>() {
         return !x.operands().first().is_some_and(|&p| other(p));
     }
     // 访存不明的 op（调用）：S 是不逃逸的 noalias 参数时拿不到它的地址，改不到
-    let Some(acc) = rw.dialects().mem_access(rw.ctx(), ssa, o) else { return guard.is_none() };
-    acc.iter().any(|a| matches!(a.kind, mlirformat::AccessKind::Write | mlirformat::AccessKind::Free) && a.resource == mlirformat::AccessResource::Memory && !a.addr.is_some_and(other))
+    let Some(acc) = rw.dialects().effects(rw.ctx(), ssa, o) else { return !guarded };
+    acc.iter().any(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory && !a.addr.is_some_and(other))
 }
 
 /// 地址的根（沿 gep 的基址往上；基于基址的地址不论下标都还基于它）
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Root {
     Alloca(OpId),
     /// 函数参数
     Arg(ValueId),
     /// 从内存读出来的指针
     Loaded,
+    /// gep 套得太深，没走到根：可能基于任何对象
+    TooDeep,
+    /// 别处来的指针（调用的结果、块参数、`select` 等）
     Unknown,
 }
 
@@ -477,7 +472,7 @@ fn root_of(ssa: &StaticSingleAssignment<'_>, mut p: ValueId) -> Root {
         let Some(g) = x.get::<llvm::GEPOp>() else { return Root::Unknown };
         p = g.base;
     }
-    Root::Unknown
+    Root::TooDeep
 }
 
 /// 函数参数 `a` 带 llvm.noalias、地址不逃逸（只作读写地址、gep 基址、lifetime、不是调用的复制 / 填充）：函数执行期间只经它
@@ -753,62 +748,11 @@ fn byte_leaf(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(OpId, Valu
     Some((lop, base, off, s))
 }
 
-/// `a` 是只经 `getelementptr` 当读写地址用、地址本身没被存出去也没传给别处的 `llvm.alloca`（别的指针不可能指进它）
-fn private_alloca(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
-    if ssa.value(a).defining::<llvm::AllocaOp>().is_none() {
-        return false;
-    }
-    let mut work = alloc::vec![a];
-    let mut seen = 0usize;
-    while let Some(v) = work.pop() {
-        seen += 1;
-        if seen > 64 {
-            return false;
-        }
-        for u in ssa.value(v).uses() {
-            let x = ssa.op(u.op);
-            if let Some(g) = x.get::<llvm::GEPOp>() {
-                if g.base == v {
-                    work.extend(x.results().iter().copied());
-                    continue;
-                }
-                return false;
-            }
-            if x.get::<llvm::LoadOp>().is_some_and(|l| l.addr == v) || x.get::<llvm::StoreOp>().is_some_and(|st| st.addr == v && st.value != v) {
-                continue;
-            }
-            return false;
-        }
-    }
-    true
-}
-
-/// 块里 `from` 到 `to`（都含）之间有没有可能写到基址 `base` 所指对象的 op（写进别的私有 `alloca` 的不算）
-fn writes_between(ssa: &StaticSingleAssignment<'_>, from: OpId, to: OpId, base: ValueId) -> bool {
-    let Some(b) = ssa.op(to).parent_block() else { return true };
-    let mut on = false;
-    for o in ssa.block(b).ops() {
-        on |= o == from;
-        if on {
-            if let Some(st) = ssa.op(o).get::<llvm::StoreOp>() {
-                let (sb, _) = analysis::decompose(ssa, st.addr);
-                if sb != base && private_alloca(ssa, sb) && !st.volatile_ {
-                    if o == to {
-                        return false;
-                    }
-                    continue;
-                }
-            }
-            let n = ssa.op(o).name();
-            if n == "llvm.store" || n == "llvm.call" || n == "llvm.invoke" || n == "llvm.inline_asm" || n == "llvm.atomicrmw" || n == "llvm.cmpxchg" || n == "llvm.fence" || n.starts_with("llvm.intr.mem") || n.starts_with("llvm.intr.lifetime") {
-                return true;
-            }
-        }
-        if o == to {
-            return !on;
-        }
-    }
-    true
+/// 同一块里 `from` 之后、`to` 之前（都不含）有没有可能改到 `p` 所指对象的 op
+pub(super) fn writes_between(rw: &Rewriter<'_, '_>, from: OpId, to: OpId, p: ValueId) -> bool {
+    let ssa = rw.ssa();
+    let root = root_of(ssa, p);
+    core::iter::successors(ssa.op(from).next(), |&o| ssa.op(o).next()).take_while(|&o| o != to).any(|o| may_write(rw, o, root, false))
 }
 
 impl<'a> Rule<'a> for LoadCombine {
@@ -856,7 +800,7 @@ impl<'a> Rule<'a> for LoadCombine {
         let Some(b) = block else { return false };
         let first = ssa.block(b).ops().find(|o| bytes.iter().any(|x| x.0 == *o));
         let Some(first) = first else { return false };
-        if writes_between(ssa, first, op, base) {
+        if writes_between(rw, first, op, base) {
             return false;
         }
         // 最低字节的地址
@@ -922,9 +866,9 @@ impl<'a> Rule<'a> for LoadFromCopy {
         if analysis::decompose(ssa, src).0 == lb {
             return false;
         }
-        // 之间的 op 都改不到 S 与 D（根不是 alloca 时任何写都算）
-        let (sr, dr) = (analysis::root_alloca(ssa, src), analysis::root_alloca(ssa, dst));
-        if between.iter().any(|&o| may_write(rw, o, sr, None) || may_write(rw, o, dr, None)) {
+        // 之间的 op 都改不到 S 与 D
+        let (sr, dr) = (root_of(ssa, src), root_of(ssa, dst));
+        if between.iter().any(|&o| may_write(rw, o, sr, false) || may_write(rw, o, dr, false)) {
             return false;
         }
         let addr = if off == 0 {
@@ -965,6 +909,7 @@ impl<'a> Rule<'a> for StoreForward {
         }
         let n = (w / 8) as i64;
         let (base, lo) = analysis::decompose(ssa, r.addr);
+        let root = root_of(ssa, base);
         // 从读往前找：（字节偏移，宽度字节数，值）
         let mut parts: Vec<(i64, i64, ValueId)> = Vec::new();
         let mut covered = 0u64;
@@ -1001,8 +946,7 @@ impl<'a> Rule<'a> for StoreForward {
                 parts.push((off, len, value));
                 continue;
             }
-            let name = x.name();
-            if name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem") || name.starts_with("llvm.intr.lifetime") {
+            if may_write(rw, o, root, false) {
                 return false;
             }
         }
@@ -1073,11 +1017,9 @@ fn identified(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
     }
 }
 
-/// 会写内存（或有别的副作用）的 op：不能跨过它挪读写
-fn writes_memory(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
-    let x = ssa.op(o);
-    let name = x.name();
-    x.is::<llvm::StoreOp>() || name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem")
+/// 可能读写内存的 op（访存不明的、volatile / 原子的都算；栈上分配不算）：不能跨过它挪写
+fn touches_memory(rw: &Rewriter<'_, '_>, o: OpId) -> bool {
+    rw.dialects().effects(rw.ctx(), rw.ssa(), o).is_none_or(|acc| acc.iter().any(|a| a.resource == AccessResource::Memory))
 }
 
 /// 相邻读写合并（同 LLVM DAGCombiner 的 MergeConsecutiveStores 对"读了就写"的那种）：同一块里
@@ -1112,7 +1054,7 @@ impl<'a> Rule<'a> for StoreMerge {
                 s1 = Some(k);
                 break;
             }
-            if writes_memory(ssa, o) || (o != l2op && ssa.op(o).is::<llvm::LoadOp>()) {
+            if o != l2op && touches_memory(rw, o) {
                 return false;
             }
         }
@@ -1126,7 +1068,7 @@ impl<'a> Rule<'a> for StoreMerge {
         let Some(l1) = ssa.op(l1op).get::<llvm::LoadOp>().filter(|l| simple_load(l)) else { return false };
         let Some(k0) = ops.iter().position(|&o| o == l1op) else { return false };
         // 第一个读到第一个写之间不写内存；第二个读在两个写之间或第一个写之前
-        if ops[k0 + 1..k1].iter().any(|&o| writes_memory(ssa, o)) {
+        if k0 > k1 || writes_between(rw, l1op, s1op, l1.addr) {
             return false;
         }
         let Some(k2) = ops.iter().position(|&o| o == l2op) else { return false };
@@ -1436,6 +1378,65 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
 "#;
         let out = run(src);
         assert!(!out.contains("llvm.store") && !out.contains("-> i8") && out.contains("-> i32"), "{out}");
+    }
+
+    /// 夹在中间的 op 能不能越过按访存事实看，四条规则一致（两字节拼 u16、四字节拼 u32、窄写拼宽读、两次相邻读写合并）：
+    /// 改不到所读对象的（只算数的内建函数、写别的私有栈槽）越过；调用、原子的读、写同一个对象（下标是变量也一样）不越过
+    #[test]
+    fn ops_in_between() {
+        let head = r#"llvm.func @g()
+llvm.func @f(%q: !llvm.ptr, %d: !llvm.ptr {llvm.noalias}, %i: i64, %v: i8, %n: i32) -> i32 {
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %o = llvm.alloca %c1 x i8 : (i64) -> !llvm.ptr
+  %a = llvm.alloca %c1 x !llvm.array<16 x i8> : (i64) -> !llvm.ptr
+"#;
+        let clear = ["", "%x = llvm.intr.ctpop(%n) : (i32) -> i32", "llvm.store %v, %o : i8, !llvm.ptr"];
+        let block = ["llvm.call @g() : () -> ()", "%x = llvm.load %q atomic acquire {alignment = 1 : i64} : !llvm.ptr -> i8", "llvm.store volatile %v, %q : i8, !llvm.ptr"];
+        let bytes = |n: usize, base: &str, mid: &str| {
+            let mut s = alloc::string::String::from(head);
+            for k in 0..n {
+                s += &alloc::format!("  %g{k} = llvm.getelementptr {base}[{k}] : (!llvm.ptr) -> !llvm.ptr, i8\n  %b{k} = llvm.load %g{k} : !llvm.ptr -> i8\n  %z{k} = llvm.zext %b{k} : i8 to i32\n");
+                if k == 0 {
+                    s += &alloc::format!("  {mid}\n");
+                }
+            }
+            s += "  %r0 = llvm.or %z0, %z0 : i32\n";
+            for k in 1..n {
+                s += &alloc::format!("  %k{k} = llvm.mlir.constant({} : i32) : i32\n  %s{k} = llvm.shl %z{k}, %k{k} : i32\n  %r{k} = llvm.or %r{}, %s{k} : i32\n", 8 * k, k - 1);
+            }
+            s + &alloc::format!("  llvm.return %r{} : i32\n}}\n", n - 1)
+        };
+        for (n, wide) in [(2, "-> i16"), (4, "-> i32")] {
+            for mid in clear {
+                assert!(run(&bytes(n, "%d", mid)).contains(wide), "{n} 字节越过 {mid:?}");
+            }
+            for mid in block {
+                // `@f` 自己的返回类型也是 i32：只看读
+                let got = run(&bytes(n, "%d", mid));
+                assert!(!got.lines().any(|l| l.contains("llvm.load") && l.ends_with(wide)), "{n} 字节不越过 {mid:?}：{got}");
+            }
+        }
+        // 所读对象是下标为变量的私有栈槽：写同一个栈槽的别处也可能写到它
+        let on_stack = |mid: &str| bytes(2, "%e", mid).replace("  %g0 =", "  %e = llvm.getelementptr %a[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n  %g0 =");
+        assert!(run(&on_stack("llvm.store %v, %o : i8, !llvm.ptr")).lines().any(|l| l.contains("llvm.load") && l.ends_with("-> i16")));
+        let got = run(&on_stack("llvm.store %v, %a : i8, !llvm.ptr"));
+        assert!(!got.lines().any(|l| l.contains("llvm.load") && l.ends_with("-> i16")), "{got}");
+        // 窄写拼宽读
+        let forward = |mid: &str| {
+            alloc::format!("{head}  %h = llvm.trunc %n : i32 to i16\n  %p1 = llvm.getelementptr %d[2] : (!llvm.ptr) -> !llvm.ptr, i8\n  llvm.store %h, %d : i16, !llvm.ptr\n  llvm.store %h, %p1 : i16, !llvm.ptr\n  {mid}\n  %w = llvm.load %d : !llvm.ptr -> i32\n  llvm.return %w : i32\n}}\n")
+        };
+        // 两次相邻读写合并
+        let pair = |mid: &str| {
+            alloc::format!("{head}  %q1 = llvm.getelementptr %a[1] : (!llvm.ptr) -> !llvm.ptr, i8\n  %d1 = llvm.getelementptr %d[1] : (!llvm.ptr) -> !llvm.ptr, i8\n  %b0 = llvm.load %a : !llvm.ptr -> i8\n  llvm.store %b0, %d : i8, !llvm.ptr\n  {mid}\n  %b1 = llvm.load %q1 : !llvm.ptr -> i8\n  llvm.store %b1, %d1 : i8, !llvm.ptr\n  llvm.return %n : i32\n}}\n")
+        };
+        let whole = |got: &str| !got.lines().any(|l| l.contains("llvm.load") && l.ends_with("-> i32"));
+        let merged = |got: &str| got.lines().any(|l| l.contains("llvm.load") && l.ends_with("-> i16"));
+        for mid in &clear[..2] {
+            assert!(whole(&run(&forward(mid))) && merged(&run(&pair(mid))), "越过 {mid:?}");
+        }
+        for mid in block {
+            assert!(!whole(&run(&forward(mid))) && !merged(&run(&pair(mid))), "不越过 {mid:?}");
+        }
     }
 
     /// 一个块里许多次调用与读：个数到八倍，用时不该接近六十四倍（原来每条读都先把整个块收成表）

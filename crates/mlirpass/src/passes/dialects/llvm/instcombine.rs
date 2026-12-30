@@ -353,8 +353,9 @@ fn scaled_gep(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<(ValueId, 
 }
 
 /// `a | b` 是相邻两字节小端拼成的 16 位数（`zext(load p) | zext(load p+1) << 8`，两边次序任意），两次读与 or 在同一块、
-/// 第一次读到 or 之间没有可能写内存的 op：返回 p
-fn adjacent_bytes(ssa: &StaticSingleAssignment<'_>, or: OpId, a: ValueId, b: ValueId) -> Option<ValueId> {
+/// 第一次读到 or 之间没有可能改到 p 所指对象的 op：返回 p
+fn adjacent_bytes(rw: &Rewriter<'_, '_>, or: OpId, a: ValueId, b: ValueId) -> Option<ValueId> {
+    let ssa = rw.ssa();
     for (x, y) in [(a, b), (b, a)] {
         let Some((l0, p0)) = zext_byte_load(ssa, x) else { continue };
         let Some(sh) = ssa.value(y).defining::<llvm::ShlOp>() else { continue };
@@ -373,20 +374,8 @@ fn adjacent_bytes(ssa: &StaticSingleAssignment<'_>, or: OpId, a: ValueId, b: Val
         if ssa.op(l0).parent_block() != blk || ssa.op(l1).parent_block() != blk {
             continue;
         }
-        let Some(blk) = blk else { continue };
-        // 从先读的那次到 or 之间不能有写
-        let ops: Vec<OpId> = ssa.block(blk).ops().collect();
-        let (Some(i0), Some(i1), Some(io)) = (ops.iter().position(|&o| o == l0), ops.iter().position(|&o| o == l1), ops.iter().position(|&o| o == or)) else { continue };
-        let first = i0.min(i1);
-        if first > io {
-            continue;
-        }
-        let writes = ops[first..io].iter().any(|&o| {
-            let x = ssa.op(o);
-            let n = x.name();
-            x.is::<llvm::StoreOp>() || x.is::<llvm::CallOp>() || n.contains("intr") || n.contains("atomic") || n.contains("fence") || n.contains("cmpxchg") || n.contains("inline_asm")
-        });
-        if writes {
+        let first = if ssa.op(l0).is_before(l1) { l0 } else { l1 };
+        if super::memory::writes_between(rw, first, or, p0) {
             continue;
         }
         return Some(p0);
@@ -958,7 +947,7 @@ impl<'a> Rule<'a> for Or {
         // 相邻两字节拼成 u16（小端，同 LLVM 的读合并）：zext(load p) | zext(load p+1) << 8 → zext(load i16 p)。
         // deflate find_match 的 read_u16_le：两条 ldrb + orr 成一条 ldurh
         if let Some(w) = ctx.scalar_int_width(r.res).filter(|&w| (16..=64).contains(&w))
-            && let Some(addr) = adjacent_bytes(rw.ssa(), op, r.lhs, r.rhs)
+            && let Some(addr) = adjacent_bytes(rw, op, r.lhs, r.rhs)
         {
             let t16 = Ty::I16;
             let align = Some(ctx.attr(AttrData::int(1, Some(Ty::I64))));
