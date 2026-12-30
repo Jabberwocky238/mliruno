@@ -15,7 +15,7 @@
 //!   挪到调用者入口块开头，其余位置的 `llvm.alloca` 不内联（上游会加 stacksave/stackrestore）；`llvm.return` 改成 `llvm.br`。
 
 use mlirformat::dialects::llvm::LlvmFunc;
-use crate::consts::CtxBuild;
+use crate::consts::{ConstQuery, CtxBuild};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -27,7 +27,7 @@ use mlirformat::dialects::dlti::DlSpec;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 use mlirformat::{Linkage, SymbolVisibility, Const, Printer, ApInt};
 
-use crate::analysis::{Captures, callable_body, callee_name, is_node, own_refs, refs_in, BlockSccs, CallGraph};
+use crate::analysis::{Captures, eval_op, callable_body, callee_name, is_node, own_refs, refs_in, BlockSccs, CallGraph};
 use crate::passes::conversions::Build;
 use crate::layout::{size_align, MlirDefaultLayout};
 use crate::{Canonicalize, Pass, PassCx, PassError};
@@ -469,7 +469,6 @@ const BIG_CALLER: usize = 1000;
 /// 只通向 unreachable 的冷路径上的不算（panic 之类的调用不算：只算 transfer 那种热路径上的大块复制 / 填充）
 fn has_real_call(ssa: &StaticSingleAssignment<'_>, f: OpId) -> bool {
     let ctx = ssa.ctx();
-    use crate::consts::ConstQuery as _;
     let big = |len: mlircontext::ValueId| ssa.const_int(len).and_then(|n| n.as_u64()).is_none_or(|n| n > 16);
     let libc = |c: &llvm::CallOp| match c.callee.map(|x| ctx.attr_data(x)) {
         Some(AttrData::SymbolRef(path)) => matches!(path.last().map(|s| &*s).map(|x| ctx.sym_str(*x)), Some("memcpy" | "memmove" | "memset")),
@@ -493,8 +492,8 @@ fn count_ops(ssa: &StaticSingleAssignment<'_>, op: OpId) -> usize {
 }
 
 /// 在调用点 `call` 内联 `target` 后大约剩下的 op 数（仿 LLVM 内联代价里的几项折扣）：
-/// - 按常量实参折掉的分支：实参里的整数常量对应到入口块参数，从入口块出发，判断这些参数的 `llvm.switch` /
-///   `llvm.cond_br`（`icmp` 参数与常量）只走选中的那支，只数走得到的块里的 op；
+/// - 按常量实参折掉的：实参里的整数常量对应到入口块参数，沿支配它们的块往下逐条求值（[`eval_op`]，同 LLVM CallAnalyzer 的
+///   `simplifyInstruction`），算得出的 op 不计；条件算得出的 `llvm.switch` / `llvm.cond_br` 只走选中的那支，只数走得到的块；
 /// - 常量（`llvm.mlir.constant`）与 lifetime 标记不计；
 /// - SROA 能消掉的访存（LLVM 的 `SROACostSavings`）：实参是调用者的 `llvm.alloca` 时，被调者里以它（或它上面的
 ///   常量偏移 gep）为地址的 load / store、以及这些 gep 不计。
@@ -509,36 +508,20 @@ fn count_ops(ssa: &StaticSingleAssignment<'_>, op: OpId) -> usize {
 /// 不是 `llvm.call` 调 `llvm.func` 时同 [`count_ops`]
 fn count_ops_at(ssa: &StaticSingleAssignment<'_>, call: OpId, target: OpId, stop: usize) -> (usize, bool) {
     let ctx = ssa.ctx();
-    let int_const = |v: ValueId| -> Option<i128> {
-        let d = ssa.value(v).defining_op()?;
-        let c = ssa.op(d).get::<llvm::ConstantOp>()?;
-        ApInt::of_attr(ctx, c.value, ctx.int(128)).map(mlirformat::ApInt::signed)
-    };
     let (Some(args), Some(body)) = (llvm::CallOp::callee_operands_of(ssa, call), callable_body(ssa, target)) else { return (count_ops(ssa, target), false) };
     let Some(&entry) = ssa.region(body).blocks().first() else { return (count_ops(ssa, target), false) };
-    let mut known: IdMap<ValueId, i128> = IdMap::default();
+    let mut known: IdMap<ValueId, u64> = IdMap::default();
     // 指向调用者 alloca 的指针（含其上的 gep）
     let mut local: IdSet<ValueId> = IdSet::default();
     for (&a, &v) in ssa.block(entry).args().iter().zip(args) {
-        if let Some(k) = int_const(v) {
+        if let Some(k) = ssa.const_u64(v) {
             known.insert(a, k);
         }
         if ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<llvm::AllocaOp>()) {
             local.insert(a);
         }
     }
-    let value_of = |v: ValueId| known.get(&v).copied().or_else(|| int_const(v));
-    // `icmp` 两边都已知时的值
-    let cond_of = |v: ValueId| -> Option<bool> {
-        let d = ssa.value(v).defining_op()?;
-        let i = ssa.op(d).get::<llvm::ICmpOp>()?;
-        let (l, r) = (value_of(i.lhs)?, value_of(i.rhs)?);
-        match i.predicate {
-            llvm::ICmpPredicate::Eq => Some(l == r),
-            llvm::ICmpPredicate::Ne => Some(l != r),
-            _ => None,
-        }
-    };
+    let value_of = |known: &IdMap<ValueId, u64>, v: ValueId| known.get(&v).copied().or_else(|| ssa.const_u64(v));
     let mut seen: IdSet<BlockId> = IdSet::default();
     let mut work = alloc::vec![entry];
     let saved = args.len() + 1 + CALL_PENALTY;
@@ -548,6 +531,14 @@ fn count_ops_at(ssa: &StaticSingleAssignment<'_>, call: OpId, target: OpId, stop
             continue;
         }
         for o in ssa.block(b).ops() {
+            // 用到已知值的整数运算折得掉就不计，结果接着往下传（没有已知的操作数时不必试：常量之间的早折过了）
+            if !known.is_empty()
+                && ssa.op(o).operands().iter().any(|v| known.contains_key(v))
+                && let Some(k) = eval_op(ssa, o, &|v| value_of(&known, v))
+            {
+                known.insert(ssa.op(o).results()[0], k);
+                continue;
+            }
             // 常量与 lifetime 标记不计（同 LLVM 内联代价：lifetime 这类内建是免费的）
             if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>() || free_op(ssa, o) {
                 continue;
@@ -575,16 +566,17 @@ fn count_ops_at(ssa: &StaticSingleAssignment<'_>, call: OpId, target: OpId, stop
         let Some(t) = ssa.block(b).last_op() else { continue };
         if let Some(x) = llvm::SwitchOp::value_of(ssa, t) {
             // 值已知时才要各个 case
-            if let (Some(k), Some(sw)) = (value_of(x), ssa.op(t).get::<llvm::SwitchOp>()) {
+            if let (Some(k), Some(sw)) = (value_of(&known, x), ssa.op(t).get::<llvm::SwitchOp>()) {
+                let w = ctx.scalar_int_width(ssa.value(x).ty()).unwrap_or(64);
                 let cases: Vec<i64> = sw.case_values.as_ref().and_then(|a| Const::ints_of(ctx, *a)).unwrap_or_default();
-                let dest = cases.iter().position(|&c| i128::from(c) == k).map_or(sw.default_destination, |i| sw.case_destinations[i]);
+                let dest = cases.iter().position(|&c| ApInt::low_bits(c as u64, w) == ApInt::low_bits(k, w)).map_or(sw.default_destination, |i| sw.case_destinations[i]);
                 work.push(dest);
                 continue;
             }
             n += switch_cost(ssa.op(t).successors().len().saturating_sub(1));
         } else if let Some(cond) = llvm::CondBrOp::condition_of(ssa, t) {
-            if let Some(taken) = cond_of(cond) {
-                let dest = if taken { llvm::CondBrOp::true_dest_of(ssa, t) } else { llvm::CondBrOp::false_dest_of(ssa, t) };
+            if let Some(taken) = value_of(&known, cond) {
+                let dest = if taken & 1 == 1 { llvm::CondBrOp::true_dest_of(ssa, t) } else { llvm::CondBrOp::false_dest_of(ssa, t) };
                 work.extend(dest);
                 continue;
             }
@@ -2268,6 +2260,27 @@ func.func @caller() -> i32 {
         assert!(!run(keep, "", false));
         assert!(!run("", keep, true));
         assert!(run("", "", true));
+    }
+
+    /// 常量实参折得掉的不计（zmij 的 to_decimal(sig, 1, regular = true, ..)）：条件由布尔参数取反、经运算和比较算出来的，
+    /// 不走的那支与折掉的运算都不算；实参不是常量的照数
+    #[test]
+    fn constant_arguments_fold_the_estimate() {
+        let big: String = (1..=80).map(|i| alloc::format!("    %v{i} = llvm.mul %v{}, %x : i64\n", i - 1)).collect();
+        let src = alloc::format!(
+            "module {{\n  llvm.func internal @g(%x: i64, %e: i64, %r: i1) -> i64 {{\n    %t = llvm.mlir.constant(true) : i1\n    %k = llvm.mlir.constant(3 : i64) : i64\n    %n = llvm.xor %r, %t : i1\n    llvm.cond_br %n, ^bb1, ^bb3(%x : i64)\n  ^bb1:\n    %v0 = llvm.add %x, %k : i64\n{big}    llvm.br ^bb3(%v80 : i64)\n  ^bb3(%y: i64):\n    %s = llvm.shl %e, %k : i64\n    %w = llvm.trunc %s : i64 to i32\n    %l = llvm.mlir.constant(9 : i32) : i32\n    %c = llvm.icmp \"slt\" %w, %l : i32\n    llvm.cond_br %c, ^bb4, ^bb1\n  ^bb4:\n    llvm.return %y : i64\n  }}\n  llvm.func @fixed(%x: i64) -> i64 {{\n    %t = llvm.mlir.constant(true) : i1\n    %e = llvm.mlir.constant(1 : i64) : i64\n    %r = llvm.call @g(%x, %e, %t) : (i64, i64, i1) -> i64\n    llvm.return %r : i64\n  }}\n  llvm.func @open(%x: i64, %e: i64, %t: i1) -> i64 {{\n    %r = llvm.call @g(%x, %e, %t) : (i64, i64, i1) -> i64\n    %q = llvm.call @g(%r, %e, %t) : (i64, i64, i1) -> i64\n    llvm.return %q : i64\n  }}\n}}\n"
+        );
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(20))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+        let calls = |name: &str| got[got.find(&alloc::format!("@{name}(")).expect(name)..].split("\n  }").next().unwrap_or_default().matches("llvm.call @g").count();
+        assert_eq!((calls("fixed"), calls("open")), (0, 2), "{got}");
     }
 
     /// 单用的读接 zext 是一条扩展读，不另计；读的结果另有用处时照计

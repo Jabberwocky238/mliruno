@@ -28,7 +28,6 @@ use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
-use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -176,11 +175,6 @@ fn edge_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, pi: usize, pt: OpId, 
     facts
 }
 
-/// 按位宽 `w` 符号扩展
-fn sext(v: u64, w: u32) -> i64 {
-    if w >= 64 { v as i64 } else { ((v << (64 - w)) as i64) >> (64 - w) }
-}
-
 /// 在 `env`（块参数 → 常量）下算 `v`；算不出返回 `None`。只看块 `b` 里的运算
 fn eval(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)], b: mlircontext::BlockId, depth: u32) -> Option<u64> {
     eval_in(ssa, v, env, &[b], depth)
@@ -188,7 +182,6 @@ fn eval(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)], b:
 
 /// 同 [`eval`]，运算可以在 `bs` 里任一块
 fn eval_in(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)], bs: &[mlircontext::BlockId], depth: u32) -> Option<u64> {
-    let ctx = ssa.ctx();
     if let Some(c) = ssa.const_u64(v) {
         return Some(c);
     }
@@ -202,46 +195,7 @@ fn eval_in(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)],
     if !ssa.op(d).parent_block().is_some_and(|pb| bs.contains(&pb)) {
         return None;
     }
-    let w = ctx.scalar_int_width(ssa.value(v).ty()).filter(|&w| w <= 64)?;
-    let ev = |x: ValueId| eval_in(ssa, x, env, bs, depth - 1);
-    let op = ssa.op(d);
-    let r = if let Some(x) = op.get::<llvm::AddOp>() {
-        ev(x.lhs)?.wrapping_add(ev(x.rhs)?)
-    } else if let Some(x) = op.get::<llvm::SubOp>() {
-        ev(x.lhs)?.wrapping_sub(ev(x.rhs)?)
-    } else if let Some(x) = op.get::<llvm::AndOp>() {
-        ev(x.lhs)? & ev(x.rhs)?
-    } else if let Some(x) = op.get::<llvm::OrOp>() {
-        ev(x.lhs)? | ev(x.rhs)?
-    } else if let Some(x) = op.get::<llvm::XOrOp>() {
-        ev(x.lhs)? ^ ev(x.rhs)?
-    } else if let Some(x) = op.get::<llvm::ZExtOp>() {
-        ev(x.arg)?
-    } else if let Some(x) = op.get::<llvm::TruncOp>() {
-        ev(x.arg)?
-    } else if let Some(x) = op.get::<llvm::SelectOp>() {
-        if ev(x.condition)? & 1 == 1 { ev(x.true_value)? } else { ev(x.false_value)? }
-    } else if let Some(x) = op.get::<llvm::ICmpOp>() {
-        let wo = ctx.scalar_int_width(ssa.value(x.lhs).ty()).filter(|&w| w <= 64)?;
-        let (a, c) = (ApInt::low_bits(ev(x.lhs)?, wo), ApInt::low_bits(ev(x.rhs)?, wo));
-        let (sa, sc) = (sext(a, wo), sext(c, wo));
-        let t = match x.predicate {
-            ICmpPredicate::Eq => a == c,
-            ICmpPredicate::Ne => a != c,
-            ICmpPredicate::Ult => a < c,
-            ICmpPredicate::Ule => a <= c,
-            ICmpPredicate::Ugt => a > c,
-            ICmpPredicate::Uge => a >= c,
-            ICmpPredicate::Slt => sa < sc,
-            ICmpPredicate::Sle => sa <= sc,
-            ICmpPredicate::Sgt => sa > sc,
-            ICmpPredicate::Sge => sa >= sc,
-        };
-        u64::from(t)
-    } else {
-        return None;
-    };
-    Some(ApInt::low_bits(r, w))
+    crate::analysis::eval_op(ssa, d, &|x| eval_in(ssa, x, env, bs, depth - 1))
 }
 
 /// 块 `b`（末尾是 `llvm.br`）的块参数是 `values` 时：它的后继、传给后继的值、其中有没有折掉的运算。有一个定不下就 `None`
@@ -282,7 +236,7 @@ fn materialize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, b: BlockId,
         Folded::Value(v) => v,
         Folded::Int(k) => {
             let res = b.ssa.value(a).ty();
-            let k = ctx.scalar_int_width(res).map_or(k as i64, |w| sext(k, w));
+            let k = ctx.scalar_int_width(res).map_or(k as i64, |w| crate::analysis::sext(k, w));
             b.value(&llvm::ConstantOp { value: ctx.integer(i128::from(k), res), res, ..Default::default() }, at)
         }
     };
