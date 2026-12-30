@@ -14,6 +14,7 @@
 | `PassCx` | `ctx` + `dialects`，每个 pass 都带着 | 删掉 | 已认可 |
 | 行为表 | 约 19 张按 op 名查的表，每个 pass 自己建、自己存 | 一张 `Behaviors`，整条流水线共用 | 用户要求写入本文交接 |
 | 分层 | `behaviors` 有 25 个文件反过来引用 `passes` | `src/*.rs` ← `behaviors` ← `analysis` ← `passes`，没有反向引用 | 用户定：底层直接平铺在 `src/`，不建 `ir/` |
+| 分析结果 | 每个 pass 自己算、用完就扔 | 每个函数一份 `Analyses` 缓存，跨 pass 复用，按版本号判断失效 | 已认可 |
 
 框架层面最后只有两张表：
 
@@ -26,7 +27,7 @@
 
 ```rust
 pub trait Pass<E: Executor + Sync>: Send + Sync {
-    fn run(&self, exec: &E, rw: &mut Rewriter<'_, '_, &Behaviors>, op: OpId) -> Result<(), PassError>;
+    fn run(&self, exec: &E, rw: &mut Rewriter<'_, '_, Shared<'_>>, op: OpId) -> Result<(), PassError>;
 }
 
 // src/rewriter.rs：最底层，不知道有行为表
@@ -34,8 +35,14 @@ pub struct Rewriter<'s, 'a, L> {
     ssa: &'s mut StaticSingleAssignment<'a>,
     ctx: &'s Context,           // 见 3.2 的“借用”
     dialects: &'s Dialects,
-    listen: L,                  // &Behaviors：能查行为，不记日志；Tracked：能查行为，也记日志
+    edits: &'s Cell<u64>,       // 内容版本，每次改动加一，见 3.5
+    listen: L,
 }
+
+// analysis/：pass 拿到的 L。能查行为和分析，不记日志
+pub struct Shared<'s> { behaviors: &'s Behaviors, analyses: &'s Analyses }
+// behaviors/：规则拿到的 L。能查行为，也记日志
+pub struct Tracked<'s> { behaviors: &'s Behaviors, log: Vec<Change>, /* 驱动专用的字段 */ }
 ```
 
 ## 2. 为什么改
@@ -117,9 +124,9 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 
 ### 3.2 `Rewriter<L>`
 
-- **`L`**：实现一个小 trait（在 `src/rewriter.rs`），回调“新建 / 改动 / 删除”，对应现在的 `Change`。`&Behaviors` 的实现为空，编译后没有开销。注意有些方法为了记日志会先收集使用者列表，这类收集也只能在 `L` 要记时做。
+- **`L`**：实现一个小 trait（在 `src/rewriter.rs`），回调“新建 / 改动 / 删除”，对应现在的 `Change`。`Shared` 的实现为空，编译后没有开销。注意有些方法为了记日志会先收集使用者列表，这类收集也只能在 `L` 要记时做。
 - **为什么 `Rewriter` 不直接带 `behaviors` 字段**：折叠、分支、栈槽提升、加宽、缓冲化、分片、机器 op 这些行为自己就要改 IR，方法里要用 `Rewriter`。`Rewriter` 再依赖 `Behaviors` 就成环了。现在 `Rewriter` 自己的方法里只有 `set_branch_operands` 用到分支表，把它移到 `behaviors/`。
-- **`rw.behaviors()` 写法不变**，定义在 `behaviors/` 里：对 `&Behaviors` 和 `Tracked` 两种 `L` 都给出（一个小 trait 即可），返回的引用不占着 `rw`。
+- **`rw.behaviors()` 写法不变**，定义在 `behaviors/` 里：`Shared` 和 `Tracked` 两种 `L` 都有（`behaviors/` 里放一个小 trait，`analysis/` 为 `Shared` 实现它），返回的引用不占着 `rw`。
 - **`L` 不设默认参数**：默认成 `Tracked` 会让底层引用上层。在 `behaviors/` 里给规则用的那一种起个类型别名，`Rule::rewrite` 等签名用脚本统一替换。
 - **从 pass 到规则**：规则驱动从 pass 拿到的 `Rewriter` 借出一个带日志的，例如 `rw.tracked()`，同样定义在 `behaviors/`。
 - **驱动专用的字段**（`branch_map`、`dom_memo`、`trace`）跟着 `Tracked` 走。
@@ -137,7 +144,7 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 - **不要留 `ssa_mut()` 这类后门**，否则又会被绕开。缺什么操作就补什么。
 
 ### 3.3 流水线入口
-`PassManager::run` 接收执行器、`&Dialects`、`&Behaviors` 和 `ssa`，由它建 `Rewriter<&Behaviors>` 传给各 pass。`manager.rs` 的 `run_each` 把函数借出成子 IR 时，在每个任务里为子 IR 建一个。`run_top` 的签名同步改。
+`PassManager::run` 接收执行器、`&Dialects`、`&Behaviors` 和 `ssa`，由它建 `Rewriter<Shared>` 传给各 pass。`manager.rs` 的 `run_each` 把函数借出成子 IR 时，在每个任务里为子 IR 建一个。`run_top` 的签名同步改。
 
 ### 3.4 分层
 
@@ -159,6 +166,35 @@ src/*.rs ← behaviors ← analysis ← passes
 - 用脚本按名字模拟过相近的分法（`Ofr` 和 `memref_view` 的一部分放在底层），反向引用为 0。这里改放 `behaviors/`，它们只被 `behaviors` 和 `passes` 使用，不会产生反向引用。脚本只认名字，以编译结果为准。
 - 同一个 crate 里编译器不管模块先后，要加一条测试：扫描各层源码的 `use` 和路径，出现反向引用就失败，带正例和反例。`src/pass.rs`、`src/lib.rs` 是对外接口，不算底层，不受此限。
 
+### 3.5 `Analyses`：分析结果跨 pass 复用
+
+**现状**（regex-lite，release，aarch64，采样）：分析占 mlirpass 约 25% 的时间，前几名是别名 5.3%、取值范围 4.1%、循环 3.3%、活跃值 2.9%、调用图 2.7%。20 个 op 以上的函数里，55% 的 pass 运行没有改动 IR。`Cfg::new` 在 13 个 pass 文件里有 33 处。25% 是能省的上限，实际会明显少。
+
+**缓存跟着函数走。** `manager.rs` 的 `Group` 把相邻的按函数 pass 合成一组，在一个任务里依次跑；`Analyses` 建在这里，组跑完就丢。不跨线程，不加锁。
+
+```rust
+let cfg   = rw.analyses().cfg(region);     // 有效就给，失效才重算
+let loops = rw.analyses().loops(region);   // 内部也用上面那份 cfg
+```
+
+**按版本号判断失效，不让 pass 声明“保留了哪些分析”**（漏写就是错误编译）：
+
+| 分析依赖什么 | 例子 | 版本 |
+|---|---|---|
+| 只看控制流 | `Cfg`（含支配树）、循环、块顺序、强连通分量 | `ssa.cfg().version()`，已有 |
+| 还看 op 内容 | 别名、取值范围、活跃值、循环访存、约束 | 内容版本 `edits`，新加；控制流版本也要一起比 |
+| 跨函数 | 调用图、符号、参数捕获 | 不进缓存，仍由模块级 pass 自己算 |
+
+归类时看实现真正读了什么，拿不准的一律算“看内容”。
+
+- **内容版本由 `Rewriter` 加一**，不动 `mlircontext`。所以这一类必须等所有改 IR 的地方都换成 `Rewriter` 之后才能缓存，否则有人绕过去，缓存就是错的。`tracked()` 借出的那个共用同一个计数。
+- **借出子 IR**：子 IR 有自己的计数和缓存；归还后，外层的内容版本要加一。
+- **pass 把函数换成新 op**（选指令把 `llvm.func` 换成 `func.func`）：缓存的键是 region，换了 region 自然不命中；要确认旧编号不会被重用成别的 region。
+- **交出 `Rc`**：pass 拿着旧结果继续改 IR，语义和现在“开头算一次”相同。
+- **带选项的分析**（如 `IntRanges` 的边上收紧、位宽）：选项算进键里。
+- **每种分析一个固定字段**，不用 `Any`，不按名字查。
+- **调试构建命中时重算一遍比对**，不一致就 panic。`DomMemo` 已经这么做，它连同 `DomFacts` 以后并进这里；但规则也在用它，而规则在 `behaviors`、不能引用 `analysis`，所以并之前先想好从哪里递进去，不行就保留。
+
 ## 4. 落地步骤
 
 每一步单独可编译、可验证、单独提交。
@@ -170,7 +206,8 @@ src/*.rs ← behaviors ← analysis ← passes
 3. **`Rewriter<L>`**：拆到 `src/rewriter.rs`，加 `L`，补齐操作，删 `Build`、`IrBuild`。然后按 3.4 搬文件、加分层测试（搬家单独一个提交）。
 4. **按目录分批**把 `ssa.xxx_mut()`、`dialects.create_op` 换成 `Rewriter`：`passes/conversions`（约 240 处）、`passes/dialects`（约 400 处）、`passes/transforms`（约 340 处）、`behaviors`（约 30 处）。
 5. **改 `Pass::run` 签名，删 `PassCx`。** 这一步之后 pass 拿不到可变的 `ssa`，编译器会替你找出漏网的。
-6. **改 `SPEC.md`**：第 595 行“行为表的归属只有两种”改为“op 的事实在 `Behaviors`，规则归 pass”；同段“注册表”“`Rewriter`”的说明、第 7 节目录说明、第 614 行的依赖方向一起更新。`behaviors/mod.rs` 开头的模块说明也写着“由 pass 自己保存”，同改。
+6. **`Analyses`**：先做只看控制流的一类（版本号现成，第 2 步之后随时可以提前做，先借 `PassCx` 传），第 5 步完成后再做看内容的一类。每加一种单独测编译速度，没变快的不留。
+7. **改 `SPEC.md`**：7.3 节“缓存由用它的 pass 持有”改为 3.5 的做法（`crates/mlirpass/README.md`、`README.zh-CN.md` 同改）；第 595 行“行为表的归属只有两种”改为“op 的事实在 `Behaviors`，规则归 pass”；同段“注册表”“`Rewriter`”的说明、第 7 节目录说明、第 614 行的依赖方向一起更新。`behaviors/mod.rs` 开头的模块说明也写着“由 pass 自己保存”，同改。
 
 **做完的标志**（非测试代码）：
 
@@ -178,6 +215,7 @@ src/*.rs ← behaviors ← analysis ← passes
 - `passes/` 里没有 `ssa.(op|value|block|region)_mut(`，也没有 `dialects.create_op`
 - `Behaviors::upstream` 只在流水线入口和测试里出现
 - `behaviors/` 里没有 `XxxTable`，只剩 `RuleTable`
+- `passes/` 里没有 `Cfg::new`，都从 `rw.analyses()` 取
 - 分层测试通过：`behaviors/` 不引用 `analysis`、`passes`，`analysis/` 不引用 `passes`，`src/rewriter.rs`、`src/consts.rs` 不引用这三层
 
 ## 5. 验证
@@ -193,9 +231,9 @@ src/*.rs ← behaviors ← analysis ← passes
 
 上一轮用的脚本在 `/private/tmp/claude-502/s/033483328207/scratchpad/`：`v5.sh`（四路一起跑）、`arch.sh`、`cmp.js`、`objs.sh`、`objsw.sh`、`objdiff.sh`；基线是 `base3.json`、`base2/uno-opt`、`base2/backend-sc4.dylib`。那是临时目录，重启会清空；没了就按上面的说明重写，基线从 `8e51a6769` 编。脚本里引用了别的会话的编译目录，换成自己的。
 
-## 6. 还没定，先问用户
+## 6. 未定事项
 
-- **分析结果**由各 pass 自己算、跨 pass 不复用，还没讨论。
+没有。落地中遇到与本文冲突、要改设计的地方，先问用户。
 
 ## 7. 下游
 
